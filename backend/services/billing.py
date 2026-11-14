@@ -660,8 +660,9 @@ HANDLED_EVENTS = ("checkout.session.completed", "customer.subscription.created",
                   "customer.subscription.updated", "customer.subscription.deleted",
                   "invoice.payment_failed", "invoice.paid", "invoice.payment_succeeded")
 
-# Events that can move sub_end (the paid-until date, owner rule "Yes to both"). Nothing else does:
-# a failed or refunded payment, an unpaid invoice or a non-active subscription leaves it alone.
+# The only events that can move sub_end (the paid-until date, owner rule "Yes to both"), and only
+# for an invoice with status paid. A failed or refunded payment, an unpaid invoice and every
+# subscription event (even an active one) leave it alone.
 PAID_INVOICE_EVENTS = ("invoice.paid", "invoice.payment_succeeded")
 
 # Stripe subscription status -> sub_status. "incomplete" means the first payment hasn't gone
@@ -727,27 +728,22 @@ def _sub_id(obj: dict) -> Optional[str]:
 def _paid_until(etype: str, obj: dict) -> Optional[date]:
     """The paid-until date this event proves, or None when it proves no payment.
 
-    A paid invoice: the latest end of its subscription lines' periods (the invoice's own
-    period_end is the period just billed for usage, not the one paid ahead). An active
-    subscription: its current_period_end (on the item in newer API versions)."""
-    if etype in PAID_INVOICE_EVENTS:
-        if obj.get("object") != "invoice" or obj.get("status") != "paid" or obj.get("paid") is False:
-            return None
-        ends = []
-        for line in ((obj.get("lines") or {}).get("data") or []):
-            parent = line.get("parent") or {}
-            if line.get("type") == "subscription" or parent.get("type") == "subscription_item_details" \
-                    or parent.get("subscription_item_details"):
-                ends.append(_ts_date((line.get("period") or {}).get("end")))
-        ends = [d for d in ends if d]
-        return max(ends) if ends else None
-    if etype == "customer.subscription.updated":
-        if obj.get("object") != "subscription" or obj.get("status") != "active":
-            return None
-        items = ((obj.get("items") or {}).get("data") or [])
-        item = next((i for i in items if not _is_seat_item(i)), {})
-        return _ts_date(obj.get("current_period_end") or item.get("current_period_end"))
-    return None
+    Only a paid invoice proves one: the latest end of its subscription lines' periods (the
+    invoice's own period_end is the period just billed for usage, not the one paid ahead).
+    A subscription event never does: at a renewal Stripe advances current_period_end while the
+    status is still active, before the renewal invoice is charged, and that charge can fail."""
+    if etype not in PAID_INVOICE_EVENTS:
+        return None
+    if obj.get("object") != "invoice" or obj.get("status") != "paid" or obj.get("paid") is False:
+        return None
+    ends = []
+    for line in ((obj.get("lines") or {}).get("data") or []):
+        parent = line.get("parent") or {}
+        if line.get("type") == "subscription" or parent.get("type") == "subscription_item_details" \
+                or parent.get("subscription_item_details"):
+            ends.append(_ts_date((line.get("period") or {}).get("end")))
+    ends = [d for d in ends if d]
+    return max(ends) if ends else None
 
 
 async def _owned_by(db: AsyncSession, org: Organisation, obj: dict) -> bool:
@@ -842,7 +838,7 @@ async def handle_event(db: AsyncSession, event: dict) -> dict:
         await db.commit()
         return {"ok": True, "ignored": "customer mismatch"}
 
-    # Decided before the event is applied: applying a subscription rewrites the shop's Stripe ids.
+    # Decided before the event is applied (and only a paid invoice can set it).
     paid_until = _paid_until(etype, obj)
     if paid_until is not None and (_mode(org) == "custom" or not await _owned_by(db, org, obj)):
         paid_until = None           # a custom-billed shop's term is the admin's; a foreign event moves nothing

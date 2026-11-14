@@ -1,12 +1,13 @@
 """A confirmed Stripe subscription payment moves the shop's paid-until date (sub_end) forward.
 
-Owner rule ("Yes to both"): only signature-checked Stripe Billing events on Tekly's own account
-count: ``invoice.paid`` / ``invoice.payment_succeeded`` for a paid invoice, and
-``customer.subscription.updated`` with status ``active``. sub_end becomes the UTC date of the
-subscription's ``current_period_end`` (an invoice's subscription line ``period.end``) and never
-moves back. Each event id applies once (billing_events), every change writes one admin action-log
-row (before/after, event id as target), and a shop locked after its grace opens again at once.
-A failed, refunded or unpaid payment, a non-active status, a bad signature, an unknown customer or
+Owner rule ("Yes to both"; a failed payment never extends): only a signature-checked
+``invoice.paid`` / ``invoice.payment_succeeded`` for an invoice with status ``paid`` counts, on
+Tekly's own Stripe account. sub_end becomes the UTC date of the invoice's subscription line
+``period.end`` and never moves back. ``customer.subscription.updated`` never moves it: at a
+renewal Stripe advances current_period_end before the invoice is charged, and that charge can fail.
+Each event id applies once (billing_events), every change writes one admin action-log row
+(before/after, event id as target), and a shop locked after its grace opens again at once.
+A failed, refunded or unpaid payment, a subscription event, a bad signature, an unknown customer or
 another shop's ids change nothing. The admin's hand edits keep working and can set any date.
 """
 import hashlib
@@ -128,20 +129,37 @@ async def test_newer_invoice_api_shape_is_read_too(client, db):
     assert await _sub_end(db, s["id"]) == _day(31)
 
 
-async def test_active_subscription_update_moves_sub_end(client, db):
-    s = await _shop(client, db, "c1", sub_end=_day(3))
-    await _post(client, _event("customer.subscription.updated", _subscription("c1", _ts(33))))
-    assert await _sub_end(db, s["id"]) == _day(33)
-
-
-async def test_period_end_on_the_item_is_read(client, db):
-    """Newer API versions put current_period_end on the subscription item."""
-    s = await _shop(client, db, "c2", sub_end=_day(3))
-    sub = _subscription("c2", None)
-    del sub["current_period_end"]
-    sub["items"]["data"][0]["current_period_end"] = _ts(40)
+@pytest.mark.parametrize("on_item", [False, True])
+async def test_an_active_subscription_update_never_moves_sub_end(client, db, on_item):
+    """Status and billing_period_end still follow the subscription; sub_end waits for the payment."""
+    n = f"c1{int(on_item)}"
+    s = await _shop(client, db, n, sub_end=_day(3))
+    sub = _subscription(n, _ts(33))
+    if on_item:      # newer API versions put current_period_end on the subscription item
+        del sub["current_period_end"]
+        sub["items"]["data"][0]["current_period_end"] = _ts(33)
     await _post(client, _event("customer.subscription.updated", sub))
-    assert await _sub_end(db, s["id"]) == _day(40)
+    db.expire_all()
+    org = await db.get(Organisation, s["id"])
+    assert org.sub_end == _day(3)
+    assert org.sub_status == "active" and org.billing_period_end == _day(33)
+    assert await _renewals(db, s["id"]) == []
+
+
+async def test_a_renewal_whose_charge_fails_does_not_extend_until_it_is_paid(client, db):
+    """The gap: Stripe advances the period (still active) before charging; the charge fails."""
+    s = await _shop(client, db, "c2", sub_end=_day(1))
+    now = int(time.time())
+    await _post(client, _event("customer.subscription.updated", _subscription("c2", _ts(31)), created=now))
+    await _post(client, _event("invoice.payment_failed", _invoice("c2", _ts(31), status="open"),
+                               created=now + 1))
+    db.expire_all()
+    org = await db.get(Organisation, s["id"])
+    assert org.sub_end == _day(1) and org.sub_status == "past_due"
+    assert await _renewals(db, s["id"]) == []
+    await _post(client, _event("invoice.paid", _invoice("c2", _ts(31)), created=now + 2))   # retry succeeds
+    assert await _sub_end(db, s["id"]) == _day(31)
+    assert len(await _renewals(db, s["id"])) == 1
 
 
 async def test_a_shop_with_no_term_end_gets_one(client, db):
@@ -309,7 +327,7 @@ async def test_a_shop_locked_after_its_grace_unlocks_when_the_payment_lands(clie
 async def test_a_shop_in_grace_loses_the_renew_banner(client, db):
     s = await _shop(client, db, "l2", sub_end=_day(-3))
     assert (await client.get("/api/auth/me", headers=s["h"])).json()["subscription"]["lapsed"] is True
-    await _post(client, _event("customer.subscription.updated", _subscription("l2", _ts(27))))
+    await _post(client, _event("invoice.paid", _invoice("l2", _ts(27))))
     assert (await client.get("/api/auth/me", headers=s["h"])).json()["subscription"]["lapsed"] is False
 
 
