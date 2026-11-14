@@ -226,6 +226,10 @@ class Settings(BaseSettings):
     # decryption tolerates plaintext so rows survive turning encryption on/off.
     TOKEN_ENCRYPTION_KEY: str = ""
 
+    # Owner decision 8: a customer tracking link (/track/{token}) stops working this many days
+    # after its job is closed (services/track_links). One platform default, no per-shop setting.
+    TRACK_LINK_DAYS: int = 90
+
     # -- Web Push (VAPID) — absent keys -> notifications stored, push simulated --
     VAPID_PUBLIC_KEY: str = ""
     VAPID_PRIVATE_KEY: str = ""
@@ -259,6 +263,10 @@ class Settings(BaseSettings):
     # Signs /admin session tokens. Unset: derived from SECRET_KEY with a separate label, so a
     # shop token can never verify as an admin token (and vice versa). Set its own value in production.
     PLATFORM_SECRET_KEY: str = ""
+    # Owner decision 9: an offboarded shop can be hard-purged from /admin this many days after
+    # offboarding, never sooner. Clamped to 30..90 (below 30 counts as 30, above 90 as 90) by
+    # services/shop_purge.purge_after_days. Nothing purges on a schedule.
+    SHOP_PURGE_AFTER_DAYS: int = 30
 
     # -- Derived helpers --
     @property
