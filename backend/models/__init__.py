@@ -344,6 +344,8 @@ class Location(OrgScoped, Base):
 
 class Role(OrgScoped, Base):
     __tablename__ = "roles"
+    __table_args__ = (CheckConstraint("max_discount_pct IS NULL OR (max_discount_pct >= 0 AND max_discount_pct <= 100)",
+                                      name="max_discount_pct_range"),)   # al1a1
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
     name: Mapped[str] = mapped_column(String(100))
@@ -360,6 +362,9 @@ class Role(OrgScoped, Base):
     payroll_scope: Mapped[str] = mapped_column(String(10), default="all", server_default="all")
     payroll_employee_ids: Mapped[Optional[list]] = mapped_column(JSON)
     refund_ceiling: Mapped[Optional[Numeric]] = mapped_column(Money(12, 2))  # Build 108: above this needs approval
+    # al1a1: the largest discount this role may give without approval (NULL = no cap). Enforced by
+    # services/rights.discount_decision (PR C); stored and validated now.
+    max_discount_pct: Mapped[Optional[Numeric]] = mapped_column(Numeric(5, 2))
     # A5: per-status VIEW ACL — order/estimate status keys this role may NOT see
     # (deny-wins, default-allow). Complements the existing transition (set) ACL.
     hidden_status_keys: Mapped[Optional[dict]] = mapped_column(JSON)  # list of OrderStatus.key
@@ -2180,8 +2185,22 @@ class FormLayout(OrgScoped, Base):
     data: Mapped[Optional[list]] = mapped_column(JSON, default=list)
 
 class AuditLog(OrgScoped, Base):
+    """The shop's activity log: one row per change, whatever made it (backend/db/activity.py
+    records every ORM change centrally; services/audit.record adds the curated business rows).
+    Append-only: a database trigger refuses UPDATE (and on Postgres DELETE and TRUNCATE, except
+    retention and the shop purge, see AUDIT_LOG_PG_TRIGGERS)."""
     __tablename__ = "audit_log"
-    __table_args__ = (Index("ix_audit_log_org_created", "org_id", "created_at"),)   # phase 4 perf: hot lookup path
+    __table_args__ = (
+        Index("ix_audit_log_org_created", "org_id", "created_at"),   # phase 4 perf: hot lookup path
+        Index("ix_audit_log_org_loc_created", "org_id", "location_id", "created_at"),
+        Index("ix_audit_log_org_entity", "org_id", "entity_type", "entity_id", "created_at"),
+        Index("ix_audit_log_org_actor_created", "org_id", "actor_id", "created_at"),
+        Index("ix_audit_log_api_key", "api_key_id"),
+        CheckConstraint("actor_type IN ('staff','api_key','webhook','system','admin','customer')",
+                        name="actor_type_valid"),
+        CheckConstraint("source IN ('staff','api','webhook','system','admin','public')",
+                        name="source_valid"),
+    )
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
     actor_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"), index=True)
@@ -2191,6 +2210,61 @@ class AuditLog(OrgScoped, Base):
     diff: Mapped[Optional[dict]] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     client: Mapped[Optional[str]] = mapped_column(String(32), default=current_client)   # which app (core/client_source)
+    # al1a1: who and where (db/activity.context_columns). No FK on api_key_id / location_id: a key
+    # or location can be deleted, and ON DELETE SET NULL would UPDATE an append-only row.
+    actor_type: Mapped[str] = mapped_column(String(16), default="staff", server_default="staff")
+    api_key_id: Mapped[Optional[str]] = mapped_column(String)
+    source: Mapped[str] = mapped_column(String(16), default="staff", server_default="staff")
+    source_detail: Mapped[Optional[str]] = mapped_column(String(60))     # provider or job name
+    location_id: Mapped[Optional[str]] = mapped_column(String)           # NULL = shop-wide
+    subject: Mapped[Optional[str]] = mapped_column(String(120))          # "#1234", snapshotted
+    before: Mapped[Optional[dict]] = mapped_column(JSON)
+    after: Mapped[Optional[dict]] = mapped_column(JSON)
+    reason: Mapped[Optional[str]] = mapped_column(String(500))
+    approver_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
+    ip: Mapped[Optional[str]] = mapped_column(String(64))
+    user_agent: Mapped[Optional[str]] = mapped_column(String(300))
+    request_id: Mapped[Optional[str]] = mapped_column(String(64))
+    pay_keys: Mapped[Optional[list]] = mapped_column(JSON)              # keys holding pay; ["*"] = all
+
+
+# Append-only (al1a1). Dev and tests build tables with create_all, so the triggers ride on the
+# table's after_create; the Alembic migration installs the same. SQLite can't see a per-transaction
+# flag, so there only UPDATE is refused; Postgres also refuses DELETE and TRUNCATE, except a DELETE
+# by retention (rows older than its 30-day minimum) or by the shop purge (an offboarded shop), each
+# of which sets the transaction-local flag tekly.audit_purge first.
+AUDIT_LOG_SQLITE_TRIGGERS = [
+    "CREATE TRIGGER IF NOT EXISTS audit_log_no_update BEFORE UPDATE ON audit_log "
+    "BEGIN SELECT RAISE(ABORT, 'audit_log is append-only'); END",
+]
+AUDIT_LOG_PG_TRIGGERS = [
+    "CREATE OR REPLACE FUNCTION audit_log_append_only() RETURNS trigger AS $$ "
+    "BEGIN "
+    "IF TG_OP = 'DELETE' THEN "
+    "IF current_setting('tekly.audit_purge', true) = 'retention' "
+    "AND OLD.created_at < (now() AT TIME ZONE 'utc') - interval '30 days' THEN RETURN OLD; END IF; "
+    "IF current_setting('tekly.audit_purge', true) = 'shop' AND EXISTS ("
+    "SELECT 1 FROM organisations o WHERE o.id = OLD.org_id AND o.offboarded_at IS NOT NULL) "
+    "THEN RETURN OLD; END IF; "
+    "END IF; "
+    "RAISE EXCEPTION 'audit_log is append-only'; "
+    "END; $$ LANGUAGE plpgsql",
+    "DROP TRIGGER IF EXISTS audit_log_no_change ON audit_log",
+    "CREATE TRIGGER audit_log_no_change BEFORE UPDATE OR DELETE ON audit_log "
+    "FOR EACH ROW EXECUTE FUNCTION audit_log_append_only()",
+    "CREATE OR REPLACE FUNCTION audit_log_no_truncate() RETURNS trigger AS $$ "
+    "BEGIN RAISE EXCEPTION 'audit_log is append-only'; END; $$ LANGUAGE plpgsql",
+    "DROP TRIGGER IF EXISTS audit_log_no_truncate ON audit_log",
+    "CREATE TRIGGER audit_log_no_truncate BEFORE TRUNCATE ON audit_log "
+    "FOR EACH STATEMENT EXECUTE FUNCTION audit_log_no_truncate()",
+]
+for _sql in AUDIT_LOG_SQLITE_TRIGGERS:
+    event.listen(AuditLog.__table__, "after_create", DDL(_sql).execute_if(dialect="sqlite"))
+for _sql in AUDIT_LOG_PG_TRIGGERS:
+    event.listen(AuditLog.__table__, "after_create", DDL(_sql).execute_if(dialect="postgresql"))
+from backend.db.activity import fill_audit_context as _fill_audit_context  # noqa: E402
+
+event.listen(AuditLog, "before_insert", _fill_audit_context)
 
 
 class EventFeedItem(OrgScoped, Base):
