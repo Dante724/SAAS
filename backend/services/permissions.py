@@ -158,6 +158,61 @@ CATALOG = {
 # All valid codes (flat), for validation.
 ALL_CODES = {code for group in CATALOG.values() for code, _ in group}
 
+# ── al1a1: the role-rights framework (security fix wave, PR L) ────────────────────────────────
+# New rights are stored on every role NOW (one data migration, so nobody loses what they use
+# today), but a key only enters CATALOG, and so the role editor, in the PR that enforces it: the
+# editor never shows a switch that does nothing (tests/test_permission_catalog.py).
+# code -> (editor group, plain label, the PR that enforces it and moves it into CATALOG)
+PENDING_CODES: dict[str, tuple[str, str, str]] = {
+    "can_discount_no_approval": ("Sales", "Give discounts without approval", "C"),
+    "can_edit_sale_price_no_approval": ("Sales", "Change prices without approval", "C"),
+    "can_refund_cash": ("Finance", "Refund in cash", "C"),
+    "can_refund_cashless": ("Finance", "Refund by bank transfer", "C"),
+    "can_refund_to_balance": ("Finance", "Refund as store credit", "C"),
+    "can_refund_gift_card": ("Finance", "Refund to a gift card", "C"),
+    "can_export_gift_card_codes": ("Finance", "Export gift-card codes", "C"),
+    "can_override_fx_rate": ("Finance", "Change the exchange rate on a transfer (within 2%)", "C"),
+    "can_export_whole_shop": ("Reports & data", "Export all shop data", "E"),
+    "can_approve_time": ("Payroll", "Approve hours", "D"),
+    # Enforced already (services/activity_view hides pay without it), but PR L changes nothing
+    # anyone can see: the switch appears in the editor with the activity screen.
+    "can_view_pay_in_activity_log": ("Payroll", "See pay amounts in the activity log", "C/E (screen)"),
+}
+# Every code a role may store: the editor's codes plus the pending ones.
+STORED_CODES = ALL_CODES | set(PENDING_CODES)
+
+# Tri-state rights are two booleans: the base code (not "No") and its *_no_approval code.
+#   No = base False; Needs approval = base True, no_approval False; Yes = both True.
+LEVELS: dict[str, tuple[str, str]] = {
+    "sale_discount": ("can_set_discount", "can_discount_no_approval"),
+    "sale_price": ("can_edit_sale_price", "can_edit_sale_price_no_approval"),
+}
+LEVEL_LABELS = {"sale_discount": ("Sales", "Give discounts"), "sale_price": ("Sales", "Change prices")}
+# Numeric limits are role columns. max_discount_pct NULL = the shop's discount approval limit applies.
+LIMITS: dict[str, dict] = {"max_discount_pct": {"group": "Sales", "label": "Max discount %", "min": 0, "max": 100}}
+
+# Owner call 3 (PR L): gift-card code export is the owner's alone. "Full access" roles (and the
+# shop creator's legacy {"all": "write"} role) don't get it unless this is switched on.
+FULL_ACCESS_GETS_GIFT_CARD_EXPORT = False
+_OWNER_ONLY = () if FULL_ACCESS_GETS_GIFT_CARD_EXPORT else ("can_export_gift_card_codes",)
+
+# How each new right is set from what the role has today (the migration and new roles alike).
+# A tuple means all of them.
+FOLLOWS: dict[str, tuple[str, ...]] = {
+    "can_discount_no_approval": ("can_set_discount",),
+    "can_edit_sale_price_no_approval": ("can_edit_sale_price",),
+    "can_refund_cash": ("can_create_returns",),
+    "can_refund_cashless": ("can_create_returns",),
+    "can_refund_to_balance": ("can_create_returns",),
+    "can_refund_gift_card": ("can_create_returns",),
+    "can_override_fx_rate": ("can_transfer_money",),
+    "can_export_whole_shop": ("can_manage_settings", "can_export_clients"),
+    "can_view_pay_in_activity_log": ("can_view_payroll",),
+    "can_approve_time": ("can_manage_payroll",),
+    "can_export_gift_card_codes": (),            # nobody but the owner (owner call 3)
+}
+AL1_CODES = tuple(FOLLOWS)
+
 # Every catalogue code is enforced somewhere; tests/test_permission_catalog.py keeps it that way.
 
 def permission_errors(perms) -> list:
@@ -167,12 +222,15 @@ def permission_errors(perms) -> list:
     if not isinstance(perms, dict):
         return ["permissions must be an object of {code: true|false}"]
     errors = []
-    unknown = sorted(set(perms) - ALL_CODES)
+    unknown = sorted(set(perms) - STORED_CODES)
     if unknown:
         errors.append(f"Unknown permission codes: {unknown}")
-    not_bool = sorted(k for k, v in perms.items() if k in ALL_CODES and not isinstance(v, bool))
+    not_bool = sorted(k for k, v in perms.items() if k in STORED_CODES and not isinstance(v, bool))
     if not_bool:
         errors.append(f"Permission values must be true or false: {not_bool}")
+    for level, (base, direct) in LEVELS.items():
+        if perms.get(base) is False and perms.get(direct) is True:
+            errors.append(f"{direct} needs {base}: a right can't be 'without approval' while it is off")
     return errors
 
 
@@ -225,7 +283,8 @@ TEMPLATES = {
 ROLE_READERS = ("can_manage_roles", "can_manage_employees", "can_view_payroll")
 
 # Codes that were always opt-in (only an explicit True grants them), even for legacy roles.
-OPT_IN = {"can_override_reservation", "can_change_kit_price", "can_use_sense_suggestions", "can_approve_agent_sends"}
+OPT_IN = {"can_override_reservation", "can_change_kit_price", "can_use_sense_suggestions", "can_approve_agent_sends",
+          "can_export_gift_card_codes"}
 
 
 def role_allows(role, perm_key: str) -> bool:
@@ -242,7 +301,7 @@ def role_allows(role, perm_key: str) -> bool:
         return False
     perms = role.permissions or {}
     if not getattr(role, "perms_explicit", False) and perms.get("all") == "write":
-        return True               # the shop creator's legacy "admin" role: everything
+        return perm_key not in _OWNER_ONLY   # the shop creator's legacy "admin" role: everything
     if getattr(role, "perms_explicit", False) or perm_key in OPT_IN:
         return perms.get(perm_key) is True
     return perms.get(perm_key) is not False
@@ -254,13 +313,20 @@ def effective_permissions(role) -> dict:
 
 
 def explicit_permissions(role) -> dict:
-    """Snapshot a role into an allow-list that grants exactly what it grants today."""
-    return effective_permissions(role)
+    """Snapshot a role into an allow-list that grants exactly what it grants today (the stored
+    pending codes included, so a later snapshot can't silently switch one off)."""
+    return {code: role_allows(role, code) for code in sorted(STORED_CODES)}
 
 
 def full_access_permissions() -> dict:
-    """Every code granted, opt-in ones included (the shop creator's admin role)."""
-    return {code: True for code in ALL_CODES}
+    """Every code granted, opt-in ones included (the shop creator's admin role), except what is
+    the owner's alone (owner call 3)."""
+    return {code: code not in _OWNER_ONLY for code in STORED_CODES}
+
+
+def _follow(perms: dict, allows) -> dict:
+    """The al1a1 rights for a role, each from the codes it follows (FOLLOWS)."""
+    return {code: bool(like) and all(allows(c) for c in like) for code, like in FOLLOWS.items()}
 
 
 def make_explicit(role) -> bool:
@@ -280,8 +346,14 @@ def new_role_permissions(template: str | None = None, overrides: dict | None = N
     if template:
         perms = {code: code not in OPT_IN for code in ALL_CODES}
         perms.update(TEMPLATES.get(template, {}))
+        chosen = TEMPLATES.get(template, {})
+        for code, value in _follow(perms, lambda c: perms.get(c) is True).items():
+            if code not in chosen:
+                perms[code] = value
+        if template == "Full access" and FULL_ACCESS_GETS_GIFT_CARD_EXPORT:
+            perms["can_export_gift_card_codes"] = True
     else:
-        perms = {code: False for code in ALL_CODES}
+        perms = {code: False for code in STORED_CODES}
     perms.update({k: bool(v) for k, v in (overrides or {}).items()})
     return perms
 
@@ -351,3 +423,32 @@ def grant_membership_codes(perms: dict, explicit: bool) -> tuple[dict, bool]:
             perms[code] = False
             changed = True
     return perms, changed
+
+
+def grant_al1_codes(perms: dict, explicit: bool) -> tuple[dict, bool]:
+    """Migration al1a1: the new rights, so every role keeps exactly what it uses today except the
+    exploits (listing gift-card codes, any FX rate, pay in the log without payroll rights).
+    Returns (new permissions, changed?).
+
+    - explicit (default-deny) roles: each code is written from the codes it follows (FOLLOWS).
+    - legacy (deny-wins) roles: a code is written False when what it follows is off, so it doesn't
+      default to allowed (gift-card export follows nothing and is OPT_IN: off unless granted).
+    The discount cap (roles.max_discount_pct) starts empty, which means "the shop's discount
+    approval limit applies", exactly today's rule. The shop creator's admin role
+    ({"all": "write"}) is left alone: it has everything but what is the owner's alone."""
+    perms = dict(perms or {})
+    if not explicit and perms.get("all") == "write":
+        return perms, False
+    before = dict(perms)
+
+    def allows(code: str) -> bool:
+        if explicit or code in OPT_IN:
+            return perms.get(code) is True
+        return perms.get(code) is not False
+
+    for code, value in _follow(perms, allows).items():
+        if code in perms:
+            continue
+        if explicit or not value:
+            perms[code] = value
+    return perms, perms != before
