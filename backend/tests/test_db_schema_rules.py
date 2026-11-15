@@ -182,6 +182,11 @@ SOFT_REFS = {
     "organisations.owner_id": CIRCULAR, "organisations.price_type_tickets_id": CIRCULAR,
     "organisations.price_type_sales_id": CIRCULAR, "organisations.price_type_invoices_id": CIRCULAR,
     "organisations.cash_category_tickets_id": CIRCULAR, "organisations.cash_category_sales_id": CIRCULAR,
+    # al1a1: the append-only activity log keeps what it saw. An FK with ON DELETE SET NULL would UPDATE
+    # an append-only row when the key or location is deleted; the request id is a trace label.
+    "audit_log.api_key_id": "the API key that made the change; keys can be deleted, the log row stays",
+    "audit_log.location_id": "where the change happened; a location can be deleted, the log row stays",
+    "audit_log.request_id": "the request's trace id (core/middleware), not a row",
     # migration logs
     "role_permission_backups.org_id": LOG, "tax_stack_backfill_log.org_id": LOG,
     "tax_stack_backfill_log.tax_id": LOG,
@@ -229,7 +234,7 @@ FK_WITHOUT_INDEX = {
         "inbox_messages.author_id", "order_checklist_items.done_by_id", "recommendations.author_id",
         "chat_messages.author_id", "refunds.voided_by_id", "terminal_charges.created_by_id",
         "time_entries.approved_by_id", "asset_product_conversions.created_by_id", "serial_events.created_by_id",
-        "time_entry_audits.actor_id", "calls.employee_id", "memberships.sold_by_id")},
+        "time_entry_audits.actor_id", "calls.employee_id", "memberships.sold_by_id", "audit_log.approver_id")},
     **{k: SETTING for k in (
         "custom_fields.type_id", "label_templates.price_type_id", "locations.legal_entity_id",
         "tax_exceptions.tax_id", "tax_rules.tax_id", "accounts.location_id", "checkin_points.location_id",
