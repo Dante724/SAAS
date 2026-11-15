@@ -151,9 +151,10 @@ async def add_to_column(db, obj, attr: str, delta, *, round_to=q2) -> float:
         return getattr(obj, attr)
     model = type(obj)
     col = getattr(model, attr)
+    # skip_activity: a running balance; what moved it (a payment, a transaction) is recorded.
     await db.execute(update(model).where(model.id == obj.id)
                      .values({attr: func.coalesce(col, 0) + rnd(delta)})
-                     .execution_options(synchronize_session=False))
+                     .execution_options(synchronize_session=False, skip_activity=True))
     await db.refresh(obj, attribute_names=[attr])
     return getattr(obj, attr)
 
