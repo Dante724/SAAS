@@ -78,7 +78,10 @@ async def list_activity(db, viewer, *, entity_type=None, entity_id=None, action=
         if not SCOPED_VIEWERS_SEE_SHOP_WIDE:
             shop_wide = and_(shop_wide, AuditLog.actor_id == viewer.id)
         qy = qy.where(or_(AuditLog.location_id.in_(locs or [""]), shop_wide))
-    for col, val in ((AuditLog.entity_type, entity_type), (AuditLog.entity_id, entity_id),
+    if entity_type:     # the curated rows' name ("client") and the automatic rows' table ("clients")
+        from backend.db.activity import table_for
+        qy = qy.where(AuditLog.entity_type.in_({entity_type, table_for(entity_type) or entity_type}))
+    for col, val in ((AuditLog.entity_id, entity_id),
                      (AuditLog.action, action), (AuditLog.actor_id, actor_id),
                      (AuditLog.source, source), (AuditLog.location_id, location_id)):
         if val:

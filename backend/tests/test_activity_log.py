@@ -39,13 +39,13 @@ async def test_staff_change_is_logged_with_context(client, db):
     r = await client.patch(f"/api/clients/{cid}", json={"phone": "+15559876"},
                            headers={**h, "User-Agent": "pytest-ua/1", "X-Request-ID": "req-abc"})
     assert r.status_code == 200, r.text
-    rows = [x for x in await _rows(db, org, entity_type="client", entity_id=cid) if x.action == "client.updated"]
+    rows = [x for x in await _rows(db, org, entity_type="clients", entity_id=cid) if x.action == "client.updated"]
     assert len(rows) == 1
     row = rows[0]
     assert row.actor_id == me["id"] and row.actor_type == "staff" and row.source == "staff"
     assert row.user_agent == "pytest-ua/1" and row.request_id == "req-abc" and row.ip
     assert row.before == {"phone": "•••0111"} and row.after == {"phone": "•••9876"}
-    created = [x for x in await _rows(db, org, entity_type="client", entity_id=cid) if x.action == "client.created"]
+    created = [x for x in await _rows(db, org, entity_type="clients", entity_id=cid) if x.action == "client.created"]
     assert len(created) == 1 and created[0].after["name"] == "Dana" and created[0].after["phone"] == "•••0111"
 
 
@@ -77,7 +77,7 @@ async def test_token_webhook_is_logged_as_webhook(client, db):
         "provider": "simulated", "direction": "inbound", "from_number": "+15559876543",
         "to_number": "+15550000000", "status": "ringing"}, headers={"X-Webhook-Token": secret})
     assert r.status_code == 201, r.text
-    rows = await _rows(db, org, entity_type="call")
+    rows = await _rows(db, org, entity_type="calls")
     assert rows and all(x.source == "webhook" and x.actor_type == "webhook" and x.actor_id is None for x in rows)
     assert rows[0].source_detail == "token webhook"
 
@@ -112,7 +112,7 @@ async def test_scheduled_job_is_logged_as_system(client, db):
         await scheduled._per_shop("tag-sweep", [org], make_tag)
 
     assert await run_exclusive("tag-sweep", job)
-    rows = await _rows(db, org, entity_type="tag")
+    rows = await _rows(db, org, entity_type="tags")
     assert len(rows) == 1
     assert rows[0].source == "system" and rows[0].source_detail == "tag-sweep"
     assert rows[0].actor_id is None and rows[0].actor_type == "system"
@@ -150,7 +150,7 @@ async def test_savepoint_rollback_drops_its_changes(client, db):
     async with db.begin_nested():
         db.add(Tag(org_id=org, name="Kept"))
     await db.commit()
-    rows = await _rows(db, org, entity_type="tag")
+    rows = await _rows(db, org, entity_type="tags")
     assert [x.after["name"] for x in rows] == ["Kept"]
 
 
@@ -166,25 +166,27 @@ async def test_rollback_and_create_then_delete_log_nothing(client, db):
     await db.flush()
     await db.delete(t)
     await db.commit()
-    assert await _rows(db, org, entity_type="tag") == []
+    assert await _rows(db, org, entity_type="tags") == []
 
 
 # 8 ─ sessions, retry keys and last-used stamps are not activity; secrets are never stored
 @pytest.mark.asyncio
 async def test_noise_skipped_and_secrets_hidden(client, db):
     h, org = await _owner(client)
-    assert await _rows(db, org, entity_type="auth_session") == []
+    assert await _rows(db, org, entity_type="auth_sessions") == []
     r = await client.post("/api/api-keys", json={"name": "k", "scopes": ["contacts:read"]}, headers=h)
     key = r.json()
-    n = len(await _rows(db, org, entity_type="api_key"))
+    async def keys():
+        return [x for x in await _rows(db, org) if x.entity_type in ("api_key", "api_keys")]
+    n = len(await keys())
     assert (await client.get("/api/v2/contacts", headers={"Authorization": f"Bearer {key['key']}"})).status_code == 200
-    assert len(await _rows(db, org, entity_type="api_key")) == n      # last_used_at is not activity
-    rows = await _rows(db, org, entity_type="api_key")
+    assert len(await keys()) == n      # last_used_at is not activity
+    rows = await keys()
     blob = repr([(x.before, x.after, x.diff) for x in rows])
     assert key["key"] not in blob
     created = [x for x in rows if x.after and "key_hash" in x.after]
     assert created and all(x.after["key_hash"] == "[changed]" for x in created)
-    rows = await _rows(db, org, entity_type="organisation")
+    rows = await _rows(db, org, entity_type="organisations")
     assert all((x.after or {}).get("webhook_secret") in (None, "[changed]") for x in rows)
 
 
@@ -224,7 +226,7 @@ async def test_bulk_update_logged_add_to_column_not(client, db):
     one_id = one.id
     await add_to_column(db, one, "balance", 5)
     await db.commit()
-    assert [x for x in await _rows(db, org, entity_type="client")
+    assert [x for x in await _rows(db, org, entity_type="clients")
             if "balance" in (x.after or {}) and x.action != "client.created"] == []
     # an update naming one row is that row's change
     await db.execute(update(Client).where(Client.id == one_id).values(notes="one")
@@ -275,7 +277,7 @@ async def test_annotate_reason_and_approver(client, db):
     db.add(t)
     activity.annotate(db, t, reason="Customer asked", approver_id=me["id"])
     await db.commit()
-    (row,) = await _rows(db, org, entity_type="tag")
+    (row,) = await _rows(db, org, entity_type="tags")
     assert row.reason == "Customer asked" and row.approver_id == me["id"]
 
 
@@ -334,3 +336,29 @@ def test_unlogged_raw_writes_are_listed():
             if hits:
                 found.add(rel)
     assert found <= set(UNLOGGED_WRITES), f"raw writes the activity log can't see: {sorted(found - set(UNLOGGED_WRITES))}"
+
+
+# an explicit record whose row's location needs a lookup (its parent isn't loaded): the claim runs
+# on the sync session, never as bare IO from async code (it used to 500 refund deletes)
+@pytest.mark.asyncio
+async def test_explicit_record_on_a_child_row_looks_up_its_location(client, db):
+    from backend.models import Location, Order, OrderLine
+    from backend.services import audit
+    h, org = await _owner(client)
+    me = await _me(client, h)
+    cid = (await client.post("/api/clients", json={"name": "Loc"}, headers=h)).json()["id"]
+    oid = (await client.post("/api/orders", json={"client_id": cid}, headers=h)).json()["id"]
+    loc = (await db.execute(select(Order.location_id).where(Order.id == oid))).scalar_one()
+    db.expunge_all()
+    line = OrderLine(order_id=oid, org_id=org, line_type="labour", description="L", qty=1, unit_price=1)
+    db.add(line)
+    await db.commit()
+    db.expunge_all()     # the order is not in the identity map: its location must be queried
+    line = (await db.execute(select(OrderLine).where(OrderLine.order_id == oid))).scalars().first()
+    line.description = "Changed"
+    await audit.record(db, org_id=org, actor_id=me["id"], action="order_line.edit",
+                       entity_type="order_line", entity_id=line.id, diff={"description": "Changed"})
+    await db.commit()
+    (row,) = await _rows(db, org, action="order_line.edit")
+    assert row.after == {"description": "Changed"} and row.location_id == loc
+    assert loc is None or (await db.execute(select(Location.id).where(Location.id == loc))).scalar_one()

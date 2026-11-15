@@ -21,6 +21,11 @@ How it works (the same session-hook pattern as db/actors.py and db/tenancy.py):
 5. An explicit ``services.audit.record`` for the same row in the same transaction ABSORBS the
    automatic change (``claim``): one row, with the explicit action and diff plus before/after.
 
+Automatic rows are told apart from the curated ones that existing code reads by name: their action
+is past tense (``client.updated``, never ``client.update``) and their entity_type is the TABLE
+(``clients``), so a reader of "the shift's trail" (entity_type "shift") or of "order.create" sees
+exactly what it saw before. The activity list matches both (services/activity_view).
+
 Who and where come from ``session.info`` (actor_id from get_current_employee; api_key_id from the
 API key check) and from core/activity_context (source, IP, user agent; the request id from
 core/middleware). Outside a request and a job, the source is "system".
@@ -600,7 +605,7 @@ def _rows(session: Session, segs: list) -> list[dict]:
             diff = {**(diff or {}), "_truncated": True}
         pay = policy.pay_keys_for(table, set(before) | set(after))
         rows.append({
-            "id": _uuid(), "org_id": c["org_id"], "action": action[:100], "entity_type": c["entity"][:50],
+            "id": _uuid(), "org_id": c["org_id"], "action": action[:100], "entity_type": table[:50],
             "entity_id": c["pk"], "diff": diff, "created_at": now, "client": current_client(),
             **ctx, "location_id": loc, "subject": c.get("subject"),
             "before": before or None, "after": after or None,

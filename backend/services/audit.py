@@ -34,7 +34,8 @@ async def record(db, *, org_id: str, actor_id: Optional[str], action: str,
     from backend.db import activity
     await db.flush()
     session = db.sync_session
-    claimed = activity.claim(session, entity_type, entity_id)
+    # run_sync: the claim may look up the row's location (a query on the sync session)
+    claimed = await db.run_sync(lambda s: activity.claim(s, entity_type, entity_id))
     try:
         async with db.begin_nested():
             row = AuditLog(org_id=org_id, actor_id=actor_id, action=action,

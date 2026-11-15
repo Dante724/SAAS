@@ -101,7 +101,9 @@ def render(row, names: dict, can_pay: bool, currency: str | None = None,
     who = actor_text(row, names, key_names)
     action = row.action or ""
     ctx = {"currency": currency, "names": names}
-    entity = entity_label(row.entity_type)
+    head0, _, verb0 = action.rpartition(".")
+    auto = verb0 in ("created", "updated", "deleted") or verb0.startswith("bulk_")
+    entity = entity_label(head0 if auto and head0 else row.entity_type)   # auto rows: entity_type is the table
     if action in TEMPLATES:
         text = TEMPLATES[action](row, who, ctx)
     else:
