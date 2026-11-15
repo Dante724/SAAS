@@ -278,6 +278,9 @@ TEMPLATES = {
 }
 
 
+if FULL_ACCESS_GETS_GIFT_CARD_EXPORT:   # owner call 3 flipped: new "Full access" roles get it too
+    TEMPLATES["Full access"]["can_export_gift_card_codes"] = True
+
 # Who may read the role list (the role editor, the invite form, payroll's per-role filter). A
 # technician read every role's permissions (QA 31 Oct 2026); their own come from /auth/me.
 ROLE_READERS = ("can_manage_roles", "can_manage_employees", "can_view_payroll")
@@ -302,6 +305,11 @@ def role_allows(role, perm_key: str) -> bool:
     perms = role.permissions or {}
     if not getattr(role, "perms_explicit", False) and perms.get("all") == "write":
         return perm_key not in _OWNER_ONLY   # the shop creator's legacy "admin" role: everything
+    if perm_key in FOLLOWS and perm_key not in perms:
+        # al1a1: a new right the role has no value for (a role made after the migration, which keeps
+        # new_role_permissions' contract) is what it follows today; gift-card export follows nothing.
+        like = FOLLOWS[perm_key]
+        return bool(like) and all(role_allows(role, c) for c in like)
     if getattr(role, "perms_explicit", False) or perm_key in OPT_IN:
         return perms.get(perm_key) is True
     return perms.get(perm_key) is not False
@@ -319,9 +327,9 @@ def explicit_permissions(role) -> dict:
 
 
 def full_access_permissions() -> dict:
-    """Every code granted, opt-in ones included (the shop creator's admin role), except what is
-    the owner's alone (owner call 3)."""
-    return {code: code not in _OWNER_ONLY for code in STORED_CODES}
+    """Every code granted, opt-in ones included (the shop creator's admin role). The owner has
+    every right anyway (auth.is_shop_owner), the pending ones included."""
+    return {code: True for code in ALL_CODES}
 
 
 def _follow(perms: dict, allows) -> dict:
@@ -346,14 +354,8 @@ def new_role_permissions(template: str | None = None, overrides: dict | None = N
     if template:
         perms = {code: code not in OPT_IN for code in ALL_CODES}
         perms.update(TEMPLATES.get(template, {}))
-        chosen = TEMPLATES.get(template, {})
-        for code, value in _follow(perms, lambda c: perms.get(c) is True).items():
-            if code not in chosen:
-                perms[code] = value
-        if template == "Full access" and FULL_ACCESS_GETS_GIFT_CARD_EXPORT:
-            perms["can_export_gift_card_codes"] = True
     else:
-        perms = {code: False for code in STORED_CODES}
+        perms = {code: False for code in ALL_CODES}
     perms.update({k: bool(v) for k, v in (overrides or {}).items()})
     return perms
 

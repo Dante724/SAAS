@@ -7,7 +7,7 @@ import json
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -100,7 +100,7 @@ class RoleIn(BaseModel):
     hidden_status_keys: list[str] = []   # A5: order/estimate status keys this role can't view
     home_feed_sources: list[str] = []    # Home-feed signals this role sees ([] = all)
     home_route: Optional[str] = None      # landing page for this role ("" / None = Home)
-    max_discount_pct: Optional[float] = None  # al1a1: None = the shop's discount approval limit
+    max_discount_pct: Optional[float] = Field(None, ge=0, le=100)  # al1a1: None = the shop's approval limit
 
 
 _SCOPE_FIELDS = ("location_scope", "location_ids", "contact_scope", "order_scope", "warehouse_scope",

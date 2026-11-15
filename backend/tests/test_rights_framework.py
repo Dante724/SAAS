@@ -23,7 +23,9 @@ def _role(perms, explicit=True, **cols):
 # 20 ─ levels, values and the discount decision
 def test_levels_values_and_discount_decision():
     assert role_level(_role({"can_set_discount": False}), "sale_discount") == "deny"
-    assert role_level(_role({"can_set_discount": True}), "sale_discount") == "approval"
+    assert role_level(_role({"can_set_discount": True, "can_discount_no_approval": False}), "sale_discount") == "approval"
+    # no value for the new half yet: it follows today's right (a role made after the migration)
+    assert role_level(_role({"can_set_discount": True}), "sale_discount") == "allow"
     assert role_level(_role({"can_set_discount": True, "can_discount_no_approval": True}), "sale_discount") == "allow"
     # the invalid pair reads as "No"
     assert role_level(_role({"can_set_discount": False, "can_discount_no_approval": True}), "sale_discount") == "deny"
@@ -200,18 +202,24 @@ def test_catalog_shows_only_enforced_rights():
     # enforced by the activity list, but not in the editor yet: PR L has no visible change
     assert "can_view_pay_in_activity_log" in P.PENDING_CODES
     assert P.STORED_CODES == P.ALL_CODES | set(P.PENDING_CODES)
-    blank = P.new_role_permissions()
-    assert set(blank) == P.STORED_CODES and not any(blank.values())
-    mgr = P.new_role_permissions("Manager")
-    assert all(mgr[c] for c in P.PENDING_CODES if c != "can_export_gift_card_codes")
-    assert mgr["can_export_gift_card_codes"] is False
-    tech = P.new_role_permissions("Specialist")
-    assert tech["can_view_pay_in_activity_log"] is False and tech["can_refund_cash"] is False
-    assert tech["can_approve_time"] is False and tech["can_discount_no_approval"] is False
-    assert tech["can_edit_sale_price_no_approval"] is tech["can_edit_sale_price"]
-    full = P.full_access_permissions()
-    assert full["can_export_gift_card_codes"] is P.FULL_ACCESS_GETS_GIFT_CARD_EXPORT
-    assert full["can_refund_cash"] is True
+    # new_role_permissions keeps its contract (the editor's codes only); a role with no value for a
+    # new right reads it from what it follows (role_allows), so roles made between PRs need nothing
+    assert set(P.new_role_permissions()) == P.ALL_CODES
+
+    def role(perms):
+        return SimpleNamespace(permissions=perms, perms_explicit=True)
+    mgr = role(P.new_role_permissions("Manager"))
+    assert all(P.role_allows(mgr, c) for c in P.PENDING_CODES if c != "can_export_gift_card_codes")
+    assert not P.role_allows(mgr, "can_export_gift_card_codes")
+    tech = role(P.new_role_permissions("Specialist"))
+    for c in ("can_view_pay_in_activity_log", "can_refund_cash", "can_approve_time", "can_discount_no_approval"):
+        assert not P.role_allows(tech, c), c
+    assert P.role_allows(tech, "can_edit_sale_price_no_approval") is P.role_allows(tech, "can_edit_sale_price")
+    full = role(P.new_role_permissions("Full access"))
+    assert not P.role_allows(full, "can_export_gift_card_codes") and P.role_allows(full, "can_refund_cash")
+    assert not P.role_allows(role(P.new_role_permissions()), "can_refund_cash")
+    # a stored value wins over the default
+    assert not P.role_allows(role({**P.new_role_permissions("Manager"), "can_refund_cash": False}), "can_refund_cash")
 
 
 def test_snapshot_keeps_pending_rights():
