@@ -19,7 +19,7 @@ async def _make(client, h, name="Zap"):
 @pytest.mark.asyncio
 async def test_rotated_key_starts_with_tk(client, tenant):
     made = await _make(client, tenant)
-    r = await client.post(f"/api/api-keys/{made['id']}/rotate", headers=tenant)
+    r = await client.post(f"/api/api-keys/{made['id']}/rotate", json={"password": "pw-test-12345"}, headers=tenant)
     assert r.status_code == 200, r.text
     assert r.json()["key"].startswith("tk_"), r.json()
 

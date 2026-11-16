@@ -307,7 +307,7 @@ async def test_mpn_needs_manage_inventory(client):
 async def test_mpn_in_public_api(client):
     H, _, _ = await _register(client)
     p = await _product(client, H, mpn="API-MPN")
-    key = (await client.post("/api/api-keys", json={"name": "zap", "scopes": "*"}, headers=H)).json()
+    key = (await client.post("/api/api-keys", json={"name": "zap", "scopes": "*", "password": "pw-test-12345"}, headers=H)).json()
     key = key.get("key") or key.get("token") or key.get("plaintext")
     auth = {"Authorization": f"Bearer {key}"}
     one = (await client.get(f"/api/v1/products/{p['id']}", headers=auth)).json()["data"]

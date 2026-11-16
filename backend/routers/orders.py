@@ -1828,10 +1828,11 @@ def _gate(code: str, message: str, status_code: int = 409, **extra) -> HTTPExcep
 class ApiActor:
     """A public API key changing an order (API v2), in place of the signed-in employee.
 
-    It has no employee id and no role: the key's own scope (orders:write) is its permission for
-    the whole shop, so the employee-only checks (record scope, "Edit the closed ticket") don't
-    apply, and status transfer rules apply as for a role with no rules of its own (only the
-    shop's all-roles rules). Every other gate and side effect is the app's, unchanged."""
+    PR B (owner decision 2): the key acts as its creator. ``id`` and ``role_id`` are the creator's,
+    so permission checks (has_perm) and status transfer rules are the creator's role's, and a
+    comment is written as them. Record scope doesn't apply: a key's creator always sees the whole
+    shop (SEC-09, services/apikeys.creator_key_block). Every other gate and side effect is the
+    app's, unchanged."""
     org_id: str
     api_key_id: str
     id: Optional[str] = None
@@ -1849,6 +1850,9 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
     arguments so both callers share one code path."""
     data = StatusChange(status=new_status, note=note, reason=reason, comment=comment, allow_unpaid=allow_unpaid)
     via_api = isinstance(current, ApiActor)
+    # A key acts as its creator for rights and transfer rules (PR B), but its rows name the key, not
+    # a person (PR L: db/actors.py would otherwise stamp the creator as having done it).
+    _me_id = None if via_api else current.id
     if not via_api:
         await _guard_order_access(db, current, order)
     # Resolve the target status from the configurable status table, scoped to this
@@ -1878,7 +1882,7 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
             from backend.models import OrderComment as _SameOC   # (OrderComment is local further down)
             from backend.routers.feed import default_visibility
             _vis = await default_visibility(db, current.org_id, "comment") == "client"
-            db.add(_SameOC(order_id=order.id, author_id=current.id, body=data.comment.strip(),
+            db.add(_SameOC(order_id=order.id, author_id=_me_id, body=data.comment.strip(),
                            visible_to_client=_vis))
             saved_note = True
         if (data.note or "").strip():
@@ -2043,7 +2047,7 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
         from backend.models import OrderComment as _OC
         from backend.routers.feed import default_visibility
         _vis = await default_visibility(db, current.org_id, "comment") == "client"
-        db.add(_OC(order_id=order.id, author_id=current.id, body=data.comment.strip(), visible_to_client=_vis))
+        db.add(_OC(order_id=order.id, author_id=_me_id, body=data.comment.strip(), visible_to_client=_vis))
     prev = order.status
     prev_terminal = (await db.execute(select(OrderStatus.is_terminal).where(
         OrderStatus.org_id == current.org_id, OrderStatus.key == prev,
@@ -2068,7 +2072,7 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
             raise HTTPException(403, f"The customer still owes {fmt(order.written_off)} on this job. Dropping it "
                                      "writes that off, so a manager with finance access has to do it.")
     if q2(float(order.written_off or 0)) != _was_written_off:
-        await _audit_wo(db, org_id=current.org_id, actor_id=current.id, action="order.write_off",
+        await _audit_wo(db, org_id=current.org_id, actor_id=_me_id, action="order.write_off",
                         entity_type="order", entity_id=order.id,
                         diff={"amount": q2(float(order.written_off or 0)), "previous": _was_written_off,
                               "reason": order.cancel_reason if is_dropping else None})
@@ -2077,7 +2081,7 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
         await cancel_open_pay_links(db, order)
     order.status_entered_at = now_utc()
     from backend.services.audit import record as _audit_sc
-    await _audit_sc(db, org_id=current.org_id, actor_id=current.id, action="order.status_change",
+    await _audit_sc(db, org_id=current.org_id, actor_id=_me_id, action="order.status_change",
                     entity_type="order", entity_id=order.id,
                     diff={"status": [_prev_status, data.status],
                           **({"via_api_key": current.api_key_id} if via_api else {})})   # for status time-limit tracking
@@ -2119,7 +2123,7 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
                 _from = order.created_at
             order.warranty_until = (_from + timedelta(days=wdays)).date()
     log = OrderStatusLog(order_id=order.id, from_status=prev, to_status=data.status,
-                         changed_by_id=current.id, note=data.note)
+                         changed_by_id=_me_id, note=data.note)
     db.add(log)
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "order", order.id,
@@ -2128,7 +2132,7 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
     # entering it; the next require_checklist / close gate waits for them).
     if prev != data.status:
         from backend.routers.checklists import auto_attach_for_status
-        for _title in await auto_attach_for_status(db, order, data.status, author_id=current.id):
+        for _title in await auto_attach_for_status(db, order, data.status, author_id=_me_id):
             await log_system_event(db, current.org_id, "order", order.id, f"Checklist attached: {_title}")
 
     # Phase B.7: asset auto-movement between zones driven by the status
@@ -2198,7 +2202,7 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
                      else f"Order {order.order_number} reopened")
             await post_contact_ledger(
                 db, current.org_id, order.client_id, "charge", _delta,
-                note=_note, ref_type="order", ref_id=order.id, created_by_id=current.id)
+                note=_note, ref_type="order", ref_id=order.id, created_by_id=_me_id)
 
     # (Preview: the dropped-job write-off above, from workstream B, is the one in charge.)
 
@@ -2211,7 +2215,7 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
     _ev = "closed" if is_closing else "status_changed"
     _pushes: list = []
     await _nr.queue_order_event(db, org_id=current.org_id, order_id=order.id, event=_ev,
-                                status_key=data.status, actor_id=current.id, push_later=_pushes)
+                                status_key=data.status, actor_id=_me_id, push_later=_pushes)
 
     # Re-review N7: the status webhooks (outbox rows, POSTed after the commit) and the feedback
     # request are saved in THIS transaction too, so a crash right after the commit can't keep the
@@ -2291,7 +2295,7 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
                      kind="schedule.changed", title=f"{order.order_number} \u2192 {data.status}",
                      body="Status updated", deep_link=f"/tech#/order/{order.id}")
 
-    if order.assigned_to_id and order.assigned_to_id != current.id:
+    if order.assigned_to_id and order.assigned_to_id != _me_id:
         await _order_side_effect(db, order, "status push to the technician", tech_push, *reload)
 
     # Estimate auto-conversion: entering a status flagged converts_to_order
@@ -3089,6 +3093,8 @@ async def payment_link(
     this order, return it instead of minting a new URL. Pass regenerate=true to
     revoke the old one and issue a fresh link."""
     await assert_perm(db, current, "can_create_payment_links")
+    from backend.services.stepup import assert_payment_pin
+    await assert_payment_pin(db, current)   # PR B (L1): Tekly Go's PIN, checked by the server
     from backend.config import settings
     from backend.models import PaymentIntent
     from backend.services import payments as pay
@@ -3211,6 +3217,9 @@ async def finish_order(
     """B11: take the payment and finish the job in one step (Tekly Go's "Finish & take").
     Every close gate runs before any money moves, and the payment and the close save in one
     commit: if the job can't close, no money is taken; if the payment fails, the job stays open."""
+    if data.payment:
+        from backend.services.stepup import assert_payment_pin
+        await assert_payment_pin(db, current)   # PR B (L1): Tekly Go's PIN, before the key is claimed
     from backend.services.idempotency import idem_begin
     claim = await idem_begin(db, current.org_id, request, "orders.finish")
     if claim.replay is not None:

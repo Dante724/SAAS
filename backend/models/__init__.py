@@ -402,7 +402,9 @@ class EmployeeGroup(OrgScoped, Base):
 class Employee(OrgScoped, Base):
     __tablename__ = "employees"
     # Sign-in emails are case-insensitive (migration ls144r3); the app stores them lowercase.
-    __table_args__ = (Index("uq_employees_email_lower", text("lower(email)"), unique=True),)
+    __table_args__ = (Index("uq_employees_email_lower", text("lower(email)"), unique=True),
+                      CheckConstraint("mfa_fail_count >= 0", name="mfa_fail_count_nonneg"),     # sb01a
+                      CheckConstraint("pw_fail_count >= 0", name="pw_fail_count_nonneg"))       # sb01a
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
     location_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("locations.id"))
@@ -446,6 +448,15 @@ class Employee(OrgScoped, Base):
     # user can't authenticate (both null = always allowed).
     access_start: Mapped[Optional[date]] = mapped_column(Date)
     access_end: Mapped[Optional[date]] = mapped_column(Date)
+    # sb01a (security fix wave PR B, services/lockout): wrong 2-step codes and wrong password
+    # re-checks, counted on the account (not in the rate limiter) so the lock is checked BEFORE a
+    # code or password is, survives a cache flush, and only a success resets it.
+    mfa_fail_count: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"), nullable=False)
+    mfa_last_fail_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    mfa_locked_until: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    pw_fail_count: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"), nullable=False)
+    pw_window_start: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    pw_locked_until: Mapped[Optional[datetime]] = mapped_column(DateTime)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     org: Mapped["Organisation"] = relationship(back_populates="employees")
     location: Mapped[Optional["Location"]] = relationship(back_populates="employees")
@@ -649,6 +660,12 @@ class AuthSession(OrgScoped, Base):
     revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     revoked_by: Mapped[Optional[str]] = mapped_column(String)
     revoke_reason: Mapped[Optional[str]] = mapped_column(String(20))  # self | other | admin | limit | everywhere
+    # sb01a (PR B): which app signed in ("go" = Tekly Go, from X-Tekly-Client), when this sign-in
+    # last passed a 2-step code (a step-up counts for 10 minutes), and until when the Go payment PIN
+    # is fresh (slides forward with use, like the app's 5-minute idle rule; services/stepup).
+    client: Mapped[Optional[str]] = mapped_column(String(10))
+    mfa_verified_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    pin_fresh_until: Mapped[Optional[datetime]] = mapped_column(DateTime)
 
 
 class OrderStatus(Base):
@@ -3352,6 +3369,8 @@ class ApiKey(OrgScoped, Base):
     previous_key_hash: Mapped[Optional[str]] = mapped_column(String(64), index=True)
     previous_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     rotated_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    # sb01a (PR B): who rotated it last. created_by_id never changes: the key acts as its creator.
+    rotated_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
 
 
 class PaymentIntent(OrgScoped, Base):

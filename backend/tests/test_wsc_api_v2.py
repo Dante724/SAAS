@@ -14,6 +14,8 @@ REPO = Path(__file__).resolve().parents[2]
 
 async def key(client, h, scopes="read,write", rate=None):
     body = {"name": "k", "scopes": scopes}
+    if "write" in scopes.split(",") or "*" in scopes:
+        body["password"] = "pw-test-12345"    # PR B: the owner confirms a full-access key
     if rate:
         body["rate_limit_per_min"] = rate
     r = await client.post("/api/api-keys", json=body, headers=h)

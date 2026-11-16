@@ -31,7 +31,7 @@ async def _events(db, org_id):
 
 
 async def _key(client, h):
-    r = await client.post("/api/api-keys", json={"name": "zap", "scopes": "*"}, headers=h)
+    r = await client.post("/api/api-keys", json={"name": "zap", "scopes": "*", "password": "pw-test-12345"}, headers=h)
     body = r.json()
     return {"Authorization": f"Bearer {body.get('key') or body.get('token')}"}
 

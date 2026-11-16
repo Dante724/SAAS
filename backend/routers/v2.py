@@ -41,12 +41,14 @@ API_VERSION = "2.0"
 _ID = Field(None, min_length=1, max_length=64)
 
 
-def R(resource: str):
-    return Depends(require_scope("read", resource))
+def R(resource: str, **perm):
+    return Depends(require_scope("read", resource, **perm))
 
 
-def W(resource: str):
-    return Depends(require_scope("write", resource))
+def W(resource: str, **perm):
+    """`perm="..."` when this route's staff twin needs a different right than the resource's default
+    (services/apikeys.ROUTE_PERMS): the key's creator's role must allow it (PR B)."""
+    return Depends(require_scope("write", resource, **perm))
 
 
 async def _paged(db, model, org_id: str, page: int, size: int, *conds, order=None):
@@ -92,7 +94,11 @@ RESOURCE_PATHS = ("contacts", "inquiries", "inquiry_types", "tags", "services", 
             description="Any valid key may call it. It shows only the key's own shop and scopes.")
 async def index(p: ApiPrincipal = Depends(any_api_key)):
     base = "/api/v2"
+    from backend.services.apikeys import denied_by_role
     return {"data": {"version": API_VERSION, "org_id": p.org_id, "scopes": sorted(p.scopes),
+                     # PR B: the key acts as its creator; what their role doesn't allow is refused (403).
+                     "acts_as": {"id": p.actor.id, "name": p.actor.creator.name} if p.actor else None,
+                     "denied_by_role": denied_by_role(p),
                      "resources": {n: f"{base}/{n.replace('_', '-')}" for n in RESOURCE_PATHS},
                      "v1": "/api/v1", "docs": f"{base}/openapi.json", "openapi": f"{base}/openapi.json"}}
 
@@ -572,7 +578,7 @@ async def create_product(data: ProductIn, db: AsyncSession = Depends(get_db), p:
 
 @router.patch("/products/{pid}", summary="Update a product")
 async def update_product(pid: str, data: ProductPatch, db: AsyncSession = Depends(get_db),
-                         p: ApiPrincipal = W("products")):
+                         p: ApiPrincipal = W("products", perm="can_edit_products")):
     row = await lsvc.own(db, Part, pid, p.org_id, "Product")
     _guard_cost_write(p, data)
     changes = data.model_dump(exclude_unset=True)

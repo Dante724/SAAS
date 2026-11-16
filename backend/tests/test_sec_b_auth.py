@@ -282,7 +282,7 @@ async def _go_owner_with_pin(client, db):
     assert (await client.post("/api/auth/pin", headers=h, json={"pin": "2580", "password": PW})).status_code == 200
     r = await _login(client, email, headers=GO)
     assert r.status_code == 200, r.text
-    return {"Authorization": f"Bearer {r.json()['access_token']}", **GO}, h, emp
+    return {"Authorization": f"Bearer {r.json()['access_token']}", **GO}, h, emp.id
 
 
 async def _job(client, h):
@@ -296,7 +296,7 @@ async def _pay(client, h, oid):
 
 @pytest.mark.asyncio
 async def test_payment_needs_server_pin_on_go_session(client, db):
-    gh, web, emp = await _go_owner_with_pin(client, db)
+    gh, web, emp_id = await _go_owner_with_pin(client, db)
     oid = await _job(client, web)
     r = await _pay(client, gh, oid)
     assert r.status_code == 403 and r.json()["detail"]["code"] == "pin_required", r.text
@@ -306,7 +306,7 @@ async def test_payment_needs_server_pin_on_go_session(client, db):
     assert r.status_code != 403, r.text
     # Idle past the window (no request for 5 minutes): asked again.
     db.expire_all()
-    row = (await db.execute(select(AuthSession).where(AuthSession.employee_id == emp.id, AuthSession.client == "go"))).scalar_one()
+    row = (await db.execute(select(AuthSession).where(AuthSession.employee_id == emp_id, AuthSession.client == "go"))).scalar_one()
     row.pin_fresh_until = datetime.utcnow() - timedelta(seconds=1)
     await db.commit()
     r = await _pay(client, gh, oid)
@@ -318,16 +318,17 @@ async def test_payment_needs_server_pin_on_go_session(client, db):
 @pytest.mark.asyncio
 async def test_go_pin_window_slides_with_use(client, db):
     from backend.services import stepup
-    gh, _, emp = await _go_owner_with_pin(client, db)
+    gh, _, emp_id = await _go_owner_with_pin(client, db)
     assert (await client.post("/api/auth/pin/verify", headers=gh, json={"pin": "2580"})).status_code == 200
     db.expire_all()
-    row = (await db.execute(select(AuthSession).where(AuthSession.employee_id == emp.id, AuthSession.client == "go"))).scalar_one()
+    row = (await db.execute(select(AuthSession).where(AuthSession.employee_id == emp_id, AuthSession.client == "go"))).scalar_one()
     # 4 minutes later, a request: the window moves forward to 5 minutes from now.
+    rid = row.id
     row.pin_fresh_until = datetime.utcnow() + timedelta(minutes=1)
     await db.commit()
     assert (await client.get("/api/auth/me", headers=gh)).status_code == 200
     db.expire_all()
-    row = await db.get(AuthSession, row.id)
+    row = await db.get(AuthSession, rid)
     assert row.pin_fresh_until > datetime.utcnow() + stepup.PIN_IDLE - timedelta(seconds=5)
 
 

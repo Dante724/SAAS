@@ -373,18 +373,25 @@ async def test_list_says_who_the_key_acts_as(client, db):
 
 # ── The route-permission table covers every key route ──────────────────────────────────────────
 def test_route_perm_table_is_complete():
-    from fastapi.routing import APIRoute
-
     from backend.services.apikeys import route_perm_for
+    from backend.tests.test_route_permission_gate import _walk
     from main import app
+
+    def specs(dependant):
+        for d in dependant.dependencies:
+            if getattr(d.call, "_key_scope", None) is not None:
+                yield d.call._key_scope
+            yield from specs(d)
+
     seen = 0
-    for route in app.routes:
-        if not isinstance(route, APIRoute) or not route.path.startswith(("/api/v1", "/api/v2")):
+    for route in _walk(app.routes):
+        if "/api/v1" not in route.path and "/api/v2" not in route.path:
             continue
-        for dep in route.dependant.dependencies:
-            spec = getattr(dep.call, "_key_scope", None)
-            if spec is None:
-                continue
+        found = list(specs(route.dependant))
+        if route.path.endswith(("/openapi.json", "/docs")):
+            continue
+        assert found, f"{route.path} {route.methods}: no API key dependency"
+        for spec in found:
             seen += 1
             try:
                 route_perm_for(*spec)
@@ -408,3 +415,30 @@ def test_builtin_roles_and_owner_lose_nothing():
         denied = sorted(p for p in needed if not role_allows(role, p))
         assert denied == [], (name, denied)
     assert "Partner" in TEMPLATES and "Specialist" in TEMPLATES   # can't hold keys at all (no can_manage_settings)
+
+
+# ── The pre-merge report (read-only) ─────────────────────────────────────────────────────────────
+@pytest.mark.asyncio
+async def test_apikey_role_report_counts_affected_keys(client, db):
+    from backend.scripts.apikey_role_report import build, render
+    oh, owner_id, org_id = await _owner(client)
+    await _db_key(db, org_id, owner_id, scopes="read,write")                       # a: owner
+    wide = await _role(client, oh, {**KEYMGR, "can_create_clients": True})
+    wid, _ = await _staff(client, oh, wide)
+    await _db_key(db, org_id, wid, scopes="contacts:write")                        # b: role allows it
+    narrow = await _role(client, oh, {"can_manage_settings": True})
+    nid, _ = await _staff(client, oh, narrow)
+    await _db_key(db, org_id, nid, scopes="read,write")                            # c: role denies customers etc.
+    gone = await _role(client, oh, KEYMGR)
+    gid, _ = await _staff(client, oh, gone)
+    e = await db.get(Employee, gid)
+    e.access_end = date.today() - timedelta(days=2)
+    await db.commit()
+    await _db_key(db, org_id, gid, scopes="read")                                  # d: outside dates
+    rep = await build(db)
+    shop = next(s for s in rep["shops"] if s["affected"] and s["by_class"]["a"] == 1)
+    assert shop["by_class"] == {"a": 1, "b": 1, "c": 1, "d": 1, "e": 0}, shop
+    assert shop["flags"]["f"] == 1
+    c = next(a for a in shop["affected"] if a["cls"] == "c")
+    assert any(d.startswith("contacts:read") for d in c["denied"])
+    assert "AFFECTED (c + d)" in render(rep)

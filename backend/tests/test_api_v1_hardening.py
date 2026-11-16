@@ -23,6 +23,9 @@ async def _register(client):
 
 
 async def _key(client, H, scopes=("read", "write"), **kw):
+    # PR B: the owner confirms a full-access key (broad write) with their password (no 2-step here).
+    if "write" in scopes or "*" in scopes:
+        kw.setdefault("password", "pw-test-12345")
     r = await client.post("/api/api-keys", json={"name": "zap", "scopes": list(scopes), **kw}, headers=H)
     assert r.status_code == 201, r.text
     return r.json()
@@ -143,7 +146,8 @@ async def test_a3_write_implies_read_and_legacy_scopes(client, db):
     assert (await client.post("/api/v1/contacts", json={"name": "Ann"}, headers=W)).status_code == 201
 
     # The legacy comma string and "*" are still accepted on create; "*" becomes read + write.
-    legacy = (await client.post("/api/api-keys", json={"name": "x", "scopes": "*"}, headers=H)).json()
+    legacy = (await client.post("/api/api-keys", json={"name": "x", "scopes": "*", "password": "pw-test-12345"},
+                                headers=H)).json()
     assert legacy["scopes"] == "read,write"
 
     # A key stored before apih1 with no scopes can no longer read; a stored "*" reads and writes
@@ -202,7 +206,7 @@ def test_a4_cap_is_25():
 async def test_a4_rotation_overlap(client, db):
     H, _, _ = await _register(client)
     old = await _key(client, H, ["read"])
-    r = await client.post(f"/api/api-keys/{old['id']}/rotate", headers=H)
+    r = await client.post(f"/api/api-keys/{old['id']}/rotate", json={"password": "pw-test-12345"}, headers=H)
     assert r.status_code == 200, r.text
     new = r.json()
     assert new["key"] != old["key"] and new["id"] == old["id"] and new["scopes"] == "read"
@@ -216,11 +220,11 @@ async def test_a4_rotation_overlap(client, db):
     assert (await client.get("/api/v1/contacts", headers=_auth(old))).status_code == 401
     assert (await client.get("/api/v1/contacts", headers=_auth(new))).status_code == 200
     # a revoke kills both at once
-    r2 = (await client.post(f"/api/api-keys/{old['id']}/rotate", headers=H)).json()
+    r2 = (await client.post(f"/api/api-keys/{old['id']}/rotate", json={"password": "pw-test-12345"}, headers=H)).json()
     await client.delete(f"/api/api-keys/{old['id']}", headers=H)
     assert (await client.get("/api/v1/contacts", headers=_auth(new))).status_code == 401
     assert (await client.get("/api/v1/contacts", headers=_auth(r2))).status_code == 401
-    assert (await client.post(f"/api/api-keys/{old['id']}/rotate", headers=H)).status_code == 409
+    assert (await client.post(f"/api/api-keys/{old['id']}/rotate", json={"password": "pw-test-12345"}, headers=H)).status_code == 409
 
 
 @pytest.mark.asyncio
@@ -229,8 +233,8 @@ async def test_a4_rotate_is_shop_scoped_and_audited(client, db):
     H, org, _ = await _register(client)
     B, _, _ = await _register(client)
     made = await _key(client, H)
-    assert (await client.post(f"/api/api-keys/{made['id']}/rotate", headers=B)).status_code == 404
-    assert (await client.post(f"/api/api-keys/{made['id']}/rotate", headers=H)).status_code == 200
+    assert (await client.post(f"/api/api-keys/{made['id']}/rotate", json={"password": "pw-test-12345"}, headers=B)).status_code == 404
+    assert (await client.post(f"/api/api-keys/{made['id']}/rotate", json={"password": "pw-test-12345"}, headers=H)).status_code == 200
     acts = (await db.execute(select(AuditLog.action).where(AuditLog.org_id == org))).scalars().all()
     assert "apikey.rotate" in acts
 
@@ -240,10 +244,13 @@ def test_a4_list_flags_keys_of_departed_creators():
     k = SimpleNamespace(id="k", name="n", prefix="rok_x", scopes="read", active=True, expires_at=None,
                         rotated_at=None, previous_expires_at=None, last_used_at=None, created_at=None,
                         created_by_id="e1")
-    gone = {"e1": SimpleNamespace(name="Ex", active=False)}
-    here = {"e1": SimpleNamespace(name="Ex", active=True)}
-    assert _ser(k, gone)["creator_inactive"] is True
-    assert _ser(k, here)["creator_inactive"] is False
+    # PR B: _ser takes the creators, their roles and the owner (routers/apikeys._people).
+    def who(active):
+        return {"emps": {"e1": SimpleNamespace(id="e1", name="Ex", active=active, role_id=None, access_start=None,
+                                               access_end=None, must_reset_password=False)}, "owner_id": "e1"}
+    gone, here = who(False), who(True)
+    assert _ser(k, gone)["creator_inactive"] is True and _ser(k, gone)["creator_status"] == "inactive"
+    assert _ser(k, here)["creator_inactive"] is False and _ser(k, here)["creator_status"] == "active"
     assert _ser(k, gone)["created_by_name"] == "Ex"
 
 
@@ -539,7 +546,7 @@ async def test_a12_listing_keys_needs_settings_permission(client, db):
     assert (await client.get("/api/api-keys", headers=T)).status_code == 403
     assert (await client.get("/api/api-keys", headers=H)).status_code == 200
     made = await _key(client, H)
-    assert (await client.post(f"/api/api-keys/{made['id']}/rotate", headers=T)).status_code == 403
+    assert (await client.post(f"/api/api-keys/{made['id']}/rotate", json={"password": "pw-test-12345"}, headers=T)).status_code == 403
 
 
 # ── A13: appointment times and clashes ───────────────────────────────────────
@@ -638,7 +645,7 @@ async def test_a15_bucket_is_key_id_and_survives_rotation(client, monkeypatch):
         return await real(bucket, key, limit, window)
     monkeypatch.setattr(ratelimit, "aenforce", spy)
     await client.get("/api/v1/contacts", headers=_auth(made))
-    rotated = (await client.post(f"/api/api-keys/{made['id']}/rotate", headers=H)).json()
+    rotated = (await client.post(f"/api/api-keys/{made['id']}/rotate", json={"password": "pw-test-12345"}, headers=H)).json()
     seen.clear()
     await client.get("/api/v1/contacts", headers=_auth(rotated))
     await client.get("/api/v1/contacts", headers=_auth(made))       # old secret, grace period
