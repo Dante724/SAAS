@@ -499,6 +499,8 @@ class TimeEntryIn(_In):
     duration_min: float = Field(..., gt=0, le=1440, description="Minutes, more than 0 and at most 1440 (one day).")
     billable: Optional[bool] = None
     note: Optional[str] = Field(None, max_length=5000)
+    reason: Optional[str] = Field(None, max_length=500, description=(
+        "Why the time is logged. API time waits for a manager to confirm it before it is paid."))
 
 
 # ── contacts ─────────────────────────────────────────────────────────────────
@@ -788,7 +790,9 @@ async def list_time_entries(order_id: Optional[str] = Query(None, max_length=64)
 
 @router.post("/time-entries", status_code=201, summary="Log a time entry",
              responses=_doc(_one("TimeEntryCreated", TimeEntryOut), _WRITE_ERRORS, 201),
-             description="Needs the write scope. duration_min must be more than 0 and at most 1440.")
+             description="Needs the write scope. duration_min must be more than 0 and at most 1440, and the "
+                         "time can't end in the future. The entry waits for a manager to confirm it "
+                         "before its hours are paid.")
 async def create_time_entry(data: TimeEntryIn, db: AsyncSession = Depends(get_db), principal: ApiPrincipal = WRITE,
                             idempotency_key: Optional[str] = _idem_h()):
     async def run():
@@ -804,14 +808,23 @@ async def create_time_entry(data: TimeEntryIn, db: AsyncSession = Depends(get_db
             start = start.astimezone(timezone.utc).replace(tzinfo=None)
         end = start + timedelta(minutes=data.duration_min)
         from backend.routers.timeclock import _assert_no_overlap
+        from backend.services.time_review import assert_plausible_span
+        assert_plausible_span(start, end)                       # PR D, owner call D2
         await _assert_no_overlap(db, org, emp.id, start, end)   # overlapping hours are paid twice (LAB-04)
+        from backend.models import ApiKey
+        creator = (await db.execute(select(ApiKey.created_by_id).where(
+            ApiKey.id == principal.key_id, ApiKey.org_id == org))).scalar_one_or_none()
         cost = emp.hourly_cost_rate or (emp.wage_value if emp.wage_type == "hourly" else 0.0) or 0.0
         e = TimeEntry(org_id=org, employee_id=emp.id, order_id=data.order_id,
                       location_id=emp.location_id, category="job" if data.order_id else "other",
                       started_at=start, ended_at=end, duration_sec=int((end - start).total_seconds()),
                       billable=(data.billable if data.billable is not None else bool(data.order_id)),
                       cost_rate=float(cost), billable_rate=float(emp.billable_rate or cost),
-                      note=data.note, source="manual", state="stopped")
+                      note=data.note, source="manual", state="stopped",
+                      # PR D: API time is a Request: it waits for a manager before it is paid.
+                      needs_review=True, review_reason="api",
+                      request_reason=((data.reason or data.note or "").strip()[:500] or "Logged through the API"),
+                      created_by_id=creator, original_started_at=start, original_ended_at=end)
         db.add(e)
         await db.flush()
         await _audit(db, principal, "time_entry.create", "time_entry", e.id,

@@ -10,22 +10,47 @@ Only the clock that pays the person counts (owner, on #255): staff paid from sho
 source) are held up only by flagged shifts; everyone else (labour, the default) only by flagged
 time entries. A flag on the other clock stays visible but blocks nothing.
 
+PR D (audit H5): time a person logged or changed for themself, and time logged through the API, is
+a "Request" (TimeEntry.review_reason manual / self_edit / api): flagged when it is written, with the
+reason the person gave, so it holds up its period like any other flag until a manager confirms it.
+Normal clock punches are never Requests. Entries of 12 h or more are flagged too (owner call D2).
+
 The period is the one the approval itself uses: a window of shop days on the person's clock, as
 naive-UTC [start, end) bounds (timesheet approval and attendance wages use the person's zone; a
 payroll accrual uses the shop's, as its ledger sums do). An item counts when it started inside it.
 """
 from collections.abc import Iterable
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Optional
 
 from fastapi import HTTPException
 from sqlalchemy import select
 
 from backend.models import AuditLog, Employee, Shift, TimeEntry, TimeEntryAudit
-from backend.services.dates import utc_iso, utc_to_wall
+from backend.services.dates import now_utc, utc_iso, utc_to_wall
 
 AUTO_STOP_HOURS = 12        # = timeclock.AUTO_STOP_HOURS (a service doesn't import a router; a test keeps them equal)
 SHIFT_CAP_HOURS = 16        # = timeclock.SHIFT_CAP_HOURS
+MAX_ENTRY_HOURS = 24        # owner call D2: a hand-made entry longer than this is refused
+REQUESTS = ("manual", "self_edit", "api")   # = models.TIME_REQUEST_REASONS
+
+
+def assert_plausible_span(start: datetime, end: datetime) -> None:
+    """Owner call D2, for every hand-made entry (the screen, an edit, the API): it can't end in the
+    future (a minute's grace for clock skew) or be longer than a day. Naive UTC in."""
+    if end > now_utc() + timedelta(minutes=1):
+        raise HTTPException(400, "Time can't end in the future. Add it once the work is done.")
+    if end - start > timedelta(hours=MAX_ENTRY_HOURS):
+        raise HTTPException(400, f"An entry can't be longer than {MAX_ENTRY_HOURS} hours. Split it into days.")
+
+
+def too_long(start: datetime, end: datetime) -> bool:
+    """Owner call D2: 12 h or more is flagged for a manager to look at, whoever made it."""
+    return end - start >= timedelta(hours=AUTO_STOP_HOURS)
+
+
+def _quoted(text: Optional[str]) -> str:
+    return f': "{text}"' if text else ""
 
 
 def paid_from_attendance(hourly_basis: Optional[str]) -> bool:
@@ -62,26 +87,48 @@ async def flagged_time(db, org_id: str, employee_ids: Iterable[str], start: date
             TimeEntry.state != "void", TimeEntry.started_at >= start, TimeEntry.started_at < end)
             .order_by(TimeEntry.started_at, TimeEntry.id))).scalars().all()
         self_edited = set()
+        creators: dict = {}
         if rows:
             self_edited = {eid for eid, actor, emp in (await db.execute(
                 select(TimeEntryAudit.time_entry_id, TimeEntryAudit.actor_id, TimeEntry.employee_id)
                 .join(TimeEntry, TimeEntry.id == TimeEntryAudit.time_entry_id).where(
                     TimeEntryAudit.time_entry_id.in_([e.id for e in rows]), TimeEntryAudit.action == "edit",
                     TimeEntryAudit.field.in_(("started_at", "ended_at"))))).all() if actor == emp}
+            ids = {e.created_by_id for e in rows if e.created_by_id} - set(names)
+            if ids:
+                creators = dict((await db.execute(select(Employee.id, Employee.name).where(
+                    Employee.org_id == org_id, Employee.id.in_(ids)))).all())
         for e in rows:
             who = names.get(e.employee_id) or "Unknown"
-            if e.id in self_edited:
-                why = f"{who} changed their own hours"
+            creator = (names.get(e.created_by_id) or creators.get(e.created_by_id)) if e.created_by_id else None
+            rr = e.review_reason
+            long_ = (e.duration_sec or 0) >= AUTO_STOP_HOURS * 3600
+            if rr == "manual":
+                why = f"{creator or who} added this time by hand{_quoted(e.request_reason)}"
+                if long_:
+                    why += f" (longer than a {AUTO_STOP_HOURS} h shift)"
+            elif rr == "self_edit" or e.id in self_edited:
+                why = f"{who} changed their own hours{_quoted(e.request_reason)}"
+            elif rr == "api":
+                note = e.request_reason if e.request_reason != "Logged through the API" else None
+                why = f"logged through the API{_quoted(note)}"
+            elif rr == "too_long":
+                why = f"longer than a {AUTO_STOP_HOURS} h shift"
             elif (e.duration_sec or 0) <= 0:
                 why = "timer stopped with no time on it (a second timer left running)"
-            elif (e.duration_sec or 0) >= AUTO_STOP_HOURS * 3600:
+            elif long_:
                 why = f"timer left running, stopped at the {AUTO_STOP_HOURS} h limit"
             else:
                 why = "timer cut short where the next entry starts"
             out.append((e.started_at, {"kind": "time_entry", "id": e.id, "employee_id": e.employee_id,
                                        "employee_name": who, "date": utc_to_wall(e.started_at, tz).date(),
                                        "reason": why, "started_at": utc_iso(e.started_at),
-                                       "ended_at": utc_iso(e.ended_at)}))
+                                       "ended_at": utc_iso(e.ended_at),
+                                       # PR D: a Request (the person's own time, or the API's)
+                                       "request": rr in REQUESTS, "request_reason": e.request_reason,
+                                       "original_started_at": utc_iso(e.original_started_at),
+                                       "original_ended_at": utc_iso(e.original_ended_at),
+                                       "created_by_name": creator}))
     if shifts and by_shift:
         rows = (await db.execute(select(Shift).where(
             Shift.employee_id.in_(by_shift), Shift.needs_review == True,  # noqa: E712

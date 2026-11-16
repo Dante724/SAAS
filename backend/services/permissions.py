@@ -117,6 +117,8 @@ CATALOG = {
         ("can_view_payroll", "View payroll calculation"),
         ("can_view_own_payroll", "See their own earnings (My earnings)"),
         ("can_accrue_payroll", "Accrue payroll"),
+        # PR D: confirm hand-logged time ("Requests") and approve timesheets. Never your own.
+        ("can_approve_time", "Approve staff hours"),
         ("can_create_penalties", "Create penalties"),
         ("can_create_bonuses", "Create bonuses"),
         ("can_export_payroll", "Export the payroll"),
@@ -173,7 +175,6 @@ PENDING_CODES: dict[str, tuple[str, str, str]] = {
     "can_export_gift_card_codes": ("Finance", "Export gift-card codes", "C"),
     "can_override_fx_rate": ("Finance", "Change the exchange rate on a transfer (within 2%)", "C"),
     "can_export_whole_shop": ("Reports & data", "Export all shop data", "E"),
-    "can_approve_time": ("Payroll", "Approve hours", "D"),
     # Enforced already (services/activity_view hides pay without it), but PR L changes nothing
     # anyone can see: the switch appears in the editor with the activity screen.
     "can_view_pay_in_activity_log": ("Payroll", "See pay amounts in the activity log", "C/E (screen)"),
@@ -244,6 +245,7 @@ _NOT_FOR_STAFF = {
     "can_retroactive_cash": False, "can_manage_accounts": False,
     "can_view_payroll": False, "can_manage_payroll": False, "can_accrue_payroll": False,
     "can_export_payroll": False, "can_create_bonuses": False, "can_create_penalties": False,
+    "can_approve_time": False,
     "can_config_exceptional_commissions": False,
     "can_view_reports": False, "can_export_accountant": False, "can_export_clients": False,
     "can_export_sales": False,
