@@ -196,6 +196,7 @@ async def _track_link_expired(_request, exc: TrackLinkExpired):
                         content={"detail": exc.detail, "expired": True, "shop": exc.shop})
 
 
+from backend.services import images as _images  # noqa: E402,F401 — installs the Pillow decode cap (PR A)
 from backend.services.media import MediaStoreUnavailable, MediaTooLarge  # noqa: E402
 
 
