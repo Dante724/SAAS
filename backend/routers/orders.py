@@ -2849,6 +2849,16 @@ def _check_signature(v: Optional[str]) -> Optional[str]:
     return v
 
 
+async def _clean_staff_signature(v: str) -> str:
+    """PR A: decoded under the image limits and stored as a plain PNG (a JPEG from an API client
+    is converted, not refused; a bomb is refused from its header)."""
+    from backend.services import images
+    try:
+        return await images.clean_signature(v, staff=True)
+    except images.BadSignature:
+        raise HTTPException(422, images.SIGNATURE_ERROR)
+
+
 async def notify_comment_added(db: AsyncSession, org_id: str, order_id: str, actor_id: Optional[str],
                                push_later: Optional[list] = None) -> None:
     """comment_added notifications for a client-visible comment (shared by the app and the API).
@@ -2897,11 +2907,12 @@ async def _capture_signature(order_id: str, data: SignatureIn, db: AsyncSession,
     await _guard_order_access(db, current, order)
     if not data.signature:
         raise HTTPException(422, "signature is required")
-    order.signature = data.signature
+    signature = await _clean_staff_signature(data.signature)
+    order.signature = signature
     from backend.models import EventFeedItem
     db.add(EventFeedItem(
         org_id=current.org_id, entity_type="order", entity_id=order.id,
-        item_type="signature", media_data=data.signature, media_name="signature.png",
+        item_type="signature", media_data=signature, media_name="signature.png",
         body=data.note or "Customer signature captured", author_name=current.name,
     ))
     await db.commit()
@@ -3177,10 +3188,11 @@ async def _complete_order(order_id: str, data: CompleteIn, db: AsyncSession, cur
         raise HTTPException(404, "Order not found")
     await _guard_order_access(db, current, order)
     if data.signature:
-        order.signature = data.signature
+        signature = await _clean_staff_signature(data.signature)
+        order.signature = signature
         from backend.models import EventFeedItem
         db.add(EventFeedItem(org_id=current.org_id, entity_type="order", entity_id=order.id,
-                             item_type="signature", media_data=data.signature,
+                             item_type="signature", media_data=signature,
                              media_name="signature.png", body="Signature captured at completion",
                              author_name=current.name))
         await db.commit()
@@ -6034,7 +6046,7 @@ async def order_certificate(
 ):
     """Download the signed-approval certificate PDF (latest signature, or a specific one)."""
     from fastapi import Response
-    from backend.services.signcert import build_certificate
+    from backend.services import signcert
     order = (await db.execute(select(Order).where(
         Order.id == order_id, Order.org_id == current.org_id))).scalar_one_or_none()
     if not order:
@@ -6046,7 +6058,7 @@ async def order_certificate(
     if not sig:
         raise HTTPException(404, "No signed document for this order")
     org = (await db.execute(select(Organisation).where(Organisation.id == current.org_id))).scalar_one_or_none()
-    pdf = build_certificate(sig, order, org)
+    pdf = await signcert.certificate_pdf(sig, order, org)   # PR A: off the event loop, built once
     fname = f"approval-{order.order_number or order_id[:8]}.pdf"
     return Response(content=pdf, media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="{fname}"'})
