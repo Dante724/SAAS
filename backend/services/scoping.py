@@ -46,30 +46,12 @@ def _ids(value) -> list:
 
 def scope_clients(q, role: Optional[Role], current: Employee):
     """Restrict a Client query to the contacts this employee may see."""
-    if not role or (role.contact_scope or "all") == "all":
-        return q
-    # "own": clients I manage. Unmanaged clients stay visible to nobody but full-access
-    # roles, so a scoped user can't browse the whole book by accident.
-    return q.where(Client.manager_id == current.id)
+    return q.where(*client_conds(scope_of_role(role, current.id)))
 
 
 def scope_orders(q, role: Optional[Role], current: Employee):
     """Restrict an Order query to the work orders this employee may see."""
-    if not role:
-        return q
-    if (role.order_scope or "all") == "own":
-        # orders assigned to me, or that I created and nobody owns yet
-        q = q.where(or_(Order.assigned_to_id == current.id,
-                        Order.assigned_to_id.is_(None)))
-    if (role.location_scope or "all") == "selected":
-        # SEC-03: "selected" with none picked means no locations, not all of them (the write
-        # checks, check_location_access, already read it that way).
-        q = q.where(Order.location_id.in_(_ids(role.location_ids)))
-    # A5: per-status VIEW ACL — hide orders whose status this role may not see.
-    hidden = _ids(getattr(role, "hidden_status_keys", None))
-    if hidden:
-        q = q.where(Order.status.not_in(hidden))
-    return q
+    return q.where(*order_conds(scope_of_role(role, current.id)))
 
 
 def allowed_locations(role: Optional[Role]) -> Optional[list]:
@@ -166,25 +148,11 @@ def payroll_cutoff(role: Optional[Role], today):
 
 
 async def can_view_client(db, current: Employee, client: Client) -> bool:
-    role = await role_for(db, current)
-    if not role or (role.contact_scope or "all") == "all":
-        return True
-    return client.manager_id == current.id
+    return client_visible(await scope_for(db, current), client)
 
 
 async def can_view_order(db, current: Employee, order: Order) -> bool:
-    role = await role_for(db, current)
-    if not role:
-        return True
-    if (role.order_scope or "all") == "own":
-        if order.assigned_to_id not in (current.id, None):
-            return False
-    if (role.location_scope or "all") == "selected" and order.location_id not in _ids(role.location_ids):
-        return False   # SEC-03: an empty selection allows nothing
-    # same per-status VIEW ACL scope_orders applies to lists
-    if order.status in _ids(getattr(role, "hidden_status_keys", None)):
-        return False
-    return True
+    return order_visible(await scope_for(db, current), order)
 
 
 async def guard_record_scope(request, db, current: Employee) -> None:
@@ -208,3 +176,330 @@ async def guard_record_scope(request, db, current: Employee) -> None:
         if client is not None and not await can_view_client(db, current, client):
             from fastapi import HTTPException
             raise HTTPException(403, "You can only act on clients within your access")
+
+
+# ── Security fix wave, PR E: one access scope per request ──────────────────────────────────────
+# Every route that reads or acts on a job, an invoice, a chat, an inquiry or a photo asks the same
+# question through these helpers: lists filter in SQL (no per-row checks), single records answer
+# 404 for another shop or an unknown id and 403 (with a sentence saying what to do) when the
+# record is outside the caller's role. The legacy helpers above are thin wrappers over this, so
+# their behaviour is unchanged (tests/test_sec_e_scope.py::test_t0_parity_with_old_rules).
+from dataclasses import dataclass  # noqa: E402
+
+from sqlalchemy import and_, exists, false, select, true  # noqa: E402
+
+OUT_OF_SCOPE_ORDER = ("This job is outside your access (another branch or another person's job). "
+                      "Ask a manager who can see it, or ask the owner to widen your role.")
+OUT_OF_SCOPE_CLIENT = ("This customer is managed by someone else. Ask them or a manager to help, "
+                       "or ask the owner to widen your role.")
+OUT_OF_SCOPE_LOCATION = ("Your role doesn't include this branch. Pick one of your branches, or ask the "
+                         "owner to add it to your role.")
+OUT_OF_SCOPE_INVOICE = ("This invoice bills a job outside your access (another branch or another person's "
+                        "job). Ask a manager who can see it, or ask the owner to widen your role.")
+OUT_OF_SCOPE_INVOICE_EDIT = ("This invoice also bills a job outside your access, so only someone who can see "
+                             "all of its jobs can change or cancel it. Ask a manager or the owner.")
+OUT_OF_SCOPE_THREAD = ("This chat belongs to a customer or job outside your access. Ask a manager who can "
+                       "see it, or ask the owner to widen your role.")
+OUT_OF_SCOPE_LEAD = ("This inquiry belongs to another branch or another person. Ask a manager who can see "
+                     "it, or ask the owner to widen your role.")
+OUT_OF_SCOPE_MEDIA = ("This file belongs to a job or customer outside your access. Ask a manager who can "
+                      "see it, or ask the owner to widen your role.")
+
+
+def forbid(message: str):
+    from backend.services.owned import problem
+    return problem(403, message)
+
+
+@dataclass(frozen=True)
+class AccessScope:
+    """What one person may see inside their shop. locations None = every location, empty = none."""
+    employee_id: Optional[str]
+    locations: Optional[frozenset]
+    own_orders: bool = False
+    own_contacts: bool = False
+    hidden_statuses: frozenset = frozenset()
+
+    @property
+    def full(self) -> bool:
+        return self.locations is None and not (self.own_orders or self.own_contacts or self.hidden_statuses)
+
+
+UNRESTRICTED = AccessScope(employee_id=None, locations=None)
+
+
+def scope_of_role(role: Optional[Role], employee_id: Optional[str]) -> AccessScope:
+    """The scope a role gives (no role = no record limits, as scope_orders always read it)."""
+    if not role:
+        return AccessScope(employee_id=employee_id, locations=None)
+    locs = None
+    if (role.location_scope or "all") == "selected":
+        locs = frozenset(_ids(role.location_ids))        # SEC-03: selected with none = no locations
+    return AccessScope(employee_id=employee_id, locations=locs,
+                       own_orders=(role.order_scope or "all") == "own",
+                       own_contacts=(role.contact_scope or "all") == "own",
+                       hidden_statuses=frozenset(_ids(getattr(role, "hidden_status_keys", None))))
+
+
+_SCOPE_CACHE = "access_scope"
+
+
+async def scope_for(db, current) -> AccessScope:
+    """This request's scope for `current`, worked out once per session. The shop owner and API keys
+    (until PR B makes a key act as its creator) are unrestricted, as today."""
+    if current is None or getattr(current, "api_key_id", None):
+        return UNRESTRICTED
+    session = getattr(db, "sync_session", db)
+    cache = session.info.setdefault(_SCOPE_CACHE, {})
+    hit = cache.get(current.id)
+    if hit is not None:
+        return hit
+    from backend.services.rights import actor_role
+    role, owner = await actor_role(db, current)
+    scope = AccessScope(employee_id=current.id, locations=None) if owner else scope_of_role(role, current.id)
+    cache[current.id] = scope
+    return scope
+
+
+# ── SQL filters for lists ──────────────────────────────────────────────────────────────────────
+def order_conds(scope: AccessScope) -> list:
+    conds = []
+    if scope.own_orders:
+        # orders assigned to me, or that nobody owns yet
+        conds.append(or_(Order.assigned_to_id == scope.employee_id, Order.assigned_to_id.is_(None)))
+    if scope.locations is not None:
+        conds.append(Order.location_id.in_(sorted(scope.locations)))
+    if scope.hidden_statuses:
+        # A5: per-status VIEW ACL
+        conds.append(Order.status.not_in(sorted(scope.hidden_statuses)))
+    return conds
+
+
+def client_conds(scope: AccessScope) -> list:
+    # "own": clients I manage. Unmanaged clients stay visible only to full-access roles.
+    return [Client.manager_id == scope.employee_id] if scope.own_contacts else []
+
+
+def location_conds(column, scope: AccessScope, *, null_ok: bool = True) -> list:
+    if scope.locations is None:
+        return []
+    cond = column.in_(sorted(scope.locations))
+    return [or_(cond, column.is_(None)) if null_ok else cond]
+
+
+def visible_orders_subq(scope: AccessScope, org_id: str):
+    return select(Order.id).where(Order.org_id == org_id, *order_conds(scope))
+
+
+def _my_clients_subq(scope: AccessScope, org_id: str):
+    return select(Client.id).where(Client.org_id == org_id, *client_conds(scope))
+
+
+def invoice_conds(scope: AccessScope, org_id: str) -> list:
+    """Invoices follow the jobs they bill (any one visible job is enough to list it); an invoice
+    with no job follows contact scope."""
+    if scope.full:
+        return []
+    from backend.models import Invoice, InvoiceOrder
+    vis = visible_orders_subq(scope, org_id)
+    linked = exists().where(InvoiceOrder.invoice_id == Invoice.id, InvoiceOrder.order_id.in_(vis))
+    jobless = and_(Invoice.order_id.is_(None), ~exists().where(InvoiceOrder.invoice_id == Invoice.id))
+    if scope.own_contacts:
+        jobless = and_(jobless, or_(Invoice.client_id.is_(None),
+                                    Invoice.client_id.in_(_my_clients_subq(scope, org_id))))
+    return [or_(Invoice.order_id.in_(vis), linked, jobless)]
+
+
+def lead_conds(scope: AccessScope) -> list:
+    """Inquiries: the role's branches (plus ones with no branch); "own contacts" = mine plus the
+    unassigned ones (owner call E4)."""
+    from backend.models import Lead
+    conds = location_conds(Lead.location_id, scope)
+    if scope.own_contacts:
+        conds.append(or_(Lead.manager_id == scope.employee_id, Lead.manager_id.is_(None)))
+    return conds
+
+
+def thread_conds(scope: AccessScope, org_id: str) -> list:
+    """Chats follow what they are attached to: the job, else the customer, else the inquiry. A chat
+    from an unknown number stays visible to branch-limited desks (owner call E3), not to roles
+    limited to their own contacts."""
+    if scope.full:
+        return []
+    from backend.models import ChatThread, Lead
+    no_order, no_client = ChatThread.order_id.is_(None), ChatThread.client_id.is_(None)
+    by_client = true() if not scope.own_contacts else ChatThread.client_id.in_(_my_clients_subq(scope, org_id))
+    leads = select(Lead.id).where(Lead.org_id == org_id, *lead_conds(scope))
+    return [or_(
+        ChatThread.order_id.in_(visible_orders_subq(scope, org_id)),
+        and_(no_order, ChatThread.client_id.isnot(None), by_client),
+        and_(no_order, no_client, ChatThread.lead_id.isnot(None), ChatThread.lead_id.in_(leads)),
+        and_(no_order, no_client, ChatThread.lead_id.is_(None), false() if scope.own_contacts else true()),
+    )]
+
+
+# ── single records ─────────────────────────────────────────────────────────────────────────────
+def order_visible(scope: AccessScope, order) -> bool:
+    if scope.own_orders and order.assigned_to_id not in (scope.employee_id, None):
+        return False
+    if scope.locations is not None and order.location_id not in scope.locations:
+        return False   # SEC-03: an empty selection allows nothing
+    if order.status in scope.hidden_statuses:
+        return False
+    return True
+
+
+def client_visible(scope: AccessScope, client) -> bool:
+    return not scope.own_contacts or client.manager_id == scope.employee_id
+
+
+def lead_visible(scope: AccessScope, lead) -> bool:
+    if scope.locations is not None and lead.location_id is not None and lead.location_id not in scope.locations:
+        return False
+    if scope.own_contacts and lead.manager_id not in (scope.employee_id, None):
+        return False
+    return True
+
+
+async def require_order(db, current, order_id: Optional[str], *, label: str = "Work order"):
+    """The job (this shop's), or 404; 403 when it is outside the caller's scope."""
+    from fastapi import HTTPException
+    order = None
+    if order_id:
+        order = (await db.execute(select(Order).where(
+            Order.id == order_id, Order.org_id == current.org_id))).scalar_one_or_none()
+    if order is None:
+        raise HTTPException(404, f"{label} not found")
+    if not order_visible(await scope_for(db, current), order):
+        raise forbid(OUT_OF_SCOPE_ORDER)
+    return order
+
+
+async def require_orders(db, current, ids) -> dict:
+    """{id: Order} for the ids that are this shop's (unknown ids are dropped, as the callers always
+    did); 403 naming the first job outside the caller's scope. One query."""
+    ids = [i for i in (ids or []) if i]
+    if not ids:
+        return {}
+    rows = (await db.execute(select(Order).where(
+        Order.id.in_(ids), Order.org_id == current.org_id))).scalars().all()
+    scope = await scope_for(db, current)
+    by_id = {o.id: o for o in rows}
+    for oid in ids:
+        o = by_id.get(oid)
+        if o is not None and not order_visible(scope, o):
+            from backend.services.owned import problem
+            raise problem(403, f"{o.order_number}: {OUT_OF_SCOPE_ORDER}")
+    return by_id
+
+
+async def require_client(db, current, client_id: Optional[str]):
+    from fastapi import HTTPException
+    c = None
+    if client_id:
+        c = (await db.execute(select(Client).where(
+            Client.id == client_id, Client.org_id == current.org_id))).scalar_one_or_none()
+    if c is None:
+        raise HTTPException(404, "Client not found")
+    if not client_visible(await scope_for(db, current), c):
+        raise forbid(OUT_OF_SCOPE_CLIENT)
+    return c
+
+
+async def invoice_visible(db, current, inv, *, write: bool = False) -> bool:
+    """Reads, payments and sending need one billed job in scope; changing or cancelling needs all of
+    them (owner call E5). An invoice with no job follows contact scope."""
+    scope = await scope_for(db, current)
+    if scope.full:
+        return True
+    from backend.models import InvoiceOrder
+    oids = set((await db.execute(select(InvoiceOrder.order_id).where(
+        InvoiceOrder.invoice_id == inv.id))).scalars().all())
+    if inv.order_id:
+        oids.add(inv.order_id)
+    oids.discard(None)
+    if not oids:
+        if not scope.own_contacts or not inv.client_id:
+            return True
+        mgr = (await db.execute(select(Client.manager_id).where(Client.id == inv.client_id))).scalar_one_or_none()
+        return mgr == scope.employee_id
+    orders = (await db.execute(select(Order).where(
+        Order.id.in_(sorted(oids)), Order.org_id == inv.org_id))).scalars().all()
+    seen = [order_visible(scope, o) for o in orders]
+    return all(seen) if write else any(seen)
+
+
+async def require_invoice(db, current, invoice_id: Optional[str], *, write: bool = False, options=()):
+    from fastapi import HTTPException
+
+    from backend.models import Invoice
+    inv = None
+    if invoice_id:
+        inv = (await db.execute(select(Invoice).where(
+            Invoice.id == invoice_id, Invoice.org_id == current.org_id).options(*options))).scalar_one_or_none()
+    if inv is None:
+        raise HTTPException(404, "Invoice not found")
+    if not await invoice_visible(db, current, inv, write=False):
+        raise forbid(OUT_OF_SCOPE_INVOICE)
+    if write and not await invoice_visible(db, current, inv, write=True):
+        raise forbid(OUT_OF_SCOPE_INVOICE_EDIT)
+    return inv
+
+
+async def thread_visible(db, current, thread) -> bool:
+    scope = await scope_for(db, current)
+    if scope.full:
+        return True
+    if thread.order_id:
+        o = (await db.execute(select(Order).where(Order.id == thread.order_id))).scalar_one_or_none()
+        return o is None or order_visible(scope, o)
+    if thread.client_id:
+        if not scope.own_contacts:
+            return True
+        c = (await db.execute(select(Client).where(Client.id == thread.client_id))).scalar_one_or_none()
+        return c is not None and client_visible(scope, c)
+    if thread.lead_id:
+        from backend.models import Lead
+        lead = (await db.execute(select(Lead).where(Lead.id == thread.lead_id))).scalar_one_or_none()
+        return lead is None or lead_visible(scope, lead)
+    return not scope.own_contacts
+
+
+async def require_thread(db, current, thread_id: Optional[str], *, options=()):
+    from fastapi import HTTPException
+
+    from backend.models import ChatThread
+    t = None
+    if thread_id:
+        t = (await db.execute(select(ChatThread).where(
+            ChatThread.id == thread_id, ChatThread.org_id == current.org_id).options(*options)
+            .execution_options(populate_existing=True))).scalar_one_or_none()   # fresh after a lock
+    if t is None:
+        raise HTTPException(404, "Thread not found")
+    if not await thread_visible(db, current, t):
+        raise forbid(OUT_OF_SCOPE_THREAD)
+    return t
+
+
+async def require_lead(db, current, lead_id: Optional[str]):
+    from fastapi import HTTPException
+
+    from backend.models import Lead
+    lead = None
+    if lead_id:
+        lead = (await db.execute(select(Lead).where(
+            Lead.id == lead_id, Lead.org_id == current.org_id))).scalar_one_or_none()
+    if lead is None:
+        raise HTTPException(404, "Inquiry not found")
+    if not lead_visible(await scope_for(db, current), lead):
+        raise forbid(OUT_OF_SCOPE_LEAD)
+    return lead
+
+
+async def assert_location(db, current, location_id: Optional[str]) -> None:
+    """A location-limited role may only act on its own branches. No location = allowed."""
+    if not location_id:
+        return
+    scope = await scope_for(db, current)
+    if scope.locations is not None and location_id not in scope.locations:
+        raise forbid(OUT_OF_SCOPE_LOCATION)

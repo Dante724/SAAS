@@ -91,12 +91,9 @@ async def create_checkout(
     if data.order_id:
         # A checkout for an order asks at most for what's still owed on it (create_intent also
         # refuses a currency that isn't the shop's own).
-        from backend.models import Order
         from backend.services.order_money import balance_due
-        order = (await db.execute(select(Order).where(
-            Order.id == data.order_id, Order.org_id == current.org_id))).scalar_one_or_none()
-        if not order:
-            raise HTTPException(404, "Order not found")
+        from backend.services.scoping import require_order
+        order = await require_order(db, current, data.order_id, label="Order")   # PR E (isolation M2)
         owed = await balance_due(db, order)
         if data.amount > owed + 0.005:
             raise HTTPException(422, f"Amount is more than the {owed:.2f} still owed on this order.")
@@ -115,8 +112,14 @@ async def list_intents(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_view_finance")),
 ):
-    from sqlalchemy import func
+    from sqlalchemy import func, or_
+
+    from backend.services import scoping
     q = select(PaymentIntent).where(PaymentIntent.org_id == current.org_id)
+    scope = await scoping.scope_for(db, current)
+    if not scope.full:   # PR E: links for jobs outside the caller's access stay out of the list
+        q = q.where(or_(PaymentIntent.order_id.is_(None),
+                        PaymentIntent.order_id.in_(scoping.visible_orders_subq(scope, current.org_id))))
     total = (await db.execute(select(func.count()).select_from(q.subquery()))).scalar() or 0
     rows = (await db.execute(q.order_by(desc(PaymentIntent.created_at))
                              .offset(skip).limit(_paging.clamp(limit)))).scalars().all()
@@ -129,11 +132,20 @@ async def get_intent(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_view_finance")),
 ):
+    i = await _staff_intent(db, current, intent_id)
+    return _ser(i)
+
+
+async def _staff_intent(db: AsyncSession, current: Employee, intent_id: str) -> PaymentIntent:
+    """A pay link of this shop; a link for a job outside the caller's access is refused (PR E)."""
     i = (await db.execute(select(PaymentIntent).where(
         PaymentIntent.id == intent_id, PaymentIntent.org_id == current.org_id))).scalar_one_or_none()
     if not i:
         raise HTTPException(404, "Intent not found")
-    return _ser(i)
+    if i.order_id:
+        from backend.services.scoping import require_order
+        await require_order(db, current, i.order_id, label="Order")
+    return i
 
 
 @router.post("/intents/{intent_id}/view")
@@ -162,10 +174,7 @@ async def revoke_intent(
 ):
     """A2: staff revoke — kills an unpaid link immediately (improves on Orderry,
     which cannot revoke individual links). A paid link cannot be revoked."""
-    i = (await db.execute(select(PaymentIntent).where(
-        PaymentIntent.id == intent_id, PaymentIntent.org_id == current.org_id))).scalar_one_or_none()
-    if not i:
-        raise HTTPException(404, "Intent not found")
+    i = await _staff_intent(db, current, intent_id)
     if i.status == "succeeded":
         raise HTTPException(400, "A paid link cannot be revoked")
     from backend.services.order_money import revoke_pay_link

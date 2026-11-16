@@ -1373,6 +1373,18 @@ async def _assert_sample_perm(db, current, doc_type):
         await assert_perm(db, current, perm)
 
 
+
+async def _seen_invoices(db, current) -> list:
+    """PR E: a sample invoice is one the person may see (their branches / jobs)."""
+    from backend.services import scoping
+    return scoping.invoice_conds(await scoping.scope_for(db, current), current.org_id)
+
+
+async def _seen_orders(db, current) -> list:
+    """PR E: a sample job is one the person may see."""
+    from backend.services import scoping
+    return scoping.order_conds(await scoping.scope_for(db, current))
+
 @router.post("/preview")
 async def preview_template(
     data: PreviewIn,
@@ -1387,7 +1399,7 @@ async def preview_template(
     await _assert_sample_perm(db, current, data.doc_type)   # samples are real invoices / credit notes
     if (data.doc_type or "") == "invoice":
         await _guard_invoices(db, current)
-        inv = (await db.execute(select(Invoice).where(Invoice.org_id == current.org_id)
+        inv = (await db.execute(select(Invoice).where(Invoice.org_id == current.org_id, *await _seen_invoices(db, current))
             .order_by(Invoice.created_at.desc()))).scalars().first()
         body = await _expand_components(db, current.org_id, data.body_html)
         if inv:
@@ -1438,7 +1450,7 @@ async def preview_template(
             return {"html": _render(body, varmap, []), "sample": part.name}
 
     q = select(Order).where(Order.id == data.order_id, Order.org_id == current.org_id) if data.order_id \
-        else select(Order).where(Order.org_id == current.org_id).order_by(Order.created_at.desc())
+        else select(Order).where(Order.org_id == current.org_id, *await _seen_orders(db, current)).order_by(Order.created_at.desc())
     order = (await db.execute(q.options(
         selectinload(Order.lines), selectinload(Order.client),
         selectinload(Order.device), selectinload(Order.assigned_to)))).scalars().first()
@@ -1545,7 +1557,7 @@ async def print_view(
         await assert_perm(db, current, "can_print_itemised_copy")
     if (data.doc_type or "") == "invoice":
         await _guard_invoices(db, current)
-        inv = (await db.execute(select(Invoice).where(Invoice.org_id == current.org_id)
+        inv = (await db.execute(select(Invoice).where(Invoice.org_id == current.org_id, *await _seen_invoices(db, current))
             .order_by(Invoice.created_at.desc()))).scalars().first()
         doc, rows = (await _resolve_invoice(db, current.org_id, inv, itemised=data.itemised, hide_prices=await _hides_prices(db, current))) if inv else (await _no_record_doc(db, current.org_id), [])
     elif (data.doc_type or "") == "credit_note":
@@ -1553,7 +1565,7 @@ async def print_view(
         doc, rows = (await _resolve_credit_note(db, current.org_id, cn)) if cn else (await _no_record_doc(db, current.org_id), [])
     else:
         q = select(Order).where(Order.id == data.order_id, Order.org_id == current.org_id) if data.order_id \
-            else select(Order).where(Order.org_id == current.org_id).order_by(Order.created_at.desc())
+            else select(Order).where(Order.org_id == current.org_id, *await _seen_orders(db, current)).order_by(Order.created_at.desc())
         order = (await db.execute(q.options(
             selectinload(Order.lines), selectinload(Order.client),
             selectinload(Order.device), selectinload(Order.assigned_to)))).scalars().first()
@@ -1704,14 +1716,11 @@ async def render_invoice_document(
     await _guard_invoices(db, current)   # it carries job notes and custom fields too
     tpl = (await db.execute(select(DocumentTemplate).where(
         DocumentTemplate.id == template_id, DocumentTemplate.org_id == current.org_id))).scalar_one_or_none()
-    inv = (await db.execute(select(Invoice).where(
-        Invoice.id == invoice_id, Invoice.org_id == current.org_id))).scalar_one_or_none()
     if not tpl:
         raise HTTPException(404, "Template not found")
-    if not inv:
-        raise HTTPException(404, "Invoice not found")
+    from backend.services import scoping
+    inv = await scoping.require_invoice(db, current, invoice_id)    # PR E: any one billed job in scope
     if inv.order_id:   # it shows the job's notes and fields: a role limited to its own jobs sees only those
-        from backend.services import scoping
         job = (await db.execute(select(Order).where(Order.id == inv.order_id, Order.org_id == current.org_id))).scalar_one_or_none()
         if job and not await scoping.can_view_order(db, current, job):
             raise HTTPException(403, "You can only print invoices for work orders assigned to you")
