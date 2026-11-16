@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.db.database import get_db
 from backend.models import Checkin, CheckinDevice, CheckinPoint, Employee, Lead, Location, Order, Organisation
 from backend.services import checkin as svc
-from backend.services.auth import get_current_employee
+from backend.services.auth import require_perm
 
 router = APIRouter(prefix="/api/public/checkin", tags=["public"])
 
@@ -260,13 +260,13 @@ async def checkin_page(token: str, request: Request, db: AsyncSession = Depends(
 
 @router.post("/{token}/pair")
 async def pair_kiosk(token: str, request: Request, db: AsyncSession = Depends(get_db),
-                     current: Employee = Depends(get_current_employee)):
+                     current: Employee = Depends(require_perm("can_create_tickets"))):
     """Pair this tablet with a kiosk point (security wave PR F, owner call F1). The kiosk page
     calls it on its own when it opens in a browser where staff are signed in to Tekly; the secret
     it returns goes on each check-in from this tablet. Staff of the point's shop only."""
     import secrets as _secrets
 
-    from backend.services.auth import check_location_access, has_perm
+    from backend.services.auth import check_location_access
     await _limit("checkin_pair", f"{token[:64]}:{_ip(request)}", 5, 600)
     point = (await db.execute(select(CheckinPoint).where(
         CheckinPoint.token == token, CheckinPoint.org_id == current.org_id))).scalar_one_or_none()
@@ -275,8 +275,6 @@ async def pair_kiosk(token: str, request: Request, db: AsyncSession = Depends(ge
     if not point.kiosk:
         raise HTTPException(409, "This check-in point isn't a kiosk.")
     await check_location_access(db, current, point.location_id)
-    if not await has_perm(db, current, "can_create_tickets"):
-        raise HTTPException(403, "You don't have permission to do that")
     from backend.services.org_live import assert_public_live
     await assert_public_live(db, point.org_id)
     secret = _secrets.token_urlsafe(32)
