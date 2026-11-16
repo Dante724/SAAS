@@ -173,34 +173,3 @@ async def email_test_send(
     await db.commit()   # persist any token refresh
     return res
 
-
-@router.post("/poll")
-async def email_poll(
-    db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_manage_settings")),
-):
-    """Build 144ae: pull recent messages from the org's connected Gmail inbox(es)
-    into Chats as email threads (C4: the old /api/inbox store had no screen). Idempotent
-    (de-duped by Gmail message id). Intended for a scheduled task. No-op unless a Gmail
-    account granted read access."""
-    from backend.services import chat_status as cs
-    from backend.services.email_oauth import list_recent
-
-    conns = (await db.execute(select(EmailConnection).where(
-        EmailConnection.org_id == current.org_id, EmailConnection.provider == "gmail",
-        EmailConnection.connected == True))).scalars().all()  # noqa: E712
-    ingested = 0
-    for conn in conns:
-        stored = []
-        for m in await list_recent(conn):
-            name = (m.get("from_name") or "").split("<")[0].strip().strip('"') or None
-            body = (m.get("subject", "") + "\n\n" + m.get("body", "")).strip()
-            thread, msg = await cs.ingest_inbound(db, current.org_id, channel="email", handle=m["from"],
-                                                  body=body, name=name, external_id=m["message_id"])
-            if msg is not None:
-                stored.append((thread, body))
-                ingested += 1
-        await db.commit()   # persist token refresh + threads per connection
-        for thread, body in stored:
-            await cs.notify_inbound(db, current.org_id, thread, body)
-    return {"ingested": ingested}
