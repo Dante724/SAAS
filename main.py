@@ -217,6 +217,11 @@ app.add_middleware(CostRedactionMiddleware)
 from backend.core.client_source import ClientSourceMiddleware  # noqa: E402
 
 app.add_middleware(ClientSourceMiddleware)
+# Where a change came from (staff, API key, webhook, public link, console), its IP and user agent:
+# the activity log (backend/db/activity.py) reads it for every row it writes.
+from backend.core.activity_context import ActivityContextMiddleware  # noqa: E402
+
+app.add_middleware(ActivityContextMiddleware)
 app.add_middleware(RequestContextMiddleware)
 from backend.core.observability import (  # noqa: E402
     MetricsMiddleware,

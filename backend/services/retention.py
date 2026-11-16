@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timedelta
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 log = logging.getLogger("tekly.retention")
@@ -101,6 +101,10 @@ async def purge_org(db: AsyncSession, org, now: datetime | None = None) -> dict:
         n = 0
         for stmt in _statements(kind, org.id, now - timedelta(days=days)):
             while True:
+                if kind == "audit" and db.bind.dialect.name == "postgresql":
+                    # The activity log is append-only (al1a1): retention may delete rows older than
+                    # its 30-day minimum, in this transaction only (a commit clears the flag).
+                    await db.execute(text("SELECT set_config('tekly.audit_purge', 'retention', true)"))
                 got = (await db.execute(_batched(stmt).execution_options(
                     synchronize_session=False))).rowcount or 0
                 n += got

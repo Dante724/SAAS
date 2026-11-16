@@ -24,6 +24,14 @@ async def _per_shop(label: str, org_ids, fn) -> int:
     ``set_tenant``, its work is committed on its own, and a failure is rolled back and logged
     without touching the shops after it. ``fn`` returns a count (or None). Platform-wide sweeps
     (SLA, chat autocomplete, retention, reconcile) don't use this: they are explicit opt-outs."""
+    from contextlib import nullcontext
+
+    from backend.core.activity_context import current_meta, system_context
+    with nullcontext() if current_meta() is not None else system_context(label):
+        return await _each_shop(label, org_ids, fn)
+
+
+async def _each_shop(label: str, org_ids, fn) -> int:
     from backend.db.database import AsyncSessionLocal
     from backend.db.tenancy import set_tenant
     total = 0

@@ -204,6 +204,10 @@ async def _authenticate(creds: Optional[HTTPAuthorizationCredentials], db: Async
     # Same flush-time shop guard as signed-in staff (db/tenancy.py): an API write can't touch
     # or point at another shop's rows.
     db.sync_session.info["tenant_org"] = row.org_id
+    # The activity log records every change this request makes as this key's (db/activity.py).
+    # The key's creator is NOT put in "actor_id": db/actors.py would then stamp them as the person
+    # who gave a discount or made a refund, which they didn't (the key's row names the key).
+    db.sync_session.info["api_key_id"] = row.id
     scopes = await creator_key_scopes(db, creator, parse_scopes(row.scopes))
     return row, ApiPrincipal(org_id=row.org_id, key_id=row.id, scopes=scopes)
 

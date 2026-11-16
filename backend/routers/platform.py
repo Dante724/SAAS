@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.config import settings
 from backend.core.observability import render_metrics
 from backend.db.database import get_db
-from backend.models import AuditLog, Client, Employee, Organisation
+from backend.models import Client, Employee, Organisation
 from backend.services import ratelimit
 from backend.services.auth import get_current_employee, require_perm
 
@@ -122,16 +122,21 @@ async def siem_audit_export(
     current: Employee = Depends(require_perm("can_manage_settings")),
 ):
     """Audit log as newline-delimited JSON (NDJSON) — the lingua franca for SIEM
-    ingestion (Splunk/Elastic/Datadog). One event per line."""
-    rows = (await db.execute(select(AuditLog).where(
-        AuditLog.org_id == current.org_id).order_by(AuditLog.created_at.desc()).limit(limit))).scalars().all()
+    ingestion (Splunk/Elastic/Datadog). One event per line. Read through the same function as the
+    activity list (services/activity_view): the viewer's locations only, pay values hidden
+    without can_view_pay_in_activity_log (exploit M3)."""
+    from backend.services.activity_view import list_activity
+    rows = (await list_activity(db, current, limit=limit))["items"]
     lines = []
     for r in rows:
         lines.append(json.dumps({
-            "ts": r.created_at.isoformat() if r.created_at else None,
-            "org_id": r.org_id, "actor_id": r.actor_id, "action": r.action,
-            "entity_type": r.entity_type, "entity_id": r.entity_id, "diff": r.diff,
-        }, separators=(",", ":")))
+            "ts": r["created_at"], "org_id": current.org_id, "actor_id": r["actor_id"],
+            "action": r["action"], "entity_type": r["entity_type"], "entity_id": r["entity_id"],
+            "diff": r["diff"], "actor_type": r["actor_type"], "api_key_id": r["api_key_id"],
+            "source": r["source"], "source_detail": r["source_detail"], "location_id": r["location_id"],
+            "before": r["before"], "after": r["after"], "reason": r["reason"],
+            "approver_id": r["approver_id"], "pay_hidden": r["pay_hidden"], "summary": r["summary"],
+        }, separators=(",", ":"), default=str))
     return Response(content="\n".join(lines) + ("\n" if lines else ""),
                     media_type="application/x-ndjson")
 
