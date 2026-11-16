@@ -610,6 +610,8 @@ async def fill_item(
         c.value = json.dumps(data.value)
     if data.file_ids is not None:
         c.file_ids = json.dumps(data.file_ids)
+        from backend.services.media import bind    # PR E: the files remember their job
+        await bind(db, current.org_id, [i for i in data.file_ids if isinstance(i, str)], order_id=cl.order_id)
     has_value = _loads(c.value, None) not in (None, "", [])
     has_file = bool(_loads(c.file_ids, []))
     c.done = has_value or (c.field_kind == "file" and has_file)

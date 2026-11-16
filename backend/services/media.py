@@ -501,3 +501,18 @@ async def offload_if_enabled(db, org_id, payload, *, name=None, mime=None):
         return None, payload
     blob = await store(db, org_id, payload, name=name, mime=mime)
     return blob.id, None
+
+
+# ── PR E (isolation L1): who a file belongs to ──────────────────────────────────────────────
+async def bind(db, org_id: str, blob_ids, *, order_id: Optional[str] = None,
+               client_id: Optional[str] = None) -> None:
+    """Record the job or customer these files were attached to (one UPDATE). The first attach wins:
+    putting another job's photo id on your own job doesn't hand that photo over."""
+    ids = sorted({i for i in (blob_ids or []) if i})
+    if not ids or not (order_id or client_id):
+        return
+    from sqlalchemy import update
+    await db.execute(update(MediaBlob).where(
+        MediaBlob.org_id == org_id, MediaBlob.id.in_(ids),
+        MediaBlob.order_id.is_(None), MediaBlob.client_id.is_(None),
+    ).values(order_id=order_id, client_id=client_id).execution_options(synchronize_session=False))

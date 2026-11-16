@@ -1327,6 +1327,7 @@ async def _create_order(data: OrderIn, db: AsyncSession, current: Employee):
     db.add(log)
     from backend.services import pilot as _pilot
     _pilot.record_photos(db, current, order.id, len(_intake or []), "create")
+    await _media_bind(db, current.org_id, _intake, order_id=order.id)   # PR E: photos remember their job
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "order", order.id, "Work order created")
 
@@ -2431,6 +2432,11 @@ class DepositIn(BaseModel):
     percent: Optional[Pct] = None  # or a % of the current total
 
 
+async def _media_bind(db, org_id: str, ids, *, order_id: str) -> None:
+    from backend.services.media import bind
+    await bind(db, org_id, ids, order_id=order_id)
+
+
 async def _clean_intake_photos(db, org_id: str, ids) -> list:
     """Keep only media blob ids that actually belong to this org (can't reference another tenant's
     blob), de-duplicated, order-preserved, capped so the list can't grow unbounded."""
@@ -2472,6 +2478,7 @@ async def set_intake_photos(
     await _guard_order_access(db, current, order)
     before = set(order.intake_photos or [])
     order.intake_photos = await _clean_intake_photos(db, current.org_id, data.photos)
+    await _media_bind(db, current.org_id, order.intake_photos, order_id=order.id)   # PR E: photos remember their job
     from backend.services import pilot
     pilot.record_photos(db, current, order.id, len([b for b in order.intake_photos if b not in before]), "intake")
     # 144dg — drop markups whose original photo is no longer on the order
@@ -2501,6 +2508,7 @@ async def add_intake_photos(
     if len(current_ids) >= 40 and any(i not in current_ids for i in data.photos):
         raise HTTPException(409, "This job already has 40 photos, the most it can hold.")
     order.intake_photos = await _clean_intake_photos(db, current.org_id, current_ids + list(data.photos))
+    await _media_bind(db, current.org_id, order.intake_photos, order_id=order.id)   # PR E: photos remember their job
     from backend.services import pilot
     pilot.record_photos(db, current, order.id, len([b for b in order.intake_photos if b not in current_ids]), "intake")
     if data.label:
@@ -2561,6 +2569,7 @@ async def set_intake_markup(
         raise HTTPException(400, "That photo isn't on this order")
     if not await _clean_intake_photos(db, current.org_id, [data.marked_id]):
         raise HTTPException(400, "Marked image not found")
+    await _media_bind(db, current.org_id, [data.marked_id], order_id=order.id)
     mk = dict(order.intake_markups or {})
     mk[data.original_id] = data.marked_id
     order.intake_markups = mk
