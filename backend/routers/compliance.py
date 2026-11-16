@@ -1,4 +1,5 @@
 """B2 — audit trail read API + GDPR data export & erasure."""
+from datetime import datetime
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -8,7 +9,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.db.database import get_db
 from backend.models import (
-    AuditLog,
     Client,
     ConsentLog,
     Device,
@@ -31,29 +31,22 @@ async def list_audit(
     entity_id: Optional[str] = None,
     action: Optional[str] = None,
     actor_id: Optional[str] = None,
+    source: Optional[str] = None,
+    location_id: Optional[str] = None,
+    since: Optional[datetime] = None,
+    until: Optional[datetime] = None,
+    q: Optional[str] = Query(None, max_length=60),
+    cursor: Optional[str] = Query(None, max_length=200),
     limit: int = Query(100, ge=1, le=500),
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_manage_settings")),
 ):
-    q = select(AuditLog).where(AuditLog.org_id == current.org_id)
-    if entity_type:
-        q = q.where(AuditLog.entity_type == entity_type)
-    if entity_id:
-        q = q.where(AuditLog.entity_id == entity_id)
-    if action:
-        q = q.where(AuditLog.action == action)
-    if actor_id:
-        q = q.where(AuditLog.actor_id == actor_id)
-    rows = (await db.execute(q.order_by(AuditLog.created_at.desc()).limit(limit))).scalars().all()
-    # resolve actor names
-    names = {e.id: e.name for e in (await db.execute(select(Employee).where(
-        Employee.org_id == current.org_id))).scalars().all()}
-    return {"items": [{
-        "id": r.id, "action": r.action, "entity_type": r.entity_type,
-        "entity_id": r.entity_id, "actor_id": r.actor_id,
-        "actor": names.get(r.actor_id, "—") if r.actor_id else "system",
-        "diff": r.diff, "created_at": r.created_at.isoformat() if r.created_at else None,
-    } for r in rows]}
+    """The activity log, newest first (services/activity_view): rows of the viewer's locations
+    only, pay values hidden without can_view_pay_in_activity_log, each with a plain sentence."""
+    from backend.services.activity_view import list_activity
+    return await list_activity(db, current, entity_type=entity_type, entity_id=entity_id, action=action,
+                               actor_id=actor_id, source=source, location_id=location_id, since=since,
+                               until=until, q=q, cursor=cursor, limit=limit)
 
 
 # ── GDPR: subject data export ────────────────────────────────────────────────

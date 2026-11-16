@@ -40,7 +40,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from sqlalchemy import and_, delete, func, or_, select
+from sqlalchemy import and_, delete, func, or_, select, text
 
 from backend.config import settings
 
@@ -244,6 +244,13 @@ async def purge(db, org, *, admin, confirm_name: str, reason: str, ip=None) -> d
         raise PurgeRefused(409, _links_message(links))
     blobs = await _media(db, org.id)
     before = {"name": org.name, "account_id": org.account_id, "offboarded_at": _iso(org.offboarded_at)}
+    # The shop's activity log goes with it: nothing new is recorded for it on this session (the
+    # console's own admin_action_log row below is the record), and on Postgres the append-only
+    # trigger lets this transaction delete an offboarded shop's rows (models.AUDIT_LOG_PG_TRIGGERS).
+    from backend.db import activity
+    activity.suspend(db)
+    if db.bind.dialect.name == "postgresql":
+        await db.execute(text("SELECT set_config('tekly.audit_purge', 'shop', true)"))
     deleted = {}
     for t, c in tgts:
         res = await db.execute(delete(t).where(c))

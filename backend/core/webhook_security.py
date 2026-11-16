@@ -26,6 +26,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.config import settings
+from backend.core.activity_context import mark_source
 from backend.models import Organisation
 
 log = logging.getLogger("tekly")
@@ -59,6 +60,7 @@ async def verify_org_webhook(db: AsyncSession, org_id: str, request: Request) ->
         raise HTTPException(401, _BAD_TOKEN)
     await aenforce("inbound_token_webhook", org.id, INBOUND_TOKEN_LIMIT_PER_MIN, 60)
     db.sync_session.info["tenant_org"] = org.id   # proven this shop's: scope the rest of the request
+    mark_source("webhook", "token webhook")       # the activity log: a provider did this, not a person
 
 
 # ── Provider-signed webhooks (Stripe, Square, Meta, Twilio) ──────────────────
@@ -93,6 +95,7 @@ def require_signature(secrets: list[str], verified: bool, provider: str, status:
     elif not unsigned_webhooks_allowed():
         log.warning("%s webhook rejected: no signing secret configured for this shop", provider)
         raise HTTPException(status, "Webhook signing secret not configured")
+    mark_source("webhook", provider)   # the activity log: this provider did what follows
 
 
 class SlidingWindowLimiter:

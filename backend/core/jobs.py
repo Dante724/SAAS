@@ -52,10 +52,15 @@ class JobRunner:
         task.add_done_callback(self._tasks.discard)
 
     async def _run_with_retry(self, label, coro_fn, args, retries, backoff_s):
+        from backend.core.activity_context import current_meta, system_context
         attempt = 0
         while True:
             try:
-                await coro_fn(*args)
+                if current_meta() is None:
+                    with system_context(label):     # the activity log: "system: <job>"
+                        await coro_fn(*args)
+                else:
+                    await coro_fn(*args)            # enqueued by a request: still that request's
                 return
             except asyncio.CancelledError:
                 raise
@@ -116,10 +121,16 @@ async def run_exclusive(name: str, fn: Callable[[], Awaitable[None]]) -> bool:
     single-process, so the job just runs. Returns whether the job ran."""
     from sqlalchemy import text
 
+    from backend.core.activity_context import system_context
     from backend.db.database import engine
-    if engine.dialect.name != "postgresql":
-        await fn()
-        return True
+    with system_context(name):          # the activity log: this job's work is "system: <name>"
+        if engine.dialect.name != "postgresql":
+            await fn()
+            return True
+        return await _run_locked(name, fn, engine, text)
+
+
+async def _run_locked(name: str, fn, engine, text) -> bool:
     key = _lock_key(name)
     # AUTOCOMMIT: the lock connection must not sit "idle in transaction" while fn() runs on other
     # connections, or idle_in_transaction_session_timeout (DB_IDLE_IN_TX_TIMEOUT_MS) kills it and
