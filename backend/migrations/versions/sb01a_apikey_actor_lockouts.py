@@ -18,13 +18,13 @@ auth_sessions (services/stepup)
 - pin_fresh_until: the Go payment PIN's sliding window (owner call B3)
 
 Revision ID: sb01a
-Revises: al1a1
+Revises: e1a1
 """
 import sqlalchemy as sa
 from alembic import op
 
 revision = "sb01a"
-down_revision = "al1a1"
+down_revision = "e1a1"
 branch_labels = None
 depends_on = None
 

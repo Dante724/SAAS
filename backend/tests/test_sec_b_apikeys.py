@@ -442,3 +442,18 @@ async def test_apikey_role_report_counts_affected_keys(client, db):
     c = next(a for a in shop["affected"] if a["cls"] == "c")
     assert any(d.startswith("contacts:read") for d in c["denied"])
     assert "AFFECTED (c + d)" in render(rep)
+
+
+@pytest.mark.asyncio
+async def test_pr_e_step_up_token_confirms_a_rotation(client, db):
+    """One "confirm it's you" for the whole app: PR E's step-up token (X-Step-Up) also confirms
+    a key rotation, so an API client can step up once and then rotate."""
+    oh, owner_id, org_id = await _owner(client)
+    kid, _ = await _db_key(db, org_id, owner_id)
+    r = await client.post("/api/auth/step-up", headers=oh, json={"password": PW})
+    assert r.status_code == 200, r.text
+    r = await client.post(f"/api/api-keys/{kid}/rotate", headers={**oh, "X-Step-Up": r.json()["step_up_token"]}, json={})
+    assert r.status_code == 200, r.text
+    row = (await db.execute(select(AuditLog).where(AuditLog.action == "apikey.rotate",
+                                                   AuditLog.entity_id == kid))).scalars().first()
+    assert (row.diff or {}).get("confirmed_with") == "step_up"
