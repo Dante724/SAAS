@@ -125,7 +125,7 @@ async def test_disabled_and_suspended_accounts_get_one_message(client, tenant, d
     emp, _ = await _member(db, me["org_id"], {}, active=False)
     off = await client.post("/api/auth/token", data={"username": emp.email, "password": "pw-test-12345"})
     org = await db.get(Organisation, me["org_id"])
-    org.sub_status = "suspended"
+    org.admin_status = "suspended"   # PR F: the admin switch
     await db.commit()
     susp = await client.post("/api/auth/token", data={"username": me["email"], "password": "pw-test-12345"})
     assert off.status_code == susp.status_code == 403

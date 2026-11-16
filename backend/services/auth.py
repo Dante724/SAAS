@@ -156,6 +156,7 @@ async def get_current_employee(
     # Signed out on this device (POST /logout): the token stays mathematically valid until it
     # expires, so the session id is checked against the revocation list.
     sid = payload.get("sid")
+    request.state.sid = sid      # PR F: OAuth states are bound to this signed-in session
     if sid:
         from backend.models import AuthSession, RevokedSession
         dev = (await db.execute(select(AuthSession.revoked_at, AuthSession.last_seen_at)

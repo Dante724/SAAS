@@ -252,9 +252,9 @@ async def _tell_customer(db, current, order_id: str, n: int) -> dict:
     from backend.models import Client
     from backend.services.customer_messages import send_to_customer, track_link
     o = await _order(db, current.org_id, order_id)
-    if not o.public_token:
-        from backend.routers.orders import unique_public_token
-        o.public_token = await unique_public_token(db)
+    from backend.services import track_links
+    if await track_links.ensure_link(db, o) is None:     # PR F: staff turned the link off
+        raise HTTPException(409, track_links.TURNED_OFF_MESSAGE)
     client = (await db.execute(select(Client).where(
         Client.id == o.client_id, Client.org_id == current.org_id))).scalar_one_or_none() if o.client_id else None
     org = (await db.execute(select(Organisation).where(Organisation.id == current.org_id))).scalar_one_or_none()

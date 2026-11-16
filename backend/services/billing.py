@@ -20,7 +20,9 @@ Lifecycle (organisations.sub_status):
   unpaid     Stripe gave up retrying.                         -> read-only
   churned    subscription cancelled.                          -> read-only
   trial_lost trial ended without paying (set by the admin).   -> read-only
-  suspended  blocked by the platform admin (services/auth.assert_org_active, no access at all).
+Suspension is NOT a billing state (security wave PR F): the platform admin's kill switch is
+organisations.admin_status (services/org_live), and the webhooks below never touch it. An event for
+a suspended shop updates billing and leaves an admin-log note; the shop stays suspended.
 A read-only shop keeps every record and can read and export all of it; it can't change anything
 until it subscribes. Nothing is ever deleted for not paying.
 
@@ -207,7 +209,7 @@ def state(org: Organisation, today: Optional[date] = None) -> BillingState:
     elif status in ("churned", "trial_lost"):
         read_only, reason = True, ("Your free trial has ended." if status == "trial_lost"
                                    else "Your subscription has been cancelled.")
-    elif status != "suspended":
+    elif status != "suspended":     # a pre-PR-F value; migration sf01a moved them to admin_status
         # Unknown state: fail closed to read-only rather than open.
         read_only, reason = True, "Your subscription needs attention."
     effective = "pro" if (status == "trial" and not read_only) else plan
@@ -838,6 +840,11 @@ async def handle_event(db: AsyncSession, event: dict) -> dict:
         await db.commit()
         return {"ok": True, "ignored": "customer mismatch"}
 
+    # PR F: the status writes below touch billing (sub_status) only. A suspended shop stays
+    # suspended (admin_status); the change is noted in the admin log at the end.
+    from backend.services.org_live import is_suspended
+    was_suspended, billing_before = is_suspended(org), org.sub_status
+
     # Decided before the event is applied (and only a paid invoice can set it).
     paid_until = _paid_until(etype, obj)
     if paid_until is not None and (_mode(org) == "custom" or not await _owned_by(db, org, obj)):
@@ -885,5 +892,11 @@ async def handle_event(db: AsyncSession, event: dict) -> dict:
     # A paid invoice changes no status, so it doesn't advance the clock that orders status changes.
     if created is not None and not stale and etype not in PAID_INVOICE_EVENTS:
         org.billing_event_at = created
+    if was_suspended and org.sub_status != billing_before:
+        from backend.services import admin_log
+        await admin_log.write(db, admin=None, action="stripe_event_while_suspended", org_id=org.id,
+                              target=event_id, before={"billing_status": billing_before},
+                              after={"billing_status": org.sub_status},
+                              reason=f"Stripe {etype} {event_id}; shop stays suspended")
     await db.commit()
     return {"ok": True}

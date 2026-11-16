@@ -33,7 +33,7 @@ async def test_key_rejected_once_org_is_suspended(client, tenant, db):
     assert (await client.get("/api/v1/contacts", headers=auth)).status_code == 200
 
     org = await _org(db, client, tenant)
-    org.sub_status = "suspended"
+    org.admin_status = "suspended"   # PR F: the admin switch
     await db.commit()
     r = await client.get("/api/v1/contacts", headers=auth)
     assert r.status_code == 403 and "can't sign in" in r.text

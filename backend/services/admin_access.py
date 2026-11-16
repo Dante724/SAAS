@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 from fastapi import Depends, HTTPException, Request
-from sqlalchemy import or_, select
+from sqlalchemy import and_, or_, select
 
 from backend.db.database import get_db
 from backend.models import AdminRole, Organisation, PlatformAdmin
@@ -69,7 +69,10 @@ FIELD_GROUPS = {
     "revenue": ["mrr"],          # company-wide numbers on the stats screen
 }
 LEVELS = ("hidden", "own", "shown")
-STAGES = {"trial": ["trial"], "paying": ["active"], "lost": ["trial_lost", "churned"], "suspended": ["suspended"]}
+# Stage -> billing statuses (sub_status). "suspended" is the admin's own switch since PR F
+# (admin_status), so it has no billing statuses: _stage_clause() reads admin_status for it, and a
+# suspended shop is in no other stage (as before, when suspension replaced the billing value).
+STAGES = {"trial": ["trial"], "paying": ["active"], "lost": ["trial_lost", "churned"], "suspended": []}
 # The subscription plans (services/billing.py); a trial is a status (sub_status), not a plan.
 PLANS = ("solo", "shop", "pro")
 
@@ -214,22 +217,32 @@ def scope_shops(q, ctx: AdminCtx):
         q = q.where(Organisation.assigned_admin_id == ctx.admin.id)
     if sc.get("own_book_otherwise"):
         # Shops in `open_stages` for everyone in this role; any other shop only if it's theirs.
-        open_statuses = [s for st in sc.get("open_stages", []) for s in STAGES.get(st, [])]
         conds = [Organisation.assigned_admin_id == ctx.admin.id]
-        if open_statuses:
-            conds.append(Organisation.sub_status.in_(open_statuses))
-        if "trial" in open_statuses:
-            conds.append(Organisation.sub_status.is_(None))
+        open_stage = _stage_clause(sc.get("open_stages", []))
+        if open_stage is not None:
+            conds.append(open_stage)
         q = q.where(or_(*conds))
     if "stages" in sc and sc["stages"] is not None:
-        statuses = [s for st in sc["stages"] for s in STAGES.get(st, [])]
-        if not statuses:
+        clause = _stage_clause(sc["stages"])
+        if clause is None:
             return q.where(Organisation.id.is_(None))   # nothing
-        conds = [Organisation.sub_status.in_(statuses)]
-        if "trial" in statuses:
-            conds.append(Organisation.sub_status.is_(None))
-        q = q.where(or_(*conds))
+        q = q.where(clause)
     return q
+
+
+def _stage_clause(stages):
+    """SQL for "the shop is in one of these stages", or None when the list names none."""
+    from backend.services.org_live import suspended_clause
+    statuses = [s for st in stages for s in STAGES.get(st, [])]
+    conds = []
+    if statuses:
+        billing = [Organisation.sub_status.in_(statuses)]
+        if "trial" in statuses:
+            billing.append(Organisation.sub_status.is_(None))
+        conds.append(and_(or_(*billing), ~suspended_clause()))
+    if "suspended" in stages:
+        conds.append(suspended_clause())
+    return or_(*conds) if conds else None
 
 
 async def get_shop(db, ctx: AdminCtx, org_id: str) -> Organisation:

@@ -3405,8 +3405,9 @@ async def send_estimate(
         raise HTTPException(409, "The customer already answered this estimate, so the link can't be used again.")
     if data.channel and data.channel not in ("auto", "email", "sms"):
         raise HTTPException(422, "channel must be auto, email or sms")
-    if not o.public_token:
-        o.public_token = await unique_public_token(db)
+    from backend.services import track_links
+    if await track_links.ensure_link(db, o) is None:     # PR F: staff turned the link off
+        raise HTTPException(409, track_links.TURNED_OFF_MESSAGE)
     client = (await db.execute(select(Client).where(
         Client.id == o.client_id, Client.org_id == current.org_id))).scalar_one_or_none() if o.client_id else None
     org = (await db.execute(select(Organisation).where(Organisation.id == current.org_id))).scalar_one_or_none()
@@ -3571,9 +3572,19 @@ async def ensure_public_link(
         raise HTTPException(404, "Order not found")
     await _guard_order_access(db, current, order)   # SEC-06: a job the caller may act on
     if not order.public_token:
-        order.public_token = await unique_public_token(db)   # 144cu — collision-checked
+        was_revoked = order.public_token_revoked_at is not None
+        order.public_token = await unique_public_token(db)   # 144cu — collision-checked; clears a revoke
+        await _link_note(db, current, order, "order.track_link_created", was_revoked)
         await db.commit()
     return {"token": order.public_token, "path": f"/track/{order.public_token}"}
+
+
+async def _link_note(db, current: Employee, order: Order, action: str, was_revoked: bool) -> None:
+    """Activity log (PR L/F): the job's tracking link was created, rotated or turned off."""
+    from backend.services.audit import record
+    await record(db, org_id=current.org_id, actor_id=current.id, action=action, entity_type="order",
+                 entity_id=order.id, diff={"has_link": [None, bool(order.public_token_hash)],
+                                           "revoked": [was_revoked, order.public_token_revoked_at is not None]})
 
 
 @router.post("/{order_id}/public-link/rotate")
@@ -3589,7 +3600,9 @@ async def rotate_public_link(
     if not order:
         raise HTTPException(404, "Order not found")
     await _guard_order_access(db, current, order)   # SEC-06: a job the caller may act on
-    order.public_token = await unique_public_token(db)   # 144cu — collision-checked
+    was_revoked = order.public_token_revoked_at is not None
+    order.public_token = await unique_public_token(db)   # 144cu — collision-checked; clears a revoke
+    await _link_note(db, current, order, "order.track_link_rotated", was_revoked)
     await db.commit()
     return {"token": order.public_token, "path": f"/track/{order.public_token}", "rotated": True}
 
@@ -3600,13 +3613,17 @@ async def revoke_public_link(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
-    """C: kill the public link entirely — the track page 404s until a new link is minted."""
+    """C: kill the public link entirely — the track page 404s until staff mint a new link. The
+    revocation is remembered (PR F), so the public lookup and automatic sends never bring it back."""
     order = (await db.execute(
         select(Order).where(Order.id == order_id, Order.org_id == current.org_id))).scalar_one_or_none()
     if not order:
         raise HTTPException(404, "Order not found")
     await _guard_order_access(db, current, order)   # SEC-06: a job the caller may act on
-    order.public_token = None
+    from backend.services import track_links
+    was_revoked = track_links.is_revoked(order)
+    track_links.revoke(order)
+    await _link_note(db, current, order, "order.track_link_revoked", was_revoked)
     await db.commit()
     return {"ok": True, "revoked": True}
 

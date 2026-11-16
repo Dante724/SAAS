@@ -100,6 +100,7 @@ def _trial_end() -> date:
 
 class Organisation(Base):
     __tablename__ = "organisations"
+    __table_args__ = (CheckConstraint("admin_status IN ('active','suspended')", name="admin_status_valid"),)
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     name: Mapped[str] = mapped_column(String(200))
     # Billing: the plan the shop is on (or will be on after its trial) — "solo" | "shop" | "pro".
@@ -197,13 +198,21 @@ class Organisation(Base):
     require_mfa: Mapped[bool] = mapped_column(Boolean, default=False)   # opt-in: owners enable it
     max_sessions_per_login: Mapped[Optional[int]] = mapped_column(Integer)  # devices one login may use at once; null = no limit
     # Build 144ce: subscription lifecycle, controlled from the separate /admin portal.
-    # sub_status drives the portal's segments: trial | active | trial_lost | churned | suspended
-    # ("new" is derived = trial started within 14 days; "paid" = active; "lost paid" = churned).
+    # sub_status is the BILLING switch (security wave PR F): trial | active | past_due | unpaid |
+    # trial_lost | churned, written by the Stripe webhooks for Stripe-billed shops and by the admin
+    # for custom / no-subscription shops ("new" is derived = trial started within 14 days;
+    # "paid" = active; "lost paid" = churned). It no longer holds "suspended".
     sub_status: Mapped[str] = mapped_column(String(20), default="trial")
+    # PR F: the platform admin's kill switch, written ONLY by routers/admin suspend / unsuspend
+    # (with a reason). A shop is live when both switches allow it (services/org_live); a Stripe
+    # event can never lift a suspension.
+    admin_status: Mapped[str] = mapped_column(String(12), default="active", server_default="active", nullable=False)
+    admin_status_reason: Mapped[Optional[str]] = mapped_column(String(500))
+    admin_status_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     sub_start: Mapped[Optional[date]] = mapped_column(Date)
     sub_end: Mapped[Optional[date]] = mapped_column(Date)     # term end; past this the tenant is locked
     discount_pct: Mapped[float] = mapped_column(Money(5, 2), default=0.0)   # per-account discount %
-    # Subscription billing (Tekly's own Stripe account, not the shop's). sub_status also takes
+    # Subscription billing (Tekly's own Stripe account, not the shop's). sub_status takes
     # past_due (card failed, Stripe still retrying) and unpaid (retries gave up) from Stripe.
     billing_period: Mapped[str] = mapped_column(String(10), default="month")   # month | year
     trial_ends_at: Mapped[Optional[date]] = mapped_column(Date, default=lambda: _trial_end())
@@ -789,6 +798,9 @@ class Order(OrgScoped, Base):
     public_token_hash: Mapped[Optional[str]] = mapped_column(String(64))
     public_token_enc: Mapped[Optional[str]] = mapped_column(Text)
     public_token_issued_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    # PR F (audit public.md F4): staff turned this job's link off. Lookup and the automatic sends
+    # never mint a new one while it is set; only staff "New link" / "Rotate" clears it.
+    public_token_revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
 
     @hybrid_property
     def public_token(self) -> Optional[str]:
@@ -2973,6 +2985,33 @@ class CheckinPoint(OrgScoped, Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
 
 
+class CheckinDevice(OrgScoped, Base):
+    """A kiosk tablet paired with a check-in point (security wave PR F, owner call F1).
+
+    A kiosk point is one shared device, so it skips the per-IP caps. That freedom now belongs to
+    a PAIRED device only: the tablet pairs itself the first time staff open the kiosk page on it
+    while signed in to Tekly (routers/checkin_public.pair), and sends the secret it gets back on
+    each check-in. An unpaired kiosk still works, with a per-IP ceiling. Only the secret's SHA-256
+    is stored. Rotating the point's QR or switching kiosk off revokes its devices."""
+    __tablename__ = "checkin_devices"
+    __table_args__ = (
+        Index("uq_checkin_devices_secret_hash", "secret_hash", unique=True),
+        Index("ix_checkin_devices_point_id", "point_id"),
+        Index("ix_checkin_devices_org_id", "org_id"),
+        Index("ix_checkin_devices_paired_by_id", "paired_by_id"),
+        CheckConstraint("via IN ('session','code')", name="via_valid"),
+    )
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), nullable=False)
+    point_id: Mapped[str] = mapped_column(String, ForeignKey("checkin_points.id", ondelete="CASCADE"), nullable=False)
+    secret_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    paired_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id", ondelete="SET NULL"))
+    via: Mapped[str] = mapped_column(String(8), nullable=False, default="session")
+    paired_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_now)
+    last_seen_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+
+
 class Checkin(OrgScoped, Base):
     """One customer's self check-in. The inquiry (Lead, source walk_in) is the record staff
     work with; this row keeps what only a check-in has: the queue number, the scanned
@@ -4853,6 +4892,45 @@ class MembershipUsage(OrgScoped, Base):
     value: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
     term_start: Mapped[date] = mapped_column(Date)                         # which plan year it counts in
     used_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+
+
+class PublicTextUsage(OrgScoped, Base):
+    """Texts a shop's PUBLIC pages triggered today (check-in confirmations), whichever account sent
+    them (security wave PR F): a flood of public check-ins can't run up the shop's texting bill.
+    One row per shop per shop-local day; notifications.reserve_public_text() bumps it atomically."""
+    __tablename__ = "public_text_usage"
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), primary_key=True)
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    sent: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+
+
+class OAuthState(OrgScoped, Base):
+    """One "Connect" press for an OAuth integration (Gmail, Outlook, QuickBooks), security wave PR F.
+
+    The provider redirects the browser back with ``state``; the callback accepts it only once,
+    within OAUTH_STATE_TTL_MIN, from the browser that pressed Connect (a cookie whose hash is kept
+    here), while the person who pressed it is still signed in on that session and still allowed to
+    manage settings. Only hashes of the state and the cookie are stored."""
+    __tablename__ = "oauth_states"
+    __table_args__ = (
+        Index("uq_oauth_states_state_hash", "state_hash", unique=True),
+        Index("ix_oauth_states_org_id", "org_id"),
+        Index("ix_oauth_states_employee_id", "employee_id"),
+        Index("ix_oauth_states_expires_at", "expires_at"),
+        CheckConstraint("provider IN ('gmail','outlook','qbo')", name="provider_valid"),
+    )
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    state_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    provider: Mapped[str] = mapped_column(String(16), nullable=False)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), nullable=False)
+    employee_id: Mapped[str] = mapped_column(String, ForeignKey("employees.id", ondelete="CASCADE"), nullable=False)
+    session_sid: Mapped[str] = mapped_column(String(64), nullable=False)
+    browser_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    # the email_connections / qbo_connections row being connected (by provider)
+    target_id: Mapped[Optional[str]] = mapped_column(String)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_now)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    used_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
 
 
 class OperatorTextUsage(OrgScoped, Base):
