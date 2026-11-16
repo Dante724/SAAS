@@ -14,7 +14,7 @@ from datetime import date, datetime, timedelta
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -610,9 +610,19 @@ async def change_plan(org_id: str, data: PlanIn, ctx: AdminCtx = Depends(admin_c
 
 
 # ── Account actions ─────────────────────────────────────────────────────────
+def _real_reason(v: str) -> str:
+    """A reason for the history: at least 3 characters once spaces are trimmed."""
+    v = (v or "").strip()
+    if len(v) < 3:
+        raise ValueError("Give a reason (at least 3 characters)")
+    return v
+
+
 class SuspendIn(BaseModel):
     reason: str = Field(min_length=3, max_length=500)
     message: Optional[str] = Field(None, max_length=500)
+
+    _reason = field_validator("reason")(_real_reason)
 
 
 @private.post("/tenants/{org_id}/suspend")
@@ -621,7 +631,7 @@ async def suspend(org_id: str, data: SuspendIn, ctx: AdminCtx = Depends(require_
     org = await get_shop(db, ctx, org_id)
     # PR F: only the admin's switch moves; billing (sub_status) stays Stripe's / as it was.
     before = {"admin_status": org.admin_status}
-    org.admin_status, org.admin_status_reason, org.admin_status_at = SUSPENDED, data.reason.strip(), now_utc()
+    org.admin_status, org.admin_status_reason, org.admin_status_at = SUSPENDED, data.reason, now_utc()
     org.suspend_message = (data.message or "").strip() or None
     await _boot_staff(db, org.id)
     await admin_log.write(db, admin=ctx.admin, action="suspend", org_id=org.id, before=before,
@@ -631,10 +641,13 @@ async def suspend(org_id: str, data: SuspendIn, ctx: AdminCtx = Depends(require_
 
 
 class UnsuspendIn(BaseModel):
+    """"Turn back on" (owner, approving #262): clears the admin's suspension, nothing else."""
     reason: str = Field(min_length=3, max_length=500)
-    # Kept for API compatibility. PR F: billing isn't touched by a suspension any more, so it
-    # stays as it is; a status given here is applied only to a shop Stripe doesn't bill.
+    # Accepted for old clients and ignored: billing (Stripe's, or the billing terms of a custom
+    # shop) is never changed by the on/off switch.
     status: Optional[str] = None
+
+    _reason = field_validator("reason")(_real_reason)
 
 
 @private.post("/tenants/{org_id}/unsuspend")
@@ -644,9 +657,7 @@ async def unsuspend(org_id: str, data: UnsuspendIn, ctx: AdminCtx = Depends(requ
     if not is_suspended(org):
         raise HTTPException(409, "This shop isn't suspended")
     before = {"admin_status": org.admin_status, "billing_status": org.sub_status}
-    if data.status is not None and not _stripe_owned(org):
-        org.sub_status = data.status if data.status in ("active", "trial") else "trial"
-    org.admin_status, org.admin_status_reason, org.admin_status_at = "active", data.reason.strip(), now_utc()
+    org.admin_status, org.admin_status_reason, org.admin_status_at = "active", data.reason, now_utc()
     org.suspend_message = None
     await admin_log.write(db, admin=ctx.admin, action="unsuspend", org_id=org.id, before=before,
                           after={"admin_status": "active", "billing_status": org.sub_status},

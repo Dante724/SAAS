@@ -4,8 +4,8 @@ A kiosk point used to skip every per-IP cap, so one IP could check in 30 new num
 minutes (each one a text billed to the shop) and fill the day's queue (probe
 ``test_kiosk_point_one_ip_many_numbers``).
 
-Owner call F1: an UNPAIRED kiosk keeps working with a ceiling of 10 new numbers per 10 minutes and
-60 per day per IP. The tablet pairs itself the first time staff open the kiosk page while signed in
+Owner call F1 (raised when approving #262): an UNPAIRED kiosk keeps working with a ceiling of 30 new
+numbers per 10 minutes and 200 per day per IP. The tablet pairs itself the first time staff open the kiosk page while signed in
 to Tekly; a paired tablet has today's kiosk behaviour. (F2: no proof-of-work / CAPTCHA now.)
 Owner call F3: a shop with a country set texts only numbers from that country; a shop without
 one texts as today. Public-triggered texts have a daily budget per shop (200).
@@ -46,18 +46,27 @@ def _phones(n, prefix="020"):
 
 
 # ── Probe (public.md F3) ───────────────────────────────────────────────────────────────────────
-async def test_unpaired_kiosk_one_ip_many_numbers_capped(client, tenant):
-    """PROBE test_kiosk_point_one_ip_many_numbers: 30 new numbers from one IP at an unpaired kiosk
-    used to be 30 check-ins (and 30 texts). Now the 11th is refused with a plain message."""
+async def test_unpaired_kiosk_one_ip_many_numbers_capped(client, tenant, monkeypatch):
+    """PROBE test_kiosk_point_one_ip_many_numbers: new numbers from one IP at an unpaired kiosk used
+    to be unlimited (each one a check-in and a text). Owner (approval of #262): 30 per 10 minutes;
+    the 31st is refused with a plain message. (The flood guard of 30 tries per 5 minutes is lifted
+    here so the ceiling itself is what answers.)"""
+    from backend.routers import checkin_public
+    monkeypatch.setattr(checkin_public, "MAX_TRIES_PER_IP", 1000)
     s = await _kiosk(client, tenant)
     url = f"/api/public/checkin/{s['token']}"
     codes, last = [], None
-    for ph in _phones(30):
+    for ph in _phones(34):
         last = await client.post(url, json=_body(s, phone=ph))
         codes.append(last.status_code)
-    assert codes[:10] == [201] * 10, codes
-    assert set(codes[10:]) == {429}, codes
+    assert codes[:30] == [201] * 30, codes
+    assert set(codes[30:]) == {429}, codes
     assert last.json()["detail"] == KIOSK_MSG
+
+
+async def test_kiosk_ceiling_defaults_follow_the_owner():
+    assert settings.KIOSK_UNPAIRED_PHONES_PER_10MIN == 30
+    assert settings.KIOSK_UNPAIRED_PHONES_PER_DAY == 200
 
 
 async def test_paired_kiosk_keeps_todays_behaviour(client, tenant):
@@ -77,7 +86,8 @@ async def test_unpaired_kiosk_daily_ceiling(client, tenant, monkeypatch):
     assert codes == [201] * 4 + [429] * 2
 
 
-async def test_unpaired_kiosk_same_number_again_is_not_a_new_number(client, tenant):
+async def test_unpaired_kiosk_same_number_again_is_not_a_new_number(client, tenant, monkeypatch):
+    monkeypatch.setattr(settings, "KIOSK_UNPAIRED_PHONES_PER_10MIN", 10)
     s = await _kiosk(client, tenant)
     url = f"/api/public/checkin/{s['token']}"
     for ph in _phones(10):
@@ -119,7 +129,8 @@ async def test_pair_needs_a_kiosk_point(client, tenant):
     assert r.status_code == 409
 
 
-async def test_device_secret_bound_to_point(client, tenant):
+async def test_device_secret_bound_to_point(client, tenant, monkeypatch):
+    monkeypatch.setattr(settings, "KIOSK_UNPAIRED_PHONES_PER_10MIN", 10)
     a = await _kiosk(client, tenant)
     dev = await _pair(client, a, tenant)
     other = await _register(client)

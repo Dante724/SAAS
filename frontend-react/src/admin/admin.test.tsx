@@ -72,6 +72,35 @@ describe("shop panel", () => {
   });
 });
 
+// Owner, approving #262: a direct on/off switch. "Turn back on" clears the suspension only; it never
+// sends a billing status (Stripe owns that).
+describe("suspend / turn back on", () => {
+  it("offers Turn back on for a suspended shop and posts only the reason", async () => {
+    const posts: { url: string; body: any }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") { posts.push({ url, body: JSON.parse(String(init.body)) }); return reply({ ok: true }); }
+      return reply({ ...shop, sub_status: "suspended", segment: "suspended", billing_status: "active", admin_status: "suspended" });
+    }));
+    render(<ShopPanel id="s1" me={me(["suspend"])} onClose={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Turn back on" }));
+    expect(screen.queryByRole("button", { name: "Unsuspend" })).toBeNull();
+    expect(screen.queryByLabelText("Return the shop to")).toBeNull();
+    await userEvent.type(screen.getByLabelText("Reason"), "Paid up");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0].url).toMatch(/\/tenants\/s1\/unsuspend$/);
+    expect(posts[0].body).toEqual({ reason: "Paid up" });
+  });
+
+  it("offers Suspend for a live shop, with the reason required", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => reply(shop)));
+    render(<ShopPanel id="s1" me={me(["suspend"])} onClose={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Suspend" }));
+    expect(screen.getByLabelText("Reason")).toBeRequired();
+    expect(screen.queryByRole("button", { name: "Turn back on" })).toBeNull();
+  });
+});
+
 describe("purge section", () => {
   const owner = (): Me => ({ ...me([]), role: { key: "owner", name: "Owner" }, permissions: { purge_shops: true } });
   const gone = { ...shop, offboarded_at: "2026-09-01T10:00:00",

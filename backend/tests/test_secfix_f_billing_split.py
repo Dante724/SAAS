@@ -147,17 +147,6 @@ async def test_unsuspend_restores_access_with_current_billing(client):
     assert me.status_code == 401 or me.json()["billing"]["read_only"] is True
 
 
-async def test_unsuspend_of_a_custom_shop_still_takes_a_status(client):
-    H, _ = await admin_headers(client)
-    oid, _h = await _shop(client, f"c{uuid.uuid4().hex[:6]}", billing_mode="custom", stripe_subscription_id=None,
-                          sub_status="trial")
-    await _suspend(client, H, oid)
-    r = await client.post(f"/api/admin/tenants/{oid}/unsuspend", json={"reason": "Paid by wire", "status": "active"},
-                          headers=H)
-    assert r.status_code == 200, r.text
-    assert (await _org(oid)).sub_status == "active"
-
-
 @pytest.mark.parametrize("admin,billing,sub_end,live", [
     ("active", "active", None, True),
     ("suspended", "active", None, False),
