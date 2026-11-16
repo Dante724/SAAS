@@ -240,5 +240,5 @@ PUT /api/imports/{kind}/mapping [staff]  # import centre: per-list permission ch
 POST /api/imports/batches/{batch_id}/undo [staff]  # import centre: list permission + actor or can_manage_settings checked in the handler
 
 ## PR C1 — checked in the handler (an OR of rights, which require_perm can't say)
-POST /api/manager-approvals [staff]  # a manager's PIN approval: the caller needs a sales or refund right; the approver's rights are checked
-POST /api/orders/{order_id}/giftcard-refund [staff]  # give-back: "Give discounts" (Yes) or "Create returns" (a superset of before)
+POST /api/manager-approvals [staff]  # a manager's PIN approval: _may_request (can_create_sales or a refund right such as can_create_returns); the approver's rights are checked
+POST /api/orders/{order_id}/giftcard-refund [staff]  # give-back: can_discount_no_approval or can_create_returns (a superset of before)

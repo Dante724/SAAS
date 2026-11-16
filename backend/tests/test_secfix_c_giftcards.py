@@ -246,8 +246,11 @@ async def test_postgres_trigger_resolves_a_gift_card_line_through_the_hash(clien
     gid = (await db.execute(select(GiftCard.id).where(GiftCard.org_id == org))).scalar()
     oid, _ = await C.job(client, H, loc, 50, client_id=cid)
     await db.execute(text(
-        "INSERT INTO order_lines (id, order_id, org_id, line_type, kind, description, qty, unit_price, total) "
-        "VALUES ('gc-line-1', :o, :g, 'fee', 'custom', 'Gift card gc-77aa88', 1, -10, -10)"), {"o": oid, "g": org})
+        "INSERT INTO order_lines (id, order_id, org_id, line_type, kind, description, qty, unit_price, cost_price, "
+        "work_share, pending_stock, warranty_days, discount, discount_type, discount_paid_by, tax_rate, tax_mode, total, "
+        "booked_hours) "
+        "VALUES ('gc-line-1', :o, :g, 'fee', 'custom', 'Gift card gc-77aa88', 1, -10, 0, 0, 0, 0, 0, 'pct', 'shop', "
+        "0, 'none', -10, 0)"), {"o": oid, "g": org})
     await db.commit()
     row = (await db.execute(text("SELECT line_role, ref_id FROM order_lines WHERE id = 'gc-line-1'"))).one()
     assert row == ("giftcard", gid)
