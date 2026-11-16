@@ -192,7 +192,7 @@ OUT_OF_SCOPE_ORDER = ("This job is outside your access (another branch or anothe
                       "Ask a manager who can see it, or ask the owner to widen your role.")
 OUT_OF_SCOPE_CLIENT = ("This customer is managed by someone else. Ask them or a manager to help, "
                        "or ask the owner to widen your role.")
-OUT_OF_SCOPE_LOCATION = ("Your role doesn't include this branch. Pick one of your branches, or ask the "
+OUT_OF_SCOPE_LOCATION = ("Your role doesn't include this location. Pick one of your locations, or ask the "
                          "owner to add it to your role.")
 OUT_OF_SCOPE_INVOICE = ("This invoice bills a job outside your access (another branch or another person's "
                         "job). Ask a manager who can see it, or ask the owner to widen your role.")
@@ -232,12 +232,14 @@ def scope_of_role(role: Optional[Role], employee_id: Optional[str]) -> AccessSco
     """The scope a role gives (no role = no record limits, as scope_orders always read it)."""
     if not role:
         return AccessScope(employee_id=employee_id, locations=None)
+    # Optional attributes read defensively: callers (and tests) pass stub roles carrying only the
+    # fields the old scope_orders read.
     locs = None
-    if (role.location_scope or "all") == "selected":
-        locs = frozenset(_ids(role.location_ids))        # SEC-03: selected with none = no locations
+    if (getattr(role, "location_scope", None) or "all") == "selected":
+        locs = frozenset(_ids(getattr(role, "location_ids", None)))   # SEC-03: selected with none = no locations
     return AccessScope(employee_id=employee_id, locations=locs,
-                       own_orders=(role.order_scope or "all") == "own",
-                       own_contacts=(role.contact_scope or "all") == "own",
+                       own_orders=(getattr(role, "order_scope", None) or "all") == "own",
+                       own_contacts=(getattr(role, "contact_scope", None) or "all") == "own",
                        hidden_statuses=frozenset(_ids(getattr(role, "hidden_status_keys", None))))
 
 
@@ -502,4 +504,7 @@ async def assert_location(db, current, location_id: Optional[str]) -> None:
         return
     scope = await scope_for(db, current)
     if scope.locations is not None and location_id not in scope.locations:
-        raise forbid(OUT_OF_SCOPE_LOCATION)
+        # a plain-string detail, as check_location_access always answered (API clients and the
+        # app read it as text)
+        from fastapi import HTTPException
+        raise HTTPException(403, OUT_OF_SCOPE_LOCATION)
