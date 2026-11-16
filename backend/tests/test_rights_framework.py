@@ -214,7 +214,8 @@ def test_catalog_shows_only_enforced_rights():
     tech = role(P.new_role_permissions("Specialist"))
     for c in ("can_view_pay_in_activity_log", "can_refund_cash", "can_approve_time", "can_discount_no_approval"):
         assert not P.role_allows(tech, c), c
-    assert P.role_allows(tech, "can_edit_sale_price_no_approval") is P.role_allows(tech, "can_edit_sale_price")
+    # PR C1: the technician templates change prices at the till only with a manager's PIN
+    assert P.role_allows(tech, "can_edit_sale_price") and not P.role_allows(tech, "can_edit_sale_price_no_approval")
     full = role(P.new_role_permissions("Full access"))
     assert not P.role_allows(full, "can_export_gift_card_codes") and P.role_allows(full, "can_refund_cash")
     assert not P.role_allows(role(P.new_role_permissions()), "can_refund_cash")

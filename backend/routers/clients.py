@@ -387,7 +387,7 @@ async def _guard_standing_discount(db, current: Employee, client: Optional[Clien
     def now(k):
         return getattr(client, k) if client is not None else ClientIn.model_fields[k].default
     if any(k in sent and sent[k] != now(k) for k in _DISCOUNT_FIELDS):
-        await assert_perm(db, current, "can_set_discount")
+        await assert_perm(db, current, "can_discount_no_approval")   # PR C1: the "Yes" level
 
 
 @router.put("/{client_id}")

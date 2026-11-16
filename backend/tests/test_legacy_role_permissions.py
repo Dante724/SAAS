@@ -82,7 +82,7 @@ def test_conversion_only_ever_restricts():
         new = mig.convert(perms)
         before = SimpleNamespace(permissions=perms)
         after = SimpleNamespace(permissions=perms if new is None else new)
-        for code in ALL_CODES:
+        for code in ALL_CODES - {"can_export_gift_card_codes"}:   # owner-only (PR L/C1): born after this migration
             if not role_allows(before, code):
                 assert not role_allows(after, code), (perms, code)
 

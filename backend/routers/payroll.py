@@ -4,7 +4,7 @@ from decimal import Decimal
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, field_validator, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -151,6 +151,28 @@ async def list_rules(
             "events": EVENTS}
 
 
+async def _refuse(db, current, detail: str, diff: dict, status: int = 403):
+    """PR C1: a separation-of-duties refusal, logged (committed: nothing else is written yet) before
+    it is raised."""
+    await _audit(db, current, "payroll.refused", "employee", current.id, {"why": detail, **diff})
+    await db.commit()
+    raise HTTPException(status, detail)
+
+
+async def _assert_rule_not_self(db, current, employee_id: Optional[str]) -> None:
+    """PR C1 (logic F7): nobody changes a rule that pays them; rules covering everyone (them too)
+    are the owner's. The owner answers to no one in their own shop."""
+    from backend.services.auth import is_shop_owner
+    if await is_shop_owner(db, current):
+        return
+    if employee_id is None:
+        await _refuse(db, current, "Only the owner can change rules that cover everyone, including you.",
+                      {"rule": "shop-wide"})
+    if employee_id == current.id:
+        await _refuse(db, current, "You can't change a commission rule that pays you. Ask the owner or another manager.",
+                      {"rule": "own"})
+
+
 async def _assert_rule_scope(db, current, employee_id: Optional[str]) -> None:
     """A rule for one person needs that person in scope; a shop-wide rule needs an unlimited scope."""
     if employee_id:
@@ -188,6 +210,18 @@ class RuleIn(BaseModel):
     def _basis(cls, v):
         return check_commission_basis(v)
 
+    # PR C1 (logic F7): a 5000% rule with a coefficient of 100 was accepted.
+    @model_validator(mode="after")
+    def _bounded(self):
+        from backend.services.money import check_money
+        if self.calc_type == "percent" and not 0 <= self.amount <= 100:
+            raise ValueError("A percentage rule pays between 0 and 100%")
+        if self.calc_type != "percent":
+            check_money(self.amount)
+        if not 0 <= self.coefficient <= 10:
+            raise ValueError("The coefficient must be between 0 and 10")
+        return self
+
 
 def _apply_rule(r: CommissionRule, data: RuleIn) -> None:
     r.employee_id = data.employee_id
@@ -219,6 +253,7 @@ async def create_rule(
     if data.calc_timing == "on_status" and not data.trigger_status_key:
         raise HTTPException(400, "on_status timing requires trigger_status_key")
     await _assert_rule_scope(db, current, data.employee_id)
+    await _assert_rule_not_self(db, current, data.employee_id)
     r = CommissionRule(org_id=current.org_id)
     _apply_rule(r, data)
     db.add(r)
@@ -241,6 +276,8 @@ async def update_rule(
         raise HTTPException(404, "Rule not found")
     await _assert_rule_scope(db, current, r.employee_id)
     await _assert_rule_scope(db, current, data.employee_id)
+    await _assert_rule_not_self(db, current, r.employee_id)
+    await _assert_rule_not_self(db, current, data.employee_id)
     before = _ser_rule(r)
     _apply_rule(r, data)
     after = _ser_rule(r)
@@ -261,6 +298,7 @@ async def delete_rule(
         CommissionRule.id == rule_id, CommissionRule.org_id == current.org_id))).scalar_one_or_none()
     if r:
         await _assert_rule_scope(db, current, r.employee_id)
+        await _assert_rule_not_self(db, current, r.employee_id)
         r.active = False
         await _audit(db, current, "payroll.rule_delete", "commission_rule", r.id, {"name": r.name})
         await db.commit()
@@ -833,14 +871,7 @@ async def add_adjustment(
     amt = _money(data.amount)
     signed = amt if data.kind == "bonus" else -amt
     # date the entry inside the chosen month so it lands in that period's calculation
-    when = now_utc()
-    if data.month:
-        try:
-            ps, pe = _month_bounds(data.month)
-            if not (ps <= when.date() <= pe):
-                when = datetime(ps.year, ps.month, 15, 12, 0, 0)
-        except (ValueError, IndexError):
-            pass
+    when = await _adjustment_day(db, emp, data.month) if data.month else now_utc()
     entry = EmployeeBalanceLedger(
         org_id=current.org_id, employee_id=data.employee_id, entry_type=data.kind,
         amount=signed, ref_type="manual", ref_id=f"manual:{current.id}",
@@ -853,6 +884,35 @@ async def add_adjustment(
     await db.refresh(entry)
     return {"id": entry.id, "entry_type": entry.entry_type, "amount": float(entry.amount),
             "note": entry.note, "created_at": entry.created_at.isoformat()}
+
+
+ADJUSTMENT_LOOKBACK_MONTHS = 12
+
+
+async def _adjustment_day(db, emp: Employee, month: str) -> datetime:
+    """PR C1 (logic F9): when a bonus or penalty for `month` is dated. Not a future month, not before
+    a year ago, not a month an accrued or paid run already covers (it would never be paid,
+    or would change a closed month); the owner is held to it too. A month that can't be read is
+    refused (it used to fall back to today silently)."""
+    from backend.models import PayrollRun
+    try:
+        ps, pe = _month_bounds(month)
+    except (ValueError, IndexError, TypeError):
+        raise HTTPException(422, "Pick a month like 2026-11.")
+    now = now_utc()
+    if (ps.year, ps.month) > (now.year, now.month):
+        raise HTTPException(422, "You can't add a bonus or penalty for a future month.")
+    # Not further back than a year: a person is often added to Tekly after they started, so their
+    # record's date isn't a floor; a year covers every open month a run could still pick up.
+    if (now.year * 12 + now.month) - (ps.year * 12 + ps.month) > ADJUSTMENT_LOOKBACK_MONTHS:
+        raise HTTPException(422, f"Pick this month, or an open month in the last year for {emp.name}.")
+    covered = (await db.execute(select(PayrollRun.id).where(
+        PayrollRun.org_id == emp.org_id, PayrollRun.employee_id == emp.id,
+        PayrollRun.status.notin_(("draft", "void")),
+        PayrollRun.period_start <= pe, PayrollRun.period_end >= ps).limit(1))).first()
+    if covered:
+        raise HTTPException(409, "That month's payroll is already accrued. Add it to this month instead.")
+    return now if ps <= now.date() <= pe else datetime(ps.year, ps.month, 15, 12, 0, 0)
 
 
 @router.delete("/adjustment/{entry_id}")
@@ -871,6 +931,12 @@ async def remove_adjustment(
     if is_reversal(e):
         raise HTTPException(409, "This entry reverses a removed adjustment and can't be removed")
     await assert_payroll_scope(db, current, e.employee_id)
+    # PR C1 (logic F8): removing your own penalty is a bonus to yourself
+    if e.employee_id == current.id:
+        try:
+            await assert_not_self(db, current, e.employee_id, "remove your own bonus or penalty")
+        except HTTPException as refused:
+            await _refuse(db, current, refused.detail, {"entry_id": e.id})
     # Audit DB-11: the ledger is append-only. The entry stays; a counter-entry of the same kind,
     # dated the same day (so it nets out in the same period), cancels it. Its idempotency key
     # (one per original) makes a second removal, or two at once, a 409 instead of a double reversal.

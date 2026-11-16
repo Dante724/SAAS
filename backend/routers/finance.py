@@ -691,7 +691,8 @@ async def send_invoice_email(
 async def record_payment(
     invoice_id: str, data: PaymentIn, request: Request,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_view_finance")),
+    # F10 (PR C1): money in needs "Take payments", like the job's /pay (gc144g1 copied it from finance)
+    current: Employee = Depends(require_perm("can_take_payments")),
 ):
     """Record money received against an invoice. Partial payments are fine. An amount above the
     balance needs ``overpay``: ``keep_balance`` books the excess as client credit (a client

@@ -902,7 +902,8 @@ class OrderLine(OrgScoped, Base):
 
 ORDER_LINE_ROLES = ("item", "giftcard", "coupon", "loyalty")
 REDEMPTION_ROLES = ("giftcard", "coupon", "loyalty")
-# w4s01's bridge for the previous image (Postgres only; dropped in the contract release).
+# w4s01's bridge for the previous image (Postgres only; dropped in the contract release). c1a3: the
+# card is matched by its code hash (services/giftcards.code_hash), the same sha256 in SQL.
 ORDER_LINE_PG_TRIGGERS = [
     "CREATE OR REPLACE FUNCTION fill_line_role() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.line_role IS "
     "NULL THEN NEW.line_role := CASE WHEN NEW.line_type = 'fee' AND coalesce(NEW.kind, 'custom') = 'custom' AND "
@@ -912,8 +913,9 @@ ORDER_LINE_PG_TRIGGERS = [
     "'Coupon ' THEN 'coupon' WHEN NEW.line_type = 'fee' AND coalesce(NEW.kind, 'custom') = 'custom' AND "
     "(coalesce(NEW.total, 0) < 0 OR coalesce(NEW.unit_price, 0) < 0) AND substr(NEW.description, 1, 16) = "
     "'Loyalty points (' THEN 'loyalty' ELSE 'item' END; IF NEW.line_role = 'giftcard' AND NEW.ref_id IS NULL "
-    "THEN NEW.ref_id := (SELECT g.id FROM gift_cards g WHERE g.org_id = NEW.org_id AND g.code = "
-    "upper(trim(substr(NEW.description, 11)))); END IF; END IF; RETURN NEW; END $$",
+    "THEN NEW.ref_id := (SELECT g.id FROM gift_cards g WHERE g.org_id = NEW.org_id AND g.code_hash = "
+    "encode(sha256(convert_to(NEW.org_id || ':' || regexp_replace(upper(substr(NEW.description, 11)), "
+    "'[[:space:]-]', '', 'g'), 'UTF8')), 'hex')); END IF; END IF; RETURN NEW; END $$",
     "DROP TRIGGER IF EXISTS fill_line_role ON order_lines",
     "CREATE TRIGGER fill_line_role BEFORE INSERT ON order_lines FOR EACH ROW EXECUTE FUNCTION fill_line_role()",
 ]
@@ -3597,15 +3599,22 @@ class NotificationPreference(OrgScoped, Base):
 
 
 class GiftCard(OrgScoped, Base):
+    """PR C1 (c1a3): the code a customer holds is never stored in plain. `code_hash` is the keyed
+    hash a till looks it up by (services/giftcards: one indexed lookup, as fast as before), staff see
+    "GC-…" + `code_last4`, and `code_enc` is the encrypted copy for the owner's export. `code` is
+    only ever set in memory: the before_insert/update hook below turns it into those three."""
     __tablename__ = "gift_cards"
     __table_args__ = (
-        Index("uq_gift_cards_org_code", "org_id", "code", unique=True),     # DB-06: a clash made it unusable
+        Index("uq_gift_cards_org_code_hash", "org_id", "code_hash", unique=True),   # DB-06, by hash (c1a3)
         CheckConstraint(f"balance > -{MONEY_DUST}", name="balance_nonneg"),     # DB-07
         CheckConstraint("initial_value >= 0", name="initial_value_nonneg"),
     )
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
-    code: Mapped[str] = mapped_column(String(40), index=True)          # e.g. GC-8F3K2P
+    code: Mapped[Optional[str]] = mapped_column(String(40))            # always NULL once saved (c1a3)
+    code_hash: Mapped[Optional[str]] = mapped_column(String(64))
+    code_last4: Mapped[Optional[str]] = mapped_column(String(4))
+    code_enc: Mapped[Optional[str]] = mapped_column(Text)
     initial_value: Mapped[Decimal] = mapped_column(Money(12, 2), default=Decimal("0"))
     balance: Mapped[Decimal] = mapped_column(Money(12, 2), default=Decimal("0"))
     client_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("clients.id"), index=True)
@@ -3625,6 +3634,45 @@ class GiftCardLedger(OrgScoped, Base):
     ref_id: Mapped[Optional[str]] = mapped_column(String)
     note: Mapped[Optional[str]] = mapped_column(String(200))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+
+
+@event.listens_for(GiftCard, "before_insert")
+@event.listens_for(GiftCard, "before_update")
+def _hash_gift_card_code(mapper, connection, target) -> None:
+    """A plain code set on a card (issuing, or a fixture) is stored as hash + last 4 + encrypted
+    copy, never as itself (PR C1)."""
+    if target.code:
+        from backend.services.giftcards import seal
+        seal(target, target.code)
+
+
+class ManagerApproval(OrgScoped, Base):
+    """PR C1: a manager's one-time OK, given with their own PIN, for one exact cart (or refund) that
+    went over the requester's limit. Single use (used_at), five minutes (expires_at), bound to the
+    request by its fingerprint. The approver is never the requester, except the shop owner
+    confirming their own refund to another payment type (owner call C5 holds the owner to it)."""
+    __tablename__ = "manager_approvals"
+    __table_args__ = (
+        CheckConstraint("action IN ('sale.discount','sale.price','refund.other_tender')", name="action_valid"),
+        Index("ix_manager_approvals_requester", "requester_id", "used_at"),
+        Index("uq_manager_approvals_used_ref", "org_id", "used_ref_type", "used_ref_id", unique=True,
+              sqlite_where=text("used_at IS NOT NULL"), postgresql_where=text("used_at IS NOT NULL")),
+    )
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), nullable=False)
+    location_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("locations.id"))
+    action: Mapped[str] = mapped_column(String(32), nullable=False)
+    requester_id: Mapped[str] = mapped_column(String, ForeignKey("employees.id"), nullable=False)
+    approver_id: Mapped[str] = mapped_column(String, ForeignKey("employees.id"), nullable=False)
+    reason: Mapped[str] = mapped_column(String(300), nullable=False)
+    fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    requested_pct: Mapped[Optional[Decimal]] = mapped_column(Numeric(7, 4))
+    amount: Mapped[Optional[Decimal]] = mapped_column(Money(12, 2))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    used_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    used_ref_type: Mapped[Optional[str]] = mapped_column(String(20))
+    used_ref_id: Mapped[Optional[str]] = mapped_column(String)
 
 
 class Coupon(OrgScoped, Base):

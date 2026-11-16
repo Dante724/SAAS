@@ -187,6 +187,8 @@ SOFT_REFS = {
     "audit_log.api_key_id": "the API key that made the change; keys can be deleted, the log row stays",
     "audit_log.location_id": "where the change happened; a location can be deleted, the log row stays",
     "audit_log.request_id": "the request's trace id (core/middleware), not a row",
+    # PR C1: a used manager approval names what it allowed (a sale or a refund)
+    "manager_approvals.used_ref_id": POLY,
     # migration logs
     "role_permission_backups.org_id": LOG, "tax_stack_backfill_log.org_id": LOG,
     "tax_stack_backfill_log.tax_id": LOG,
@@ -234,7 +236,8 @@ FK_WITHOUT_INDEX = {
         "inbox_messages.author_id", "order_checklist_items.done_by_id", "recommendations.author_id",
         "chat_messages.author_id", "refunds.voided_by_id", "terminal_charges.created_by_id",
         "time_entries.approved_by_id", "asset_product_conversions.created_by_id", "serial_events.created_by_id",
-        "time_entry_audits.actor_id", "calls.employee_id", "memberships.sold_by_id", "audit_log.approver_id")},
+        "time_entry_audits.actor_id", "calls.employee_id", "memberships.sold_by_id", "audit_log.approver_id",
+        "manager_approvals.approver_id")},
     **{k: SETTING for k in (
         "custom_fields.type_id", "label_templates.price_type_id", "locations.legal_entity_id",
         "tax_exceptions.tax_id", "tax_rules.tax_id", "accounts.location_id", "checkin_points.location_id",
@@ -267,7 +270,7 @@ FK_WITHOUT_INDEX = {
         "stocktake_lines.serialized_item_id", "write_off_lines.serialized_item_id", "stocktake_serials.line_id",
         "stocktake_serials.serialized_item_id", "sales.location_id",
         "stock_transfers.from_location_id", "stock_transfers.to_location_id",
-        "stock_transfers.from_warehouse_id", "stock_transfers.to_warehouse_id")},
+        "stock_transfers.from_warehouse_id", "stock_transfers.to_warehouse_id", "manager_approvals.location_id")},
     **{k: BLOB for k in ("event_feed_items.media_blob_id", "parts.image_blob_id", "orders.signature_blob_id",
                          "purchase_orders.supplier_invoice_blob_id")},
 }

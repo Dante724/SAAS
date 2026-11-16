@@ -171,7 +171,10 @@ def test_w4s01_keeps_every_expression_and_partial_index_and_round_trips(tmp_path
 def test_models_and_migration_create_the_same_triggers():
     from backend import models
     w4 = migration(W4)
-    assert models.ORDER_LINE_PG_TRIGGERS == w4.PG_TRIGGERS
+    # c1a3 (PR C1) replaced fill_line_role: the card is matched by its code hash
+    c1a3 = migration("c1a3_giftcard_code_hash")
+    assert c1a3.OLD_PG_TRIGGERS == w4.PG_TRIGGERS
+    assert models.ORDER_LINE_PG_TRIGGERS == c1a3.PG_TRIGGERS
     for dialect in ("sqlite", "postgresql"):
         assert models.MEMBERSHIP_ASSET_TRIGGERS[dialect] == w4.membership_trigger_sql(dialect)
         assert models.STORAGE_BIN_TRIGGERS[dialect] == w4.bin_trigger_sql(dialect)

@@ -4976,8 +4976,8 @@ async def _add_line(order_id: str, data: LineIn, db: AsyncSession, current: Empl
         raise HTTPException(404, "Order not found")
     await _lock_for_lines(db, order)
     await _guard_editable(db, order, current)
-    if (data.discount or 0) > 0:
-        await assert_perm(db, current, "can_set_discount")
+    if (data.discount or 0) > 0:      # PR C1: "Yes"; "Needs approval" is for the till's PIN only
+        await assert_perm(db, current, "can_discount_no_approval")
     await _assert_line_rights(db, current, data)
     await _assert_line_ref(db, current.org_id, data)
     await _validate_line_assignment(db, current.org_id, technician_id=data.technician_id, co_technicians=data.co_technicians)
@@ -5723,11 +5723,11 @@ async def update_line(
         await assert_perm(db, current, "can_set_discount_type")
     # Changing what the customer pays needs the matching right (a technician can't zero a job).
     if "discount" in payload and (payload["discount"] or 0) != (line.discount or 0):
-        await assert_perm(db, current, "can_set_discount")
+        await assert_perm(db, current, "can_discount_no_approval")   # PR C1: the "Yes" level
     if "unit_price" in payload and payload["unit_price"] is not None and float(payload["unit_price"]) != float(line.unit_price or 0):
         if line.bundle_group_id and line.bundle_price_locked is not None:
             raise HTTPException(409, "This line is part of a fixed-price kit. Change the kit's price instead.")
-        await assert_perm(db, current, "can_edit_sale_price")
+        await assert_perm(db, current, "can_edit_sale_price_no_approval")   # PR C1: the "Yes" level
     if "order_item_id" in payload:
         payload["order_item_id"] = payload["order_item_id"] or None
         if payload["order_item_id"]:

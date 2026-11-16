@@ -89,7 +89,8 @@ async def test_gift_card_money_goes_back_to_the_card_never_as_cash(client, tenan
     r = await client.post("/api/returns/refunds", json={"account_id": till, "amount": 100, "order_id": oid,
                                                         "reason": "goodwill"}, headers=tenant)
     assert r.status_code == 409, r.text
-    assert "gift card" in r.json()["detail"].lower()
+    d = r.json()["detail"]                         # PR C1: {"code": "needs_approval", "message": ...}
+    assert "gift card" in (d["message"] if isinstance(d, dict) else d).lower()
     # back to the card: never more than this job took from it
     r = await client.post(f"/api/orders/{oid}/giftcard-refund", json={"code": code, "amount": 80}, headers=tenant)
     assert r.status_code == 400, r.text
@@ -278,4 +279,4 @@ async def test_gift_card_give_back_finds_the_card_from_its_ledger(client, tenant
     r = await client.post(f"/api/orders/{oid}/giftcard-refund", json={"code": code}, headers=tenant)
     assert r.status_code == 200, r.text
     db.expire_all()
-    assert float((await db.execute(select(GiftCard.balance).where(GiftCard.code == code))).scalar_one()) == 10
+    assert float((await db.execute(select(GiftCard.balance).where(GiftCard.code_last4 == code[-4:]))).scalar_one()) == 10

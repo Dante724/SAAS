@@ -160,6 +160,23 @@ async def aenforce(bucket: str, key: str, limit: int, window_sec: int) -> int:
     return _local_enforce(bucket, key, limit, window_sec)
 
 
+async def apeek(bucket: str, key: str, limit: int, window_sec: int) -> bool:
+    """Is (bucket, key) already at `limit` in its window? Reads without counting (PR C1: a manager's
+    PIN, or gift-card guessing, is refused before it is checked once the limit is reached)."""
+    r = await _get_aredis()
+    if r is not None:
+        try:
+            n = await r.get(f"rl:{bucket}:{key}")
+            return int(n or 0) >= limit
+        except Exception as exc:   # noqa: BLE001 — Redis hiccup => fall back to in-process
+            _redis_failed(exc, asynchronous=True)
+    dq = _HITS.get((bucket, key))
+    if not dq:
+        return False
+    cutoff = time.time() - window_sec
+    return sum(1 for t in dq if t >= cutoff) >= limit
+
+
 def enforce(bucket: str, key: str, limit: int, window_sec: int) -> None:
     """Allow `limit` events per `window_sec` for (bucket, key); else raise 429."""
     r = _get_redis()
