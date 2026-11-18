@@ -245,7 +245,7 @@ async def test_booking_conversion_runs_the_create_pipeline(client, tenant, db, m
 async def test_api_create_runs_the_create_pipeline(client, tenant, db, monkeypatch):
     seen = _capture_created(monkeypatch)
     me = await _me(client, tenant)
-    k = await client.post("/api/api-keys", json={"name": "zap", "scopes": ["read", "write"]}, headers=tenant)
+    k = await client.post("/api/api-keys", json={"name": "zap", "scopes": ["read", "write"], "password": "pw-test-12345"}, headers=tenant)
     assert k.status_code == 201, k.text
     A = {"Authorization": f"Bearer {k.json()['key']}"}
     cid = await _client_id(client, tenant)

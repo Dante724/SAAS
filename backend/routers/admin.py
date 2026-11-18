@@ -769,6 +769,10 @@ async def patch_employee_window(org_id: str, emp_id: str, data: EmployeeWindow,
     if p.get("active") is not None:
         emp.active = bool(p["active"])
     emp.token_version = (emp.token_version or 0) + 1
+    # PR B: their API keys pause with them (checked at use); flag each so the shop sees why.
+    from backend.services.apikeys import creator_status, flag_creator_keys
+    if creator_status(emp, None, True) != "active":
+        await flag_creator_keys(db, emp, actor_id=None, why="access dates or account switched off by Tekly")
     await admin_log.write(db, admin=ctx.admin, action="staff_access", org_id=org.id, target=emp.id, before=before,
                           after={"access_start": _iso(emp.access_start), "access_end": _iso(emp.access_end),
                                  "active": emp.active}, reason=data.reason, ip=ctx.ip)

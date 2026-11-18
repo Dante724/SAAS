@@ -12,6 +12,7 @@ from backend.core.observability import render_metrics
 from backend.db.database import get_db
 from backend.models import Client, Employee, Organisation
 from backend.services import ratelimit
+from backend.services import whole_export as _whole_export
 from backend.services.auth import get_current_employee, require_perm
 
 router = APIRouter(tags=["platform"])
@@ -141,23 +142,33 @@ async def siem_audit_export(
                     media_type="application/x-ndjson")
 
 
-@router.get("/api/bulk/{entity}", tags=["bulk"])
+@router.get("/api/bulk/{entity}", tags=["bulk"], dependencies=_whole_export.gate())
 async def bulk_export(
     entity: str,
     limit: int = Query(1000, ge=1, le=10000),
     offset: int = Query(0, ge=0),
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_manage_settings")),
+    current: Employee = Depends(get_current_employee),
 ):
     """Paginated bulk export for integration/back-office ETL. Supported:
-    clients, employees."""
+    clients, employees. PR E (isolation M4): "Export all shop data" plus one "confirm it's you"
+    (X-Step-Up), the exporter's branches and contacts only, logged, and the owner is told."""
+    from backend.services import scoping
     models = {"clients": (Client, ("id", "name", "client_type", "phone", "email")),
               "employees": (Employee, ("id", "name", "email", "active"))}
     if entity not in models:
         from fastapi import HTTPException
         raise HTTPException(404, f"Unsupported entity. Try: {sorted(models)}")
     model, fields = models[entity]
-    rows = (await db.execute(select(model).where(model.org_id == current.org_id)
-                             .limit(limit).offset(offset))).scalars().all()
+    scope = await scoping.scope_for(db, current)
+    seen = (_whole_export.client_filter(scope, current.org_id) if model is Client
+            else _whole_export.employee_filter(scope))
+    rows = (await db.execute(select(model).where(model.org_id == current.org_id, *seen)
+                             .order_by(model.id).limit(limit).offset(offset))).scalars().all()
+    counts = {entity: len(rows)}
+    await _whole_export.after_export(db, current, what=f"bulk.{entity}", counts=counts,
+                                     entity_type="organisation", entity_id=current.org_id)
+    await db.commit()
+    await _whole_export.notify_owner_by_email(db, current, counts)
     return {"entity": entity, "count": len(rows), "offset": offset,
             "items": [{f: getattr(r, f, None) for f in fields} for r in rows]}

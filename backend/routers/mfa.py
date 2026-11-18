@@ -8,13 +8,13 @@ from backend.db.database import get_db
 from backend.models import Employee
 from backend.services import crypto
 from backend.services.audit import record as audit_record
-from backend.services.auth import get_current_employee, verify_password
+from backend.services.auth import get_current_employee
 from backend.services.ratelimit import aenforce
 from backend.services.mfa import (
     make_recovery_codes,
     new_secret,
     provisioning_uri,
-    verify,
+    verify_step,
 )
 
 router = APIRouter(prefix="/api/mfa", tags=["mfa"])
@@ -56,8 +56,10 @@ async def mfa_activate(
     await aenforce("mfa_activate", current.id, 10, 900)   # a 6-digit code can't be guessed in bulk
     if not current.mfa_secret:
         raise HTTPException(400, "Start enrollment first")
-    if not verify(crypto.decrypt(current.mfa_secret), data.code):
+    step = verify_step(crypto.decrypt(current.mfa_secret), data.code)
+    if step is None:
         raise HTTPException(400, "Invalid code")
+    current.mfa_last_step = step     # the code used to turn it on can't be used again to sign in
     plain, hashed = await asyncio.to_thread(make_recovery_codes)
     current.mfa_enabled = True
     current.mfa_recovery_codes = hashed
@@ -86,8 +88,10 @@ async def mfa_disable(
         Organisation.id == current.org_id))).scalar_one_or_none()
     if org and org.require_mfa:
         raise HTTPException(400, "Your organisation requires two-factor authentication for everyone")
-    if not await asyncio.to_thread(verify_password, data.password, current.password_hash):
-        raise HTTPException(403, "Password incorrect")
+    # PR B (finding M2): a lockout-aware re-check, so a stolen session can't use this as a
+    # password oracle: the 5th wrong password signs the person out everywhere.
+    from backend.services.lockout import recheck_password
+    await recheck_password(db, current, data.password)
     current.mfa_enabled = False
     current.mfa_secret = None
     current.mfa_recovery_codes = None

@@ -734,7 +734,7 @@ async def test_b16_api_appointment_is_not_sent_twice(client, tenant, db):
     from backend.models import Location
     org = await _org_id(client, tenant)
     await _endpoint(db, org, "appointment.created")
-    key = (await client.post("/api/api-keys", json={"name": "z", "scopes": "*"}, headers=tenant)).json()
+    key = (await client.post("/api/api-keys", json={"name": "z", "scopes": "*", "password": "pw-test-12345"}, headers=tenant)).json()
     auth = {"Authorization": f"Bearer {key.get('key') or key.get('token')}"}
     loc_id = (await db.execute(select(Location.id).where(Location.org_id == org))).scalars().first()
     r = await client.post("/api/v1/appointments", headers=auth,
@@ -747,7 +747,7 @@ async def test_b16_api_appointment_is_not_sent_twice(client, tenant, db):
 async def test_b16_order_created_same_shape_from_app_and_api(client, tenant, db):
     org = await _org_id(client, tenant)
     await _endpoint(db, org, "order.created")
-    key = (await client.post("/api/api-keys", json={"name": "z", "scopes": "*"}, headers=tenant)).json()
+    key = (await client.post("/api/api-keys", json={"name": "z", "scopes": "*", "password": "pw-test-12345"}, headers=tenant)).json()
     auth = {"Authorization": f"Bearer {key.get('key') or key.get('token')}"}
     from backend.models import Location
     loc_id = (await db.execute(select(Location.id).where(Location.org_id == org))).scalars().first()

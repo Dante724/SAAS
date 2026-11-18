@@ -2,6 +2,8 @@
 import pytest
 from sqlalchemy import select
 
+from backend.tests._images import REAL_SIGNATURE_PNG  # a real pad PNG (PR A checks signatures)
+
 
 async def _loc(client, tenant):
     return (await client.get("/api/staff/locations", headers=tenant)).json()["items"][0]["id"]
@@ -85,7 +87,7 @@ async def test_completion_gate_signature_required(client, tenant, db):
     assert blocked.status_code == 409 and "signature" in blocked.json()["detail"].lower()
 
     await client.post(f"/api/orders/{o['id']}/signature",
-                      json={"signature": "data:image/png;base64,iVBORw0KGgo="}, headers=tenant)
+                      json={"signature": REAL_SIGNATURE_PNG}, headers=tenant)
     ok = await client.patch(f"/api/orders/{o['id']}/status", json={"status": term}, headers=tenant)
     assert ok.status_code == 200
 

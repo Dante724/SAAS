@@ -4,9 +4,9 @@ pending Feedback row (see orders.change_status); the customer submits via a
 public token page. Settings define the system + per-band answer messages.
 """
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from backend.db.database import get_db
 from backend.db.tenancy import set_tenant
@@ -137,8 +137,42 @@ async def public_form(token: str, db: AsyncSession = Depends(get_db)):
 
 
 class SubmitIn(BaseModel):
-    rating: int
-    comment: Optional[str] = None
+    rating: int = Field(ge=-1, le=10)          # per rating system: check_rating
+    comment: Optional[str] = Field(None, max_length=2000)
+
+
+# PR A: the ratings each system takes. The track page sends 1-5 stars, 1 (Good) / -1 (Not great),
+# or 0-10; older like/dislike rows may hold 0 for "dislike".
+RANGES = {"five_point": (1, 5), "like": (-1, 1), "nps": (0, 10)}
+ALREADY_RATED = "Thanks, we already have your feedback for this job."
+
+
+def check_rating(system: Optional[str], rating: int) -> None:
+    lo, hi = RANGES.get(system or "five_point", RANGES["five_point"])
+    if not lo <= rating <= hi:
+        if system == "like":
+            raise HTTPException(422, "Please choose Good or Not great.")
+        raise HTTPException(422, f"Please choose a rating from {lo} to {hi}.")
+
+
+def in_range(system: Optional[str], rating) -> bool:
+    lo, hi = RANGES.get(system or "five_point", RANGES["five_point"])
+    return rating is not None and lo <= rating <= hi
+
+
+async def lock_feedback(db: AsyncSession, org_id: str) -> None:
+    """One rating at a time per shop: a no-op UPDATE of the shop's feedback settings (a row lock on
+    Postgres, the write lock on SQLite), so a second post sees the first one's rating."""
+    await db.execute(update(FeedbackSettings).where(FeedbackSettings.org_id == org_id)
+                     .values(system=FeedbackSettings.system).execution_options(synchronize_session=False))
+
+
+async def already_rated(db: AsyncSession, order_id: Optional[str]) -> bool:
+    """Once per job: any submitted rating for this order, from either route."""
+    if not order_id:
+        return False
+    return (await db.execute(select(Feedback.id).where(
+        Feedback.order_id == order_id, Feedback.submitted_at.isnot(None)).limit(1))).first() is not None
 
 
 def _band_message(system: str, rating: int, bands: dict) -> str:
@@ -167,6 +201,10 @@ async def submit_feedback(token: str, data: SubmitIn, db: AsyncSession = Depends
     await assert_public_live(db, fb.org_id)       # suspended: 403 with a polite, neutral message
     if fb.submitted_at:
         raise HTTPException(409, "Feedback already submitted")
+    check_rating(fb.system, data.rating)
+    await lock_feedback(db, fb.org_id)
+    if await already_rated(db, fb.order_id):   # PR A: once per job, whichever link was used
+        raise HTTPException(409, ALREADY_RATED)
     fb.rating = data.rating
     fb.comment = data.comment
     fb.submitted_at = now_utc()
@@ -203,6 +241,8 @@ async def feedback_report(
         q = q.where(Feedback.submitted_at <= _dtm.combine(
             parse_date(date_to, "date_to"), _dtm.max.time()))
     rows = (await db.execute(q)).scalars().all()
+    # PR A: a rating outside its system's range (stored before ratings were checked) is ignored
+    rows = [r for r in rows if r.rating is None or in_range(r.system, r.rating)]
 
     total = len(rows)
     if not total:

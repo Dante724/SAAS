@@ -81,9 +81,11 @@ async def test_fifth_wrong_pin_signs_out_everywhere(client, tenant):
 
 @pytest.mark.asyncio
 async def test_setting_is_rate_limited(client, tenant):
+    # PR B: the password re-check shares the account's lockout: the 5th wrong password locks it and
+    # signs the person out everywhere (a stolen session can't keep guessing).
     codes = [(await client.post("/api/auth/pin", headers=tenant, json={"pin": "2580", "password": "guess"})).status_code
              for _ in range(6)]
-    assert codes[:5] == [403] * 5 and codes[5] == 429
+    assert codes[:5] == [403] * 4 + [429] and codes[5] == 401
 
 
 @pytest.mark.asyncio

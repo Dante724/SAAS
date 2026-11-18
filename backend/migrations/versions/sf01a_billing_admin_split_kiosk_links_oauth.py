@@ -16,13 +16,13 @@ public_text_usage (F3): public-triggered texts per shop per day (budget).
 oauth_states (F5): one-time OAuth states bound to the person, session and browser.
 
 Revision ID: sf01a
-Revises: al1a1
+Revises: sb01a
 """
 import sqlalchemy as sa
 from alembic import op
 
 revision = "sf01a"
-down_revision = "al1a1"
+down_revision = "sb01a"
 branch_labels = None
 depends_on = None
 

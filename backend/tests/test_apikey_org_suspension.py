@@ -13,7 +13,7 @@ from backend.services.dates import platform_today
 
 
 async def _key(client, h):
-    r = await client.post("/api/api-keys", json={"name": "zap", "scopes": "*"}, headers=h)
+    r = await client.post("/api/api-keys", json={"name": "zap", "scopes": "*", "password": "pw-test-12345"}, headers=h)
     assert r.status_code == 201, r.text
     body = r.json()
     return body.get("key") or body.get("token") or body.get("plaintext")

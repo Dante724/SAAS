@@ -4,14 +4,12 @@ Everything is reached by a token: a check-in point's QR token, or a check-in's o
 token. The shop and location always come from the token on the server — the page never sends
 an org, location or point id — so one shop's page can't read or write another's queue.
 """
-import base64
-import binascii
 import hashlib
 from datetime import datetime, timedelta
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,7 +21,6 @@ from backend.services.auth import require_perm
 
 router = APIRouter(prefix="/api/public/checkin", tags=["public"])
 
-MAX_SIGNATURE = 400_000          # data-URL characters
 MAX_PHOTOS = 3
 MAX_PER_POINT_DAY = 150          # new check-ins a point takes per queue day
 MAX_PER_ORG_DAY = 500            # new check-ins a shop takes per 24 h, all points
@@ -31,7 +28,6 @@ MAX_PHONES_PER_IP = 5            # distinct numbers one IP may check in per 24 h
 MAX_SUBMITS_PER_IP = 6           # check-ins one IP makes at a point per 5 min (paired kiosks: no limit)
 MAX_TRIES_PER_IP = 30            # any submit, valid or not, per point and IP per 5 min (flood guard)
 DOUBLE_TAP_MIN = 10              # the same form sent again within this many minutes is one check-in
-PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 KIOSK_DEVICE_HEADER = "X-Kiosk-Device"
 # Owner call F1: what an unpaired kiosk shows when it reaches its ceiling.
 KIOSK_MESSAGE = ("Lots of check-ins from this tablet just now. Please ask at the counter. "
@@ -132,14 +128,6 @@ async def _answer(db: AsyncSession, point: CheckinPoint, c: Checkin, texted: str
         wait = svc.round_wait((ahead + 1) * await svc.minutes_per_person(db, point.org_id, point.location_id))
     return {"status_token": c.status_token, "queue_no": c.queue_no, "kind": c.kind, "ahead": ahead,
             "wait_min": wait, "texted": texted == "sent", "updated": updated}
-
-
-def _is_png(data_url: str) -> bool:
-    try:
-        raw = base64.b64decode(data_url.split(",", 1)[1], validate=True)
-    except (binascii.Error, ValueError, IndexError):
-        return False
-    return raw.startswith(PNG_MAGIC)
 
 
 async def _check_caps(db: AsyncSession, point: CheckinPoint, day) -> None:
@@ -333,12 +321,25 @@ class CheckinIn(BaseModel):
     reading: Optional[float] = Field(None, ge=0, le=10_000_000)
     status_token: Optional[str] = Field(None, max_length=100)   # proves it's their own check-in to update
     issue: str = Field("", max_length=2000)
-    answers: dict = {}
-    signature: Optional[str] = None
+    answers: dict = Field(default_factory=dict)
+    signature: Optional[str] = Field(None, max_length=280_000)   # PNG data URL (services/images)
     agree: bool = False
-    photos: list[str] = []
+    photos: list[str] = Field(default_factory=list)   # count checked in the handler: "Add up to 3 photos"
     key_tag: Optional[str] = Field(None, max_length=40)
     website: Optional[str] = None            # honeypot: people never fill it in
+
+    @field_validator("answers")
+    @classmethod
+    def _bounded_answers(cls, v: dict) -> dict:
+        """PR A: far above any real form (values are kept to 500 characters when stored)."""
+        if len(v) > 200 or any(len(str(k)) > 200 for k in v):
+            raise ValueError("too many answers")
+        for x in v.values():
+            if isinstance(x, str) and len(x) > 5000:
+                raise ValueError("answer too long")
+            if isinstance(x, (list, dict)) and len(x) > 50:
+                raise ValueError("answer too long")
+        return v
 
 
 async def _own_checkin(db: AsyncSession, point: CheckinPoint, day, data: CheckinIn) -> Optional[Checkin]:
@@ -388,10 +389,13 @@ async def submit_checkin(token: str, data: CheckinIn, request: Request, db: Asyn
     answers = svc.clean_answers(form, job_type_id, data.answers)
     if not data.agree or not (data.signature or "").startswith("data:image/png;base64,"):
         raise HTTPException(422, "Sign to agree to the shop's terms")
-    if len(data.signature) > MAX_SIGNATURE:
-        raise HTTPException(422, "That signature is too large. Clear it and sign again.")
-    if not _is_png(data.signature):
-        raise HTTPException(422, "Sign to agree to the shop's terms")
+    # PR A: a PNG of sane size, checked from its header before decoding; a plain canvas PNG is kept
+    # byte for byte (so a double tap still finds the first check-in below)
+    from backend.services import images
+    try:
+        data.signature = await images.clean_signature(data.signature)
+    except images.BadSignature:
+        raise HTTPException(422, images.SIGNATURE_ERROR)
     if len(data.photos) > MAX_PHOTOS:
         raise HTTPException(422, f"Add up to {MAX_PHOTOS} photos")
     if mode == "key_drop" and point.require_photo and not data.photos:

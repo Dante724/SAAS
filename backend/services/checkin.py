@@ -390,6 +390,8 @@ async def convert(db: AsyncSession, c: Checkin, *, actor=None) -> dict:
         order.custom_data = data
         if c.photo_ids:
             order.intake_photos = list(order.intake_photos or []) + list(c.photo_ids)
+            from backend.services.media import bind    # PR E: the photos remember their job
+            await bind(db, c.org_id, c.photo_ids, order_id=order.id)
         if c.signature_png:
             db.add(DocumentSignature(org_id=c.org_id, order_id=order.id, doc_type="check_in", decision="accept",
                                      signer_name=c.signer_name or lead.name, signature_png=c.signature_png,

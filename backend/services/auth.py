@@ -141,6 +141,8 @@ async def get_current_employee(
     # Remembered for response-level rules (cost redaction in main.py) without re-reading the token.
     request.state.employee_id = employee.id
     request.state.employee_role_id = employee.role_id
+    # PR E: which sign-in this is and when it happened, for "confirm it's you" (services/stepup)
+    request.state.sid, request.state.auth_time = payload.get("sid"), payload.get("auth_time")
     if employee.role_id:
         from backend.services.permissions import role_allows
         from backend.services.redact import COST_PERM
@@ -159,14 +161,19 @@ async def get_current_employee(
     request.state.sid = sid      # PR F: OAuth states are bound to this signed-in session
     if sid:
         from backend.models import AuthSession, RevokedSession
-        dev = (await db.execute(select(AuthSession.revoked_at, AuthSession.last_seen_at)
+        dev = (await db.execute(select(AuthSession.revoked_at, AuthSession.last_seen_at,
+                                       AuthSession.client, AuthSession.pin_fresh_until)
                                 .where(AuthSession.sid == sid))).first()
         if dev is not None:
             # Signed out from "Signed-in devices" (by them, an admin, or to make room at the limit).
             if dev[0] is not None:
                 raise credentials_exception
+            # PR B: which sign-in this is (a fresh 2-step code, the Go payment PIN: services/stepup).
+            db.sync_session.info["auth_sid"] = sid
             from backend.services.sessions import touch
             await touch(db, sid, dev[1])
+            from backend.services.stepup import slide_pin
+            await slide_pin(db, sid, dev[2], dev[3])
         elif (await db.execute(select(RevokedSession.sid).where(RevokedSession.sid == sid))).first():
             # Tokens from before devices were tracked: still honour a sign-out.
             raise credentials_exception
@@ -228,8 +235,8 @@ async def has_perm(db: AsyncSession, employee: Employee, perm_key: str) -> bool:
     """Does this person's role grant the permission? (services/permissions.role_allows.)
     The shop owner has every permission. Anyone else with no role has none: an invitee
     accepted without a role used to be treated as the owner."""
-    if getattr(employee, "api_key_id", None):
-        return True           # an API v2 key (orders.ApiActor): its key scope is its permission
+    if getattr(employee, "api_key_id", None) and not getattr(employee, "id", None):
+        return False          # an API key with nobody behind it (PR B: a key acts as its creator)
     if await is_shop_owner(db, employee):
         return True
     if not employee.role_id:
@@ -262,24 +269,11 @@ def require_perm(perm_key: str):
 
 
 async def check_location_access(db, current, location_id):
-    """Item 2: enforce role location scope. A location-scoped role may only act
-    on its allowed locations. No role, all-scope, or no location => allowed.
-    Additive: raises 403 only when a scoped role hits an out-of-scope location."""
-    if not location_id or not getattr(current, "role_id", None):
-        return
-    import json as _json
-
-    from backend.models import Role
-    role = (await db.execute(select(Role).where(Role.id == current.role_id))).scalar_one_or_none()
-    if not role or getattr(role, "location_scope", "all") != "selected":
-        return
-    try:
-        allowed = _json.loads(role.location_ids or "[]")
-    except Exception:
-        allowed = []
-    if location_id not in allowed:
-        raise HTTPException(status_code=403,
-                            detail="Your role is not allowed to act on this location")
+    """Item 2: enforce role location scope. A location-scoped role may only act on its allowed
+    locations; no role, all-scope, the owner or no location => allowed. One rule for every caller
+    (services/scoping.assert_location, PR E)."""
+    from backend.services.scoping import assert_location
+    await assert_location(db, current, location_id)
 
 
 async def record_scope(

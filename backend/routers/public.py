@@ -46,8 +46,8 @@ EST_STAGE_BY_GROUP = {"new": 0, "in_progress": 0, "pending": 1, "ready": 1, "clo
 
 class AcceptIn(BaseModel):
     decision: str          # accept | decline
-    signature: Optional[str] = None   # data URL
-    name: Optional[str] = None
+    signature: Optional[str] = Field(None, max_length=280_000)   # PNG data URL (services/images.clean_signature)
+    name: Optional[str] = Field(None, max_length=200)
     reason: Optional[str] = Field(default=None, max_length=1000)   # E5: why they declined
     skip_line_ids: list[Annotated[str, Field(max_length=64)]] = Field(default_factory=list, max_length=200)   # E5: lines left out on accept
 
@@ -580,7 +580,15 @@ async def _respond(db: AsyncSession, order: "Order", data: AcceptIn, who: str, r
         if not await _line_choice(db, order):
             raise HTTPException(403, "This shop asks you to approve the whole estimate. Contact them to change it.")
         await _skip_lines(db, order, data.skip_line_ids, who)
-    return await _decide_estimate(db, order, data.decision, data.signature, who, request, reason=data.reason)
+    signature = data.signature
+    if signature:
+        # PR A: a PNG of sane size, checked from its header before decoding (a bomb never decodes)
+        from backend.services import images
+        try:
+            signature = await images.clean_signature(signature)
+        except images.BadSignature:
+            raise HTTPException(422, images.SIGNATURE_ERROR)
+    return await _decide_estimate(db, order, data.decision, signature, who, request, reason=data.reason)
 
 
 async def _line_choice(db: AsyncSession, order: "Order") -> bool:
@@ -757,14 +765,16 @@ async def track_certificate(token: str, db: AsyncSession = Depends(get_db)):
     latest client signature (estimate or work order). No auth: the track token is the
     customer's capability to their own document."""
     from fastapi.responses import Response
-    from backend.services.signcert import build_certificate
+    from backend.services import signcert
+    from backend.services.ratelimit import aenforce
     order = await _load(db, token)
+    await aenforce("track_cert", order.id, 20, 600)   # PR A: a customer re-opening it is fine, a loop is not
     sig = (await db.execute(select(DocumentSignature).where(
         DocumentSignature.order_id == order.id).order_by(DocumentSignature.signed_at.desc()))).scalars().first()
     if not sig:
         raise HTTPException(404, "No signed document for this order")
     org = (await db.execute(select(Organisation).where(Organisation.id == order.org_id))).scalar_one_or_none()
-    pdf = build_certificate(sig, order, org)
+    pdf = await signcert.certificate_pdf(sig, order, org)   # off the event loop, built once
     fname = f"approval-{order.order_number or order.id[:8]}.pdf"
     return Response(content=pdf, media_type="application/pdf",
                     headers={"Content-Disposition": f'inline; filename="{fname}"'})
@@ -1056,7 +1066,7 @@ async def portal_respond(token: str, order_id: str, data: AcceptIn, request: Req
 
 # ── Customer → shop messages (land in the work-order feed) — 144ba ──
 class MessageIn(BaseModel):
-    body: str
+    body: str = Field(max_length=20_000)   # kept to 2000 when posted, as before; past this is abuse
     name: Optional[str] = Field(None, max_length=120)
 
 
@@ -1141,10 +1151,10 @@ async def _public_recommendations(db: AsyncSession, order: "Order", media_base: 
 
 
 class RecDecideIn(BaseModel):
-    approve_ids: list[str] = []
-    decline_ids: list[str] = []          # older pages: "Decline all"
-    later_ids: list[str] = []            # "Not now": saved for later, the shop can raise it again
-    name: Optional[str] = None           # the name the customer typed when confirming
+    approve_ids: list[Annotated[str, Field(max_length=64)]] = Field(default_factory=list, max_length=200)
+    decline_ids: list[Annotated[str, Field(max_length=64)]] = Field(default_factory=list, max_length=200)  # older pages: "Decline all"
+    later_ids: list[Annotated[str, Field(max_length=64)]] = Field(default_factory=list, max_length=200)    # "Not now": saved for later
+    name: Optional[str] = Field(None, max_length=200)   # the name the customer typed when confirming
 
 
 REMIND_AFTER_DAYS = 90
@@ -1326,7 +1336,7 @@ async def track_message(token: str, data: MessageIn, request: Request,
 
 
 class NewRequestIn(BaseModel):
-    body: str
+    body: str = Field(max_length=20_000)
 
 
 @router.post("/track/{token}/new-request", status_code=201)
@@ -1367,8 +1377,8 @@ async def track_new_request(token: str, data: NewRequestIn, request: Request, db
 
 # ── 144ix — customer review capture on the track page (no auth; track token gated) ──
 class TrackFeedbackIn(BaseModel):
-    rating: int
-    comment: Optional[str] = None
+    rating: int = Field(ge=-1, le=10)          # per rating system: routers/feedback.check_rating
+    comment: Optional[str] = Field(None, max_length=2000)
 
 
 @router.post("/track/{token}/feedback")
@@ -1382,10 +1392,13 @@ async def track_submit_feedback(token: str, data: TrackFeedbackIn, db: AsyncSess
         FeedbackSettings.org_id == order.org_id))).scalar_one_or_none()
     if not fset or not fset.active:
         raise HTTPException(403, "Feedback is not enabled for this shop")
+    from backend.routers.feedback import already_rated, check_rating, lock_feedback
+    check_rating(fset.system, data.rating)
+    await lock_feedback(db, order.org_id)   # PR A: two posts at once can't both rate the job
+    if await already_rated(db, order.id):
+        raise HTTPException(409, "Feedback already submitted")
     fb = (await db.execute(select(Feedback).where(
         Feedback.order_id == order.id).order_by(Feedback.created_at.desc()))).scalars().first()
-    if fb and fb.submitted_at:
-        raise HTTPException(409, "Feedback already submitted")
     if not fb:
         fb = Feedback(org_id=order.org_id, order_id=order.id,
                       client_id=order.client_id, system=fset.system)
@@ -1657,16 +1670,16 @@ async def appointment_days(slug: str, response: Response, start: Optional[str] =
 
 
 class PublicAppointmentIn(BaseModel):
-    name: str
-    phone: Optional[str] = None
-    email: Optional[str] = None
-    service_id: Optional[str] = None
-    employee_id: Optional[str] = None
-    location_id: Optional[str] = None
-    date: str          # YYYY-MM-DD
-    time: str          # HH:MM
-    note: Optional[str] = None
-    identifier: Optional[str] = None   # VIN / HIN / serial, per the shop's industry
+    name: str = Field(max_length=200)
+    phone: Optional[str] = Field(None, max_length=40)
+    email: Optional[str] = Field(None, max_length=200)
+    service_id: Optional[str] = Field(None, max_length=64)
+    employee_id: Optional[str] = Field(None, max_length=64)
+    location_id: Optional[str] = Field(None, max_length=64)
+    date: str = Field(max_length=32)          # YYYY-MM-DD
+    time: str = Field(max_length=16)          # HH:MM
+    note: Optional[str] = Field(None, max_length=2000)
+    identifier: Optional[str] = Field(None, max_length=100)   # VIN / HIN / serial, per the shop's industry
 
 
 @router.post("/appointment/{slug}", status_code=201)
@@ -1783,12 +1796,12 @@ class AppointmentRequestIn(BaseModel):
     """No-dead-end fallback: when nothing fits (no slots, no matching service),
     the visitor leaves a request instead of bouncing. Lands as a web Lead in the
     Inquiries board with the shop's SLA clock running."""
-    name: str
-    phone: Optional[str] = None
-    email: Optional[str] = None
-    issue: Optional[str] = None
-    service_name: Optional[str] = None
-    identifier: Optional[str] = None
+    name: str = Field(max_length=200)
+    phone: Optional[str] = Field(None, max_length=40)
+    email: Optional[str] = Field(None, max_length=200)
+    issue: Optional[str] = Field(None, max_length=2000)
+    service_name: Optional[str] = Field(None, max_length=200)
+    identifier: Optional[str] = Field(None, max_length=100)
 
 
 @router.post("/appointment/{slug}/request", status_code=201)

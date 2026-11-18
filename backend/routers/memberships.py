@@ -24,10 +24,11 @@ from backend.models import (
     Service,
 )
 from backend.services import memberships as svc
-from backend.services.auth import get_current_employee, has_perm, require_perm
+from backend.services.auth import get_current_employee, has_perm, record_scope, require_perm
 from backend.services.dates import org_today, shop_today, shop_tzname, today_in
 
-router = APIRouter(prefix="/api/memberships", tags=["memberships"])
+# PR E (isolation M2): role record scope on the {order_id} routes (the plan banner, apply, snooze)
+router = APIRouter(prefix="/api/memberships", tags=["memberships"], dependencies=[Depends(record_scope)])
 
 
 # ── shapes ───────────────────────────────────────────────────────────────────────────────────────
@@ -402,6 +403,12 @@ async def memberships_for(client_id: Optional[str] = None, device_id: Optional[s
     """What a client (profile card) or an asset (asset page) has: live plans and former ones."""
     if not client_id and not device_id:
         raise HTTPException(422, "Pass a client or an asset")
+    if client_id:   # PR E: the client's plans follow contact scope, like the client card
+        from backend.services import scoping
+        c = (await db.execute(select(Client).where(
+            Client.id == client_id, Client.org_id == current.org_id))).scalar_one_or_none()
+        if c is not None and not scoping.client_visible(await scoping.scope_for(db, current), c):
+            raise scoping.forbid(scoping.OUT_OF_SCOPE_CLIENT)
     stmt = select(Membership).where(Membership.org_id == current.org_id)
     if client_id:
         stmt = stmt.where(Membership.client_id == client_id)
@@ -497,11 +504,10 @@ async def snooze_offer(order_id: str, db: AsyncSession = Depends(get_db),
 async def sell_membership(data: SellIn, db: AsyncSession = Depends(get_db),
                           current: Employee = Depends(require_perm("can_sell_memberships"))):
     if data.order_id:
-        # Adding the plan to a job changes its bill: the job must still be editable.
-        order = (await db.execute(select(Order).where(
-            Order.id == data.order_id, Order.org_id == current.org_id))).scalar_one_or_none()
-        if not order:
-            raise HTTPException(404, "Work order not found")
+        # Adding the plan to a job changes its bill: the job must still be editable, and within
+        # the seller's access (PR E, isolation M2).
+        from backend.services.scoping import require_order
+        order = await require_order(db, current, data.order_id)
         if order.is_estimate:
             raise HTTPException(409, "Add the plan when the estimate becomes a job")
         from backend.routers.orders import _guard_editable
@@ -665,6 +671,8 @@ async def transfer_membership(mid: str, data: TransferIn, db: AsyncSession = Dep
 @router.post("/{mid}/pay-link")
 async def membership_pay_link(mid: str, db: AsyncSession = Depends(get_db),
                               current: Employee = Depends(require_perm("can_create_payment_links"))):
+    from backend.services.stepup import assert_payment_pin
+    await assert_payment_pin(db, current)   # PR B (L1): Tekly Go's PIN, checked by the server
     m = await _membership(db, current.org_id, mid)
     p = (await db.execute(select(MembershipPeriod).where(
         MembershipPeriod.membership_id == m.id, MembershipPeriod.paid_at.is_(None),
