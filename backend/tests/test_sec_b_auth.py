@@ -339,3 +339,19 @@ async def test_go_without_a_pin_is_unchanged(client, db):
     gh = {"Authorization": f"Bearer {r.json()['access_token']}", **GO}
     oid = await _job(client, h)
     assert (await _pay(client, gh, oid)).status_code != 403
+
+
+@pytest.mark.asyncio
+async def test_activation_code_cannot_be_replayed_at_sign_in(client, db, monkeypatch):
+    """Audit L4: the code that turned 2-step on is spent; the same 30-second code can't then sign in.
+    (Why tests that activate and then sign in use the next code.)"""
+    h, emp, email, _ = await _owner(client, db)
+    t0 = time.time()
+    monkeypatch.setattr(mfa.time, "time", lambda: t0)
+    secret = (await client.post("/api/mfa/enroll", headers=h)).json()["secret"]
+    code = mfa.totp(secret, at=int(t0))
+    assert (await client.post("/api/mfa/activate", headers=h, json={"code": code})).status_code == 200
+    assert (await _login(client, email, code=code)).status_code == 401
+    t1 = t0 + 30
+    monkeypatch.setattr(mfa.time, "time", lambda: t1)
+    assert (await _login(client, email, code=mfa.totp(secret, at=int(t1)))).status_code == 200
