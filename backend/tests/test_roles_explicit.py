@@ -47,7 +47,9 @@ def test_shop_creators_legacy_admin_role_keeps_everything():
     admin = Role(name="admin", permissions={"all": "write"}, perms_explicit=False)
     assert P.role_allows(admin, "can_override_reservation") is True
     P.make_explicit(admin)
-    assert all(P.role_allows(admin, c) for c in P.ALL_CODES)
+    assert all(P.role_allows(admin, c) for c in P.ALL_CODES - P.OWNER_ONLY)
+    # owner call L3: what is the owner's alone (gift-card code export) stays the owner's (is_shop_owner)
+    assert not any(P.role_allows(admin, c) for c in P.OWNER_ONLY)
 
 
 @pytest.mark.asyncio

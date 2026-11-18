@@ -6,13 +6,17 @@ signature image, and the SHA-256 hash of the document snapshot. In-house reportl
 no third-party e-sign service. This is the artifact that holds up in a dispute where
 Orderry's bare drawn scribble does not.
 """
+import asyncio
 import base64
+import hashlib
 import io
+from collections import OrderedDict
 
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
+from backend.services import images
 from backend.services.dates import now_utc
 
 
@@ -63,7 +67,10 @@ def build_certificate(sig, order, org) -> bytes:
     c.setFont("Helvetica", 10)
     c.drawString(x, y, "Signature")
     c.setFillColorRGB(0, 0, 0)
-    if sig.signature_png and "," in sig.signature_png:
+    if sig.signature_png and "," in sig.signature_png and not images.signature_is_safe(sig.signature_png):
+        # PR A: a row saved before signatures were checked may be a decompression bomb: never decode it
+        c.drawString(x + 30 * mm, y, "(signature on file)")
+    elif sig.signature_png and "," in sig.signature_png:
         try:
             raw = base64.b64decode(sig.signature_png.split(",", 1)[1])
             img = ImageReader(io.BytesIO(raw))
@@ -83,3 +90,44 @@ def build_certificate(sig, order, org) -> bytes:
     c.showPage()
     c.save()
     return buf.getvalue()
+
+
+# ── PR A: built off the event loop, once per signature ──────────────────────────────────────
+# A certificate never changes for the same signature, order number and shop name, so it is built
+# once (on a worker thread, under the image decode limit) and kept; "issued" is the first build.
+_CACHE: "OrderedDict[str, bytes]" = OrderedDict()
+_CACHE_MAX = 256                    # ~3-90 KB each
+_LOCKS: dict = {}                   # key -> asyncio.Lock: one build at a time per certificate
+
+
+def _key(sig, order, org) -> str:
+    h = hashlib.sha256()
+    # Reads every field build_certificate uses, here on the event loop (no lazy load on the thread).
+    for part in (sig.id, sig.doc_type, sig.decision, sig.doc_total, sig.currency_code, sig.signer_name,
+                 sig.signed_at, sig.signer_ip, sig.user_agent, sig.doc_hash, sig.signature_png,
+                 order.order_number if order else None, org.name if org else None):
+        h.update(repr(part).encode())
+        h.update(b"\0")
+    return h.hexdigest()
+
+
+async def certificate_pdf(sig, order, org) -> bytes:
+    key = _key(sig, order, org)
+    hit = _CACHE.get(key)
+    if hit is not None:
+        _CACHE.move_to_end(key)
+        return hit
+    lock = _LOCKS.setdefault(key, asyncio.Lock())
+    try:
+        async with lock:
+            hit = _CACHE.get(key)
+            if hit is not None:
+                return hit
+            pdf = await images.run_decode(build_certificate, sig, order, org)
+            _CACHE[key] = pdf
+            while len(_CACHE) > _CACHE_MAX:
+                _CACHE.popitem(last=False)
+            return pdf
+    finally:
+        if _LOCKS.get(key) is lock and not lock.locked():
+            _LOCKS.pop(key, None)

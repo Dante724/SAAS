@@ -64,12 +64,34 @@ async def get_media(
         MediaBlob.id == blob_id, MediaBlob.org_id == current.org_id))).scalar_one_or_none()
     if not blob:
         raise HTTPException(404, "Media not found")
+    await _assert_may_open(db, current, blob)
     raw, mime = await load(blob)
     kw = safe_media_response(raw, mime, blob.name)
     # A blob's bytes never change under its id (PERF-02): let the signed-in browser keep it for
     # a short while instead of re-downloading every thumbnail. Never a shared cache.
     kw["headers"]["Cache-Control"] = MEDIA_CACHE
     return Response(content=raw, **kw)
+
+
+async def _assert_may_open(db: AsyncSession, current: Employee, blob: MediaBlob) -> None:
+    """PR E (isolation L1): a file attached to a job or a customer opens only for people who can see
+    that job or customer. Anything else (product images, logos, PO files, unattached uploads) stays
+    shop-wide, as before. One primary-key read at most."""
+    from backend.services import scoping
+    if not (blob.order_id or blob.client_id):
+        return
+    scope = await scoping.scope_for(db, current)
+    if scope.full:
+        return
+    from backend.models import Client, Order
+    if blob.order_id:
+        o = await db.get(Order, blob.order_id)
+        ok = o is None or scoping.order_visible(scope, o)
+    else:
+        c = await db.get(Client, blob.client_id)
+        ok = c is None or scoping.client_visible(scope, c)
+    if not ok:
+        raise scoping.forbid(scoping.OUT_OF_SCOPE_MEDIA)
 
 
 # N-8: short, so media that is erased (GDPR, retention), hidden from the customer, or left on a

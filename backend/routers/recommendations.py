@@ -155,14 +155,18 @@ async def recommendation_media(
     return Response(content=raw, **kw)
 
 
-async def _stored_photo(db: AsyncSession, org_id: str, payload: Optional[str]) -> Optional[str]:
-    """PERF-06: a new photo goes through the media store; the column keeps "media:<id>"."""
+async def _stored_photo(db: AsyncSession, org_id: str, payload: Optional[str], *,
+                        order_id: Optional[str] = None) -> Optional[str]:
+    """PERF-06: a new photo goes through the media store; the column keeps "media:<id>". PR E: the
+    photo remembers its job."""
     if not payload:
         return None
     try:
-        return await _media.store_ref(db, org_id, payload)
+        ref = await _media.store_ref(db, org_id, payload)
     except ValueError:
         raise HTTPException(413, "Photo too large")
+    await _media.bind(db, org_id, [_media.ref_id(ref)], order_id=order_id)
+    return ref
 
 
 @router.post("/{order_id}/recommendations", status_code=201)
@@ -186,7 +190,7 @@ async def add_recommendation(
         org_id=current.org_id, order_id=order_id, title=data.title.strip(),
         note=data.note, kind=data.kind, ref_id=data.ref_id,
         qty=data.qty or 1.0, unit_price=data.unit_price or 0.0,
-        media_data=await _stored_photo(db, current.org_id, data.media_data), status="draft", urgency=data.urgency or None,
+        media_data=await _stored_photo(db, current.org_id, data.media_data, order_id=order_id), status="draft", urgency=data.urgency or None,
         order_item_id=await _check_item(db, current.org_id, order_id, data.order_item_id),
         author_id=current.id, author_name=current.name)
     db.add(r)
@@ -219,7 +223,7 @@ async def update_recommendation(
         fields["order_item_id"] = await _check_item(db, current.org_id, order_id, fields["order_item_id"])
     if "media_data" in fields:
         old = r.media_data
-        fields["media_data"] = await _stored_photo(db, current.org_id, fields["media_data"])
+        fields["media_data"] = await _stored_photo(db, current.org_id, fields["media_data"], order_id=order_id)
         await _media.erase_refs(db, current.org_id, [old])      # the replaced photo's bytes go
     for k, v in fields.items():
         setattr(r, k, v)

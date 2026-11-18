@@ -23,6 +23,7 @@ from typing import Optional, Tuple
 
 from backend.config import settings
 from backend.models import MediaBlob
+from backend.services import images  # installs the Pillow decode cap (security fix wave PR A)
 
 log = logging.getLogger("tekly.media")
 
@@ -140,7 +141,7 @@ def _require_store() -> None:
 # app, the API, a browser that couldn't decode it). Only JPEG/PNG/WebP stills are touched; a GIF,
 # SVG, PDF or anything we can't decode is stored exactly as sent.
 _SHRINKABLE = {"image/jpeg", "image/jpg", "image/pjpeg", "image/png", "image/webp"}
-_MAX_PIXELS = 50_000_000      # never decode a "photo" bigger than this (decompression bombs)
+_MAX_PIXELS = settings.IMAGE_MAX_PIXELS   # never decode more than this (services/images: ~25 MP)
 _EXT = {"image/jpeg": "jpg", "image/webp": "webp"}
 
 
@@ -152,11 +153,13 @@ def shrink_image(raw: bytes, mime: Optional[str]) -> Tuple[bytes, Optional[str]]
         return raw, mime
     try:
         from PIL import Image, ImageOps
-        with Image.open(io.BytesIO(raw)) as img:
+        # Over the decode cap: a JPEG (a 48 MP phone photo) opens at 1/2-1/8 scale and is still
+        # shrunk; anything else raises ImageTooBig and is kept exactly as sent (below).
+        img, (w, h) = images.open_capped(raw, draft_edge=edge)
+        with img:
             if img.format not in ("JPEG", "PNG", "WEBP") or getattr(img, "is_animated", False):
                 return raw, mime
-            w, h = img.size
-            if not w or not h or w * h > _MAX_PIXELS:
+            if not w or not h or img.size[0] * img.size[1] > _MAX_PIXELS:
                 return raw, mime
             exif = img.getexif()
             if max(w, h) <= edge and not exif:
@@ -172,7 +175,7 @@ def shrink_image(raw: bytes, mime: Optional[str]) -> Tuple[bytes, Optional[str]]
                 return buf.getvalue(), "image/webp"
             out_img.convert("RGB").save(buf, "JPEG", quality=q, optimize=True)
             return buf.getvalue(), "image/jpeg"
-    except Exception:  # noqa: BLE001 — the safety net never loses a file: keep it as sent
+    except Exception:  # noqa: BLE001 — the safety net never loses a file: keep it as sent (a bomb too)
         return raw, mime
 
 
@@ -194,7 +197,7 @@ async def shrink_data_url(value: Optional[str]) -> Optional[str]:
     if not value or not value.startswith("data:image/"):
         return value
     raw, mime = await decode(value)
-    new, new_mime = await asyncio.to_thread(shrink_image, raw, mime)
+    new, new_mime = await images.run_decode(shrink_image, raw, mime)
     if new is raw:
         return value
     return f"data:{new_mime};base64," + base64.b64encode(new).decode()
@@ -255,7 +258,7 @@ async def store(db, org_id: str, payload: str, *, name: Optional[str] = None,
     if len(raw) > max_bytes():
         raise MediaTooLarge(too_large_message())
     mime = mime or sniffed_mime
-    new, new_mime = await asyncio.to_thread(shrink_image, raw, mime)
+    new, new_mime = await images.run_decode(shrink_image, raw, mime)
     if new is not raw:
         name = _renamed(name, mime, new_mime)
         raw, mime = new, new_mime
@@ -498,3 +501,18 @@ async def offload_if_enabled(db, org_id, payload, *, name=None, mime=None):
         return None, payload
     blob = await store(db, org_id, payload, name=name, mime=mime)
     return blob.id, None
+
+
+# ── PR E (isolation L1): who a file belongs to ──────────────────────────────────────────────
+async def bind(db, org_id: str, blob_ids, *, order_id: Optional[str] = None,
+               client_id: Optional[str] = None) -> None:
+    """Record the job or customer these files were attached to (one UPDATE). The first attach wins:
+    putting another job's photo id on your own job doesn't hand that photo over."""
+    ids = sorted({i for i in (blob_ids or []) if i})
+    if not ids or not (order_id or client_id):
+        return
+    from sqlalchemy import update
+    await db.execute(update(MediaBlob).where(
+        MediaBlob.org_id == org_id, MediaBlob.id.in_(ids),
+        MediaBlob.order_id.is_(None), MediaBlob.client_id.is_(None),
+    ).values(order_id=order_id, client_id=client_id).execution_options(synchronize_session=False))

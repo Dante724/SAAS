@@ -41,12 +41,11 @@ def _ser_thread(t: ChatThread, client_name=None, last_body=None) -> dict:
             "last_inbound_at": _iso(t.last_inbound_at), "last_outbound_at": _iso(t.last_outbound_at)}
 
 
-async def _load(db: AsyncSession, org_id: str, tid: str) -> ChatThread:
-    t = (await db.execute(select(ChatThread).where(
-        ChatThread.id == tid, ChatThread.org_id == org_id))).scalar_one_or_none()
-    if not t:
-        raise HTTPException(404, "Thread not found")
-    return t
+async def _load(db: AsyncSession, current: Employee, tid: str) -> ChatThread:
+    """The thread (this shop's), within the caller's access (PR E, isolation ML3): a chat follows
+    its job, else its customer, else its inquiry; unknown numbers stay with branch desks."""
+    from backend.services.scoping import require_thread
+    return await require_thread(db, current, tid)
 
 
 @router.get("/threads")
@@ -54,15 +53,17 @@ async def list_threads(
     status: str = Query("all", description="all | new | reply_needed | replied | completed"),
     folder: str = Query("inbox", description="inbox | spam"),
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_view_chats")),
 ):
     if status != "all" and status not in cs.STATUSES:
         raise HTTPException(422, f"status must be all or one of {list(cs.STATUSES)}")
     if folder not in FOLDERS:
         raise HTTPException(422, "folder must be inbox or spam")
     from backend.models import Client
+    from backend.services import scoping
+    seen = scoping.thread_conds(await scoping.scope_for(db, current), current.org_id)
     q = select(ChatThread).where(ChatThread.org_id == current.org_id,
-                                 ChatThread.is_spam == (folder == "spam"))
+                                 ChatThread.is_spam == (folder == "spam"), *seen)
     if status != "all" and folder == "inbox":
         q = q.where(ChatThread.status == status)
     rows = (await db.execute(q.order_by(ChatThread.last_message_at.desc().nullslast())
@@ -86,13 +87,13 @@ async def list_threads(
     # Tab counts: one grouped query over the whole inbox, plus the spam folder size.
     counts = {s: 0 for s in cs.STATUSES}
     for s, n in (await db.execute(select(ChatThread.status, func.count()).where(
-            ChatThread.org_id == current.org_id, ChatThread.is_spam == False)  # noqa: E712
+            ChatThread.org_id == current.org_id, ChatThread.is_spam == False, *seen)  # noqa: E712
             .group_by(ChatThread.status))).all():
         if s in counts:
             counts[s] = n
     counts["all"] = sum(counts[s] for s in cs.STATUSES)
     counts["spam"] = (await db.execute(select(func.count()).select_from(ChatThread).where(
-        ChatThread.org_id == current.org_id, ChatThread.is_spam == True))).scalar() or 0  # noqa: E712
+        ChatThread.org_id == current.org_id, ChatThread.is_spam == True, *seen))).scalar() or 0  # noqa: E712
     return {"items": out, "counts": counts}
 
 
@@ -100,9 +101,9 @@ async def list_threads(
 async def thread_messages(
     tid: str,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_view_chats")),
 ):
-    await _load(db, current.org_id, tid)
+    await _load(db, current, tid)
     msgs = (await db.execute(select(ChatMessage).where(ChatMessage.thread_id == tid)
         .order_by(ChatMessage.created_at))).scalars().all()
     return {"items": [{"id": m.id, "direction": m.direction, "body": m.body,
@@ -122,7 +123,7 @@ async def update_thread(
     current: Employee = Depends(require_perm("can_manage_chats")),
 ):
     """Set a thread's status by hand, or move it to / out of the Spam folder."""
-    t = await _load(db, current.org_id, tid)
+    t = await _load(db, current, tid)
     if data.status is not None:
         if data.status not in cs.STATUSES:
             raise HTTPException(422, f"status must be one of {list(cs.STATUSES)}")
@@ -188,7 +189,7 @@ async def send_message(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_reply_customer")),
 ):
-    t = await _load(db, current.org_id, tid)
+    t = await _load(db, current, tid)
     if not data.body.strip():
         raise HTTPException(400, "Message is empty")
     result, simulated = await _transport(db, current.org_id, t, data.body)
@@ -213,7 +214,7 @@ async def receive_inbound(
     current: Employee = Depends(require_perm("can_reply_customer")),
 ):
     """Log an inbound message by hand (a customer replied on another device, a demo)."""
-    t = await _load(db, current.org_id, tid)
+    t = await _load(db, current, tid)
     db.add(ChatMessage(thread_id=tid, direction="in", body=data.body, status="received"))
     cs.mark_inbound(t)
     await db.commit()
@@ -415,10 +416,7 @@ async def thread_to_lead(
     current: Employee = Depends(require_perm("can_create_tickets")),
 ):
     """Convert the conversation into an Inquiry on the leads board (Orderry)."""
-    t = (await db.execute(select(ChatThread).where(
-        ChatThread.id == tid, ChatThread.org_id == current.org_id))).scalar_one_or_none()
-    if not t:
-        raise HTTPException(404, "Thread not found")
+    t = await _load(db, current, tid)
     if t.lead_id:
         raise HTTPException(409, "This chat already has a lead")
     first_in = (await db.execute(select(ChatMessage).where(
@@ -480,11 +478,8 @@ async def _thread_to_order(tid: str, is_estimate: bool, db: AsyncSession, curren
     from backend.services import new_job
 
     await _lock_thread(db, current.org_id, tid)
-    t = (await db.execute(select(ChatThread).where(
-        ChatThread.id == tid, ChatThread.org_id == current.org_id)
-        .execution_options(populate_existing=True))).scalar_one_or_none()
-    if not t:
-        raise HTTPException(404, "Thread not found")
+    from backend.services.scoping import require_thread
+    t = await require_thread(db, current, tid)   # after the lock: a fresh read (populate_existing)
     if t.order_id:
         raise HTTPException(409, "This chat already has a work order")
     # Audit SEC-06: the same right as creating that record from the job screen.

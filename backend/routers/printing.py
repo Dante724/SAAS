@@ -16,7 +16,6 @@ from backend.db.database import get_db
 from backend.models import (
     Employee,
     EmployeeBalanceLedger,
-    Invoice,
     LabelTemplate,
     Organisation,
     POLine,
@@ -214,10 +213,8 @@ async def print_invoice(
     Order-display mode (detailed / simplified / one_line) across every work order it
     bills, so the printed document matches exactly what staff and the client see."""
     from backend.services.invoicing import build_invoice_pdf
-    inv = (await db.execute(select(Invoice).where(
-        Invoice.id == invoice_id, Invoice.org_id == current.org_id))).scalar_one_or_none()
-    if not inv:
-        raise HTTPException(404, "Invoice not found")
+    from backend.services.scoping import require_invoice
+    inv = await require_invoice(db, current, invoice_id)    # PR E: any one billed job in scope
     if itemised:   # every line as itself, kits included (a customer can always ask for one)
         await assert_perm(db, current, "can_print_itemised_copy")
         from backend.services.audit import record as _audit
