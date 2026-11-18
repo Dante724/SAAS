@@ -8,17 +8,19 @@ flagging existing hand-made rows would hold up payrolls already in progress.
 
 - created_by_id is backfilled from the entry's "create" audit row (144ay), where there is one.
 - ix_time_entries_review (org_id, needs_review, started_at) serves the flagged-time window query.
+  It starts with org_id, so the old single-column ix_time_entries_org_id is dropped (DB-17).
+- created_by_id and reviewed_by_id get their own index (every FK column leads an index).
 - can_approve_time needs no data step: al1a1 already stored it on every role from
   can_manage_payroll; this PR only starts enforcing it and shows it in the role editor.
 
 Revision ID: d1a1
-Revises: al1a1
+Revises: e1a1
 """
 import sqlalchemy as sa
 from alembic import op
 
 revision = "d1a1"
-down_revision = "al1a1"
+down_revision = "e1a1"
 branch_labels = None
 depends_on = None
 
@@ -84,7 +86,9 @@ def upgrade() -> None:
             op.create_foreign_key(name, "time_entries", "employees", [col], ["id"])
         op.create_check_constraint("review_reason_valid", "time_entries", sa.text(REASON_CHECK))
     op.create_index("ix_time_entries_created_by_id", "time_entries", ["created_by_id"])
+    op.create_index("ix_time_entries_reviewed_by_id", "time_entries", ["reviewed_by_id"])
     op.create_index("ix_time_entries_review", "time_entries", ["org_id", "needs_review", "started_at"])
+    op.drop_index("ix_time_entries_org_id", table_name="time_entries")     # a prefix of the one above
     # who made it: the actor of the entry's first "create" audit row (only real employees)
     conn.execute(sa.text("""
         UPDATE time_entries SET created_by_id = (
@@ -97,7 +101,9 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     conn = op.get_bind()
+    op.create_index("ix_time_entries_org_id", "time_entries", ["org_id"])
     op.drop_index("ix_time_entries_review", table_name="time_entries")
+    op.drop_index("ix_time_entries_reviewed_by_id", table_name="time_entries")
     op.drop_index("ix_time_entries_created_by_id", table_name="time_entries")
 
     def change(b):

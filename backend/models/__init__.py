@@ -2819,7 +2819,8 @@ class TimeEntry(OrgScoped, Base):
         Index("ix_time_entries_review", "org_id", "needs_review", "started_at"),
     )
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    # no index of its own: ix_time_entries_review (org_id, needs_review, started_at) leads with it (DB-17)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
     employee_id: Mapped[str] = mapped_column(String, ForeignKey("employees.id"), index=True)
     order_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("orders.id"), index=True)
     # 144v: attribute a tech's time to a specific labour/service line on the order,
@@ -2854,7 +2855,7 @@ class TimeEntry(OrgScoped, Base):
     original_started_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     original_ended_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     created_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"), index=True)
-    reviewed_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
+    reviewed_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"), index=True)
     reviewed_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=_now, onupdate=_now)
