@@ -194,7 +194,10 @@ async def test_only_an_active_subscription_gets_the_full_cap(client, tenant, ope
     """A lapsed / unpaid / suspended shop is read-only in the app, but its scheduled texts (reminders)
     still run: they get the trial cap, not the paying one."""
     org = await _org(db)
-    org.sub_status = status
+    if status == "suspended":       # PR F: the admin's switch; billing stays as it was (trial)
+        org.admin_status = status
+    else:
+        org.sub_status = status
     await db.commit()
     adapter = notifications._adapter_for("sms", await notifications.notif_creds(db, org.id, "sms"))
     got = [(await adapter.send(recipient="+15550003000", subject=None, body="x"))["status"] for _ in range(4)]

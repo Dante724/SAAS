@@ -12,7 +12,7 @@ shop's discount approval %, else 25%" (owner call C1), so a later change to the 
 still applies. The refund, FX and gift-card export rights were written by al1a1.
 
 Revision ID: c1a1
-Revises: e1a1
+Revises: sf01a
 """
 import json
 import logging
@@ -21,7 +21,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "c1a1"
-down_revision = "e1a1"
+down_revision = "sf01a"
 branch_labels = None
 depends_on = None
 

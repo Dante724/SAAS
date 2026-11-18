@@ -127,6 +127,6 @@ async def sign_out_teammate_everywhere(emp_id: str, db: AsyncSession = Depends(g
                                        current: Employee = Depends(require_perm("can_manage_employees"))):
     emp = await _teammate(db, current, emp_id)
     await _rate("device_signout", current.id, limit=30, window_sec=60)
-    n = await _s.revoke_all(db, emp, actor_id=current.id, reason="admin")
+    n = await _s.sign_out_everywhere(db, emp, actor_id=current.id, reason="admin")   # pushes too (L2)
     await db.commit()
     return {"ok": True, "signed_out": n}

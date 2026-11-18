@@ -75,7 +75,7 @@ export default function ShopPanel({ id, me, onClose }: { id: string; me: Me; onC
         {can("change_plan") && <Button size="sm" onClick={() => setAction("billing")}>Billing terms</Button>}
         {can("assign_shops") && <Button size="sm" onClick={() => setAction("assign")}>Hand over</Button>}
         {can("suspend") && (s.sub_status === "suspended"
-          ? <Button size="sm" onClick={() => setAction("unsuspend")}>Unsuspend</Button>
+          ? <Button size="sm" onClick={() => setAction("unsuspend")}>Turn back on</Button>
           : <Button size="sm" variant="danger" onClick={() => setAction("suspend")}>Suspend</Button>)}
       </div>
 
@@ -86,7 +86,7 @@ export default function ShopPanel({ id, me, onClose }: { id: string; me: Me; onC
             const map: Record<string, [string, string]> = {
               discount: [`/tenants/${id}/discount`, "Discount saved"], trial: [`/tenants/${id}/extend-trial`, "Trial extended"],
               plan: [`/tenants/${id}/plan`, "Plan changed"], suspend: [`/tenants/${id}/suspend`, "Shop suspended"],
-              unsuspend: [`/tenants/${id}/unsuspend`, "Shop unsuspended"], assign: [`/tenants/${id}/assign`, "Shop handed over"],
+              unsuspend: [`/tenants/${id}/unsuspend`, "Shop turned back on"], assign: [`/tenants/${id}/assign`, "Shop handed over"],
             };
             const [url, ok] = map[action];
             done(adminApi.post(url, body), ok);
@@ -155,7 +155,7 @@ function ActionForm({ action, shop, me, admins, onCancel, onSubmit }: {
       onSubmit(body);
     }
     if (action === "suspend") onSubmit({ reason, message: v.message || null });
-    if (action === "unsuspend") onSubmit({ reason, status: v.status || null });
+    if (action === "unsuspend") onSubmit({ reason });   // the switch only: billing stays as Stripe has it
     if (action === "assign") onSubmit({ admin_id: v.admin_id || me.id, reason });
   }
   const dateField = (k: string, label: string) => (
@@ -207,8 +207,7 @@ function ActionForm({ action, shop, me, admins, onCancel, onSubmit }: {
           <Input id="act-msg" value={v.message || ""} onChange={set("message")} maxLength={500} placeholder="Payment overdue. Call Tekly on 080 1234 5678." /></Field>
       )}
       {action === "unsuspend" && (
-        <Field label="Return the shop to" htmlFor="act-back">
-          <Select id="act-back" value={v.status} onChange={set("status")}><option value="">Where it was before</option><option value="active">Paying</option><option value="trial">Trial</option></Select></Field>
+        <p className="text-xs text-ink-tertiary">The shop's staff can sign in again and its pages, kiosk and texts work again. Billing stays as it is.</p>
       )}
       {action === "assign" && (
         <Field label="Hand to" htmlFor="act-to">

@@ -266,8 +266,13 @@ async def test_cli01_public_pages_close_intake_but_tracking_stays_readable(clien
     assert (await client.get(f"/api/public/checkin/{point}")).status_code == 403
     r = await client.post(f"/api/public/track/{token}/message", json={"body": "When is it ready?"})
     assert r.status_code == 403
-    # the customer can still see where their device is
-    assert (await client.get(f"/api/public/track/{token}")).status_code == 200
+    # a lapsed shop's customer can still see where their device is; an admin-suspended shop's
+    # page is off (PR F, owner call F5)
+    view = await client.get(f"/api/public/track/{token}")
+    if off == "lapsed":
+        assert view.status_code == 200
+    else:
+        assert view.status_code == 403 and view.json()["off"] is True
 
     await _set_status(db, org_id, "active")
     assert (await client.get(f"/api/public/appointment/{org_id}")).status_code == 200

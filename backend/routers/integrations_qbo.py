@@ -3,7 +3,7 @@ status, push sync, and the mapping + sync-log audit trail."""
 import html
 import re
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse
 from sqlalchemy import select, desc
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -26,24 +26,27 @@ async def status(db: AsyncSession = Depends(get_db), current: Employee = Depends
 
 
 @router.get("/connect")
-async def connect(db: AsyncSession = Depends(get_db),
+async def connect(request: Request, response: Response, db: AsyncSession = Depends(get_db),
                   current: Employee = Depends(require_perm("can_manage_settings"))):
-    return await qbo.begin_connect(db, current.org_id)
+    return await qbo.begin_connect(db, request, response, current)
 
 
 @router.get("/callback")
-async def callback(code: str = Query(...), realmId: str = Query(...), state: str = Query(...),
-                   db: AsyncSession = Depends(get_db)):
+async def callback(request: Request, code: str = Query(..., max_length=2000), realmId: str = Query(...),
+                   state: str = Query(..., max_length=200), db: AsyncSession = Depends(get_db)):
     """OAuth redirect target. Unauthenticated by design — the browser follows
-    Intuit's redirect without a Bearer token, so org/user context is recovered
-    from the signed ``state`` (see qbo._parse_state)."""
+    Intuit's redirect without a Bearer token, so the person and shop come from the one-time
+    ``state``, accepted only from the browser that pressed Connect (PR F, services/oauth_state)."""
     # Intuit realm (company) ids are short alphanumeric tokens; anything else is a tampered
     # redirect. Never reflect request values into this unauthenticated HTML page unescaped.
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", realmId or ""):
         raise HTTPException(400, "Invalid QuickBooks company id")
-    conn = await qbo.complete_connect(db, code, realmId, state)
-    return HTMLResponse(f"<h3>QuickBooks connected</h3><p>Realm {html.escape(conn.realm_id or '')}. "
+    conn = await qbo.complete_connect(db, request, code, realmId, state)
+    page = HTMLResponse(f"<h3>QuickBooks connected</h3><p>Realm {html.escape(conn.realm_id or '')}. "
                         "You can close this window.</p>")
+    from backend.services import oauth_state
+    oauth_state.clear_cookie(page, "qbo")
+    return page
 
 
 class _SyncResult(dict):

@@ -394,7 +394,13 @@ async def login(request: Request, form: OAuth2PasswordRequestForm = Depends(), d
     if not employee or not await asyncio.to_thread(verify_password, form.password, employee.password_hash):
         if employee:   # unknown emails have no org to file the event under
             await _login_failed(db, employee, "password")
+            # PR B: counted with the in-app password re-checks (services/lockout). Sign-in typos
+            # alone never lock sign-in or sign anyone out.
+            from backend.services import lockout
+            await lockout.record_pw_failure(db, employee, signed_in=False)
         raise HTTPException(status_code=401, detail="Incorrect email or password")
+    from backend.services import lockout as _lockout
+    await _lockout.reset_pw(db, employee)
     if not employee.active:
         await _login_failed(db, employee, "disabled")
         raise HTTPException(status_code=403, detail=account_off_message())
@@ -425,42 +431,23 @@ async def login(request: Request, form: OAuth2PasswordRequestForm = Depends(), d
         raise HTTPException(status_code=403, detail="Your access is outside its allowed dates.")
 
     # B1: MFA gate — when enabled, a valid TOTP or recovery code is required.
+    # PR B (finding M1): the account's 2-step lock is checked BEFORE the code is looked at, so a
+    # right code doesn't get in while locked either; every wrong code counts, from any source
+    # (sign-in, step-up, key rotation), and only a right code resets the count (services/lockout).
     if employee.mfa_enabled and employee.mfa_secret:
-        from backend.services.mfa import consume_recovery_code
-        from backend.services.mfa import verify_step as _mfa_step
+        from backend.services import lockout
+        from backend.services.stepup import verify_second_factor
+        lockout.assert_mfa_unlocked(employee)
         code = (getattr(form, "client_secret", None) or "").strip()  # OAuth2 form carries it
-        from backend.services.crypto import decrypt as _decrypt
-        step = _mfa_step(_decrypt(employee.mfa_secret), code) if code else None
-        # Each TOTP code works once: refuse a step at or before the last one accepted.
-        if step is not None and employee.mfa_last_step is not None and step <= employee.mfa_last_step:
-            step = None
-        if step is not None:
-            # Record the step with a conditional UPDATE: two sign-ins racing with the same
-            # intercepted code can't both pass the check above.
-            from sqlalchemy import or_ as _or
-            from sqlalchemy import update as _update
-            res = await db.execute(_update(Employee).where(
-                Employee.id == employee.id,
-                _or(Employee.mfa_last_step.is_(None), Employee.mfa_last_step < step),
-            ).values(mfa_last_step=step).execution_options(synchronize_session=False))
-            if res.rowcount != 1:
-                step = None
-        ok = step is not None
-        if ok:
-            employee.mfa_last_step = step
-            await db.commit()
-        if not ok and code:
-            used, remaining = await asyncio.to_thread(consume_recovery_code, employee.mfa_recovery_codes, code)
-            if used:
-                employee.mfa_recovery_codes = remaining
-                await db.commit()
-                ok = True
-        if not ok:
-            if code:   # a wrong second factor after a correct password: cap guesses per account
-                await _login_failed(db, employee, "mfa_code")
-                await _rate("mfa_fail", employee.id, limit=5, window_sec=900)
+        if not code:       # the normal first step of a 2-step sign-in: it costs nothing
             raise HTTPException(status_code=401, detail="MFA code required or invalid",
                                 headers={"X-MFA-Required": "1"})
+        if not await verify_second_factor(db, employee, code):
+            await _login_failed(db, employee, "mfa_code")
+            msg, locked = await lockout.record_mfa_failure(db, employee)
+            raise HTTPException(status_code=401, detail=msg, headers={"X-MFA-Required": "1"})
+        await lockout.reset_mfa(db, employee)
+        await db.commit()
 
     role_result = await db.execute(select(Role).where(Role.id == employee.role_id))
     role = role_result.scalar_one_or_none()
@@ -579,9 +566,8 @@ async def logout_all_devices(
     """Lost-device / panic logout: invalidate every token issued to this
     employee (including the caller's) by bumping their token version. The
     employee must sign in again everywhere."""
-    from backend.services.sessions import revoke_all
-    await revoke_all(db, current, actor_id=current.id, reason="everywhere")
-    current.token_version = (current.token_version or 0) + 1
+    from backend.services.sessions import sign_out_everywhere
+    await sign_out_everywhere(db, current, actor_id=current.id, reason="everywhere")
     await _audit(db, org_id=current.org_id, actor_id=current.id, action="auth.logout_all",
                  entity_type="employee", entity_id=current.id)
     await db.commit()
@@ -642,8 +628,8 @@ async def pin_set(data: PinSetIn, db: AsyncSession = Depends(get_db),
     why = pin_problem(pin)
     if why:
         raise HTTPException(400, why)
-    if not await asyncio.to_thread(verify_password, data.password or "", current.password_hash):
-        raise HTTPException(403, "Password incorrect")
+    from backend.services.lockout import recheck_password
+    await recheck_password(db, current, data.password)   # PR B: shared, lockout-aware re-check
     had = bool(current.pin_hash)
     current.pin_hash = await asyncio.to_thread(hash_password, _pin_secret(current.id, pin))
     await _audit(db, org_id=current.org_id, actor_id=current.id, action="auth.pin_changed" if had else "auth.pin_set",
@@ -665,13 +651,18 @@ async def pin_verify(data: PinVerifyIn, db: AsyncSession = Depends(get_db),
     pin = (data.pin or "").strip()
     ok = pin.isdigit() and await asyncio.to_thread(verify_password, _pin_secret(current.id, pin), current.pin_hash)
     if ok:
+        # PR B (L1): the server remembers it, so money routes can check it (services/stepup).
+        from backend.services.stepup import mark_pin_fresh
+        await mark_pin_fresh(db)
+        await db.commit()
         return {"ok": True}
     await _audit(db, org_id=current.org_id, actor_id=current.id, action="auth.pin_failed",
                  entity_type="employee", entity_id=current.id)
     try:
         await _rate("pin_fail", current.id, limit=PIN_FAIL_LIMIT - 1, window_sec=PIN_WINDOW_SEC)
     except HTTPException:
-        current.token_version = (current.token_version or 0) + 1
+        from backend.services.sessions import sign_out_everywhere
+        await sign_out_everywhere(db, current, actor_id=current.id, reason="pin_lockout")
         await _audit(db, org_id=current.org_id, actor_id=current.id, action="auth.pin_locked",
                      entity_type="employee", entity_id=current.id)
         await db.commit()
@@ -734,8 +725,10 @@ async def password_reset(data: ResetRequest, request: Request, db: AsyncSession 
     if not emp:
         raise HTTPException(400, "This reset link is invalid or has expired")
     emp.password_hash = await asyncio.to_thread(hash_password, data.new_password)
-    emp.token_version = (emp.token_version or 0) + 1   # log out everywhere
+    from backend.services.sessions import sign_out_everywhere
+    await sign_out_everywhere(db, emp, actor_id=emp.id, reason="password_reset")   # devices + pushes too
     emp.email_verified = True                           # proving email access verifies it
+    emp.pw_fail_count, emp.pw_window_start, emp.pw_locked_until = 0, None, None
     emp.must_reset_password = False
     await _audit(db, org_id=emp.org_id, actor_id=emp.id, action="auth.password_reset",
                  entity_type="employee", entity_id=emp.id)

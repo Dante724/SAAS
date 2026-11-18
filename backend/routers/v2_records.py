@@ -566,7 +566,8 @@ async def change_order_status(oid: str, data: StatusIn, db: AsyncSession = Depen
                                  selectinload(Order.manager), selectinload(Order.lines))
         prev = order.status
         try:
-            res = await _apply_status_change(db, ApiActor(org_id=p.org_id, api_key_id=p.key_id), order,
+            res = await _apply_status_change(db, ApiActor(org_id=p.org_id, api_key_id=p.key_id, id=p.creator_id,
+                                                      role_id=p.actor.creator.role_id if p.actor else None), order,
                                              data.status, note=data.comment, reason=data.cancel_reason)
         except HTTPException as e:
             if e.status_code == 403:   # a transfer rule: a gate here, not a scope problem

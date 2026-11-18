@@ -197,6 +197,17 @@ async def _track_link_expired(_request, exc: TrackLinkExpired):
 
 
 from backend.services import images as _images  # noqa: E402,F401 — installs the Pillow decode cap (PR A)
+from backend.services.org_live import PublicOff  # noqa: E402
+
+
+@app.exception_handler(PublicOff)
+async def _public_off(_request, exc: PublicOff):
+    # Owner call F5 (PR F): an admin-suspended shop's track page and portal get one recognisable
+    # answer the pages render as "this shop isn't taking requests online, contact them".
+    return JSONResponse(status_code=403, headers=exc.headers,
+                        content={"detail": exc.detail, "off": True, "shop": exc.shop})
+
+
 from backend.services.media import MediaStoreUnavailable, MediaTooLarge  # noqa: E402
 
 

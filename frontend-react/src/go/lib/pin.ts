@@ -38,3 +38,20 @@ export async function setPin(pin: string, password: string): Promise<string | nu
     return (e as ApiError)?.message || "Couldn't save your PIN";
   }
 }
+
+/** The server refused money because this phone's PIN check has lapsed (security fix wave PR B):
+ *  ask for the PIN, then try once more. */
+export function isPinRequired(e: unknown): boolean {
+  const err = e as ApiError;
+  if (err?.status !== 403) return false;
+  try { return JSON.parse(err.body || "null")?.detail?.code === "pin_required"; } catch { return false; }
+}
+
+export async function withServerPin<T>(run: () => Promise<T>, askPin: () => Promise<boolean>): Promise<T> {
+  try {
+    return await run();
+  } catch (e) {
+    if (!isPinRequired(e) || !(await askPin())) throw e;
+    return run();
+  }
+}
