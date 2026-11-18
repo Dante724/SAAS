@@ -160,14 +160,19 @@ async def get_current_employee(
     sid = payload.get("sid")
     if sid:
         from backend.models import AuthSession, RevokedSession
-        dev = (await db.execute(select(AuthSession.revoked_at, AuthSession.last_seen_at)
+        dev = (await db.execute(select(AuthSession.revoked_at, AuthSession.last_seen_at,
+                                       AuthSession.client, AuthSession.pin_fresh_until)
                                 .where(AuthSession.sid == sid))).first()
         if dev is not None:
             # Signed out from "Signed-in devices" (by them, an admin, or to make room at the limit).
             if dev[0] is not None:
                 raise credentials_exception
+            # PR B: which sign-in this is (a fresh 2-step code, the Go payment PIN: services/stepup).
+            db.sync_session.info["auth_sid"] = sid
             from backend.services.sessions import touch
             await touch(db, sid, dev[1])
+            from backend.services.stepup import slide_pin
+            await slide_pin(db, sid, dev[2], dev[3])
         elif (await db.execute(select(RevokedSession.sid).where(RevokedSession.sid == sid))).first():
             # Tokens from before devices were tracked: still honour a sign-out.
             raise credentials_exception
@@ -229,8 +234,8 @@ async def has_perm(db: AsyncSession, employee: Employee, perm_key: str) -> bool:
     """Does this person's role grant the permission? (services/permissions.role_allows.)
     The shop owner has every permission. Anyone else with no role has none: an invitee
     accepted without a role used to be treated as the owner."""
-    if getattr(employee, "api_key_id", None):
-        return True           # an API v2 key (orders.ApiActor): its key scope is its permission
+    if getattr(employee, "api_key_id", None) and not getattr(employee, "id", None):
+        return False          # an API key with nobody behind it (PR B: a key acts as its creator)
     if await is_shop_owner(db, employee):
         return True
     if not employee.role_id:

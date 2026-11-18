@@ -4,7 +4,7 @@ import pytest
 
 # ── B1: MFA enroll → activate → login gate → recovery ────────────────────────
 @pytest.mark.asyncio
-async def test_mfa_enroll_activate_and_login_gate(client, tenant, db):
+async def test_mfa_enroll_activate_and_login_gate(client, tenant, db, monkeypatch):
     from sqlalchemy import select
 
     from backend.models import Employee
@@ -30,9 +30,16 @@ async def test_mfa_enroll_activate_and_login_gate(client, tenant, db):
     # no MFA code -> 401 with header
     r = await client.post("/api/auth/token", data={"username": emp.email, "password": "pw-test-12345"})
     assert r.status_code == 401 and r.headers.get("X-MFA-Required") == "1"
-    # with valid TOTP in client_secret -> ok
+    # with valid TOTP in client_secret -> ok. The NEXT code: the one used to turn 2-step on is spent
+    # (PR B, audit L4: an activation code can't be replayed at sign-in), as on a real phone 30 s later.
+    import time as _time
+
+    from backend.services import mfa as _mfa
+    later = _time.time() + 30
+    monkeypatch.setattr(_mfa.time, "time", lambda: later)
     ok = await client.post("/api/auth/token",
-                          data={"username": emp.email, "password": "pw-test-12345", "client_secret": totp(secret)})
+                          data={"username": emp.email, "password": "pw-test-12345",
+                                "client_secret": totp(secret, at=int(later))})
     assert ok.status_code == 200 and "access_token" in ok.json()
     # a recovery code also works
     rec = await client.post("/api/auth/token",

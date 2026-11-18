@@ -80,7 +80,10 @@ SKIP_COLUMNS_GLOBAL = frozenset({"updated_at", "last_used_at", "last_seen_at", "
                                  "last_synced_at", "search_text"})
 SKIP_COLUMNS: dict[str, frozenset] = {
     "api_keys": frozenset({"last_used_at"}),
-    "employees": frozenset({"mfa_last_step"}),
+    # sb01a (PR B): the lockout counters tick on every wrong code or password; a lock writes its
+    # own row (auth.mfa_locked / auth.pw_locked), as does a failed sign-in (auth.login_failed).
+    "employees": frozenset({"mfa_last_step", "mfa_fail_count", "mfa_last_fail_at", "mfa_locked_until",
+                            "pw_fail_count", "pw_window_start", "pw_locked_until"}),
 }
 
 # Secret columns: stored as "[changed]", never as a value. Matched on the name's parts, plus a

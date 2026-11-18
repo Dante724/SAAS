@@ -220,7 +220,7 @@ FK_WITHOUT_INDEX = {
                           "admin_assignment_log.to_admin_id", "admin_shop_notes.admin_id")},
     **{k: SETTING for k in ("directory_items.parent_id", "locations.price_type_id")},
     **{k: ACTOR for k in (
-        "api_keys.created_by_id", "approval_requests.requested_by_id", "approval_requests.decided_by_id",
+        "api_keys.created_by_id", "api_keys.rotated_by_id", "approval_requests.requested_by_id", "approval_requests.decided_by_id",
         "cash_shifts.opened_by_id", "currency_rate_history.changed_by", "custom_reports.created_by_id",
         "event_feed_items.author_id", "expenses.recorded_by_id", "import_batches.actor_id", "invites.invited_by",
         "merge_logs.created_by_id", "payroll_runs.voided_by_id", "processor_payouts.created_by_id",

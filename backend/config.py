@@ -169,6 +169,13 @@ class Settings(BaseSettings):
     # charges and the provider webhooks stay, so switching it on brings the feature back as it was.
     CARD_READERS_ENABLED: bool = False
 
+    # -- API keys act as their creator (security fix wave PR B, owner call B1) --
+    # Empty (the default): a key request the creator's role doesn't allow is refused (403). An ISO
+    # date ("2026-12-01"): until that day such a request still works, carries a Warning header and
+    # writes an apikey.would_refuse activity row; from that day it is refused. Set it only when
+    # backend/scripts/apikey_role_report.py, run on a production copy, finds affected keys.
+    KEY_ROLE_CAP_ENFORCE_AFTER: str = ""
+
     # -- Live-money guardrail (F4) --
     # Live keys (Stripe sk_live_/rk_live_, Square production) are refused unless this is true AND
     # ENVIRONMENT=production. Everywhere else only test/sandbox credentials can move money.
