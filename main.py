@@ -196,6 +196,7 @@ async def _track_link_expired(_request, exc: TrackLinkExpired):
                         content={"detail": exc.detail, "expired": True, "shop": exc.shop})
 
 
+from backend.services import images as _images  # noqa: E402,F401 — installs the Pillow decode cap (PR A)
 from backend.services.media import MediaStoreUnavailable, MediaTooLarge  # noqa: E402
 
 
@@ -285,6 +286,9 @@ app.include_router(credit_notes.router)
 from backend.routers import devices  # noqa: E402 — signed-in devices and the per-login device limit
 
 app.include_router(devices.router)
+from backend.routers import stepup  # noqa: E402 — PR E: "confirm it's you" before whole-shop exports
+
+app.include_router(stepup.router)
 
 
 @app.get("/health", include_in_schema=False)

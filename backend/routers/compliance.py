@@ -17,7 +17,8 @@ from backend.models import (
     Organisation,
 )
 from backend.services.audit import record as audit_record
-from backend.services.auth import require_perm, record_scope
+from backend.services import whole_export
+from backend.services.auth import get_current_employee, require_perm, record_scope
 from backend.services.dates import now_utc
 
 router = APIRouter(prefix="/api/compliance", tags=["compliance"],
@@ -319,21 +320,32 @@ async def consent_history(
 
 
 # ── GDPR: full-tenant data export (controller portability) ───────────────────
-@router.get("/gdpr/export-org")
+@router.get("/gdpr/export-org", dependencies=whole_export.gate())
 async def export_org(
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_manage_settings")),
+    current: Employee = Depends(get_current_employee),
 ):
     """A portable JSON bundle of the tenant's own records — clients, assets and
-    orders. Owner/settings-manager only. Audited."""
+    orders. Audited. PR E (isolation M4): "Export all shop data" plus one "confirm it's you"
+    (X-Step-Up); the exporter's branches and contacts only; the owner is told."""
+    from backend.services import scoping
     org = (await db.execute(select(Organisation).where(
         Organisation.id == current.org_id))).scalar_one_or_none()
-    clients = (await db.execute(select(Client).where(Client.org_id == current.org_id))).scalars().all()
-    devices = (await db.execute(select(Device).where(Device.org_id == current.org_id))).scalars().all()
-    orders = (await db.execute(select(Order).where(Order.org_id == current.org_id))).scalars().all()
+    scope = await scoping.scope_for(db, current)
+    oid = current.org_id
+    clients = (await db.execute(select(Client).where(
+        Client.org_id == oid, *whole_export.client_filter(scope, oid)))).scalars().all()
+    devices = (await db.execute(select(Device).where(
+        Device.org_id == oid, *whole_export.device_filter(scope, oid)))).scalars().all()
+    orders = (await db.execute(select(Order).where(
+        Order.org_id == oid, *scoping.order_conds(scope)))).scalars().all()
     await audit_record(db, org_id=current.org_id, actor_id=current.id,
                        action="gdpr.export_org", entity_type="organisation", entity_id=current.org_id)
+    counts = {"clients": len(clients), "assets": len(devices), "orders": len(orders)}
+    await whole_export.after_export(db, current, what="gdpr.export_org", counts=counts,
+                                    entity_type="organisation", entity_id=current.org_id)
     await db.commit()
+    await whole_export.notify_owner_by_email(db, current, counts)
     return {
         "exported_at": now_utc().isoformat(),
         "organisation": {"id": current.org_id, "name": getattr(org, "name", None),

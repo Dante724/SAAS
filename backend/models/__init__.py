@@ -3940,6 +3940,14 @@ class MediaBlob(OrgScoped, Base):
     name: Mapped[Optional[str]] = mapped_column(String(300))
     size_bytes: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+    # PR E (isolation L1): the job or customer the file belongs to, so /api/media/{id} applies that
+    # record's scope. Set once, by the first attach (services.media.bind); none = shop-wide, as before
+    # (product images, logos, PO files, unattached uploads).
+    # use_alter: orders.signature_blob_id points back here, so the pair is a cycle
+    order_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey(
+        "orders.id", ondelete="SET NULL", use_alter=True, name="fk_media_blobs_order_id"), index=True)
+    client_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey(
+        "clients.id", ondelete="SET NULL", use_alter=True, name="fk_media_blobs_client_id"), index=True)
 
 
 class MediaUsageAlert(OrgScoped, Base):

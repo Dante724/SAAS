@@ -112,6 +112,7 @@ POST /api/assets/scan-resolve [staff]  # read-only scan lookup in the caller's s
 # auth
 POST /api/auth/email/resend [staff]  # self-service: resends the caller's own verification email
 POST /api/auth/logout [staff]  # self-service: signs the caller out
+POST /api/auth/step-up [staff]  # self-service: the caller confirms their own password or 2-step code (PR E)
 POST /api/auth/logout-all-devices [staff]  # self-service: signs the caller out everywhere
 POST /api/auth/sessions/sign-out-others [staff]  # self-service: the caller's own devices only
 POST /api/auth/sessions/{session_id}/sign-out [staff]  # self-service: one of the caller's own devices only

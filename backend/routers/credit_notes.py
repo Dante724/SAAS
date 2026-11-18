@@ -82,14 +82,14 @@ async def _detail(db: AsyncSession, cn: CreditNote) -> dict:
     return ser(cn, client_name=name, invoice_number=number, lines=True)
 
 
-async def _apply(db: AsyncSession, org_id: str, cn: CreditNote, data: CreditNoteIn) -> None:
+async def _apply(db: AsyncSession, current: Employee, cn: CreditNote, data: CreditNoteIn) -> None:
     """Validate the client / invoice link and write a draft's fields and lines."""
+    org_id = current.org_id
     client_id = data.client_id or None
     if data.invoice_id:
-        inv = (await db.execute(select(Invoice).where(
-            Invoice.id == data.invoice_id, Invoice.org_id == org_id))).scalar_one_or_none()
-        if not inv:
-            raise HTTPException(404, "Invoice not found")
+        # PR E: crediting an invoice changes what it owes, so every job it bills must be in scope
+        from backend.services.scoping import require_invoice
+        inv = await require_invoice(db, current, data.invoice_id, write=True)
         if (inv.status or "") in VOID_STATUSES:
             raise HTTPException(409, "That invoice was cancelled, so it can't be credited")
         # The credit belongs to whoever the invoice was raised for (that's whose ledger it charged).
@@ -171,7 +171,7 @@ async def create_credit_note(
 
 async def _create_credit_note(data: CreditNoteIn, db: AsyncSession, current: Employee):
     cn = CreditNote(org_id=current.org_id, status="draft", created_by_id=current.id, lines=[])
-    await _apply(db, current.org_id, cn, data)
+    await _apply(db, current, cn, data)
     db.add(cn)
     from backend.services import audit
     await db.flush()
@@ -190,7 +190,7 @@ async def update_credit_note(
     cn = await _load(db, current.org_id, cn_id, lock=True)
     if cn.status != "draft":
         raise HTTPException(409, "An issued credit note is locked. Cancel it and create a new one.")
-    await _apply(db, current.org_id, cn, data)
+    await _apply(db, current, cn, data)
     await db.commit()
     return await _detail(db, await _load(db, current.org_id, cn.id))
 

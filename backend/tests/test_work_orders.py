@@ -7,6 +7,7 @@ attachments, activity timeline, warranty, and the customer portal.
 import pytest
 
 from backend.services.dates import now_utc
+from backend.tests._images import REAL_SIGNATURE_PNG  # a real pad PNG (PR A checks signatures)
 
 
 # ── helpers ────────────────────────────────────────────────
@@ -154,7 +155,7 @@ async def test_warranty_activates_on_close(client, tenant):
 async def test_signature_capture(client, tenant):
     o = await _order(client, tenant)
     r = await client.post(f"/api/orders/{o['id']}/signature", json={
-        "signature": "data:image/png;base64,iVBORw0KGgo=", "note": "Collected by customer"}, headers=tenant)
+        "signature": REAL_SIGNATURE_PNG, "note": "Collected by customer"}, headers=tenant)
     assert r.status_code == 200, r.text
     feed = (await client.get(f"/api/feed/order/{o['id']}", headers=tenant)).json()
     items = feed if isinstance(feed, list) else feed.get("items", [])
@@ -193,7 +194,7 @@ async def test_portal_estimate_approval_converts(client, tenant):
     assert detail["can_approve"] is True
 
     resp = await client.post(f"/api/public/portal/{token}/order/{est['id']}/respond",
-                             json={"decision": "accept", "signature": "data:image/png;base64,iVBORw0KGgo="})
+                             json={"decision": "accept", "signature": REAL_SIGNATURE_PNG})
     assert resp.status_code == 200, resp.text
     assert resp.json()["converted_order_id"]          # accept auto-converted to a work order
 
