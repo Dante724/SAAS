@@ -1,4 +1,4 @@
-"""Build 144ae — Gmail send wiring + inbox polling ingest."""
+"""Build 144ae — Gmail send wiring (send-only since 2026-11-16; inbox reading archived)."""
 import pytest
 
 from backend.models import EmailConnection
@@ -55,36 +55,17 @@ async def test_notifications_prefer_connected_gmail(monkeypatch, db, client, ten
 
 
 @pytest.mark.asyncio
-async def test_poll_ingests_gmail_into_inbox(monkeypatch, db, client, tenant):
-    org_id = await _org_id(client, tenant)
-    await _connected_gmail(db, org_id)
-
-    async def fake_list_recent(conn, max_results=12):
-        return [
-            {"message_id": "g1", "from": "ana@x.com", "from_name": "Ana <ana@x.com>",
-             "subject": "My screen is cracked", "body": "Can you fix it today?"},
-            {"message_id": "g2", "from": "ana@x.com", "from_name": "Ana <ana@x.com>",
-             "subject": "Re: My screen", "body": "Also the battery drains fast"},
-        ]
-
-    monkeypatch.setattr(email_oauth, "list_recent", fake_list_recent)
-
-    r = (await client.post("/api/integrations/email/poll", headers=tenant)).json()
-    assert r["ingested"] == 2
-
-    items = (await client.get("/api/chats/threads", headers=tenant)).json()["items"]
-    email_threads = [t for t in items if t.get("channel") == "email"]
-    assert len(email_threads) == 1                 # both messages land in one Chats thread (same sender)
-    assert email_threads[0]["contact_name"] == "Ana" and email_threads[0]["status"] == "new"
-
-    # polling again does not duplicate (de-dupe on Gmail message id)
-    r2 = (await client.post("/api/integrations/email/poll", headers=tenant)).json()
-    assert r2["ingested"] == 0
+async def test_gmail_connect_asks_send_only_no_restricted_read_scope():
+    """Owner 2026-11-16: send-only Gmail. gmail.readonly is a Google *restricted* scope
+    (yearly paid CASA audit), so Tekly no longer requests it. Inbox reading is archived
+    at git tag archive/gmail-inbox-read and can be restored later."""
+    scopes = email_oauth.GMAIL_SCOPE.split()
+    assert "https://www.googleapis.com/auth/gmail.send" in scopes
+    assert not any("gmail.readonly" in s or "gmail.modify" in s or "mail.google.com" in s for s in scopes)
+    assert not hasattr(email_oauth, "list_recent")
 
 
 @pytest.mark.asyncio
-async def test_list_recent_noops_without_read_scope(db, client, tenant):
-    org_id = await _org_id(client, tenant)
-    conn = await _connected_gmail(db, org_id)
-    # not really configured / no live token → best-effort empty, never raises
-    assert await email_oauth.list_recent(conn) == []
+async def test_inbox_poll_endpoint_removed(client, tenant):
+    r = await client.post("/api/integrations/email/poll", headers=tenant)
+    assert r.status_code in (404, 405)

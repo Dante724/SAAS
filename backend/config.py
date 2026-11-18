@@ -214,6 +214,16 @@ class Settings(BaseSettings):
     MEDIA_IMAGE_MAX_EDGE: int = 2000     # photos are shrunk to this long side on upload (0 = off)
     MEDIA_IMAGE_QUALITY: int = 80        # JPEG/WebP quality of a shrunk photo
     MEDIA_ALERT_BYTES: int = 25 * 1024 ** 3   # a shop past this much stored media alerts /admin once
+    # Security fix wave PR A (owner decision 4): one decode cap for every untrusted image, and a
+    # small, plain PNG for a customer's drawn signature. Real pads export ~10-90 KB, well under.
+    IMAGE_MAX_PIXELS: int = 25_000_000      # Pillow refuses to decode more (decompression bombs)
+    IMAGE_DECODE_CONCURRENCY: int = 2       # image decodes at once per process (CPU + memory bound)
+    SIGNATURE_MAX_BYTES: int = 200_000      # public pads (track, portal, check-in); PNG only
+    SIGNATURE_MAX_W: int = 4096
+    SIGNATURE_MAX_H: int = 2048
+    SIGNATURE_MAX_PIXELS: int = 4_000_000
+    DOC_RENDER_MAX_BYTES: int = 5_000_000   # a document's {{component: …}} blocks expand to at most this
+    TEMPLATE_BODY_MAX_CHARS: int = 2_000_000
     # Whole request body cap (base64 of a 10 MB upload is ~13.4 MB of JSON). 0 disables.
     MAX_REQUEST_BYTES: int = 16 * 1024 * 1024
     MEDIA_LOCAL_DIR: str = "/tmp/repairos-media"
