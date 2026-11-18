@@ -98,9 +98,13 @@ async def test_siem_ndjson_and_bulk(client, tenant):
     lines = [ln for ln in nd.text.splitlines() if ln.strip()]
     assert lines and all("action" in json.loads(ln) for ln in lines)
 
-    bulk = (await client.get("/api/bulk/clients?limit=100", headers=tenant)).json()
+    # PR E: a whole-shop export asks "confirm it's you" first (services/stepup)
+    assert (await client.get("/api/bulk/clients?limit=100", headers=tenant)).status_code == 403
+    su = (await client.post("/api/auth/step-up", json={"password": "pw-test-12345"}, headers=tenant)).json()
+    h = {**tenant, "X-Step-Up": su["step_up_token"]}
+    bulk = (await client.get("/api/bulk/clients?limit=100", headers=h)).json()
     assert bulk["entity"] == "clients" and any(c["name"] == "SIEM Co" for c in bulk["items"])
-    bad = await client.get("/api/bulk/nonsense", headers=tenant)
+    bad = await client.get("/api/bulk/nonsense", headers=h)
     assert bad.status_code == 404
 
 

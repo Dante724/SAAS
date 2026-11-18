@@ -79,6 +79,12 @@ def _serialize(it: EventFeedItem, inline: Optional[bool] = None) -> dict:
 async def _verify_entity(db: AsyncSession, org_id: str, entity_type: str, entity_id: str,
                          current: Optional[Employee] = None):
     if entity_type == "lead":
+        if current is not None:   # PR E (isolation ML3): the inquiry's right and scope
+            from backend.services.auth import assert_perm
+            from backend.services.scoping import require_lead
+            await assert_perm(db, current, "can_view_leads")
+            await require_lead(db, current, entity_id)
+            return
         from backend.models import Lead
         rec = (await db.execute(select(Lead).where(Lead.id == entity_id, Lead.org_id == org_id))).scalar_one_or_none()
         if not rec:
@@ -220,6 +226,8 @@ async def _create_feed_item(entity_type: str, entity_id: str, data: FeedItemIn, 
         except ValueError:
             raise HTTPException(413, _media.too_large_message())
         media_blob_id = blob.id
+        if entity_type in ("order", "client"):   # PR E: the file remembers its job or customer
+            await _media.bind(db, current.org_id, [blob.id], **{f"{entity_type}_id": entity_id})
 
     item = EventFeedItem(
         org_id=current.org_id,

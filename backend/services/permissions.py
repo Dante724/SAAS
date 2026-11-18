@@ -5,7 +5,7 @@ Role.permissions is a flat {perm_key: bool} dict. Roles are explicit allow-lists
 Legacy roles are snapshotted to an allow-list that grants exactly what they granted
 before (see make_explicit), so existing roles don't change.
 """
-import json
+
 
 # module -> [(code, label), ...]. Codes are stable; labels are for the UI.
 CATALOG = {
@@ -26,6 +26,7 @@ CATALOG = {
     ],
     "Workflows": [
         ("can_create_tickets", "Create tickets"),
+        ("can_view_leads", "See inquiries"),                      # PR E (owner call E6)
         ("can_view_comeback_alerts", "See repeat-visit (comeback) alerts on work orders"),
         ("can_create_estimates", "Create estimates"),
         ("can_transfer_tickets", "Transfer tickets"),
@@ -146,6 +147,7 @@ CATALOG = {
         ("can_view_reports", "Run and export reports (incl. custom reports)"),
         ("can_export_clients", "Export the client list"),
         ("can_delete_clients", "Delete and merge clients"),
+        ("can_export_whole_shop", "Export all shop data"),        # PR E enforces it (al1a1 stored it)
     ],
     "Administration": [
         ("can_view_finance", "Use finance: invoices, payments, cash shifts"),
@@ -158,6 +160,7 @@ CATALOG = {
         ("can_reply_customer", "Reply to customers from the inbox"),
     ],
     "Chats": [
+        ("can_view_chats", "See customer chats"),                 # PR E (owner call E6)
         ("can_manage_chats", "Change chat status and mark chats as spam"),
     ],
 }
@@ -173,7 +176,6 @@ ALL_CODES = {code for group in CATALOG.values() for code, _ in group}
 PENDING_CODES: dict[str, tuple[str, str, str]] = {
     "can_refund_to_balance": ("Finance", "Refund as store credit", "C"),
     "can_refund_gift_card": ("Finance", "Refund to a gift card", "C"),
-    "can_export_whole_shop": ("Reports & data", "Export all shop data", "E"),
     "can_approve_time": ("Payroll", "Approve hours", "D"),
     # Enforced already (services/activity_view hides pay without it), but PR L changes nothing
     # anyone can see: the switch appears in the editor with the activity screen.
@@ -196,6 +198,9 @@ LIMITS: dict[str, dict] = {"max_discount_pct": {"group": "Sales", "label": "Max 
 # shop creator's legacy {"all": "write"} role) don't get it unless this is switched on.
 FULL_ACCESS_GETS_GIFT_CARD_EXPORT = False
 _OWNER_ONLY = () if FULL_ACCESS_GETS_GIFT_CARD_EXPORT else ("can_export_gift_card_codes",)
+# The rights only the shop owner has (auth.is_shop_owner): no role, not even the creator's legacy
+# {"all": "write"} admin role or a "Full access" one, is given them unless someone grants them.
+OWNER_ONLY: frozenset = frozenset(_OWNER_ONLY)
 
 # How each new right is set from what the role has today (the migration and new roles alike).
 # A tuple means all of them.
@@ -213,6 +218,14 @@ FOLLOWS: dict[str, tuple[str, ...]] = {
     "can_export_gift_card_codes": (),            # nobody but the owner (owner call 3)
 }
 AL1_CODES = tuple(FOLLOWS)
+
+# e1a1 (PR E): the two read rights for chats and inquiries. Each is ON when ANY of today's codes
+# that already needed to read them is on (replying to or managing chats; creating tickets), so
+# only a role with all of them off loses anything: the exploit (isolation ML3).
+VIEW_FOLLOWS: dict[str, tuple[str, ...]] = {
+    "can_view_chats": ("can_reply_customer", "can_manage_chats"),
+    "can_view_leads": ("can_create_tickets",),
+}
 
 # Every catalogue code is enforced somewhere; tests/test_permission_catalog.py keeps it that way.
 
@@ -256,7 +269,7 @@ _NOT_FOR_STAFF = {
     "can_see_asset_cost": False,
     # QA 31 Oct 2026: the template still showed cash balances, every invoice and credit note,
     # and let a technician give a 100% discount. Billing stays with the desk.
-    "can_view_balance": False, "can_view_cashbox": False,
+    "can_view_balance": False, "can_view_cashbox": False, "can_export_whole_shop": False,
     "can_view_invoices": False, "can_create_invoices": False, "can_edit_invoices": False,
     "can_edit_issued_invoices": False, "can_view_credit_notes": False, "can_create_credit_notes": False,
     "can_create_incomes": False, "can_create_expenses": False, "can_create_returns": False,
@@ -316,6 +329,9 @@ def role_allows(role, perm_key: str) -> bool:
         # new_role_permissions' contract) is what it follows today; gift-card export follows nothing.
         like = FOLLOWS[perm_key]
         return bool(like) and all(role_allows(role, c) for c in like)
+    if perm_key in VIEW_FOLLOWS and perm_key not in perms:
+        # e1a1: a role with no value yet reads what it could already see
+        return any(role_allows(role, c) for c in VIEW_FOLLOWS[perm_key])
     if getattr(role, "perms_explicit", False) or perm_key in OPT_IN:
         return perms.get(perm_key) is True
     return perms.get(perm_key) is not False
@@ -408,10 +424,8 @@ def in_location_scope(role, location_id) -> bool:
         return True
     if not location_id:
         return False
-    try:
-        return location_id in json.loads(role.location_ids or "[]")
-    except Exception:
-        return False
+    from backend.services.scoping import _ids    # one parser for the legacy JSON-in-Text column
+    return location_id in _ids(role.location_ids)
 
 
 def grant_go_codes(perms: dict, explicit: bool) -> tuple[dict, bool]:
@@ -493,6 +507,31 @@ def grant_al1_codes(perms: dict, explicit: bool) -> tuple[dict, bool]:
     for code, value in _follow(perms, allows).items():
         if code in perms:
             continue
+        if explicit or not value:
+            perms[code] = value
+    return perms, perms != before
+
+
+def grant_view_codes(perms: dict, explicit: bool) -> tuple[dict, bool]:
+    """Migration e1a1 (PR E): "See customer chats" and "See inquiries", copied from today's access
+    (VIEW_FOLLOWS: any of the codes that let the role read them before). Returns (perms, changed?).
+    - explicit (default-deny) roles: each code is written from what it follows.
+    - legacy (deny-wins) roles: written False only when everything it follows is off.
+    The shop creator's admin role ({"all": "write"}) is left alone: it has everything."""
+    perms = dict(perms or {})
+    if not explicit and perms.get("all") == "write":
+        return perms, False
+    before = dict(perms)
+
+    def allows(code: str) -> bool:
+        if explicit or code in OPT_IN:
+            return perms.get(code) is True
+        return perms.get(code) is not False
+
+    for code, like in VIEW_FOLLOWS.items():
+        if code in perms:
+            continue
+        value = any(allows(c) for c in like)
         if explicit or not value:
             perms[code] = value
     return perms, perms != before

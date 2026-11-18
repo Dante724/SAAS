@@ -446,8 +446,11 @@ def _make_thumb(data_url: str) -> Optional[str]:
     """A small JPEG for list rows and the POS grid (a few KB instead of the full photo)."""
     try:
         from PIL import Image
+
+        from backend.services.images import open_capped
         raw = base64.b64decode(data_url.split(",", 1)[1], validate=False)
-        img = Image.open(io.BytesIO(raw))
+        # Header first: over the decode cap is no thumbnail (a big JPEG opens at a lower scale).
+        img, _ = open_capped(raw, draft_edge=THUMB_EDGE * 2)
         img.thumbnail((THUMB_EDGE, THUMB_EDGE))
         if img.mode not in ("RGB", "L"):
             bg = Image.new("RGB", img.size, (255, 255, 255))

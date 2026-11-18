@@ -1,4 +1,5 @@
 """144ih — accept/decline gating per doc type + status (Orderry parity)."""
+from backend.tests._images import REAL_SIGNATURE_PNG  # a real pad PNG (PR A checks signatures)
 
 
 async def _mk(client, tenant, is_estimate):
@@ -45,7 +46,7 @@ async def test_require_signature_blocks_accept_without_sig(client, tenant):
     r = await client.post(f"/api/public/track/{tok}/respond", json={"decision": "accept"})
     assert r.status_code == 422
     ok = await client.post(f"/api/public/track/{tok}/respond", json={
-        "decision": "accept", "signature": "data:image/png;base64,iVBORw0KGgo="})
+        "decision": "accept", "signature": REAL_SIGNATURE_PNG})
     assert ok.status_code == 200, ok.text
 
 

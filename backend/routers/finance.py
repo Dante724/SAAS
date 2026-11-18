@@ -8,6 +8,7 @@ from datetime import date, datetime, timedelta
 from backend.db.database import get_db
 from backend.models import Invoice, Payment, CashShift, CashDrawerMovement, Expense, Order, Employee, Location
 from backend.services.auth import assert_perm, get_current_employee, require_perm, record_scope
+from backend.services import scoping
 from backend.core import paging as _paging
 from backend.services.money import MAX_MONEY, check_money, d2, dec, msum, q2, q4  # noqa: F401 — money quantizers used module-wide
 from backend.core.spreadsheet import safe_row
@@ -218,10 +219,15 @@ async def list_invoices(
          .options(selectinload(Invoice.payments))
          .order_by(Invoice.created_at.desc()))
     cq = select(func.count()).select_from(Invoice).where(Invoice.org_id == current.org_id)
+    # PR E (isolation M1): only invoices for jobs the caller may see (any one of them), and
+    # job-less invoices by contact scope. The search below is ANDed with it.
+    scope_cond = scoping.invoice_conds(await scoping.scope_for(db, current), current.org_id)
+    q, cq = q.where(*scope_cond), cq.where(*scope_cond)
     if status:
         q = q.where(Invoice.status == status)
         cq = cq.where(Invoice.status == status)
     if location_id:
+        await scoping.assert_location(db, current, location_id)
         # build 139: scope invoices by the location of the order they bill
         _oids = select(Order.id).where(Order.org_id == current.org_id, Order.location_id == location_id)
         q = q.where(Invoice.order_id.in_(_oids))
@@ -271,12 +277,7 @@ async def get_invoice(
     """Build 144dt — single invoice with its lines resolved through the
     Order-display mode (detailed / simplified / one_line). Lines are computed
     on the fly so switching the mode never rewrites stored data."""
-    inv = (await db.execute(
-        select(Invoice).where(Invoice.id == invoice_id, Invoice.org_id == current.org_id)
-        .options(selectinload(Invoice.payments))
-    )).scalar_one_or_none()
-    if not inv:
-        raise HTTPException(404, "Invoice not found")
+    inv = await scoping.require_invoice(db, current, invoice_id, options=[selectinload(Invoice.payments)])
     return await _invoice_detail(db, inv)
 
 # ── 144if — e-invoicing (in-house UBL 2.1) ──────────────────────────────────
@@ -295,12 +296,8 @@ def _ser_einvoice(inv: Invoice) -> dict:
     }
 
 
-async def _load_invoice(db, invoice_id, org_id) -> Invoice:
-    inv = (await db.execute(select(Invoice).where(
-        Invoice.id == invoice_id, Invoice.org_id == org_id))).scalar_one_or_none()
-    if not inv:
-        raise HTTPException(404, "Invoice not found")
-    return inv
+async def _load_invoice(db, invoice_id, current, *, write: bool = False) -> Invoice:
+    return await scoping.require_invoice(db, current, invoice_id, write=write)
 
 
 async def _next_einvoice_number(db, org_id: str) -> str:
@@ -319,7 +316,7 @@ async def issue_einvoice(
     """Generate the UBL 2.1 e-invoice, assign a fiscal number, store the XML, mark issued.
     Idempotent-ish: re-issuing regenerates the XML but keeps the existing fiscal number."""
     from backend.services.einvoice import build_ubl
-    inv = await _load_invoice(db, invoice_id, current.org_id)
+    inv = await _load_invoice(db, invoice_id, current, write=True)
     if not inv.einvoice_number:
         inv.einvoice_number = await _next_einvoice_number(db, current.org_id)
     inv.einvoice_issued_at = now_utc()
@@ -345,7 +342,7 @@ async def set_einvoice_status(
     """Record the clearance outcome manually (no live authority connection in-house)."""
     if data.status not in _EINV_STATUSES:
         raise HTTPException(422, "Invalid e-invoice status")
-    inv = await _load_invoice(db, invoice_id, current.org_id)
+    inv = await _load_invoice(db, invoice_id, current, write=True)
     if inv.einvoice_status == "none":
         raise HTTPException(409, "Issue the e-invoice before setting a clearance status")
     inv.einvoice_status = data.status
@@ -362,7 +359,7 @@ async def download_einvoice(
     current: Employee = Depends(require_perm("can_view_invoices")),
 ):
     from fastapi import Response
-    inv = await _load_invoice(db, invoice_id, current.org_id)
+    inv = await _load_invoice(db, invoice_id, current)
     if not inv.einvoice_xml:
         raise HTTPException(404, "No e-invoice issued yet")
     fname = f"einvoice-{inv.einvoice_number or inv.invoice_number or invoice_id[:8]}.xml"
@@ -384,10 +381,7 @@ async def delete_invoice(
 ):
     """Cancel an invoice nothing has been paid on. The row stays (numbering has no gaps, the
     audit trail keeps it) but it no longer counts as owed anywhere."""
-    inv = (await db.execute(select(Invoice).where(
-        Invoice.id == invoice_id, Invoice.org_id == current.org_id))).scalar_one_or_none()
-    if not inv:
-        raise HTTPException(404, "Invoice not found")
+    inv = await scoping.require_invoice(db, current, invoice_id, write=True)
     if inv.status in ("cancelled", "canceled"):
         return {"ok": True, "status": inv.status}
     if float(getattr(inv, "credited", 0) or 0) > 0:
@@ -417,12 +411,8 @@ async def update_invoice(
     """Build 144dt/144dw — change an invoice's Order-display mode and/or its payer
     (bill-to). Lines re-resolve on the next GET; stored line data is never rewritten."""
     from backend.models import Client
-    inv = (await db.execute(
-        select(Invoice).where(Invoice.id == invoice_id, Invoice.org_id == current.org_id)
-        .options(selectinload(Invoice.payments))
-    )).scalar_one_or_none()
-    if not inv:
-        raise HTTPException(404, "Invoice not found")
+    inv = await scoping.require_invoice(db, current, invoice_id, write=True,
+                                        options=[selectinload(Invoice.payments)])
     await _assert_invoice_editable(db, current, inv)
     mode = data.get("display_mode")
     if mode is not None:
@@ -449,7 +439,7 @@ async def create_invoice(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_create_invoices")),
 ):
-    from backend.models import Order, OrderLine
+    from backend.models import OrderLine
 
     # 144ed — the order list: explicit order_ids, with the legacy single order_id
     # folded in first and de-duped while preserving order.
@@ -457,11 +447,10 @@ async def create_invoice(
     for oid in ([data.order_id] if data.order_id else []) + list(data.order_ids or []):
         if oid and oid not in order_ids:
             order_ids.append(oid)
-    # validate they belong to this org
-    if order_ids:
-        valid = set((await db.execute(select(Order.id).where(
-            Order.id.in_(order_ids), Order.org_id == current.org_id))).scalars().all())
-        order_ids = [o for o in order_ids if o in valid]
+    # this shop's jobs only (unknown ids are dropped, as before), and each within the caller's
+    # access: a job id in the body billed another branch's job (PR E, isolation M2)
+    by_id = await scoping.require_orders(db, current, order_ids)
+    order_ids = [o for o in order_ids if o in by_id]
 
     # None when the caller sent no percentage: new_invoice then keeps the tax the jobs already
     # carry instead of treating "no percentage" as "0% tax" (which billed a taxed job with tax 0).
@@ -488,8 +477,6 @@ async def create_invoice(
         if not (await db.execute(select(Client.id).where(
                 Client.id == cid, Client.org_id == current.org_id))).scalar_one_or_none():
             raise HTTPException(404, "Client not found")
-    by_id = {o.id: o for o in (await db.execute(select(Order).where(Order.id.in_(order_ids)))).scalars().all()} \
-        if order_ids else {}
     from backend.services.order_money import refuse_archived
     for o in by_id.values():
         refuse_archived(o)
@@ -541,17 +528,11 @@ async def attach_order(
     current: Employee = Depends(require_perm("can_edit_invoices")),
 ):
     """Build 144du — bill another work order on this invoice (Orderry parity)."""
-    from backend.models import InvoiceOrder, Order
-    inv = (await db.execute(select(Invoice).where(
-        Invoice.id == invoice_id, Invoice.org_id == current.org_id))).scalar_one_or_none()
-    if not inv:
-        raise HTTPException(404, "Invoice not found")
+    from backend.models import InvoiceOrder
+    inv = await scoping.require_invoice(db, current, invoice_id, write=True)
     await _assert_invoice_editable(db, current, inv)
     order_id = data.get("order_id")
-    order = (await db.execute(select(Order).where(
-        Order.id == order_id, Order.org_id == current.org_id))).scalar_one_or_none()
-    if not order:
-        raise HTTPException(404, "Order not found")
+    order = await scoping.require_order(db, current, order_id, label="Order")
     from backend.services.order_money import refuse_archived
     refuse_archived(order)
     from backend.services import invoice_money
@@ -579,10 +560,7 @@ async def detach_order(
     current: Employee = Depends(require_perm("can_edit_invoices")),
 ):
     """Build 144du — stop billing a work order on this invoice."""
-    inv = (await db.execute(select(Invoice).where(
-        Invoice.id == invoice_id, Invoice.org_id == current.org_id))).scalar_one_or_none()
-    if not inv:
-        raise HTTPException(404, "Invoice not found")
+    inv = await scoping.require_invoice(db, current, invoice_id, write=True)
     await _assert_invoice_editable(db, current, inv)
     from backend.services import invoice_money
     if invoice_money.is_locked(inv):
@@ -612,10 +590,7 @@ async def send_invoice_email(
     from backend.services.customer_messages import send_to_customer, track_link
     from backend.services.invoicing import build_invoice_pdf
 
-    inv = (await db.execute(select(Invoice).where(
-        Invoice.id == invoice_id, Invoice.org_id == current.org_id))).scalar_one_or_none()
-    if not inv:
-        raise HTTPException(404, "Invoice not found")
+    inv = await scoping.require_invoice(db, current, invoice_id)   # reading the invoice is enough to send it
     channel = (data.channel or "email").lower()
     if channel not in ("email", "sms"):
         raise HTTPException(422, "channel must be email or sms")
@@ -699,6 +674,10 @@ async def record_payment(
     advance on the contact ledger), ``refund`` records it as handed straight back (needs Create
     returns). Either way the invoice itself is never paid beyond its total. A retry with the
     same Idempotency-Key gets the first answer back instead of posting twice."""
+    # PR C1 (F10): "Take payments" (the route's gate) AND finance, as before: a stricter gate, never
+    # a looser one; both rights are checked before anything about the invoice or the body.
+    await assert_perm(db, current, "can_view_finance")
+    await scoping.require_invoice(db, current, invoice_id)   # PR E: any one billed job in scope
     from backend.services.idempotency import idem_begin
     claim = await idem_begin(db, current.org_id, request, "finance.invoice_pay")
     if claim.replay is not None:

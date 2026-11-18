@@ -571,6 +571,8 @@ async def _stop_clipped(db: AsyncSession, e: TimeEntry) -> None:
 
 
 async def _resolve_order(db: AsyncSession, org_id: str, order_id: Optional[str]) -> Optional[Order]:
+    """The job by id in this shop (404 otherwise), with no scope check: for routes whose path names
+    the {order_id}, which the router's record_scope guard has already checked."""
     if not order_id:
         return None
     o = (await db.execute(select(Order).where(
@@ -578,6 +580,29 @@ async def _resolve_order(db: AsyncSession, org_id: str, order_id: Optional[str])
     if not o:
         raise HTTPException(404, "Work order not found")
     return o
+
+
+def _on_line(line, employee_id: str) -> bool:
+    """Is this person the line's technician or one of its co-technicians?"""
+    if line is None:
+        return False
+    if line.technician_id == employee_id:
+        return True
+    return any((c.get("employee_id") if isinstance(c, dict) else c) == employee_id
+               for c in (line.co_technicians or []))
+
+
+async def _scoped_order(db: AsyncSession, current: Employee, order_id: Optional[str], *,
+                        line=None) -> Optional[Order]:
+    """A job named in the request BODY (PR E, isolation M2): timing it needs the job in the caller's
+    access. A technician assigned to one of its lines may time that line even when the job is
+    someone else's (My Work lists those lines; the line assignment is the grant)."""
+    if not order_id:
+        return None
+    if line is not None and line.order_id == order_id and _on_line(line, current.id):
+        return await _resolve_order(db, current.org_id, order_id)
+    from backend.services.scoping import require_order
+    return await require_order(db, current, order_id)
 
 
 # ── timer control (acts on the calling employee) ─────────────────────────────
@@ -602,17 +627,18 @@ async def start_timer(
         raise HTTPException(400, f"category must be one of {CATEGORIES}")
     if not await _clock_enabled(db, current.org_id, "wo"):
         raise HTTPException(403, "Work-order / job timer is turned off for this company")
-    order = await _resolve_order(db, current.org_id, data.order_id)
-
     # 144v: a line timer validates the labour/service line and derives its order,
     # so multiple techs on one WO each attribute time to their own line.
+    line = None
     if data.order_line_id:
         from backend.models import OrderLine
         line = (await db.execute(select(OrderLine).where(OrderLine.id == data.order_line_id))).scalar_one_or_none()
         if not line:
             raise HTTPException(404, "Order line not found")
+    order = await _scoped_order(db, current, data.order_id, line=line)
+    if line is not None:
         if order is None:
-            order = await _resolve_order(db, current.org_id, line.order_id)
+            order = await _scoped_order(db, current, line.order_id, line=line)
         if not order or line.order_id != order.id:
             raise HTTPException(400, "That line doesn't belong to this work order")
 
@@ -630,6 +656,8 @@ async def start_timer(
         if not task:
             raise HTTPException(404, "Task not found")
         if order is None and task.order_id:
+            # the task's visibility (visibility_conds above) is the grant: an assigned task on a job
+            # outside the person's access keeps working
             order = await _resolve_order(db, current.org_id, task.order_id)
 
     # LAB-05: lock the employee row first, so a double tap serialises here: the second request
@@ -718,7 +746,7 @@ async def switch_timer(
 ):
     if not await _clock_enabled(db, current.org_id, "wo"):
         raise HTTPException(403, "Work-order / job timer is turned off for this company")
-    order = await _resolve_order(db, current.org_id, data.order_id)
+    order = await _scoped_order(db, current, data.order_id)
     await _lock_employee(db, current.id)          # LAB-05: one switch at a time per person
     running = await _running_for(db, current.org_id, current.id)
     if running:
@@ -858,7 +886,8 @@ async def list_entries(
     limit = _paging.clamp(limit)
     q = select(TimeEntry).where(TimeEntry.org_id == current.org_id)
     # non-managers can only see their own time
-    if not await _can_manage(db, current):
+    manages = await _can_manage(db, current)
+    if not manages:
         q = q.where(TimeEntry.employee_id == current.id)
     else:
         from backend.services.payroll_views import payroll_scope_ids
@@ -868,6 +897,8 @@ async def list_entries(
         if employee_id:
             q = q.where(TimeEntry.employee_id == employee_id)
     if order_id:
+        if manages:   # everyone's time on that job: the job must be in the caller's access (PR E)
+            await _scoped_order(db, current, order_id)
         q = q.where(TimeEntry.order_id == order_id)
     if state:
         q = q.where(TimeEntry.state == state)
@@ -980,7 +1011,7 @@ async def create_manual(
         raise HTTPException(403, "You can only log your own time")
     if data.category not in CATEGORIES:
         raise HTTPException(400, f"category must be one of {CATEGORIES}")
-    await _resolve_order(db, current.org_id, data.order_id)
+    await _scoped_order(db, current, data.order_id)   # a manager logging for someone: the manager's access
     start = _udt(data.started_at, "started_at")
     if data.ended_at:
         end = _udt(data.ended_at, "ended_at")
