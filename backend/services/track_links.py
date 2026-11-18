@@ -19,6 +19,11 @@ pay a deposit. Before SEC-12 the token sat in clear in ``orders.public_token`` a
   PDFs and its photos (they all load the job through routers/public._load).
 - **Rotate / revoke** keep working: setting ``order.public_token`` to a new token or to None
   replaces the hash and the ciphertext, and always clears the legacy plaintext column.
+- **Revoked stays revoked (security wave PR F, audit public.md F4):** :func:`revoke` also stamps
+  ``public_token_revoked_at``, so a link staff turned off can be told apart from "never had one".
+  The public lookup and the automatic sends (estimate, recommendations, invoice) never mint a new
+  link for a revoked job (:func:`ensure_link` returns None); only staff "New link" / "Rotate" does,
+  and issuing a token clears the stamp.
 - **Legacy column:** migration dbi02 hashed and encrypted every existing token and keeps the old
   ``public_token`` column for the previous image (DEPLOY.md, expand -> contract). New code never
   writes it; a link the previous image issued during a deploy or after a rollback (plaintext,
@@ -35,6 +40,10 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.hybrid import Comparator
 
 EXPIRED_MESSAGE = "This link has expired. Please contact the shop if you need anything about this repair."
+REVOKED_MESSAGE = "This link was turned off by the shop. Please contact them."
+# What staff see when an automatic send would need the link they turned off.
+TURNED_OFF_MESSAGE = ('The tracking link for this job is turned off. Press "New link" on the job first, '
+                      'then send again.')
 
 
 def link_days() -> int:
@@ -71,6 +80,29 @@ def assign(order, token: str | None, now: datetime | None = None) -> None:
     order.public_token_hash = hash_token(token)
     order.public_token_enc = crypto.encrypt(token)
     order.public_token_issued_at = now or now_utc()
+    order.public_token_revoked_at = None        # a new link (staff "New link" / "Rotate") is live
+
+
+def revoke(order, now: datetime | None = None) -> None:
+    """Staff turned the job's link off: no token, and the revocation is remembered (PR F)."""
+    from backend.services.dates import now_utc
+    assign(order, None)
+    order.public_token_revoked_at = now or now_utc()
+
+
+def is_revoked(order) -> bool:
+    return getattr(order, "public_token_revoked_at", None) is not None
+
+
+async def ensure_link(db, order) -> str | None:
+    """The job's link for an automatic send or the public lookup: None when staff turned it off;
+    minted (collision-checked) when the job never had one."""
+    if is_revoked(order):
+        return None
+    if not order.public_token:
+        from backend.routers.orders import unique_public_token
+        order.public_token = await unique_public_token(db)
+    return order.public_token
 
 
 class TokenComparator(Comparator):

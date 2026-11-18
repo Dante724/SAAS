@@ -146,6 +146,7 @@ SOFT_REFS = {
     # polymorphic references (backend/db/tenancy._SOFT_REFS checks the catalog ones on write)
     "order_lines.ref_id": POLY, "sale_lines.ref_id": POLY, "recommendations.ref_id": POLY,
     "bundle_components.ref_id": POLY, "transactions.ref_id": POLY, "stock_movements.ref_id": POLY,
+    "oauth_states.target_id": "polymorphic (PR F): email_connections or qbo_connections, by provider",
     "serial_events.ref_id": POLY, "client_ledger_entries.ref_id": POLY, "loyalty_ledger.ref_id": POLY,
     "gift_card_ledger.ref_id": POLY, "employee_balance_ledger.ref_id": POLY, "approval_requests.ref_id": POLY,
     "audit_log.entity_id": POLY, "event_feed_items.entity_id": POLY, "taggables.entity_id": POLY,
@@ -222,7 +223,7 @@ FK_WITHOUT_INDEX = {
                           "admin_assignment_log.to_admin_id", "admin_shop_notes.admin_id")},
     **{k: SETTING for k in ("directory_items.parent_id", "locations.price_type_id")},
     **{k: ACTOR for k in (
-        "api_keys.created_by_id", "approval_requests.requested_by_id", "approval_requests.decided_by_id",
+        "api_keys.created_by_id", "api_keys.rotated_by_id", "approval_requests.requested_by_id", "approval_requests.decided_by_id",
         "cash_shifts.opened_by_id", "currency_rate_history.changed_by", "custom_reports.created_by_id",
         "event_feed_items.author_id", "expenses.recorded_by_id", "import_batches.actor_id", "invites.invited_by",
         "merge_logs.created_by_id", "payroll_runs.voided_by_id", "processor_payouts.created_by_id",
@@ -361,6 +362,10 @@ GLOBAL_UNIQUE = {
     "auth_sessions.ix_auth_sessions_sid": "session token", "client_portal_links.ix_client_portal_links_token_hash":
     "portal-link token hash", "checkin_points.uq_checkin_points_token": "kiosk token",
     "payment_webhook_events.uq_payment_webhook_event": "provider event ids are global to the provider",
+    "checkin_devices.uq_checkin_devices_secret_hash": "kiosk device secret hash (PR F): the tablet's header "
+                                                      "carries no shop",
+    "oauth_states.uq_oauth_states_state_hash": "random OAuth state hash (PR F): the provider's redirect "
+                                               "carries no shop",
 }
 # keys made of other unique ids (a row id is already unique across shops): no org needed
 _ID_KEYS = {"automation_fires", "price_type_items", "taggables", "user_prefs", "cash_shifts", "storage_bins",

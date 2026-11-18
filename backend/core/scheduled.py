@@ -322,6 +322,18 @@ async def sweep_idempotency_keys() -> None:
             log.info("idempotency-sweep: %d phone message(s) never confirmed, marked unknown", expired)
 
 
+@job_runner.every(6 * 3600, "oauth-state-sweep")
+async def sweep_oauth_states() -> None:
+    """Forget OAuth "Connect" states a day past their 10-minute life (PR F, services/oauth_state)."""
+    from backend.db.database import AsyncSessionLocal
+    from backend.services.oauth_state import purge_expired
+
+    async with AsyncSessionLocal() as db:
+        removed = await purge_expired(db)
+        if removed:
+            log.info("oauth-state-sweep: removed %d old state(s)", removed)
+
+
 @job_runner.every(600, "superseded-charge-sweep")
 async def sweep_superseded_charges() -> None:
     """Card-reader charges migration idg01 marked superseded: cancel them at the provider and keep

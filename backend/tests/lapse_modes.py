@@ -1,6 +1,6 @@
 """Two ways a shop is switched off by the platform, for the suspension gate tests.
 
-"suspended": the admin suspended it (sub_status = "suspended").
+"suspended": the admin suspended it (admin_status = "suspended"; PR F split it from billing).
 "lapsed":    its term ended (sub_end) more than SUB_LAPSE_GRACE_DAYS ago (owner decision 7), which
              services/org_live treats exactly like a suspension.
 
@@ -32,8 +32,10 @@ async def set_off_status(db, org_id, status):
     from backend.services.dates import platform_today
     org = (await db.execute(select(Organisation).where(Organisation.id == org_id))).scalar_one()
     if status == "suspended" and _mode["now"] == "lapsed":
-        org.sub_status = "active"
+        org.sub_status, org.admin_status = "active", "active"
         org.sub_end = platform_today() - timedelta(days=settings.SUB_LAPSE_GRACE_DAYS + 1)
+    elif status == "suspended":
+        org.admin_status, org.sub_end = "suspended", None
     else:
-        org.sub_status, org.sub_end = status, None
+        org.sub_status, org.admin_status, org.sub_end = status, "active", None
     await db.commit()

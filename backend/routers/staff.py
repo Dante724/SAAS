@@ -18,7 +18,6 @@ from backend.services.auth import (
     is_old_default_password,
     norm_email,
     require_perm,
-    verify_password,
 )
 from backend.services.dates import now_utc
 from backend.services.money import Pct  # NUMERIC input bounds (N3)
@@ -241,9 +240,12 @@ async def _is_owner(db: AsyncSession, emp: Employee) -> bool:
     return await is_shop_owner(db, emp)
 
 
-async def _assert_current_password(current: Employee, password: Optional[str]) -> None:
-    if not password or not await asyncio.to_thread(verify_password, password, current.password_hash):
+async def _assert_current_password(db: AsyncSession, current: Employee, password: Optional[str]) -> None:
+    if not password:
         raise HTTPException(403, "Enter your current password to change this")
+    # PR B (finding M2): lockout-aware, shared with sign-in failures (services/lockout).
+    from backend.services.lockout import recheck_password
+    await recheck_password(db, current, password)
 
 
 async def _assert_can_manage(db: AsyncSession, current: Employee, emp: Employee) -> None:
@@ -409,7 +411,7 @@ async def update_employee(
         if emp.id == current.id:
             # Changing your own sign-in email then resetting the password is an account takeover
             # for anyone holding a session token, so it needs the password too.
-            await _assert_current_password(current, current_password)
+            await _assert_current_password(db, current, current_password)
         # skip_tenant_filter: sign-in emails are unique across every shop (one email = one login).
         dupe = (await db.execute(select(Employee.id).where(
             func.lower(Employee.email) == payload["email"], Employee.id != emp.id)
@@ -433,6 +435,8 @@ async def update_employee(
         setattr(emp, k, v)
     if changes.get("active", {}).get("to") is False:
         await _forget_devices(db, emp)
+        from backend.services.apikeys import flag_creator_keys
+        await flag_creator_keys(db, emp, actor_id=current.id, why="switched off")
     await audit.record(db, org_id=current.org_id, actor_id=current.id, action="employee.update",
                        entity_type="employee", entity_id=emp.id,
                        diff={"fields": sorted(payload), **changes})
@@ -454,13 +458,14 @@ async def reset_password(
         raise HTTPException(404, "Employee not found")
     await _assert_can_manage(db, current, emp)
     if emp.id == current.id:
-        await _assert_current_password(current, data.current_password)
+        await _assert_current_password(db, current, data.current_password)
     if len(data.password) < MIN_PASSWORD_LEN:
         raise HTTPException(400, f"Password must be at least {MIN_PASSWORD_LEN} characters")
     if is_old_default_password(data.password):
         raise HTTPException(400, "Choose a different password")
     emp.password_hash = await asyncio.to_thread(hash_password, data.password)
-    emp.token_version = (emp.token_version or 0) + 1   # sign out existing sessions
+    from backend.services.sessions import sign_out_everywhere
+    await sign_out_everywhere(db, emp, actor_id=current.id, reason="password_set")   # devices + pushes
     emp.must_reset_password = False
     await audit.record(db, org_id=current.org_id, actor_id=current.id, action="employee.password_set",
                        entity_type="employee", entity_id=emp.id)
@@ -696,11 +701,8 @@ async def _forget_devices(db: AsyncSession, emp: Employee) -> None:
     """CLI-02: someone who has left gets no more job pushes (order numbers, statuses and the
     customer's complaint) on their own phone. Their browser subscribes again if they are ever
     reactivated and sign in."""
-    from sqlalchemy import delete
-
-    from backend.models import PushSubscription
-    await db.execute(delete(PushSubscription).where(
-        PushSubscription.org_id == emp.org_id, PushSubscription.employee_id == emp.id))
+    from backend.services.sessions import forget_push
+    await forget_push(db, emp)
 
 
 @router.delete("/employees/{emp_id}")
@@ -716,6 +718,8 @@ async def deactivate_employee(
     await _assert_can_manage(db, current, emp)
     emp.active = False
     await _forget_devices(db, emp)
+    from backend.services.apikeys import flag_creator_keys
+    await flag_creator_keys(db, emp, actor_id=current.id, why="switched off")
     await audit.record(db, org_id=current.org_id, actor_id=current.id, action="employee.deactivate",
                        entity_type="employee", entity_id=emp.id)
     await db.commit()

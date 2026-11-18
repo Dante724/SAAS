@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import {
-  Check, X, Paperclip, Receipt, Download, MapPin, Clock, Phone, Star, ThumbsUp, ThumbsDown, ExternalLink, Mail, Hourglass,
+  Check, X, Paperclip, Receipt, Download, MapPin, Clock, Phone, Star, ThumbsUp, ThumbsDown, ExternalLink, Mail, Hourglass, Store,
 } from "lucide-react";
 import { safeFileHref, safeHttpHref } from "../lib/safeFileHref";
 import { buttonClass, IconButton } from "../components/Button";
@@ -129,12 +129,15 @@ const UPD_SENDER: Record<string, string> = { shop_message: "Shop", client_messag
 
 // Owner decision 8: 90 days after the job closed its link answers 410 with the shop's contact only.
 export type ExpiredLink = { shop: { name?: string | null; phone?: string | null; email?: string | null } };
+// Owner call F5: a shop the platform has paused answers 403 {off: true} with its contact only.
+export type OffShop = ExpiredLink;
 
 // Load one public document and keep it fresh: poll every 20s, pause while the tab is hidden.
 export function usePublicDoc(url: string) {
   const [d, setD] = useState<Track | null>(null);
   const [err, setErr] = useState(false);
   const [expired, setExpired] = useState<ExpiredLink | null>(null);
+  const [off, setOff] = useState<OffShop | null>(null);
   const [updatedAt, setUpdatedAt] = useState<number>(0);
   const urlRef = useRef(url);
   urlRef.current = url;
@@ -147,16 +150,21 @@ export function usePublicDoc(url: string) {
         const body = await r.json().catch(() => null);
         if (body?.expired && urlRef.current === at) { setExpired({ shop: body.shop || {} }); setD(null); return; }
       }
+      if (r.status === 403) {
+        const body = await r.json().catch(() => null);
+        if (body?.off && urlRef.current === at) { setOff({ shop: body.shop || {} }); setD(null); return; }
+      }
       if (!r.ok) throw new Error();
       const data: Track = await r.json();
       if (urlRef.current !== at) return;   // the visitor moved on to another job meanwhile
       setD(data);
       setErr(false);
       setExpired(null);
+      setOff(null);
       setUpdatedAt(Date.now());
     } catch { if (!silent && urlRef.current === at) setErr(true); }
   }
-  useEffect(() => { setD(null); setErr(false); setExpired(null); load(); }, [url]);
+  useEffect(() => { setD(null); setErr(false); setExpired(null); setOff(null); load(); }, [url]);
   useEffect(() => {
     let id: ReturnType<typeof setInterval> | null = null;
     const start = () => { if (!id) id = setInterval(() => load(true), 20000); };
@@ -166,15 +174,16 @@ export function usePublicDoc(url: string) {
     document.addEventListener("visibilitychange", onVis);
     return () => { stop(); document.removeEventListener("visibilitychange", onVis); };
   }, []);
-  return { d, err, expired, updatedAt, load };
+  return { d, err, expired, off, updatedAt, load };
 }
 
 export default function PublicTrack() {
   const token = location.pathname.split("/track/")[1]?.replace(/\/$/, "") || "";
   const api = "/api/public/track/" + token;
-  const { d, err, expired, updatedAt, load } = usePublicDoc(api);
+  const { d, err, expired, off, updatedAt, load } = usePublicDoc(api);
 
   if (expired) return <ExpiredTrack shop={expired.shop} />;
+  if (off) return <ShopOff shop={off.shop} />;
   if (err)
     return (
       <PublicLayout title="Track your repair">
@@ -186,6 +195,29 @@ export default function PublicTrack() {
     );
   if (!d) return <PublicLayout shop={null}><span className="sr-only" role="status">Loading…</span></PublicLayout>;
   return <TrackView d={d} updatedAt={updatedAt} api={api} extrasApi={api} reload={load} />;
+}
+
+// The shop's contact as buttons (call first), for the pages that can only send the customer to it.
+function ShopContact({ shop }: { shop: ExpiredLink["shop"] }) {
+  if (!shop.phone && !shop.email) return null;
+  return (
+    <div className="flex flex-wrap justify-center gap-2">
+      {shop.phone && <a href={`tel:${shop.phone}`} className={buttonClass("primary", "lg")}><Phone size={15} /> {shop.phone}</a>}
+      {shop.email && <a href={`mailto:${shop.email}`} className={buttonClass("secondary", "lg")}><Mail size={15} /> {shop.email}</a>}
+    </div>
+  );
+}
+
+// Owner call F5: the platform paused this shop. Never says why; points the customer to the shop.
+export function ShopOff({ shop }: { shop: OffShop["shop"] }) {
+  return (
+    <PublicLayout shop={{ name: shop.name || "Repair shop" }}>
+      <div className={publicCard}>
+        <EmptyState size="page" icon={<Store size={20} />} title="This shop isn't taking requests online right now"
+          body="Please contact the shop directly." action={<ShopContact shop={shop} />} />
+      </div>
+    </PublicLayout>
+  );
 }
 
 // The link ran out (90 days after the job closed): say so kindly and give the shop's contact.

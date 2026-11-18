@@ -385,6 +385,9 @@ async def issue_giftcard(
     if not (0 < data.value <= GIFT_CARD_MAX):      # also refuses NaN
         raise HTTPException(422, f"Gift card value must be more than 0 and at most {GIFT_CARD_MAX:,}")
     await assert_perm(db, current, "can_take_payments" if data.account_id else "can_manage_settings")
+    if data.account_id:
+        from backend.services.stepup import assert_payment_pin
+        await assert_payment_pin(db, current)   # PR B (L1): Tekly Go's PIN, checked by the server
     # PR C1: the full code is in this answer once. What the Idempotency-Key keeps (and a retry gets
     # back) is the masked card: the code is never stored in plain anywhere.
     from backend.services.idempotency import idem_begin

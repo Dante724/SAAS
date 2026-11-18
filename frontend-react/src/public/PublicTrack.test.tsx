@@ -156,3 +156,22 @@ describe("PublicTrack expired link", () => {
     expect(await screen.findByText("Order not found")).toBeInTheDocument();
   });
 });
+
+// Owner call F5 (security wave PR F): a shop the platform paused answers 403 {off: true}.
+describe("PublicTrack paused shop", () => {
+  const off = (body: unknown) => ({ ok: false, status: 403, headers: new Headers(), json: async () => body, text: async () => JSON.stringify(body) }) as Response;
+
+  it("says the shop isn't taking requests online and gives its contact, never why", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => off({
+      detail: "This shop isn't taking requests online right now. Please contact the shop directly.", off: true,
+      shop: { name: "Fix Co", phone: "+1 555 0100", email: null },
+    })));
+    window.history.pushState({}, "", "/track/tok");
+    render(<PublicTrack />);
+    expect(await screen.findByText("This shop isn't taking requests online right now")).toBeInTheDocument();
+    expect(screen.getByText("Please contact the shop directly.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /\+1 555 0100/ })).toHaveAttribute("href", "tel:+1 555 0100");
+    expect(screen.queryByText(/suspend/i)).toBeNull();
+    expect(screen.queryByText("Order not found")).toBeNull();
+  });
+});

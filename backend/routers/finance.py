@@ -605,11 +605,12 @@ async def send_invoice_email(
     if bill_to_id:
         client = (await db.execute(select(Client).where(
             Client.id == bill_to_id, Client.org_id == current.org_id))).scalar_one_or_none()
+    link = None
     if order:
-        if not order.public_token:
-            from backend.routers.orders import unique_public_token
-            order.public_token = await unique_public_token(db)
-    link = track_link(order) if order else None
+        from backend.services import track_links
+        # PR F: a link staff turned off isn't brought back; the invoice goes without it.
+        if await track_links.ensure_link(db, order):
+            link = track_link(order)
     org_name = await _org_name(db, current.org_id)
     subject = data.subject or f"Invoice {inv.invoice_number}"
     amount = f"{float(inv.total or 0):.2f}"

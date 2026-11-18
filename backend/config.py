@@ -169,6 +169,13 @@ class Settings(BaseSettings):
     # charges and the provider webhooks stay, so switching it on brings the feature back as it was.
     CARD_READERS_ENABLED: bool = False
 
+    # -- API keys act as their creator (security fix wave PR B, owner call B1) --
+    # Empty (the default): a key request the creator's role doesn't allow is refused (403). An ISO
+    # date ("2026-12-01"): until that day such a request still works, carries a Warning header and
+    # writes an apikey.would_refuse activity row; from that day it is refused. Set it only when
+    # backend/scripts/apikey_role_report.py, run on a production copy, finds affected keys.
+    KEY_ROLE_CAP_ENFORCE_AFTER: str = ""
+
     # -- Live-money guardrail (F4) --
     # Live keys (Stripe sk_live_/rk_live_, Square production) are refused unless this is true AND
     # ENVIRONMENT=production. Everywhere else only test/sandbox credentials can move money.
@@ -239,6 +246,17 @@ class Settings(BaseSettings):
     # Owner decision 8: a customer tracking link (/track/{token}) stops working this many days
     # after its job is closed (services/track_links). One platform default, no per-shop setting.
     TRACK_LINK_DAYS: int = 90
+    # Security wave PR F (audit public.md F3/F5; owner calls F1-F3). All defaulted, no new secrets.
+    # Texts a shop's public pages (check-in confirmations) may trigger per shop per day, whichever
+    # account sends them. Over it the check-in still works and shows its link on screen.
+    PUBLIC_SMS_DAILY_CAP: int = 200
+    # An UNPAIRED kiosk tablet: new phone numbers one IP may check in at a point (owner, approving
+    # #262: 30 per 10 minutes, 200 a day). A paired one (staff opened the kiosk page on it while
+    # signed in) has no per-IP cap, as before.
+    KIOSK_UNPAIRED_PHONES_PER_10MIN: int = 30
+    KIOSK_UNPAIRED_PHONES_PER_DAY: int = 200
+    # How long a "Connect" press (Gmail, Outlook, QuickBooks OAuth) stays usable.
+    OAUTH_STATE_TTL_MIN: int = 10
 
     # -- Web Push (VAPID) — absent keys -> notifications stored, push simulated --
     VAPID_PUBLIC_KEY: str = ""
