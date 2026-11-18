@@ -15,8 +15,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.db.database import get_db
-from backend.models import Checkin, CheckinPoint, Lead, Location, Order, Organisation
+from backend.models import Checkin, CheckinDevice, CheckinPoint, Employee, Lead, Location, Order, Organisation
 from backend.services import checkin as svc
+from backend.services.auth import require_perm
 
 router = APIRouter(prefix="/api/public/checkin", tags=["public"])
 
@@ -24,9 +25,13 @@ MAX_PHOTOS = 3
 MAX_PER_POINT_DAY = 150          # new check-ins a point takes per queue day
 MAX_PER_ORG_DAY = 500            # new check-ins a shop takes per 24 h, all points
 MAX_PHONES_PER_IP = 5            # distinct numbers one IP may check in per 24 h at a point (each one is a text)
-MAX_SUBMITS_PER_IP = 6           # check-ins one IP makes at a point per 5 min (kiosks: no limit)
+MAX_SUBMITS_PER_IP = 6           # check-ins one IP makes at a point per 5 min (paired kiosks: no limit)
 MAX_TRIES_PER_IP = 30            # any submit, valid or not, per point and IP per 5 min (flood guard)
 DOUBLE_TAP_MIN = 10              # the same form sent again within this many minutes is one check-in
+KIOSK_DEVICE_HEADER = "X-Kiosk-Device"
+# Owner call F1: what an unpaired kiosk shows when it reaches its ceiling.
+KIOSK_MESSAGE = ("Lots of check-ins from this tablet just now. Please ask at the counter. "
+                 "Staff: open this page once while signed in to Tekly to keep it running.")
 
 
 async def _limit(bucket: str, key: str, limit: int, window: int) -> None:
@@ -50,15 +55,59 @@ async def _limit_phones_per_ip(point_id: str, ip: str, phone: str) -> None:
     await _limit("checkin_ip_phones", f"{point_id}:{ip}", MAX_PHONES_PER_IP, 86400)
 
 
-async def _limits(point: CheckinPoint, ip: str, phone_digits: str) -> None:
+async def _limits(db: AsyncSession, point: CheckinPoint, ip: str, phone_digits: str, paired: bool) -> None:
     """Counted only once the form is valid, so a customer fixing a mistake isn't locked out.
-    A kiosk is one shared device: every walk-in comes from its IP, so only the per-number,
-    per-point and per-shop caps apply to it."""
+    A kiosk is one shared device: every walk-in comes from its IP. A PAIRED kiosk tablet (PR F)
+    has only the per-number, per-point and per-shop caps, as before; an unpaired one also has a
+    per-IP ceiling on new numbers (owner call F1)."""
     await _limit("checkin_phone", f"{point.id}:{phone_digits}", 3, 1800)
+    if point.kiosk and paired:
+        return
     if point.kiosk:
+        await _kiosk_ceiling(db, point, ip, phone_digits)
         return
     await _limit("checkin_submit", f"{point.id}:{ip}", MAX_SUBMITS_PER_IP, 300)
     await _limit_phones_per_ip(point.id, ip, phone_digits)
+
+
+async def _kiosk_ceiling(db: AsyncSession, point: CheckinPoint, ip: str, phone_digits: str) -> None:
+    """An unpaired kiosk: at most KIOSK_UNPAIRED_PHONES_PER_10MIN new numbers per 10 minutes and
+    KIOSK_UNPAIRED_PHONES_PER_DAY per day from one IP at this point (security wave PR F, audit
+    public.md F3). Counted from the check-ins themselves (distinct numbers, by digits), so a refused
+    number doesn't count and the same number again isn't a new one."""
+    from backend.config import settings
+    from backend.services.call_contacts import digits
+    now = datetime.utcnow()
+    rows = (await db.execute(select(Lead.phone, Checkin.created_at).join(Lead, Lead.id == Checkin.lead_id).where(
+        Checkin.point_id == point.id, Checkin.signer_ip == ip[:64],
+        Checkin.created_at >= now - timedelta(days=1)).limit(1000))).all()
+    day = {digits(p or "") for p, _at in rows}
+    if phone_digits in day:
+        return
+    recent = {digits(p or "") for p, at in rows if at and at >= now - timedelta(minutes=10)}
+    if len(recent) >= int(settings.KIOSK_UNPAIRED_PHONES_PER_10MIN) or \
+            len(day) >= int(settings.KIOSK_UNPAIRED_PHONES_PER_DAY):
+        raise HTTPException(429, KIOSK_MESSAGE)
+
+
+def _device_hash(secret: str) -> str:
+    return hashlib.sha256(secret.encode("utf-8")).hexdigest()
+
+
+async def _paired(db: AsyncSession, point: CheckinPoint, request: Request) -> bool:
+    """This request comes from a tablet paired with this point (and not revoked)."""
+    secret = (request.headers.get(KIOSK_DEVICE_HEADER) or "").strip()
+    if not point.kiosk or not secret or len(secret) > 200:
+        return False
+    dev = (await db.execute(select(CheckinDevice).where(
+        CheckinDevice.secret_hash == _device_hash(secret), CheckinDevice.point_id == point.id,
+        CheckinDevice.revoked_at.is_(None)))).scalar_one_or_none()
+    if dev is None:
+        return False
+    now = datetime.utcnow()
+    if dev.last_seen_at is None or dev.last_seen_at < now - timedelta(minutes=10):
+        dev.last_seen_at = now      # committed with the request's own work
+    return True
 
 
 async def _double_tap(db: AsyncSession, point: CheckinPoint, day, data: "CheckinIn",
@@ -171,9 +220,11 @@ async def cancel_checkin(status_token: str, db: AsyncSession = Depends(get_db)):
 
 # ── The check-in page ────────────────────────────────────────────────────────
 @router.get("/{token}")
-async def checkin_page(token: str, db: AsyncSession = Depends(get_db)):
-    """The form for this point, the shop's look and whether it's walk-in or key drop now."""
+async def checkin_page(token: str, request: Request, db: AsyncSession = Depends(get_db)):
+    """The form for this point, the shop's look and whether it's walk-in or key drop now.
+    ``point.paired``: this tablet is a paired kiosk (the page re-pairs itself when it isn't)."""
     point = await svc.point_by_token(db, token)
+    paired = await _paired(db, point, request)
     org = (await db.execute(select(Organisation).where(Organisation.id == point.org_id))).scalar_one()
     loc = (await db.execute(select(Location).where(Location.id == point.location_id))).scalar_one_or_none()
     mode = await svc.effective_mode(db, point)
@@ -189,10 +240,36 @@ async def checkin_page(token: str, db: AsyncSession = Depends(get_db)):
         "shop": {"name": org.name, "logo": getattr(org, "logo_data", None),
                  "color": (getattr(org, "page_color", None) or getattr(org, "brand_primary_color", None))},
         "location": {"name": loc.name if loc else "", "phone": getattr(loc, "phone", None) if loc else None},
-        "point": {"name": point.name, "kiosk": bool(point.kiosk),
+        "point": {"name": point.name, "kiosk": bool(point.kiosk), "paired": paired,
                   "closed": point.mode == "auto" and mode == "key_drop"},
         "mode": mode, "form": form, "waiting": waiting, "wait_min": wait,
     }
+
+
+@router.post("/{token}/pair")
+async def pair_kiosk(token: str, request: Request, db: AsyncSession = Depends(get_db),
+                     current: Employee = Depends(require_perm("can_create_tickets"))):
+    """Pair this tablet with a kiosk point (security wave PR F, owner call F1). The kiosk page
+    calls it on its own when it opens in a browser where staff are signed in to Tekly; the secret
+    it returns goes on each check-in from this tablet. Staff of the point's shop only."""
+    import secrets as _secrets
+
+    from backend.services.auth import check_location_access
+    await _limit("checkin_pair", f"{token[:64]}:{_ip(request)}", 5, 600)
+    point = (await db.execute(select(CheckinPoint).where(
+        CheckinPoint.token == token, CheckinPoint.org_id == current.org_id))).scalar_one_or_none()
+    if not point or not point.active:
+        raise HTTPException(404, "Not found")
+    if not point.kiosk:
+        raise HTTPException(409, "This check-in point isn't a kiosk.")
+    await check_location_access(db, current, point.location_id)
+    from backend.services.org_live import assert_public_live
+    await assert_public_live(db, point.org_id)
+    secret = _secrets.token_urlsafe(32)
+    db.add(CheckinDevice(org_id=point.org_id, point_id=point.id, secret_hash=_device_hash(secret),
+                         paired_by_id=current.id, via="session", paired_at=datetime.utcnow()))
+    await db.commit()      # the activity log records the new device (checkin_devices.created)
+    return {"device_secret": secret}
 
 
 class IdentifyIn(BaseModel):
@@ -339,7 +416,7 @@ async def submit_checkin(token: str, data: CheckinIn, request: Request, db: Asyn
         existing = await _own_checkin(db, point, day, data)
     if not existing:
         await _check_caps(db, point, day)
-    await _limits(point, ip, phone_digits)
+    await _limits(db, point, ip, phone_digits, await _paired(db, point, request))
 
     decoded = None
     if ident_value and ident_kind in ("vin", "hin", "imei"):

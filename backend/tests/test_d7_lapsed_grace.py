@@ -26,8 +26,12 @@ pytestmark = pytest.mark.asyncio
 TODAY = date(2026, 11, 14)
 
 
-def _org(sub_end=None, sub_status="active", active=True):
-    return SimpleNamespace(sub_end=sub_end, sub_status=sub_status, active=active, suspend_message=None)
+def _org(sub_end=None, sub_status="active", active=True, admin_status="active"):
+    # PR F: the admin's suspension is admin_status; sub_status is billing only.
+    if sub_status == "suspended":
+        sub_status, admin_status = "active", "suspended"
+    return SimpleNamespace(sub_end=sub_end, sub_status=sub_status, active=active, suspend_message=None,
+                           admin_status=admin_status)
 
 
 # ── The rule, on a loaded shop ───────────────────────────────────────────────────────────────────
@@ -98,7 +102,9 @@ async def test_sql_clause_agrees_with_the_python_rule(db):
         ("old", today - timedelta(days=90), "trial"), ("susp", None, "suspended"),
         ("susp_grace", today - timedelta(days=2), "suspended"), ("off", None, "active"),
     ]:
-        o = Organisation(name=f"Lapse {label}", sub_end=sub_end, sub_status=status, active=label != "off")
+        susp = status == "suspended"     # PR F: the admin's switch, apart from billing
+        o = Organisation(name=f"Lapse {label}", sub_end=sub_end, sub_status="active" if susp else status,
+                         admin_status="suspended" if susp else "active", active=label != "off")
         db.add(o)
         cases[label] = o
     await db.commit()
@@ -175,12 +181,15 @@ async def test_me_says_not_lapsed_while_the_term_runs(client, db, sub_end_days):
 
 
 # ── One place for the rule ───────────────────────────────────────────────────────────────────────
-# Comparing sub_status to "suspended", or sub_end to a day, decides whether a shop is open; that is
+# Comparing admin_status (or, before PR F, sub_status) to "suspended", or sub_end to a day, decides
+# whether a shop is open; that is
 # org_live's job. The admin portal (which sets and reports the flag itself) is the one exception.
 _ALLOWED = {"services/org_live.py", "routers/admin.py", "services/admin_access.py"}
 _STRAY = [
     re.compile(r"""sub_status\s*(==|!=)\s*["']suspended["']"""),
     re.compile(r"""["']suspended["']\s*(==|!=)\s*\w*\.?sub_status"""),
+    re.compile(r"""admin_status\s*(==|!=)\s*["']suspended["']"""),
+    re.compile(r"""["']suspended["']\s*(==|!=)\s*\w*\.?admin_status"""),
     re.compile(r"""sub_end\s*(<|>|<=|>=)"""),
     re.compile(r"""(<|>|<=|>=)\s*\w+\.sub_end\b"""),
 ]

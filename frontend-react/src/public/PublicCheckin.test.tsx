@@ -154,3 +154,42 @@ describe("PublicCheckinStatus", () => {
     expect(await screen.findByText("You've left the queue.")).toBeInTheDocument();
   });
 });
+
+// Security wave PR F (owner call F1): a kiosk tablet pairs itself when staff are signed in on it,
+// silently, and sends its device secret with each check-in.
+describe("PublicCheckin kiosk pairing", () => {
+  function serveKiosk(paired: boolean) {
+    const calls: { url: string; init?: RequestInit }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      calls.push({ url, init });
+      if (url.endsWith("/pair")) return reply({ device_secret: "dev-secret" });
+      return reply(page({ point: { name: "Counter", kiosk: true, paired } }));
+    }));
+    return calls;
+  }
+
+  it("pairs once when staff are signed in on the tablet", async () => {
+    localStorage.setItem("ros_tok", "staff-jwt");
+    const calls = serveKiosk(false);
+    window.history.pushState({}, "", "/c/ptok");
+    render(<PublicCheckin token="ptok" />);
+    await waitFor(() => expect(localStorage.getItem("tekly.kiosk.ptok")).toBe("dev-secret"));
+    const pair = calls.find((c) => c.url.endsWith("/pair"))!;
+    expect((pair.init!.headers as Record<string, string>).Authorization).toBe("Bearer staff-jwt");
+  });
+
+  it("does nothing for customers (nobody signed in) or an already paired tablet", async () => {
+    const calls = serveKiosk(false);
+    render(<PublicCheckin token="ptok" />);
+    await waitFor(() => expect(calls.length).toBeGreaterThan(0));
+    await new Promise((r) => setTimeout(r, 30));      // the page has loaded and decided
+    expect(calls.some((c) => c.url.endsWith("/pair"))).toBe(false);
+    localStorage.setItem("ros_tok", "staff-jwt");
+    localStorage.setItem("tekly.kiosk.ptok", "dev-secret");
+    const again = serveKiosk(true);
+    render(<PublicCheckin token="ptok" />);
+    await waitFor(() => expect(again.length).toBeGreaterThan(0));
+    expect(again.some((c) => c.url.endsWith("/pair"))).toBe(false);
+    expect((again[0].init!.headers as Record<string, string>)["X-Kiosk-Device"]).toBe("dev-secret");
+  });
+});

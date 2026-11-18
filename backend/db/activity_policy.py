@@ -59,6 +59,8 @@ SKIP_TABLES: dict[str, str] = {
     "media_usage_alerts": "alert de-duplication",
     "insight_cards": "computed insight cache",
     "operator_text_usage": "usage counter",
+    "public_text_usage": "usage counter (PR F public-text budget)",
+    "oauth_states": "one-time OAuth states (the connection itself is recorded)",
     "number_sequences": "document number counters",
     "generated_documents": "rendered-document cache",
     "media_blobs": "stored file bytes (the owning record is recorded)",

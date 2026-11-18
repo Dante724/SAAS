@@ -40,3 +40,15 @@ def to_e164(raw: Optional[str], country: Optional[str]) -> Optional[str]:
         # already starts with the country code and is long enough to be international
         e = local if local.startswith(code) and len(local) >= len(code) + 8 else code + local
     return f"+{e}" if 8 <= len(e) <= 15 else None
+
+
+def in_shop_country(raw: Optional[str], country: Optional[str]) -> bool:
+    """May a shop in `country` text this number? (security wave PR F, owner call F3: public pages
+    text only numbers from the shop's own country, so a flood of foreign premium numbers can't run
+    up its bill.) No country set, or one we don't know the dialling code of: any number, as before.
+    A local number (no +) is read as the shop's country. NANP: +1 covers US and CA alike."""
+    code = DIAL.get((country or "").strip().upper())
+    if not code:
+        return True
+    e = to_e164(raw, country)
+    return bool(e) and e.startswith("+" + code)

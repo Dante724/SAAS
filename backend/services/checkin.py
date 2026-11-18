@@ -412,24 +412,64 @@ def status_url(c: Checkin) -> str:
 
 async def text_customer(db: AsyncSession, c: Checkin, phone: Optional[str], body: str, event: str) -> str:
     """Text the customer through the shop's own texting account. With no account connected
-    nothing is sent (the page shows the link instead). Returns sent | skipped | failed."""
+    nothing is sent (the page shows the link instead). Returns sent | skipped | failed.
+
+    Security wave PR F (audit public.md F3): nothing goes out for a shop that isn't live; a shop
+    with a country set texts only numbers from that country (owner call F3); and public-triggered
+    texts have a daily budget per shop (settings.PUBLIC_SMS_DAILY_CAP). A text not sent never
+    blocks the check-in: the page shows the status link and QR as it does with no texting set up."""
     from backend.models import NotificationLog
     from backend.services import org_creds
     from backend.services.notifications import _adapter_for
     if not phone:
         return "skipped"
+    from backend.services.org_live import org_id_is_live
+    if not await org_id_is_live(db, c.org_id):
+        return "skipped"
     creds = await org_creds.effective(db, c.org_id, "twilio", read_only=True, own_only=True)
     if not (creds or {}).get("account_sid"):
         return "skipped"
-    log = NotificationLog(org_id=c.org_id, scope="client", channel="sms", trigger_event=event,
-                          recipient=phone, body=body, send_at=datetime.utcnow(), status="queued")
-    db.add(log)
+
+    def _log(status, error=None):
+        row = NotificationLog(org_id=c.org_id, scope="client", channel="sms", trigger_event=event,
+                              recipient=phone, body=body, send_at=datetime.utcnow(), status=status, error=error)
+        db.add(row)
+        return row
+
+    from backend.services.phones import in_shop_country
+    if not in_shop_country(phone, await _shop_country(db, c)):
+        _log("skipped", "not the shop's country")
+        return "skipped"
+    from backend.services.notifications import reserve_public_text
+    if not await reserve_public_text(db, c.org_id):
+        _log("skipped", "daily public text budget")
+        await _budget_used_up(db, c)
+        return "skipped"
+    log = _log("queued")
     try:
         res = await _adapter_for("sms", creds).send(recipient=phone, subject="", body=body)
         log.status, log.error = res.get("status", "sent"), res.get("error")
     except Exception as e:  # noqa: BLE001 — a failed text never blocks the check-in
         log.status, log.error = "failed", str(e)[:300]
     return log.status
+
+
+async def _shop_country(db: AsyncSession, c: Checkin) -> Optional[str]:
+    """The shop's country (Settings › General; None: not set). Locations carry no country."""
+    from backend.models import Organisation
+    return (await db.execute(select(Organisation.country).where(Organisation.id == c.org_id))).scalar_one_or_none()
+
+
+async def _budget_used_up(db: AsyncSession, c: Checkin) -> None:
+    """The first text over the day's budget tells the location's staff once (bell + push)."""
+    from backend.services.ratelimit import aenforce
+    from backend.services.dates import shop_today
+    try:
+        await aenforce("public_text_budget_alert", f"{c.org_id}:{await shop_today(db, c.org_id)}", 1, 86400)
+    except HTTPException:
+        return
+    await alert_staff(db, c.org_id, c.location_id, "Daily check-in texts used up",
+                      "New check-ins today still get their link on screen, but no text.")
 
 
 async def alert_staff(db: AsyncSession, org_id: str, location_id: str, title: str, body: str) -> int:

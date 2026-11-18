@@ -54,8 +54,9 @@ class AcceptIn(BaseModel):
 
 async def _load(db: AsyncSession, token: str, *, action: bool = False) -> Order:
     """The order behind a tracking link. ``action``: the customer is doing something (approving,
-    messaging, paying a deposit, asking for new work), which a suspended shop doesn't take. Just
-    looking stays open: the customer's device may still be in the shop (services/org_live)."""
+    messaging, paying a deposit, asking for new work), which a suspended or lapsed shop doesn't
+    take. Just looking stays open for a lapsed shop (the customer's device may still be in the
+    shop); an ADMIN-suspended shop's page is off (owner call F5, services/org_live)."""
     if not token:
         raise HTTPException(404, "Not found")
     # SEC-12: compares the token's SHA-256 (services/track_links), never a stored plaintext
@@ -66,6 +67,8 @@ async def _load(db: AsyncSession, token: str, *, action: bool = False) -> Order:
     if not order or order.archived:
         raise HTTPException(404, "Order not found")
     set_tenant(db, order.org_id)   # the rest of this request only sees this order's shop
+    from backend.services.org_live import assert_public_view_open
+    await assert_public_view_open(db, order.org_id, order.location_id)
     # Owner decision 8: 90 days after the job closed the link stops: a 410 with the shop's contact
     # (the page's "this link has expired" state), never the job. Photos and PDFs come through here too.
     from backend.services.track_links import TrackLinkExpired, link_expired, shop_contact
@@ -910,6 +913,8 @@ async def _client_by_portal(db: AsyncSession, token: str, *, action: bool = Fals
     if not client:
         raise HTTPException(404, "Portal not found")
     set_tenant(db, client.org_id)   # the rest of this request only sees this client's shop
+    from backend.services.org_live import assert_public_view_open
+    await assert_public_view_open(db, client.org_id)    # owner call F5: off while admin-suspended
     if action:
         from backend.services.org_live import assert_public_live
         await assert_public_live(db, client.org_id)
@@ -1983,11 +1988,29 @@ async def lookup_order(data: LookupIn, request: Request, db: AsyncSession = Depe
     set_tenant(db, match[1])
     order = (await db.execute(select(Order).where(Order.id == match[0]))).scalar_one()
 
-    if not order.public_token:
-        import secrets
-        order.public_token = secrets.token_urlsafe(16)
+    # PR F (audit public.md F4, owner call F4): a link staff turned off stays off. The answer comes
+    # only after the number and phone matched, so it tells the caller nothing new.
+    from backend.services import track_links
+    if track_links.is_revoked(order):
+        await _lookup_note(db, order, "revoked")
         await db.commit()
+        from fastapi.responses import JSONResponse
+        return JSONResponse(status_code=410, content={"detail": track_links.REVOKED_MESSAGE, "revoked": True},
+                            headers={"Cache-Control": "no-store"})
+    result = "existing"
+    if not order.public_token:          # a job that never had a link (legacy rows): mint one
+        await track_links.ensure_link(db, order)
+        result = "issued"
+    await _lookup_note(db, order, result)
+    await db.commit()
     return {"token": order.public_token, "track_path": f"/track/{order.public_token}"}
+
+
+async def _lookup_note(db: AsyncSession, order: Order, result: str) -> None:
+    """Activity log: a customer looked the job up (no contact details)."""
+    from backend.services.audit import record
+    await record(db, org_id=order.org_id, actor_id=None, action="order.track_link_lookup",
+                 entity_type="order", entity_id=order.id, diff={"result": result})
 
 
 @router.get("/widget.js")
@@ -2022,7 +2045,8 @@ async def status_widget_js():
     var out=mount.querySelector('#ros-out'); out.textContent='Checking…';
     fetch(API+'/api/public/lookup',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({order_number:num,phone:ph,shop:SHOP||undefined})})
-      .then(function(r){if(!r.ok)throw new Error('not found');return r.json();})
+      .then(function(r){if(r.status===410)return r.json().then(function(j){throw new Error(j.detail||'off');});
+        if(!r.ok)throw new Error('not found');return r.json();})
       .then(function(d){return fetch(API+'/api/public/track/'+d.token);})
       .then(function(r){return r.json();})
       .then(function(s){
@@ -2033,7 +2057,8 @@ async def status_widget_js():
           +'<div style="color:#667085;margin-top:8px">'+esc(s.device||'')
           +(s.scheduled_for?(' · ready '+new Date(s.scheduled_for).toLocaleDateString()):'')+'</div>';
       })
-      .catch(function(){out.innerHTML='<span style="color:#c0392b">No matching order — check the number and phone.</span>';});
+      .catch(function(e){var off=e&&e.message&&e.message!=='not found'&&e.message.indexOf('turned off')>=0;
+        out.innerHTML='<span style="color:#c0392b">'+(off?esc(e.message):'No matching order — check the number and phone.')+'</span>';});
   };
 })();"""
     return Response(content=js, media_type="application/javascript",
