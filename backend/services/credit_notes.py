@@ -88,6 +88,14 @@ async def issue(db: AsyncSession, cn: CreditNote, actor_id: str | None) -> None:
         raise HTTPException(422, "Add at least one line with an amount before issuing")
     inv = None
     if cn.invoice_id:
+        # PR C1 (H4): the invoice's jobs are locked first, Order -> Invoice, the order refunds take,
+        # so a refund and a credit note on the same job can't both pay the same money back.
+        from backend.services.invoice_money import lock_order
+        peek = (await db.execute(select(Invoice).where(
+            Invoice.id == cn.invoice_id, Invoice.org_id == cn.org_id))).scalar_one_or_none()
+        oids = sorted(await invoice_order_ids(db, peek)) if peek is not None else []
+        for oid in oids:
+            await lock_order(db, oid)
         inv = await lock_invoice(db, cn.org_id, cn.invoice_id)
         if (inv.status or "") in VOID_STATUSES:
             raise HTTPException(409, "That invoice was cancelled, so it can't be credited")
@@ -97,6 +105,11 @@ async def issue(db: AsyncSession, cn: CreditNote, actor_id: str | None) -> None:
         room = creditable(inv)
         if total > room:
             raise HTTPException(422, f"This credit note is more than the invoice still allows ({room})")
+        if oids:
+            left = await _left_on_jobs(db, oids)
+            if total > left:
+                raise HTTPException(422, f"This would credit more than the customer still has on this job "
+                                         f"({left}). Part of it was already refunded.")
     elif not cn.client_id:
         raise HTTPException(422, "A credit note needs a client or an invoice")
     cn.number = await next_number(db, cn.org_id, "credit_note")
@@ -113,6 +126,18 @@ async def issue(db: AsyncSession, cn: CreditNote, actor_id: str | None) -> None:
     await post_contact_ledger(db, cn.org_id, cn.client_id, "credit_note", float(-total),
                               note=f"Credit note {cn.number} ({what})", ref_type="credit_note",
                               ref_id=cn.id, created_by_id=actor_id)
+
+
+async def _left_on_jobs(db: AsyncSession, order_ids: list) -> Decimal:
+    """What a credit note can still give back on these jobs: each job's total (a refund that gave
+    money back already lowered it) less what was written off and what was already credited."""
+    from backend.models import Order
+    from backend.services.order_money import credited
+    left = Decimal("0")
+    for o in (await db.execute(select(Order).where(Order.id.in_(order_ids)))).scalars():
+        left += max(Decimal("0"), d2(o.total or 0) - d2(getattr(o, "written_off", 0) or 0)
+                    - d2(await credited(db, o.id)))
+    return d2(left)
 
 
 async def invoice_order_ids(db: AsyncSession, inv: Invoice) -> set:

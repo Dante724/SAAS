@@ -167,7 +167,7 @@ async def test_deleting_a_gift_card_line_restores_the_card(client, tenant, db):
     oid = await _job(client, tenant, cid)
     # a gift-card discount line from before FIN-09 (redemptions are payments now): line + ledger row
     from backend.models import GiftCardLedger, OrderLine
-    g = (await db.execute(select(GiftCard).where(GiftCard.code == code))).scalar_one()
+    g = (await db.execute(select(GiftCard).where(GiftCard.code_last4 == code[-4:]))).scalar_one()
     g.balance = 0
     db.add(GiftCardLedger(org_id=g.org_id, gift_card_id=g.id, amount=-60, ref_type="order", ref_id=oid,
                           note="Redeemed"))
@@ -186,7 +186,7 @@ async def test_deleting_a_gift_card_line_restores_the_card(client, tenant, db):
     assert card["balance"] == 60, card
     # the card's ledger explains it, and still sums to the balance
     db.expire_all()
-    g = (await db.execute(select(GiftCard).where(GiftCard.code == code))).scalar_one()
+    g = (await db.execute(select(GiftCard).where(GiftCard.code_last4 == code[-4:]))).scalar_one()
     amounts = (await db.execute(select(GiftCardLedger.amount).where(GiftCardLedger.gift_card_id == g.id))).scalars().all()
     assert sorted(float(a) for a in amounts) == [-60.0, 60.0, 60.0] and sum(amounts) == g.balance
 

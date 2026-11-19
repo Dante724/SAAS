@@ -3,7 +3,7 @@ documents, per Orderry's Feb-2026 split. A refund claws back the refunded share 
 the order's commissions via the payroll engine."""
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -338,6 +338,7 @@ class RefundIn(BaseModel):
     order_id: Optional[str] = None
     return_id: Optional[str] = None
     reason: Optional[str] = None
+    approval_id: Optional[str] = Field(None, max_length=64)   # PR C1: cash back for money taken another way
 
 
 _DOUBLE_CLICK_S = 10   # as cash._refuse_double_click: the same refund again this soon is a double click
@@ -390,8 +391,9 @@ async def _create_refund(data: RefundIn, db: AsyncSession, current: Employee, *,
         Account.id == data.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
     if not acct:
         raise HTTPException(404, "Cashbox not found")
-    if (acct.payment_option or "") == "card" and not await has_perm(db, current, "can_refund_card_payments"):
-        raise HTTPException(403, "Your role can't refund card payments. Refund in cash, or ask a manager.")
+    # PR C1 (owner call C6): the right for the payment type the money goes out in
+    from backend.services import refunds
+    await refunds.assert_refund_right(db, current, acct)
     # Every refund belongs to an order (directly or via its goods return) and is capped at what that
     # order actually received net of ALL prior refunds — refunds from this endpoint, archive refunds
     # and overpayment refunds all record a refund Payment, which order_money counts. Previously the
@@ -410,10 +412,13 @@ async def _create_refund(data: RefundIn, db: AsyncSession, current: Employee, *,
     from backend.services.invoice_money import lock_order
     await lock_order(db, order_id)          # SQLite ignores FOR UPDATE: two refunds queue up here
     await db.refresh(locked, ["total"])
-    from backend.services.order_money import net_paid as _net_paid
-    net_paid = await _net_paid(db, order_id)
-    if data.amount > net_paid + 1e-6:
-        raise HTTPException(400, f"Cannot refund more than was paid ({net_paid:g})")
+    # PR C1 (H4): what was paid less what credit notes already gave back (a credit note and a refund
+    # paid the same money twice); then cash only up to the cash taken, and an open drawer.
+    too_much = await refunds.refund_cap_error(db, locked, data.amount)
+    if too_much:
+        raise HTTPException(400, too_much)
+    await refunds.require_drawer(db, current.org_id, acct, locked.location_id)
+    approval = await refunds.check_order_tender(db, current, locked, acct, data.amount, data.approval_id)
     if not keyed:
         await refuse_double_refund(db, current.org_id, order_id, acct.id, data.amount)
     # Money handed back beyond an overpayment is money the customer is no longer charged: the
@@ -431,6 +436,11 @@ async def _create_refund(data: RefundIn, db: AsyncSession, current: Employee, *,
     data.order_id = order_id
     refund = await book_refund(db, current, locked, acct, data.amount, reason=data.reason,
                                return_id=data.return_id, reference=f"Refund: {data.reason or ''}")
+    if approval is not None:
+        from backend.services import till_rights
+        await till_rights.link(db, approval, "refund", refund.id, actor_id=current.id,
+                               action="refund.other_tender_approved",
+                               after={"amount": data.amount, "order_number": locked.order_number})
     if take_off > 0:
         await _take_off_job(db, current, locked, refund, take_off)
     # Refund on an order claws back the refunded share of its commissions
@@ -455,9 +465,10 @@ async def refundable_without_discount(db, order, *, deposits: bool = True) -> fl
     """How much can go back without taking anything off the job's price: an overpayment, or (W3-C)
     on a job that isn't closed, the deposits still held on it (prepayments less what was already
     refunded). Payments taken on the job itself aren't a deposit: refunding them is a discount."""
+    from backend.services.order_money import credited as _credited
     from backend.services.order_money import net_paid as _net_paid
     from backend.services.money import q2
-    net = await _net_paid(db, order.id)
+    net = await _net_paid(db, order.id) - await _credited(db, order.id)   # PR C1: a credit note gave that back
     keep = max(0.0, net - float(order.total or 0))
     if deposits:
         from backend.routers.orders import _is_closed

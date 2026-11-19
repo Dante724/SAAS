@@ -861,7 +861,18 @@ async def me(current: Employee = Depends(get_current_employee),
         # after their role was saved, so the UI must not hide those controls from them.
         from backend.services.permissions import ALL_CODES
         permissions = {code: True for code in sorted(ALL_CODES)}
+    # PR C1: three-way rights. "permissions" keeps saying what this person may do outright (jobs,
+    # coupons): a role at "Needs approval" gives discounts only at the till, with a manager's PIN.
+    from backend.services.rights import perm_level, perm_value
+    levels = {"sale_discount": await perm_level(db, current, "sale_discount"),
+              "sale_price": await perm_level(db, current, "sale_price")}
+    if not shop_owner and permissions:
+        permissions["can_set_discount"] = levels["sale_discount"] == "allow"
+        permissions["can_edit_sale_price"] = levels["sale_price"] == "allow"
+    cap = await perm_value(db, current, "max_discount_pct")
     return {
+        "levels": levels,
+        "max_discount_pct": float(cap) if cap is not None else None,
         "id": current.id,
         "name": current.name,
         "email": current.email,

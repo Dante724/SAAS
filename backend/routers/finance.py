@@ -667,13 +667,17 @@ async def send_invoice_email(
 async def record_payment(
     invoice_id: str, data: PaymentIn, request: Request,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_view_finance")),
+    # F10 (PR C1): money in needs "Take payments", like the job's /pay (gc144g1 copied it from finance)
+    current: Employee = Depends(require_perm("can_take_payments")),
 ):
     """Record money received against an invoice. Partial payments are fine. An amount above the
     balance needs ``overpay``: ``keep_balance`` books the excess as client credit (a client
     advance on the contact ledger), ``refund`` records it as handed straight back (needs Create
     returns). Either way the invoice itself is never paid beyond its total. A retry with the
     same Idempotency-Key gets the first answer back instead of posting twice."""
+    # PR C1 (F10): "Take payments" (the route's gate) AND finance, as before: a stricter gate, never
+    # a looser one; both rights are checked before anything about the invoice or the body.
+    await assert_perm(db, current, "can_view_finance")
     await scoping.require_invoice(db, current, invoice_id)   # PR E: any one billed job in scope
     from backend.services.idempotency import idem_begin
     claim = await idem_begin(db, current.org_id, request, "finance.invoice_pay")

@@ -96,6 +96,7 @@ _SECRET_PARTS = frozenset({"password", "secret", "token", "tokens", "otp", "pin"
 SECRET_COLUMNS = frozenset({
     ("telephony_config", "config"), ("org_integration_credentials", "data_enc"),
     ("ecommerce_integrations", "credential_ref"), ("employees", "mfa_recovery_codes"),
+    ("gift_cards", "code"),        # PR C1: a gift-card code is spendable money (bearer token)
 })
 SECRET = "[changed]"
 

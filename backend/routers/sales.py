@@ -88,6 +88,7 @@ class SaleIn(BaseModel):
     redeem_points: Points = 0
     cash_tendered: Optional[float] = None   # B5: cash the customer handed over → change due
     expected_due: Optional[float] = None    # B5: what the Charge button showed; a different charge is refused
+    approval_id: Optional[str] = Field(None, max_length=64)   # PR C1: a manager's PIN approval (POST /api/manager-approvals)
 
     @field_validator("discount", "redeem_points")
     @classmethod
@@ -116,10 +117,10 @@ async def _check_coupon(db, org_id, code, client_id, gross):
     return c, None
 
 
-async def _check_gift_card(db, org_id, code):
-    from backend.models import GiftCard
-    g = (await db.execute(select(GiftCard).where(
-        GiftCard.org_id == org_id, GiftCard.code == code.strip().upper()))).scalar_one_or_none()
+async def _check_gift_card(db, org_id, code, actor_id=None):
+    """PR C1: one indexed lookup by the code's hash; misses with a full code are rate limited."""
+    from backend.services import giftcards
+    g = await giftcards.find(db, org_id, code, actor_id=actor_id)
     if not g or not g.active:
         return None, (404, "Gift card not found or inactive")
     if g.expires_at and g.expires_at < now_utc():
@@ -127,7 +128,8 @@ async def _check_gift_card(db, org_id, code):
     return g, None
 
 
-async def _price_sale(db, org_id, data: SaleIn, *, location_id, sale: Optional[Sale] = None) -> dict:
+async def _price_sale(db, org_id, data: SaleIn, *, location_id, sale: Optional[Sale] = None,
+                      actor_id: Optional[str] = None) -> dict:
     """B5 — the one way a counter sale is priced, shared by the quote and the charge so the Charge
     button always shows what is saved. Order: line discounts → whole-sale discount → coupon →
     loyalty points → line tax on what is left (the tax engine, doc family tickets_sales) → the
@@ -140,6 +142,7 @@ async def _price_sale(db, org_id, data: SaleIn, *, location_id, sale: Optional[S
     from backend.services.tax import resolve_taxes
     problems: dict = {}
     status: dict = {}
+    gift_card_row = None
 
     def refuse(field, err):
         if sale is not None:
@@ -229,10 +232,11 @@ async def _price_sale(db, org_id, data: SaleIn, *, location_id, sale: Optional[S
 
     gift = 0.0
     if data.gift_card_code and data.gift_card_code.strip():
-        g, err = await _check_gift_card(db, org_id, data.gift_card_code)
+        g, err = await _check_gift_card(db, org_id, data.gift_card_code, actor_id)
         if err:
             refuse("gift_card", err)
         else:
+            gift_card_row = g
             # Decimal: compared/written against the (Numeric) balance, reported as a float.
             gift_amt = d2(min(dec(g.balance or 0), max(dec(total), dec(0))))
             gift = float(gift_amt)
@@ -254,7 +258,7 @@ async def _price_sale(db, org_id, data: SaleIn, *, location_id, sale: Optional[S
         "taxes": list(taxes.values()), "tax_total": q2(added), "tax_included": q2(included),
         "total": total, "gift_card": gift, "due": due,
         "cash_tendered": tendered, "change_due": q2(max(tendered - due, 0)) if tendered is not None else None,
-        "problems": problems, "_status": status,
+        "problems": problems, "_status": status, "_gift_card": gift_card_row,
     }
 
 
@@ -293,8 +297,22 @@ async def quote_sale(
 ):
     """B5 — price the cart exactly as a charge would save it, without saving anything. The POS
     calls this on every cart or tender change and shows its `due` on the Charge button."""
-    out = await _price_sale(db, current.org_id, data, location_id=await _sale_location(db, current))
+    loc = await _sale_location(db, current)
+    out = await _price_sale(db, current.org_id, data, location_id=loc, actor_id=current.id)
     out.pop("_status")
+    out.pop("_gift_card")
+    # PR C1: over the seller's limit the quote says so (it never refuses: it is a dry run), so the
+    # till can ask for a manager's PIN when Charge is pressed. Within the limit: no `approval` key.
+    from backend.services import till_rights
+    try:
+        chk = await till_rights.check_sale(db, current, data, loc)
+    except HTTPException as e:
+        out["approval"] = {"needed": True, "denied": True, **(e.detail if isinstance(e.detail, dict) else {})}
+    else:
+        if chk.needs:
+            out["approval"] = {"needed": True, "message": chk.message, "action": chk.action,
+                               "requested_pct": chk.requested_pct, "max_pct": chk.max_pct,
+                               "fingerprint": chk.fingerprint}
     await db.rollback()
     return out
 
@@ -517,9 +535,19 @@ async def _create_sale(data: SaleIn, db: AsyncSession, current: Employee):
     if any(ln.kind == "service" for ln in data.lines):
         await assert_perm(db, current, "can_sell_services")
     loc_id = await _sale_location(db, current)
+    # PR C1 (H3): discounts and prices against the list price and the seller's rights, before
+    # anything is written. Within the limit nothing happens here; over it, a manager's approval for
+    # this exact cart is used (once), else 403 needs_approval.
+    from backend.services import till_rights
+    chk = await till_rights.check_sale(db, current, data, loc_id)
+    approval = None
+    if chk.needs:
+        approval = await till_rights.consume(db, current, approval_id=data.approval_id, fingerprint_=chk.fingerprint,
+                                             actions=("sale.discount", "sale.price"),
+                                             refuse=till_rights.needs_approval(chk))
     # B5: price it first, before anything is written: a bad code, a total that isn't the one on the
     # cashier's screen, or too little cash is refused with nothing saved.
-    pre = await _price_sale(db, current.org_id, data, location_id=loc_id)
+    pre = await _price_sale(db, current.org_id, data, location_id=loc_id, actor_id=current.id)
     if pre["problems"]:
         field = next(iter(pre["problems"]))
         raise HTTPException(pre["_status"][field], pre["problems"][field])
@@ -611,7 +639,29 @@ async def _create_sale(data: SaleIn, db: AsyncSession, current: Employee):
 
     # B5 — the same pricing as the quote, now taking the coupon, points and gift card. The gift
     # card is a tender: it pays part of the total; the rest is due in the cashbox.
-    priced = await _price_sale(db, current.org_id, data, location_id=loc_id, sale=sale)
+    priced = await _price_sale(db, current.org_id, data, location_id=loc_id, sale=sale, actor_id=current.id)
+    card = priced.get("_gift_card")
+    if card is not None and card.client_id and priced["gift_card"]:
+        if not sale.client_id:
+            sale.client_id = card.client_id          # PR C1: a sale paid by a card is that customer's
+        elif sale.client_id != card.client_id:
+            # owner call C7: a card given to someone else may be used by them; it is logged
+            from backend.models import Client
+            from backend.services import audit, giftcards
+            names = dict((await db.execute(select(Client.id, Client.name).where(
+                Client.id.in_([card.client_id, sale.client_id])))).all())
+            await audit.record(db, org_id=current.org_id, actor_id=current.id, action="giftcard.used_by_other",
+                               entity_type="sale", entity_id=sale.id,
+                               diff={"gift_card_id": card.id, "card_client_id": card.client_id,
+                                     "sale_client_id": sale.client_id, "code": giftcards.masked(card)},
+                               reason=f"Card of {names.get(card.client_id, 'another customer')} used for "
+                                      f"{names.get(sale.client_id, 'this customer')}")
+    if approval is not None:
+        await till_rights.link(db, approval, "sale", sale.id, actor_id=current.id,
+                               action="sale.discount_approved" if approval.action == "sale.discount"
+                               else "sale.price_approved",
+                               after={"requested_pct": chk.requested_pct, "max_pct": chk.max_pct,
+                                      "sale_number": sale.sale_number})
     sale.discount = priced["discount_total"]
     sale.total = priced["total"]
     # Launch B4: store the tax charged — on the sale (tax added on top + VAT inside the price) and on
@@ -769,6 +819,7 @@ class SaleReturnIn(BaseModel):
     lines: list[SaleReturnLineIn]
     account_id: Optional[str] = None   # the cashbox the money goes back out of
     reason: Optional[str] = Field(default=None, max_length=300)
+    approval_id: Optional[str] = Field(None, max_length=64)   # PR C1: cash back for a sale paid another way
 
 
 @router.post("/{sale_id}/returns", status_code=201)
@@ -863,6 +914,7 @@ async def _return_sale_items(sale_id: str, data: SaleReturnIn, db: AsyncSession,
     gift_back = q2(value * gift_paid / float(sale.total)) if sale.total else 0.0
     money_back = q2(value - gift_back)
     acc = None
+    tender_ok = None
     if money_back > 0:
         if not data.account_id:
             raise HTTPException(422, "Choose the cashbox the refund comes out of")
@@ -870,6 +922,14 @@ async def _return_sale_items(sale_id: str, data: SaleReturnIn, db: AsyncSession,
             Account.id == data.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
         if not acc:
             raise HTTPException(404, "Cashbox not found")
+        # PR C1: the right for this payment type, cash back only for a cash sale (else a manager's
+        # PIN), and an open drawer where this location uses drawers.
+        from backend.services import refunds
+        await refunds.assert_refund_right(db, current, acc)
+        await refunds.require_drawer(db, current.org_id, acc, sale.location_id)
+        tender_ok = await refunds.check_sale_tender(db, current, sale, acc, money_back,
+                                                    [{"line_id": r.line_id, "qty": r.qty} for r in data.lines],
+                                                    data.approval_id)
     reason = (data.reason or "").strip()
 
     # C-6: what came back, so net sales takes it off revenue, tax and cost of goods (revenue.py)
@@ -917,6 +977,11 @@ async def _return_sale_items(sale_id: str, data: SaleReturnIn, db: AsyncSession,
         # entered it (post_transaction links income/expense only); otherwise every close after a
         # cash return read short by the refund.
         txn.shift_id = await open_drawer_shift(db, current.org_id, acc)
+        if tender_ok is not None:
+            from backend.services import till_rights
+            await till_rights.link(db, tender_ok, "refund", refund.id, actor_id=current.id,
+                                   action="refund.other_tender_approved",
+                                   after={"amount": money_back, "sale_number": sale.sale_number})
     if gift_back > 0:
         leg = (await db.execute(select(GiftCardLedger).where(
             GiftCardLedger.ref_type == "sale", GiftCardLedger.ref_id == sale.id))).scalars().first()

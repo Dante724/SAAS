@@ -26,7 +26,7 @@ async def _shop(client, h, db):
         "discount": 5, "gift_card_code": g["code"]})
     assert r.status_code == 201, r.text
     sale = r.json()["id"]
-    gid = (await db.execute(select(GiftCard.id).where(GiftCard.code == g["code"]))).scalar_one()
+    gid = (await db.execute(select(GiftCard.id).where(GiftCard.code_last4 == g["code"][-4:]))).scalar_one()
     # a job with lines
     r = await client.post("/api/orders", headers=h, json={
         "client_id": cid, "location_id": loc,

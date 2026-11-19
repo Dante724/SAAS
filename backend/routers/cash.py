@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -680,6 +680,9 @@ async def _org_base_code(db, org_id: str) -> str:
     return (await _base(db, org_id))["code"]
 
 
+FX_BAND = 0.02   # PR C1 (owner decision 4): a transfer's rate may differ from the registry's by 2% at most
+
+
 async def _registry_rate(db, org_id: str, code: str) -> Optional[float]:
     from backend.models import Currency
     c = (await db.execute(select(Currency).where(
@@ -731,10 +734,25 @@ async def _transfer(data: TransferIn, db: AsyncSession, current: Employee):
         if from_ccy != base and to_ccy != base:
             raise HTTPException(400, "One account must be in the base currency for a cross-currency transfer")
         secondary = to_ccy if from_ccy == base else from_ccy
-        rate = data.rate if (data.rate and data.rate > 0) else await _registry_rate(db, current.org_id, secondary)
-        if not rate or rate <= 0:
-            raise HTTPException(400, f"No exchange rate available for {secondary}")
-        rate = round(float(rate), 6)
+        # PR C1 (logic F4): the rate is Settings › Currencies'. A different one needs "Change the
+        # exchange rate on a transfer" and stays within 2% of it, the owner too (owner call C9): a
+        # caller-sent rate of 1000 put 10,000 on the till's books. The transfer screen sends none.
+        reg = await _registry_rate(db, current.org_id, secondary)
+        if not reg or reg <= 0:
+            raise HTTPException(400, f"Set the {secondary} exchange rate in Settings › Currencies first.")
+        rate = round(float(reg), 6)
+        if data.rate and abs(float(data.rate) - rate) > 1e-9:
+            if not await has_perm(db, current, "can_override_fx_rate"):
+                raise HTTPException(403, "The exchange rate comes from Settings › Currencies. "
+                                         "Ask the owner to change it there.")
+            if abs(float(data.rate) / rate - 1) > FX_BAND + 1e-12:
+                raise HTTPException(422, f"Keep the rate within 2% of {rate:g}, or update it in Settings › Currencies.")
+            from backend.services import audit
+            await audit.record(db, org_id=current.org_id, actor_id=current.id, action="cash.fx_rate_override",
+                               entity_type="account", entity_id=frm.id,
+                               diff={"registry_rate": rate, "rate": round(float(data.rate), 6),
+                                     "currency": secondary, "amount": float(debit)})
+            rate = round(float(data.rate), 6)
         # rate = base per 1 secondary.
         if from_ccy != base:      # secondary -> base : multiply
             credit = q2(debit * rate)
@@ -1023,6 +1041,7 @@ class PrepayIn(BaseModel):
     amount: float
     account_id: str
     method: str = "cash"
+    approval_id: Optional[str] = Field(None, max_length=64)   # PR C1: refund only (cash back for card money)
 
     _method = field_validator("method")(classmethod(lambda cls, v: _allowed_method(v, _PREPAY_METHODS)))
 
@@ -1038,7 +1057,8 @@ async def prepay_order(
     data: PrepayIn,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_view_finance")),
+    # F10 (PR C1): money in needs "Take payments", like /pay (gc144g1 copied it from finance)
+    current: Employee = Depends(require_perm("can_take_payments")),
 ):
     """Take a prepayment on an order. Posts income to the chosen cashbox and
     records a Payment(kind=prepayment) that the close-window math subtracts. It lands on the
@@ -1153,7 +1173,9 @@ async def _refund_overpayment(order_id: str, data: PrepayIn, db: AsyncSession, c
     # Only money actually received beyond the total, or a deposit still held on an open job, can go
     # back out here — this endpoint used to pay any amount (or a negative one) out of the till.
     from backend.routers.returns import book_refund, refundable_without_discount
+    from backend.services import refunds
     from backend.services.order_money import overpaid
+    await refunds.assert_refund_right(db, current, acc)     # PR C1 (owner call C6)
     excess = await overpaid(db, o)
     room = max(excess, await refundable_without_discount(db, o))
     if data.amount is None or data.amount <= 0:
@@ -1161,11 +1183,21 @@ async def _refund_overpayment(order_id: str, data: PrepayIn, db: AsyncSession, c
     if data.amount > room + 0.005:
         raise HTTPException(400, f"Only the overpayment can be refunded here ({excess:g})" if room <= excess + 0.005
                                  else f"Only the deposit still held can be refunded here ({room:g})")
+    too_much = await refunds.refund_cap_error(db, o, data.amount)   # PR C1 (H4): less credit notes
+    if too_much:
+        raise HTTPException(400, too_much)
+    await refunds.require_drawer(db, current.org_id, acc, o.location_id)
+    approval = await refunds.check_order_tender(db, current, o, acc, data.amount, data.approval_id)
     if not keyed:
         from backend.routers.returns import refuse_double_refund
         await refuse_double_refund(db, current.org_id, o.id, acc.id, data.amount)
     what = "Overpayment refund" if data.amount <= excess + 0.005 else "Deposit refund"
     refund = await book_refund(db, current, o, acc, data.amount, reason=what, reference=what)
+    if approval is not None:
+        from backend.services import till_rights
+        await till_rights.link(db, approval, "refund", refund.id, actor_id=current.id,
+                               action="refund.other_tender_approved",
+                               after={"amount": data.amount, "order_number": o.order_number})
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "order", order_id, f"{what} {data.amount:g} from {acc.name}")
     await db.commit()

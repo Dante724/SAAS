@@ -68,7 +68,8 @@ async def test_a_retried_card_sale_makes_one_card_and_one_till_leg(client, tenan
     a = await client.post("/api/giftcards", json=body, headers=h)
     b = await client.post("/api/giftcards", json=body, headers=h)
     assert a.status_code == 201 and b.status_code in (200, 201), b.text
-    assert a.json()["code"] == b.json()["code"]
+    # PR C1: the full code is shown once; the retry gets the same card back, masked
+    assert a.json()["id"] == b.json()["id"] and b.json()["code"] == "GC-…" + a.json()["code"][-4:]
     assert await _cards(db, cid) == 1
     legs = (await db.execute(select(func.count()).select_from(Transaction)
                              .where(Transaction.account_id == till))).scalar()
