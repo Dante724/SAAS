@@ -267,8 +267,32 @@ export function TaskCommissionCard({ onFlash }: { onFlash: (m: string) => void }
   );
 }
 
-export function RoleEditor({ role, catalog, statuses, members = 0, onClose, onSaved }: {
-  role: any | null; catalog: Record<string, { code: string; label: string }[]>; statuses: any[]; members?: number; onClose: () => void; onSaved: () => void;
+// The editor's segmented control (one of a few choices), used for scopes and the till's three-way rights.
+export function Choice({ value, set, options, disabled }: { value: string; set: (v: string) => void; options: [string, string][]; disabled?: boolean }) {
+  return (
+    <div className="inline-flex flex-wrap max-w-full gap-0.5 rounded-xl bg-slate-100 p-1">
+      {options.map(([v, l]) => (
+        <button key={v} type="button" onClick={() => set(v)} aria-pressed={value === v} disabled={disabled}
+          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors disabled:opacity-60 ${value === v ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>{l}</button>
+      ))}
+    </div>
+  );
+}
+
+// PR C2: GET /settings/rbac/catalog `levels` (three-way rights, each a pair of codes: the base code is
+// off for "No"; the second is on for "Yes", off for "Needs approval") and `limits` (role numbers).
+export type RoleLevels = Record<string, { codes: string[]; group: string; label: string }>;
+export type RoleLimits = Record<string, { group: string; label: string; min?: number; max?: number }>;
+type Level = "yes" | "approval" | "no";
+const LEVEL_CHOICES: [string, string][] = [["yes", "Yes"], ["approval", "Needs approval"], ["no", "No"]];
+const LEVEL_HINT: Record<string, string> = {
+  sale_discount: "Needs approval: a manager enters their PIN at the till. Jobs and coupons need Yes.",
+  sale_price: "Needs approval: a manager enters their PIN at the till.",
+};
+
+export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, members = 0, onClose, onSaved }: {
+  role: any | null; catalog: Record<string, { code: string; label: string }[]>; levels?: RoleLevels; limits?: RoleLimits;
+  statuses: any[]; members?: number; onClose: () => void; onSaved: () => void;
 }) {
   const isNew = !role?.id;
   const [name, setName] = useState<string>(role?.name || "");
@@ -290,6 +314,8 @@ export function RoleEditor({ role, catalog, statuses, members = 0, onClose, onSa
   const [hiddenStatuses, setHiddenStatuses] = useState<string[]>(role?.hidden_status_keys || []);
   const [feedSources, setFeedSources] = useState<string[]>(role?.home_feed_sources || []);
   const [homeRoute, setHomeRoute] = useState<string>(role?.home_route || "");
+  // Empty = the shop's discount-approval limit (else 25%). Always sent back, so saving keeps it.
+  const [maxPct, setMaxPct] = useState<string>(role?.max_discount_pct != null ? String(role.max_discount_pct) : "");
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [tab, setTab] = useState<"can" | "sees" | "home">("can");
   const [q, setQ] = useState("");
@@ -309,10 +335,26 @@ export function RoleEditor({ role, catalog, statuses, members = 0, onClose, onSa
   const allowed = (code: string) => (explicit ? perms[code] === true : perms[code] !== false);
   const toggle = (code: string) => setPerms((p) => ({ ...p, [code]: !(explicit ? p[code] === true : p[code] !== false) }));
   const grantAll = (codes: { code: string }[], on: boolean) => setPerms((p) => { const n = { ...p }; codes.forEach((c) => { n[c.code] = on; }); return n; });
+  // Three-way rights show once, as Yes / Needs approval / No in their group; their codes are not
+  // also listed as switches (wherever the catalog files them).
+  const levelCodes = useMemo(() => new Set(Object.values(levels).flatMap((l) => l.codes)), [levels]);
+  const levelOf = (key: string): Level => {
+    const [base, direct] = levels[key].codes;
+    return !allowed(base) ? "no" : allowed(direct) ? "yes" : "approval";
+  };
+  const setLevel = (key: string, v: string) => {
+    const [base, direct] = levels[key].codes;
+    setPerms((p) => ({ ...p, [base]: v !== "no", [direct]: v === "yes" }));
+  };
   const ql = q.trim().toLowerCase();
   const filtered = useMemo(() => Object.entries(catalog)
-    .map(([g, codes]) => [g, ql ? codes.filter((c) => c.label.toLowerCase().includes(ql) || g.toLowerCase().includes(ql)) : codes] as [string, { code: string; label: string }[]])
-    .filter(([, codes]) => codes.length > 0), [catalog, ql]);
+    .map(([g, codes]) => {
+      const hit = (label: string) => !ql || label.toLowerCase().includes(ql) || g.toLowerCase().includes(ql);
+      const lv = Object.entries(levels).filter(([, l]) => l.group === g && hit(l.label)).map(([k]) => k);
+      const lim = Object.entries(limits).filter(([, l]) => l.group === g && (lv.length > 0 || hit(l.label))).map(([k]) => k);
+      return [g, codes.filter((c) => !levelCodes.has(c.code) && hit(c.label)), lv, lim] as [string, { code: string; label: string }[], string[], string[]];
+    })
+    .filter(([, codes, lv]) => codes.length + lv.length > 0), [catalog, levels, limits, levelCodes, ql]);
   const all = Object.values(catalog).flat();
   const totalOn = all.filter((c) => allowed(c.code)).length;
 
@@ -320,6 +362,8 @@ export function RoleEditor({ role, catalog, statuses, members = 0, onClose, onSa
     if (!name.trim()) { setErr("Give the role a name"); return; }
     if (locScope !== "all" && locIds.length === 0) { setErr("Pick at least one location, or allow all locations"); return; }
     if (payrollScope === "selected" && payrollIds.length === 0) { setErr("Pick at least one person whose pay they can see, or choose another payroll option"); return; }
+    const cap = maxPct.trim() === "" ? null : Number(maxPct);
+    if (cap != null && !(cap >= 0 && cap <= 100)) { setErr("Max discount must be between 0 and 100%, or empty for the shop's default"); return; }
     setBusy(true); setErr(null);
     const body: any = {
       name: name.trim(), permissions: perms,
@@ -331,6 +375,7 @@ export function RoleEditor({ role, catalog, statuses, members = 0, onClose, onSa
       payroll_visibility_days: payrollDays === "" ? null : Number(payrollDays),
       payroll_scope: payrollScope, payroll_employee_ids: payrollScope === "selected" ? payrollIds : [],
       hidden_status_keys: hiddenStatuses, home_feed_sources: feedSources, home_route: homeRoute,
+      max_discount_pct: cap,
     };
     if (isNew && preset) body.template = preset;
     try {
@@ -346,14 +391,6 @@ export function RoleEditor({ role, catalog, statuses, members = 0, onClose, onSa
     catch (e: any) { setErr(e?.message || "Couldn't delete the role"); setBusy(false); }
   }
 
-  const Choice = ({ value, set, options }: { value: string; set: (v: string) => void; options: [string, string][] }) => (
-    <div className="inline-flex flex-wrap max-w-full gap-0.5 rounded-xl bg-slate-100 p-1">
-      {options.map(([v, l]) => (
-        <button key={v} type="button" onClick={() => set(v)} aria-pressed={value === v}
-          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${value === v ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>{l}</button>
-      ))}
-    </div>
-  );
   const Row = ({ icon, title, hint, children }: { icon: string; title: string; hint?: string; children: React.ReactNode }) => (
     <div className="flex items-start gap-3 py-3.5 border-t border-slate-100 first:border-0">
       <span className="w-8 h-8 rounded-lg bg-slate-100 text-ink-secondary grid place-items-center flex-shrink-0"><M n={icon} c="text-base" /></span>
@@ -418,23 +455,46 @@ export function RoleEditor({ role, catalog, statuses, members = 0, onClose, onSa
               <button type="button" onClick={() => grantAll(all, false)} className="px-3 py-2 rounded-xl text-xs font-semibold text-ink-secondary hover:bg-slate-100 whitespace-nowrap">Allow none</button>
             </div>
             {filtered.length === 0 && <div className="text-xs text-ink-tertiary py-4 text-center">Nothing matches "{q}".</div>}
-            {filtered.map(([group, codes]) => {
+            {filtered.map(([group, codes, lvKeys, limKeys]) => {
               const isOpen = (open[group] ?? false) || !!ql;
-              const live = codes;
-              const onCount = live.filter((c) => allowed(c.code)).length;
-              const allOn = live.length > 0 && onCount === live.length;
+              // the group switch turns the three-way rights to Yes / No along with the rest
+              const live = [...codes, ...lvKeys.flatMap((k) => levels[k].codes.map((code) => ({ code })))];
+              const onCount = codes.filter((c) => allowed(c.code)).length + lvKeys.filter((k) => levelOf(k) === "yes").length;
+              const items = codes.length + lvKeys.length;
+              const allOn = items > 0 && onCount === items;
               return (
-                <div key={group} className="rounded-2xl border border-slate-200 overflow-hidden">
+                <div key={group} role="group" aria-label={group.replace(/_/g, " ")} className="rounded-2xl border border-slate-200 overflow-hidden">
                   <div className="flex items-center gap-3 px-4 py-3">
                     <button type="button" onClick={() => setOpen((o) => ({ ...o, [group]: !isOpen }))} aria-expanded={isOpen} className="flex items-center gap-2 min-w-0 flex-1 text-left">
                       <M n={isOpen ? "expand_more" : "chevron_right"} c="text-base text-ink-tertiary" />
                       <span className="text-sm text-ink-primary capitalize truncate">{group.replace(/_/g, " ")}</span>
-                      {live.length > 0 && <span className={`text-[11px] px-1.5 py-0.5 rounded-md ${onCount === 0 ? "bg-slate-100 text-ink-tertiary" : allOn ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>{allOn ? "All" : onCount === 0 ? "None" : `${onCount} of ${live.length}`}</span>}
+                      {items > 0 && <span className={`text-[11px] px-1.5 py-0.5 rounded-md ${onCount === 0 ? "bg-slate-100 text-ink-tertiary" : allOn ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>{allOn ? "All" : onCount === 0 ? "None" : `${onCount} of ${items}`}</span>}
                     </button>
                     {live.length > 0 && <Switch size="sm" on={allOn} onChange={() => grantAll(live, !allOn)} label={`${allOn ? "Turn off" : "Turn on"} all ${group.replace(/_/g, " ")}`} />}
                   </div>
                   {isOpen && (
                     <div className="border-t border-slate-100 bg-slate-50/50">
+                      {lvKeys.map((k) => (
+                        <div key={k}>
+                          <div role="group" aria-label={levels[k].label} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pl-11 pr-4 py-2.5 border-t border-slate-100 first:border-0">
+                            <span className="text-xs flex-1 min-w-[160px] text-ink-primary">{levels[k].label}
+                              {LEVEL_HINT[k] && <span className="block text-2xs text-ink-tertiary">{LEVEL_HINT[k]}</span>}</span>
+                            <Choice value={levelOf(k)} set={(v) => setLevel(k, v)} options={LEVEL_CHOICES} />
+                          </div>
+                          {k === "sale_discount" && limKeys.includes("max_discount_pct") && (
+                            <div className="flex items-center gap-3 pl-11 pr-4 py-2.5 border-t border-slate-100">
+                              <span className="text-xs flex-1 text-ink-primary">{limits.max_discount_pct.label}
+                                <span className="block text-2xs text-ink-tertiary">{levelOf(k) === "no" ? "Not used while discounts are No." : "Over this, a manager enters their PIN. Empty: the shop's default."}</span></span>
+                              <div className="flex items-center gap-1.5">
+                                <input type="number" min={0} max={100} step={1} inputMode="decimal" value={maxPct} onChange={(e) => setMaxPct(e.target.value)}
+                                  placeholder="Shop default" aria-label={limits.max_discount_pct.label} disabled={levelOf(k) === "no"}
+                                  className="w-28 bg-white border border-slate-200 rounded-xl px-3 py-2 text-sm outline-none focus:border-primary tabular-nums disabled:opacity-60 disabled:bg-slate-50" />
+                                <span className="text-xs text-ink-secondary">%</span>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      ))}
                       {codes.map((c) => (
                         <div key={c.code} className="flex items-center gap-3 pl-11 pr-4 py-2.5 border-t border-slate-100 first:border-0">
                           <span className="text-xs flex-1 text-ink-primary">{c.label}</span>

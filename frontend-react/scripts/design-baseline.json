@@ -108,7 +108,7 @@
     "text-px": 10
   },
   "pages/orders/ClientDrawer.tsx": {
-    "text-px": 15
+    "text-px": 14
   },
   "pages/orders/ConversationPanel.tsx": {
     "text-px": 4

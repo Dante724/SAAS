@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import type { RoleLevels, RoleLimits } from "./TeamSettings";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
 import DeviceList from "../../components/DeviceList";
@@ -218,6 +219,8 @@ export default function SettingsHub() {
   const [invites, setInvites] = useState<any[] | null>(null);
   const [rbacRoles, setRbacRoles] = useState<any[] | null>(null);
   const [rbacCatalog, setRbacCatalog] = useState<Record<string, { code: string; label: string }[]> | null>(null);
+  // PR C2: the catalog's three-way rights and role limits (the till's discount and price rules)
+  const [rbacMeta, setRbacMeta] = useState<{ levels?: RoleLevels; limits?: RoleLimits }>({});
   const [roleEdit, setRoleEdit] = useState<any | "new" | null>(null);
   const [empEdit, setEmpEdit] = useState<any | "new" | null>(null);
   const [payrollEdit, setPayrollEdit] = useState<any | "new" | null>(null);
@@ -239,7 +242,7 @@ export default function SettingsHub() {
     }
     if (sec === "team" && invites === null) reloadInvites();
     if (sec === "team" && rbacRoles === null) reloadRbac();
-    if (sec === "team" && rbacCatalog === null) api.get<any>("/settings/rbac/catalog").then((r) => setRbacCatalog(r.catalog || {})).catch(() => setRbacCatalog({}));
+    if (sec === "team" && rbacCatalog === null) api.get<any>("/settings/rbac/catalog").then((r) => { setRbacMeta({ levels: r.levels || {}, limits: r.limits || {} }); setRbacCatalog(r.catalog || {}); }).catch(() => setRbacCatalog({}));
     if (sec === "team" && lists["payroll-rules"] === undefined && proOk("payroll")) api.get<any>("/payroll/rules").then((r) => { const d = r?.items ?? r; setLists((s) => ({ ...s, "payroll-rules": Array.isArray(d) ? d : (d ? [d] : []) })); }).catch(() => setLists((s) => ({ ...s, "payroll-rules": [] })));
     if (sec === "notifications" && !proOk("notification_rules")) return;
     if (sec === "notifications" && notifTemplates === null) reloadNotifTemplates();
@@ -566,7 +569,7 @@ export default function SettingsHub() {
         />
       )}
       {roleEdit && rbacCatalog && (
-        <RoleEditor role={roleEdit === "new" ? null : roleEdit} catalog={rbacCatalog} statuses={statuses}
+        <RoleEditor role={roleEdit === "new" ? null : roleEdit} catalog={rbacCatalog} levels={rbacMeta.levels} limits={rbacMeta.limits} statuses={statuses}
           members={roleEdit === "new" ? 0 : (lists.team || []).filter((e: any) => e.role_id === roleEdit.id).length + (invites || []).filter((i: any) => i.role_id === roleEdit.id).length}
           onClose={() => setRoleEdit(null)} onSaved={() => { flash("Role saved"); setRoleEdit(null); reloadRbac(); }} />
       )}
