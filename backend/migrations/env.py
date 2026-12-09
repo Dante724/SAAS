@@ -22,7 +22,9 @@ from backend.db.migration_safety import migration_connect_args, repair_invalid_i
 from backend.models import all_models         # noqa: E402,F401 — registers tables
 
 config = context.config
-config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)
+# ConfigParser treats "%" as interpolation, so a URL with %-escapes (an encoded password, a
+# socket path like %2Ftmp) crashed every migration. Escape it; the engine below gets the raw URL.
+config.set_main_option("sqlalchemy.url", settings.DATABASE_URL.replace("%", "%%"))
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
