@@ -2227,6 +2227,7 @@ class AuditLog(OrgScoped, Base):
         Index("ix_audit_log_org_entity", "org_id", "entity_type", "entity_id", "created_at"),
         Index("ix_audit_log_org_actor_created", "org_id", "actor_id", "created_at"),
         Index("ix_audit_log_api_key", "api_key_id"),
+        Index("ix_audit_log_request_id", "request_id"),   # F1: one bulk run's rows (p1b01)
         CheckConstraint("actor_type IN ('staff','api_key','webhook','system','admin','customer')",
                         name="actor_type_valid"),
         CheckConstraint("source IN ('staff','api','webhook','system','admin','public')",

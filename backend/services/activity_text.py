@@ -112,7 +112,31 @@ def _time(row, who, ctx) -> str:
     return text
 
 
+_BULK_VERBS = {   # F1: the one summary line of a bulk run (services/bulk_log.record_bulk)
+    "archive": "archived {jobs}",
+    "restore": "restored {jobs}",
+    "assign": "assigned {jobs} to {label}",
+    "set_priority": "set priority {label} on {jobs}",
+    "set_status": "moved {jobs} to {label}",
+    "create_invoice": "invoiced {jobs}",
+    "group_invoice": "made {n} group invoice{s}",
+}
+
+
+def _bulk(row, who, ctx) -> str:
+    diff = row.diff if isinstance(row.diff, dict) else {}
+    n = int(diff.get("count") or 0)
+    act = diff.get("action") or ""
+    label = diff.get("label") or diff.get("value") or ("nobody" if act == "assign" else "")
+    verb = _BULK_VERBS.get(act, act.replace("_", " ") + " {jobs}")
+    text = f"{who} " + verb.format(jobs=f"{n} job{'' if n == 1 else 's'}", n=n, s="" if n == 1 else "s",
+                                   label=label) + " in one go"
+    skipped = int(diff.get("skipped_count") or 0)
+    return text + (f" ({skipped} skipped)" if skipped else "")
+
+
 TEMPLATES: dict[str, Callable] = {
+    "order.bulk": _bulk,
     "refund.created": _refund,
     "refund.create": _refund,
     **{action: _time for action in _TIME_VERBS},
