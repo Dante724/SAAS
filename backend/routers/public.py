@@ -1386,7 +1386,8 @@ async def track_submit_feedback(token: str, data: TrackFeedbackIn, db: AsyncSess
     """Submit a rating for this order straight from the track page. Finds the
     order's feedback row (created by the status trigger) or creates one on the fly
     so the review ask works even without a configured trigger. Returns the band
-    message + the shop's public-review link for high raters."""
+    message + the shop's public-review link. F22: the link goes to every rater, whatever
+    the score; never gate it on the rating (Google review policy, FTC review rule)."""
     order = await _load(db, token, action=True)
     fset = (await db.execute(select(FeedbackSettings).where(
         FeedbackSettings.org_id == order.org_id))).scalar_one_or_none()
