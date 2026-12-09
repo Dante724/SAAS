@@ -13,7 +13,9 @@ type Cur = { id: string; code: string; symbol: string; position: string; rate: n
 type Base = { code: string; symbol: string; position: string };
 
 const lbl = "block text-sm font-medium text-ink-primary mb-1.5";
-const field = "glass-input w-full rounded-xl px-3 py-2 text-sm text-ink-primary";
+// Greyed like the app's other disabled fields (fieldClass, Team settings): muted grey fill,
+// faded text, not-allowed cursor, so a locked field never looks editable.
+const field = "glass-input w-full rounded-xl px-3 py-2 text-sm text-ink-primary disabled:opacity-60 disabled:bg-slate-50 disabled:cursor-not-allowed";
 
 export default function CurrencyManager() {
   const [base, setBase] = useState<Base | null>(null);

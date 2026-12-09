@@ -34,6 +34,16 @@ describe("CurrencyManager", () => {
     expect(note.textContent).toContain("Manage currencies and rates");
   });
 
+  it("greyed symbol and rate inputs use the muted disabled look, not the white editable one", async () => {
+    perms.deny.add("can_manage_currencies");
+    render(<CurrencyManager />);
+    for (const el of [await screen.findByDisplayValue("₫"), screen.getByDisplayValue("0.00003931")]) {
+      expect(el.className).toMatch(/disabled:bg-slate-50/);
+      expect(el.className).toMatch(/disabled:opacity-60/);
+      expect(el.className).toMatch(/disabled:cursor-not-allowed/);
+    }
+  });
+
   it("shows no lock note with the right", async () => {
     render(<CurrencyManager />);
     expect(await screen.findByText("VND")).toBeTruthy();
