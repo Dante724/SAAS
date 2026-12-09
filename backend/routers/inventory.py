@@ -2354,17 +2354,30 @@ async def part_pos(
 
 @router.get("/reorder-list")
 async def reorder_list(
+    location_id: Optional[str] = Query(None),
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_manage_inventory")),
 ):
-    """Parts at or below min stock — the suggested reorder list."""
+    """Parts at or below min stock — the suggested reorder list.
+
+    F19: buying is "Manage inventory" (as create-pos and the digest), and the stock counted is
+    only what this person reaches (services/warehouses.reach); `?location_id=` narrows it to one
+    branch they reach (403 otherwise)."""
+    from backend.services import warehouses as _whs
+    r = await _whs.reach(db, current)
+    if location_id:
+        await require_location(db, current.org_id, location_id)
+        if r is not None and not r.touches(location_id):
+            raise await _whs.deny(db, location_id)
     parts = (await db.execute(
         select(Part).where(Part.org_id == current.org_id, Part.active == True)  # noqa: E712
         .options(selectinload(Part.stock_levels), defer(Part.image_data))   # PERF-03: no photos
     )).scalars().all()
     out = []
     for p in parts:
-        avail = sum(s.qty_available for s in p.stock_levels)
+        avail = sum(s.qty_available for s in p.stock_levels
+                    if _whs.reachable(r, s.location_id, s.warehouse_id)
+                    and (not location_id or s.location_id == location_id))
         if avail <= (p.min_stock or 0):
             out.append({"id": p.id, "name": p.name, "sku": p.sku, "available": avail,
                         "min_stock": p.min_stock, "suggested_qty": max((p.min_stock or 0) * 2 - avail, 1)})
@@ -2451,23 +2464,29 @@ async def purchasing_cockpit(
     return {"buckets": buckets, "counts": {k: len(v) for k, v in buckets.items()}}
 
 
-async def _forecast_suggestions(db, org_id: str):
+async def _forecast_suggestions(db, org_id: str, reach=None):
     """Velocity-based reorder suggestions as structured rows (with ids), so the
-    forecast can turn into real POs. Mirrors the reorder_forecast report's math."""
+    forecast can turn into real POs. Mirrors the reorder_forecast report's math.
+    `reach` (services/warehouses.reach; None = everywhere) limits the use, stock and incoming
+    POs counted to the places one person reaches (F19)."""
+    from backend.services import warehouses as _whs
     WINDOW, COVER = 28, 14
     since = now_utc() - timedelta(days=WINDOW)
-    vel = {pid: float(q or 0) for pid, q in (await db.execute(
-        select(StockMovement.part_id, func.sum(func.abs(StockMovement.qty)))
-        .join(Part, StockMovement.part_id == Part.id)
-        .where(Part.org_id == org_id, StockMovement.movement_type == "use",
-               StockMovement.created_at >= since)
-        .group_by(StockMovement.part_id))).all()}
+    vq = (select(StockMovement.part_id, func.sum(func.abs(StockMovement.qty)))
+          .join(Part, StockMovement.part_id == Part.id)
+          .where(Part.org_id == org_id, StockMovement.movement_type == "use",
+                 StockMovement.created_at >= since))
+    if reach is not None:
+        vq = vq.where(_whs.reach_clause(reach, StockMovement))
+    vel = {pid: float(q or 0) for pid, q in (await db.execute(vq.group_by(StockMovement.part_id))).all()}
     incoming: dict = {}
     open_pos = (await db.execute(select(PurchaseOrder)
         .join(Supplier, PurchaseOrder.supplier_id == Supplier.id)
         .where(Supplier.org_id == org_id,
                PurchaseOrder.status.notin_(["received", "cancelled", "canceled", "grouped"])))).scalars().all()
     for po in open_pos:
+        if reach is not None and not reach.touches(po.location_id):
+            continue
         for ln in (await db.execute(select(POLine).where(POLine.po_id == po.id))).scalars().all():
             out = (ln.qty_ordered or 0) - (ln.qty_received or 0)
             if out > 0:
@@ -2484,8 +2503,9 @@ async def _forecast_suggestions(db, org_id: str):
         daily = vel.get(p.id, 0) / WINDOW
         if daily <= 0:
             continue
-        avail = sum(s.qty_available or 0 for s in p.stock_levels)
-        res = sum(s.qty_reserved or 0 for s in p.stock_levels)
+        levels = [s for s in p.stock_levels if _whs.reachable(reach, s.location_id, s.warehouse_id)]
+        avail = sum(s.qty_available or 0 for s in levels)
+        res = sum(s.qty_reserved or 0 for s in levels)
         free = avail - res
         lead = sup_lead.get(p.default_supplier_id, 0)
         suggest = daily * (lead + COVER) - free - incoming.get(p.id, 0)
@@ -2510,11 +2530,20 @@ async def _forecast_suggestions(db, org_id: str):
 @router.get("/reorder-forecast")
 async def reorder_forecast(
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_manage_inventory")),
 ):
     """Structured velocity reorder suggestions (with part/supplier ids) for the
-    'create PO from forecast' flow."""
-    return {"items": await _forecast_suggestions(db, current.org_id)}
+    'create PO from forecast' flow.
+
+    F19: "Manage inventory" only, counted over the places this person reaches, and the unit and
+    estimated cost only for people who may see the purchase price (as the product export)."""
+    from backend.services import warehouses as _whs
+    items = await _forecast_suggestions(db, current.org_id, await _whs.reach(db, current))
+    if not await can_see_costs(db, current):
+        for i in items:
+            i.pop("unit_cost", None)
+            i.pop("est_cost", None)
+    return {"items": items}
 
 
 class ForecastPOItem(BaseModel):

@@ -977,19 +977,22 @@ function ConversionModal({ onClose, onDone }: { onClose: () => void; onDone: () 
 }
 
 /* ── Reorder suggestions — min-stock list + velocity forecast → one-click draft POs ── */
-function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCreated?: () => void }) {
+// F19: both lists need "Manage inventory". Without it the panel stays, greyed, with the reason.
+export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCreated?: () => void }) {
   const [mode, setMode] = useState<"forecast" | "min">("forecast");
   const [items, setItems] = useState<any[] | null>(null);       // min-stock list
   const [fc, setFc] = useState<any[] | null>(null);              // velocity forecast
   const [sel, setSel] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
-  useEffect(() => { api.get<any>("/inventory/reorder-list").then((r) => setItems(r.items || [])).catch(() => setItems([])); }, []);
+  const [denied, setDenied] = useState(false);
+  const onErr = (set: (v: any[]) => void) => (e: any) => { if (e?.status === 403) setDenied(true); set([]); };
+  useEffect(() => { api.get<any>("/inventory/reorder-list").then((r) => setItems(r.items || [])).catch(onErr(setItems)); }, []);
   useEffect(() => {
     api.get<any>("/inventory/reorder-forecast").then((r) => {
       const its = r.items || []; setFc(its);
       setSel(Object.fromEntries(its.map((i: any) => [i.part_id, true])));
-    }).catch(() => setFc([]));
+    }).catch(onErr(setFc));
   }, []);
   const chosen = (fc || []).filter((i) => sel[i.part_id]);
   const noSupplier = chosen.filter((i) => !i.supplier_id).length;
@@ -1014,7 +1017,13 @@ function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCreated?:
             <button key={m} onClick={() => setMode(m)} className={`px-3 py-1 rounded-lg text-xs ${mode === m ? "bg-blue-50 text-primary font-semibold" : "text-ink-secondary hover:text-ink-primary font-semibold"}`}>{m === "forecast" ? "Velocity forecast" : "Min-stock list"}</button>
           ))}
         </div>
-        <div className="flex-1 overflow-y-auto p-5">
+        {denied && (
+          <div role="note" data-testid="reorder-denied" className="mx-5 mt-3 flex items-start gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-ink-secondary">
+            <M n="lock" c="text-sm text-ink-tertiary" />
+            <span>Reorder suggestions need the <b className="font-semibold text-ink-primary">Manage inventory</b> right. Ask a manager, or ask the owner to add it to your role.</span>
+          </div>
+        )}
+        <div data-testid="reorder-body" aria-disabled={denied} className={`flex-1 overflow-y-auto p-5 ${denied ? "opacity-50 pointer-events-none select-none" : ""}`}>
           {mode === "min" ? (
             <>
               <p className="text-xs text-ink-tertiary mb-3">Products at or below their minimum stock. Suggested qty brings each back to 2× min.</p>
@@ -1022,7 +1031,7 @@ function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCreated?:
                 <thead><tr className={theadRowClass}><th className="text-left py-2">Product</th><th className="text-right py-2">Available</th><th className="text-right py-2">Min</th><th className="text-right py-2">Suggested</th></tr></thead>
                 <tbody className="divide-y divide-slate-100">
                   {items == null && <SkeletonRows cols={4} />}
-                  {items?.length === 0 && <tr><td colSpan={4} className="py-6 text-center text-ink-tertiary">Nothing to reorder. Everything is above its minimum.</td></tr>}
+                  {items?.length === 0 && !denied && <tr><td colSpan={4} className="py-6 text-center text-ink-tertiary">Nothing to reorder. Everything is above its minimum.</td></tr>}
                   {items?.map((p) => (
                     <tr key={p.id}><td className="py-2 font-semibold text-ink-primary">{p.name}{p.sku ? ` · ${p.sku}` : ""}</td><td className="py-2 text-right">{p.available}</td><td className="py-2 text-right text-ink-tertiary">{p.min_stock}</td><td className="py-2 text-right font-semibold text-primary">{p.suggested_qty}</td></tr>
                   ))}
@@ -1036,7 +1045,7 @@ function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCreated?:
                 <thead><tr className={theadRowClass}><th className="py-2 w-6"></th><th className="text-left py-2">Product</th><th className="text-right py-2">Free</th><th className="text-right py-2">Days left</th><th className="text-right py-2">Order</th><th className="text-left py-2 pl-2">Supplier</th></tr></thead>
                 <tbody className="divide-y divide-slate-100">
                   {fc == null && <SkeletonRows cols={6} />}
-                  {fc?.length === 0 && <tr><td colSpan={6} className="py-6 text-center text-ink-tertiary">Nothing is forecast to run out.</td></tr>}
+                  {fc?.length === 0 && !denied && <tr><td colSpan={6} className="py-6 text-center text-ink-tertiary">Nothing is forecast to run out.</td></tr>}
                   {fc?.map((p) => (
                     <tr key={p.part_id}>
                       <td className="py-2"><input type="checkbox" aria-label="Select row" checked={!!sel[p.part_id]} onChange={(e) => setSel((s) => ({ ...s, [p.part_id]: e.target.checked }))} className="w-4 h-4 rounded border-slate-300 text-primary" /></td>
@@ -1054,7 +1063,7 @@ function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCreated?:
         </div>
         <div className="px-5 py-4 border-t border-slate-200 flex items-center gap-3">
           <div className="flex gap-2">
-            {mode === "forecast" && <button onClick={createPOs} disabled={busy || chosen.length === 0} className={buttonClass("primary", "md")}>{busy ? "Creating…" : `Create draft POs (${chosen.filter((i) => i.supplier_id).length})`}</button>}
+            {mode === "forecast" && <button onClick={createPOs} disabled={busy || denied || chosen.length === 0} title={denied ? "Needs the Manage inventory right" : undefined} className={buttonClass("primary", "md")}>{busy ? "Creating…" : `Create draft POs (${chosen.filter((i) => i.supplier_id).length})`}</button>}
             <button onClick={onClose} className={buttonClass("secondary", "md")}>Close</button>
           </div>
           <span className="ml-auto text-[11px] text-ink-tertiary text-right">{msg || (mode === "forecast" && noSupplier ? `${noSupplier} selected have no default supplier and will be skipped.` : "")}</span>
