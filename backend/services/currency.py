@@ -11,11 +11,13 @@ at 0.012 means 1 INR = 0.012 USD). Rates come from the org's ``currencies_json``
 """
 from __future__ import annotations
 
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Optional
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.db.exact import Exact
 from backend.models import Client, Currency, Organisation
 from backend.services.money import ZERO_DECIMAL, d2
 
@@ -49,6 +51,19 @@ def symbol_for(code: Optional[str], fallback: Optional[str] = None) -> Optional[
     if not code:
         return fallback
     return CURRENCY_SYMBOLS.get(code.upper(), code.upper())
+
+
+# F6: one step of the rate column (NUMERIC(18,8) today). Read from the column, so a later widening
+# (Phase 4) is picked up without touching this code.
+_RATE_STEP = Decimal(1).scaleb(-Currency.__table__.c.rate.type.scale)
+
+
+def rate_at_scale(v) -> Exact:
+    """An exchange rate exactly as the rate column stores it: every digit the column holds,
+    rounded half-up beyond that. Rates were once cut to 6 decimals, which put VND 0.00003931
+    at 0.000039 (0.8% off). Round only what is shown, never a rate that is stored or used."""
+    d = v if isinstance(v, Decimal) else Decimal(repr(float(v)))
+    return Exact(Decimal.quantize(Decimal(Decimal.__str__(d)), _RATE_STEP, rounding=ROUND_HALF_UP))
 
 
 def _base(org: Optional[Organisation]) -> dict:
@@ -87,7 +102,7 @@ async def _registry(db: AsyncSession, org_id: str, base_code: str, code: str) ->
         Currency.active == True))).scalar_one_or_none()  # noqa: E712
     if not c or not c.rate:
         return None
-    return {"code": c.code, "symbol": c.symbol or c.code, "rate": round(1.0 / float(c.rate), 6)}
+    return {"code": c.code, "symbol": c.symbol or c.code, "rate": float(rate_at_scale(Decimal(1) / Decimal(str(c.rate))))}
 
 
 def _lookup(org: Organisation, code: str) -> Optional[dict]:

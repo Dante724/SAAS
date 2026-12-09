@@ -34,6 +34,7 @@ from backend.core import paging as _paging
 from backend.services.money import MAX_MONEY, add_to_column, check_money, claim_status, q2
 from backend.services import scoping
 from backend.services.money import Pct, Rate  # NUMERIC input bounds (N3)
+from backend.services.currency import rate_at_scale
 
 
 async def _check_backdating(db, org_id, issued_at: Optional[datetime] = None):
@@ -740,8 +741,8 @@ async def _transfer(data: TransferIn, db: AsyncSession, current: Employee):
         reg = await _registry_rate(db, current.org_id, secondary)
         if not reg or reg <= 0:
             raise HTTPException(400, f"Set the {secondary} exchange rate in Settings › Currencies first.")
-        rate = round(float(reg), 6)
-        if data.rate and abs(float(data.rate) - rate) > 1e-9:
+        rate = rate_at_scale(reg)   # F6: full column scale, never 6 dp
+        if data.rate and rate_at_scale(data.rate) != rate:
             if not await has_perm(db, current, "can_override_fx_rate"):
                 raise HTTPException(403, "The exchange rate comes from Settings › Currencies. "
                                          "Ask the owner to change it there.")
@@ -750,9 +751,9 @@ async def _transfer(data: TransferIn, db: AsyncSession, current: Employee):
             from backend.services import audit
             await audit.record(db, org_id=current.org_id, actor_id=current.id, action="cash.fx_rate_override",
                                entity_type="account", entity_id=frm.id,
-                               diff={"registry_rate": rate, "rate": round(float(data.rate), 6),
+                               diff={"registry_rate": float(rate), "rate": float(rate_at_scale(data.rate)),
                                      "currency": secondary, "amount": float(debit)})
-            rate = round(float(data.rate), 6)
+            rate = rate_at_scale(data.rate)
         # rate = base per 1 secondary.
         if from_ccy != base:      # secondary -> base : multiply
             credit = q2(debit * rate)

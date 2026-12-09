@@ -20,6 +20,7 @@ from backend.models import (
     Organisation,
 )
 from backend.services.auth import require_perm
+from backend.services.currency import rate_at_scale
 from backend.services.dates import now_utc
 from backend.services.money import Rate  # NUMERIC input bounds (N3)
 
@@ -38,7 +39,7 @@ async def _base(db, org_id: str) -> dict:
 def _ser(c: Currency, in_use: bool = False) -> dict:
     return {
         "id": c.id, "code": c.code, "symbol": c.symbol, "position": c.position,
-        "rate": round(c.rate, 6), "updated_at": c.updated_at.isoformat() if c.updated_at else None,
+        "rate": c.rate, "updated_at": c.updated_at.isoformat() if c.updated_at else None,
         "in_use": in_use,
     }
 
@@ -56,10 +57,15 @@ class CurrencyPatch(BaseModel):
     rate: Optional[Rate] = None
 
 
-def _validate_rate(rate: float) -> float:
+def _validate_rate(rate: float):
+    """F6: kept to the column's full scale (8 dp), never cut to 6."""
     if rate is None or rate <= 0:
         raise HTTPException(400, "Rate must be greater than 0")
-    return round(float(rate), 6)
+    q = rate_at_scale(rate)
+    if q <= 0:
+        raise HTTPException(400, "That rate is too small to store. Enter it the other way round: "
+                                 "add the larger currency instead.")
+    return q
 
 
 @router.get("")
@@ -113,7 +119,7 @@ async def edit_currency(currency_id: str, data: CurrencyPatch, db: AsyncSession 
         c.position = data.position
     if data.rate is not None:
         new_rate = _validate_rate(data.rate)
-        if new_rate != round(c.rate, 6):   # only history a real change
+        if new_rate != rate_at_scale(c.rate):   # only history a real change
             c.rate = new_rate
             c.updated_at = now_utc()
             db.add(CurrencyRateHistory(currency_id=c.id, org_id=current.org_id,
@@ -149,7 +155,7 @@ async def rate_history(currency_id: str, db: AsyncSession = Depends(get_db),
     rows = (await db.execute(select(CurrencyRateHistory).where(
         CurrencyRateHistory.currency_id == currency_id).order_by(
         CurrencyRateHistory.changed_at.desc()))).scalars().all()
-    return {"items": [{"rate": round(r.rate, 6), "changed_by": r.changed_by,
+    return {"items": [{"rate": r.rate, "changed_by": r.changed_by,
                        "changed_at": r.changed_at.isoformat() if r.changed_at else None} for r in rows]}
 
 
@@ -172,6 +178,6 @@ async def lookup_rate(code: str, db: AsyncSession = Depends(get_db),
             r = await client.get(url)
             data = r.json()
         rate = (data.get("rates") or {}).get(base["code"])
-        return {"rate": round(float(rate), 6) if rate else None}
+        return {"rate": rate_at_scale(rate) if rate else None}
     except Exception:
         return {"rate": None}
