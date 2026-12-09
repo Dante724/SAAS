@@ -87,6 +87,44 @@ async def billed_on(db: AsyncSession, order_id: str, *, exclude_invoice_id: str 
     return whole, lines
 
 
+class AlreadyInvoiced(HTTPException):
+    """A whole-job invoice for a job that is already billed (F4). A 409, so a route that lets it
+    through answers like the other "already billed" refusals; bulk runs report it as a skip."""
+
+    def __init__(self, order: Order, inv: Invoice):
+        super().__init__(409, f"{order.order_number or 'This job'} is already billed on invoice "
+                              f"{inv.invoice_number}. Open that invoice instead.")
+        self.order_id, self.invoice_id = order.id, inv.id
+
+
+async def assert_unbilled(db: AsyncSession, order: Order) -> None:
+    """Raise AlreadyInvoiced when the job has a whole-job invoice or any billed line. Call it
+    under lock_order."""
+    whole, lines = await billed_on(db, order.id)
+    if whole or lines:
+        raise AlreadyInvoiced(order, whole or next(iter(lines.values())))
+
+
+async def not_invoiceable(db: AsyncSession, order: Order) -> str | None:
+    """Why a bulk "Create invoice" skips this job, or None. Read under lock_order. A closed
+    ("done") job stays invoiceable: that is the normal case."""
+    if order.is_estimate:
+        return "An estimate, not a work order: convert it first"
+    if order.archived:
+        return "Archived: restore it first"
+    from backend.models import OrderStatus
+    dropped = (await db.execute(select(OrderStatus.id).where(
+        OrderStatus.org_id == order.org_id, OrderStatus.key == order.status,
+        OrderStatus.record_type == "work_order", OrderStatus.status_group == "dropped").limit(1))).scalar()
+    if dropped:
+        return "Dropped: nothing to bill"
+    try:
+        await assert_unbilled(db, order)
+    except AlreadyInvoiced as e:
+        return e.detail
+    return None
+
+
 async def invoices_for_order(db: AsyncSession, order_id: str) -> list[Invoice]:
     """Every live (not cancelled) invoice billing the job, as primary or linked, oldest first."""
     linked = select(InvoiceOrder.invoice_id).where(InvoiceOrder.order_id == order_id)
@@ -153,11 +191,20 @@ async def new_invoice(db: AsyncSession, *, org_id: str, orders: list[Order] = ()
                       issued_at: datetime | None = None, **extra) -> Invoice:
     """The one way an invoice is made. ``lines`` bills just those job lines (one job); otherwise
     each job in ``orders`` is billed whole. ``subtotal`` overrides the computed one (manual
-    invoices); percentages, when given, are turned into amounts on the final subtotal."""
+    invoices); percentages, when given, are turned into amounts on the final subtotal.
+
+    F4: a whole-job invoice is refused (AlreadyInvoiced) when a job already has a whole-job
+    invoice or any of its lines is billed. The check runs after the jobs are locked, so two
+    requests can't both pass it; the jobs are locked in id order, so two requests naming the same
+    jobs in different orders queue instead of deadlocking. Line-split invoices (``lines``) keep
+    their callers' per-line check (cash.create_sub_invoice, multi_asset)."""
     from backend.services.numbering import next_number
     orders = list(orders)
-    for o in orders:
+    for o in sorted(orders, key=lambda o: o.id):
         await lock_order(db, o.id)
+    if not lines:
+        for o in orders:
+            await assert_unbilled(db, o)
     inv = Invoice(invoice_number=await next_number(db, org_id, "invoice"), org_id=org_id,
                   order_id=orders[0].id if orders else None,
                   client_id=client_id or (orders[0].client_id if orders else None),
