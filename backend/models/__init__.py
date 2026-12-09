@@ -3336,8 +3336,9 @@ class FeedbackSettings(OrgScoped, Base):
     clarify_question: Mapped[Optional[str]] = mapped_column(String(300), default="Tell us more")
     bands: Mapped[dict] = mapped_column(JSON, default=dict)  # {"low":"..","mid":"..","high":".."}
     active: Mapped[bool] = mapped_column(Boolean, default=False)
-    # 144ix — public review CTA: happy customers get a one-tap link to the shop's
-    # Google (or any) review page. Shown to high raters only; everyone still rates.
+    # 144ix — public review CTA: a one-tap link to the shop's Google (or any) review page.
+    # F22: shown to EVERY rater, whatever the score. Offering it only to high raters ("review
+    # gating") breaks Google's review policy and the FTC rule on reviews; test_f22 pins this.
     google_review_url: Mapped[Optional[str]] = mapped_column(String(400))
 
 

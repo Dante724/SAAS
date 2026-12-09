@@ -688,6 +688,7 @@ export function TrackView({ d, updatedAt, api, extrasApi, reload, onResponded, t
               {fbResult ? (
                 <div>
                   <div className="flex items-center gap-2 text-base font-semibold text-ink-primary"><Check size={16} className="text-emerald-600" /> {fbResult.message}</div>
+                  {/* F22: every rater gets the link, whatever the score. Never gate it on the rating. */}
                   {safeHttpHref(fbResult.google_review_url) && (
                     <a href={safeHttpHref(fbResult.google_review_url)} target="_blank" rel="noopener" className={`${main} mt-3`} style={fill}>
                       <ExternalLink size={15} /> Leave a public review

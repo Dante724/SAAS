@@ -321,8 +321,10 @@ async def list_flow_items(
 async def create_flow_item(
     data: CashFlowItemIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_view_finance")),
+    current: Employee = Depends(require_perm("can_manage_accounts")),
 ):
+    """F20: a new category changes the books, so it takes the right that creates, edits and
+    deletes accounts (seeing finance is only enough to list them)."""
     c = CashFlowItem(org_id=current.org_id, name=data.name, direction=data.direction)
     db.add(c)
     await db.commit()
