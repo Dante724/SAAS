@@ -609,10 +609,32 @@ _FIELD_COL = {"code": "Code", "sku": "SKU", "barcode": "Barcode", "category_id":
               "warranty_days": "Client warranty (days)", "serialized": "Serialized"}
 
 
+class ProductExportIn(BaseModel):
+    ids: list[str] = Field(default_factory=list, max_length=5000)
+
+
 @router.get("/products/export")
-async def export_products(db: AsyncSession = Depends(get_db), current: Employee = Depends(get_current_employee)):
+async def export_products(db: AsyncSession = Depends(get_db),
+                          current: Employee = Depends(require_perm("can_export_products"))):
+    """The whole catalogue as Excel. F15: needs "Export products", is logged and tells the owner."""
+    return await _export_products(db, current, None)
+
+
+@router.post("/products/export")
+async def export_selected_products(data: ProductExportIn, db: AsyncSession = Depends(get_db),
+                                   current: Employee = Depends(require_perm("can_export_products"))):
+    """F15: the list's "Export selected", built here (ids in the body) so it gets the same right,
+    activity row and owner alert as the whole export. Ids of another shop are ignored."""
+    return await _export_products(db, current, data.ids)
+
+
+async def _export_products(db: AsyncSession, current: Employee, ids: Optional[list]):
     import openpyxl
-    rows = (await db.execute(select(Part).where(Part.org_id == current.org_id, Part.parent_id.is_(None)))).scalars().all()
+    from backend.services.whole_export import logged_export
+    q = select(Part).where(Part.org_id == current.org_id, Part.parent_id.is_(None))
+    if ids is not None:
+        q = q.where(Part.id.in_(ids))
+    rows = (await db.execute(q)).scalars().all()
     # category id -> path
     cats = {c.id: c for c in (await db.execute(select(Category).where(
         Category.org_id == current.org_id, Category.entity_type == "product"))).scalars().all()}
@@ -627,6 +649,9 @@ async def export_products(db: AsyncSession = Depends(get_db), current: Employee 
         ws.append(safe_row([p.code, p.sku, p.barcode, p.name, path(p.category_id), p.uom, p.cost_price if show_cost else None,
                             p.sell_price, p.min_stock, p.warranty_days, "yes" if p.serialized else "no", p.mpn]))
     buf = io.BytesIO(); await asyncio.to_thread(wb.save, buf); buf.seek(0)
+    await logged_export(db, current, action="product.export", entity_type="product",
+                        what="selected products" if ids is not None else "products",
+                        counts={"products": len(rows)})
     return StreamingResponse(buf, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                              headers={"Content-Disposition": 'attachment; filename="products.xlsx"'})
 

@@ -6,9 +6,7 @@ import { useSearchParams } from "react-router-dom";
 import Shell, { M } from "../../components/Shell";
 import EmptyState, { TableEmpty } from "../../components/EmptyState";
 import ScanStockPanel from "../../components/ScanStockPanel";
-import { api, idempotencyKey, openAuthedDoc } from "../../api/client";
-import { downloadSheet } from "../../lib/downloadSheet";
-import { isoDate } from "../../lib/localDate";
+import { api, downloadAuthed, idempotencyKey, openAuthedDoc } from "../../api/client";
 import { missingBarcodesMessage } from "../../lib/barcodes";
 import { shrinkImageFile } from "../../lib/files";
 import { Product, Supplier, PO, Service, Bundle, Asset, currencySymbol, money } from "./types";
@@ -63,6 +61,8 @@ const sentence = (s?: string | null) => { const h = humanize(s).toLowerCase(); r
 // A date for a history row: a bare shop date as-is, a timestamp in the viewer's clock.
 const dayOf = (v?: string | null) => (!v ? "" : v.length <= 10 ? fmtDay(v) : fmtServerTime(v, { month: "short", day: "numeric", year: "numeric" }));
 // Bulk-bar buttons: compact ghost buttons; Archive reads as danger without shouting.
+const NO_PRODUCT_EXPORT = "Your role can't export products. Ask the owner to turn on “Export products”.";
+const NO_PRODUCT_ARCHIVE = "Your role can't archive products. Ask the owner to turn on “Delete products”.";
 const bulkBtn = "h-8 px-3 rounded-xl border border-slate-200 bg-white text-ink-secondary hover:bg-slate-50 flex items-center gap-1 disabled:opacity-50";
 const bulkDanger = "h-8 px-3 rounded-xl border border-rose-200 bg-white text-rose-700 hover:bg-rose-50 flex items-center gap-1 disabled:opacity-50";
 
@@ -369,12 +369,15 @@ export default function InventoryHub() {
     if (v == null || v.trim() === "" || isNaN(Number(v))) return;
     pBulk("price", { price_pct: Number(v) });
   }
-  function pExport() {
-    const chosen = (products || []).filter((p) => psel.has(p.id));
-    const head = ["Name", "SKU", "MPN", "Barcode", "Unit", "Cost", "Sell", "In stock"];
-    const body = chosen.map((p) => [p.name ?? "", p.sku || p.code || "", p.mpn ?? "", p.barcode ?? "", p.uom || "pcs", Number(p.avg_cost) || Number(p.cost_price) || 0, p.sell_price ?? 0, p.qty_available ?? 0]);
-    downloadSheet([head, ...body], "csv", `products-${isoDate()}`);
+  // F18: built on the server, which checks "Export products", hides cost without cost rights, logs
+  // it and tells the owner (the browser-built CSV skipped all of that).
+  async function pExport() {
+    setPBusy(true);
+    try { await downloadAuthed("/catalog/products/export", { ids: [...psel] }); }
+    catch (e: any) { await alertDialog(e.message || "Couldn't export the selected products. Try again."); }
+    finally { setPBusy(false); }
   }
+  const canExportProducts = can("can_export_products"), canArchiveProducts = can("can_delete_products");
 
   const newBtn = (label: string, kind: DrawerKind) => (
     <button onClick={() => setDrawer({ kind })} className={primaryBtn}><M n="add" c="text-sm" />{label}</button>
@@ -543,10 +546,10 @@ export default function InventoryHub() {
               <button onClick={() => setBulkAdj(true)} disabled={pBusy} className={bulkBtn}><M n="tune" c="text-sm" />Adjust qty</button>
               <button onClick={pMarkup} disabled={pBusy} className={bulkBtn}><M n="percent" c="text-sm" />Adjust price</button>
               <MoreMenu align="start" label="More bulk actions" items={[
-                { label: "Export CSV", icon: "download", onClick: pExport, disabled: pBusy },
+                { label: "Export", icon: "download", onClick: pExport, disabled: pBusy || !canExportProducts, title: canExportProducts ? undefined : NO_PRODUCT_EXPORT },
                 { label: "Add barcodes", icon: "barcode", onClick: () => pAddBarcodes(true), disabled: pBusy },
               ]} />
-              {can("can_delete_products") && <button onClick={pDelete} disabled={pBusy} className={bulkDanger}><M n="archive" c="text-sm" />Archive</button>}
+              <button onClick={pDelete} disabled={pBusy || !canArchiveProducts} title={canArchiveProducts ? undefined : NO_PRODUCT_ARCHIVE} className={bulkDanger}><M n="archive" c="text-sm" />Archive</button>
               <div className="flex-1" />
               <button aria-label="Clear selection" onClick={pClear} className="px-2 py-1.5 rounded-lg hover:bg-slate-200/60 text-ink-tertiary"><M n="close" c="text-sm" /></button>
             </div>

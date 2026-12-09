@@ -53,13 +53,14 @@ def device_filter(scope: scoping.AccessScope, org_id: str) -> list:
 
 
 async def after_export(db, current, *, what: str, counts: dict, entity_type: str,
-                       entity_id: Optional[str] = None) -> None:
+                       entity_id: Optional[str] = None, action: str = "export.whole_shop") -> None:
     """Activity row + the owner's bell (in the caller's transaction; the caller commits), then
-    `notify_owner_by_email` after the commit."""
+    `notify_owner_by_email` after the commit. Also used by the client and product list exports
+    (F15, F17) with their own `action`."""
     from backend.models import Organisation
     from backend.services import push
     from backend.services.audit import record
-    await record(db, org_id=current.org_id, actor_id=current.id, action="export.whole_shop",
+    await record(db, org_id=current.org_id, actor_id=current.id, action=action,
                  entity_type=entity_type, entity_id=entity_id, diff={"what": what, "counts": counts})
     owner_id = (await db.execute(select(Organisation.owner_id).where(
         Organisation.id == current.org_id))).scalar_one_or_none()
@@ -90,3 +91,11 @@ async def notify_owner_by_email(db, current, counts: dict) -> None:
         await send_direct_email(owner.email, "Tekly: shop data was exported", _sentence(current, counts))
     except Exception:  # noqa: BLE001 — the export happened and is logged; the email is a courtesy
         log.warning("whole-shop export email to the owner failed", exc_info=True)
+
+
+async def logged_export(db, current, *, action: str, what: str, counts: dict, entity_type: str) -> None:
+    """A list export (products, the selected clients): the activity row and the owner's bell,
+    committed, then the owner's email. Call it once the rows are built, before sending the file."""
+    await after_export(db, current, what=what, counts=counts, entity_type=entity_type, action=action)
+    await db.commit()
+    await notify_owner_by_email(db, current, counts)

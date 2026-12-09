@@ -516,6 +516,10 @@ async def _sync_supplier(db: AsyncSession, org_id: str, client: Client) -> None:
         if not has_pos:
             await db.delete(existing)
 
+HAS_HISTORY = ("This contact has history (orders, invoices, payments or devices) and can't be deleted. "
+               "Merge it into another contact instead to preserve the records.")
+
+
 @router.delete("/{client_id}")
 async def delete_client(
     client_id: str,
@@ -524,26 +528,87 @@ async def delete_client(
 ):
     result = await db.execute(select(Client).where(Client.id == client_id, Client.org_id == current.org_id))
     client = result.scalar_one_or_none()
-    if not client:
+    # F13: contact scope is checked here too, not only by the router guard: a contact outside the
+    # caller's scope answers exactly as one that doesn't exist.
+    from backend.services import scoping
+    if not client or not scoping.client_visible(await scoping.scope_for(db, current), client):
         raise HTTPException(404, "Client not found")
     # 144aw: a contact with any history (orders, invoices, payments, devices, ledger, …) must not
     # be hard-deleted — doing so would orphan or cascade financial history and, under enforced FKs,
     # crash with an IntegrityError. Discover every table that references clients.id from the mapper
     # so no new table is ever missed, and refuse if anything points here. Merge is the safe path.
+    if await _clients_with_history(db, [client_id]):
+        raise HTTPException(409, HAS_HISTORY)
+    await _delete_one(db, client)
+    await db.commit()
+    return {"ok": True}
+
+
+class BulkDeleteIn(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=500)
+
+
+SKIP_MESSAGES = {
+    "history": HAS_HISTORY,
+    "not_found": "Not found, or outside your access.",
+}
+
+
+@router.post("/bulk-delete")
+async def bulk_delete_clients(
+    data: BulkDeleteIn,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_delete_clients")),
+):
+    """F16: delete the selected contacts in one server action. Each contact is checked on its own
+    (this shop's, within the caller's contact scope, no history); what can go goes, the rest comes
+    back in `skipped` with the reason, and one activity row records the whole run."""
+    from backend.services import scoping
+    from backend.services.audit import record
+    ids = list(dict.fromkeys(data.ids))          # once each, in the order given
+    found = {c.id: c for c in (await db.execute(select(Client).where(
+        Client.id.in_(ids), Client.org_id == current.org_id))).scalars().all()}
+    scope = await scoping.scope_for(db, current)
+    visible = [i for i in ids if i in found and scoping.client_visible(scope, found[i])]
+    with_history = await _clients_with_history(db, visible)
+    deleted, skipped = [], []
+    for cid in ids:
+        if cid not in visible:
+            skipped.append({"id": cid, "name": None, "reason": "not_found"})
+        elif cid in with_history:
+            skipped.append({"id": cid, "name": found[cid].name, "reason": "history"})
+        else:
+            await _delete_one(db, found[cid])
+            deleted.append(cid)
+    await record(db, org_id=current.org_id, actor_id=current.id, action="client.bulk_delete",
+                 entity_type="client", entity_id=None,
+                 diff={"deleted": deleted, "skipped": [{"id": s["id"], "reason": s["reason"]} for s in skipped]})
+    await db.commit()
+    for s in skipped:
+        s["message"] = SKIP_MESSAGES[s["reason"]]
+    return {"deleted": deleted, "skipped": skipped}
+
+
+async def _clients_with_history(db: AsyncSession, ids: list) -> set:
+    """The ids (of `ids`) that any table points at (orders, invoices, devices, …): one GROUP BY
+    query per referencing column, however many ids."""
+    found: set = set()
+    if not ids:
+        return found
     for cls, col in _client_fk_targets():
         if cls is Client and col == "id":
             continue
-        n = (await db.execute(select(func.count()).select_from(cls)
-             .where(getattr(cls, col) == client_id))).scalar() or 0
-        if n:
-            raise HTTPException(409, "This contact has history (orders, invoices, payments or "
-                                     "devices) and can't be deleted. Merge it into another contact "
-                                     "instead to preserve the records.")
+        c = getattr(cls, col)
+        found.update(r[0] for r in (await db.execute(
+            select(c).where(c.in_(list(ids))).group_by(c))).all())
+    return found
+
+
+async def _delete_one(db: AsyncSession, client: Client) -> None:
+    """Delete a contact already checked for scope and history; its portal links stop working."""
     from backend.services import portal_links
     await portal_links.revoke_all(db, client.id)
     await db.delete(client)
-    await db.commit()
-    return {"ok": True}
 
 @router.post("/{client_id}/devices", status_code=201)
 async def add_device(
@@ -999,20 +1064,43 @@ async def undo_merge(
     return {"ok": True, "restored": len(log.source_snapshots or [])}
 
 
+class ClientExportIn(BaseModel):
+    ids: list[str] = Field(default_factory=list, max_length=5000)
+
+
 @router.get("/export/csv")
 async def export_clients(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_export_clients")),
 ):
     """Export the contact book as CSV (respects the caller's contact scope)."""
+    return await _export_rows(db, current, None)
+
+
+@router.post("/export/csv")
+async def export_selected_clients(
+    data: ClientExportIn,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_export_clients")),
+):
+    """F17: the list's "Export selected", built here (ids in the body) so it gets the same right,
+    contact scope, activity row and owner alert as the whole export. Ids of another shop or
+    outside the caller's scope are left out."""
+    return await _export_rows(db, current, data.ids)
+
+
+async def _export_rows(db: AsyncSession, current: Employee, ids: Optional[list]):
     import csv
     import io
 
     from fastapi.responses import StreamingResponse
 
     from backend.services import scoping
+    from backend.services.whole_export import logged_export
     role = await scoping.role_for(db, current)
     q = select(Client).where(Client.org_id == current.org_id).order_by(Client.name)
+    if ids is not None:
+        q = q.where(Client.id.in_(ids))
     q = scoping.scope_clients(q, role, current)
     rows = (await db.execute(q)).scalars().all()
 
@@ -1022,7 +1110,10 @@ async def export_clients(
     for c in rows:
         w.writerow(safe_row([c.name, c.phone or "", c.email or "", c.address or "",
                              c.source or "", c.balance or 0, c.notes or ""]))
-    buf.seek(0)
+    # F17: every client export is logged and tells the owner (the selection and the whole list)
+    await logged_export(db, current, action="client.export", entity_type="client",
+                        what="selected clients" if ids is not None else "clients",
+                        counts={"clients": len(rows)})
     return StreamingResponse(
         iter([buf.getvalue()]), media_type="text/csv",
         headers={"Content-Disposition": "attachment; filename=clients.csv"})
@@ -1208,17 +1299,18 @@ async def client_payments(
 async def client_communication(
     client_id: str,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_view_chats")),
 ):
     """Build 126 — the contact's Communication tab: every message exchanged with them
     across all channels (whatsapp/sms/email/social/call), newest first, plus who sent
-    each outbound message."""
+    each outbound message.
+
+    F14: it is the client's chats, so it needs "See customer chats" and the contact must be in
+    the caller's scope (checked here as well as by the router guard)."""
     from backend.models import Employee as Emp
     from backend.models import InboxMessage, InboxThread
-    c = (await db.execute(select(Client).where(
-        Client.id == client_id, Client.org_id == current.org_id))).scalar_one_or_none()
-    if not c:
-        raise HTTPException(404, "Contact not found")
+    from backend.services import scoping
+    await scoping.require_client(db, current, client_id)
     threads = (await db.execute(select(InboxThread).where(
         InboxThread.org_id == current.org_id, InboxThread.client_id == client_id))).scalars().all()
     tmap = {t.id: t for t in threads}
