@@ -16,7 +16,7 @@ a role saved after a downgrade isn't refused for an unknown code. Re-running upg
 for roles that already hold the code.
 
 Revision ID: p1c01
-Revises: d1a1
+Revises: p1b01
 """
 import json
 import logging
@@ -25,7 +25,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "p1c01"
-down_revision = "d1a1"
+down_revision = "p1b01"
 branch_labels = None
 depends_on = None
 
