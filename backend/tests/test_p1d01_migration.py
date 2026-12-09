@@ -1,0 +1,79 @@
+"""F15's migration (p1d01): "Export products" is written on every role from "Manage inventory",
+and the downgrade strips it. SQLite, against a database built by the migrations (up, down, up)."""
+import importlib.util
+import itertools
+import json
+import sqlite3
+
+import pytest
+
+from backend.services import permissions as P
+from backend.tests.test_sec_e_migration import ON_PG, VERSIONS, _alembic, _insert
+
+
+def _module():
+    spec = importlib.util.spec_from_file_location("_mig_p1d01", VERSIONS / "p1d01_export_products_right.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_migration_copy_matches_the_service():
+    mig = _module()
+    assert mig.down_revision == "d1a1"
+    assert mig.FOLLOWS == {"can_export_products": P.LATER_FOLLOWS["can_export_products"]} and mig.OPT_IN == P.OPT_IN
+    samples = [{}, {"all": "write"}, {"can_manage_inventory": True}, {"can_manage_inventory": False},
+               {"can_export_products": False, "can_manage_inventory": True},
+               {c: True for c in P.ALL_CODES - {"can_export_products"}},
+               {c: False for c in P.ALL_CODES - {"can_export_products"}}]
+    for perms, explicit in itertools.product(samples, (True, False)):
+        assert mig.grant(perms, explicit) == P.grant_later_codes(perms, explicit, ["can_export_products"])
+
+
+@pytest.mark.skipif(ON_PG, reason="SQLite file database; Postgres runs the same data-only SQL")
+def test_up_down_up(tmp_path):
+    path = tmp_path / "p1d01.db"
+    url = f"sqlite+aiosqlite:///{path}"
+    _alembic(url, "upgrade", "d1a1")
+    con = sqlite3.connect(path)
+    _insert(con, "organisations", {"id": "orgA", "name": "Shop A", "account_id": "acct-A"})
+    roles = {
+        "r-inv": (1, {"can_manage_inventory": True}),
+        "r-noinv": (1, {"can_manage_inventory": False}),
+        "r-set": (1, {"can_manage_inventory": True, "can_export_products": False}),
+        "r-legacy": (0, {}),
+        "r-legacy-off": (0, {"can_manage_inventory": False}),
+        "r-admin": (0, {"all": "write"}),
+    }
+    for rid, (explicit, perms) in roles.items():
+        _insert(con, "roles", {"id": rid, "org_id": "orgA", "name": rid, "perms_explicit": explicit,
+                               "permissions": json.dumps(perms)})
+    con.commit()
+    con.close()
+
+    def perms():
+        c = sqlite3.connect(path)
+        out = {r: json.loads(p) for r, p in c.execute("SELECT id, permissions FROM roles")}
+        c.close()
+        return out
+
+    _alembic(url, "upgrade", "p1d01")
+    up = perms()
+    assert up["r-inv"]["can_export_products"] is True
+    assert up["r-noinv"]["can_export_products"] is False
+    assert up["r-set"]["can_export_products"] is False                # an existing value is kept
+    assert up["r-legacy"] == {}                                       # deny-wins: allowed anyway
+    assert up["r-legacy-off"]["can_export_products"] is False
+    assert up["r-admin"] == {"all": "write"}
+
+    _alembic(url, "downgrade", "d1a1")
+    down = perms()
+    assert all("can_export_products" not in p for p in down.values())
+    assert down["r-inv"] == {"can_manage_inventory": True}
+
+    _alembic(url, "upgrade", "p1d01")
+    again = perms()
+    # r-set's value existed before the code did (a test-only case): the downgrade stripped it, so the
+    # second upgrade writes it from Manage inventory like every other role
+    assert again.pop("r-set")["can_export_products"] is True
+    assert again == {k: v for k, v in up.items() if k != "r-set"}

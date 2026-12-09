@@ -108,3 +108,79 @@ async def test_communication_tab_outside_contact_scope_is_refused_by_the_handler
         await clients_router.client_communication(client_id=cid, db=db, current=me)
     assert e.value.status_code == 403
 
+
+# ── F15 ─────────────────────────────────────────────────────────────────────────────────────────
+async def _product(client, tenant, name, cost=7):
+    r = await client.post("/api/catalog/products", headers=tenant,
+                          json={"name": name, "sell_price": 20, "cost_price": cost})
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+def _sheet_names(content: bytes) -> list:
+    import io
+
+    import openpyxl
+    ws = openpyxl.load_workbook(io.BytesIO(content)).active
+    rows = list(ws.iter_rows(values_only=True))
+    head = list(rows[0])
+    return [r[head.index("Name")] for r in rows[1:]], [r[head.index("Cost price")] for r in rows[1:]]
+
+
+async def test_product_export_requires_can_export_products(client, tenant, shop):
+    await _product(client, tenant, "Screen")
+    h, _ = await shop["staff"]({"can_manage_inventory": True, "can_export_products": False})
+    assert (await client.get("/api/catalog/products/export", headers=h)).status_code == 403
+    assert (await client.post("/api/catalog/products/export", headers=h, json={"ids": []})).status_code == 403
+
+
+async def test_product_export_writes_log_and_alerts_owner(client, tenant, shop, db):
+    await _product(client, tenant, "Screen")
+    h, emp = await shop["staff"]({"can_export_products": True}, name="Pat")
+    emp_id = emp.id
+    r = await client.get("/api/catalog/products/export", headers=h)
+    assert r.status_code == 200, r.text
+    db.expire_all()
+    rows = (await db.execute(select(AuditLog).where(
+        AuditLog.org_id == shop["org_id"], AuditLog.action == "product.export"))).scalars().all()
+    assert len(rows) == 1 and rows[0].actor_id == emp_id and rows[0].diff["counts"] == {"products": 1}
+    bells = (await db.execute(select(StaffNotification).where(
+        StaffNotification.employee_id == shop["owner_id"], StaffNotification.kind == "security.export"))).scalars().all()
+    assert len(bells) == 1 and "Pat" in bells[0].title and "1 products" in bells[0].title
+
+
+async def test_export_selected_products_only_selected_in_org(client, tenant, shop):
+    a = await _product(client, tenant, "Alpha")
+    await _product(client, tenant, "Beta")
+    # another shop's product id is ignored
+    import uuid as _u
+    other = (await client.post("/api/auth/register", json={
+        "org_name": "Other", "name": "O", "email": f"o-{_u.uuid4().hex[:8]}@p1.test", "password": "pw-test-12345"})).json()
+    oh = {"Authorization": f"Bearer {other['access_token']}"}
+    foreign = await _product(client, oh, "Foreign")
+    r = await client.post("/api/catalog/products/export", headers=tenant, json={"ids": [a, foreign]})
+    assert r.status_code == 200, r.text
+    names, _ = _sheet_names(r.content)
+    assert names == ["Alpha"]
+
+
+async def test_product_export_cost_column_still_blank_without_cost_visibility(client, tenant, shop):
+    await _product(client, tenant, "Screen", cost=7)
+    h, _ = await shop["staff"]({"can_export_products": True, "can_view_purchase_price": False})
+    r = await client.get("/api/catalog/products/export", headers=h)
+    assert r.status_code == 200, r.text
+    names, costs = _sheet_names(r.content)
+    assert names == ["Screen"] and costs == [None]
+
+
+async def test_product_export_right_follows_manage_inventory():
+    from types import SimpleNamespace
+
+    from backend.services import permissions as P
+    assert "can_export_products" in P.ALL_CODES
+    inv = SimpleNamespace(permissions={"can_manage_inventory": True}, perms_explicit=True)
+    no_inv = SimpleNamespace(permissions={"can_manage_inventory": False}, perms_explicit=True)
+    assert P.role_allows(inv, "can_export_products") and not P.role_allows(no_inv, "can_export_products")
+    assert P.new_role_permissions("Specialist")["can_export_products"] is True
+    assert P.new_role_permissions(None, {"can_manage_inventory": True})["can_export_products"] is True
+
