@@ -544,6 +544,51 @@ async def delete_client(
     return {"ok": True}
 
 
+class BulkDeleteIn(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=500)
+
+
+SKIP_MESSAGES = {
+    "history": HAS_HISTORY,
+    "not_found": "Not found, or outside your access.",
+}
+
+
+@router.post("/bulk-delete")
+async def bulk_delete_clients(
+    data: BulkDeleteIn,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_delete_clients")),
+):
+    """F16: delete the selected contacts in one server action. Each contact is checked on its own
+    (this shop's, within the caller's contact scope, no history); what can go goes, the rest comes
+    back in `skipped` with the reason, and one activity row records the whole run."""
+    from backend.services import scoping
+    from backend.services.audit import record
+    ids = list(dict.fromkeys(data.ids))          # once each, in the order given
+    found = {c.id: c for c in (await db.execute(select(Client).where(
+        Client.id.in_(ids), Client.org_id == current.org_id))).scalars().all()}
+    scope = await scoping.scope_for(db, current)
+    visible = [i for i in ids if i in found and scoping.client_visible(scope, found[i])]
+    with_history = await _clients_with_history(db, visible)
+    deleted, skipped = [], []
+    for cid in ids:
+        if cid not in visible:
+            skipped.append({"id": cid, "name": None, "reason": "not_found"})
+        elif cid in with_history:
+            skipped.append({"id": cid, "name": found[cid].name, "reason": "history"})
+        else:
+            await _delete_one(db, found[cid])
+            deleted.append(cid)
+    await record(db, org_id=current.org_id, actor_id=current.id, action="client.bulk_delete",
+                 entity_type="client", entity_id=None,
+                 diff={"deleted": deleted, "skipped": [{"id": s["id"], "reason": s["reason"]} for s in skipped]})
+    await db.commit()
+    for s in skipped:
+        s["message"] = SKIP_MESSAGES[s["reason"]]
+    return {"deleted": deleted, "skipped": skipped}
+
+
 async def _clients_with_history(db: AsyncSession, ids: list) -> set:
     """The ids (of `ids`) that any table points at (orders, invoices, devices, …): one GROUP BY
     query per referencing column, however many ids."""
@@ -1042,7 +1087,6 @@ async def export_clients(
     for c in rows:
         w.writerow(safe_row([c.name, c.phone or "", c.email or "", c.address or "",
                              c.source or "", c.balance or 0, c.notes or ""]))
-    buf.seek(0)
     return StreamingResponse(
         iter([buf.getvalue()]), media_type="text/csv",
         headers={"Content-Disposition": "attachment; filename=clients.csv"})

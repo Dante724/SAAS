@@ -184,3 +184,100 @@ async def test_product_export_right_follows_manage_inventory():
     assert P.new_role_permissions("Specialist")["can_export_products"] is True
     assert P.new_role_permissions(None, {"can_manage_inventory": True})["can_export_products"] is True
 
+
+# ── F16 ─────────────────────────────────────────────────────────────────────────────────────────
+async def _with_history(client, tenant, cid):
+    """Give a client history (a job)."""
+    loc = (await client.get("/api/staff/locations", headers=tenant)).json()["items"][0]["id"]
+    r = await client.post("/api/orders", headers=tenant, json={"client_id": cid, "location_id": loc, "complaint": "x"})
+    assert r.status_code in (200, 201), r.text
+
+
+async def test_bulk_delete_partial_never_stops_halfway(client, tenant, shop, db):
+    """Deleting 3 clients where #2 has history deletes #1 and #3 and reports #2 with the reason."""
+    a, b, c = [await shop["new_client"](n) for n in ("One", "Two", "Three")]
+    await _with_history(client, tenant, b)
+    r = await client.post("/api/clients/bulk-delete", headers=tenant, json={"ids": [a, b, c]})
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert sorted(out["deleted"]) == sorted([a, c])
+    assert [(s["id"], s["reason"]) for s in out["skipped"]] == [(b, "history")]
+    assert out["skipped"][0]["name"] == "Two" and "merge" in out["skipped"][0]["message"].lower()
+    assert not await _exists(db, a) and await _exists(db, b) and not await _exists(db, c)
+
+
+async def test_bulk_delete_one_log_row(client, tenant, shop, db):
+    a, b = [await shop["new_client"](n) for n in ("One", "Two")]
+    await _with_history(client, tenant, b)
+    await client.post("/api/clients/bulk-delete", headers=tenant, json={"ids": [a, b]})
+    db.expire_all()
+    rows = (await db.execute(select(AuditLog).where(
+        AuditLog.org_id == shop["org_id"], AuditLog.action == "client.bulk_delete"))).scalars().all()
+    assert len(rows) == 1
+    assert rows[0].diff["deleted"] == [a] and rows[0].diff["skipped"] == [{"id": b, "reason": "history"}]
+
+
+async def test_bulk_delete_requires_can_delete_clients(client, shop, db):
+    h, _ = await shop["staff"]({"can_delete_clients": False, "can_create_clients": True})
+    a = await shop["new_client"]("One")
+    r = await client.post("/api/clients/bulk-delete", headers=h, json={"ids": [a]})
+    assert r.status_code == 403
+    assert await _exists(db, a)
+
+
+async def test_bulk_delete_other_org_and_out_of_scope_ids_skipped(client, shop, db):
+    h, emp = await shop["staff"]({"can_delete_clients": True}, contact_scope="own")
+    mine = await shop["new_client"]("Mine", manager_id=emp.id)
+    theirs = await shop["new_client"]("Theirs")
+    other = (await client.post("/api/auth/register", json={
+        "org_name": "Other", "name": "O", "email": f"o-{uuid.uuid4().hex[:8]}@p1.test", "password": "pw-test-12345"})).json()
+    oh = {"Authorization": f"Bearer {other['access_token']}"}
+    foreign = (await client.post("/api/clients", json={"name": "Foreign"}, headers=oh)).json()["id"]
+    r = await client.post("/api/clients/bulk-delete", headers=h, json={"ids": [mine, theirs, foreign]})
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["deleted"] == [mine]
+    reasons = {s["id"]: s["reason"] for s in out["skipped"]}
+    assert reasons == {theirs: "not_found", foreign: "not_found"}       # never says it exists
+    assert await _exists(db, theirs) and await _exists(db, foreign)
+
+
+async def test_bulk_delete_revokes_portal_links(client, tenant, shop, db):
+    from backend.models import ClientPortalLink
+    a = await shop["new_client"]("One")
+    assert (await client.post(f"/api/clients/{a}/portal-link", headers=tenant)).status_code in (200, 201)
+    r = await client.post("/api/clients/bulk-delete", headers=tenant, json={"ids": [a]})
+    assert r.json()["deleted"] == [a]
+    db.expire_all()
+    left = (await db.execute(select(ClientPortalLink).where(ClientPortalLink.client_id == a))).scalars().all()
+    assert left == []
+
+
+async def test_bulk_delete_at_most_500_ids(client, tenant):
+    r = await client.post("/api/clients/bulk-delete", headers=tenant, json={"ids": [str(i) for i in range(501)]})
+    assert r.status_code == 422
+
+
+async def test_history_check_query_count_constant(shop, db):
+    """One query per referencing column, however many ids."""
+    from sqlalchemy import event
+
+    from backend.routers import clients as clients_router
+    ids = [await shop["new_client"](f"C{i}") for i in range(3)]
+    many = ids + [str(uuid.uuid4()) for _ in range(197)]
+    counts = []
+    for batch in (ids[:1], many):
+        n = 0
+
+        def _count(*_a, **_k):
+            nonlocal n
+            n += 1
+        engine = db.bind.sync_engine
+        event.listen(engine, "before_cursor_execute", _count)
+        try:
+            await clients_router._clients_with_history(db, batch)
+        finally:
+            event.remove(engine, "before_cursor_execute", _count)
+        counts.append(n)
+    assert counts[0] == counts[1] <= 40
+
