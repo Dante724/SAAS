@@ -145,8 +145,10 @@ class Organisation(Base):
     company_note: Mapped[Optional[str]] = mapped_column(Text)
     website: Mapped[Optional[str]] = mapped_column(String(150))
     logo_data: Mapped[Optional[str]] = mapped_column(Text)  # data-URI logo
-    currency: Mapped[str] = mapped_column(String(8), default="₹")
-    currency_code: Mapped[str] = mapped_column(String(8), default="INR")
+    # F8: neutral defaults (REGION_DEFAULTS["other"]); sign-up sets the country's own currency.
+    # Python-side only (no server_default), so changing them needs no migration.
+    currency: Mapped[str] = mapped_column(String(8), default="$")
+    currency_code: Mapped[str] = mapped_column(String(8), default="USD")
     # Build 121: document language + multi-currency support
     document_language: Mapped[Optional[str]] = mapped_column(String(8), default="en")
     currencies_json: Mapped[Optional[dict]] = mapped_column(JSON)   # [{code,symbol,rate,primary}]

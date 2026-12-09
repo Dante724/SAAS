@@ -157,7 +157,7 @@ def _lookup(org: Organisation, code: str) -> Optional[dict]:
     """Legacy fallback: the old ``currencies_json`` list (display-per-base)."""
     if not code:
         return None
-    if code == (org.currency_code or "INR"):   # NULL code = the model's default base
+    if org.currency_code and code.upper() == org.currency_code.upper():   # F8: never assume INR
         return _base(org)
     for c in (org.currencies_json or []):
         if (c.get("code") or "").upper() == code.upper():
