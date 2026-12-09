@@ -130,6 +130,12 @@ def format_money(amount, symbol: Optional[str], code: Optional[str] = None) -> s
     return f"{sym}{num}"
 
 
+async def org_symbol(db: AsyncSession, org_id: str) -> str:
+    """The shop's own money symbol (derived from its code when unset), e.g. for a new supplier."""
+    org = (await db.execute(select(Organisation).where(Organisation.id == org_id))).scalar_one_or_none()
+    return _base(org)["symbol"]
+
+
 async def org_money(db: AsyncSession, org_id: str):
     """A formatter bound to the org's base currency: `fmt(12.5) -> "$12.50"`."""
     org = (await db.execute(select(Organisation).where(Organisation.id == org_id))).scalar_one_or_none()

@@ -508,8 +508,10 @@ async def _sync_supplier(db: AsyncSession, org_id: str, client: Client) -> None:
             existing.phone = client.phone
             existing.email = client.email
         else:
+            from backend.services.currency import org_symbol
             db.add(Supplier(org_id=org_id, client_id=client.id, name=client.name,
-                            phone=client.phone, email=client.email, balance=0))
+                            phone=client.phone, email=client.email, balance=0,
+                            currency=await org_symbol(db, org_id)))
     elif existing:
         has_pos = (await db.execute(select(func.count()).select_from(PurchaseOrder).where(
             PurchaseOrder.supplier_id == existing.id))).scalar() or 0
