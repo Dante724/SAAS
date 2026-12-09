@@ -5,6 +5,9 @@ F2: bulk Restore needs the same right as restoring one job ("Delete orders"); a 
 F3: bulk Set priority takes only 0-2, skips closed jobs and jobs outside the user's scope, and
     needs "Create tickets" like the single route; bulk Assign takes only a listed teammate of this
     shop, writes the assignment audit per job and alerts the person once.
+F4: bulk Create invoice / Group invoice never bill a job twice: a job with a whole-job invoice or
+    any billed line, an estimate, an archived or a dropped job is skipped with the reason, and
+    new_invoice itself refuses a whole-job invoice for a billed job (after its lock).
 """
 import uuid
 
@@ -247,3 +250,130 @@ async def test_bulk_assign_alerts_assignee_once(client, tenant, db, monkeypatch)
     r = await _bulk(client, tenant, ids, "assign", value=emp)
     assert r.status_code == 200 and r.json()["updated"] == 3, r.text
     assert len(calls) == 1 and calls[0]["employee_id"] == emp and calls[0]["kind"] == "job.assigned"
+
+
+# ── F4: a job is never billed twice ─────────────────────────────────────────────────────────────
+
+async def _live_invoices(db, oid) -> list:
+    from backend.services.invoice_money import invoices_for_order
+    db.expire_all()
+    return await invoices_for_order(db, oid)
+
+
+async def _two_lines(client, h):
+    oid = await _order(client, h, price=100)
+    r = await client.post(f"/api/orders/{oid}/lines", headers=h, json={
+        "line_type": "labour", "kind": "service", "description": "Clean", "qty": 1, "unit_price": 40})
+    assert r.status_code in (200, 201), r.text
+    lines = (await client.get(f"/api/orders/{oid}", headers=h)).json()["lines"]
+    return oid, [ln["id"] for ln in lines]
+
+
+async def _part_invoice(client, h, oid, line_ids):
+    r = await client.post(f"/api/cash/orders/{oid}/invoices", headers=h, json={"line_ids": line_ids})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+@pytest.mark.asyncio
+async def test_bulk_group_invoice_skips_already_invoiced_order(client, tenant, db):
+    oid = await _order(client, tenant)
+    assert (await _bulk(client, tenant, [oid], "create_invoice")).json()["updated"] == 1
+    r = await _bulk(client, tenant, [oid], "group_invoice", value="")
+    assert r.status_code == 200, r.text
+    assert r.json()["updated"] == 0
+    assert [s["id"] for s in r.json()["skipped"]] == [oid] and "invoice" in r.json()["skipped"][0]["reason"]
+    assert len(await _live_invoices(db, oid)) == 1
+
+
+@pytest.mark.asyncio
+async def test_bulk_group_invoice_skips_partly_billed_order(client, tenant, db):
+    oid, (first, _second) = await _two_lines(client, tenant)
+    await _part_invoice(client, tenant, oid, [first])
+    for action in ("group_invoice", "create_invoice"):
+        r = await _bulk(client, tenant, [oid], action, value="")
+        assert r.status_code == 200, r.text
+        assert r.json()["updated"] == 0 and [s["id"] for s in r.json()["skipped"]] == [oid], (action, r.text)
+    assert len(await _live_invoices(db, oid)) == 1
+
+
+@pytest.mark.asyncio
+async def test_group_invoice_bills_the_unbilled_jobs_and_reports_the_rest(client, tenant, db):
+    cid = (await client.post("/api/clients", json={"name": "Same"}, headers=tenant)).json()["id"]
+    ids = []
+    for _ in range(3):
+        oid = (await client.post("/api/orders", json={"client_id": cid, "complaint": "x"}, headers=tenant)).json()["id"]
+        ids.append(oid)
+    assert (await _bulk(client, tenant, [ids[1]], "create_invoice")).json()["updated"] == 1
+    r = await _bulk(client, tenant, ids, "group_invoice", value="")
+    assert r.status_code == 200 and r.json()["updated"] == 1, r.text
+    assert [s["id"] for s in r.json()["skipped"]] == [ids[1]]
+    grouped = await _live_invoices(db, ids[0])
+    assert len(grouped) == 1 and grouped == await _live_invoices(db, ids[2])
+    assert len(await _live_invoices(db, ids[1])) == 1
+
+
+@pytest.mark.asyncio
+async def test_bulk_invoice_skips_estimates_archived_and_dropped_with_reasons(client, tenant, db):
+    cid = (await client.post("/api/clients", json={"name": "Mix"}, headers=tenant)).json()["id"]
+    est = (await client.post("/api/orders", headers=tenant,
+                             json={"client_id": cid, "complaint": "q", "is_estimate": True})).json()["id"]
+    arch = (await client.post("/api/orders", json={"client_id": cid, "complaint": "a"}, headers=tenant)).json()["id"]
+    assert (await _bulk(client, tenant, [arch], "archive", reason="x")).json()["updated"] == 1
+    drop = (await client.post("/api/orders", json={"client_id": cid, "complaint": "d"}, headers=tenant)).json()["id"]
+    r = await client.patch(f"/api/orders/{drop}/status", headers=tenant,
+                           json={"status": "dropped", "reason": "Never came back"})
+    assert r.status_code == 200, r.text
+    ok = (await client.post("/api/orders", json={"client_id": cid, "complaint": "ok"}, headers=tenant)).json()["id"]
+    for action in ("create_invoice", "group_invoice"):
+        r = await _bulk(client, tenant, [est, arch, drop], action, value="")
+        assert r.status_code == 200 and r.json()["updated"] == 0, (action, r.text)
+        reasons = {s["id"]: s["reason"].lower() for s in r.json()["skipped"]}
+        assert "estimate" in reasons[est] and "archived" in reasons[arch] and "dropped" in reasons[drop], reasons
+    for oid in (est, arch, drop):
+        assert await _live_invoices(db, oid) == []
+    r = await _bulk(client, tenant, [ok], "create_invoice")
+    assert r.json()["updated"] == 1 and r.json()["skipped"] == []
+
+
+@pytest.mark.asyncio
+async def test_closed_done_job_stays_invoiceable(client, tenant, db):
+    oid = await _order(client, tenant)
+    await _closed(db, oid)
+    r = await _bulk(client, tenant, [oid], "create_invoice")
+    assert r.status_code == 200 and r.json()["updated"] == 1, r.text
+
+
+@pytest.mark.asyncio
+async def test_whole_order_invoice_refused_when_a_partial_exists(client, tenant, db):
+    from backend.services.invoice_money import AlreadyInvoiced, new_invoice
+    oid, (first, _second) = await _two_lines(client, tenant)
+    part = await _part_invoice(client, tenant, oid, [first])
+    o = (await db.execute(select(Order).where(Order.id == oid))).scalar_one()
+    with pytest.raises(AlreadyInvoiced) as e:
+        await new_invoice(db, org_id=o.org_id, orders=[o])
+    assert part["invoice_number"] in str(e.value.detail)
+    await db.rollback()
+
+
+@pytest.mark.asyncio
+async def test_whole_order_invoice_refused_when_a_whole_one_exists(client, tenant, db):
+    from backend.services.invoice_money import AlreadyInvoiced, new_invoice
+    oid = await _order(client, tenant)
+    assert (await _bulk(client, tenant, [oid], "create_invoice")).json()["updated"] == 1
+    o = (await db.execute(select(Order).where(Order.id == oid))).scalar_one()
+    with pytest.raises(AlreadyInvoiced):
+        await new_invoice(db, org_id=o.org_id, orders=[o])
+    await db.rollback()
+
+
+@pytest.mark.asyncio
+async def test_part_invoicing_still_bills_the_rest(client, tenant, db):
+    """Line-split billing (cash.py sub-invoices) is untouched: line by line, then "bill the rest"."""
+    oid, (first, second) = await _two_lines(client, tenant)
+    await _part_invoice(client, tenant, oid, [first])
+    rest = await _part_invoice(client, tenant, oid, [])
+    assert len(await _live_invoices(db, oid)) == 2
+    again = await client.post(f"/api/cash/orders/{oid}/invoices", headers=tenant, json={"line_ids": [second]})
+    assert again.status_code == 409, again.text
+    assert rest["total"] > 0

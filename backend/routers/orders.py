@@ -814,6 +814,26 @@ async def bulk_action(
     orders = [o for o in orders if await _scoping.can_view_order(db, current, o)]
     from backend.routers.feed import log_system_event
     n, skipped, assigned = 0, [], []
+    if data.action in ("create_invoice", "group_invoice"):
+        # F4: lock every selected job up front, in id order (two runs over the same jobs queue
+        # instead of deadlocking), then decide what can be billed under those locks. A job that is
+        # already billed (whole or any line), an estimate, archived or dropped is skipped with the
+        # reason. new_invoice re-checks under its own lock, the last word against double billing.
+        from backend.services.invoice_money import AlreadyInvoiced, lock_order, new_invoice, not_invoiceable
+        pos = {oid: i for i, oid in enumerate(data.order_ids)}
+        orders.sort(key=lambda o: pos.get(o.id, 0))         # invoices list the jobs as selected
+        for o in sorted(orders, key=lambda o: o.id):
+            await lock_order(db, o.id)
+        billable = []
+        for o in orders:
+            why = await not_invoiceable(db, o)
+            if why:
+                skipped.append({"id": o.id, "reason": why})
+            elif data.action == "group_invoice" and not o.client_id:
+                skipped.append({"id": o.id, "reason": "No customer on this job to group by"})
+            else:
+                billable.append(o)
+        orders = billable
     for o in orders:
         if data.action == "group_invoice":
             continue                       # handled in a batch after the loop
@@ -832,11 +852,12 @@ async def bulk_action(
         elif data.action == "set_priority":
             await _change_priority(db, current, o, int(data.value))
         elif data.action == "create_invoice":
-            from backend.services.invoice_money import invoices_for_order, new_invoice
-            # skip if order already has a live invoice (a cancelled one doesn't count)
-            if await invoices_for_order(db, o.id):
+            try:
+                async with db.begin_nested():
+                    inv = await new_invoice(db, org_id=current.org_id, orders=[o])
+            except AlreadyInvoiced as e:
+                skipped.append({"id": o.id, "reason": e.detail})
                 continue
-            inv = await new_invoice(db, org_id=current.org_id, orders=[o])
             await log_system_event(db, current.org_id, "order", o.id,
                                    f"Invoice {inv.invoice_number} created (bulk)")
         else:
@@ -847,24 +868,28 @@ async def bulk_action(
         # One invoice per client, combining all their selected orders — the "one bill for
         # several jobs" case. Orders must share a client; we group by client_id.
         from collections import defaultdict
-
-        from backend.services.invoice_money import new_invoice
         by_client: dict = defaultdict(list)
         for o in orders:
-            if o.client_id:
-                by_client[o.client_id].append(o)
+            by_client[o.client_id].append(o)
         made = 0
         for client_id, grp in by_client.items():
             # Links every job (so a payment credits each and the invoice lists all their lines)
             # and applies their deposits.
-            inv = await new_invoice(db, org_id=current.org_id, orders=grp, client_id=client_id)
+            try:
+                async with db.begin_nested():
+                    inv = await new_invoice(db, org_id=current.org_id, orders=grp, client_id=client_id)
+            except AlreadyInvoiced as e:
+                skipped.extend({"id": o.id, "reason": e.detail} for o in grp)
+                continue
             for o in grp:
                 await log_system_event(db, current.org_id, "order", o.id,
                                        f"Added to group invoice {inv.invoice_number}")
             made += 1
         await db.commit()
-        return {"ok": True, "updated": made,
-                "message": f"Created {made} group invoice{'s' if made != 1 else ''}"}
+        msg = f"Created {made} group invoice{'s' if made != 1 else ''}"
+        if skipped:
+            msg += f", skipped {len(skipped)}"
+        return {"ok": True, "updated": made, "skipped": skipped, "message": msg}
 
     await db.commit()
     if assigned and data.value and data.value != current.id:
