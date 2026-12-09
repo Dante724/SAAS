@@ -119,7 +119,7 @@ _BULK_VERBS = {   # F1: the one summary line of a bulk run (services/bulk_log.re
     "set_priority": "set priority {label} on {jobs}",
     "set_status": "moved {jobs} to {label}",
     "create_invoice": "invoiced {jobs}",
-    "group_invoice": "made {n} group invoice{s}",
+    "group_invoice": "put {jobs} on group invoices",
 }
 
 
@@ -129,8 +129,7 @@ def _bulk(row, who, ctx) -> str:
     act = diff.get("action") or ""
     label = diff.get("label") or diff.get("value") or ("nobody" if act == "assign" else "")
     verb = _BULK_VERBS.get(act, act.replace("_", " ") + " {jobs}")
-    text = f"{who} " + verb.format(jobs=f"{n} job{'' if n == 1 else 's'}", n=n, s="" if n == 1 else "s",
-                                   label=label) + " in one go"
+    text = f"{who} " + verb.format(jobs=f"{n} job{'' if n == 1 else 's'}", label=label) + " in one go"
     skipped = int(diff.get("skipped_count") or 0)
     return text + (f" ({skipped} skipped)" if skipped else "")
 

@@ -110,7 +110,7 @@ def test_bulk_row_reads_as_a_sentence():
     assert render(row({"action": "create_invoice", "count": 5, "skipped_count": 0}), names, True) \
         == "Anna invoiced 5 jobs in one go"
     assert render(row({"action": "group_invoice", "count": 2, "skipped_count": 0}), names, True) \
-        == "Anna made 2 group invoices in one go"
+        == "Anna put 2 jobs on group invoices in one go"
 
 
 def test_audit_log_has_a_request_id_index():

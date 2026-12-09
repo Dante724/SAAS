@@ -706,12 +706,48 @@ async def _order_facets(db, current, role, status, flt) -> dict:
             "open_jobs": open_jobs}
 
 
+BulkAction = Literal["set_status", "assign", "set_priority", "create_invoice", "group_invoice", "archive", "restore"]
+
+
 class BulkActionIn(BaseModel):
-    order_ids: List[str]
-    action: str            # set_status | assign | set_priority | create_invoice | group_invoice | archive | restore
+    order_ids: List[str] = Field(max_length=500)    # F5: the bulk cap (services/bulk_log.MAX_IDS)
+    action: BulkAction     # F5: anything else is refused (422) before a job is touched
     value: Optional[str] = None
     reason: Optional[str] = None   # 144-G: archive reason; also the cancellation reason for set_status
     refund: bool = True            # 144-G: refund payments when bulk-archiving
+
+
+def _http_reason(e: HTTPException) -> str:
+    return e.detail.get("message") if isinstance(e.detail, dict) else e.detail
+
+
+async def _bulk_one(db, current, oid: str, skipped: list, fn, *, own_commit: bool) -> bool:
+    """F5: one job of a bulk run, saved on its own, so one failure neither stops nor undoes the rest.
+
+    own_commit: the single-job helpers behind status change, archive and restore commit inside
+    themselves (which would end a savepoint), so the job is committed here and a failure rolls back
+    just that job and re-loads the signed-in employee. Otherwise (invoices, assign, priority) the
+    job runs in a savepoint and the run commits once, so the locks it took up front hold to the end.
+    Returns whether the job was saved; a failure goes to ``skipped`` with its reason."""
+    try:
+        if own_commit:
+            await fn()
+            await db.commit()
+        else:
+            async with db.begin_nested():
+                await fn()
+        return True
+    except Exception as e:  # noqa: BLE001 — one job's failure must not stop the run
+        if isinstance(e, HTTPException):
+            reason = _http_reason(e)
+        else:
+            logging.getLogger("tekly").exception("bulk action: order %s failed", oid)
+            reason = "Couldn't be saved, so nothing changed on this job"
+        if own_commit:
+            await db.rollback()
+            await db.refresh(current)
+        skipped.append({"id": oid, "reason": reason})
+        return False
 
 
 @router.post("/bulk")
@@ -722,59 +758,56 @@ async def bulk_action(
 ):
     if not data.order_ids:
         raise HTTPException(400, "No orders selected")
+    ids = list(dict.fromkeys(data.order_ids))     # the same job twice is one job
     # Bulk actions need the same permission as doing it to one order.
     _bulk_perm = {"assign": "can_assign_staff", "create_invoice": "can_create_invoices",
                   "group_invoice": "can_create_invoices"}.get(data.action)
     if _bulk_perm:
         await assert_perm(db, current, _bulk_perm)
 
-    # 144-G: archive / restore are destructive — gate them (default-allow, like require_perm)
-    # and run each through the single-order helper so refunds, commission reversal and audit
-    # all happen exactly as they do for a one-off archive. One bad order is skipped, not fatal.
+    label = None
     if data.action in ("archive", "restore"):
         # F2: the same right as archiving or restoring one job. The hand-rolled role check here
         # skipped anyone with no role, so a role-less invitee could bring deleted jobs back.
         await assert_perm(db, current, "can_delete_orders")
         if data.action == "archive":
             await assert_perm(db, current, "can_delete_tickets")
-        reason = (data.reason or "Bulk delete").strip()
-        done, skipped = 0, []
-        for oid in data.order_ids:
-            try:
-                if data.action == "archive":
-                    await _archive_order(db, current, oid, reason, data.refund)
-                else:
-                    await _restore_order(db, current, oid)
-                done += 1
-            except HTTPException as e:
-                skipped.append({"id": oid, "reason": e.detail.get("message") if isinstance(e.detail, dict) else e.detail})
-        msg = f"{'Archived' if data.action == 'archive' else 'Restored'} {done} order{'s' if done != 1 else ''}"
-        if skipped:
-            msg += f", skipped {len(skipped)}"
-        return {"ok": True, "updated": done, "skipped": skipped, "message": msg}
-
-    # 144-P5 security: bulk set_status must NOT bypass the single-order gates. The old
-    # path assigned ``o.status = data.value`` directly, skipping transition RBAC, the
-    # completion + pending-stock-write-off gates, status_entered_at, audit, ledger,
-    # commissions and notifications. Route each selected order through the SAME helper the
-    # single-order endpoint uses. Best-effort per order: a blocked transition (or a
-    # notification failure, already swallowed inside the helper) is recorded and skipped,
-    # never fatal to the batch.
-    if data.action == "set_status":
+    elif data.action == "set_status":
         if not data.value:
             raise HTTPException(400, "set_status requires a target status")
         # Reject arbitrary strings: the target must be a real, active status for THIS org
         # (or one of the built-in terminal keys the single path also accepts).
         from backend.models import OrderStatus as _OS
-        _valid = set((await db.execute(select(_OS.key).where(
+        _valid = dict((await db.execute(select(_OS.key, _OS.name).where(
             _OS.org_id == current.org_id, _OS.active == True,  # noqa: E712
-            _OS.record_type.in_(("work_order", "estimate"))))).scalars().all())
-        _valid |= {"new", "done", "closed", "delivered"}
-        if data.value not in _valid:
+            _OS.record_type.in_(("work_order", "estimate"))))).all())
+        if data.value not in _valid and data.value not in ("new", "done", "closed", "delivered"):
             raise HTTPException(400, f"Unknown status '{data.value}'")
-        done, skipped = 0, []
-        for oid in data.order_ids:
-            try:
+        label = _valid.get(data.value) or data.value
+    # F3: the single-job rules, checked once up front
+    elif data.action == "set_priority":
+        await assert_perm(db, current, "can_create_tickets")
+        if data.value not in ("0", "1", "2"):
+            raise HTTPException(422, "Priority must be 0 (normal), 1 (high) or 2 (urgent, same day)")
+        label = PRIORITY_NAMES[int(data.value)]
+    elif data.action == "assign":
+        await _assert_listed(db, current.org_id, data.value, "display_in_assignees", "Assignee")
+        label = (await db.execute(select(Employee.name).where(Employee.id == data.value))).scalar() \
+            if data.value else None
+
+    done, skipped = [], []
+    if data.action in ("archive", "restore", "set_status"):
+        # 144-G / 144-P5: each job goes through the single-order helper, so refunds, commission
+        # reversal, transition rights, completion gates, audit and notifications all happen exactly
+        # as they do for one job. Those helpers commit, so each job is its own transaction.
+        reason = (data.reason or "Bulk delete").strip()
+
+        async def one(oid):
+            if data.action == "archive":
+                await _archive_order(db, current, oid, reason, data.refund)
+            elif data.action == "restore":
+                await _restore_order(db, current, oid)
+            else:
                 o = (await db.execute(
                     select(Order).where(Order.id == oid, Order.org_id == current.org_id)
                     .options(selectinload(Order.client), selectinload(Order.device),
@@ -782,46 +815,56 @@ async def bulk_action(
                              selectinload(Order.lines))
                 )).scalar_one_or_none()
                 if not o:
-                    skipped.append({"id": oid, "reason": "Order not found"})
-                    continue
-                await _apply_status_change(db, current, o, data.value, note="Bulk update",
-                                           reason=getattr(data, "reason", None))
-                done += 1
-            except HTTPException as e:
-                await db.rollback()
-                skipped.append({"id": oid, "reason": e.detail.get("message") if isinstance(e.detail, dict) else e.detail})
-        msg = f"Updated {done} order{'s' if done != 1 else ''}"
+                    raise HTTPException(404, "Order not found")
+                await _apply_status_change(db, current, o, data.value, note="Bulk update", reason=data.reason)
+        for oid in ids:
+            if await _bulk_one(db, current, oid, skipped, lambda oid=oid: one(oid), own_commit=True):
+                done.append(oid)
+        n = len(done)
+        if data.action == "set_status":
+            msg = f"Updated {n} order{'s' if n != 1 else ''}"
+        else:
+            msg = f"{'Archived' if data.action == 'archive' else 'Restored'} {n} order{'s' if n != 1 else ''}"
         if skipped:
             msg += f", skipped {len(skipped)}"
-        return {"ok": True, "updated": done, "skipped": skipped, "message": msg}
+        out = {"ok": True, "updated": n, "skipped": skipped, "message": msg}
+    else:
+        out = await _bulk_in_one_transaction(db, current, data, ids, done, skipped)
 
-    # F3: the single-job rules, checked once up front
-    if data.action == "set_priority":
-        await assert_perm(db, current, "can_create_tickets")
-        if data.value not in ("0", "1", "2"):
-            raise HTTPException(422, "Priority must be 0 (normal), 1 (high) or 2 (urgent, same day)")
-    elif data.action == "assign":
-        await _assert_listed(db, current.org_id, data.value, "display_in_assignees", "Assignee")
+    # F1/F5: exactly one summary line per run, in its own transaction after the jobs, so it is
+    # written even when some of them failed.
+    from backend.services.bulk_log import record_bulk
+    await record_bulk(db, org_id=current.org_id, actor_id=current.id, action=data.action, done=done,
+                      skipped=skipped, value=data.value, label=label,
+                      reason=(data.reason or "Bulk delete").strip() if data.action == "archive" else data.reason)
+    await db.commit()
+    return out
 
-    result = await db.execute(
-        select(Order).where(Order.id.in_(data.order_ids), Order.org_id == current.org_id)
-        .options(selectinload(Order.client), selectinload(Order.assigned_to))
-    )
-    orders = result.scalars().all()
-    # M3: a role limited to its own jobs can't reach colleagues' jobs through a bulk action
-    # (each single-order route already enforces this via _guard_order_access).
+
+async def _bulk_in_one_transaction(db, current, data, ids, done: list, skipped: list) -> dict:
+    """Assign, priority and invoices: each job in a savepoint, one commit for the run."""
+    loaded = {o.id: o for o in (await db.execute(
+        select(Order).where(Order.id.in_(ids), Order.org_id == current.org_id)
+        .options(selectinload(Order.client), selectinload(Order.assigned_to)))).scalars().all()}
+    # M3: a role limited to its own jobs can't reach colleagues' jobs through a bulk action (each
+    # single-order route enforces this via _guard_order_access). Another shop's job, or one out of
+    # reach, reads as not found.
     from backend.services import scoping as _scoping
-    orders = [o for o in orders if await _scoping.can_view_order(db, current, o)]
+    orders = []
+    for oid in ids:
+        o = loaded.get(oid)
+        if o is None or not await _scoping.can_view_order(db, current, o):
+            skipped.append({"id": oid, "reason": "Order not found"})
+        else:
+            orders.append(o)
     from backend.routers.feed import log_system_event
-    n, skipped, assigned = 0, [], []
+
     if data.action in ("create_invoice", "group_invoice"):
         # F4: lock every selected job up front, in id order (two runs over the same jobs queue
         # instead of deadlocking), then decide what can be billed under those locks. A job that is
         # already billed (whole or any line), an estimate, archived or dropped is skipped with the
         # reason. new_invoice re-checks under its own lock, the last word against double billing.
-        from backend.services.invoice_money import AlreadyInvoiced, lock_order, new_invoice, not_invoiceable
-        pos = {oid: i for i, oid in enumerate(data.order_ids)}
-        orders.sort(key=lambda o: pos.get(o.id, 0))         # invoices list the jobs as selected
+        from backend.services.invoice_money import lock_order, new_invoice, not_invoiceable
         for o in sorted(orders, key=lambda o: o.id):
             await lock_order(db, o.id)
         billable = []
@@ -833,68 +876,58 @@ async def bulk_action(
                 skipped.append({"id": o.id, "reason": "No customer on this job to group by"})
             else:
                 billable.append(o)
-        orders = billable
-    for o in orders:
         if data.action == "group_invoice":
-            continue                       # handled in a batch after the loop
+            # One invoice per client, combining all their selected orders: the "one bill for several
+            # jobs" case. It links every job (a payment credits each, the invoice lists all their
+            # lines) and applies their deposits.
+            from collections import defaultdict
+            by_client: dict = defaultdict(list)
+            for o in billable:
+                by_client[o.client_id].append(o)
+            made = 0
+            for client_id, grp in by_client.items():
+                async def group(grp=grp, client_id=client_id):
+                    inv = await new_invoice(db, org_id=current.org_id, orders=grp, client_id=client_id)
+                    for o in grp:
+                        await log_system_event(db, current.org_id, "order", o.id,
+                                               f"Added to group invoice {inv.invoice_number}")
+                failed = []
+                if await _bulk_one(db, current, grp[0].id, failed, group, own_commit=False):
+                    done.extend(o.id for o in grp)
+                    made += 1
+                else:
+                    skipped.extend({"id": o.id, "reason": failed[0]["reason"]} for o in grp)
+            await db.commit()
+            msg = f"Created {made} group invoice{'s' if made != 1 else ''}"
+            if skipped:
+                msg += f", skipped {len(skipped)}"
+            return {"ok": True, "updated": made, "skipped": skipped, "message": msg}
+        orders = billable
+
+    changed = set()
+
+    async def one(o):
         if data.action in ("assign", "set_priority"):
-            try:
-                await _guard_editable(db, o, current)    # a closed job changes as it would on its own
-            except HTTPException as e:
-                skipped.append({"id": o.id, "reason": e.detail})
-                continue
+            await _guard_editable(db, o, current)    # a closed job changes as it would on its own
         if data.action == "assign":
             new = data.value or None
             if new != o.assigned_to_id:
                 await _audit_assignment(db, current, o, "assigned_to_id", o.assigned_to_id, new)
                 o.assigned_to_id = new
-                assigned.append(o)
+                changed.add(o.id)
         elif data.action == "set_priority":
             await _change_priority(db, current, o, int(data.value))
-        elif data.action == "create_invoice":
-            try:
-                async with db.begin_nested():
-                    inv = await new_invoice(db, org_id=current.org_id, orders=[o])
-            except AlreadyInvoiced as e:
-                skipped.append({"id": o.id, "reason": e.detail})
-                continue
-            await log_system_event(db, current.org_id, "order", o.id,
-                                   f"Invoice {inv.invoice_number} created (bulk)")
-        else:
-            raise HTTPException(400, "Unknown action")
-        n += 1
-
-    if data.action == "group_invoice":
-        # One invoice per client, combining all their selected orders — the "one bill for
-        # several jobs" case. Orders must share a client; we group by client_id.
-        from collections import defaultdict
-        by_client: dict = defaultdict(list)
-        for o in orders:
-            by_client[o.client_id].append(o)
-        made = 0
-        for client_id, grp in by_client.items():
-            # Links every job (so a payment credits each and the invoice lists all their lines)
-            # and applies their deposits.
-            try:
-                async with db.begin_nested():
-                    inv = await new_invoice(db, org_id=current.org_id, orders=grp, client_id=client_id)
-            except AlreadyInvoiced as e:
-                skipped.extend({"id": o.id, "reason": e.detail} for o in grp)
-                continue
-            for o in grp:
-                await log_system_event(db, current.org_id, "order", o.id,
-                                       f"Added to group invoice {inv.invoice_number}")
-            made += 1
-        await db.commit()
-        msg = f"Created {made} group invoice{'s' if made != 1 else ''}"
-        if skipped:
-            msg += f", skipped {len(skipped)}"
-        return {"ok": True, "updated": made, "skipped": skipped, "message": msg}
-
+        else:   # create_invoice
+            inv = await new_invoice(db, org_id=current.org_id, orders=[o])
+            await log_system_event(db, current.org_id, "order", o.id, f"Invoice {inv.invoice_number} created (bulk)")
+    for o in orders:
+        if await _bulk_one(db, current, o.id, skipped, lambda o=o: one(o), own_commit=False):
+            done.append(o.id)
     await db.commit()
+    assigned = [o for o in orders if o.id in changed and o.id in done]
     if assigned and data.value and data.value != current.id:
         await _alert_assignee_of(db, current, assigned, data.value)
-    return {"ok": True, "updated": n, "skipped": skipped}
+    return {"ok": True, "updated": len(done), "skipped": skipped}
 
 
 async def _order_side_effect(db: AsyncSession, order: Order, label: str, fn, *reload) -> None:

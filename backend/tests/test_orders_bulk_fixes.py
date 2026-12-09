@@ -5,9 +5,6 @@ F2: bulk Restore needs the same right as restoring one job ("Delete orders"); a 
 F3: bulk Set priority takes only 0-2, skips closed jobs and jobs outside the user's scope, and
     needs "Create tickets" like the single route; bulk Assign takes only a listed teammate of this
     shop, writes the assignment audit per job and alerts the person once.
-F4: bulk Create invoice / Group invoice never bill a job twice: a job with a whole-job invoice or
-    any billed line, an estimate, an archived or a dropped job is skipped with the reason, and
-    new_invoice itself refuses a whole-job invoice for a billed job (after its lock).
 """
 import uuid
 
@@ -377,3 +374,135 @@ async def test_part_invoicing_still_bills_the_rest(client, tenant, db):
     again = await client.post(f"/api/cash/orders/{oid}/invoices", headers=tenant, json={"line_ids": [second]})
     assert again.status_code == 409, again.text
     assert rest["total"] > 0
+
+
+# ── F5: bulk hardening ──────────────────────────────────────────────────────────────────────────
+
+async def _open_status(db, oid) -> str:
+    """An active open work-order status other than "new" (no close gates)."""
+    from backend.models import OrderStatus
+    org = (await db.execute(select(Order.org_id).where(Order.id == oid))).scalar_one()
+    return (await db.execute(select(OrderStatus.key).where(
+        OrderStatus.org_id == org, OrderStatus.record_type == "work_order", OrderStatus.active == True,  # noqa: E712
+        OrderStatus.status_group.notin_(("closed", "dropped")), OrderStatus.key != "new")
+        .order_by(OrderStatus.key))).scalars().first()
+
+
+async def _summaries(db, ids=None):
+    from backend.models import AuditLog
+    db.expire_all()
+    rows = (await db.execute(select(AuditLog).where(AuditLog.action == "order.bulk"))).scalars().all()
+    if ids is None:
+        return rows
+    want = set(ids)
+    return [r for r in rows if want & set((r.diff or {}).get("ids", []) + [s["id"] for s in (r.diff or {})
+                                                                            .get("skipped", [])])]
+
+
+@pytest.mark.asyncio
+async def test_bulk_rejects_more_than_500_ids(client, tenant, db):
+    oid = await _order(client, tenant)
+    r = await _bulk(client, tenant, [oid] + [str(uuid.uuid4()) for _ in range(500)], "set_priority", value="2")
+    assert r.status_code == 422, r.text
+    assert (await _priority(db, oid)) in (0, None)
+    r = await _bulk(client, tenant, [oid] + [str(uuid.uuid4()) for _ in range(499)], "set_priority", value="2")
+    assert r.status_code == 200, r.text
+    assert await _priority(db, oid) == 2
+
+
+@pytest.mark.asyncio
+async def test_bulk_unknown_action_is_422_and_changes_nothing(client, tenant, db):
+    oid = await _order(client, tenant)
+    r = await _bulk(client, tenant, [oid], "delete_everything")
+    assert r.status_code == 422, r.text
+    assert await _summaries(db, [oid]) == []
+
+
+@pytest.mark.asyncio
+async def test_bulk_status_failure_keeps_earlier_successes(client, tenant, db, monkeypatch):
+    """Each job is saved on its own: a job that fails half-way (an unexpected error after it
+    already changed something) is rolled back alone, the jobs before it stay saved and the jobs
+    after it still run."""
+    from backend.routers import orders as orders_router
+    a, bad, c = [await _order(client, tenant) for _ in range(3)]
+    real = orders_router._apply_status_change
+
+    async def flaky(db_, current, o, *args, **kw):
+        if o.id == bad:
+            o.priority = 2                      # a write that must not survive
+            await db_.flush()
+            raise RuntimeError("boom")
+        return await real(db_, current, o, *args, **kw)
+    monkeypatch.setattr(orders_router, "_apply_status_change", flaky)
+    r = await _bulk(client, tenant, [a, bad, c], "set_status", value=await _open_status(db, a))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["updated"] == 2 and [s["id"] for s in body["skipped"]] == [bad], body
+    db.expire_all()
+    got = {o.id: o for o in (await db.execute(select(Order).where(Order.id.in_([a, bad, c])))).scalars()}
+    assert got[a].status == got[c].status != "new"
+    assert got[bad].status == "new" and got[bad].priority in (0, None)
+
+
+@pytest.mark.asyncio
+async def test_record_bulk_written_once_after_loop_even_if_items_fail(client, tenant, db):
+    ok = await _order(client, tenant)
+    gone = str(uuid.uuid4())
+    r = await _bulk(client, tenant, [ok, gone], "archive", reason="Tidy")
+    assert r.status_code == 200 and r.json()["updated"] == 1, r.text
+    (row,) = await _summaries(db, [ok])
+    assert row.diff["action"] == "archive" and row.diff["ids"] == [ok]
+    assert row.diff["skipped"] == [{"id": gone, "reason": "Order not found"}] and row.reason == "Tidy"
+
+
+async def _setup_for(client, tenant, db, action):
+    """One job ready for this action, and the request body's extras."""
+    oid = await _order(client, tenant)
+    if action == "restore":
+        assert (await _bulk(client, tenant, [oid], "archive", reason="x")).status_code == 200
+    extra = {"set_priority": {"value": "1"}, "archive": {"reason": "x"}, "group_invoice": {"value": ""},
+             "assign": {"value": (await _me(client, tenant))["id"]}}.get(action, {})
+    if action == "set_status":
+        extra = {"value": await _open_status(db, oid)}
+    return oid, extra
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["set_status", "assign", "set_priority", "create_invoice", "group_invoice",
+                                    "archive", "restore"])
+async def test_every_bulk_action_writes_exactly_one_bulk_log_row(client, tenant, db, action):
+    oid, extra = await _setup_for(client, tenant, db, action)
+    before = len(await _summaries(db, [oid]))
+    r = await _bulk(client, tenant, [oid], action, **extra)
+    assert r.status_code == 200, r.text
+    rows = await _summaries(db, [oid])
+    assert len(rows) == before + 1, [x.diff for x in rows]
+    assert any(x.diff["action"] == action for x in rows)
+
+
+@pytest.mark.asyncio
+async def test_bulk_summary_shares_the_request_id_with_the_job_rows(client, tenant, db):
+    from backend.models import AuditLog
+    oid = await _order(client, tenant)
+    assert (await _bulk(client, tenant, [oid], "archive", reason="Test")).status_code == 200
+    (summary,) = await _summaries(db, [oid])
+    assert summary.request_id
+    same = (await db.execute(select(AuditLog).where(AuditLog.request_id == summary.request_id,
+                                                    AuditLog.entity_id == oid))).scalars().all()
+    assert same, "the job's own change rows carry the run's request id"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["assign", "set_priority", "create_invoice"])
+async def test_bulk_other_org_ids_skipped_not_found(client, tenant, db, action):
+    other = await client.post("/api/auth/register", json={
+        "org_name": "Other", "name": "Eve", "email": f"o-{uuid.uuid4().hex[:8]}@t.dev", "password": "pw-test-12345"})
+    theirs = await _order(client, {"Authorization": f"Bearer {other.json()['access_token']}"})
+    mine = await _order(client, tenant)
+    extra = {"assign": {"value": (await _me(client, tenant))["id"]}, "set_priority": {"value": "2"}}.get(action, {})
+    r = await _bulk(client, tenant, [mine, theirs], action, **extra)
+    assert r.status_code == 200, r.text
+    assert r.json()["updated"] == 1 and r.json()["skipped"] == [{"id": theirs, "reason": "Order not found"}]
+    db.expire_all()
+    o = (await db.execute(select(Order).where(Order.id == theirs))).scalar_one()
+    assert o.assigned_to_id is None and o.priority in (0, None) and await _live_invoices(db, theirs) == []
