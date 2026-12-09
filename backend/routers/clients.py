@@ -516,6 +516,10 @@ async def _sync_supplier(db: AsyncSession, org_id: str, client: Client) -> None:
         if not has_pos:
             await db.delete(existing)
 
+HAS_HISTORY = ("This contact has history (orders, invoices, payments or devices) and can't be deleted. "
+               "Merge it into another contact instead to preserve the records.")
+
+
 @router.delete("/{client_id}")
 async def delete_client(
     client_id: str,
@@ -524,26 +528,42 @@ async def delete_client(
 ):
     result = await db.execute(select(Client).where(Client.id == client_id, Client.org_id == current.org_id))
     client = result.scalar_one_or_none()
-    if not client:
+    # F13: contact scope is checked here too, not only by the router guard: a contact outside the
+    # caller's scope answers exactly as one that doesn't exist.
+    from backend.services import scoping
+    if not client or not scoping.client_visible(await scoping.scope_for(db, current), client):
         raise HTTPException(404, "Client not found")
     # 144aw: a contact with any history (orders, invoices, payments, devices, ledger, …) must not
     # be hard-deleted — doing so would orphan or cascade financial history and, under enforced FKs,
     # crash with an IntegrityError. Discover every table that references clients.id from the mapper
     # so no new table is ever missed, and refuse if anything points here. Merge is the safe path.
+    if await _clients_with_history(db, [client_id]):
+        raise HTTPException(409, HAS_HISTORY)
+    await _delete_one(db, client)
+    await db.commit()
+    return {"ok": True}
+
+
+async def _clients_with_history(db: AsyncSession, ids: list) -> set:
+    """The ids (of `ids`) that any table points at (orders, invoices, devices, …): one GROUP BY
+    query per referencing column, however many ids."""
+    found: set = set()
+    if not ids:
+        return found
     for cls, col in _client_fk_targets():
         if cls is Client and col == "id":
             continue
-        n = (await db.execute(select(func.count()).select_from(cls)
-             .where(getattr(cls, col) == client_id))).scalar() or 0
-        if n:
-            raise HTTPException(409, "This contact has history (orders, invoices, payments or "
-                                     "devices) and can't be deleted. Merge it into another contact "
-                                     "instead to preserve the records.")
+        c = getattr(cls, col)
+        found.update(r[0] for r in (await db.execute(
+            select(c).where(c.in_(list(ids))).group_by(c))).all())
+    return found
+
+
+async def _delete_one(db: AsyncSession, client: Client) -> None:
+    """Delete a contact already checked for scope and history; its portal links stop working."""
     from backend.services import portal_links
     await portal_links.revoke_all(db, client.id)
     await db.delete(client)
-    await db.commit()
-    return {"ok": True}
 
 @router.post("/{client_id}/devices", status_code=201)
 async def add_device(
