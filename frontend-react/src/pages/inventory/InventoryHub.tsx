@@ -41,6 +41,7 @@ import { RowMenu } from "../company/CompanyHub";
 import { loadFailed } from "../../lib/notice";
 import { clickableRow } from "../../lib/clickable";
 import { theadRowClass } from "../../components/Table";
+import LockNote from "../../components/LockNote";
 
 type Tab = "stock" | "devices" | "services" | "bundles" | "purchase-orders"
   | "postings" | "reservations" | "conversions" | "transfers" | "stock-takes" | "write-offs" | "returns" | "bins";
@@ -1021,10 +1022,7 @@ export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCr
           ))}
         </div>
         {denied && (
-          <div role="note" data-testid="reorder-denied" className="mx-5 mt-3 flex items-start gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-ink-secondary">
-            <M n="lock" c="text-sm text-ink-tertiary" />
-            <span>Reorder suggestions need the <b className="font-semibold text-ink-primary">Manage inventory</b> right. Ask a manager, or ask the owner to add it to your role.</span>
-          </div>
+          <LockNote testId="reorder-denied" className="mx-5 mt-3">Reorder suggestions need the <b className="font-semibold text-ink-primary">Manage inventory</b> right. Ask a manager, or ask the owner to add it to your role.</LockNote>
         )}
         <div data-testid="reorder-body" aria-disabled={denied} className={`flex-1 overflow-y-auto p-5 ${denied ? "opacity-50 pointer-events-none select-none" : ""}`}>
           {mode === "min" ? (

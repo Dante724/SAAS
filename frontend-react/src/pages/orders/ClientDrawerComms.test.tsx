@@ -36,10 +36,18 @@ describe("Client drawer › Communications tab", () => {
     expect(urls.some((u) => u.includes("/communication"))).toBe(false);
   });
 
+  it("shows the reason as visible text under the tabs, not only a hover tooltip", async () => {
+    perms.deny = new Set(["can_view_chats"]);
+    drawer();
+    const note = await screen.findByTestId("comms-denied");
+    expect(note).toHaveTextContent("See customer chats");
+  });
+
   it("is available with the right", async () => {
     drawer();
     const tab = await screen.findByRole("tab", { name: "Communications" });
     expect(tab).not.toBeDisabled();
     expect(tab).not.toHaveAttribute("title");
+    expect(screen.queryByTestId("comms-denied")).toBeNull();
   });
 });

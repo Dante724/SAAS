@@ -31,6 +31,7 @@ import { MembershipDrawer } from "../memberships/MembershipsView";
 import { laborText } from "../../lib/labor";
 import { Badge } from "../../components/Card";
 import { theadRowClass } from "../../components/Table";
+import LockNote from "../../components/LockNote";
 import GiftCardsSection from "./GiftCardsSection";
 
 const BASE_TABS = ["General info", "Devices & assets", "Work orders", "Purchases", "Loyalty & payout", "Communications"];
@@ -168,6 +169,8 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
               // F14: the customer's messages need "See customer chats"; greyed with the reason, not hidden
               ...(i === COMMS_TAB && !can("can_view_chats") ? { disabled: true, title: NO_CHATS } : {}),
             }))} />
+          {/* The greyed tab can't be opened, so its reason sits under the tab row in plain sight. */}
+          {!can("can_view_chats") && <LockNote testId="comms-denied" className="mt-2 mb-3 !py-2">Communications needs the <b className="font-semibold text-ink-primary">See customer chats</b> right. Ask the owner to add it to your role.</LockNote>}
         </header>
         <div className="flex-1 overflow-y-auto p-6 bg-canvas space-y-4">
           {tab === 0 ? (

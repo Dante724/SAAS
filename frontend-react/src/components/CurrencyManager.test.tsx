@@ -27,6 +27,19 @@ describe("CurrencyManager", () => {
     expect((screen.getByRole("button", { name: "Rate history" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
+  it("says why in visible text, not only a hover tooltip", async () => {
+    perms.deny.add("can_manage_currencies");
+    render(<CurrencyManager />);
+    const note = await screen.findByRole("note");
+    expect(note.textContent).toContain("Manage currencies and rates");
+  });
+
+  it("shows no lock note with the right", async () => {
+    render(<CurrencyManager />);
+    expect(await screen.findByText("VND")).toBeTruthy();
+    expect(screen.queryByRole("note")).toBeNull();
+  });
+
   it("leaves everything usable with the right, and shows the rate's full precision", async () => {
     render(<CurrencyManager />);
     expect(await screen.findByText("VND")).toBeTruthy();
