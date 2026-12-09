@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { ago } from "../components/DeviceList";
 import { safeNext } from "../lib/safeNext";
+import { clearCurrencySymbol } from "../pages/orders/types";
 import { ArrowLeft, Eye, EyeOff } from "lucide-react";
 import Button from "../components/Button";
 import { AuthShell, Field, FootLink, Notice, Submit, inputCls as input } from "./authUi";
@@ -44,6 +45,7 @@ export default function Login() {
 
   function finish(token: string) {
     localStorage.setItem("ros_tok", token);
+    clearCurrencySymbol();   // F12: the next shop's symbol comes from its own /me
     window.location.replace(safeNext(window.location.search));   // same-site ?next= only (Tekly Go)
   }
 

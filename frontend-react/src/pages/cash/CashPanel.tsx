@@ -7,7 +7,7 @@ import { useMe } from "../../context/Me";
 import NewAccountDrawer, { Account } from "./NewAccountDrawer";
 import CashDrawer from "./CashDrawer";
 import Pager from "../../components/Pager";
-import { currencySymbol, money } from "../orders/types";
+import { accountSymbol, money } from "../orders/types";
 import { promptDialog } from "../../lib/dialog";
 import { todayTotals, txnDirection } from "../../lib/cashStats";
 import { isoDate } from "../../lib/localDate";
@@ -26,7 +26,6 @@ type Txn = { id: string; txn_type?: string; amount?: number; account?: string; a
   split_pending?: boolean; supplier_payment_reversible?: boolean };
 type FlowItem = { id: string; name?: string; direction?: string };
 
-const CCY: Record<string, string> = { INR: "₹", EUR: "€", USD: "$", GBP: "£", AED: "د.إ" };
 const PAY_LABEL: Record<string, string> = { cash: "Cash", card: "Card", bank: "Bank", online: "Online", upi: "UPI" };
 const payLabel = (p?: string) => (p ? PAY_LABEL[p] || (p.charAt(0).toUpperCase() + p.slice(1).replace(/_/g, " ")) : "");
 const KIND_LABEL: Record<string, string> = { income: "Income", expense: "Expense", transfer: "Transfer" };
@@ -77,7 +76,7 @@ export default function CashPanel() {
     } catch (e: any) { flash(`Failed: ${e.message}`); }
   }
 
-  const sym = sel?.currency_code ? (CCY[sel.currency_code] || "") : currencySymbol();
+  const sym = accountSymbol(sel?.currency_code);   // F12: any currency, not a 5-entry map
   // Pagination — 50/page on the server, back to page 1 when the selected account changes.
   const txnTotal = tp.total;
   const pageTxns = txns || [];
@@ -137,7 +136,7 @@ export default function CashPanel() {
                 <div className="w-9 h-9 rounded-full bg-primary text-white flex items-center justify-center shadow-clay-sm shrink-0"><M n={iconFor(a)} c="text-base" /></div>
                 <div className="min-w-0 flex-1">
                   <div className="text-xs font-bold text-ink-primary truncate">{a.name}</div>
-                  <div className="font-mono text-xs font-bold text-ink-secondary">{money(a.balance, a.currency_code ? (CCY[a.currency_code] || "") : currencySymbol())}</div>
+                  <div className="font-mono text-xs font-bold text-ink-secondary">{money(a.balance, accountSymbol(a.currency_code))}</div>
                 </div>
                 <button aria-label="More options" aria-haspopup="menu" aria-expanded={menu === a.id} onClick={(e) => { e.stopPropagation(); setMenu(menu === a.id ? null : a.id); }} className="text-ink-tertiary hover:text-ink-primary p-1 -m-0.5 rounded-md shrink-0"><M n="more_vert" c="text-base" /></button>
                 {menu === a.id && (
