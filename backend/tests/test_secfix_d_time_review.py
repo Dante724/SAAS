@@ -358,7 +358,7 @@ async def test_future_too_long_and_overlapping_entries_are_refused(client, db):
     r = await _add(client, s["MH"], _at(6) + timedelta(hours=1), 120, employee_id=s["tech"])
     assert r.status_code == 409, r.text
     # the API is held to the same rules
-    k = await client.post("/api/api-keys", json={"name": "zap", "scopes": ["read", "write"]}, headers=s["H"])
+    k = await client.post("/api/api-keys", json={"name": "zap", "scopes": ["read", "write"], "password": "pw-test-12345"}, headers=s["H"])
     A = {"Authorization": f"Bearer {k.json()['key']}"}
     r = await client.post("/api/v1/time-entries", headers=A, json={
         "employee_id": s["tech"], "started_at": _iso(_now() - timedelta(minutes=10)), "duration_min": 60})
@@ -405,7 +405,7 @@ async def test_the_owners_own_entries_are_self_approved_and_labelled(client, db)
 
 async def test_api_time_is_a_request_and_clients_still_get_201(client, db):
     s = await _shop(client, db)
-    k = await client.post("/api/api-keys", json={"name": "zap", "scopes": ["read", "write"]}, headers=s["H"])
+    k = await client.post("/api/api-keys", json={"name": "zap", "scopes": ["read", "write"], "password": "pw-test-12345"}, headers=s["H"])
     A = {"Authorization": f"Bearer {k.json()['key']}"}
     r = await client.post("/api/v1/time-entries", headers=A, json={
         "employee_id": s["tech"], "started_at": _iso(_at(3)), "duration_min": 90})
