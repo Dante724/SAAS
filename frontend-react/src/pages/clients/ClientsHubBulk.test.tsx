@@ -1,0 +1,91 @@
+// F18: the Contacts list deletes and exports the selection through the server. One request each
+// (the old browser loop sent a DELETE per contact and stopped at the first error, and the export
+// was built in the browser, skipping the export right and the owner alert). Without the right the
+// button is greyed with the reason (owner rule: grey, don't hide).
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
+import type { ReactNode } from "react";
+
+const perms = { deny: new Set<string>() };
+vi.mock("../../context/Me", () => ({
+  useMe: () => ({ can: (c?: string) => !c || !perms.deny.has(c), me: null, loading: false, fmt: (n: any) => `${n ?? 0}` }),
+  hasFeature: () => true,
+}));
+vi.mock("../../components/Shell", () => ({
+  default: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  M: () => null,
+}));
+const dialogs = vi.hoisted(() => ({ confirm: vi.fn(async () => true), alert: vi.fn(async () => {}) }));
+vi.mock("../../lib/dialog", async (orig) => ({ ...(await orig<any>()), confirmDialog: dialogs.confirm, alertDialog: dialogs.alert }));
+
+import ClientsHub from "./ClientsHub";
+
+type Call = { method: string; url: string; body?: any };
+let calls: Call[] = [];
+let bulkReply: any = { deleted: [], skipped: [] };
+const reply = (body: unknown, type = "application/json") => ({ ok: true, status: 200, statusText: "", headers: new Headers({ "content-type": type }), json: async () => body, text: async () => JSON.stringify(body), blob: async () => new Blob(["x"]) }) as Response;
+const ROWS = [{ id: "a", name: "Ada" }, { id: "b", name: "Bea" }, { id: "c", name: "Cy" }];
+
+beforeEach(() => {
+  calls = []; perms.deny = new Set(); dialogs.confirm.mockClear(); dialogs.alert.mockClear();
+  bulkReply = { deleted: ["a", "c"], skipped: [{ id: "b", name: "Bea", reason: "history", message: "This contact has history … Merge it into another contact instead." }] };
+  vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:x", revokeObjectURL: () => {} }));
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    const method = init?.method || "GET";
+    calls.push({ method, url: String(url), body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    if (String(url).includes("/clients/bulk-delete")) return reply(bulkReply);
+    if (String(url).includes("/clients/export/csv")) return reply("name\n", "text/csv");
+    if (/\/clients(\?|$)/.test(String(url))) return reply({ items: ROWS, total: ROWS.length });
+    return reply({ items: [] });
+  }));
+});
+afterEach(() => vi.unstubAllGlobals());
+
+async function selectAll() {
+  render(<MemoryRouter><ClientsHub /></MemoryRouter>);
+  await screen.findByText("Ada");
+  await userEvent.click(screen.getAllByRole("checkbox")[0]);   // select all
+  return screen.getByText("3 selected").parentElement!;
+}
+
+describe("Contacts › bulk actions", () => {
+  it("bulk delete is a single request", async () => {
+    const bar = await selectAll();
+    await userEvent.click(within(bar).getByRole("button", { name: /Delete/ }));
+    const writes = calls.filter((c) => c.method !== "GET");
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toMatchObject({ method: "POST", body: { ids: ["a", "b", "c"] } });
+    expect(writes[0].url).toContain("/clients/bulk-delete");
+  });
+
+  it("shows what was deleted and what was kept with history", async () => {
+    const bar = await selectAll();
+    await userEvent.click(within(bar).getByRole("button", { name: /Delete/ }));
+    expect(dialogs.alert).toHaveBeenCalledTimes(1);
+    const [text, title] = dialogs.alert.mock.calls[0] as unknown as [string, string];
+    expect(title).toMatch(/kept/i);
+    expect(text).toContain("Deleted 2");
+    expect(text).toContain("Bea");
+    expect(text.toLowerCase()).toContain("merge");
+  });
+
+  it("export selected posts the ids to the server", async () => {
+    const bar = await selectAll();
+    await userEvent.click(within(bar).getByRole("button", { name: /Export/ }));
+    const post = calls.find((c) => c.url.includes("/clients/export/csv"));
+    expect(post).toMatchObject({ method: "POST", body: { ids: ["a", "b", "c"] } });
+  });
+
+  it("export and delete are greyed with the reason without the rights", async () => {
+    perms.deny = new Set(["can_export_clients", "can_delete_clients"]);
+    const bar = await selectAll();
+    const exp = within(bar).getByRole("button", { name: /Export/ });
+    const del = within(bar).getByRole("button", { name: /Delete/ });
+    expect(exp).toBeDisabled();
+    expect(exp).toHaveAttribute("title", expect.stringContaining("Export the client list"));
+    expect(del).toBeDisabled();
+    expect(del).toHaveAttribute("title", expect.stringContaining("Delete and merge clients"));
+  });
+});

@@ -1,0 +1,68 @@
+// F18: the Products list exports the selection through the server (ids in the body), so the
+// "Export products" right, the activity row and the owner alert apply; without a right the button
+// is greyed with the reason (owner rule: grey, don't hide).
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
+import type { ReactNode } from "react";
+
+const perms = { deny: new Set<string>() };
+vi.mock("../../context/Me", async (orig) => ({
+  ...(await orig<any>()),
+  useMe: () => ({ can: (c?: string) => !c || !perms.deny.has(c), me: null, loading: false, fmt: (n: any) => `${n ?? 0}` }),
+  hasFeature: () => true,
+}));
+vi.mock("../../components/Shell", () => ({
+  default: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  M: () => null,
+}));
+
+import InventoryHub from "./InventoryHub";
+
+type Call = { method: string; url: string; body?: any };
+let calls: Call[] = [];
+const reply = (body: unknown, type = "application/json") => ({ ok: true, status: 200, statusText: "", headers: new Headers({ "content-type": type }), json: async () => body, text: async () => JSON.stringify(body), blob: async () => new Blob(["x"]) }) as Response;
+const PRODUCTS = [{ id: "p1", name: "Screen", qty_available: 2, sell_price: 10 }, { id: "p2", name: "Battery", qty_available: 1, sell_price: 5 }];
+
+beforeEach(() => {
+  calls = []; perms.deny = new Set();
+  vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:x", revokeObjectURL: () => {} }));
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    const method = init?.method || "GET";
+    calls.push({ method, url: String(url), body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    if (String(url).includes("/catalog/products/export")) return reply("x", "application/octet-stream");
+    if (/\/catalog\/products(\?|$)/.test(String(url))) return reply({ items: PRODUCTS, total: 2 });
+    return reply({ items: [] });
+  }));
+});
+afterEach(() => vi.unstubAllGlobals());
+
+async function selectBoth() {
+  render(<MemoryRouter><InventoryHub /></MemoryRouter>);
+  await screen.findByText("Screen");
+  await userEvent.click(screen.getByRole("checkbox", { name: "Select all" }));
+  const bar = screen.getByText("2 selected").parentElement!;
+  await userEvent.click(within(bar).getByRole("button", { name: "More bulk actions" }));
+  return bar;
+}
+
+describe("Products › bulk actions", () => {
+  it("export selected posts the ids to the server", async () => {
+    await selectBoth();
+    await userEvent.click(screen.getByRole("menuitem", { name: /Export/ }));
+    const post = calls.find((c) => c.url.includes("/catalog/products/export"));
+    expect(post).toMatchObject({ method: "POST", body: { ids: ["p1", "p2"] } });
+  });
+
+  it("export and archive are greyed with the reason without the rights", async () => {
+    perms.deny = new Set(["can_export_products", "can_delete_products"]);
+    const bar = await selectBoth();
+    const exp = screen.getByRole("menuitem", { name: /Export/ });
+    expect(exp).toBeDisabled();
+    expect(exp).toHaveAttribute("title", expect.stringContaining("Export products"));
+    const archive = within(bar).getByRole("button", { name: /Archive/ });
+    expect(archive).toBeDisabled();
+    expect(archive).toHaveAttribute("title", expect.stringContaining("Delete products"));
+  });
+});
