@@ -11,6 +11,7 @@ from sqlalchemy import select
 
 from backend.models import EmployeeBalanceLedger, StaffNotification, Task
 from backend.services.dates import today_in, utc_to_wall
+from backend.tests.kolkata_shop import tenant  # noqa: F401  F9: these tests run on Kolkata time
 from backend.tests.test_tasks_myday import (
     TZ,
     _bell,

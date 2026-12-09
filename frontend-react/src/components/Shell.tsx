@@ -9,6 +9,7 @@ import { api, getLocationScope, setLocationScope } from "../api/client";
 import { alertDialog } from "../lib/dialog";
 import { t, getLang, setLang, applyDir } from "../i18n";
 import { useMe, NAV_PERM, NAV_FEATURE, hasFeature, type Billing, type Me } from "../context/Me";
+import { clearCurrencySymbol } from "../pages/orders/types";
 import {
   Wrench, Mail, MessageSquare, MessageCircle, Calendar, CalendarRange, Users, User,
   UserPlus, ShoppingCart, Package, Boxes, Landmark, Wallet, BarChart3, Settings as SettingsIcon,
@@ -447,6 +448,7 @@ async function signOut() {
     catch { /* offline: still sign out here */ }
   }
   try { localStorage.removeItem("ros_tok"); } catch { /* ignore */ }
+  clearCurrencySymbol();   // F12: the next shop must not inherit this one's symbol
   window.location.replace("/login");
 }
 

@@ -1002,6 +1002,28 @@ async def update_company(
     # Build 121: the API field is 'currencies' but the column is 'currencies_json'
     if "currencies" in payload:
         org.currencies_json = payload.pop("currencies")
+    # F7: the home currency is fixed once the shop has money in its books; every stored amount is
+    # in it. The settings screen resends every field, so only a real change is checked.
+    from backend.services.currency import base_currency_lock_reason, symbol_contradicts, symbol_for
+    new_code = payload.get("currency_code")
+    if new_code and new_code != (org.currency_code or ""):
+        reason = await base_currency_lock_reason(db, org.id, org.currency_code)
+        if reason:
+            raise problem(409, f"The home currency can't be changed now, because {reason}. Every amount "
+                               f"already recorded is in {org.currency_code or 'the current currency'}, so "
+                               "changing it would make past figures wrong. If it was set up wrong, contact "
+                               "Tekly support.", "currency_code is locked once money exists",
+                          field="currency_code")
+        sent = payload.get("currency")
+        if sent and sent != org.currency and symbol_contradicts(sent, new_code):
+            raise problem(422, f"{sent} isn't the symbol for {new_code}.",
+                          "currency contradicts currency_code", field="currency")
+        if not sent or sent == org.currency:     # the old symbol resent: the new code's own symbol
+            payload["currency"] = symbol_for(new_code)
+    elif payload.get("currency") and payload["currency"] != org.currency \
+            and symbol_contradicts(payload["currency"], org.currency_code):
+        raise problem(422, f"{payload['currency']} isn't the symbol for {org.currency_code}.",
+                      "currency contradicts currency_code", field="currency")
     old_tz = org.timezone
     for k, v in payload.items():
         setattr(org, k, v)
