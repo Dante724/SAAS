@@ -732,12 +732,9 @@ async def bulk_action(
     # and run each through the single-order helper so refunds, commission reversal and audit
     # all happen exactly as they do for a one-off archive. One bad order is skipped, not fatal.
     if data.action in ("archive", "restore"):
-        if current.role_id:
-            from backend.models import Role
-            _role = (await db.execute(select(Role).where(Role.id == current.role_id))).scalar_one_or_none()
-            from backend.services.permissions import role_allows as _ra
-            if _role is None or not _ra(_role, "can_delete_orders"):
-                raise HTTPException(403, "Your role does not allow deleting orders")
+        # F2: the same right as archiving or restoring one job. The hand-rolled role check here
+        # skipped anyone with no role, so a role-less invitee could bring deleted jobs back.
+        await assert_perm(db, current, "can_delete_orders")
         if data.action == "archive":
             await assert_perm(db, current, "can_delete_tickets")
         reason = (data.reason or "Bulk delete").strip()
