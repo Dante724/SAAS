@@ -240,6 +240,10 @@ async def convert_lead(db: AsyncSession, org_id: str, lead: Lead, *, actor: Opti
         db.add(client)
         await db.flush()
     lead.client_id = client.id
+    # F23: where the customer came from (phone, walk-in, Instagram...) goes with them; a source the
+    # contact already has is never overwritten. (The job's own source waits for its column.)
+    if lead.source and not (client.source or "").strip():
+        client.source = lead.source
 
     device_id = None
     if device_for is not None:

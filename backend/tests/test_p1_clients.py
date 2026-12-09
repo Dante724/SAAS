@@ -341,3 +341,38 @@ async def test_whole_client_export_is_logged_too(client, tenant, shop, db):
 async def test_export_selected_at_most_5000_ids(client, tenant):
     r = await client.post("/api/clients/export/csv", headers=tenant, json={"ids": [str(i) for i in range(5001)]})
     assert r.status_code == 422
+
+
+# ── F23 ─────────────────────────────────────────────────────────────────────────────────────────
+async def _lead(client, tenant, **kw):
+    r = await client.post("/api/leads", headers=tenant, json={"name": "Lee", "phone": "+15550101", **kw})
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+async def _source_of(db, cid):
+    db.expire_all()
+    return (await db.execute(select(Client.source).where(Client.id == cid))).scalar_one()
+
+
+async def test_converting_a_phone_inquiry_copies_its_source_to_the_new_client(client, tenant, db):
+    lid = await _lead(client, tenant, source="phone")
+    r = await client.post(f"/api/leads/{lid}/convert", headers=tenant)
+    assert r.status_code == 200, r.text
+    assert await _source_of(db, r.json()["client_id"]) == "phone"
+
+
+async def test_conversion_fills_a_blank_source_on_an_existing_client(client, tenant, shop, db):
+    cid = await shop["new_client"]("Known")
+    lid = await _lead(client, tenant, source="instagram", client_id=cid)
+    r = await client.post(f"/api/leads/{lid}/convert", headers=tenant)
+    assert r.status_code == 200 and r.json()["client_id"] == cid
+    assert await _source_of(db, cid) == "instagram"
+
+
+async def test_conversion_never_overwrites_an_existing_client_source(client, tenant, shop, db):
+    cid = await shop["new_client"]("Known", source="Google ads")
+    lid = await _lead(client, tenant, source="walk_in", client_id=cid)
+    r = await client.post(f"/api/leads/{lid}/convert", headers=tenant)
+    assert r.status_code == 200, r.text
+    assert await _source_of(db, cid) == "Google ads"
