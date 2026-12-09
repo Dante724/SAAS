@@ -64,6 +64,7 @@ const dayOf = (v?: string | null) => (!v ? "" : v.length <= 10 ? fmtDay(v) : fmt
 // Bulk-bar buttons: compact ghost buttons; Archive reads as danger without shouting.
 const NO_PRODUCT_EXPORT = "Your role can't export products. Ask the owner to turn on “Export products”.";
 const NO_PRODUCT_ARCHIVE = "Your role can't archive products. Ask the owner to turn on “Delete products”.";
+const NO_MANAGE_INVENTORY = "Your role can't change stock. Ask the owner to turn on “Manage inventory”.";
 const bulkBtn = "h-8 px-3 rounded-xl border border-slate-200 bg-white text-ink-secondary hover:bg-slate-50 flex items-center gap-1 disabled:opacity-50";
 const bulkDanger = "h-8 px-3 rounded-xl border border-rose-200 bg-white text-rose-700 hover:bg-rose-50 flex items-center gap-1 disabled:opacity-50";
 
@@ -379,6 +380,16 @@ export default function InventoryHub() {
     finally { setPBusy(false); }
   }
   const canExportProducts = can("can_export_products"), canArchiveProducts = can("can_delete_products");
+  // Stock postings and write-offs need "Manage inventory" on the server. Without it the menu item
+  // is greyed, with the reason as a visible line under it (and the full sentence on hover).
+  const canManageInventory = can("can_manage_inventory");
+  const stockItem = (icon: string, label: string, open: () => void) => (
+    <button onClick={() => { setStockMenu(false); open(); }} disabled={!canManageInventory} title={canManageInventory ? undefined : NO_MANAGE_INVENTORY}
+      className={`w-full flex ${canManageInventory ? "items-center" : "items-start"} gap-2 px-3 py-2 text-left hover:bg-slate-50 text-ink-secondary disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-transparent`}>
+      <M n={icon} c="text-sm" />
+      <span>{label}{!canManageInventory && <span className="block text-2xs font-normal leading-snug text-ink-tertiary mt-0.5">Needs Manage inventory</span>}</span>
+    </button>
+  );
 
   const newBtn = (label: string, kind: DrawerKind) => (
     <button onClick={() => setDrawer({ kind })} className={primaryBtn}><M n="add" c="text-sm" />{label}</button>
@@ -499,10 +510,10 @@ export default function InventoryHub() {
                   <div className="absolute left-0 mt-1 w-56 bg-white rounded-xl border border-slate-200 shadow-drawer z-40 py-1.5 text-xs">
                     <button onClick={() => { setStockMenu(false); setToOrderOpen(true); }} className="w-full flex items-center gap-2 px-3 py-2 hover:bg-slate-50 text-ink-secondary"><M n="assignment_late" c="text-sm" />Products to order for jobs</button>
                     <button onClick={() => { setStockMenu(false); setReorderOpen(true); }} className="w-full flex items-center gap-2 px-3 py-2 hover:bg-slate-50 text-ink-secondary"><M n="sync_alt" c="text-sm" />Reorder list</button>
-                    <button onClick={() => { setStockMenu(false); setPostingOpen(true); }} className="w-full flex items-center gap-2 px-3 py-2 hover:bg-slate-50 text-ink-secondary"><M n="add" c="text-sm" />New stock posting</button>
+                    {stockItem("add", "New stock posting", () => setPostingOpen(true))}
                     <button onClick={() => { setStockMenu(false); if (products?.length) { setPsel(new Set(products.map((p) => p.id))); } }} className="w-full flex items-center gap-2 px-3 py-2 hover:bg-slate-50 text-ink-secondary"><M n="filter_list" c="text-sm" />Bulk edit filtered</button>
                     <button onClick={() => { setStockMenu(false); pAddBarcodes(false); }} className="w-full flex items-center gap-2 px-3 py-2 hover:bg-slate-50 text-ink-secondary"><M n="barcode" c="text-sm" />Add missing barcodes</button>
-                    <button onClick={() => { setStockMenu(false); setAction({ kind: "write-off" }); }} className="w-full flex items-center gap-2 px-3 py-2 hover:bg-slate-50 text-ink-secondary"><M n="delete_sweep" c="text-sm" />Write off damaged stock</button>
+                    {stockItem("delete_sweep", "Write off damaged stock", () => setAction({ kind: "write-off" }))}
                   </div>
                 </>
               )}

@@ -66,3 +66,35 @@ describe("Products › bulk actions", () => {
     expect(archive).toHaveAttribute("title", expect.stringContaining("Delete products"));
   });
 });
+
+// Polish: New stock posting and Write off damaged stock call routes that need "Manage inventory"
+// (POST /inventory/postings/*, POST /stock-docs/write-offs). Without it they're greyed, with the
+// reason in visible text in the menu, not only a hover tooltip.
+describe("Products › Actions menu", () => {
+  const openActions = async () => {
+    render(<MemoryRouter><InventoryHub /></MemoryRouter>);
+    await screen.findByText("Screen");
+    await userEvent.click(screen.getByRole("button", { name: "Actions" }));
+  };
+
+  it("greys stock posting and write-off without Manage inventory, and says why", async () => {
+    perms.deny = new Set(["can_manage_inventory"]);
+    await openActions();
+    for (const name of [/New stock posting/, /Write off damaged stock/]) {
+      const item = screen.getByRole("button", { name });
+      expect(item).toBeDisabled();
+      expect(item).toHaveAttribute("title", expect.stringContaining("Manage inventory"));
+      expect(item).toHaveTextContent("Needs Manage inventory");
+    }
+    expect(screen.getByRole("button", { name: /Products to order for jobs/ })).not.toBeDisabled();
+  });
+
+  it("leaves them usable with the right", async () => {
+    await openActions();
+    for (const name of [/New stock posting/, /Write off damaged stock/]) {
+      const item = screen.getByRole("button", { name });
+      expect(item).not.toBeDisabled();
+      expect(item).not.toHaveAttribute("title");
+    }
+  });
+});
