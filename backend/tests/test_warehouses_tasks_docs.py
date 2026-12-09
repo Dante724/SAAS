@@ -16,6 +16,7 @@ from backend.models import (
 )
 from backend.services.auth import hash_password
 from backend.services.dates import now_utc
+from backend.tests.kolkata_shop import tenant  # noqa: F401  F9: these tests run on Kolkata time
 
 
 async def _me(client, H):

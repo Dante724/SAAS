@@ -42,7 +42,8 @@ async def seed_demo_data():
         # Org + location
         org = Organisation(id=uid(), name="Fix-It Pro Repairs", plan="pro",
                            # F8: the demo shop is in Mumbai; the model no longer assumes India
-                           country="IN", currency="\u20b9", currency_code="INR")
+                           country="IN", currency="\u20b9", currency_code="INR",
+                           timezone="Asia/Kolkata")
         db.add(org)
         await db.flush()
 

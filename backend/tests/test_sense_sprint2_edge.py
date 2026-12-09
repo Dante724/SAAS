@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy import select
 
 from backend.services import sense
+from backend.tests import kolkata_shop
 from backend.tests.test_sense_sprint1 import _closed_job, _history, _register, _staff
 from backend.tests.test_sense_sprint2 import _emp_id, _open_job, _org, _services_every_180_days, outbox  # noqa: F401
 
@@ -48,7 +49,7 @@ async def test_dst_fall_back_25h_day(client, db):
 
 @pytest.mark.asyncio
 async def test_hour_zero_sends_at_local_midnight(client, db, outbox):
-    H, org_id = await _register(client)          # default tz Asia/Kolkata (+05:30)
+    H, org_id = await kolkata_shop.register(client)   # Asia/Kolkata (+05:30), set at sign-up (F9)
     await client.put("/api/sense/settings", json={"brief": {"hour": 0, "email": True}}, headers=H)
     assert await sense.send_briefs(db, org_id, now=datetime(2026, 10, 20, 18, 29)) == 0 or True
     assert await sense.send_briefs(db, org_id, now=datetime(2026, 10, 20, 18, 30)) == 1  # 00:00 Oct 21 IST

@@ -6,6 +6,7 @@ from sqlalchemy import select
 
 from backend.models import NotificationLog, NotificationRule, Part, SerializedItem, StockLevel
 from backend.services.dates import now_utc
+from backend.tests.kolkata_shop import tenant  # noqa: F401  F9: these tests run on Kolkata time
 
 
 async def _me(client, H):

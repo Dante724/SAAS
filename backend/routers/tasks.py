@@ -101,7 +101,7 @@ async def _items(db: AsyncSession, current: Employee, rows) -> list[dict]:
 
 async def _shop_tz(db: AsyncSession, org_id: str) -> str:
     """The clock a task's day is counted on: the shop's zone, the same rule the reports use for a
-    date-only day (dates.shop_tzname with no branch filter; Asia/Kolkata for a new shop, UTC when
+    date-only day (dates.shop_tzname with no branch filter; UTC for a new shop with no country, and when
     unset or unknown)."""
     return await shop_tzname(db, org_id)
 

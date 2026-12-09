@@ -152,7 +152,7 @@ class Organisation(Base):
     # Build 121: document language + multi-currency support
     document_language: Mapped[Optional[str]] = mapped_column(String(8), default="en")
     currencies_json: Mapped[Optional[dict]] = mapped_column(JSON)   # [{code,symbol,rate,primary}]
-    timezone: Mapped[str] = mapped_column(String(60), default="Asia/Kolkata")
+    timezone: Mapped[str] = mapped_column(String(60), default="UTC")   # F9: neutral; sign-up sets the country's
     industry_template: Mapped[str] = mapped_column(String(30), default="generic")  # renames the asset entity app-wide (Orderry-style)
     # Build 144al: customizable purchase-order charge types (labels the buyer can add to a PO)
     po_charge_types: Mapped[Optional[list]] = mapped_column(JSON)  # e.g. ["Shipping","In-transit","Customs"]

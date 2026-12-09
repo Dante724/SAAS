@@ -27,8 +27,9 @@ from backend.models import (
 )
 from backend.services.auth import hash_password
 from backend.services.dates import day_start_utc, today_in, utc_to_wall, wall_to_utc
+from backend.tests.kolkata_shop import tenant  # noqa: F401  F9: these tests run on Kolkata time
 
-TZ = "Asia/Kolkata"   # a new shop's default
+TZ = "Asia/Kolkata"   # the shop's clock (kolkata_shop.tenant)
 
 
 async def _me(client, H):

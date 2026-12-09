@@ -64,3 +64,26 @@ def test_lookup_never_assumes_inr():
     from backend.services.currency import _lookup
     org = Organisation(name="Legacy", currency_code=None, currency=None, currencies_json=[])
     assert _lookup(org, "INR") is None
+
+
+# ── F9 (W1-08b): the timezone default, split out because it moves the shop's day boundaries ──
+
+@pytest.mark.asyncio
+async def test_new_org_without_country_is_utc(client):
+    H, _ = await _register(client)
+    assert (await client.get("/api/staff/company", headers=H)).json()["timezone"] == "UTC"
+
+
+@pytest.mark.asyncio
+async def test_signup_gb_gives_london_time(client):
+    H, _ = await _register(client, country="GB")
+    assert (await client.get("/api/staff/company", headers=H)).json()["timezone"] == "Europe/London"
+
+
+@pytest.mark.asyncio
+async def test_model_timezone_default_is_utc(db):
+    org = Organisation(name="Bare")
+    db.add(org)
+    await db.flush()
+    assert org.timezone == "UTC"
+    await db.rollback()
