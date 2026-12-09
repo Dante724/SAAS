@@ -84,7 +84,7 @@ function Field({ label, hint, children, wide }: { label: string; hint?: string; 
 }
 
 export default function GeneralSettings({ co, setCo, saved, onSave, rebuilding, onRebuild, opts }: {
-  co: any; setCo: (fn: (s: any) => any) => void; saved: { current: any }; onSave: () => Promise<boolean>; rebuilding: boolean; onRebuild: () => void; opts: Opts;
+  co: any; setCo: (fn: (s: any) => any) => void; saved: { current: any }; onSave: () => Promise<unknown>; rebuilding: boolean; onRebuild: () => void; opts: Opts;
 }) {
   // `saved` lives in the hub so leaving the section and coming back still shows unsaved edits.
   if (saved.current == null) saved.current = co;
@@ -121,13 +121,16 @@ export default function GeneralSettings({ co, setCo, saved, onSave, rebuilding, 
     const c = opts.currencies.find((x) => x[0] === code);
     setCo((s: any) => ({ ...s, currency_code: code, ...(c ? { currency: c[1] } : {}) }));
   };
+  // A refusal (say, the home currency once money is recorded) shows as the server's own sentence
+  // in the Save bar, right where Save was clicked: no toast, no "Failed:" prefix, no scrolling.
+  const [refused, setRefused] = useState<string | null>(null);
   async function save() {
-    setSaving(true);
-    const ok = await onSave();
-    setSaving(false);
-    if (ok) saved.current = co;
+    setSaving(true); setRefused(null);
+    try { await onSave(); saved.current = co; }
+    catch (e: any) { setRefused(e?.message || "Your changes weren't saved. Try again."); }
+    finally { setSaving(false); }
   }
-  const discard = () => setCo(() => saved.current);
+  const discard = () => { setRefused(null); setCo(() => saved.current); };
 
   // Plain functions (not components), so the rows aren't remounted on every change.
   const sw = (k: string, label: string, hint?: string) => (
@@ -160,7 +163,7 @@ export default function GeneralSettings({ co, setCo, saved, onSave, rebuilding, 
   const first = (co.name || "Your shop").trim();
 
   return (
-    <div className="max-w-5xl pb-24">
+    <div className="max-w-5xl">
       <div className="mb-5">
         <h2 className="text-base font-semibold text-ink-primary">Your shop</h2>
         <p className="text-xs text-ink-tertiary">How your business shows up on invoices, receipts, texts and the customer tracking page.</p>
@@ -323,7 +326,7 @@ export default function GeneralSettings({ co, setCo, saved, onSave, rebuilding, 
 
       {/* Save sits at the end of the page in a normal bar (never floating over the fields). */}
       <div className="mt-4 rounded-2xl border border-slate-200/90 bg-white shadow-clay-sm">
-        <SaveFooter dirty={dirty} busy={saving} onSave={save} onDiscard={discard} saveLabel="Save changes" />
+        <SaveFooter dirty={dirty} busy={saving} onSave={save} onDiscard={discard} saveLabel="Save changes" msg={refused ? { ok: false, text: refused } : null} />
       </div>
     </div>
   );
