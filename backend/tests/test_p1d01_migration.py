@@ -77,3 +77,40 @@ def test_up_down_up(tmp_path):
     # second upgrade writes it from Manage inventory like every other role
     assert again.pop("r-set")["can_export_products"] is True
     assert again == {k: v for k, v in up.items() if k != "r-set"}
+
+
+@pytest.mark.skipif(not ON_PG, reason="Postgres only: the backend-postgres job / scripts/test_pg.sh")
+def test_pg_up_down_up():
+    import uuid
+
+    from sqlalchemy.engine import make_url
+
+    from backend.tests import db_isolation
+    from backend.tests.test_dbi_migrations import _SUITE_URL, _ok, _pg, _pg_insert
+    suite = make_url(_SUITE_URL)
+    from urllib.parse import unquote
+    # unquoted: alembic's env puts the URL in a configparser, where a "%" (the socket path's %2F) breaks
+    url = unquote(suite.set(database=f"{suite.database}_p1d{uuid.uuid4().hex[:6]}").render_as_string(hide_password=False))
+    db_isolation.run(db_isolation.create_postgres(url, suite.database))
+    try:
+        _ok(url, "upgrade", "d1a1")
+        _pg(url, _pg_insert(url, "organisations", {"id": "orgA", "name": "Shop A", "account_id": "acct-A"}))
+        _pg(url, *[_pg_insert(url, "roles", {"id": rid, "org_id": "orgA", "name": rid, "perms_explicit": explicit,
+                                             "permissions": json.dumps(perms)})
+                   for rid, explicit, perms in (("r-inv", True, {"can_manage_inventory": True}),
+                                                ("r-noinv", True, {"can_manage_inventory": False}),
+                                                ("r-admin", False, {"all": "write"}))])
+
+        def perms():
+            return {r: (p if isinstance(p, dict) else json.loads(p))
+                    for r, p in _pg(url, "SELECT id, permissions FROM roles")}
+        _ok(url, "upgrade", "p1d01")
+        up = perms()
+        assert up["r-inv"]["can_export_products"] is True and up["r-noinv"]["can_export_products"] is False
+        assert up["r-admin"] == {"all": "write"}
+        _ok(url, "downgrade", "d1a1")
+        assert all("can_export_products" not in p for p in perms().values())
+        _ok(url, "upgrade", "head")
+        assert perms() == up
+    finally:
+        db_isolation.run(db_isolation.drop_postgres(url, suite.database))
