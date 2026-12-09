@@ -29,17 +29,21 @@ type BulkDeleteOut = { deleted: string[]; skipped: { id: string; name?: string |
 const NO_EXPORT = "Your role can't export contacts. Ask the owner to turn on “Export the client list”.";
 const NO_DELETE = "Your role can't delete contacts. Ask the owner to turn on “Delete and merge clients”.";
 
-/* "Deleted 12 · kept 3 with history, merge them instead", then who was kept. */
-function bulkDeleteReport(r: BulkDeleteOut): string {
+/* "Deleted 12 · kept 3 with history. Merge them into another contact instead.", then who was kept. */
+export function bulkDeleteReport(r: BulkDeleteOut): string {
   const kept = r.skipped || [];
   const history = kept.filter((s) => s.reason === "history");
   const other = kept.length - history.length;
   const parts = [`Deleted ${r.deleted.length}`];
-  if (history.length) parts.push(`kept ${history.length} with history, merge them into another contact instead`);
+  if (history.length) parts.push(`kept ${history.length} with history`);
   if (other) parts.push(`${other} not found or outside your access`);
+  const merge = history.length ? ` Merge ${history.length === 1 ? "it" : "them"} into another contact instead.` : "";
   const names = history.map((s) => s.name).filter(Boolean);
-  return parts.join(" · ") + "." + (names.length ? `\n\nKept: ${names.join(", ")}.` : "");
+  return parts.join(" · ") + "." + merge + (names.length ? `\n\nKept: ${names.join(", ")}.` : "");
 }
+export const bulkDeleteConfirm = (n: number) => n === 1
+  ? "Delete 1 contact? This cannot be undone. If it has history, it is kept."
+  : `Delete ${n} contacts? This cannot be undone. Contacts with history are kept.`;
 
 type Client = { id: string; name?: string; phone?: string; email?: string; loyalty_tier?: string; balance?: number; devices?: any[]; order_count?: number };
 type Tab = "clients" | "memberships" | "suppliers";
@@ -115,7 +119,7 @@ export default function ClientsHub() {
   // F18: one server action. It deletes what it can and says what it kept and why (a contact
   // with history is merged, not deleted), instead of a DELETE per contact that stopped halfway.
   async function bulkDelete() {
-    if (!(await confirmDialog(`Delete ${sel.size} contact(s)? This cannot be undone. Contacts with history are kept.`, { danger: true, confirmLabel: "Delete" }))) return;
+    if (!(await confirmDialog(bulkDeleteConfirm(sel.size), { danger: true, confirmLabel: "Delete" }))) return;
     setBulkBusy(true);
     try {
       const r = await api.post<BulkDeleteOut>("/clients/bulk-delete", { ids: [...sel] });

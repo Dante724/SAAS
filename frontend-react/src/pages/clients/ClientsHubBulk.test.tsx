@@ -20,7 +20,7 @@ vi.mock("../../components/Shell", () => ({
 const dialogs = vi.hoisted(() => ({ confirm: vi.fn(async () => true), alert: vi.fn(async () => {}) }));
 vi.mock("../../lib/dialog", async (orig) => ({ ...(await orig<any>()), confirmDialog: dialogs.confirm, alertDialog: dialogs.alert }));
 
-import ClientsHub from "./ClientsHub";
+import ClientsHub, { bulkDeleteConfirm, bulkDeleteReport } from "./ClientsHub";
 
 type Call = { method: string; url: string; body?: any };
 let calls: Call[] = [];
@@ -87,5 +87,27 @@ describe("Contacts › bulk actions", () => {
     expect(exp).toHaveAttribute("title", expect.stringContaining("Export the client list"));
     expect(del).toBeDisabled();
     expect(del).toHaveAttribute("title", expect.stringContaining("Delete and merge clients"));
+  });
+});
+
+// Polish: real counts with the right singular or plural, never "contact(s)" or "merge them" for one.
+describe("Contacts › bulk delete wording", () => {
+  it("the confirm box names the real count", async () => {
+    const bar = await selectAll();
+    await userEvent.click(within(bar).getByRole("button", { name: /Delete/ }));
+    expect((dialogs.confirm.mock.calls[0] as unknown as [string])[0]).toMatch(/^Delete 3 contacts\?/);
+    expect(bulkDeleteConfirm(1)).toMatch(/^Delete 1 contact\?/);
+    expect(bulkDeleteConfirm(1)).not.toContain("(s)");
+    expect(bulkDeleteConfirm(3)).not.toContain("(s)");
+  });
+
+  it("one kept contact reads 'Merge it'; several read 'Merge them'", () => {
+    const one = bulkDeleteReport({ deleted: ["a", "c"], skipped: [{ id: "b", name: "Bea", reason: "history" }] });
+    expect(one).toMatch(/^Deleted 2 · kept 1 with history\. Merge it into another contact instead\./);
+    const two = bulkDeleteReport({ deleted: ["a"], skipped: [{ id: "b", name: "Bea", reason: "history" }, { id: "c", name: "Cy", reason: "history" }] });
+    expect(two).toMatch(/^Deleted 1 · kept 2 with history\. Merge them into another contact instead\./);
+    expect(two).toContain("Kept: Bea, Cy.");
+    const gone = bulkDeleteReport({ deleted: [], skipped: [{ id: "x", reason: "not_found" }] });
+    expect(gone).toBe("Deleted 0 · 1 not found or outside your access.");
   });
 });
