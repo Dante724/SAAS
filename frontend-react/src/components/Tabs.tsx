@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 // The app's one tab control, in three looks:
 //   underline: page sections (Finance › Overview / Profit & loss …)
@@ -6,6 +6,8 @@ import type { ReactNode } from "react";
 //   chips:     filters with counts (All 5 · New 1 · Done 2)
 // The selected tab changes colour only, never weight or size, and tabs never shrink below their
 // label (a long row scrolls sideways with no visible scrollbar), so switching never moves anything.
+// An underline row that doesn't fit fades out at the edge with more tabs past it, so a cut-off
+// tab reads as "scroll for more", not as clipped.
 export type TabItem<T extends string> = { id: T; label: ReactNode; count?: number | null; icon?: ReactNode; disabled?: boolean; title?: string };
 
 export default function Tabs<T extends string>({ tabs, value, onChange, look = "underline", label, className = "", itemClassName = "" }: {
@@ -21,8 +23,21 @@ export default function Tabs<T extends string>({ tabs, value, onChange, look = "
     : look === "segmented" ? "inline-flex rounded-xl bg-slate-100 p-1 gap-0.5 max-w-full overflow-x-auto no-scrollbar"
     : "flex flex-wrap items-center gap-2";
   const isTabs = look === "underline";
+  const ref = useRef<HTMLDivElement>(null);
+  const [fade, setFade] = useState<Fade>("none");
+  const measure = useCallback(() => { const el = ref.current; if (el && isTabs) setFade(fadeOf(el)); }, [isTabs]);
+  useEffect(() => {
+    measure();
+    const el = ref.current;
+    if (!el || !isTabs || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure); ro.observe(el);
+    return () => ro.disconnect();
+  }, [measure, isTabs, tabs.length]);
+  const mask = FADE_MASK[fade];
   return (
-    <div role={isTabs ? "tablist" : "group"} aria-label={label} className={`${row} ${className}`}>
+    <div ref={ref} role={isTabs ? "tablist" : "group"} aria-label={label} className={`${row} ${className}`}
+      onScroll={isTabs ? measure : undefined} data-fade={isTabs ? fade : undefined}
+      style={mask ? { maskImage: mask, WebkitMaskImage: mask } : undefined}>
       {tabs.map((t) => {
         const on = t.id === value;
         const cls = look === "underline"
@@ -42,3 +57,17 @@ export default function Tabs<T extends string>({ tabs, value, onChange, look = "
     </div>
   );
 }
+
+type Fade = "none" | "start" | "end" | "both";
+function fadeOf(el: HTMLElement): Fade {
+  const over = el.scrollWidth - el.clientWidth;
+  if (over <= 1) return "none";
+  const atStart = el.scrollLeft <= 1, atEnd = el.scrollLeft >= over - 1;
+  return atStart ? "end" : atEnd ? "start" : "both";
+}
+const FADE_MASK: Record<Fade, string | null> = {
+  none: null,
+  end: "linear-gradient(to right, #000 calc(100% - 48px), transparent)",
+  start: "linear-gradient(to left, #000 calc(100% - 48px), transparent)",
+  both: "linear-gradient(to right, transparent, #000 48px, #000 calc(100% - 48px), transparent)",
+};
