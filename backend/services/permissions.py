@@ -112,6 +112,7 @@ CATALOG = {
         ("can_correct_transactions", "Correct account transactions"),
         ("can_delete_transactions", "Delete account transactions"),
         ("can_manage_accounts", "Create, edit and delete accounts"),
+        ("can_manage_currencies", "Manage currencies and rates"),
         ("can_view_balance", "See balance"),
         ("can_create_returns", "Create returns"),
         ("can_delete_refunds", "Delete refunds"),
@@ -217,8 +218,16 @@ FOLLOWS: dict[str, tuple[str, ...]] = {
     "can_view_pay_in_activity_log": ("can_view_payroll",),
     "can_approve_time": ("can_manage_payroll",),
     "can_export_gift_card_codes": (),            # nobody but the owner (owner call 3)
+    # F10 (migration p1c01): one wrong rate reprices every foreign quote, so changing currencies
+    # and rates is no longer open to anyone who can view finance; whoever manages accounts keeps it.
+    "can_manage_currencies": ("can_manage_accounts",),
 }
-AL1_CODES = tuple(FOLLOWS)
+# The rights migration al1a1 wrote (its frozen copy must keep matching these). Later rights in
+# FOLLOWS are written by their own migration (p1c01: can_manage_currencies).
+AL1_CODES = ("can_discount_no_approval", "can_edit_sale_price_no_approval", "can_refund_cash",
+             "can_refund_cashless", "can_refund_to_balance", "can_refund_gift_card", "can_override_fx_rate",
+             "can_export_whole_shop", "can_view_pay_in_activity_log", "can_approve_time",
+             "can_export_gift_card_codes")
 
 # e1a1 (PR E): the two read rights for chats and inquiries. Each is ON when ANY of today's codes
 # that already needed to read them is on (replying to or managing chats; creating tickets), so
@@ -256,7 +265,7 @@ def permission_errors(perms) -> list:
 _NOT_FOR_STAFF = {
     "can_view_finance": False, "can_view_cashflow": False, "can_view_cashflow_any_period": False,
     "can_transfer_money": False, "can_delete_transactions": False, "can_correct_transactions": False,
-    "can_retroactive_cash": False, "can_manage_accounts": False,
+    "can_retroactive_cash": False, "can_manage_accounts": False, "can_manage_currencies": False,
     "can_view_payroll": False, "can_manage_payroll": False, "can_accrue_payroll": False,
     "can_export_payroll": False, "can_create_bonuses": False, "can_create_penalties": False,
     "can_approve_time": False,
@@ -387,7 +396,8 @@ def grant_c1_levels(perms: dict, explicit: bool) -> tuple[dict, bool]:
 
 def _follow(perms: dict, allows) -> dict:
     """The al1a1 rights for a role, each from the codes it follows (FOLLOWS)."""
-    return {code: bool(like) and all(allows(c) for c in like) for code, like in FOLLOWS.items()}
+    return {code: bool(like) and all(allows(c) for c in like)
+            for code, like in FOLLOWS.items() if code in AL1_CODES}
 
 
 def make_explicit(role) -> bool:

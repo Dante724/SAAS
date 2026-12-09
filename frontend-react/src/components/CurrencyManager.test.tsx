@@ -1,0 +1,38 @@
+// F10: changing currencies and rates needs "Manage currencies and rates" (can_manage_currencies).
+// Without it the controls are greyed, not hidden (owner rule); the rate history stays open.
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen } from "@testing-library/react";
+
+const perms = { deny: new Set<string>() };
+vi.mock("../context/Me", () => ({ useMe: () => ({ can: (c?: string) => !c || !perms.deny.has(c), me: null, loading: false }) }));
+const get = vi.fn();
+vi.mock("../api/client", () => ({ api: { get: (...a: any[]) => get(...a), post: vi.fn(), patch: vi.fn(), del: vi.fn() } }));
+vi.mock("./Shell", () => ({ M: ({ n }: { n: string }) => <i data-icon={n} /> }));
+
+import CurrencyManager from "./CurrencyManager";
+
+const LIST = { base: { code: "USD", symbol: "$", position: "before" },
+  items: [{ id: "c1", code: "VND", symbol: "₫", position: "after", rate: 0.00003931, in_use: false }] };
+
+beforeEach(() => { perms.deny.clear(); get.mockReset(); get.mockResolvedValue(LIST); });
+
+describe("CurrencyManager", () => {
+  it("greys add, edit and delete without the right, and keeps the history open", async () => {
+    perms.deny.add("can_manage_currencies");
+    render(<CurrencyManager />);
+    expect(await screen.findByText("VND")).toBeTruthy();
+    expect((screen.getByRole("button", { name: /Add currency/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Delete" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByDisplayValue("₫") as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Rate history" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("leaves everything usable with the right, and shows the rate's full precision", async () => {
+    render(<CurrencyManager />);
+    expect(await screen.findByText("VND")).toBeTruthy();
+    expect((screen.getByRole("button", { name: /Add currency/ }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole("button", { name: "Delete" }) as HTMLButtonElement).disabled).toBe(false);
+    const rate = screen.getByDisplayValue("0.00003931") as HTMLInputElement;
+    expect(rate.step).toBe("any");     // F6: no 6-decimal step on the rate input
+  });
+});

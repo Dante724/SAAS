@@ -154,7 +154,8 @@ def test_migration_copy_matches_the_service():
     spec = importlib.util.spec_from_file_location("al1a1", p)
     mig = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mig)
-    assert mig.FOLLOWS == P.FOLLOWS and mig.OPT_IN == P.OPT_IN
+    # al1a1 froze the rights it wrote; later FOLLOWS entries have their own migration (p1c01)
+    assert mig.FOLLOWS == {c: P.FOLLOWS[c] for c in P.AL1_CODES} and mig.OPT_IN == P.OPT_IN
     samples = [{}, {"all": "write"}, {"can_set_discount": True}, {"can_create_returns": False},
                {c: True for c in P.ALL_CODES}, {c: False for c in P.ALL_CODES}]
     for perms, explicit in itertools.product(samples, (True, False)):
