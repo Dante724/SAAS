@@ -240,7 +240,7 @@ export default function CashPanel() {
                 })}
               </tbody>
               {txns && txns.length > 0 && (
-                <tfoot><tr className="bg-slate-50/70 border-t border-slate-200 text-xs font-bold text-ink-primary"><td className="py-2.5 px-4" colSpan={3}>Total — {live.length}</td><td className="py-2.5 px-4 text-right tabular-nums text-emerald-600">{money(income, sym)}</td><td className="py-2.5 px-4 text-right tabular-nums text-rose-600">{money(expense, sym)}</td><td className="py-2.5 px-4 text-right tabular-nums">{money(sel?.balance, sym)}</td><td className="py-2.5 px-4"></td></tr></tfoot>
+                <tfoot><tr className="bg-slate-50/70 border-t border-slate-200 text-xs font-bold text-ink-primary"><td className="py-2.5 px-4" colSpan={3}>Total — {live.length}</td><td className={`py-2.5 px-4 text-right tabular-nums ${income ? "text-emerald-600" : ""}`}>{money(income, sym)}</td><td className={`py-2.5 px-4 text-right tabular-nums ${expense ? "text-rose-600" : ""}`}>{money(expense, sym)}</td><td className="py-2.5 px-4 text-right tabular-nums">{money(sel?.balance, sym)}</td><td className="py-2.5 px-4"></td></tr></tfoot>
               )}
             </table>
             </div>

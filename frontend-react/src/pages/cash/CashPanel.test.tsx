@@ -10,12 +10,13 @@ import CashPanel from "./CashPanel";
 
 let calls: { method: string; url: string; key?: string; body?: any }[] = [];
 let failNextPost = false;
+let expenseTotal = 10;
 const ROW = { id: "t1", txn_type: "income", amount: 50, comment: "Screen repair", status: "posted" };
 let txnItems: Record<string, unknown>[] = [ROW];
 const reply = (body: unknown) => ({ ok: true, status: 200, headers: new Headers(), json: async () => body, text: async () => JSON.stringify(body) }) as Response;
 
 beforeEach(() => {
-  calls = []; failNextPost = false; txnItems = [ROW];
+  calls = []; failNextPost = false; txnItems = [ROW]; expenseTotal = 10;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method || "GET";
     calls.push({ method, url, key: (init?.headers as Record<string, string> | undefined)?.["Idempotency-Key"],
@@ -23,7 +24,7 @@ beforeEach(() => {
     if (method === "POST" && failNextPost) { failNextPost = false; return { ok: false, status: 502, statusText: "", headers: new Headers(), json: async () => ({ detail: "Bad gateway" }), text: async () => "{\"detail\":\"Bad gateway\"}" } as Response; }
     if (url.startsWith("/api/cash/accounts")) return reply({ items: [{ id: "acc1", name: "Till", payment_option: "cash", balance: 100 }, { id: "acc2", name: "Bank", payment_option: "card", balance: 0 }] });
     if (url.startsWith("/api/cash/transactions?")) return reply({ items: txnItems, total: 240,
-      summary: { count: 237, income: 9000, expense: 10, today_in: 50, today_out: 0, today_net: 50 } });
+      summary: { count: 237, income: 9000, expense: expenseTotal, today_in: 50, today_out: 0, today_net: 50 } });
     return reply({ items: [] });
   }));
 });
@@ -184,5 +185,13 @@ describe("CashPanel today tiles", { timeout: 15000 }, () => {
     const inn = screen.getByText("In today").nextElementSibling as HTMLElement;
     expect(out.className).not.toMatch(/rose/);
     expect(inn.className).toMatch(/emerald/);
+  });
+
+  it("a zero Expense total in the ledger footer is not red", async () => {
+    expenseTotal = 0;
+    render(<CashPanel />);
+    await findDelete();
+    const foot = document.querySelector("tfoot tr")!.children;
+    expect((foot[2] as HTMLElement).className).not.toMatch(/rose/);    // expense total (0 here)
   });
 });
