@@ -53,6 +53,54 @@ def symbol_for(code: Optional[str], fallback: Optional[str] = None) -> Optional[
     return CURRENCY_SYMBOLS.get(code.upper(), code.upper())
 
 
+# F7: symbols that name one currency (or a small family) without doubt. "$", "kr" and "R" are
+# shared by too many currencies to judge, so they are never called a contradiction.
+_DISTINCT_SYMBOLS = {
+    "\u20b9": {"INR"}, "€": {"EUR"}, "¥": {"JPY", "CNY"}, "₺": {"TRY"}, "₩": {"KRW", "KPW"},
+    "₽": {"RUB"}, "₱": {"PHP"}, "₫": {"VND"}, "₦": {"NGN"}, "₪": {"ILS"}, "฿": {"THB"},
+    "₴": {"UAH"}, "R$": {"BRL"},
+    "£": {"GBP", "GIP", "FKP", "SHP", "EGP", "SYP", "LBP", "SSP"},
+}
+
+
+def symbol_contradicts(symbol: Optional[str], code: Optional[str]) -> bool:
+    """True when `symbol` plainly belongs to another currency than `code` ("₹" for USD, "EUR"
+    for GBP). A shop's own spelling ("US$", "Rs") is never a contradiction."""
+    s = (symbol or "").strip()
+    c = (code or "").strip().upper()
+    if not s or not c or s == symbol_for(c) or s.upper() == c:
+        return False
+    if s in _DISTINCT_SYMBOLS:
+        return c not in _DISTINCT_SYMBOLS[s]
+    return s.upper() in ISO_4217
+
+
+async def base_currency_lock_reason(db: AsyncSession, org_id: str, base_code: Optional[str]) -> Optional[str]:
+    """F7: why the home currency can no longer change, or None while the books are empty.
+
+    Worked out now, with EXISTS queries, rather than read from a stamped column that a new money
+    path could forget to set (architect review M7)."""
+    from sqlalchemy import exists, or_
+
+    from backend.models import Account, Invoice, Payment, Transaction
+    base = (base_code or "").upper()
+    checks = (
+        ("it has invoices", exists().where(Invoice.org_id == org_id)),
+        ("it has payments", exists().where(Payment.org_id == org_id)),
+        ("money has moved through its accounts", exists().where(Transaction.org_id == org_id)),
+        ("an account is kept in another currency", exists().where(
+            Account.org_id == org_id, Account.currency_code.is_not(None), Account.currency_code != "",
+            Account.currency_code != base)),
+        ("other currencies are set up with rates against it", exists().where(
+            Currency.org_id == org_id, Currency.active == True,  # noqa: E712
+            or_(Currency.code != base, Currency.code.is_(None)))),
+    )
+    for reason, q in checks:
+        if (await db.execute(select(q))).scalar():
+            return reason
+    return None
+
+
 # F6: one step of the rate column (NUMERIC(18,8) today). Read from the column, so a later widening
 # (Phase 4) is picked up without touching this code.
 _RATE_STEP = Decimal(1).scaleb(-Currency.__table__.c.rate.type.scale)
