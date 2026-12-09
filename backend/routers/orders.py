@@ -795,6 +795,14 @@ async def bulk_action(
             msg += f", skipped {len(skipped)}"
         return {"ok": True, "updated": done, "skipped": skipped, "message": msg}
 
+    # F3: the single-job rules, checked once up front
+    if data.action == "set_priority":
+        await assert_perm(db, current, "can_create_tickets")
+        if data.value not in ("0", "1", "2"):
+            raise HTTPException(422, "Priority must be 0 (normal), 1 (high) or 2 (urgent, same day)")
+    elif data.action == "assign":
+        await _assert_listed(db, current.org_id, data.value, "display_in_assignees", "Assignee")
+
     result = await db.execute(
         select(Order).where(Order.id.in_(data.order_ids), Order.org_id == current.org_id)
         .options(selectinload(Order.client), selectinload(Order.assigned_to))
@@ -805,21 +813,24 @@ async def bulk_action(
     from backend.services import scoping as _scoping
     orders = [o for o in orders if await _scoping.can_view_order(db, current, o)]
     from backend.routers.feed import log_system_event
-    n = 0
+    n, skipped, assigned = 0, [], []
     for o in orders:
         if data.action == "group_invoice":
             continue                       # handled in a batch after the loop
-        if data.action == "assign":
+        if data.action in ("assign", "set_priority"):
             try:
-                await _guard_editable(db, o, current)    # same rule as assigning one closed job
-            except HTTPException:
+                await _guard_editable(db, o, current)    # a closed job changes as it would on its own
+            except HTTPException as e:
+                skipped.append({"id": o.id, "reason": e.detail})
                 continue
-            o.assigned_to_id = data.value or None
+        if data.action == "assign":
+            new = data.value or None
+            if new != o.assigned_to_id:
+                await _audit_assignment(db, current, o, "assigned_to_id", o.assigned_to_id, new)
+                o.assigned_to_id = new
+                assigned.append(o)
         elif data.action == "set_priority":
-            try:
-                o.priority = int(data.value or 0)
-            except (TypeError, ValueError):
-                raise HTTPException(400, "priority must be a number")
+            await _change_priority(db, current, o, int(data.value))
         elif data.action == "create_invoice":
             from backend.services.invoice_money import invoices_for_order, new_invoice
             # skip if order already has a live invoice (a cancelled one doesn't count)
@@ -856,7 +867,9 @@ async def bulk_action(
                 "message": f"Created {made} group invoice{'s' if made != 1 else ''}"}
 
     await db.commit()
-    return {"ok": True, "updated": n}
+    if assigned and data.value and data.value != current.id:
+        await _alert_assignee_of(db, current, assigned, data.value)
+    return {"ok": True, "updated": n, "skipped": skipped}
 
 
 async def _order_side_effect(db: AsyncSession, order: Order, label: str, fn, *reload) -> None:
@@ -2654,25 +2667,34 @@ class PriorityIn(BaseModel):
     priority: int = Field(ge=0, le=2)    # 0 normal · 1 high · 2 urgent, same day
 
 
+PRIORITY_NAMES = {0: "Normal", 1: "High", 2: "Urgent, same day"}
+
+
+async def _change_priority(db, current, order, priority: int) -> None:
+    """Set a job's priority and write the feed line (single route and bulk)."""
+    if order.priority != priority:
+        prev = order.priority
+        order.priority = priority
+        from backend.routers.feed import log_system_event
+        names = PRIORITY_NAMES
+        await log_system_event(db, current.org_id, "order", order.id,
+                               f"Priority changed: {names.get(prev, prev)} \u2192 {names[priority]}")
+
+
 @router.patch("/{order_id}/priority")
 async def set_priority(
     order_id: str,
     data: PriorityIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    # D8 (F3): priority drives the queue order, so it takes "Create tickets", single and bulk
+    current: Employee = Depends(require_perm("can_create_tickets")),
     if_match: Optional[str] = Header(None, alias="If-Match"),   # WO-03: the updated_at the client read
 ):
     """J6 — change a job's priority from the job itself (Normal / High / Urgent, same day)."""
     order = await _order_for_header_edit(db, current, order_id, if_match)
     await _guard_order_access(db, current, order)
     await _guard_editable(db, order, current)       # a closed job keeps its priority
-    if order.priority != data.priority:
-        prev = order.priority
-        order.priority = data.priority
-        from backend.routers.feed import log_system_event
-        names = {0: "Normal", 1: "High", 2: "Urgent, same day"}
-        await log_system_event(db, current.org_id, "order", order.id,
-                               f"Priority changed: {names.get(prev, prev)} \u2192 {names[data.priority]}")
+    await _change_priority(db, current, order, data.priority)
     await db.commit()   # also ends the job's write lock when nothing changed
     return {"ok": True, "priority": order.priority, "updated_at": await _saved_version(db, order)}
 
@@ -4673,6 +4695,19 @@ async def _audit_assignment(db, current, order, field: str, before, after) -> No
                  entity_type="order", entity_id=order.id, diff={field: {"from": before, "to": after}})
 
 
+async def _alert_assignee_of(db, current, orders: list, employee_id: str) -> None:
+    """Bulk assign: one alert for the whole handover, not one per job."""
+    if len(orders) == 1:
+        return await _alert_new_assignee(db, current, orders[0], employee_id)
+    numbers = ", ".join(o.order_number or "" for o in orders[:10]) + (" …" if len(orders) > 10 else "")
+
+    async def alert():
+        from backend.services.push import notify
+        await notify(db, org_id=current.org_id, employee_id=employee_id, kind="job.assigned",
+                     title=f"{len(orders)} new jobs", body=f"You were assigned {numbers}", deep_link="/tech")
+    await _order_side_effect(db, orders[0], "assignee alert", alert, current)
+
+
 async def _alert_new_assignee(db, current, order, employee_id: str) -> None:
     """Tell the person a job was just handed to (bell + push). Best effort, after the commit."""
     async def alert():
@@ -4874,12 +4909,16 @@ async def _assert_listed(db, org_id, employee_id, code, list_name) -> None:
         return
     emp = (await db.execute(select(Employee).where(
         Employee.id == employee_id, Employee.org_id == org_id))).scalar_one_or_none()
+    if emp is None:
+        # F3: another shop's person (or a made-up id) is never pickable. Refused up front with the
+        # tenancy guard's own 404 (db/tenancy.py), so ids can't be probed.
+        raise HTTPException(404, "Referenced record not found")
     # CLI-02: someone who has left (deactivated) can't be given jobs.
-    if emp and not emp.active:
+    if not emp.active:
         raise HTTPException(422, f"{emp.name} is no longer active and can't be picked.")
     # Being listed is a display setting, not access: someone with no role is listed, as in the
     # Team screen's pickers (staff._picker_lists), even though they have no permissions.
-    if emp and emp.role_id and not await has_perm(db, emp, code):
+    if emp.role_id and not await has_perm(db, emp, code):
         raise HTTPException(422, f"{emp.name} isn't in the {list_name} list.")
 
 
