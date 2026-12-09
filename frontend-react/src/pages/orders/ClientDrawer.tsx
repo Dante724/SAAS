@@ -34,6 +34,8 @@ import { theadRowClass } from "../../components/Table";
 import GiftCardsSection from "./GiftCardsSection";
 
 const BASE_TABS = ["General info", "Devices & assets", "Work orders", "Purchases", "Loyalty & payout", "Communications"];
+const COMMS_TAB = 5;
+const NO_CHATS = "Your role can't see customer chats. Ask the owner to turn on “See customer chats”.";
 const LABEL = "text-xs font-medium text-ink-secondary";
 const INPUT = "glass-input rounded-xl px-3 py-2 text-sm";
 const GHOST = "h-9 px-3.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-ink-secondary hover:bg-slate-50 disabled:opacity-50 inline-flex items-center gap-1.5";
@@ -163,6 +165,8 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
             tabs={(isSupplier ? [...BASE_TABS, "Supplier"] : BASE_TABS).map((t, i) => ({
               id: String(i), label: t,
               count: i === 1 && c.devices ? c.devices.length : i === 2 && c.order_count != null ? c.order_count : null,
+              // F14: the customer's messages need "See customer chats"; greyed with the reason, not hidden
+              ...(i === COMMS_TAB && !can("can_view_chats") ? { disabled: true, title: NO_CHATS } : {}),
             }))} />
         </header>
         <div className="flex-1 overflow-y-auto p-6 bg-canvas space-y-4">
@@ -242,8 +246,8 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
             <PurchasesTab clientId={clientId} />
           ) : tab === 4 ? (
             <><LoyaltyTab clientId={clientId} /><ClientCreditNotes clientId={clientId} /></>
-          ) : tab === 5 ? (
-            <CommsTab clientId={clientId} />
+          ) : tab === COMMS_TAB ? (
+            can("can_view_chats") ? <CommsTab clientId={clientId} /> : <div className={`${sectionCard} text-sm text-ink-tertiary p-6 text-center`}>{NO_CHATS}</div>
           ) : c.supplier?.id ? (
             <SupplierPanel supplierId={c.supplier.id} onSaved={reload} />
           ) : (

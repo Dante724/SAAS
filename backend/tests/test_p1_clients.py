@@ -41,7 +41,8 @@ async def shop(client, tenant, db):
         assert r.status_code == 201, r.text
         return r.json()["id"]
 
-    return {"org": org, "owner": owner, "staff": staff, "new_client": new_client}
+    return {"org": org, "owner": owner, "org_id": org.id, "owner_id": owner.id,
+            "staff": staff, "new_client": new_client}
 
 
 async def _exists(db, cid) -> bool:
@@ -77,3 +78,33 @@ async def test_single_delete_of_own_contact_still_works(client, shop, db):
     r = await client.delete(f"/api/clients/{cid}", headers=h)
     assert r.status_code == 200, r.text
     assert not await _exists(db, cid)
+
+
+# ── F14 ─────────────────────────────────────────────────────────────────────────────────────────
+async def test_communication_tab_needs_the_chats_right(client, shop):
+    """A role without "See customer chats" (and without replying to or managing chats, which it
+    follows) can't read a client's messages."""
+    h, _ = await shop["staff"]({"can_view_chats": False, "can_reply_customer": False, "can_manage_chats": False,
+                                "can_view_client_info": True})
+    cid = await shop["new_client"]("Talker")
+    r = await client.get(f"/api/clients/{cid}/communication", headers=h)
+    assert r.status_code == 403, r.text
+
+
+async def test_communication_tab_with_the_right_still_works(client, shop):
+    h, _ = await shop["staff"]({"can_view_chats": True})
+    cid = await shop["new_client"]("Talker")
+    r = await client.get(f"/api/clients/{cid}/communication", headers=h)
+    assert r.status_code == 200, r.text
+    assert r.json() == {"items": []}
+
+
+async def test_communication_tab_outside_contact_scope_is_refused_by_the_handler(shop, db):
+    from backend.routers import clients as clients_router
+    _h, emp = await shop["staff"]({"can_view_chats": True}, contact_scope="own")
+    cid = await shop["new_client"]("Someone else's")
+    me = (await db.execute(select(Employee).where(Employee.id == emp.id))).scalar_one()
+    with pytest.raises(HTTPException) as e:
+        await clients_router.client_communication(client_id=cid, db=db, current=me)
+    assert e.value.status_code == 403
+

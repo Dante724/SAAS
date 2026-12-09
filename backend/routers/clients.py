@@ -1228,17 +1228,18 @@ async def client_payments(
 async def client_communication(
     client_id: str,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_view_chats")),
 ):
     """Build 126 — the contact's Communication tab: every message exchanged with them
     across all channels (whatsapp/sms/email/social/call), newest first, plus who sent
-    each outbound message."""
+    each outbound message.
+
+    F14: it is the client's chats, so it needs "See customer chats" and the contact must be in
+    the caller's scope (checked here as well as by the router guard)."""
     from backend.models import Employee as Emp
     from backend.models import InboxMessage, InboxThread
-    c = (await db.execute(select(Client).where(
-        Client.id == client_id, Client.org_id == current.org_id))).scalar_one_or_none()
-    if not c:
-        raise HTTPException(404, "Contact not found")
+    from backend.services import scoping
+    await scoping.require_client(db, current, client_id)
     threads = (await db.execute(select(InboxThread).where(
         InboxThread.org_id == current.org_id, InboxThread.client_id == client_id))).scalars().all()
     tmap = {t.id: t for t in threads}
