@@ -22,7 +22,7 @@ from backend.tests import secfix_c_helpers as C
 from backend.tests.test_dbi_migrations import _SUITE_URL, ON_PG, _at, _insert, _ok, _pg, _pg_insert, _two_shops
 
 CODE = "can_manage_currencies"
-REV, PREV = "p1c01", "d1a1"
+REV, PREV = "p1c01", "p1b01"
 
 
 def _role(perms, explicit=True):

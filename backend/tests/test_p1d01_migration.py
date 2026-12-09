@@ -20,7 +20,7 @@ def _module():
 
 def test_migration_copy_matches_the_service():
     mig = _module()
-    assert mig.down_revision == "d1a1"
+    assert mig.down_revision == "p1c01"
     assert mig.FOLLOWS == {"can_export_products": P.LATER_FOLLOWS["can_export_products"]} and mig.OPT_IN == P.OPT_IN
     samples = [{}, {"all": "write"}, {"can_manage_inventory": True}, {"can_manage_inventory": False},
                {"can_export_products": False, "can_manage_inventory": True},
@@ -34,7 +34,7 @@ def test_migration_copy_matches_the_service():
 def test_up_down_up(tmp_path):
     path = tmp_path / "p1d01.db"
     url = f"sqlite+aiosqlite:///{path}"
-    _alembic(url, "upgrade", "d1a1")
+    _alembic(url, "upgrade", "p1c01")
     con = sqlite3.connect(path)
     _insert(con, "organisations", {"id": "orgA", "name": "Shop A", "account_id": "acct-A"})
     roles = {
@@ -66,7 +66,7 @@ def test_up_down_up(tmp_path):
     assert up["r-legacy-off"]["can_export_products"] is False
     assert up["r-admin"] == {"all": "write"}
 
-    _alembic(url, "downgrade", "d1a1")
+    _alembic(url, "downgrade", "p1c01")
     down = perms()
     assert all("can_export_products" not in p for p in down.values())
     assert down["r-inv"] == {"can_manage_inventory": True}
@@ -93,7 +93,7 @@ def test_pg_up_down_up():
     url = unquote(suite.set(database=f"{suite.database}_p1d{uuid.uuid4().hex[:6]}").render_as_string(hide_password=False))
     db_isolation.run(db_isolation.create_postgres(url, suite.database))
     try:
-        _ok(url, "upgrade", "d1a1")
+        _ok(url, "upgrade", "p1c01")
         _pg(url, _pg_insert(url, "organisations", {"id": "orgA", "name": "Shop A", "account_id": "acct-A"}))
         _pg(url, *[_pg_insert(url, "roles", {"id": rid, "org_id": "orgA", "name": rid, "perms_explicit": explicit,
                                              "permissions": json.dumps(perms)})
@@ -108,7 +108,7 @@ def test_pg_up_down_up():
         up = perms()
         assert up["r-inv"]["can_export_products"] is True and up["r-noinv"]["can_export_products"] is False
         assert up["r-admin"] == {"all": "write"}
-        _ok(url, "downgrade", "d1a1")
+        _ok(url, "downgrade", "p1c01")
         assert all("can_export_products" not in p for p in perms().values())
         _ok(url, "upgrade", "head")
         assert perms() == up
