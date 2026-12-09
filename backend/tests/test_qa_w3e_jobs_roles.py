@@ -103,6 +103,9 @@ def _load_migration():
 # (PR E: whole-shop export, off for technicians). A Specialist role saved before then has no value.
 LATER = {"can_export_whole_shop"}
 LATER |= {"can_approve_time"}         # PR D: approve staff hours, off for technicians
+# PR C1: the till rights it now enforces (and Specialist discounts became "Needs approval", owner call C2)
+LATER |= {"can_discount_no_approval", "can_edit_sale_price_no_approval", "can_refund_cash", "can_refund_cashless",
+          "can_override_fx_rate", "can_export_gift_card_codes", "can_set_discount"}
 
 
 def _then(perms: dict) -> dict:

@@ -6,9 +6,6 @@ so they never raise into the request; every sync attempt is recorded in
 IntegrationSyncLog and successful pushes create an IntegrationMapping. Without
 credentials the connection is unavailable and sync attempts are logged 'skipped'.
 """
-import hashlib
-import hmac
-import secrets
 from datetime import timedelta
 from typing import Optional
 from urllib.parse import urlencode
@@ -30,27 +27,6 @@ TOKEN_URL = "https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer"
 SCOPE = "com.intuit.quickbooks.accounting"
 
 
-def _sign_state(conn_id: str, nonce: str) -> str:
-    """Signed OAuth state so the (Bearer-less) callback can recover org context
-    and reject tampering: ``{conn_id}:{nonce}:{hmac(SECRET_KEY)}``."""
-    body = f"{conn_id}:{nonce}"
-    sig = hmac.new(settings.SECRET_KEY.encode(), body.encode(), hashlib.sha256).hexdigest()[:32]
-    return f"{body}:{sig}"
-
-
-def _parse_state(state: str):
-    """Return (conn_id, nonce) if the signature verifies, else (None, None)."""
-    try:
-        conn_id, nonce, sig = state.split(":", 2)
-    except ValueError:
-        return None, None
-    body = f"{conn_id}:{nonce}"
-    expect = hmac.new(settings.SECRET_KEY.encode(), body.encode(), hashlib.sha256).hexdigest()[:32]
-    if not hmac.compare_digest(sig, expect):
-        return None, None
-    return conn_id, nonce
-
-
 def is_configured() -> bool:
     return bool(settings.QBO_CLIENT_ID and settings.QBO_CLIENT_SECRET)
 
@@ -60,34 +36,39 @@ async def get_connection(db: AsyncSession, org_id: str) -> Optional[QboConnectio
         QboConnection.org_id == org_id))).scalar_one_or_none()
 
 
-async def begin_connect(db: AsyncSession, org_id: str) -> dict:
+async def begin_connect(db: AsyncSession, request, response, current) -> dict:
+    """Start Connect for the signed-in person's shop. PR F: the state is bound to this person,
+    session and browser (services/oauth_state)."""
     if not is_configured():
         from fastapi import HTTPException
         raise HTTPException(400, "QuickBooks is not configured (set QBO_CLIENT_ID/SECRET)")
-    conn = await get_connection(db, org_id)
+    from backend.services import oauth_state
+    conn = await get_connection(db, current.org_id)
     if not conn:
-        conn = QboConnection(org_id=org_id, environment=settings.QBO_ENVIRONMENT)
+        conn = QboConnection(org_id=current.org_id, environment=settings.QBO_ENVIRONMENT)
         db.add(conn)
-    conn.state_nonce = secrets.token_urlsafe(16)
+        await db.flush()
+    conn.state_nonce = None
+    state = await oauth_state.begin(db, request, response, current, "qbo", conn.id)
     await db.commit()
-    state = _sign_state(conn.id, conn.state_nonce)
     params = {"client_id": settings.QBO_CLIENT_ID, "response_type": "code", "scope": SCOPE,
               "redirect_uri": settings.QBO_REDIRECT_URI, "state": state}
     return {"auth_url": f"{AUTH_BASE}?{urlencode(params)}", "state": state}
 
 
-async def complete_connect(db: AsyncSession, code: str, realm_id: str, state: str) -> QboConnection:
-    """Finish OAuth from the provider redirect. No Bearer token is present on this
-    request — org/user context is recovered from the signed ``state`` and matched
-    against the stored per-connection nonce (CSRF)."""
+async def complete_connect(db: AsyncSession, request, code: str, realm_id: str, state: str) -> QboConnection:
+    """Finish OAuth from the provider redirect. No Bearer token is present on this request: the
+    one-time state names the person and shop, and only the browser that pressed Connect, still
+    signed in on the same session, may use it (PR F, services/oauth_state)."""
     from fastapi import HTTPException
-    conn_id, nonce = _parse_state(state)
-    if not conn_id:
-        raise HTTPException(400, "Invalid OAuth state signature")
+
+    from backend.services import oauth_state
+    st = await oauth_state.consume(db, request, state, "qbo")
     conn = (await db.execute(select(QboConnection).where(
-        QboConnection.id == conn_id))).scalar_one_or_none()
-    if not conn or not conn.state_nonce or conn.state_nonce != nonce:
-        raise HTTPException(400, "Invalid or expired OAuth state")
+        QboConnection.id == st.target_id, QboConnection.org_id == st.org_id))).scalar_one_or_none()
+    if not conn:
+        await db.commit()
+        raise HTTPException(400, oauth_state.OAUTH_MESSAGE)
     tok = await _exchange_code(code)
     conn.realm_id = realm_id
     conn.access_token = _enc(tok.get("access_token"))

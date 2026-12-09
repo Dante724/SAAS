@@ -343,7 +343,7 @@ async def test_lab04_own_time_change_without_payroll_rights_is_flagged_for_revie
 
 async def test_lab04_v1_api_refuses_overlapping_time(client, db):
     H, org, me = await _register(client)
-    k = await client.post("/api/api-keys", json={"name": "zap", "scopes": ["read", "write"]}, headers=H)
+    k = await client.post("/api/api-keys", json={"name": "zap", "scopes": ["read", "write"], "password": "pw-test-12345"}, headers=H)
     assert k.status_code == 201, k.text
     A = {"Authorization": f"Bearer {k.json()['key']}"}
     r = await client.post("/api/v1/time-entries", headers=A, json={

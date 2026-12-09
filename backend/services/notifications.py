@@ -190,7 +190,22 @@ _DB_KEY = "_db"                    # the caller's session: the shop's day, and t
 
 async def reserve_operator_text(db, org_id: str, limit: int) -> bool:
     """Count one text against the shop's budget on the operator's Twilio account for the shop's
-    current day; False (nothing counted) once `limit` texts have gone out today.
+    current day; False (nothing counted) once `limit` texts have gone out today."""
+    from backend.models import OperatorTextUsage
+    return await _reserve_daily(db, OperatorTextUsage.__table__, org_id, limit)
+
+
+async def reserve_public_text(db, org_id: str) -> bool:
+    """Count one PUBLIC-triggered text (a check-in confirmation) against the shop's daily budget,
+    settings.PUBLIC_SMS_DAILY_CAP, whichever account sends it (security wave PR F); False (nothing
+    counted) once the budget is used up today."""
+    from backend.config import settings
+    from backend.models import PublicTextUsage
+    return await _reserve_daily(db, PublicTextUsage.__table__, org_id, int(settings.PUBLIC_SMS_DAILY_CAP))
+
+
+async def _reserve_daily(db, t, org_id: str, limit: int) -> bool:
+    """One count on a (org_id, day, sent) usage table for the shop's current day.
 
     One conditional upsert, atomic on Postgres and SQLite (>= 3.35):
     INSERT … ON CONFLICT (org_id, day) DO UPDATE SET sent = sent + 1 WHERE sent < :limit RETURNING
@@ -200,10 +215,8 @@ async def reserve_operator_text(db, org_id: str, limit: int) -> bool:
     there it runs in the caller's session."""
     if limit <= 0:
         return False
-    from backend.models import OperatorTextUsage
     from backend.services.dates import shop_today
     day = await shop_today(db, org_id)
-    t = OperatorTextUsage.__table__
     if db.bind.dialect.name == "postgresql":
         from sqlalchemy.dialects.postgresql import insert
     else:

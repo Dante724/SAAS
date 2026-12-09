@@ -76,10 +76,15 @@ async def test_kiosk_point_takes_a_whole_day_of_walk_ins_from_one_device(client,
     r = await client.put(f"/api/checkins/points/{p['id']}", json={**p, "kiosk": True}, headers=tenant)
     assert r.status_code == 200, r.text
     url = f"/api/public/checkin/{s['token']}"
-    codes = [(await client.post(url, json=_body(s, phone=f"+1 555 020 00{i:02d}"))).status_code for i in range(12)]
+    # PR F: the tablet pairs itself when staff open the kiosk page on it signed in (owner call F1)
+    pair = await client.post(f"{url}/pair", headers=tenant)
+    assert pair.status_code == 200, pair.text
+    dev = {"X-Kiosk-Device": pair.json()["device_secret"]}
+    codes = [(await client.post(url, json=_body(s, phone=f"+1 555 020 00{i:02d}"), headers=dev)).status_code
+             for i in range(12)]
     assert codes == [201] * 12
     # one number still can't be checked in over and over
-    codes = [(await client.post(url, json=_body(s, phone="+1 555 020 0000", issue=f"Also {i}"))).status_code
+    codes = [(await client.post(url, json=_body(s, phone="+1 555 020 0000", issue=f"Also {i}"), headers=dev)).status_code
              for i in range(3)]
     assert codes == [201, 201, 429]
 

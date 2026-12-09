@@ -100,6 +100,7 @@ def _trial_end() -> date:
 
 class Organisation(Base):
     __tablename__ = "organisations"
+    __table_args__ = (CheckConstraint("admin_status IN ('active','suspended')", name="admin_status_valid"),)
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     name: Mapped[str] = mapped_column(String(200))
     # Billing: the plan the shop is on (or will be on after its trial) — "solo" | "shop" | "pro".
@@ -197,13 +198,21 @@ class Organisation(Base):
     require_mfa: Mapped[bool] = mapped_column(Boolean, default=False)   # opt-in: owners enable it
     max_sessions_per_login: Mapped[Optional[int]] = mapped_column(Integer)  # devices one login may use at once; null = no limit
     # Build 144ce: subscription lifecycle, controlled from the separate /admin portal.
-    # sub_status drives the portal's segments: trial | active | trial_lost | churned | suspended
-    # ("new" is derived = trial started within 14 days; "paid" = active; "lost paid" = churned).
+    # sub_status is the BILLING switch (security wave PR F): trial | active | past_due | unpaid |
+    # trial_lost | churned, written by the Stripe webhooks for Stripe-billed shops and by the admin
+    # for custom / no-subscription shops ("new" is derived = trial started within 14 days;
+    # "paid" = active; "lost paid" = churned). It no longer holds "suspended".
     sub_status: Mapped[str] = mapped_column(String(20), default="trial")
+    # PR F: the platform admin's kill switch, written ONLY by routers/admin suspend / unsuspend
+    # (with a reason). A shop is live when both switches allow it (services/org_live); a Stripe
+    # event can never lift a suspension.
+    admin_status: Mapped[str] = mapped_column(String(12), default="active", server_default="active", nullable=False)
+    admin_status_reason: Mapped[Optional[str]] = mapped_column(String(500))
+    admin_status_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     sub_start: Mapped[Optional[date]] = mapped_column(Date)
     sub_end: Mapped[Optional[date]] = mapped_column(Date)     # term end; past this the tenant is locked
     discount_pct: Mapped[float] = mapped_column(Money(5, 2), default=0.0)   # per-account discount %
-    # Subscription billing (Tekly's own Stripe account, not the shop's). sub_status also takes
+    # Subscription billing (Tekly's own Stripe account, not the shop's). sub_status takes
     # past_due (card failed, Stripe still retrying) and unpaid (retries gave up) from Stripe.
     billing_period: Mapped[str] = mapped_column(String(10), default="month")   # month | year
     trial_ends_at: Mapped[Optional[date]] = mapped_column(Date, default=lambda: _trial_end())
@@ -402,7 +411,9 @@ class EmployeeGroup(OrgScoped, Base):
 class Employee(OrgScoped, Base):
     __tablename__ = "employees"
     # Sign-in emails are case-insensitive (migration ls144r3); the app stores them lowercase.
-    __table_args__ = (Index("uq_employees_email_lower", text("lower(email)"), unique=True),)
+    __table_args__ = (Index("uq_employees_email_lower", text("lower(email)"), unique=True),
+                      CheckConstraint("mfa_fail_count >= 0", name="mfa_fail_count_nonneg"),     # sb01a
+                      CheckConstraint("pw_fail_count >= 0", name="pw_fail_count_nonneg"))       # sb01a
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
     location_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("locations.id"))
@@ -446,6 +457,15 @@ class Employee(OrgScoped, Base):
     # user can't authenticate (both null = always allowed).
     access_start: Mapped[Optional[date]] = mapped_column(Date)
     access_end: Mapped[Optional[date]] = mapped_column(Date)
+    # sb01a (security fix wave PR B, services/lockout): wrong 2-step codes and wrong password
+    # re-checks, counted on the account (not in the rate limiter) so the lock is checked BEFORE a
+    # code or password is, survives a cache flush, and only a success resets it.
+    mfa_fail_count: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"), nullable=False)
+    mfa_last_fail_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    mfa_locked_until: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    pw_fail_count: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"), nullable=False)
+    pw_window_start: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    pw_locked_until: Mapped[Optional[datetime]] = mapped_column(DateTime)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     org: Mapped["Organisation"] = relationship(back_populates="employees")
     location: Mapped[Optional["Location"]] = relationship(back_populates="employees")
@@ -649,6 +669,12 @@ class AuthSession(OrgScoped, Base):
     revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     revoked_by: Mapped[Optional[str]] = mapped_column(String)
     revoke_reason: Mapped[Optional[str]] = mapped_column(String(20))  # self | other | admin | limit | everywhere
+    # sb01a (PR B): which app signed in ("go" = Tekly Go, from X-Tekly-Client), when this sign-in
+    # last passed a 2-step code (a step-up counts for 10 minutes), and until when the Go payment PIN
+    # is fresh (slides forward with use, like the app's 5-minute idle rule; services/stepup).
+    client: Mapped[Optional[str]] = mapped_column(String(10))
+    mfa_verified_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    pin_fresh_until: Mapped[Optional[datetime]] = mapped_column(DateTime)
 
 
 class OrderStatus(Base):
@@ -789,6 +815,9 @@ class Order(OrgScoped, Base):
     public_token_hash: Mapped[Optional[str]] = mapped_column(String(64))
     public_token_enc: Mapped[Optional[str]] = mapped_column(Text)
     public_token_issued_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    # PR F (audit public.md F4): staff turned this job's link off. Lookup and the automatic sends
+    # never mint a new one while it is set; only staff "New link" / "Rotate" clears it.
+    public_token_revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
 
     @hybrid_property
     def public_token(self) -> Optional[str]:
@@ -902,7 +931,8 @@ class OrderLine(OrgScoped, Base):
 
 ORDER_LINE_ROLES = ("item", "giftcard", "coupon", "loyalty")
 REDEMPTION_ROLES = ("giftcard", "coupon", "loyalty")
-# w4s01's bridge for the previous image (Postgres only; dropped in the contract release).
+# w4s01's bridge for the previous image (Postgres only; dropped in the contract release). c1a3: the
+# card is matched by its code hash (services/giftcards.code_hash), the same sha256 in SQL.
 ORDER_LINE_PG_TRIGGERS = [
     "CREATE OR REPLACE FUNCTION fill_line_role() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.line_role IS "
     "NULL THEN NEW.line_role := CASE WHEN NEW.line_type = 'fee' AND coalesce(NEW.kind, 'custom') = 'custom' AND "
@@ -912,8 +942,9 @@ ORDER_LINE_PG_TRIGGERS = [
     "'Coupon ' THEN 'coupon' WHEN NEW.line_type = 'fee' AND coalesce(NEW.kind, 'custom') = 'custom' AND "
     "(coalesce(NEW.total, 0) < 0 OR coalesce(NEW.unit_price, 0) < 0) AND substr(NEW.description, 1, 16) = "
     "'Loyalty points (' THEN 'loyalty' ELSE 'item' END; IF NEW.line_role = 'giftcard' AND NEW.ref_id IS NULL "
-    "THEN NEW.ref_id := (SELECT g.id FROM gift_cards g WHERE g.org_id = NEW.org_id AND g.code = "
-    "upper(trim(substr(NEW.description, 11)))); END IF; END IF; RETURN NEW; END $$",
+    "THEN NEW.ref_id := (SELECT g.id FROM gift_cards g WHERE g.org_id = NEW.org_id AND g.code_hash = "
+    "encode(sha256(convert_to(NEW.org_id || ':' || regexp_replace(upper(substr(NEW.description, 11)), "
+    "'[[:space:]-]', '', 'g'), 'UTF8')), 'hex')); END IF; END IF; RETURN NEW; END $$",
     "DROP TRIGGER IF EXISTS fill_line_role ON order_lines",
     "CREATE TRIGGER fill_line_role BEFORE INSERT ON order_lines FOR EACH ROW EXECUTE FUNCTION fill_line_role()",
 ]
@@ -2994,6 +3025,33 @@ class CheckinPoint(OrgScoped, Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
 
 
+class CheckinDevice(OrgScoped, Base):
+    """A kiosk tablet paired with a check-in point (security wave PR F, owner call F1).
+
+    A kiosk point is one shared device, so it skips the per-IP caps. That freedom now belongs to
+    a PAIRED device only: the tablet pairs itself the first time staff open the kiosk page on it
+    while signed in to Tekly (routers/checkin_public.pair), and sends the secret it gets back on
+    each check-in. An unpaired kiosk still works, with a per-IP ceiling. Only the secret's SHA-256
+    is stored. Rotating the point's QR or switching kiosk off revokes its devices."""
+    __tablename__ = "checkin_devices"
+    __table_args__ = (
+        Index("uq_checkin_devices_secret_hash", "secret_hash", unique=True),
+        Index("ix_checkin_devices_point_id", "point_id"),
+        Index("ix_checkin_devices_org_id", "org_id"),
+        Index("ix_checkin_devices_paired_by_id", "paired_by_id"),
+        CheckConstraint("via IN ('session','code')", name="via_valid"),
+    )
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), nullable=False)
+    point_id: Mapped[str] = mapped_column(String, ForeignKey("checkin_points.id", ondelete="CASCADE"), nullable=False)
+    secret_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    paired_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id", ondelete="SET NULL"))
+    via: Mapped[str] = mapped_column(String(8), nullable=False, default="session")
+    paired_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_now)
+    last_seen_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+
+
 class Checkin(OrgScoped, Base):
     """One customer's self check-in. The inquiry (Lead, source walk_in) is the record staff
     work with; this row keeps what only a check-in has: the queue number, the scanned
@@ -3373,6 +3431,8 @@ class ApiKey(OrgScoped, Base):
     previous_key_hash: Mapped[Optional[str]] = mapped_column(String(64), index=True)
     previous_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     rotated_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    # sb01a (PR B): who rotated it last. created_by_id never changes: the key acts as its creator.
+    rotated_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
 
 
 class PaymentIntent(OrgScoped, Base):
@@ -3618,15 +3678,22 @@ class NotificationPreference(OrgScoped, Base):
 
 
 class GiftCard(OrgScoped, Base):
+    """PR C1 (c1a3): the code a customer holds is never stored in plain. `code_hash` is the keyed
+    hash a till looks it up by (services/giftcards: one indexed lookup, as fast as before), staff see
+    "GC-…" + `code_last4`, and `code_enc` is the encrypted copy for the owner's export. `code` is
+    only ever set in memory: the before_insert/update hook below turns it into those three."""
     __tablename__ = "gift_cards"
     __table_args__ = (
-        Index("uq_gift_cards_org_code", "org_id", "code", unique=True),     # DB-06: a clash made it unusable
+        Index("uq_gift_cards_org_code_hash", "org_id", "code_hash", unique=True),   # DB-06, by hash (c1a3)
         CheckConstraint(f"balance > -{MONEY_DUST}", name="balance_nonneg"),     # DB-07
         CheckConstraint("initial_value >= 0", name="initial_value_nonneg"),
     )
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
-    code: Mapped[str] = mapped_column(String(40), index=True)          # e.g. GC-8F3K2P
+    code: Mapped[Optional[str]] = mapped_column(String(40))            # always NULL once saved (c1a3)
+    code_hash: Mapped[Optional[str]] = mapped_column(String(64))
+    code_last4: Mapped[Optional[str]] = mapped_column(String(4))
+    code_enc: Mapped[Optional[str]] = mapped_column(Text)
     initial_value: Mapped[Decimal] = mapped_column(Money(12, 2), default=Decimal("0"))
     balance: Mapped[Decimal] = mapped_column(Money(12, 2), default=Decimal("0"))
     client_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("clients.id"), index=True)
@@ -3646,6 +3713,45 @@ class GiftCardLedger(OrgScoped, Base):
     ref_id: Mapped[Optional[str]] = mapped_column(String)
     note: Mapped[Optional[str]] = mapped_column(String(200))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+
+
+@event.listens_for(GiftCard, "before_insert")
+@event.listens_for(GiftCard, "before_update")
+def _hash_gift_card_code(mapper, connection, target) -> None:
+    """A plain code set on a card (issuing, or a fixture) is stored as hash + last 4 + encrypted
+    copy, never as itself (PR C1)."""
+    if target.code:
+        from backend.services.giftcards import seal
+        seal(target, target.code)
+
+
+class ManagerApproval(OrgScoped, Base):
+    """PR C1: a manager's one-time OK, given with their own PIN, for one exact cart (or refund) that
+    went over the requester's limit. Single use (used_at), five minutes (expires_at), bound to the
+    request by its fingerprint. The approver is never the requester, except the shop owner
+    confirming their own refund to another payment type (owner call C5 holds the owner to it)."""
+    __tablename__ = "manager_approvals"
+    __table_args__ = (
+        CheckConstraint("action IN ('sale.discount','sale.price','refund.other_tender')", name="action_valid"),
+        Index("ix_manager_approvals_requester", "requester_id", "used_at"),
+        Index("uq_manager_approvals_used_ref", "org_id", "used_ref_type", "used_ref_id", unique=True,
+              sqlite_where=text("used_at IS NOT NULL"), postgresql_where=text("used_at IS NOT NULL")),
+    )
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), nullable=False)
+    location_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("locations.id"))
+    action: Mapped[str] = mapped_column(String(32), nullable=False)
+    requester_id: Mapped[str] = mapped_column(String, ForeignKey("employees.id"), nullable=False)
+    approver_id: Mapped[str] = mapped_column(String, ForeignKey("employees.id"), nullable=False)
+    reason: Mapped[str] = mapped_column(String(300), nullable=False)
+    fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    requested_pct: Mapped[Optional[Decimal]] = mapped_column(Numeric(7, 4))
+    amount: Mapped[Optional[Decimal]] = mapped_column(Money(12, 2))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    used_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    used_ref_type: Mapped[Optional[str]] = mapped_column(String(20))
+    used_ref_id: Mapped[Optional[str]] = mapped_column(String)
 
 
 class Coupon(OrgScoped, Base):
@@ -4882,6 +4988,45 @@ class MembershipUsage(OrgScoped, Base):
     value: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
     term_start: Mapped[date] = mapped_column(Date)                         # which plan year it counts in
     used_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+
+
+class PublicTextUsage(OrgScoped, Base):
+    """Texts a shop's PUBLIC pages triggered today (check-in confirmations), whichever account sent
+    them (security wave PR F): a flood of public check-ins can't run up the shop's texting bill.
+    One row per shop per shop-local day; notifications.reserve_public_text() bumps it atomically."""
+    __tablename__ = "public_text_usage"
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), primary_key=True)
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    sent: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+
+
+class OAuthState(OrgScoped, Base):
+    """One "Connect" press for an OAuth integration (Gmail, Outlook, QuickBooks), security wave PR F.
+
+    The provider redirects the browser back with ``state``; the callback accepts it only once,
+    within OAUTH_STATE_TTL_MIN, from the browser that pressed Connect (a cookie whose hash is kept
+    here), while the person who pressed it is still signed in on that session and still allowed to
+    manage settings. Only hashes of the state and the cookie are stored."""
+    __tablename__ = "oauth_states"
+    __table_args__ = (
+        Index("uq_oauth_states_state_hash", "state_hash", unique=True),
+        Index("ix_oauth_states_org_id", "org_id"),
+        Index("ix_oauth_states_employee_id", "employee_id"),
+        Index("ix_oauth_states_expires_at", "expires_at"),
+        CheckConstraint("provider IN ('gmail','outlook','qbo')", name="provider_valid"),
+    )
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    state_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    provider: Mapped[str] = mapped_column(String(16), nullable=False)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), nullable=False)
+    employee_id: Mapped[str] = mapped_column(String, ForeignKey("employees.id", ondelete="CASCADE"), nullable=False)
+    session_sid: Mapped[str] = mapped_column(String(64), nullable=False)
+    browser_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    # the email_connections / qbo_connections row being connected (by provider)
+    target_id: Mapped[Optional[str]] = mapped_column(String)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_now)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    used_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
 
 
 class OperatorTextUsage(OrgScoped, Base):

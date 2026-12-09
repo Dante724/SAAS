@@ -25,14 +25,15 @@ async def test_issue_then_appears_in_list_then_redeem(client, tenant):
     # 1) it shows up in the list the drawer reads, scoped to this client
     lst = (await client.get("/api/giftcards", headers=tenant)).json()["items"]
     mine = [g for g in lst if g["client_id"] == cid]
-    assert any(g["code"] == code and g["balance"] == 60 for g in mine), mine
+    # PR C1: the list shows the code masked ("GC-…" + last 4)
+    assert any(g["id"] == issued["id"] and g["code"] == "GC-…" + code[-4:] and g["balance"] == 60 for g in mine), mine
 
     # 2) redeem against a real order → balance drops
     oid = await _order_with_total(client, tenant, cid)
     r = await client.post(f"/api/orders/{oid}/redeem-giftcard", json={"code": code, "amount": 25}, headers=tenant)
     assert r.status_code in (200, 201), r.text
     after = (await client.get("/api/giftcards", headers=tenant)).json()["items"]
-    card = next(g for g in after if g["code"] == code)
+    card = next(g for g in after if g["id"] == issued["id"])
     assert card["balance"] == 35, card    # 60 − 25
 
 

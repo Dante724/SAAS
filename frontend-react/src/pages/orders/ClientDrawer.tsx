@@ -31,6 +31,7 @@ import { MembershipDrawer } from "../memberships/MembershipsView";
 import { laborText } from "../../lib/labor";
 import { Badge } from "../../components/Card";
 import { theadRowClass } from "../../components/Table";
+import GiftCardsSection from "./GiftCardsSection";
 
 const BASE_TABS = ["General info", "Devices & assets", "Work orders", "Purchases", "Loyalty & payout", "Communications"];
 const LABEL = "text-xs font-medium text-ink-secondary";
@@ -342,30 +343,16 @@ function LoyaltyTab({ clientId }: { clientId: string }) {
   const [loy, setLoy] = useState<any>(null);
   const [coupons, setCoupons] = useState<any[] | null>(null);
   const [bal, setBal] = useState<any>(null);
-  const [cards, setCards] = useState<any[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [creditOpen, setCreditOpen] = useState(false);
   const [creditVal, setCreditVal] = useState("");
   const [couponOpen, setCouponOpen] = useState(false);
   const [couponPct, setCouponPct] = useState("");
-  const [cardOpen, setCardOpen] = useState(false);
-  const [cardVal, setCardVal] = useState("");
-  const [cardExp, setCardExp] = useState("");
   const [err, setErr] = useState<string | null>(null);
   function reload() {
     api.get<any>(`/clients/${clientId}/loyalty`).then(setLoy).catch(() => setLoy({}));
     api.get<any>(`/clients/${clientId}/coupons`).then((r) => setCoupons(r.items || [])).catch(() => setCoupons([]));
     api.get<any>(`/clients/${clientId}/balance`).then(setBal).catch(() => setBal({}));
-    api.get<any>(`/giftcards`).then((r) => setCards((r.items || []).filter((g: any) => g.client_id === clientId))).catch(() => setCards([]));
-  }
-  async function issueCard() {
-    const val = Number(cardVal);
-    if (!cardVal || isNaN(val) || val <= 0) { setErr("Enter a gift card value greater than 0."); return; }
-    // Expiry is optional: blank means it never expires. The code is generated on the server.
-    const expires_at = cardExp ? new Date(`${cardExp}T23:59:59`).toISOString() : null;
-    setBusy(true); setErr(null);
-    try { await api.post(`/giftcards`, { value: val, client_id: clientId, expires_at }); setCardOpen(false); setCardVal(""); setCardExp(""); reload(); }
-    catch (e: any) { setErr(e.message || "Couldn't issue the gift card. Try again."); } finally { setBusy(false); }
   }
   useEffect(reload, [clientId]);
   async function genCoupon() {
@@ -382,7 +369,7 @@ function LoyaltyTab({ clientId }: { clientId: string }) {
     try { await api.post(`/clients/${clientId}/balance`, { kind: "advance", amount: amt, note: "Advance / credit" }); setCreditVal(""); setCreditOpen(false); reload(); }
     catch (e: any) { setErr(e.message || "Couldn't add the credit. Try again."); } finally { setBusy(false); }
   }
-  if (!loy || !coupons || !bal || !cards) return <Loading />;
+  if (!loy || !coupons || !bal) return <Loading />;
   const sym: string | undefined = bal.currency?.symbol || undefined;   // the customer's billing currency, else the shop's
   const bv = balanceView(bal.balance);
   const PRIMARY = "h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold disabled:opacity-50";
@@ -426,25 +413,8 @@ function LoyaltyTab({ clientId }: { clientId: string }) {
           </div>
         ))}</div>}
       </Section>
-      <Section title="Gift cards" meta={cards.length || undefined} actions={canGift ? (cardOpen ? (
-        <>
-          <label className="flex items-center gap-1.5"><span className={LABEL}>Value</span>
-            <input autoFocus value={cardVal} onChange={(e) => setCardVal(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") setCardOpen(false); }} inputMode="decimal" className={`w-24 ${INPUT} tabular-nums`} /></label>
-          <span className={LABEL}>Expires</span>
-          <DateField mode="date" label="Gift card expiry date" placeholder="Never" value={cardExp} onChange={setCardExp} />
-          <button onClick={issueCard} disabled={busy} className={PRIMARY}>Issue gift card</button>
-          <button onClick={() => { setCardOpen(false); setCardVal(""); setCardExp(""); }} className={GHOST}>Cancel</button>
-        </>
-      ) : <button onClick={() => setCardOpen(true)} disabled={busy} className={GHOST}><M n="add" c="text-sm" />Issue gift card</button>) : undefined}>
-        {cards.length === 0 ? <div className="text-xs text-ink-tertiary">No gift cards for this customer.</div> : <div className="divide-y divide-slate-100">{cards.map((g) => (
-          <div key={g.id} className="py-2 flex items-center gap-2">
-            <span className="font-mono font-bold text-primary text-xs">{g.code}</span>
-            <span className="text-[11px] text-ink-secondary">{money(g.balance ?? 0, sym)} left <span className="text-ink-tertiary">of {money(g.initial_value ?? 0, sym)}</span>{g.expires_at ? ` · expires ${d(g.expires_at)}` : ""}</span>
-            <div className="flex-1" />
-            {(g.balance ?? 0) <= 0 ? pill("muted", "Spent") : g.active ? pill("ok", "Active") : pill("bad", "Inactive")}
-          </div>
-        ))}</div>}
-      </Section>
+      {/* PR C2: masked codes, the issue-once panel and the owner's export */}
+      <GiftCardsSection clientId={clientId} canIssue={canGift} sym={sym} />
     </div>
   );
 }

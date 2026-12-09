@@ -83,7 +83,9 @@ export default function Login() {
       if (r.status === 401 && r.headers.get("X-MFA-Required") === "1") {
         const retry = step === "code";
         setStep("code"); setCode(""); setBusy(false);
-        setErr(retry ? "That code didn't work. Try the newest code, or a recovery code." : null);
+        // The server says how many tries are left before a short wait (PR B lockout).
+        const said = typeof j.detail === "string" && /tries? left/.test(j.detail) ? j.detail : null;
+        setErr(retry ? said || "That code didn't work. Try the newest code, or a recovery code." : null);
         return;
       }
       if (r.status === 409 && r.headers.get("X-Session-Limit") === "1" && j?.detail?.limit_token) {
@@ -91,7 +93,7 @@ export default function Login() {
         setPick(""); setStep("limit"); setBusy(false);
         return;
       }
-      if (r.status === 429) throw new Error("Too many attempts. Wait a few minutes and try again.");
+      if (r.status === 429) throw new Error(typeof j.detail === "string" ? j.detail : "Too many attempts. Wait a few minutes and try again.");
       if (!r.ok) throw new Error(typeof j.detail === "string" ? j.detail : "Could not sign in");
       finish(j.access_token);
     } catch (e: any) {

@@ -30,7 +30,7 @@ async def test_a_copied_job_does_not_carry_the_gift_card_spend(client, tenant, d
     assert [ln.description for ln in lines] == ["Repair"]
     from backend.models import Order
     assert float((await db.execute(select(Order.total).where(Order.id == dup))).scalar_one()) == 100
-    bal = float((await db.execute(select(GiftCard.balance).where(GiftCard.code == code))).scalar_one())
+    bal = float((await db.execute(select(GiftCard.balance).where(GiftCard.code_last4 == code[-4:]))).scalar_one())
     assert bal == 35
 
     from backend.services import reconcile

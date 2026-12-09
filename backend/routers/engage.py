@@ -5,7 +5,6 @@ which) plus a ledger row or a coupon use; a gift card spent on a job is a paymen
 ledgers make every balance derivable. Loyalty earning happens automatically in the
 payment reconciliation hook.
 """
-import secrets
 from datetime import datetime
 from decimal import Decimal
 from typing import Optional
@@ -30,7 +29,7 @@ from backend.models import (
     Organisation,
     Payment,
 )
-from backend.services.auth import assert_perm, get_current_employee, record_scope, require_perm
+from backend.services.auth import assert_perm, get_current_employee, has_perm, record_scope, require_perm
 from backend.services.dates import now_utc
 from backend.services.money import (
     Points,  # NUMERIC input bounds (N3)
@@ -116,9 +115,10 @@ def refuse_redemption_edit(line: OrderLine) -> None:
 async def _line_card(db, org_id: str, line: OrderLine, *, lock: bool) -> Optional[GiftCard]:
     """The card a gift-card line spent: its ref_id (w4s01 backfilled it from the code in the
     description); a line whose card couldn't be matched then falls back to that code."""
+    from backend.services import giftcards
     q = select(GiftCard).where(GiftCard.org_id == org_id)
-    q = q.where(GiftCard.id == line.ref_id) if line.ref_id else q.where(
-        GiftCard.code == (line.description or "")[len(GIFT_PREFIX):].strip().upper())
+    q = q.where(GiftCard.id == line.ref_id) if line.ref_id else q.where(       # c1a3: by the code's hash
+        GiftCard.code_hash == giftcards.code_hash(org_id, (line.description or "")[len(GIFT_PREFIX):]))
     return (await db.execute(q.with_for_update() if lock else q)).scalar_one_or_none()
 
 
@@ -355,9 +355,18 @@ class GiftCardIn(BaseModel):
 
 
 def _gc(g: GiftCard) -> dict:
-    return {"id": g.id, "code": g.code, "initial_value": g.initial_value, "balance": g.balance,
-            "client_id": g.client_id, "active": g.active,
-            "expires_at": g.expires_at.isoformat() if g.expires_at else None}
+    """PR C1: staff see the code masked ("GC-…1A2B"); the full code is shown once, when issued."""
+    from backend.services import giftcards
+    return giftcards.ser(g)
+
+
+GC_LOOKUP_DENIED = "Your role can't look up gift cards. Ask someone who takes payments."
+
+
+async def _assert_gc_reader(db, current) -> None:
+    """PR C1 (logic F6): listing or looking up cards needs "Take payments" or finance."""
+    if not (await has_perm(db, current, "can_take_payments") or await has_perm(db, current, "can_view_finance")):
+        raise HTTPException(403, GC_LOOKUP_DENIED)
 
 
 @router.post("/giftcards", status_code=201)
@@ -376,9 +385,25 @@ async def issue_giftcard(
     if not (0 < data.value <= GIFT_CARD_MAX):      # also refuses NaN
         raise HTTPException(422, f"Gift card value must be more than 0 and at most {GIFT_CARD_MAX:,}")
     await assert_perm(db, current, "can_take_payments" if data.account_id else "can_manage_settings")
-    from backend.services.idempotency import run_once
-    return await run_once(db, current.org_id, request, "giftcards.issue", data,
-                          lambda: _issue_giftcard(data, db, current))
+    if data.account_id:
+        from backend.services.stepup import assert_payment_pin
+        await assert_payment_pin(db, current)   # PR B (L1): Tekly Go's PIN, checked by the server
+    # PR C1: the full code is in this answer once. What the Idempotency-Key keeps (and a retry gets
+    # back) is the masked card: the code is never stored in plain anywhere.
+    from backend.services.idempotency import idem_begin
+    claim = await idem_begin(db, current.org_id, request, "giftcards.issue", body=data)
+    if claim.replay is not None:
+        return claim.replay
+    try:
+        result = await _issue_giftcard(data, db, current)
+    except BaseException as e:
+        await claim.release(db, retry_safe=bool(getattr(e, "idem_retry_safe", False)))
+        raise
+    full = result.pop("code_full")
+    await claim.finish(db, result)
+    # The live answer carries the full code in `code` too, as before (the screen and any API client
+    # that sells a card read it there); `code_full` + `shown_once` say it won't be shown again.
+    return {**result, "code": full, "code_full": full, "shown_once": True}
 
 
 async def _issue_giftcard(data: GiftCardIn, db: AsyncSession, current: Employee) -> dict:
@@ -387,21 +412,26 @@ async def _issue_giftcard(data: GiftCardIn, db: AsyncSession, current: Employee)
         Client.id == data.client_id, Client.org_id == current.org_id))).scalar_one_or_none()
     if not client:
         raise HTTPException(404, "Client not found")
-    # Always generate a fresh, guaranteed-unique code (retry on the rare collision).
+    # Always generate a fresh, guaranteed-unique code (retry on the rare collision). PR C1: 80 bits,
+    # stored only as its hash, last 4 and an encrypted copy (services/giftcards).
+    from backend.services import giftcards
     code = ""
     for _ in range(8):
-        cand = f"GC-{secrets.token_hex(3).upper()}"
-        exists = (await db.execute(select(GiftCard).where(
-            GiftCard.org_id == current.org_id, GiftCard.code == cand))).scalar_one_or_none()
+        cand = giftcards.new_code()
+        exists = (await db.execute(select(GiftCard.id).where(
+            GiftCard.org_id == current.org_id,
+            GiftCard.code_hash == giftcards.code_hash(current.org_id, cand)))).first()
         if not exists:
             code = cand
             break
     if not code:
         raise HTTPException(500, "Could not allocate a unique gift-card code")
-    g = GiftCard(org_id=current.org_id, code=code, initial_value=d2(data.value),
+    g = GiftCard(org_id=current.org_id, initial_value=d2(data.value),
                  balance=d2(data.value), client_id=data.client_id, expires_at=data.expires_at)
+    giftcards.seal(g, code)
     db.add(g)
     await db.flush()
+    shown = giftcards.masked(g)
     db.add(GiftCardLedger(org_id=current.org_id, gift_card_id=g.id, amount=d2(data.value),
                           ref_type="manual", note="Issued" if not data.account_id else "Issued (sold)"))
     if data.account_id:
@@ -410,16 +440,16 @@ async def _issue_giftcard(data: GiftCardIn, db: AsyncSession, current: Employee)
         # ref_type="gift_card"; the P&L takes revenue from documents, so it isn't counted twice.
         from backend.routers.cash import post_transaction
         await post_transaction(db, current.org_id, data.account_id, "income", q2(data.value),
-                               comment=f"Gift card {code} sold", ref_type="gift_card", ref_id=g.id,
+                               comment=f"Gift card {shown} sold", ref_type="gift_card", ref_id=g.id,
                                employee_id=current.id)
     else:
         from backend.services.audit import record as audit_record
         await audit_record(db, org_id=current.org_id, actor_id=current.id, action="giftcard.promo_issue",
                            entity_type="gift_card", entity_id=g.id,
-                           diff={"value": float(d2(data.value)), "code": code, "client_id": data.client_id})
+                           diff={"value": float(d2(data.value)), "code": shown, "client_id": data.client_id})
     await db.commit()
     await db.refresh(g)
-    return {**_gc(g), "promotional": not data.account_id}
+    return {**_gc(g), "promotional": not data.account_id, "code_full": code}
 
 
 @router.get("/giftcards")
@@ -427,6 +457,7 @@ async def list_giftcards(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
+    await _assert_gc_reader(db, current)
     rows = (await db.execute(select(GiftCard).where(GiftCard.org_id == current.org_id)
                              .order_by(GiftCard.created_at.desc()).limit(200))).scalars().all()
     return {"items": [_gc(g) for g in rows]}
@@ -453,14 +484,66 @@ async def giftcard_liability(
     return out
 
 
+@router.get("/giftcards/export.csv")
+async def export_giftcard_codes(
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    """PR C1: the full codes, for the owner (or a role given "Export full gift-card codes"), e.g. to
+    reprint a customer's card. Logged; the owner is told when someone else does it."""
+    import csv
+    import io
+
+    from fastapi.responses import StreamingResponse
+
+    from backend.services import audit, crypto
+    from backend.services.auth import is_shop_owner
+    from backend.core.spreadsheet import safe_row
+    owner = await is_shop_owner(db, current)
+    if not (owner or await has_perm(db, current, "can_export_gift_card_codes")):
+        raise HTTPException(403, "Only the owner can export full gift-card codes.")
+    rows = (await db.execute(select(GiftCard, Client.name).outerjoin(Client, Client.id == GiftCard.client_id)
+                             .where(GiftCard.org_id == current.org_id)
+                             .order_by(GiftCard.created_at))).all()
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["Code", "Customer", "Balance", "Initial value", "Active", "Expires"])
+    for g, name in rows:
+        w.writerow(safe_row([crypto.decrypt(g.code_enc) or "", name or "", g.balance, g.initial_value,
+                             "yes" if g.active else "no", g.expires_at.date().isoformat() if g.expires_at else ""]))
+    await audit.record(db, org_id=current.org_id, actor_id=current.id, action="giftcard.codes_exported",
+                       entity_type="gift_card", entity_id=None, diff={"count": len(rows)})
+    await db.commit()
+    if not owner:
+        await _tell_owner_of_export(db, current, len(rows))
+    return StreamingResponse(iter([buf.getvalue()]), media_type="text/csv",
+                             headers={"Content-Disposition": 'attachment; filename="gift-card-codes.csv"'})
+
+
+async def _tell_owner_of_export(db, current, n: int) -> None:
+    """Best effort: an email to the owner that someone else exported the codes."""
+    import logging
+    try:
+        from backend.services.notifications import send_direct_email
+        owner_email = (await db.execute(select(Employee.email).join(
+            Organisation, Organisation.owner_id == Employee.id).where(Organisation.id == current.org_id))).scalar()
+        if owner_email:
+            await send_direct_email(owner_email, "Gift-card codes were exported",
+                                    f"{current.name} exported {n} full gift-card codes from Tekly. If this wasn't "
+                                    "expected, check the activity log.")
+    except Exception:   # noqa: BLE001 — the export is logged either way
+        logging.getLogger("tekly.giftcards").warning("could not email the owner about a code export")
+
+
 @router.get("/giftcards/{code}")
 async def giftcard_by_code(
     code: str,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
-    g = (await db.execute(select(GiftCard).where(
-        GiftCard.org_id == current.org_id, GiftCard.code == code.strip().upper()))).scalar_one_or_none()
+    await _assert_gc_reader(db, current)
+    from backend.services import giftcards
+    g = await giftcards.find(db, current.org_id, code, actor_id=current.id)
     if not g:
         raise HTTPException(404, "Gift card not found")
     return _gc(g)
@@ -513,8 +596,9 @@ async def return_to_gift_card(db, org_id: str, order: Order, card_id: str, amoun
                   dec(await gift_card_paid(db, order.id))))
     if back <= 0:
         return Decimal("0")
+    from backend.services import giftcards
     rows = await refund_payments(db, order, float(back), method=GIFT_CARD, received_by_id=actor_id,
-                                 reference=f"Gift card {g.code}"[:200])
+                                 reference=f"Gift card {giftcards.masked(g)}"[:200])
     await db.execute(sa_update(GiftCard).where(GiftCard.id == g.id).values(balance=GiftCard.balance + back)
                      .execution_options(synchronize_session=False))
     db.add(GiftCardLedger(org_id=org_id, gift_card_id=g.id, amount=back, ref_type="order", ref_id=order.id,
@@ -522,7 +606,7 @@ async def return_to_gift_card(db, org_id: str, order: Order, card_id: str, amoun
     if order.client_id:
         from backend.services.ledger import post_contact_ledger
         await post_contact_ledger(db, org_id, order.client_id, "refund", float(back),
-                                  note=f"Gift card {g.code} given back from {order.order_number}",
+                                  note=f"Gift card {giftcards.masked(g)} given back from {order.order_number}",
                                   ref_type="payment", ref_id=rows[0].id, created_by_id=actor_id)
     await db.flush()
     return back
@@ -542,7 +626,7 @@ async def redeem_giftcard(
     data: RedeemGiftIn,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_set_discount")),
+    current: Employee = Depends(require_perm("can_discount_no_approval")),
 ):
     """Spend a gift card on a job. BE-6: a retry with the same Idempotency-Key gets the first
     answer back instead of redeeming again."""
@@ -556,8 +640,8 @@ async def _redeem_giftcard(order_id: str, data: RedeemGiftIn, db: AsyncSession, 
     order = await _editable_order(db, current, order_id)
     from backend.services.order_money import refuse_archived
     refuse_archived(order)
-    g = (await db.execute(select(GiftCard).where(
-        GiftCard.org_id == current.org_id, GiftCard.code == data.code.strip().upper()))).scalar_one_or_none()
+    from backend.services import giftcards
+    g = await giftcards.find(db, current.org_id, data.code, actor_id=current.id)
     if not g or not g.active:
         raise HTTPException(404, "Gift card not found or inactive")
     if g.expires_at and g.expires_at < now_utc():
@@ -587,11 +671,11 @@ async def _redeem_giftcard(order_id: str, data: RedeemGiftIn, db: AsyncSession, 
                           ref_type="order", ref_id=order.id, note=f"Redeemed on {order.order_number}"))
     from backend.services.invoice_money import apply_order_payment
     pays = await apply_order_payment(db, order, float(amount), method=GIFT_CARD, account_id=None,
-                                     received_by_id=current.id, reference=f"Gift card {g.code}"[:200])
+                                     received_by_id=current.id, reference=f"Gift card {giftcards.masked(g)}"[:200])
     if order.client_id:
         from backend.services.ledger import post_contact_ledger
         await post_contact_ledger(db, current.org_id, order.client_id, "income", -float(amount),
-                                  note=f"Gift card {g.code} on {order.order_number}", ref_type="payment",
+                                  note=f"Gift card {giftcards.masked(g)} on {order.order_number}", ref_type="payment",
                                   ref_id=pays[0].id, created_by_id=current.id)
     from backend.services.order_money import cancel_open_pay_links
     await cancel_open_pay_links(db, order)     # a link sent earlier must not charge for what the card paid
@@ -610,11 +694,14 @@ async def refund_giftcard(
     data: GiftRefundIn,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_set_discount")),
+    current: Employee = Depends(get_current_employee),
 ):
     """FIN-09: give gift-card money paid on a job back to the card (the undo of redeem-giftcard).
     Never more than this job took from that card; the job owes that much again. BE-6: a retry
-    with the same Idempotency-Key gets the first answer back."""
+    with the same Idempotency-Key gets the first answer back. PR C1: whoever may give discounts
+    outright or create returns may give it back (a superset of before: nobody loses it)."""
+    if not (await has_perm(db, current, "can_discount_no_approval") or await has_perm(db, current, "can_create_returns")):
+        raise HTTPException(403, "Your role can't give gift-card money back. Ask someone who handles returns.")
     from backend.services.idempotency import run_once
     return await run_once(db, current.org_id, request, "giftcards.give_back",
                           {"order_id": order_id, "body": data},
@@ -625,8 +712,8 @@ async def _refund_giftcard(order_id: str, data: GiftRefundIn, db: AsyncSession, 
     order = await _editable_order(db, current, order_id)
     from backend.services.invoice_money import lock_order
     await lock_order(db, order.id)
-    g = (await db.execute(select(GiftCard).where(
-        GiftCard.org_id == current.org_id, GiftCard.code == data.code.strip().upper()))).scalar_one_or_none()
+    from backend.services import giftcards
+    g = await giftcards.find(db, current.org_id, data.code, actor_id=current.id)
     if not g:
         raise HTTPException(404, "Gift card not found")
     room = d2(min(await card_redeemed_on(db, current.org_id, g.id, order.id),
@@ -640,7 +727,7 @@ async def _refund_giftcard(order_id: str, data: GiftRefundIn, db: AsyncSession, 
         raise HTTPException(400, f"This job took only {room:.2f} from this card, so at most that goes back to it")
     back = await return_to_gift_card(db, current.org_id, order, g.id, amount, current.id, "given back")
     from backend.routers.feed import log_system_event
-    await log_system_event(db, current.org_id, "order", order.id, f"Gift card {g.code}: {back:.2f} given back")
+    await log_system_event(db, current.org_id, "order", order.id, f"Gift card {giftcards.masked(g)}: {back:.2f} given back")
     await db.commit()
     return {"ok": True, "returned": float(back), "card_balance": float(d2(dec(g.balance) + back))}
 
@@ -707,7 +794,7 @@ async def generate_client_coupon(
     client_id: str,
     data: ClientCouponIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_set_discount")),   # same gate as the other coupon routes
+    current: Employee = Depends(require_perm("can_discount_no_approval")),   # same gate as the other coupon routes
 ):
     """144bi — mint a coupon issued to a specific returning client. Auto-codes so the
     front desk can generate one in a click and offer it now; it's redeemed on the
@@ -769,7 +856,7 @@ async def apply_coupon(
     order_id: str,
     data: ApplyCouponIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_set_discount")),
+    current: Employee = Depends(require_perm("can_discount_no_approval")),
 ):
     order = await _editable_order(db, current, order_id)
     # The coupon reads the job's lines and balance, then adds lines and recomputes the total:
@@ -866,7 +953,7 @@ async def redeem_loyalty(
     order_id: str,
     data: RedeemPointsIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_set_discount")),
+    current: Employee = Depends(require_perm("can_discount_no_approval")),
 ):
     order = await _editable_order(db, current, order_id)
     if not order.client_id:

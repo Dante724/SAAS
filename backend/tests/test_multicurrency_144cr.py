@@ -29,7 +29,8 @@ async def test_fx_transfer_math(client, tenant):
     h = tenant
     base = await _base(client, h)
     sec = "EUR" if base != "EUR" else "GBP"
-    await client.post("/api/finance/currencies", headers=h, json={"code": sec, "symbol": "€", "rate": 1.2})
+    # PR C1: a transfer uses the registry rate (another one must be within 2% of it), so it is 1.25 here
+    await client.post("/api/finance/currencies", headers=h, json={"code": sec, "symbol": "€", "rate": 1.25})
     a_base = (await client.post("/api/cash/accounts", headers=h, json={"name": "Base cash"})).json()
     a_sec = (await client.post("/api/cash/accounts", headers=h, json={"name": "FX", "currency_code": sec})).json()
     assert a_sec["currency_code"] == sec

@@ -101,7 +101,7 @@ async def test_gift_card_redeem_to_the_cent(client, tenant, db):
     r = await client.post(f"/api/orders/{oid}/redeem-giftcard", json={"code": code, "amount": 19.99}, headers=tenant)
     assert r.status_code == 200, r.text
     assert r.json()["redeemed"] == 19.99 and r.json()["card_balance"] == 30.01
-    g = (await db.execute(select(GiftCard).where(GiftCard.code == code))).scalar_one()
+    g = (await db.execute(select(GiftCard).where(GiftCard.code_last4 == code[-4:]))).scalar_one()
     assert g.balance == Decimal("30.01") and isinstance(g.initial_value, Decimal)
     led = (await db.execute(select(GiftCardLedger).where(GiftCardLedger.gift_card_id == g.id))).scalars().all()
     assert dsum(x.amount for x in led) == Decimal("30.01")

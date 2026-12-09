@@ -59,6 +59,8 @@ SKIP_TABLES: dict[str, str] = {
     "media_usage_alerts": "alert de-duplication",
     "insight_cards": "computed insight cache",
     "operator_text_usage": "usage counter",
+    "public_text_usage": "usage counter (PR F public-text budget)",
+    "oauth_states": "one-time OAuth states (the connection itself is recorded)",
     "number_sequences": "document number counters",
     "generated_documents": "rendered-document cache",
     "media_blobs": "stored file bytes (the owning record is recorded)",
@@ -80,7 +82,10 @@ SKIP_COLUMNS_GLOBAL = frozenset({"updated_at", "last_used_at", "last_seen_at", "
                                  "last_synced_at", "search_text"})
 SKIP_COLUMNS: dict[str, frozenset] = {
     "api_keys": frozenset({"last_used_at"}),
-    "employees": frozenset({"mfa_last_step"}),
+    # sb01a (PR B): the lockout counters tick on every wrong code or password; a lock writes its
+    # own row (auth.mfa_locked / auth.pw_locked), as does a failed sign-in (auth.login_failed).
+    "employees": frozenset({"mfa_last_step", "mfa_fail_count", "mfa_last_fail_at", "mfa_locked_until",
+                            "pw_fail_count", "pw_window_start", "pw_locked_until"}),
 }
 
 # Secret columns: stored as "[changed]", never as a value. Matched on the name's parts, plus a
@@ -91,6 +96,7 @@ _SECRET_PARTS = frozenset({"password", "secret", "token", "tokens", "otp", "pin"
 SECRET_COLUMNS = frozenset({
     ("telephony_config", "config"), ("org_integration_credentials", "data_enc"),
     ("ecommerce_integrations", "credential_ref"), ("employees", "mfa_recovery_codes"),
+    ("gift_cards", "code"),        # PR C1: a gift-card code is spendable money (bearer token)
 })
 SECRET = "[changed]"
 

@@ -12,7 +12,7 @@ CATALOG = {
     "General": [
         ("can_make_client_payments", "Make payments due to client's balance"),
         ("can_view_purchase_price", "View the purchase price of products"),
-        ("can_set_discount", "Set discount in documents"),
+        ("can_set_discount", "Give discounts (jobs, the till, coupons)"),
         ("can_set_discount_type", "Set the discount type"),
         ("can_set_cost_price", "Set the cost price in documents"),
         ("can_see_profit", "See estimated profit"),
@@ -43,7 +43,7 @@ CATALOG = {
         ("can_add_custom_product", "Add custom products outside Catalog"),
         ("can_add_services", "Add services to a job"),
         ("can_add_products", "Add products and parts to a job"),
-        ("can_approve_discount", "Approve discounts above the shop's limit"),
+        ("can_approve_discount", "Approve discounts and price changes with their PIN"),
         ("can_add_without_stock", "Add products without deduction"),
         ("can_create_payment_links", "Create payment links"),
         ("can_change_kit_print", "Change how a kit prints on a job"),
@@ -77,7 +77,10 @@ CATALOG = {
         ("can_create_sales", "Create sales"),
         ("can_delete_sales", "Delete sales"),
         ("can_sell_services", "Sell services"),
-        ("can_edit_sale_price", "Edit price"),
+        ("can_edit_sale_price", "Change prices at the till"),
+        # PR C1: the "Yes" half of the three-way rights (LEVELS). Off = "Needs approval" at the till.
+        ("can_edit_sale_price_no_approval", "Change prices without a manager's PIN"),
+        ("can_discount_no_approval", "Give discounts without a manager's PIN (up to the max discount)"),
         ("can_export_sales", "Export the sales"),
         ("can_take_card_payments", "Take card payments on a card reader"),
     ],
@@ -113,6 +116,10 @@ CATALOG = {
         ("can_create_returns", "Create returns"),
         ("can_delete_refunds", "Delete refunds"),
         ("can_refund_card_payments", "Refund card-reader payments"),
+        ("can_refund_cash", "Refund in cash"),
+        ("can_refund_cashless", "Refund by bank or transfer"),
+        ("can_override_fx_rate", "Change the exchange rate on a transfer (within 2%)"),
+        ("can_export_gift_card_codes", "Export full gift-card codes"),
     ],
     "Payroll": [
         ("can_view_payroll", "View payroll calculation"),
@@ -169,14 +176,8 @@ ALL_CODES = {code for group in CATALOG.values() for code, _ in group}
 # editor never shows a switch that does nothing (tests/test_permission_catalog.py).
 # code -> (editor group, plain label, the PR that enforces it and moves it into CATALOG)
 PENDING_CODES: dict[str, tuple[str, str, str]] = {
-    "can_discount_no_approval": ("Sales", "Give discounts without approval", "C"),
-    "can_edit_sale_price_no_approval": ("Sales", "Change prices without approval", "C"),
-    "can_refund_cash": ("Finance", "Refund in cash", "C"),
-    "can_refund_cashless": ("Finance", "Refund by bank transfer", "C"),
     "can_refund_to_balance": ("Finance", "Refund as store credit", "C"),
     "can_refund_gift_card": ("Finance", "Refund to a gift card", "C"),
-    "can_export_gift_card_codes": ("Finance", "Export gift-card codes", "C"),
-    "can_override_fx_rate": ("Finance", "Change the exchange rate on a transfer (within 2%)", "C"),
     # Enforced already (services/activity_view hides pay without it), but PR L changes nothing
     # anyone can see: the switch appears in the editor with the activity screen.
     "can_view_pay_in_activity_log": ("Payroll", "See pay amounts in the activity log", "C/E (screen)"),
@@ -198,6 +199,9 @@ LIMITS: dict[str, dict] = {"max_discount_pct": {"group": "Sales", "label": "Max 
 # shop creator's legacy {"all": "write"} role) don't get it unless this is switched on.
 FULL_ACCESS_GETS_GIFT_CARD_EXPORT = False
 _OWNER_ONLY = () if FULL_ACCESS_GETS_GIFT_CARD_EXPORT else ("can_export_gift_card_codes",)
+# The rights only the shop owner has (auth.is_shop_owner): no role, not even the creator's legacy
+# {"all": "write"} admin role or a "Full access" one, is given them unless someone grants them.
+OWNER_ONLY: frozenset = frozenset(_OWNER_ONLY)
 
 # How each new right is set from what the role has today (the migration and new roles alike).
 # A tuple means all of them.
@@ -271,7 +275,12 @@ _NOT_FOR_STAFF = {
     "can_view_invoices": False, "can_create_invoices": False, "can_edit_invoices": False,
     "can_edit_issued_invoices": False, "can_view_credit_notes": False, "can_create_credit_notes": False,
     "can_create_incomes": False, "can_create_expenses": False, "can_create_returns": False,
-    "can_approve_discount": False, "can_set_discount": False, "can_set_discount_type": False,
+    "can_approve_discount": False, "can_set_discount_type": False,
+    # PR C1 (owner call C2): discounts and price changes at the till are "Needs approval" (a
+    # manager's PIN), never "No"; on jobs and coupons that still means no (they need "Yes").
+    "can_set_discount": True, "can_discount_no_approval": False,
+    "can_edit_sale_price_no_approval": False,
+    "can_refund_cash": False, "can_refund_cashless": False, "can_override_fx_rate": False,
     "can_make_client_payments": False,
     "can_take_payments": False, "can_create_payment_links": False,
 }
@@ -342,9 +351,38 @@ def explicit_permissions(role) -> dict:
 
 
 def full_access_permissions() -> dict:
-    """Every code granted, opt-in ones included (the shop creator's admin role). The owner has
-    every right anyway (auth.is_shop_owner), the pending ones included."""
-    return {code: True for code in ALL_CODES}
+    """Every code granted, opt-in ones included (the shop creator's admin role), except what is the
+    owner's alone (owner call L3). The owner has every right anyway (auth.is_shop_owner)."""
+    return {code: code not in _OWNER_ONLY for code in ALL_CODES}
+
+
+def discount_allowed(role) -> bool:
+    """Discounts outright ("Yes"): what jobs, coupons and a client's standing discount need. A role
+    at "Needs approval" gives a discount only at the till, with a manager's PIN."""
+    return role_allows(role, "can_set_discount") and role_allows(role, "can_discount_no_approval")
+
+
+def price_edit_allowed(role) -> bool:
+    return role_allows(role, "can_edit_sale_price") and role_allows(role, "can_edit_sale_price_no_approval")
+
+
+def grant_c1_levels(perms: dict, explicit: bool) -> tuple[dict, bool]:
+    """Migration c1a1 (owner call C2): a role that may not discount (or change prices) becomes
+    "Needs approval": the till never enforced either right, so no sale that works today is refused,
+    it asks for a manager's PIN instead. Outside the till nothing changes, because jobs, coupons and
+    a client's standing discount need the "Yes" level (discount_allowed / price_edit_allowed), which
+    such a role still doesn't have. A role that may is left as it is. The shop creator's admin role
+    ({"all": "write"}) is left alone. Returns (new permissions, changed?)."""
+    perms = dict(perms or {})
+    if not explicit and perms.get("all") == "write":
+        return perms, False
+    before = dict(perms)
+    for base, direct in LEVELS.values():
+        off = perms.get(base) is not True if explicit else perms.get(base) is False
+        if off:
+            perms[base] = True
+            perms[direct] = False
+    return perms, perms != before
 
 
 def _follow(perms: dict, allows) -> dict:
@@ -372,6 +410,13 @@ def new_role_permissions(template: str | None = None, overrides: dict | None = N
     else:
         perms = {code: False for code in ALL_CODES}
     perms.update({k: bool(v) for k, v in (overrides or {}).items()})
+    # PR C1: a right the editor (or an API client) didn't send, and the template doesn't set, follows
+    # what it follows (FOLLOWS): a role given "Create returns" can refund in cash, one given "Give
+    # discounts" gives them without a PIN, as before these rights were split out.
+    fixed = set(overrides or {}) | set(TEMPLATES.get(template, {}) if template else {})
+    for code, like in FOLLOWS.items():
+        if code in ALL_CODES and code not in fixed:
+            perms[code] = bool(like) and all(perms.get(c) is True for c in like)
     return perms
 
 

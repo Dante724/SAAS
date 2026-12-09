@@ -14,7 +14,7 @@ from datetime import date, datetime, timedelta
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -57,7 +57,8 @@ from backend.services.admin_access import (
     wider_than,
 )
 from backend.services.auth import hash_password, verify_password
-from backend.services.dates import platform_today
+from backend.services.dates import now_utc, platform_today
+from backend.services.org_live import SUSPENDED, is_suspended, suspended_clause
 from backend.services.platform_auth import (
     COOKIE,
     SESSION_SECONDS,
@@ -94,25 +95,37 @@ def _parse_date(s):
 
 
 def _segment(org: Organisation) -> str:
+    # PR F: a suspended shop (admin_status) is "suspended" whatever its billing says, as before.
+    if is_suspended(org):
+        return "suspended"
     st = org.sub_status or "trial"
     if st in ("active", "past_due"):
         return "paid"
     if st in ("churned", "unpaid"):
         return "lost_paid"
-    if st == "trial_lost" or (st not in ("suspended",) and org.trial_ends_at and org.trial_ends_at <= platform_today()):
+    if st == "trial_lost" or (org.trial_ends_at and org.trial_ends_at <= platform_today()):
         return "lost_trial"
-    if st == "suspended":
-        return "suspended"
     if org.sub_start and (platform_today() - org.sub_start).days <= NEW_TRIAL_DAYS:
         return "new"
     return "trial"
+
+
+def _shown_status(org: Organisation) -> str:
+    """What the console shows as the shop's status: "suspended" while the admin's switch is off
+    (unchanged screens), else the billing status."""
+    return SUSPENDED if is_suspended(org) else org.sub_status
+
+
+def _stripe_owned(org: Organisation) -> bool:
+    """Stripe's webhooks set this shop's billing status (a Stripe-billed shop with a subscription)."""
+    return (org.billing_mode or "stripe") != "custom" and bool(org.stripe_subscription_id)
 
 
 def _segment_filter(q, segment: str):
     new_since = platform_today() - timedelta(days=NEW_TRIAL_DAYS)
     # Anything that isn't a known non-trial stage counts as a trial, as in _segment().
     on_trial = or_(Organisation.sub_status.is_(None), Organisation.sub_status.notin_(
-        ("active", "past_due", "churned", "unpaid", "trial_lost", "suspended")))
+        ("active", "past_due", "churned", "unpaid", "trial_lost")))
     # A trial whose clock ran out without paying counts as a lost trial, as in _segment().
     trial_over = Organisation.trial_ends_at.is_not(None) & (Organisation.trial_ends_at <= platform_today())
     trial = on_trial & ~trial_over
@@ -120,13 +133,14 @@ def _segment_filter(q, segment: str):
         "paid": Organisation.sub_status.in_(("active", "past_due")),
         "lost_paid": Organisation.sub_status.in_(("churned", "unpaid")),
         "lost_trial": (Organisation.sub_status == "trial_lost") | (on_trial & trial_over),
-        "suspended": Organisation.sub_status == "suspended",
         "new": trial & (Organisation.sub_start >= new_since),
         "trial": trial & or_(Organisation.sub_start.is_(None), Organisation.sub_start < new_since),
     }
+    if segment == "suspended":      # PR F: the admin's switch; every other segment excludes it
+        return q.where(suspended_clause())
     if segment not in by:
         raise HTTPException(422, "Unknown segment")
-    return q.where(by[segment])
+    return q.where(by[segment], ~suspended_clause())
 
 
 def _iso(d):
@@ -262,7 +276,10 @@ async def _owner_info(db, orgs) -> dict:
 def _shop_row(org: Organisation, *, employees: int, owner, names: dict) -> dict:
     return {
         "id": org.id, "account_id": org.account_id, "name": org.name, "plan": org.plan,
-        "sub_status": org.sub_status, "segment": _segment(org),
+        # PR F: the console still reads "suspended" (its screens don't change); billing_status is
+        # Stripe's / the admin's billing value, admin_status the kill switch.
+        "sub_status": _shown_status(org), "billing_status": org.sub_status, "admin_status": org.admin_status,
+        "admin_status_reason": org.admin_status_reason, "segment": _segment(org),
         "sub_start": _iso(org.sub_start), "sub_end": _iso(org.sub_end), "country": org.country,
         "employees": employees, "created_at": _iso(getattr(org, "created_at", None)),
         "assigned_admin_id": org.assigned_admin_id, "assigned_to": names.get(org.assigned_admin_id),
@@ -317,7 +334,8 @@ async def list_tenants(segment: Optional[str] = None, q: Optional[str] = Query(N
         query = query.where(or_(and_(Organisation.sub_end >= today, Organisation.sub_end <= until),
                                 and_(Organisation.trial_ends_at >= today, Organisation.trial_ends_at <= until)),
                             or_(Organisation.sub_status.is_(None),
-                                Organisation.sub_status.notin_(("active", "churned", "trial_lost", "suspended"))))
+                                Organisation.sub_status.notin_(("active", "churned", "trial_lost"))),
+                            ~suspended_clause())
     if q and q.strip():
         term = q.strip()[:120]
         acct = normalize_account_id(term)
@@ -400,7 +418,7 @@ _BILLING_KEYS = ("trial_ends_at", "billing_mode", "billing_period_end", "billing
 
 
 def _sub_snapshot(org: Organisation) -> dict:
-    return {"sub_start": _iso(org.sub_start), "sub_end": _iso(org.sub_end), "sub_status": org.sub_status,
+    return {"sub_start": _iso(org.sub_start), "sub_end": _iso(org.sub_end), "sub_status": _shown_status(org),
             "trial_ends_at": _iso(org.trial_ends_at), "billing_mode": org.billing_mode or "stripe",
             "billing_period_end": _iso(org.billing_period_end), "billing_note": org.billing_note,
             "price_locked_until": _iso(org.price_locked_until)}
@@ -419,8 +437,10 @@ async def patch_tenant(org_id: str, data: PatchTenant, ctx: AdminCtx = Depends(r
     if "sub_status" in p:
         if p["sub_status"] not in {"trial", "active", "past_due", "unpaid", "trial_lost", "churned"}:
             raise HTTPException(422, "Use suspend or unsuspend for that")
-        if org.sub_status == "suspended":
+        if is_suspended(org):
             raise HTTPException(409, "This shop is suspended. Unsuspend it first.")
+        if _stripe_owned(org):      # PR F: Stripe's webhooks own this shop's billing status
+            raise HTTPException(409, "Stripe sets this shop's billing status. Change it in Stripe.")
         org.sub_status = p["sub_status"]
     if "sub_start" in p:
         org.sub_start = _parse_date(p["sub_start"])
@@ -590,47 +610,58 @@ async def change_plan(org_id: str, data: PlanIn, ctx: AdminCtx = Depends(admin_c
 
 
 # ── Account actions ─────────────────────────────────────────────────────────
+def _real_reason(v: str) -> str:
+    """A reason for the history: at least 3 characters once spaces are trimmed."""
+    v = (v or "").strip()
+    if len(v) < 3:
+        raise ValueError("Give a reason (at least 3 characters)")
+    return v
+
+
 class SuspendIn(BaseModel):
     reason: str = Field(min_length=3, max_length=500)
     message: Optional[str] = Field(None, max_length=500)
+
+    _reason = field_validator("reason")(_real_reason)
 
 
 @private.post("/tenants/{org_id}/suspend")
 async def suspend(org_id: str, data: SuspendIn, ctx: AdminCtx = Depends(require_admin_perm("suspend")),
                   db: AsyncSession = Depends(get_db)):
     org = await get_shop(db, ctx, org_id)
-    before = {"sub_status": org.sub_status}
-    org.sub_status, org.suspend_message = "suspended", (data.message or "").strip() or None
+    # PR F: only the admin's switch moves; billing (sub_status) stays Stripe's / as it was.
+    before = {"admin_status": org.admin_status}
+    org.admin_status, org.admin_status_reason, org.admin_status_at = SUSPENDED, data.reason, now_utc()
+    org.suspend_message = (data.message or "").strip() or None
     await _boot_staff(db, org.id)
     await admin_log.write(db, admin=ctx.admin, action="suspend", org_id=org.id, before=before,
-                          after={"sub_status": "suspended", "message": org.suspend_message}, reason=data.reason, ip=ctx.ip)
+                          after={"admin_status": SUSPENDED, "message": org.suspend_message}, reason=data.reason, ip=ctx.ip)
     await db.commit()
     return {"ok": True}
 
 
 class UnsuspendIn(BaseModel):
+    """"Turn back on" (owner, approving #262): clears the admin's suspension, nothing else."""
     reason: str = Field(min_length=3, max_length=500)
-    status: Optional[str] = None     # default: what it was before the suspension
+    # Accepted for old clients and ignored: billing (Stripe's, or the billing terms of a custom
+    # shop) is never changed by the on/off switch.
+    status: Optional[str] = None
+
+    _reason = field_validator("reason")(_real_reason)
 
 
 @private.post("/tenants/{org_id}/unsuspend")
 async def unsuspend(org_id: str, data: UnsuspendIn, ctx: AdminCtx = Depends(require_admin_perm("suspend")),
                     db: AsyncSession = Depends(get_db)):
     org = await get_shop(db, ctx, org_id)
-    if org.sub_status != "suspended":
+    if not is_suspended(org):
         raise HTTPException(409, "This shop isn't suspended")
-    status = data.status
-    if status is None:
-        last = (await db.execute(select(AdminActionLog.before).where(
-            AdminActionLog.org_id == org.id, AdminActionLog.action == "suspend", AdminActionLog.outcome == "allowed")
-            .order_by(AdminActionLog.id.desc()).limit(1))).scalar()
-        status = (last or {}).get("sub_status") or "trial"
-    if status not in ("active", "trial"):
-        status = "trial"
-    data.status = status
-    org.sub_status, org.suspend_message = status, None
-    await admin_log.write(db, admin=ctx.admin, action="unsuspend", org_id=org.id, before={"sub_status": "suspended"},
-                          after={"sub_status": data.status}, reason=data.reason, ip=ctx.ip)
+    before = {"admin_status": org.admin_status, "billing_status": org.sub_status}
+    org.admin_status, org.admin_status_reason, org.admin_status_at = "active", data.reason, now_utc()
+    org.suspend_message = None
+    await admin_log.write(db, admin=ctx.admin, action="unsuspend", org_id=org.id, before=before,
+                          after={"admin_status": "active", "billing_status": org.sub_status},
+                          reason=data.reason, ip=ctx.ip)
     await db.commit()
     return {"ok": True}
 
@@ -738,6 +769,10 @@ async def patch_employee_window(org_id: str, emp_id: str, data: EmployeeWindow,
     if p.get("active") is not None:
         emp.active = bool(p["active"])
     emp.token_version = (emp.token_version or 0) + 1
+    # PR B: their API keys pause with them (checked at use); flag each so the shop sees why.
+    from backend.services.apikeys import creator_status, flag_creator_keys
+    if creator_status(emp, None, True) != "active":
+        await flag_creator_keys(db, emp, actor_id=None, why="access dates or account switched off by Tekly")
     await admin_log.write(db, admin=ctx.admin, action="staff_access", org_id=org.id, target=emp.id, before=before,
                           after={"access_start": _iso(emp.access_start), "access_end": _iso(emp.access_end),
                                  "active": emp.active}, reason=data.reason, ip=ctx.ip)

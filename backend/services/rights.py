@@ -19,9 +19,9 @@ _CACHE = "_role_cache"
 
 
 async def actor_role(db, actor):
-    """(role, is_owner) for a person, cached on the session. An API key (orders.ApiActor) has no
-    role in PR L (deny); PR A makes a key act as its creator."""
-    if actor is None or getattr(actor, "api_key_id", None):
+    """(role, is_owner) for a person, cached on the session. An API key (orders.ApiActor) acts as
+    its creator (PR B): their role and ownership; a key with nobody behind it has no role (deny)."""
+    if actor is None or (getattr(actor, "api_key_id", None) and not getattr(actor, "id", None)):
         return None, False
     session = getattr(db, "sync_session", db)
     cache = session.info.setdefault(_CACHE, {})

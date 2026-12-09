@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ChevronRight, ShieldCheck, X } from "lucide-react";
 import Button from "../components/Button";
 import EmptyState from "../components/EmptyState";
-import { TrackView, usePublicDoc, money, PaidNote } from "./PublicTrack";
+import { TrackView, usePublicDoc, money, PaidNote, ShopOff, type OffShop } from "./PublicTrack";
 import PublicLayout, { PublicTitle, publicCard, shopAccent } from "./PublicLayout";
 
 // ── Customer portal: every job of one customer, behind their magic link ────────
@@ -32,12 +32,17 @@ export default function PublicPortal({ token }: { token: string }) {
   const base = "/api/public/portal/" + token;
   const [home, setHome] = useState<Home | null>(null);
   const [err, setErr] = useState(false);
+  const [off, setOff] = useState<OffShop | null>(null);   // owner call F5: the platform paused the shop
   const [job, setJob] = useState<string | null>(jobFromUrl());
   const fromList = useRef(false);   // the open job was pushed from the list: Back is history.back()
 
   async function loadHome() {
     try {
       const r = await fetch(base);
+      if (r.status === 403) {
+        const body = await r.json().catch(() => null);
+        if (body?.off) { setOff({ shop: body.shop || {} }); return; }
+      }
       if (!r.ok) throw new Error();
       setHome(await r.json());
     } catch { setErr(true); }
@@ -63,6 +68,7 @@ export default function PublicPortal({ token }: { token: string }) {
     if (!id) loadHome();   // back on the list: show what changed while the job was open
   }
 
+  if (off) return <ShopOff shop={off.shop} />;
   if (err)
     return (
       <PublicLayout title="Your repairs">
@@ -139,12 +145,13 @@ function PortalJob({ base, id, home, onBack, onOpen }: {
   base: string; id: string; home: Home; onBack: () => void; onOpen: (id: string) => void;
 }) {
   const api = base + "/order/" + encodeURIComponent(id);
-  const { d, err, updatedAt, load } = usePublicDoc(api);
+  const { d, err, off, updatedAt, load } = usePublicDoc(api);
   const back = (
     <div className="-ml-3.5 mb-4"><Button variant="ghost" onClick={onBack} icon={<ArrowLeft size={16} />}>All your repairs</Button></div>
   );
   const shop = { name: home.shop_name, logo: home.logo_data };
 
+  if (off) return <ShopOff shop={off.shop} />;
   if (err)
     return (
       <PublicLayout shop={shop}>

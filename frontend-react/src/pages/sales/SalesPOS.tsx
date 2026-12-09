@@ -21,6 +21,7 @@ import { scanBeep, useWedgeScanner } from "../../lib/scanner";
 import { inputCls } from "../invoices/billing";
 import { Avatar, deviceIcon } from "../orders/look";
 import { loadFailed } from "../../lib/notice";
+import { approvalNeeded, managerApprovalDialog } from "../../lib/dialog";
 
 type Product = { id: string; name?: string; sku?: string; sell_price?: number; qty_available?: number; image_data?: string | null; low_stock?: boolean; serialized?: boolean };
 type Service = { id: string; name?: string; price?: number; duration_min?: number };
@@ -75,6 +76,8 @@ type Quote = {
   taxes: { name: string; rate: number; mode: string; amount: number }[]; tax_total: number; tax_included: number;
   total: number; gift_card: number; due: number; cash_tendered: number | null; change_due: number | null;
   problems: Partial<Record<"coupon" | "gift_card" | "loyalty", string>>;
+  // PR C1/C2: only over the seller's limit. `denied` = the role may not do this at all (a toast).
+  approval?: { needed: boolean; denied?: boolean; code?: string; message?: string; action?: string; requested_pct?: number | null; max_pct?: number | null };
 };
 // A saved sale that still needs paying: a declined card (the cart stays) or one picked from Recent sales.
 type Pending = { id: string; number: string; due: number; fromCart: boolean };
@@ -246,16 +249,37 @@ export default function SalesPOS() {
     if (!quoteBody || !quote) return;
     const unnamed = missingSerials(cart);
     if (unnamed.length) { flash(`Scan the IMEI / serial of each ${unnamed[0].description}`); return; }
+    // PR C2: a role at "No" hears the server's sentence; over the limit, a manager's PIN first.
+    // Within the limit there is no `approval` on the quote and nothing here changes.
+    const ask = quote.approval;
+    if (ask?.needed && ask.denied) { flash(ask.message || "Your role can't do this. Ask a manager."); return; }
+    // The quote prices the cart without serials (they don't change the price); the charge names
+    // each serialized unit sold (QA F2), and its Idempotency-Key makes a double click one sale.
+    const body: Record<string, unknown> = {
+      ...quoteBody, account_id: onReader ? null : (accountId || null), cash_tendered: onReader ? null : tendered,
+      expected_due: quote.due,
+      lines: cart.map((l) => ({ kind: l.kind, ref_id: l.ref_id, description: l.description, qty: l.qty, unit_price: l.unit_price, discount: l.discount,
+        ...(l.serialized ? { serials: l.serials || [] } : {}) })),
+    };
+    if (ask?.needed) {
+      const id = await managerApprovalDialog({ message: ask.message || "This needs a manager's PIN.", action: ask.action || "sale.discount", body, pct: ask.requested_pct });
+      if (!id) return;
+      body.approval_id = id;
+    }
     setBusy(true);
     try {
-      // The quote prices the cart without serials (they don't change the price); the charge names
-      // each serialized unit sold (QA F2), and its Idempotency-Key makes a double click one sale.
-      const r = await api.postOnce<any>("/sales", {
-        ...quoteBody, account_id: onReader ? null : (accountId || null), cash_tendered: onReader ? null : tendered,
-        expected_due: quote.due,
-        lines: cart.map((l) => ({ kind: l.kind, ref_id: l.ref_id, description: l.description, qty: l.qty, unit_price: l.unit_price, discount: l.discount,
-          ...(l.serialized ? { serials: l.serials || [] } : {}) })),
-      }, saleKey.current);
+      let r: any;
+      try { r = await api.postOnce<any>("/sales", body, saleKey.current); }
+      catch (e) {
+        // The cart changed after the last quote and is now over the limit: ask once, then re-send
+        // as a new request (the refused one did nothing, and its key is bound to the old body).
+        const need = !body.approval_id ? approvalNeeded(e) : null;
+        if (!need) throw e;
+        const id = await managerApprovalDialog({ message: need.message, action: need.action, body, pct: need.pct });
+        if (!id) { setRequote((n) => n + 1); return; }
+        saleKey.current = idempotencyKey();
+        r = await api.postOnce<any>("/sales", { ...body, approval_id: id }, saleKey.current);
+      }
       saleKey.current = idempotencyKey();   // saved (paid or not): the next charge is a new sale
       try { if (accountId) localStorage.setItem(LAST_ACCT, accountId); } catch { /* ignore */ }
       setRecentKey((k) => k + 1);
@@ -466,7 +490,7 @@ export default function SalesPOS() {
               <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3">
                 <div className="flex items-center justify-between gap-3"><label htmlFor="pos-coupon" className="text-xs text-ink-secondary flex-shrink-0">Coupon code</label><div className="w-36"><input id="pos-coupon" value={coupon} onChange={(e) => setCoupon(e.target.value.toUpperCase())} className={`${inputCls} font-mono`} placeholder="SAVE10" /></div></div>
                 {problem(problems.coupon)}
-                <div className="flex items-center justify-between gap-3"><label htmlFor="pos-gift" className="text-xs text-ink-secondary flex-shrink-0">Gift card</label><div className="w-36"><input id="pos-gift" value={giftCard} onChange={(e) => setGiftCard(e.target.value.toUpperCase())} className={`${inputCls} font-mono`} placeholder="GC-XXXX" /></div></div>
+                <div className="flex items-center justify-between gap-3"><label htmlFor="pos-gift" className="text-xs text-ink-secondary flex-shrink-0">Gift card</label><div className="w-52"><input id="pos-gift" value={giftCard} onChange={(e) => setGiftCard(e.target.value.toUpperCase())} className={`${inputCls} font-mono`} placeholder="GC-XXXX-XXXX-XXXX-XXXX" /></div></div>
                 {problem(problems.gift_card)}
                 <div className="flex items-center justify-between gap-3"><label htmlFor="pos-points" className="text-xs text-ink-secondary flex-shrink-0">Loyalty points</label><div className="w-36"><input id="pos-points" type="number" min={0} value={redeemPts} onChange={(e) => setRedeemPts(Math.max(0, Number(e.target.value) || 0))} disabled={!client} className={`${inputCls} text-right tabular-nums disabled:opacity-50`} /></div></div>
                 {problem(problems.loyalty)}
@@ -488,6 +512,7 @@ export default function SalesPOS() {
             {short && <p role="alert" className="text-[11px] text-rose-700">Cash received is less than the total.</p>}
             {quoteErr && <p role="alert" className="text-[11px] text-rose-700">{quoteErr}</p>}
             <button onClick={() => charge()} disabled={busy || !quote || blocked || short} className="w-full h-11 rounded-xl bg-primary text-white text-sm font-semibold hover:bg-primary-container disabled:opacity-50 flex items-center justify-center gap-2 tabular-nums">{busy ? "Processing…" : cart.length === 0 ? "Charge" : quote ? `Charge ${cash(quote.due)}` : quoteErr ? "Can't price this sale" : "Pricing…"}</button>
+            {quote?.approval?.needed && !quote.approval.denied && <p className="text-2xs text-ink-tertiary text-center">Needs a manager's PIN</p>}
             {readerOk && <button onClick={() => charge(true)} disabled={busy || !quote || blocked || quote.due <= 0} className="w-full h-9 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50 disabled:opacity-50 flex items-center justify-center gap-2"><M n="contactless" c="text-base text-ink-tertiary" />Charge on reader</button>}
             <div className="flex justify-center"><AutoPrintPicker event="sale" /></div>
             </>)}
@@ -623,7 +648,7 @@ type SaleDetail = {
 
 // B5: items coming back. Products go back on the shelf; the customer gets their share of what was
 // paid (discounts and tax included): the cash part from a cashbox, any gift-card part onto the card.
-function ReturnSheet({ saleId, accounts, onClose, onDone }: { saleId: string; accounts: Account[]; onClose: () => void; onDone: (m: string) => void }) {
+export function ReturnSheet({ saleId, accounts, onClose, onDone }: { saleId: string; accounts: Account[]; onClose: () => void; onDone: (m: string) => void }) {
   const [sale, setSale] = useState<SaleDetail | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [qty, setQty] = useState<Record<string, number>>({});
@@ -658,11 +683,23 @@ function ReturnSheet({ saleId, accounts, onClose, onDone }: { saleId: string; ac
 
   async function submit() {
     if (!sale) return;
-    setBusy(true);
+    setBusy(true); setErr(null);
+    const body: Record<string, unknown> = { account_id: acct || null, reason: reason.trim() || null,
+      lines: Object.entries(qty).filter(([, n]) => n > 0).map(([line_id, n]) => ({ line_id, qty: n, ...(units[line_id]?.length ? { serials: units[line_id] } : {}) })) };
     try {
-      const r = await api.postOnce<{ refunded: number; gift_card: number }>(`/sales/${sale.id}/returns`, {
-        account_id: acct || null, reason: reason.trim() || null,
-        lines: Object.entries(qty).filter(([, n]) => n > 0).map(([line_id, n]) => ({ line_id, qty: n, ...(units[line_id]?.length ? { serials: units[line_id] } : {}) })) }, returnKey.current);
+      let r: { refunded: number; gift_card: number };
+      try { r = await api.postOnce<{ refunded: number; gift_card: number }>(`/sales/${sale.id}/returns`, body, returnKey.current); }
+      catch (e) {
+        // PR C2: cash back for a sale paid another way needs a manager's PIN (the same dialog as
+        // the till). Anything else (no right, "open the cash drawer first") is shown as it is.
+        const need = approvalNeeded(e);
+        if (!need) throw e;
+        const id = await managerApprovalDialog({ message: need.message, action: need.action,
+          body: { sale_id: sale.id, account_id: body.account_id, lines: (body.lines as { line_id: string; qty: number }[]).map(({ line_id, qty: q }) => ({ line_id, qty: q })) } });
+        if (!id) return;
+        returnKey.current = idempotencyKey();
+        r = await api.postOnce<{ refunded: number; gift_card: number }>(`/sales/${sale.id}/returns`, { ...body, approval_id: id }, returnKey.current);
+      }
       onDone(`Items returned from ${sale.sale_number} · refunded ${cash(r.refunded)}${r.gift_card ? `, ${cash(r.gift_card)} back on the gift card` : ""}`);
     } catch (e: any) { setErr(e.message || "Couldn't return the items"); } finally { setBusy(false); }
   }

@@ -57,7 +57,7 @@ KEPT_TABLES = {
     "admin_approval_requests": "money actions sent to the owner for approval, for the admin team's records",
 }
 # organisations columns the tombstone keeps; every other column is NULL or back to its default.
-_TOMBSTONE_KEEPS = {"id", "account_id", "created_at", "offboarded_at", "plan", "sub_status"}
+_TOMBSTONE_KEEPS = {"id", "account_id", "created_at", "offboarded_at", "plan", "sub_status", "admin_status"}
 
 
 class PurgeRefused(Exception):

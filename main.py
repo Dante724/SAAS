@@ -197,6 +197,17 @@ async def _track_link_expired(_request, exc: TrackLinkExpired):
 
 
 from backend.services import images as _images  # noqa: E402,F401 — installs the Pillow decode cap (PR A)
+from backend.services.org_live import PublicOff  # noqa: E402
+
+
+@app.exception_handler(PublicOff)
+async def _public_off(_request, exc: PublicOff):
+    # Owner call F5 (PR F): an admin-suspended shop's track page and portal get one recognisable
+    # answer the pages render as "this shop isn't taking requests online, contact them".
+    return JSONResponse(status_code=403, headers=exc.headers,
+                        content={"detail": exc.detail, "off": True, "shop": exc.shop})
+
+
 from backend.services.media import MediaStoreUnavailable, MediaTooLarge  # noqa: E402
 
 
@@ -286,6 +297,9 @@ app.include_router(credit_notes.router)
 from backend.routers import devices  # noqa: E402 — signed-in devices and the per-login device limit
 
 app.include_router(devices.router)
+from backend.routers import approvals  # noqa: E402 — PR C1: a manager's PIN approval at the till
+
+app.include_router(approvals.router)
 from backend.routers import stepup  # noqa: E402 — PR E: "confirm it's you" before whole-shop exports
 
 app.include_router(stepup.router)

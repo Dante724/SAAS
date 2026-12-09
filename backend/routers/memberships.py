@@ -671,6 +671,8 @@ async def transfer_membership(mid: str, data: TransferIn, db: AsyncSession = Dep
 @router.post("/{mid}/pay-link")
 async def membership_pay_link(mid: str, db: AsyncSession = Depends(get_db),
                               current: Employee = Depends(require_perm("can_create_payment_links"))):
+    from backend.services.stepup import assert_payment_pin
+    await assert_payment_pin(db, current)   # PR B (L1): Tekly Go's PIN, checked by the server
     m = await _membership(db, current.org_id, mid)
     p = (await db.execute(select(MembershipPeriod).where(
         MembershipPeriod.membership_id == m.id, MembershipPeriod.paid_at.is_(None),

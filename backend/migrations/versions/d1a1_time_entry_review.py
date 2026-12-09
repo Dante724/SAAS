@@ -14,13 +14,13 @@ flagging existing hand-made rows would hold up payrolls already in progress.
   can_manage_payroll; this PR only starts enforcing it and shows it in the role editor.
 
 Revision ID: d1a1
-Revises: e1a1
+Revises: c1a3
 """
 import sqlalchemy as sa
 from alembic import op
 
 revision = "d1a1"
-down_revision = "e1a1"
+down_revision = "c1a3"
 branch_labels = None
 depends_on = None
 

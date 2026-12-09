@@ -89,7 +89,7 @@ const ACTIONS: Record<string, string> = {
   create_admin: "Added a person", edit_admin: "Changed a person", deactivate_admin: "Removed a person", change_role: "Changed a role",
   create_role: "Created a role", edit_role: "Changed a role's access",
   discount: "Gave a discount", discount_removed: "Removed a discount", extend_trial: "Extended a trial", plan_change: "Changed the plan",
-  edit_subscription: "Changed billing terms", suspend: "Suspended a shop", unsuspend: "Unsuspended a shop",
+  edit_subscription: "Changed billing terms", suspend: "Suspended a shop", unsuspend: "Turned a shop back on",
   note: "Added a note", staff_access: "Changed staff access", purge_shop: "Deleted the shop's data for good",
   purge_shops: "Tried to delete a shop's data",
 };

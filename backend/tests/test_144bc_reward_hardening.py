@@ -25,7 +25,7 @@ async def test_pos_gift_card_atomic_decrement_rejects_oversell(client, tenant, d
     g = (await client.post("/api/giftcards", json={"value": 40, "client_id": cid}, headers=tenant)).json()
     code = g["code"]
     # drain the card to 5 behind the API's back (stands in for a racing redemption)
-    gid = (await db.execute(select(GiftCard.id).where(GiftCard.code == code))).scalar_one()
+    gid = (await db.execute(select(GiftCard.id).where(GiftCard.code_last4 == code[-4:]))).scalar_one()
     await db.execute(sa_update(GiftCard).where(GiftCard.id == gid).values(balance=5))
     await db.commit()
     # sale tries to pull 50-worth; only 5 is really there — must not go negative
@@ -100,7 +100,7 @@ async def test_wo_gift_card_atomic_decrement(client, tenant, db):
     cid = (await client.post("/api/clients", json={"name": "GC2"}, headers=tenant)).json()["id"]
     g = (await client.post("/api/giftcards", json={"value": 40, "client_id": cid}, headers=tenant)).json()
     code = g["code"]
-    gid = (await db.execute(select(GiftCard.id).where(GiftCard.code == code))).scalar_one()
+    gid = (await db.execute(select(GiftCard.id).where(GiftCard.code_last4 == code[-4:]))).scalar_one()
     await db.execute(sa_update(GiftCard).where(GiftCard.id == gid).values(balance=5))
     await db.commit()
     o = (await client.post("/api/orders", json={"client_id": cid, "location_id": loc, "complaint": "x"},
