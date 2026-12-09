@@ -2,7 +2,7 @@
 // cached in localStorage outlived the shop it came from (signing in to another shop kept it), and
 // the cash screen knew only 5 currencies (anything else showed no symbol at all).
 import { describe, it, expect, beforeEach } from "vitest";
-import { accountSymbol, clearCurrencySymbol, currencySymbol, setCurrencySymbol, symbolFor } from "./types";
+import { accountSymbol, clearCurrencySymbol, currencySymbol, money, setCurrencySymbol, symbolFor } from "./types";
 import { applyMeCurrency } from "../../context/Me";
 
 beforeEach(() => { localStorage.clear(); clearCurrencySymbol(); });
@@ -48,5 +48,21 @@ describe("accountSymbol (cash screen)", () => {
     expect(accountSymbol("BRL")).toBe("R$");
     expect(accountSymbol(undefined)).toBe("£");                  // a base-currency account
     expect(accountSymbol(null)).toBe("£");
+  });
+});
+
+// Mirrors the backend format_money rule: a letter-only symbol longer than one character
+// ("CHF", "kr", "AED") reads as a word, so a space separates it from the number.
+describe("money spacing", () => {
+  it("puts a space after a letter code, none after a sign symbol", () => {
+    expect(money(1250, "CHF")).toBe("CHF 1,250");
+    expect(money(99, "kr")).toBe("kr 99");
+    expect(money(0, "CHF")).toBe("CHF 0");
+    expect(money(-135, "AED")).toBe("\u2212AED 135");
+    expect(money(1250, "$")).toBe("$1,250");
+    expect(money(1250, "€")).toBe("€1,250");
+    expect(money(1250, "R$")).toBe("R$1,250");       // not letters only
+    expect(money(1250, "\u20b9")).toBe("\u20b91,250");
+    expect(money(5, "")).toBe("5");
   });
 });

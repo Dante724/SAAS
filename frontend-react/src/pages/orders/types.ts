@@ -55,6 +55,10 @@ export function money(n?: number, sym?: string, cents = false) {
   let loc = "en-US";
   try { const l = localStorage.getItem("ros_lang"); loc = l === "es" ? "es-ES" : l === "ar" ? "ar" : "en-US"; } catch { /* ignore */ }
   const v = n ?? 0;
+  const s = sym ?? _sym;
   // The sign goes before the symbol: "−₹135", never "₹-135".
-  return `${v < 0 ? "−" : ""}${sym ?? _sym}${Math.abs(v).toLocaleString(loc, cents ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : undefined)}`;
+  return `${v < 0 ? "−" : ""}${s}${symbolGap(s)}${Math.abs(v).toLocaleString(loc, cents ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : undefined)}`;
 }
+// Same rule as the backend's format_money: a letter-only symbol longer than one character
+// ("CHF", "kr", "AED") reads as a word, so it gets a space: "CHF 1,250", but "$1,250", "R$1,250".
+export const symbolGap = (sym?: string | null) => (sym && sym.length > 1 && /^\p{L}+$/u.test(sym) ? " " : "");

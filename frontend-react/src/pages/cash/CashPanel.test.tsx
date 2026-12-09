@@ -174,3 +174,15 @@ describe("CashPanel split-leg and supplier-payment actions", { timeout: 15000 },
     expect(posts()[0].key).toBeTruthy();
   });
 });
+
+// Polish: a zero "Out today" is not money going out, so it isn't shown in red.
+describe("CashPanel today tiles", { timeout: 15000 }, () => {
+  it("a zero Out today is not red; a non-zero In today is green", async () => {
+    render(<CashPanel />);
+    await findDelete();
+    const out = screen.getByText("Out today").nextElementSibling as HTMLElement;
+    const inn = screen.getByText("In today").nextElementSibling as HTMLElement;
+    expect(out.className).not.toMatch(/rose/);
+    expect(inn.className).toMatch(/emerald/);
+  });
+});
