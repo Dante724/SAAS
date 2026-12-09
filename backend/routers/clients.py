@@ -1064,20 +1064,43 @@ async def undo_merge(
     return {"ok": True, "restored": len(log.source_snapshots or [])}
 
 
+class ClientExportIn(BaseModel):
+    ids: list[str] = Field(default_factory=list, max_length=5000)
+
+
 @router.get("/export/csv")
 async def export_clients(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_export_clients")),
 ):
     """Export the contact book as CSV (respects the caller's contact scope)."""
+    return await _export_rows(db, current, None)
+
+
+@router.post("/export/csv")
+async def export_selected_clients(
+    data: ClientExportIn,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_export_clients")),
+):
+    """F17: the list's "Export selected", built here (ids in the body) so it gets the same right,
+    contact scope, activity row and owner alert as the whole export. Ids of another shop or
+    outside the caller's scope are left out."""
+    return await _export_rows(db, current, data.ids)
+
+
+async def _export_rows(db: AsyncSession, current: Employee, ids: Optional[list]):
     import csv
     import io
 
     from fastapi.responses import StreamingResponse
 
     from backend.services import scoping
+    from backend.services.whole_export import logged_export
     role = await scoping.role_for(db, current)
     q = select(Client).where(Client.org_id == current.org_id).order_by(Client.name)
+    if ids is not None:
+        q = q.where(Client.id.in_(ids))
     q = scoping.scope_clients(q, role, current)
     rows = (await db.execute(q)).scalars().all()
 
@@ -1087,6 +1110,10 @@ async def export_clients(
     for c in rows:
         w.writerow(safe_row([c.name, c.phone or "", c.email or "", c.address or "",
                              c.source or "", c.balance or 0, c.notes or ""]))
+    # F17: every client export is logged and tells the owner (the selection and the whole list)
+    await logged_export(db, current, action="client.export", entity_type="client",
+                        what="selected clients" if ids is not None else "clients",
+                        counts={"clients": len(rows)})
     return StreamingResponse(
         iter([buf.getvalue()]), media_type="text/csv",
         headers={"Content-Disposition": "attachment; filename=clients.csv"})

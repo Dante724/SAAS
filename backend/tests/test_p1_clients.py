@@ -281,3 +281,63 @@ async def test_history_check_query_count_constant(shop, db):
         counts.append(n)
     assert counts[0] == counts[1] <= 40
 
+
+# ── F17 ─────────────────────────────────────────────────────────────────────────────────────────
+def _csv_names(text: str) -> list:
+    import csv
+    import io
+    rows = list(csv.reader(io.StringIO(text)))
+    return [r[0] for r in rows[1:]]
+
+
+async def test_export_selected_requires_can_export_clients(client, shop):
+    h, _ = await shop["staff"]({"can_export_clients": False, "can_create_clients": True})
+    a = await shop["new_client"]("One")
+    r = await client.post("/api/clients/export/csv", headers=h, json={"ids": [a]})
+    assert r.status_code == 403
+
+
+async def test_export_selected_only_in_scope_rows_and_ignores_other_org_ids(client, shop):
+    h, emp = await shop["staff"]({"can_export_clients": True}, contact_scope="own")
+    mine = await shop["new_client"]("Mine", manager_id=emp.id)
+    theirs = await shop["new_client"]("Theirs")
+    await shop["new_client"]("Not selected", manager_id=emp.id)
+    other = (await client.post("/api/auth/register", json={
+        "org_name": "Other", "name": "O", "email": f"o-{uuid.uuid4().hex[:8]}@p1.test", "password": "pw-test-12345"})).json()
+    oh = {"Authorization": f"Bearer {other['access_token']}"}
+    foreign = (await client.post("/api/clients", json={"name": "Foreign"}, headers=oh)).json()["id"]
+    r = await client.post("/api/clients/export/csv", headers=h, json={"ids": [mine, theirs, foreign]})
+    assert r.status_code == 200, r.text
+    assert _csv_names(r.text) == ["Mine"]
+
+
+async def test_export_selected_alerts_owner_and_logs(client, shop, db):
+    h, emp = await shop["staff"]({"can_export_clients": True}, name="Sam")
+    emp_id = emp.id
+    a = await shop["new_client"]("One")
+    b = await shop["new_client"]("Two")
+    r = await client.post("/api/clients/export/csv", headers=h, json={"ids": [a, b]})
+    assert r.status_code == 200, r.text
+    assert sorted(_csv_names(r.text)) == ["One", "Two"]
+    db.expire_all()
+    rows = (await db.execute(select(AuditLog).where(
+        AuditLog.org_id == shop["org_id"], AuditLog.action == "client.export"))).scalars().all()
+    assert len(rows) == 1 and rows[0].actor_id == emp_id and rows[0].diff["counts"] == {"clients": 2}
+    bells = (await db.execute(select(StaffNotification).where(
+        StaffNotification.employee_id == shop["owner_id"], StaffNotification.kind == "security.export"))).scalars().all()
+    assert len(bells) == 1 and "Sam" in bells[0].title and "2 clients" in bells[0].title
+
+
+async def test_whole_client_export_is_logged_too(client, tenant, shop, db):
+    await shop["new_client"]("One")
+    r = await client.get("/api/clients/export/csv", headers=tenant)
+    assert r.status_code == 200 and _csv_names(r.text) == ["One"]
+    db.expire_all()
+    rows = (await db.execute(select(AuditLog).where(
+        AuditLog.org_id == shop["org_id"], AuditLog.action == "client.export"))).scalars().all()
+    assert len(rows) == 1
+
+
+async def test_export_selected_at_most_5000_ids(client, tenant):
+    r = await client.post("/api/clients/export/csv", headers=tenant, json={"ids": [str(i) for i in range(5001)]})
+    assert r.status_code == 422
