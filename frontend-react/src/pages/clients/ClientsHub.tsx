@@ -25,7 +25,7 @@ import ImportDrawer from "../../components/ImportDrawer";
 import { buttonClass } from "../../components/Button";
 import { theadRowClass } from "../../components/Table";
 import LockNote from "../../components/LockNote";
-import { needsPermission, needsPermissionShort, permName } from "../../components/permissionText";
+import { needsPermission, needsPermissions, needsPermissionShort } from "../../components/permissionText";
 
 type BulkDeleteOut = { deleted: string[]; skipped: { id: string; name?: string | null; reason: string; message?: string }[] };
 const EXPORT_PERM = "Export the client list", DELETE_PERM = "Delete and merge clients";
@@ -59,8 +59,10 @@ export function bulkDeleteReport(r: BulkDeleteOut): string {
 }
 /* One visible reason under the bulk bar for whatever is greyed in it. */
 export function bulkLockText(canExport: boolean, canDelete: boolean): string {
-  if (!canExport && !canDelete) return `Export CSV needs the ${permName(EXPORT_PERM)} permission, and Merge and Delete need ${permName(DELETE_PERM)}. Ask the owner to add them to your role.`;
-  return !canExport ? needsPermission(EXPORT_PERM, "Export CSV") : needsPermission(DELETE_PERM, "Merge and Delete");
+  return needsPermissions([
+    ...(canExport ? [] : [{ name: EXPORT_PERM, what: ["Export"] }]),
+    ...(canDelete ? [] : [{ name: DELETE_PERM, what: ["Merge", "Delete"] }]),
+  ]);
 }
 export const bulkDeleteTitle = (n: number) => `Delete ${plural(n, "contact")}?`;
 export const BULK_DELETE_BODY = `This can't be undone. Contacts with ${KEPT_WHY} are kept.`;
@@ -235,7 +237,7 @@ export default function ClientsHub() {
             <div className="bg-primary/5 rounded-2xl border border-primary/30 shadow-clay-sm px-4 py-2.5 flex flex-wrap items-center gap-2 text-xs font-semibold">
               <span className="text-primary mr-1">{sel.size} selected</span>
               <button onClick={() => { setPrintIds(null); setPrintDlg(true); }} disabled={bulkBusy} className={btnGhost}><M n="print" c="text-sm" />Print</button>
-              <button onClick={bulkExport} disabled={bulkBusy || !canExport} title={canExport ? undefined : needsPermission(EXPORT_PERM)} className={btnGhost}><M n="download" c="text-sm" />Export CSV</button>
+              <button onClick={bulkExport} disabled={bulkBusy || !canExport} title={canExport ? undefined : needsPermission(EXPORT_PERM)} className={btnGhost}><M n="download" c="text-sm" />Export</button>
               <button onClick={bulkMerge} disabled={bulkBusy || sel.size < 2 || !canDelete} title={canDelete ? undefined : needsPermission(DELETE_PERM)} className={btnGhost}><M n="merge" c="text-sm" />Merge</button>
               <button onClick={bulkDelete} disabled={bulkBusy || !canDelete} title={canDelete ? undefined : needsPermission(DELETE_PERM)} className={btnDanger}><M n="delete" c="text-sm" />Delete</button>
               <button aria-label="Close" onClick={clearSel} className="ml-auto h-9 w-9 grid place-items-center rounded-xl hover:bg-slate-200/60 text-ink-tertiary"><M n="close" c="text-sm" /></button>

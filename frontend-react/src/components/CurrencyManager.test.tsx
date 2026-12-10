@@ -31,7 +31,7 @@ describe("CurrencyManager", () => {
     perms.deny.add("can_manage_currencies");
     render(<CurrencyManager />);
     const note = await screen.findByRole("note");
-    expect(note.textContent).toBe("Only roles with “Manage currencies and rates” can change these. You can still see each rate’s history.");
+    expect(note.textContent).toBe("Changing currencies and rates needs the “Manage currencies and rates” permission. Ask the owner to add it to your role. You can still see each rate’s history.");
   });
 
   it("greyed symbol and rate inputs use the muted disabled look, not the white editable one", async () => {

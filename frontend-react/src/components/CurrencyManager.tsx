@@ -5,7 +5,7 @@ import { M } from "./Shell";
 import { useMe } from "../context/Me";
 import LockNote from "./LockNote";
 import { buttonClass } from "./Button";
-import { needsPermission, permName } from "./permissionText";
+import { needsPermission } from "./permissionText";
 
 /** Additional (non-base) currencies — Orderry-style.
  *  Backed by /api/finance/currencies: real Currency table with an append-only
@@ -80,7 +80,7 @@ export default function CurrencyManager() {
         {!adding && <button onClick={() => setAdding(true)} disabled={!mayEdit} title={noRight} className={buttonClass("primary", "sm", "mt-3")}><M n="add" c="text-sm" />Add currency</button>}
       </div>
 
-      {!mayEdit && <LockNote>Only roles with {permName(CURRENCY_PERM)} can change these. You can still see each rate&rsquo;s history.</LockNote>}
+      {!mayEdit && <LockNote>{needsPermission(CURRENCY_PERM, "Changing currencies and rates")} You can still see each rate&rsquo;s history.</LockNote>}
       {err && <div className="text-xs text-rose-600 bg-rose-50 rounded-xl px-3 py-2">{err}</div>}
 
       {adding && (

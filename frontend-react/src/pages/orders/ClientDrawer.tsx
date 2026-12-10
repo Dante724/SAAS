@@ -32,13 +32,13 @@ import { laborText } from "../../lib/labor";
 import { Badge } from "../../components/Card";
 import { theadRowClass } from "../../components/Table";
 import LockNote from "../../components/LockNote";
-import { needsPermission, permName } from "../../components/permissionText";
+import { needsPermission } from "../../components/permissionText";
 import GiftCardsSection from "./GiftCardsSection";
 
 const BASE_TABS = ["Info", "Devices", "Work orders", "Purchases", "Loyalty", "Communications"];
 const COMMS_TAB = 5;
 const CHATS_PERM = "See customer chats";
-const NO_CHATS = `Communications needs ${permName(CHATS_PERM)}. Ask the owner.`;   // one short line, visible
+const NO_CHATS = needsPermission(CHATS_PERM, "Communications");
 const LABEL = "text-xs font-medium text-ink-secondary";
 const INPUT = "glass-input rounded-xl px-3 py-2 text-sm";
 const GHOST = "h-9 px-3.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-ink-secondary hover:bg-slate-50 disabled:opacity-50 inline-flex items-center gap-1.5";
@@ -171,7 +171,7 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
               id: String(i), label: t,
               count: i === 1 && c.devices ? c.devices.length : i === 2 && c.order_count != null ? c.order_count : null,
               // F14: the customer's messages need "See customer chats"; greyed with the reason, not hidden
-              ...(i === COMMS_TAB && !can("can_view_chats") ? { disabled: true, title: needsPermission(CHATS_PERM, "Communications") } : {}),
+              ...(i === COMMS_TAB && !can("can_view_chats") ? { disabled: true, title: NO_CHATS } : {}),
             }))} />
           {/* The greyed tab can't be opened, so its reason sits under the tab row in plain sight. */}
           {!can("can_view_chats") && <LockNote testId="comms-denied" className="mt-2 mb-3 !py-1.5">{NO_CHATS}</LockNote>}

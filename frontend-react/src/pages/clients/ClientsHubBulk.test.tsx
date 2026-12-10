@@ -89,8 +89,8 @@ describe("Contacts › bulk actions", () => {
     expect(del).toHaveAttribute("title", expect.stringContaining("Delete and merge clients"));
     // the reason is also visible on the page, not only in a tooltip
     const note = screen.getByTestId("clients-bulk-denied");
-    expect(note.textContent).toContain("“Export the client list”");
-    expect(note.textContent).toContain("“Delete and merge clients”");
+    expect(note.textContent).toBe("Export needs the “Export the client list” permission, and Merge and Delete need the “Delete and merge clients” permission. Ask the owner to add them to your role.");
+    expect(exp).toHaveTextContent(/^Export$/);   // same word as the stock bar, not "Export CSV"
   });
 
   it("no lock note when the role has both permissions", async () => {

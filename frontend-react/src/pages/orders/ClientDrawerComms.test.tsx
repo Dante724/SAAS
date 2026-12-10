@@ -40,7 +40,7 @@ describe("Client drawer › Communications tab", () => {
     perms.deny = new Set(["can_view_chats"]);
     drawer();
     const note = await screen.findByTestId("comms-denied");
-    expect(note).toHaveTextContent("Communications needs “See customer chats”. Ask the owner.");
+    expect(note).toHaveTextContent("Communications needs the “See customer chats” permission. Ask the owner to add it to your role.");
   });
 
   it("is available with the right", async () => {
