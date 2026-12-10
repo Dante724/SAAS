@@ -6,6 +6,7 @@ Every money movement posts a Transaction. Closing a paid order posts an
 income transaction to the chosen account (or to client debt).
 """
 import math
+from decimal import Decimal
 from datetime import datetime, timedelta
 from typing import Optional
 
@@ -1427,13 +1428,36 @@ async def cash_summary(
 ):
     accts = (await db.execute(scoping.scope_accounts(select(Account).where(
         Account.org_id == current.org_id, Account.active == True), db, Account.id))).scalars().all()  # noqa: E712
-    total = sum(a.balance for a in accts if not a.is_virtual)
+    # Every till into one home-currency figure: a foreign till (a CHF float) is converted with its
+    # stored rate (Currency.rate = home per 1 unit). With no rate it is listed in `unconverted`
+    # and left out of the total, never counted as home money.
+    from backend.models import Currency
+    from backend.services.currency import symbol_for
+    base = (await _org_base_code(db, current.org_id) or "").upper()
+    regs = {(c.code or "").upper(): c for c in (await db.execute(select(Currency).where(
+        Currency.org_id == current.org_id, Currency.active == True))).scalars().all()}  # noqa: E712
+    total, unconverted = Decimal(0), {}
+    for a in accts:
+        if a.is_virtual:
+            continue
+        code, bal = (a.currency_code or "").upper(), Decimal(str(a.balance or 0))
+        if not code or code == base:
+            total += bal
+        elif code in regs and regs[code].rate:
+            total += bal * Decimal(str(regs[code].rate))
+        else:
+            unconverted[code] = unconverted.get(code, Decimal(0)) + bal
+    def sym(code):
+        return (regs[code].symbol if code in regs and regs[code].symbol else None) or symbol_for(code, code)
     # Client balance > 0 means the client owes the shop (services/ledger.py sign convention).
     debt = (await db.execute(
         select(func.coalesce(func.sum(Client.balance), 0)).where(Client.org_id == current.org_id, Client.balance > 0)
     )).scalar() or 0
     return {
-        "total_cash": total,
+        "total_cash": q2(total),
+        "unconverted": [{"code": c, "symbol": sym(c), "amount": q2(v)} for c, v in sorted(unconverted.items())],
         "client_debt": abs(debt),
-        "accounts": [_ser_account(a) for a in accts],
+        # each account in its own currency; currency_symbol is null for home-currency accounts
+        "accounts": [{**_ser_account(a), "currency_symbol": sym((a.currency_code or "").upper())
+                      if a.currency_code and a.currency_code.upper() != base else None} for a in accts],
     }
