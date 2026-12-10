@@ -6,16 +6,21 @@ import userEvent from "@testing-library/user-event";
 
 vi.mock("../../components/Shell", () => ({ M: ({ n }: { n: string }) => <i data-icon={n} />, default: ({ children }: any) => <div>{children}</div> }));
 
+// The shop is on UTC+14 (Kiritimati), so its day differs from the test browser's (UTC) every evening.
+vi.mock("../../lib/shopTime", async (orig) => ({ ...(await orig<any>()), useShopClock: () => ({ tz: "Pacific/Kiritimati", failed: false, retry: () => {} }) }));
+
 import CashPanel from "./CashPanel";
+import { shopToday } from "../../lib/shopTime";
 
 let calls: { method: string; url: string; key?: string; body?: any }[] = [];
 let failNextPost = false;
+let expenseTotal = 10;
 const ROW = { id: "t1", txn_type: "income", amount: 50, comment: "Screen repair", status: "posted" };
 let txnItems: Record<string, unknown>[] = [ROW];
 const reply = (body: unknown) => ({ ok: true, status: 200, headers: new Headers(), json: async () => body, text: async () => JSON.stringify(body) }) as Response;
 
 beforeEach(() => {
-  calls = []; failNextPost = false; txnItems = [ROW];
+  calls = []; failNextPost = false; txnItems = [ROW]; expenseTotal = 10;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method || "GET";
     calls.push({ method, url, key: (init?.headers as Record<string, string> | undefined)?.["Idempotency-Key"],
@@ -23,7 +28,7 @@ beforeEach(() => {
     if (method === "POST" && failNextPost) { failNextPost = false; return { ok: false, status: 502, statusText: "", headers: new Headers(), json: async () => ({ detail: "Bad gateway" }), text: async () => "{\"detail\":\"Bad gateway\"}" } as Response; }
     if (url.startsWith("/api/cash/accounts")) return reply({ items: [{ id: "acc1", name: "Till", payment_option: "cash", balance: 100 }, { id: "acc2", name: "Bank", payment_option: "card", balance: 0 }] });
     if (url.startsWith("/api/cash/transactions?")) return reply({ items: txnItems, total: 240,
-      summary: { count: 237, income: 9000, expense: 10, today_in: 50, today_out: 0, today_net: 50 } });
+      summary: { count: 237, income: 9000, expense: expenseTotal, today_in: 50, today_out: 0, today_net: 50 } });
     return reply({ items: [] });
   }));
 });
@@ -172,5 +177,35 @@ describe("CashPanel split-leg and supplier-payment actions", { timeout: 15000 },
     expect(posts()[0].url).toBe("/api/suppliers/sup1/payments/t3/reverse");
     expect(posts()[0].body).toEqual({ reason: "paid twice" });
     expect(posts()[0].key).toBeTruthy();
+  });
+});
+
+// Polish: a zero "Out today" is not money going out, so it isn't shown in red.
+describe("CashPanel today tiles", { timeout: 15000 }, () => {
+  it("a zero Out today is not red; a non-zero In today is green", async () => {
+    render(<CashPanel />);
+    await findDelete();
+    const out = screen.getByText("Out today").nextElementSibling as HTMLElement;
+    const inn = screen.getByText("In today").nextElementSibling as HTMLElement;
+    expect(out.className).not.toMatch(/rose/);
+    expect(inn.className).toMatch(/emerald/);
+  });
+
+  it("a zero Expense total in the ledger footer is not red", async () => {
+    expenseTotal = 0;
+    render(<CashPanel />);
+    await findDelete();
+    const foot = document.querySelector("tfoot tr")!.children;
+    expect((foot[2] as HTMLElement).className).not.toMatch(/rose/);    // expense total (0 here)
+  });
+});
+
+describe("CashPanel › shop clock", { timeout: 15000 }, () => {
+  it("asks for the shop's today and dates each row on the shop's clock", async () => {
+    txnItems = [{ ...ROW, actual_date: "2026-12-09T20:00:00Z" }];   // Dec 9 in UTC, Dec 10 in the shop
+    render(<CashPanel />);
+    expect(await screen.findByText(/Dec 10, 2026/, {}, LOAD)).toBeTruthy();
+    const u = new URL(calls.find((c) => c.url.startsWith("/api/cash/transactions?"))!.url, "http://x");
+    expect(u.searchParams.get("day")).toBe(shopToday("Pacific/Kiritimati"));
   });
 });

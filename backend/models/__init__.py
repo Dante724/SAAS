@@ -145,12 +145,14 @@ class Organisation(Base):
     company_note: Mapped[Optional[str]] = mapped_column(Text)
     website: Mapped[Optional[str]] = mapped_column(String(150))
     logo_data: Mapped[Optional[str]] = mapped_column(Text)  # data-URI logo
-    currency: Mapped[str] = mapped_column(String(8), default="₹")
-    currency_code: Mapped[str] = mapped_column(String(8), default="INR")
+    # F8: neutral defaults (REGION_DEFAULTS["other"]); sign-up sets the country's own currency.
+    # Python-side only (no server_default), so changing them needs no migration.
+    currency: Mapped[str] = mapped_column(String(8), default="$")
+    currency_code: Mapped[str] = mapped_column(String(8), default="USD")
     # Build 121: document language + multi-currency support
     document_language: Mapped[Optional[str]] = mapped_column(String(8), default="en")
     currencies_json: Mapped[Optional[dict]] = mapped_column(JSON)   # [{code,symbol,rate,primary}]
-    timezone: Mapped[str] = mapped_column(String(60), default="Asia/Kolkata")
+    timezone: Mapped[str] = mapped_column(String(60), default="UTC")   # F9: neutral; sign-up sets the country's
     industry_template: Mapped[str] = mapped_column(String(30), default="generic")  # renames the asset entity app-wide (Orderry-style)
     # Build 144al: customizable purchase-order charge types (labels the buyer can add to a PO)
     po_charge_types: Mapped[Optional[list]] = mapped_column(JSON)  # e.g. ["Shipping","In-transit","Customs"]
@@ -2227,6 +2229,7 @@ class AuditLog(OrgScoped, Base):
         Index("ix_audit_log_org_entity", "org_id", "entity_type", "entity_id", "created_at"),
         Index("ix_audit_log_org_actor_created", "org_id", "actor_id", "created_at"),
         Index("ix_audit_log_api_key", "api_key_id"),
+        Index("ix_audit_log_request_id", "request_id"),   # F1: one bulk run's rows (p1b01)
         CheckConstraint("actor_type IN ('staff','api_key','webhook','system','admin','customer')",
                         name="actor_type_valid"),
         CheckConstraint("source IN ('staff','api','webhook','system','admin','public')",
@@ -3335,8 +3338,9 @@ class FeedbackSettings(OrgScoped, Base):
     clarify_question: Mapped[Optional[str]] = mapped_column(String(300), default="Tell us more")
     bands: Mapped[dict] = mapped_column(JSON, default=dict)  # {"low":"..","mid":"..","high":".."}
     active: Mapped[bool] = mapped_column(Boolean, default=False)
-    # 144ix — public review CTA: happy customers get a one-tap link to the shop's
-    # Google (or any) review page. Shown to high raters only; everyone still rates.
+    # 144ix — public review CTA: a one-tap link to the shop's Google (or any) review page.
+    # F22: shown to EVERY rater, whatever the score. Offering it only to high raters ("review
+    # gating") breaks Google's review policy and the FTC rule on reviews; test_f22 pins this.
     google_review_url: Mapped[Optional[str]] = mapped_column(String(400))
 
 

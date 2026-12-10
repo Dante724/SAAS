@@ -11,11 +11,13 @@ at 0.012 means 1 INR = 0.012 USD). Rates come from the org's ``currencies_json``
 """
 from __future__ import annotations
 
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Optional
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.db.exact import Exact
 from backend.models import Client, Currency, Organisation
 from backend.services.money import ZERO_DECIMAL, d2
 
@@ -51,6 +53,68 @@ def symbol_for(code: Optional[str], fallback: Optional[str] = None) -> Optional[
     return CURRENCY_SYMBOLS.get(code.upper(), code.upper())
 
 
+# F7: symbols that name one currency (or a small family) without doubt. "$", "kr" and "R" are
+# shared by too many currencies to judge, so they are never called a contradiction.
+_DISTINCT_SYMBOLS = {
+    "\u20b9": {"INR"}, "€": {"EUR"}, "¥": {"JPY", "CNY"}, "₺": {"TRY"}, "₩": {"KRW", "KPW"},
+    "₽": {"RUB"}, "₱": {"PHP"}, "₫": {"VND"}, "₦": {"NGN"}, "₪": {"ILS"}, "฿": {"THB"},
+    "₴": {"UAH"}, "R$": {"BRL"},
+    "£": {"GBP", "GIP", "FKP", "SHP", "EGP", "SYP", "LBP", "SSP"},
+}
+
+
+def symbol_contradicts(symbol: Optional[str], code: Optional[str]) -> bool:
+    """True when `symbol` plainly belongs to another currency than `code` ("₹" for USD, "EUR"
+    for GBP). A shop's own spelling ("US$", "Rs") is never a contradiction."""
+    s = (symbol or "").strip()
+    c = (code or "").strip().upper()
+    if not s or not c or s == symbol_for(c) or s.upper() == c:
+        return False
+    if s in _DISTINCT_SYMBOLS:
+        return c not in _DISTINCT_SYMBOLS[s]
+    return s.upper() in ISO_4217
+
+
+async def base_currency_lock_reason(db: AsyncSession, org_id: str, base_code: Optional[str]) -> Optional[str]:
+    """F7: why the home currency can no longer change, or None while the books are empty.
+    The reason finishes "Home currency can't change once …" (e.g. "invoices exist").
+
+    Worked out now, with EXISTS queries, rather than read from a stamped column that a new money
+    path could forget to set (architect review M7)."""
+    from sqlalchemy import exists, or_
+
+    from backend.models import Account, Invoice, Payment, Transaction
+    base = (base_code or "").upper()
+    checks = (
+        ("invoices exist", exists().where(Invoice.org_id == org_id)),
+        ("payments exist", exists().where(Payment.org_id == org_id)),
+        ("money has moved through an account", exists().where(Transaction.org_id == org_id)),
+        ("an account uses another currency", exists().where(
+            Account.org_id == org_id, Account.currency_code.is_not(None), Account.currency_code != "",
+            Account.currency_code != base)),
+        ("other currencies have rates set against it", exists().where(
+            Currency.org_id == org_id, Currency.active == True,  # noqa: E712
+            or_(Currency.code != base, Currency.code.is_(None)))),
+    )
+    for reason, q in checks:
+        if (await db.execute(select(q))).scalar():
+            return reason
+    return None
+
+
+# F6: one step of the rate column (NUMERIC(18,8) today). Read from the column, so a later widening
+# (Phase 4) is picked up without touching this code.
+_RATE_STEP = Decimal(1).scaleb(-Currency.__table__.c.rate.type.scale)
+
+
+def rate_at_scale(v) -> Exact:
+    """An exchange rate exactly as the rate column stores it: every digit the column holds,
+    rounded half-up beyond that. Rates were once cut to 6 decimals, which put VND 0.00003931
+    at 0.000039 (0.8% off). Round only what is shown, never a rate that is stored or used."""
+    d = v if isinstance(v, Decimal) else Decimal(repr(float(v)))
+    return Exact(Decimal.quantize(Decimal(Decimal.__str__(d)), _RATE_STEP, rounding=ROUND_HALF_UP))
+
+
 def _base(org: Optional[Organisation]) -> dict:
     """The org's base currency, with the symbol derived from the code when unset."""
     code = (org.currency_code if org else None) or ""
@@ -65,6 +129,12 @@ def format_money(amount, symbol: Optional[str], code: Optional[str] = None) -> s
     if sym and len(sym) > 1 and sym.isalpha():        # "AED 1,200.00", "kr 99.00"
         return f"{sym} {num}"
     return f"{sym}{num}"
+
+
+async def org_symbol(db: AsyncSession, org_id: str) -> str:
+    """The shop's own money symbol (derived from its code when unset), e.g. for a new supplier."""
+    org = (await db.execute(select(Organisation).where(Organisation.id == org_id))).scalar_one_or_none()
+    return _base(org)["symbol"]
 
 
 async def org_money(db: AsyncSession, org_id: str):
@@ -87,14 +157,14 @@ async def _registry(db: AsyncSession, org_id: str, base_code: str, code: str) ->
         Currency.active == True))).scalar_one_or_none()  # noqa: E712
     if not c or not c.rate:
         return None
-    return {"code": c.code, "symbol": c.symbol or c.code, "rate": round(1.0 / float(c.rate), 6)}
+    return {"code": c.code, "symbol": c.symbol or c.code, "rate": float(rate_at_scale(Decimal(1) / Decimal(str(c.rate))))}
 
 
 def _lookup(org: Organisation, code: str) -> Optional[dict]:
     """Legacy fallback: the old ``currencies_json`` list (display-per-base)."""
     if not code:
         return None
-    if code == (org.currency_code or "INR"):   # NULL code = the model's default base
+    if org.currency_code and code.upper() == org.currency_code.upper():   # F8: never assume INR
         return _base(org)
     for c in (org.currencies_json or []):
         if (c.get("code") or "").upper() == code.upper():

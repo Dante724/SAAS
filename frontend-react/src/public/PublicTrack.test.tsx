@@ -48,7 +48,8 @@ describe("scheduleLines", () => {
 });
 
 const reply = (body: unknown) => ({ ok: true, status: 200, headers: new Headers(), json: async () => body, text: async () => JSON.stringify(body) }) as Response;
-const BASE = { shop_name: "Fix Co", order_number: "WO-7", stage_label: "In repair", stages: [{ label: "Received" }, { label: "In repair" }], stage_index: 1, device: "iPhone 13" };
+const BASE = { shop_name: "Fix Co", order_number: "WO-7", stage_label: "In repair", stages: [{ label: "Received" }, { label: "In repair" }], stage_index: 1, device: "iPhone 13",
+  currency_symbol: "$", currency_code: "USD" };   // the API always sends the shop's currency (F12: no "$" fallback)
 
 function renderTrack(doc: object) {
   vi.stubGlobal("fetch", vi.fn(async () => reply(doc)));

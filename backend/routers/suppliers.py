@@ -367,6 +367,9 @@ async def create_supplier(
         await db.flush()
     elif not contact.is_supplier:
         contact.is_supplier = True
+    if not fields.get("currency"):
+        from backend.services.currency import org_symbol
+        fields["currency"] = await org_symbol(db, current.org_id)
     s = Supplier(org_id=current.org_id, balance=0, client_id=contact.id, **fields)
     db.add(s)
     await db.commit()

@@ -5,6 +5,7 @@ import {
 import { safeFileHref, safeHttpHref } from "../lib/safeFileHref";
 import { buttonClass, IconButton } from "../components/Button";
 import EmptyState from "../components/EmptyState";
+import { symbolFor } from "../pages/orders/types";
 import PublicLayout, { accentFill, onColor, shopAccent, initials, publicCard, textareaCls, inputCls, fieldLabelCls } from "./PublicLayout";
 
 export { onColor, initials };
@@ -49,7 +50,7 @@ export type Track = {
   stages?: { label: string }[]; stage_index?: number; stopped?: boolean; awaiting_approval?: boolean;
   device?: string; asset_label?: string; complaint?: string; total?: number;
   amount_paid?: number; balance_due?: number; paid_in_full?: boolean;   // customer currency
-  total_converted?: number; fx_rate?: number; currency_symbol?: string;
+  total_converted?: number; fx_rate?: number; currency_symbol?: string; currency_code?: string;
   lines?: Line[]; recommendations?: Rec[]; updates?: Update[]; timeline?: TL[];
   custom_fields?: { label: string; value: string }[];   // fields the shop set to show on the portal
   invoice?: any; has_signature?: boolean; allow_messages?: boolean; messages_until?: string | null; can_new_request?: boolean; allow_recommend?: boolean;
@@ -82,7 +83,9 @@ export const money = (n: number, sym = "$") => {
 };
 const docTotal = (d: Track) => (d?.fx_rate && Number(d.fx_rate) !== 1
   ? (d.total_converted != null ? d.total_converted : (d.total || 0) * d.fx_rate) : (d?.total || 0));
-const fmtDoc = (d: Track) => money(docTotal(d), d?.currency_symbol || "$");
+const fmtDoc = (d: Track) => money(docTotal(d), docSymbol(d));
+// F12: the shop's own symbol (or its code's), never an assumed "$".
+const docSymbol = (d: Track) => d?.currency_symbol || symbolFor(d?.currency_code);
 // Paid / balance due, in plain words beside every total, so a settled job never reads as owed.
 export function PaidNote({ paid, balance, paidInFull, sym, className = "" }: {
   paid?: number; balance?: number; paidInFull?: boolean; sym: string; className?: string;
@@ -349,7 +352,7 @@ export function TrackView({ d, updatedAt, api, extrasApi, reload, onResponded, t
   }
 
   const isEst = d.is_estimate === true;
-  const sym = d.currency_symbol || "$";
+  const sym = docSymbol(d);
   const accent = shopAccent(d.brand_color);
   const onAccent = onColor(accent);
   const fill = accentFill(accent);
@@ -688,6 +691,7 @@ export function TrackView({ d, updatedAt, api, extrasApi, reload, onResponded, t
               {fbResult ? (
                 <div>
                   <div className="flex items-center gap-2 text-base font-semibold text-ink-primary"><Check size={16} className="text-emerald-600" /> {fbResult.message}</div>
+                  {/* F22: every rater gets the link, whatever the score. Never gate it on the rating. */}
                   {safeHttpHref(fbResult.google_review_url) && (
                     <a href={safeHttpHref(fbResult.google_review_url)} target="_blank" rel="noopener" className={`${main} mt-3`} style={fill}>
                       <ExternalLink size={15} /> Leave a public review

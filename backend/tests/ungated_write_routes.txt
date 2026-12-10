@@ -179,7 +179,6 @@ POST /api/orders/{order_id}/public-link/rotate [staff]  # inline _guard_order_ac
 POST /api/orders/{order_id}/recommendations/seen [staff]  # clears the caller's own unread marker; record_scope dep
 PATCH /api/orders/{order_id}/schedule [staff]  # inline _guard_order_access + _guard_editable + assert_perm can_assign_staff for others
 POST /api/orders/{order_id}/signature [staff]  # customer signature on a job the caller may act on (_guard_order_access)
-PATCH /api/orders/{order_id}/priority [staff]  # inline _guard_order_access + _guard_editable
 PATCH /api/orders/{order_id}/status [staff]  # _apply_status_change: _guard_order_access, can_edit_closed_ticket, can_close_tickets
 POST /api/orders/{order_id}/status/check [staff]  # dry run of the status gates, saves nothing
 PATCH /api/orders/{order_id}/type [staff]  # inline _guard_order_access + _guard_editable

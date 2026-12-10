@@ -56,6 +56,7 @@ CATALOG = {
     ],
     "Inventory": [
         ("can_manage_inventory", "Manage inventory (stock, POs, receiving)"),
+        ("can_export_products", "Export products"),               # F15 (p1d01 stored it)
         ("can_create_purchase_orders", "Create purchase orders"),
         ("can_reserve_stock", "Reserve stock for a job"),
         ("can_override_reservation", "Use stock reserved for another job (admin override)"),
@@ -101,9 +102,9 @@ CATALOG = {
         ("can_issue_credit_notes", "Issue and cancel credit notes"),
     ],
     "Finance": [
-        ("can_create_incomes", "Create incomes"),
+        ("can_create_incomes", "Record income"),
         ("can_transfer_money", "Transfer money"),
-        ("can_create_expenses", "Create expenses"),
+        ("can_create_expenses", "Record expenses"),
         ("can_retroactive_cash", "Create cash entries retroactively"),
         ("can_view_cashflow", "View the cash flow"),
         ("can_view_cashflow_any_period", "View the cash flow for any period"),
@@ -112,6 +113,7 @@ CATALOG = {
         ("can_correct_transactions", "Correct account transactions"),
         ("can_delete_transactions", "Delete account transactions"),
         ("can_manage_accounts", "Create, edit and delete accounts"),
+        ("can_manage_currencies", "Manage currencies and rates"),
         ("can_view_balance", "See balance"),
         ("can_create_returns", "Create returns"),
         ("can_delete_refunds", "Delete refunds"),
@@ -217,8 +219,22 @@ FOLLOWS: dict[str, tuple[str, ...]] = {
     "can_view_pay_in_activity_log": ("can_view_payroll",),
     "can_approve_time": ("can_manage_payroll",),
     "can_export_gift_card_codes": (),            # nobody but the owner (owner call 3)
+    # F10 (migration p1c01): one wrong rate reprices every foreign quote, so changing currencies
+    # and rates is no longer open to anyone who can view finance; whoever manages accounts keeps it.
+    "can_manage_currencies": ("can_manage_accounts",),
 }
-AL1_CODES = tuple(FOLLOWS)
+# The rights migration al1a1 wrote (its frozen copy must keep matching these). Later rights in
+# FOLLOWS are written by their own migration (p1c01: can_manage_currencies).
+AL1_CODES = ("can_discount_no_approval", "can_edit_sale_price_no_approval", "can_refund_cash",
+             "can_refund_cashless", "can_refund_to_balance", "can_refund_gift_card", "can_override_fx_rate",
+             "can_export_whole_shop", "can_view_pay_in_activity_log", "can_approve_time",
+             "can_export_gift_card_codes")
+
+# Rights added after al1a1, each written on every role by its own migration (FOLLOWS above is the
+# frozen al1a1 set: its migration keeps a copy that must match). Read exactly like FOLLOWS.
+LATER_FOLLOWS: dict[str, tuple[str, ...]] = {
+    "can_export_products": ("can_manage_inventory",),    # F15, migration p1d01
+}
 
 # e1a1 (PR E): the two read rights for chats and inquiries. Each is ON when ANY of today's codes
 # that already needed to read them is on (replying to or managing chats; creating tickets), so
@@ -256,7 +272,7 @@ def permission_errors(perms) -> list:
 _NOT_FOR_STAFF = {
     "can_view_finance": False, "can_view_cashflow": False, "can_view_cashflow_any_period": False,
     "can_transfer_money": False, "can_delete_transactions": False, "can_correct_transactions": False,
-    "can_retroactive_cash": False, "can_manage_accounts": False,
+    "can_retroactive_cash": False, "can_manage_accounts": False, "can_manage_currencies": False,
     "can_view_payroll": False, "can_manage_payroll": False, "can_accrue_payroll": False,
     "can_export_payroll": False, "can_create_bonuses": False, "can_create_penalties": False,
     "can_approve_time": False,
@@ -326,10 +342,11 @@ def role_allows(role, perm_key: str) -> bool:
     perms = role.permissions or {}
     if not getattr(role, "perms_explicit", False) and perms.get("all") == "write":
         return perm_key not in _OWNER_ONLY   # the shop creator's legacy "admin" role: everything
-    if perm_key in FOLLOWS and perm_key not in perms:
+    follows = FOLLOWS.get(perm_key) if perm_key in FOLLOWS else LATER_FOLLOWS.get(perm_key)
+    if follows is not None and perm_key not in perms:
         # al1a1: a new right the role has no value for (a role made after the migration, which keeps
         # new_role_permissions' contract) is what it follows today; gift-card export follows nothing.
-        like = FOLLOWS[perm_key]
+        like = follows
         return bool(like) and all(role_allows(role, c) for c in like)
     if perm_key in VIEW_FOLLOWS and perm_key not in perms:
         # e1a1: a role with no value yet reads what it could already see
@@ -387,7 +404,8 @@ def grant_c1_levels(perms: dict, explicit: bool) -> tuple[dict, bool]:
 
 def _follow(perms: dict, allows) -> dict:
     """The al1a1 rights for a role, each from the codes it follows (FOLLOWS)."""
-    return {code: bool(like) and all(allows(c) for c in like) for code, like in FOLLOWS.items()}
+    return {code: bool(like) and all(allows(c) for c in like)
+            for code, like in FOLLOWS.items() if code in AL1_CODES}
 
 
 def make_explicit(role) -> bool:
@@ -414,7 +432,7 @@ def new_role_permissions(template: str | None = None, overrides: dict | None = N
     # what it follows (FOLLOWS): a role given "Create returns" can refund in cash, one given "Give
     # discounts" gives them without a PIN, as before these rights were split out.
     fixed = set(overrides or {}) | set(TEMPLATES.get(template, {}) if template else {})
-    for code, like in FOLLOWS.items():
+    for code, like in (FOLLOWS | LATER_FOLLOWS).items():
         if code in ALL_CODES and code not in fixed:
             perms[code] = bool(like) and all(perms.get(c) is True for c in like)
     return perms
@@ -534,6 +552,31 @@ def grant_view_codes(perms: dict, explicit: bool) -> tuple[dict, bool]:
         if code in perms:
             continue
         value = any(allows(c) for c in like)
+        if explicit or not value:
+            perms[code] = value
+    return perms, perms != before
+
+
+def grant_later_codes(perms: dict, explicit: bool, codes=None) -> tuple[dict, bool]:
+    """The migrations of LATER_FOLLOWS rights (p1d01: can_export_products): each right is written
+    from what it follows, so nobody loses what they do today. Same rule as grant_al1_codes:
+    explicit roles get the value, legacy (deny-wins) roles get False only when it is off; the shop
+    creator's {"all": "write"} role is left alone."""
+    perms = dict(perms or {})
+    if not explicit and perms.get("all") == "write":
+        return perms, False
+    before = dict(perms)
+
+    def allows(code: str) -> bool:
+        if explicit or code in OPT_IN:
+            return perms.get(code) is True
+        return perms.get(code) is not False
+
+    for code in (codes or LATER_FOLLOWS):
+        like = LATER_FOLLOWS[code]
+        if code in perms:
+            continue
+        value = bool(like) and all(allows(c) for c in like)
         if explicit or not value:
             perms[code] = value
     return perms, perms != before

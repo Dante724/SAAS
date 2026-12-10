@@ -48,6 +48,7 @@ from backend.models import (
 from backend.services import import_cells as C
 from backend.services.auth import has_perm
 from backend.services.money import q2
+from backend.services.currency import symbol_for
 
 UNDO_WINDOW = timedelta(hours=24)
 COST_PERM = "can_view_purchase_price"
@@ -862,6 +863,8 @@ class Suppliers(Kind):
             ctx.undo["created"].append(["clients", contact.id])
         elif not contact.is_supplier:
             _apply_update(ctx, "clients", contact, {"is_supplier": True})
+        if not v.get("currency"):
+            v = {**v, "currency": (ctx.org.currency or symbol_for(ctx.org.currency_code, "") or "")}
         s = Supplier(org_id=ctx.org.id, balance=0, client_id=contact.id, **v)
         db.add(s)
         await db.flush()

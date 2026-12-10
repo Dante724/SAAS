@@ -4,9 +4,7 @@ import { humanize } from "../../lib/humanize";
 import { useEffect, useState } from "react";
 import Shell, { M } from "../../components/Shell";
 import { TableEmpty } from "../../components/EmptyState";
-import { api } from "../../api/client";
-import { downloadSheet } from "../../lib/downloadSheet";
-import { isoDate } from "../../lib/localDate";
+import { api, downloadAuthed } from "../../api/client";
 import { money } from "../orders/types";
 import ClientDrawer from "../orders/ClientDrawer";
 import NewClientDrawer from "../../components/NewClientDrawer";
@@ -16,7 +14,7 @@ import SupplierDrawer from "./SupplierDrawer";
 import { useTerminology } from "../../lib/useTerminology";
 import Pager from "../../components/Pager";
 import { useDebounced, useServerPage } from "../../hooks/useServerPage";
-import { confirmDialog } from "../../lib/dialog";
+import { alertDialog, confirmDialog } from "../../lib/dialog";
 import TagFilterChip from "./TagFilterChip";
 import { Avatar } from "../orders/look";
 import { MoreMenu, btnDanger, btnGhost, btnPrimary } from "../invoices/billing";
@@ -26,6 +24,48 @@ import { clickableRow } from "../../lib/clickable";
 import ImportDrawer from "../../components/ImportDrawer";
 import { buttonClass } from "../../components/Button";
 import { theadRowClass } from "../../components/Table";
+import LockNote from "../../components/LockNote";
+import { needsPermission, needsPermissions, needsPermissionShort } from "../../components/permissionText";
+
+type BulkDeleteOut = { deleted: string[]; skipped: { id: string; name?: string | null; reason: string; message?: string }[] };
+const EXPORT_PERM = "Export the client list", DELETE_PERM = "Delete and merge clients";
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const andList = (xs: string[]) => xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`;
+// Why a contact can't be deleted: it has records the server won't orphan (see HAS_HISTORY).
+const KEPT_WHY = "jobs, invoices or devices";
+
+/* After a bulk delete, in plain sentences: "2 contacts deleted. Vikram Reddy was kept because they
+   have jobs, invoices or devices. To remove them, merge them into another contact." */
+export function bulkDeleteReport(r: BulkDeleteOut): string {
+  const kept = r.skipped || [];
+  const history = kept.filter((s) => s.reason === "history");
+  const other = kept.length - history.length;
+  const out = [r.deleted.length ? `${plural(r.deleted.length, "contact")} deleted.` : "No contacts were deleted."];
+  if (history.length) {
+    const names = history.map((s) => (s.name || "").trim()).filter(Boolean);
+    const unnamed = history.length - names.length;
+    if (!names.length) {
+      out.push(history.length === 1
+        ? `1 contact was kept because it has ${KEPT_WHY}. To remove it, merge it into another contact.`
+        : `${history.length} contacts were kept because they have ${KEPT_WHY}. To remove them, merge them into another contact.`);
+    } else {
+      const who = andList(unnamed ? [...names, plural(unnamed, "other contact")] : names);
+      out.push(`${who} ${history.length === 1 ? "was" : "were"} kept because they have ${KEPT_WHY}. To remove them, merge them into another contact.`);
+    }
+  }
+  if (other) out.push(`${other} couldn't be deleted (already gone or not yours).`);
+  return out.join(" ");
+}
+/* One visible reason under the bulk bar for whatever is greyed in it. */
+export function bulkLockText(canExport: boolean, canDelete: boolean): string {
+  return needsPermissions([
+    ...(canExport ? [] : [{ name: EXPORT_PERM, what: ["Export"] }]),
+    ...(canDelete ? [] : [{ name: DELETE_PERM, what: ["Merge", "Delete"] }]),
+  ]);
+}
+export const bulkDeleteTitle = (n: number) => `Delete ${plural(n, "contact")}?`;
+export const BULK_DELETE_BODY = `This can't be undone. Contacts with ${KEPT_WHY} are kept.`;
 
 type Client = { id: string; name?: string; phone?: string; email?: string; loyalty_tier?: string; balance?: number; devices?: any[]; order_count?: number };
 type Tab = "clients" | "memberships" | "suppliers";
@@ -98,10 +138,16 @@ export default function ClientsHub() {
   function toggleAll() { const n = new Set(sel); cRows.forEach((c) => (allSel ? n.delete(c.id) : n.add(c.id))); setSel(n); }
   function clearSel() { setSel(new Set()); }
 
+  // F18: one server action. It deletes what it can and says what it kept and why (a contact
+  // with history is merged, not deleted), instead of a DELETE per contact that stopped halfway.
   async function bulkDelete() {
-    if (!(await confirmDialog(`Delete ${sel.size} contact(s)? This cannot be undone.`, { danger: true, confirmLabel: "Delete" }))) return;
+    if (!(await confirmDialog(BULK_DELETE_BODY, { title: bulkDeleteTitle(sel.size), danger: true, confirmLabel: "Delete" }))) return;
     setBulkBusy(true);
-    try { for (const id of sel) await api.del(`/clients/${id}`); clearSel(); loadClients(); }
+    try {
+      const r = await api.post<BulkDeleteOut>("/clients/bulk-delete", { ids: [...sel] });
+      clearSel(); loadClients();
+      if (r.skipped?.length) await alertDialog(bulkDeleteReport(r), "Some contacts were kept");
+    }
     catch (e: any) { setErr(e.message || "Bulk delete failed"); }
     finally { setBulkBusy(false); }
   }
@@ -135,12 +181,14 @@ export default function ClientsHub() {
     catch (e: any) { setErr(e.message || "Undo failed"); }
     finally { setBulkBusy(false); }
   }
-  function bulkExport() {
-    const chosen = [...sel].map((id) => cp.seen.get(id)).filter(Boolean) as Client[];
-    const head = ["Name", "Phone", "Email", "Tier", "Balance", "Orders"];
-    const body = chosen.map((c) => [c.name ?? "", c.phone ?? "", c.email ?? "", c.loyalty_tier || "Standard", c.balance ?? 0, c.order_count ?? 0]);
-    downloadSheet([head, ...body], "csv", `contacts-${isoDate()}`);
+  // F18: built on the server, which checks the export right and contact scope, logs it and tells the owner.
+  async function bulkExport() {
+    setBulkBusy(true);
+    try { await downloadAuthed("/clients/export/csv", { ids: [...sel] }); }
+    catch (e: any) { setErr(e.message || "Couldn't export the selected contacts. Try again."); }
+    finally { setBulkBusy(false); }
   }
+  const canExport = can("can_export_clients"), canDelete = can("can_delete_clients");
 
   return (
     <Shell title="Contacts">
@@ -189,11 +237,14 @@ export default function ClientsHub() {
             <div className="bg-primary/5 rounded-2xl border border-primary/30 shadow-clay-sm px-4 py-2.5 flex flex-wrap items-center gap-2 text-xs font-semibold">
               <span className="text-primary mr-1">{sel.size} selected</span>
               <button onClick={() => { setPrintIds(null); setPrintDlg(true); }} disabled={bulkBusy} className={btnGhost}><M n="print" c="text-sm" />Print</button>
-              <button onClick={bulkExport} disabled={bulkBusy} className={btnGhost}><M n="download" c="text-sm" />Export CSV</button>
-              <button onClick={bulkMerge} disabled={bulkBusy || sel.size < 2} className={btnGhost}><M n="merge" c="text-sm" />Merge</button>
-              <button onClick={bulkDelete} disabled={bulkBusy} className={btnDanger}><M n="delete" c="text-sm" />Delete</button>
+              <button onClick={bulkExport} disabled={bulkBusy || !canExport} title={canExport ? undefined : needsPermission(EXPORT_PERM)} className={btnGhost}><M n="download" c="text-sm" />Export</button>
+              <button onClick={bulkMerge} disabled={bulkBusy || sel.size < 2 || !canDelete} title={canDelete ? undefined : needsPermission(DELETE_PERM)} className={btnGhost}><M n="merge" c="text-sm" />Merge</button>
+              <button onClick={bulkDelete} disabled={bulkBusy || !canDelete} title={canDelete ? undefined : needsPermission(DELETE_PERM)} className={btnDanger}><M n="delete" c="text-sm" />Delete</button>
               <button aria-label="Close" onClick={clearSel} className="ml-auto h-9 w-9 grid place-items-center rounded-xl hover:bg-slate-200/60 text-ink-tertiary"><M n="close" c="text-sm" /></button>
             </div>
+          )}
+          {tab === "clients" && sel.size > 0 && (!canExport || !canDelete) && (
+            <LockNote testId="clients-bulk-denied">{bulkLockText(canExport, canDelete)}</LockNote>
           )}
 
           {tab === "clients" && (
@@ -232,7 +283,7 @@ export default function ClientsHub() {
                         <MoreMenu label={`More actions for ${c.name || "client"}`} items={[
                           { label: "Open", icon: "open_in_new", onClick: () => setOpenClient(c.id) },
                           { label: "Print label", icon: "print", onClick: () => { setPrintIds([c.id]); setPrintDlg(true); } },
-                          { label: "Delete", icon: "delete", danger: true, onClick: () => deleteOne(c) },
+                          { label: "Delete", icon: "delete", danger: true, onClick: () => deleteOne(c), disabled: !canDelete, title: canDelete ? undefined : needsPermission(DELETE_PERM), note: canDelete ? undefined : needsPermissionShort(DELETE_PERM) },
                         ]} />
                       </td>
                     </tr>

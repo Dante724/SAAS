@@ -4,14 +4,18 @@ Streams a blob from whichever backend holds its bytes, so the client always uses
 one stable URL (`/api/media/{id}`) regardless of db/local/s3.
 """
 
+from datetime import timedelta
+from typing import Optional
+
 from fastapi import APIRouter, Depends, HTTPException, Response
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.db.database import get_db
 from backend.models import Employee, MediaBlob
 from backend.services.auth import get_current_employee, require_perm
-from backend.services.media import active_backend, backfill, decode, load, load_value, store
+from backend.services.dates import now_utc
+from backend.services.media import REF_PREFIX, active_backend, backfill, decode, load, load_value, store
 
 router = APIRouter(prefix="/api/media", tags=["media"])
 
@@ -75,11 +79,13 @@ async def get_media(
 
 async def _assert_may_open(db: AsyncSession, current: Employee, blob: MediaBlob) -> None:
     """PR E (isolation L1): a file attached to a job or a customer opens only for people who can see
-    that job or customer. Anything else (product images, logos, PO files, unattached uploads) stays
-    shop-wide, as before. One primary-key read at most."""
+    that job or customer. One primary-key read at most.
+
+    F21: a file tied to neither is no longer shop-wide by default. `_unbound_kind` names it and each
+    kind has its own rule; a kind nobody recognises opens for the shop owner only (fail closed)."""
     from backend.services import scoping
     if not (blob.order_id or blob.client_id):
-        return
+        return await _assert_may_open_unbound(db, current, blob)
     scope = await scoping.scope_for(db, current)
     if scope.full:
         return
@@ -92,6 +98,64 @@ async def _assert_may_open(db: AsyncSession, current: Employee, blob: MediaBlob)
         ok = c is None or scoping.client_visible(scope, c)
     if not ok:
         raise scoping.forbid(scoping.OUT_OF_SCOPE_MEDIA)
+
+
+# F21: a generic upload (POST /api/media) is unbound until the job or checklist it was picked for
+# is saved; the uploader's preview reads it back meanwhile. Within this window an unreferenced
+# file is that pending upload. Older and still unreferenced, it is an orphan: owner only.
+PENDING_UPLOAD_WINDOW = timedelta(hours=24)
+OPEN_KINDS = ("logo", "product_image", "pending_upload")     # shop-wide, as before F21
+NOT_YOURS_MEDIA = "Only the shop owner can open this file."
+PO_FILE_MEDIA = ("This is a supplier's invoice, which shows purchase prices. It needs the "
+                 "\"View the purchase price\" right.")
+
+
+async def _unbound_kind(db: AsyncSession, blob: MediaBlob) -> tuple[str, Optional[str]]:
+    """What a file with no job or customer is, from the records that point at it: (kind, record id).
+    Checked most sensitive first. Every writer of unbound files is listed here (F21 survey):
+    PO supplier invoices (inventory.py), inquiry timeline files (feed.py), product images and the
+    shop logo (an id or /api/media URL in their columns), generic uploads (POST /api/media)."""
+    from backend.models import EventFeedItem, Organisation, Part, PurchaseOrder
+    url, ref = f"/api/media/{blob.id}", f"{REF_PREFIX}{blob.id}"
+    po = (await db.execute(select(PurchaseOrder.id).where(
+        PurchaseOrder.org_id == blob.org_id, PurchaseOrder.supplier_invoice_blob_id == blob.id)
+        .limit(1))).scalar_one_or_none()
+    if po:
+        return "po_invoice", po
+    lead = (await db.execute(select(EventFeedItem.entity_id).where(
+        EventFeedItem.org_id == blob.org_id, EventFeedItem.media_blob_id == blob.id,
+        EventFeedItem.entity_type == "lead").limit(1))).scalar_one_or_none()
+    if lead:
+        return "lead_file", lead
+    if (await db.execute(select(Organisation.id).where(
+            Organisation.id == blob.org_id, Organisation.logo_data.in_((url, ref))))).scalar_one_or_none():
+        return "logo", None
+    part = (await db.execute(select(Part.id).where(
+        Part.org_id == blob.org_id,
+        or_(Part.image_blob_id == blob.id, Part.image_data.in_((url, ref)))).limit(1))).scalar_one_or_none()
+    if part:
+        return "product_image", part
+    if blob.created_at and blob.created_at >= now_utc() - PENDING_UPLOAD_WINDOW:
+        return "pending_upload", None
+    return "unknown", None
+
+
+async def _assert_may_open_unbound(db: AsyncSession, current: Employee, blob: MediaBlob) -> None:
+    from backend.services import scoping
+    from backend.services.auth import has_perm, is_shop_owner
+    kind, rec = await _unbound_kind(db, blob)
+    if kind in OPEN_KINDS:
+        return
+    if kind == "po_invoice":
+        if not await has_perm(db, current, "can_view_purchase_price"):
+            raise scoping.forbid(PO_FILE_MEDIA)
+        return
+    if kind == "lead_file":
+        from backend.routers.feed import _verify_entity
+        await _verify_entity(db, current.org_id, "lead", rec, current)   # the feed route's own check
+        return
+    if not await is_shop_owner(db, current):
+        raise scoping.forbid(NOT_YOURS_MEDIA)
 
 
 # N-8: short, so media that is erased (GDPR, retention), hidden from the customer, or left on a

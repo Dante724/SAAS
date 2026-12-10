@@ -6,6 +6,7 @@ Every money movement posts a Transaction. Closing a paid order posts an
 income transaction to the chosen account (or to client debt).
 """
 import math
+from decimal import Decimal
 from datetime import datetime, timedelta
 from typing import Optional
 
@@ -34,6 +35,7 @@ from backend.core import paging as _paging
 from backend.services.money import MAX_MONEY, add_to_column, check_money, claim_status, q2
 from backend.services import scoping
 from backend.services.money import Pct, Rate  # NUMERIC input bounds (N3)
+from backend.services.currency import rate_at_scale
 
 
 async def _check_backdating(db, org_id, issued_at: Optional[datetime] = None):
@@ -321,8 +323,10 @@ async def list_flow_items(
 async def create_flow_item(
     data: CashFlowItemIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_view_finance")),
+    current: Employee = Depends(require_perm("can_manage_accounts")),
 ):
+    """F20: a new category changes the books, so it takes the right that creates, edits and
+    deletes accounts (seeing finance is only enough to list them)."""
     c = CashFlowItem(org_id=current.org_id, name=data.name, direction=data.direction)
     db.add(c)
     await db.commit()
@@ -740,8 +744,8 @@ async def _transfer(data: TransferIn, db: AsyncSession, current: Employee):
         reg = await _registry_rate(db, current.org_id, secondary)
         if not reg or reg <= 0:
             raise HTTPException(400, f"Set the {secondary} exchange rate in Settings › Currencies first.")
-        rate = round(float(reg), 6)
-        if data.rate and abs(float(data.rate) - rate) > 1e-9:
+        rate = rate_at_scale(reg)   # F6: full column scale, never 6 dp
+        if data.rate and rate_at_scale(data.rate) != rate:
             if not await has_perm(db, current, "can_override_fx_rate"):
                 raise HTTPException(403, "The exchange rate comes from Settings › Currencies. "
                                          "Ask the owner to change it there.")
@@ -750,9 +754,9 @@ async def _transfer(data: TransferIn, db: AsyncSession, current: Employee):
             from backend.services import audit
             await audit.record(db, org_id=current.org_id, actor_id=current.id, action="cash.fx_rate_override",
                                entity_type="account", entity_id=frm.id,
-                               diff={"registry_rate": rate, "rate": round(float(data.rate), 6),
+                               diff={"registry_rate": float(rate), "rate": float(rate_at_scale(data.rate)),
                                      "currency": secondary, "amount": float(debit)})
-            rate = round(float(data.rate), 6)
+            rate = rate_at_scale(data.rate)
         # rate = base per 1 secondary.
         if from_ccy != base:      # secondary -> base : multiply
             credit = q2(debit * rate)
@@ -1424,13 +1428,36 @@ async def cash_summary(
 ):
     accts = (await db.execute(scoping.scope_accounts(select(Account).where(
         Account.org_id == current.org_id, Account.active == True), db, Account.id))).scalars().all()  # noqa: E712
-    total = sum(a.balance for a in accts if not a.is_virtual)
+    # Every till into one home-currency figure: a foreign till (a CHF float) is converted with its
+    # stored rate (Currency.rate = home per 1 unit). With no rate it is listed in `unconverted`
+    # and left out of the total, never counted as home money.
+    from backend.models import Currency
+    from backend.services.currency import symbol_for
+    base = (await _org_base_code(db, current.org_id) or "").upper()
+    regs = {(c.code or "").upper(): c for c in (await db.execute(select(Currency).where(
+        Currency.org_id == current.org_id, Currency.active == True))).scalars().all()}  # noqa: E712
+    total, unconverted = Decimal(0), {}
+    for a in accts:
+        if a.is_virtual:
+            continue
+        code, bal = (a.currency_code or "").upper(), Decimal(str(a.balance or 0))
+        if not code or code == base:
+            total += bal
+        elif code in regs and regs[code].rate:
+            total += bal * Decimal(str(regs[code].rate))
+        else:
+            unconverted[code] = unconverted.get(code, Decimal(0)) + bal
+    def sym(code):
+        return (regs[code].symbol if code in regs and regs[code].symbol else None) or symbol_for(code, code)
     # Client balance > 0 means the client owes the shop (services/ledger.py sign convention).
     debt = (await db.execute(
         select(func.coalesce(func.sum(Client.balance), 0)).where(Client.org_id == current.org_id, Client.balance > 0)
     )).scalar() or 0
     return {
-        "total_cash": total,
+        "total_cash": q2(total),
+        "unconverted": [{"code": c, "symbol": sym(c), "amount": q2(v)} for c, v in sorted(unconverted.items())],
         "client_debt": abs(debt),
-        "accounts": [_ser_account(a) for a in accts],
+        # each account in its own currency; currency_symbol is null for home-currency accounts
+        "accounts": [{**_ser_account(a), "currency_symbol": sym((a.currency_code or "").upper())
+                      if a.currency_code and a.currency_code.upper() != base else None} for a in accts],
     }

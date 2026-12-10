@@ -332,29 +332,27 @@ export default function SettingsHub() {
     flash("Saved"); setEditing(null); cfg.reload();
   }
 
+  // A refusal throws; General shows the server's sentence inline in its Save bar (no toast).
   async function saveCompany() {
-    try {
-      await api.put("/staff/company", {
-        name: co.name, company_email: co.company_email, company_phone: co.company_phone, company_address: co.company_address,
-        company_details: co.company_details, company_note: co.company_note, logo_data: co.logo_data,
-        website: co.website, country: co.country, timezone: co.timezone,
-        currency: co.currency, currency_code: co.currency_code, document_language: co.document_language,
-        industry_template: co.industry_template,
-        prohibit_dup_phone: co.prohibit_dup_phone, prohibit_dup_email: co.prohibit_dup_email,
-        require_mfa: co.require_mfa, clock_wo_enabled: co.clock_wo_enabled, clock_attendance_enabled: co.clock_attendance_enabled,
-        clock_labour_billing: co.clock_labour_billing, rounding_enabled: co.rounding_enabled,
-        default_comment_visibility: co.default_comment_visibility || "private",
-        default_file_visibility: co.default_file_visibility || "private",
-      });
-      // Switching industry also seeds its starter brands/models and refreshes the app's wording.
-      const prevInd = coSaved.current?.industry_template;
-      if (co.industry_template && co.industry_template !== prevInd) {
-        await api.put("/settings/industry-template", { template_key: co.industry_template });
-        resetTerminology();
-      }
-      flash("Settings saved");
-      return true;
-    } catch (e: any) { flash(`Failed: ${e.message}`); return false; }
+    await api.put("/staff/company", {
+      name: co.name, company_email: co.company_email, company_phone: co.company_phone, company_address: co.company_address,
+      company_details: co.company_details, company_note: co.company_note, logo_data: co.logo_data,
+      website: co.website, country: co.country, timezone: co.timezone,
+      currency: co.currency, currency_code: co.currency_code, document_language: co.document_language,
+      industry_template: co.industry_template,
+      prohibit_dup_phone: co.prohibit_dup_phone, prohibit_dup_email: co.prohibit_dup_email,
+      require_mfa: co.require_mfa, clock_wo_enabled: co.clock_wo_enabled, clock_attendance_enabled: co.clock_attendance_enabled,
+      clock_labour_billing: co.clock_labour_billing, rounding_enabled: co.rounding_enabled,
+      default_comment_visibility: co.default_comment_visibility || "private",
+      default_file_visibility: co.default_file_visibility || "private",
+    });
+    // Switching industry also seeds its starter brands/models and refreshes the app's wording.
+    const prevInd = coSaved.current?.industry_template;
+    if (co.industry_template && co.industry_template !== prevInd) {
+      await api.put("/settings/industry-template", { template_key: co.industry_template });
+      resetTerminology();
+    }
+    flash("Settings saved");
   }
   const [rebuilding, setRebuilding] = useState(false);
   async function rebuildBalances() {
@@ -1163,7 +1161,7 @@ function FeedbackSettingsEditor() {
               <SettingRow label="Subheading" htmlFor="fb-sub"><input id="fb-sub" value={c.subheading || ""} onChange={(e) => set("subheading", e.target.value)} className={inp} /></SettingRow>
               <SettingRow label="Question" htmlFor="fb-q"><input id="fb-q" value={c.question || ""} onChange={(e) => set("question", e.target.value)} className={inp} /></SettingRow>
               <SettingRow label="Follow-up question" help="Asked after they rate." htmlFor="fb-clarify"><input id="fb-clarify" value={c.clarify_question || ""} onChange={(e) => set("clarify_question", e.target.value)} className={inp} /></SettingRow>
-              <SettingRow label="Public review link" help="Happy customers get a one-tap button to post a public review here." htmlFor="fb-review">
+              <SettingRow label="Public review link" help="Every customer who rates the job gets a one-tap button to post a public review here, whatever their score." htmlFor="fb-review">
                 <input id="fb-review" value={c.google_review_url || ""} onChange={(e) => set("google_review_url", e.target.value)} placeholder="https://g.page/r/…/review" className={inp} />
               </SettingRow>
             </SettingGroup>

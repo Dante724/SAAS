@@ -38,5 +38,5 @@ export function finishTarget(statuses: StatusLite[], allowed: string[] | null): 
 
 /** Money with cents (the app-wide fmt() rounds to whole units, which is wrong at the till). */
 export function money(currency: string | undefined, n?: number | null): string {
-  return `${currency || "$"}${(n ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  return `${currency || ""}${(n ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }

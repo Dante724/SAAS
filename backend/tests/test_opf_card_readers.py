@@ -534,7 +534,8 @@ async def test_square_checkout_and_webhook_posts_once(client, tenant, square, db
     ch = (await _charge(client, tenant, t["id"], order_id=oid)).json()
     sent = square.calls[0][2]
     assert sent["checkout"]["device_options"]["device_id"] == SQ_OK_DEVICE
-    assert sent["checkout"]["amount_money"] == {"amount": 2000, "currency": "INR"}
+    # the shop's own currency: a new shop with no country is USD since F8 (it was INR)
+    assert sent["checkout"]["amount_money"] == {"amount": 2000, "currency": "USD"}
     assert sent["idempotency_key"] == ch["id"]
 
     done = dict(square.checkouts[ch["provider_ref"]], status="COMPLETED", payment_ids=["sqpay_1"])
