@@ -42,6 +42,7 @@ import { loadFailed } from "../../lib/notice";
 import { clickableRow } from "../../lib/clickable";
 import { theadRowClass } from "../../components/Table";
 import LockNote from "../../components/LockNote";
+import { needsPermission, needsPermissionShort, permName } from "../../components/permissionText";
 
 type Tab = "stock" | "devices" | "services" | "bundles" | "purchase-orders"
   | "postings" | "reservations" | "conversions" | "transfers" | "stock-takes" | "write-offs" | "returns" | "bins";
@@ -62,9 +63,7 @@ const sentence = (s?: string | null) => { const h = humanize(s).toLowerCase(); r
 // A date for a history row: a bare shop date as-is, a timestamp in the viewer's clock.
 const dayOf = (v?: string | null) => (!v ? "" : v.length <= 10 ? fmtDay(v) : fmtServerTime(v, { month: "short", day: "numeric", year: "numeric" }));
 // Bulk-bar buttons: compact ghost buttons; Archive reads as danger without shouting.
-const NO_PRODUCT_EXPORT = "Your role can't export products. Ask the owner to turn on “Export products”.";
-const NO_PRODUCT_ARCHIVE = "Your role can't archive products. Ask the owner to turn on “Delete products”.";
-const NO_MANAGE_INVENTORY = "Your role can't change stock. Ask the owner to turn on “Manage inventory”.";
+const EXPORT_PRODUCTS = "Export products", DELETE_PRODUCTS = "Delete products", MANAGE_INVENTORY = "Manage inventory";
 const bulkBtn = "h-8 px-3 rounded-xl border border-slate-200 bg-white text-ink-secondary hover:bg-slate-50 flex items-center gap-1 disabled:opacity-50";
 const bulkDanger = "h-8 px-3 rounded-xl border border-rose-200 bg-white text-rose-700 hover:bg-rose-50 flex items-center gap-1 disabled:opacity-50";
 
@@ -384,10 +383,10 @@ export default function InventoryHub() {
   // is greyed, with the reason as a visible line under it (and the full sentence on hover).
   const canManageInventory = can("can_manage_inventory");
   const stockItem = (icon: string, label: string, open: () => void) => (
-    <button onClick={() => { setStockMenu(false); open(); }} disabled={!canManageInventory} title={canManageInventory ? undefined : NO_MANAGE_INVENTORY}
+    <button onClick={() => { setStockMenu(false); open(); }} disabled={!canManageInventory} title={canManageInventory ? undefined : needsPermission(MANAGE_INVENTORY)}
       className={`w-full flex ${canManageInventory ? "items-center" : "items-start"} gap-2 px-3 py-2 text-left hover:bg-slate-50 text-ink-secondary disabled:text-ink-tertiary disabled:cursor-not-allowed disabled:hover:bg-transparent`}>
       <M n={icon} c="text-sm" />
-      <span>{label}{!canManageInventory && <span className="block text-2xs font-normal leading-snug text-ink-tertiary mt-0.5">Needs Manage inventory</span>}</span>
+      <span>{label}{!canManageInventory && <span className="block text-2xs font-normal leading-snug text-ink-tertiary mt-0.5">{needsPermissionShort(MANAGE_INVENTORY)}</span>}</span>
     </button>
   );
 
@@ -558,13 +557,20 @@ export default function InventoryHub() {
               <button onClick={() => setBulkAdj(true)} disabled={pBusy} className={bulkBtn}><M n="tune" c="text-sm" />Adjust qty</button>
               <button onClick={pMarkup} disabled={pBusy} className={bulkBtn}><M n="percent" c="text-sm" />Adjust price</button>
               <MoreMenu align="start" label="More bulk actions" items={[
-                { label: "Export", icon: "download", onClick: pExport, disabled: pBusy || !canExportProducts, title: canExportProducts ? undefined : NO_PRODUCT_EXPORT },
+                { label: "Export", icon: "download", onClick: pExport, disabled: pBusy || !canExportProducts, title: canExportProducts ? undefined : needsPermission(EXPORT_PRODUCTS), note: canExportProducts ? undefined : needsPermissionShort(EXPORT_PRODUCTS) },
                 { label: "Add barcodes", icon: "barcode", onClick: () => pAddBarcodes(true), disabled: pBusy },
               ]} />
-              <button onClick={pDelete} disabled={pBusy || !canArchiveProducts} title={canArchiveProducts ? undefined : NO_PRODUCT_ARCHIVE} className={bulkDanger}><M n="archive" c="text-sm" />Archive</button>
+              <button onClick={pDelete} disabled={pBusy || !canArchiveProducts} title={canArchiveProducts ? undefined : needsPermission(DELETE_PRODUCTS)} className={bulkDanger}><M n="archive" c="text-sm" />Archive</button>
               <div className="flex-1" />
               <button aria-label="Clear selection" onClick={pClear} className="px-2 py-1.5 rounded-lg hover:bg-slate-200/60 text-ink-tertiary"><M n="close" c="text-sm" /></button>
             </div>
+          )}
+          {psel.size > 0 && (!canExportProducts || !canArchiveProducts) && (
+            <LockNote testId="products-bulk-denied" className="mb-4">{
+              !canExportProducts && !canArchiveProducts
+                ? `Export needs the ${permName(EXPORT_PRODUCTS)} permission, and Archive needs ${permName(DELETE_PRODUCTS)}. Ask the owner to add them to your role.`
+                : !canExportProducts ? needsPermission(EXPORT_PRODUCTS, "Export") : needsPermission(DELETE_PRODUCTS, "Archive")
+            }</LockNote>
           )}
           <div className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden">
             <div className="overflow-x-auto">
@@ -992,7 +998,7 @@ function ConversionModal({ onClose, onDone }: { onClose: () => void; onDone: () 
 }
 
 /* ── Reorder suggestions — min-stock list + velocity forecast → one-click draft POs ── */
-// F19: both lists need "Manage inventory". Without it the panel stays, greyed, with the reason.
+// F19: both lists need "Manage inventory". Without it the panel stays, and its table says why.
 export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCreated?: () => void }) {
   const [mode, setMode] = useState<"forecast" | "min">("forecast");
   const [items, setItems] = useState<any[] | null>(null);       // min-stock list
@@ -1011,6 +1017,7 @@ export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCr
   }, []);
   const chosen = (fc || []).filter((i) => sel[i.part_id]);
   const noSupplier = chosen.filter((i) => !i.supplier_id).length;
+  const poCount = chosen.length - noSupplier;
   async function createPOs() {
     setBusy(true); setMsg("");
     try {
@@ -1032,16 +1039,14 @@ export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCr
             <button key={m} onClick={() => setMode(m)} className={`px-3 py-1 rounded-lg text-xs ${mode === m ? "bg-blue-50 text-primary font-semibold" : "text-ink-secondary hover:text-ink-primary font-semibold"}`}>{m === "forecast" ? "Velocity forecast" : "Min-stock list"}</button>
           ))}
         </div>
-        {denied && (
-          <LockNote testId="reorder-denied" className="mx-5 mt-3">Reorder suggestions need the <b className="font-semibold text-ink-primary">Manage inventory</b> right. Ask a manager, or ask the owner to add it to your role.</LockNote>
-        )}
-        <div data-testid="reorder-body" aria-disabled={denied} className={`flex-1 overflow-y-auto p-5 ${denied ? "opacity-50 pointer-events-none select-none" : ""}`}>
+        <div data-testid="reorder-body" className="flex-1 overflow-y-auto p-5">
           {mode === "min" ? (
             <>
               <p className="text-xs text-ink-tertiary mb-3">Products at or below their minimum stock. Suggested qty brings each back to 2× min.</p>
               <table className="w-full text-xs">
                 <thead><tr className={theadRowClass}><th className="text-left py-2">Product</th><th className="text-right py-2">Available</th><th className="text-right py-2">Min</th><th className="text-right py-2">Suggested</th></tr></thead>
                 <tbody className="divide-y divide-slate-100">
+                  {denied && <tr data-testid="reorder-denied"><td colSpan={4} className="py-6 text-center text-ink-secondary"><span className="inline-flex items-center gap-1.5"><M n="lock" c="text-sm text-ink-tertiary" />Suggestions appear here once you have {permName(MANAGE_INVENTORY)}.</span></td></tr>}
                   {items == null && <SkeletonRows cols={4} />}
                   {items?.length === 0 && !denied && <tr><td colSpan={4} className="py-6 text-center text-ink-tertiary">Nothing to reorder. Everything is above its minimum.</td></tr>}
                   {items?.map((p) => (
@@ -1056,6 +1061,7 @@ export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCr
               <table className="w-full text-xs">
                 <thead><tr className={theadRowClass}><th className="py-2 w-6"></th><th className="text-left py-2">Product</th><th className="text-right py-2">Free</th><th className="text-right py-2">Days left</th><th className="text-right py-2">Order</th><th className="text-left py-2 pl-2">Supplier</th></tr></thead>
                 <tbody className="divide-y divide-slate-100">
+                  {denied && <tr data-testid="reorder-denied"><td colSpan={6} className="py-6 text-center text-ink-secondary"><span className="inline-flex items-center gap-1.5"><M n="lock" c="text-sm text-ink-tertiary" />Suggestions appear here once you have {permName(MANAGE_INVENTORY)}.</span></td></tr>}
                   {fc == null && <SkeletonRows cols={6} />}
                   {fc?.length === 0 && !denied && <tr><td colSpan={6} className="py-6 text-center text-ink-tertiary">Nothing is forecast to run out.</td></tr>}
                   {fc?.map((p) => (
@@ -1075,7 +1081,7 @@ export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCr
         </div>
         <div className="px-5 py-4 border-t border-slate-200 flex items-center gap-3">
           <div className="flex gap-2">
-            {mode === "forecast" && <button onClick={createPOs} disabled={busy || denied || chosen.length === 0} title={denied ? "Needs the Manage inventory right" : undefined} className={buttonClass("primary", "md")}>{busy ? "Creating…" : `Create draft POs (${chosen.filter((i) => i.supplier_id).length})`}</button>}
+            {mode === "forecast" && <button onClick={createPOs} disabled={busy || denied || chosen.length === 0} title={denied ? needsPermission(MANAGE_INVENTORY) : undefined} className={buttonClass("primary", "md")}>{busy ? "Creating…" : poCount ? `Create draft POs (${poCount})` : "Create draft POs"}</button>}
             <button onClick={onClose} className={buttonClass("secondary", "md")}>Close</button>
           </div>
           <span className="ml-auto text-[11px] text-ink-tertiary text-right">{msg || (mode === "forecast" && noSupplier ? `${noSupplier} selected have no default supplier and will be skipped.` : "")}</span>

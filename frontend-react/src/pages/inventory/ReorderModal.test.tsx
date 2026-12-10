@@ -1,5 +1,5 @@
 // F19: the reorder list and forecast need "Manage inventory". Without it the panel stays visible
-// but greyed, with the reason (owner rule: grey, don't hide), and nothing can be ordered from it.
+// and its table says why in one row (owner rule: grey, don't hide), and nothing can be ordered from it.
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 
@@ -16,13 +16,14 @@ import { ReorderModal } from "./InventoryHub";
 describe("reorder panel", () => {
   beforeEach(() => get.mockReset());
 
-  it("greys out with the reason when the role can't manage inventory (403)", async () => {
+  it("shows the reason in the table when the role can't manage inventory (403)", async () => {
     get.mockImplementation((url: unknown) => String(url).includes("/inventory/reorder") ? Promise.reject(new ApiError(403, "Your role does not allow this action (can_manage_inventory)")) : Promise.resolve({ items: [] }));
     render(<ReorderModal onClose={() => {}} />);
     const note = await screen.findByTestId("reorder-denied");
-    expect(note.textContent).toMatch(/Manage inventory/);
-    expect(screen.getByTestId("reorder-body").getAttribute("aria-disabled")).toBe("true");
-    expect((screen.getByRole("button", { name: /create draft pos/i }) as HTMLButtonElement).disabled).toBe(true);
+    expect(note.textContent).toBe("Suggestions appear here once you have “Manage inventory”.");
+    const btn = screen.getByRole("button", { name: /create draft pos/i }) as HTMLButtonElement;
+    expect(btn.disabled).toBe(true);
+    expect(btn.textContent).toBe("Create draft POs");   // no "(0)"
     expect(screen.queryByText(/Nothing is forecast to run out/)).toBeNull();
   });
 
@@ -33,6 +34,8 @@ describe("reorder panel", () => {
     render(<ReorderModal onClose={() => {}} />);
     await waitFor(() => expect(screen.getByText("Screen")).toBeTruthy());
     expect(screen.queryByTestId("reorder-denied")).toBeNull();
-    expect((screen.getByRole("button", { name: /create draft pos/i }) as HTMLButtonElement).disabled).toBe(false);
+    const btn = screen.getByRole("button", { name: /create draft pos/i }) as HTMLButtonElement;
+    expect(btn.disabled).toBe(false);
+    expect(btn.textContent).toBe("Create draft POs (1)");
   });
 });

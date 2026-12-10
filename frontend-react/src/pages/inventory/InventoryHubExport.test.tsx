@@ -64,6 +64,11 @@ describe("Products › bulk actions", () => {
     const archive = within(bar).getByRole("button", { name: /Archive/ });
     expect(archive).toBeDisabled();
     expect(archive).toHaveAttribute("title", expect.stringContaining("Delete products"));
+    // visible reasons, not only tooltips: a sub-line on the menu item and one note under the bar
+    expect(exp).toHaveTextContent("Needs “Export products”");
+    const note = screen.getByTestId("products-bulk-denied");
+    expect(note).toHaveTextContent("“Export products”");
+    expect(note).toHaveTextContent("“Delete products”");
   });
 });
 
@@ -84,7 +89,7 @@ describe("Products › Actions menu", () => {
       const item = screen.getByRole("button", { name });
       expect(item).toBeDisabled();
       expect(item).toHaveAttribute("title", expect.stringContaining("Manage inventory"));
-      expect(item).toHaveTextContent("Needs Manage inventory");
+      expect(item).toHaveTextContent("Needs “Manage inventory”");
     }
     expect(screen.getByRole("button", { name: /Products to order for jobs/ })).not.toBeDisabled();
   });
