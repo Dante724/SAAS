@@ -99,7 +99,7 @@ export default function SupplierPanel({ supplierId, onSaved }: { supplierId: str
             <div><label className={lbl}>PO currency</label>
               <input value={f.currency || ""} onChange={(e) => setF({ ...f, currency: e.target.value })} placeholder="$" className={fld} /></div>
           </div>
-          <div className="flex justify-start"><button onClick={saveHeader} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Save supplier details"}</button></div>
+          <div className="flex justify-start"><button onClick={saveHeader} disabled={busy} className={buttonClass("secondary", "md")}>{busy ? "Saving…" : "Save supplier details"}</button></div>
 
           {perf && perf.total_pos > 0 && (
             <div className="rounded-2xl border border-slate-200/80 p-4 space-y-3">
