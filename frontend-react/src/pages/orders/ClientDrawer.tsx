@@ -271,7 +271,7 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
               button stays, greyed, with the reason underneath (owner rule: grey, don't hide). */}
           <div className="ml-auto flex flex-col items-end gap-0.5">
             <button onClick={removeClient} disabled={busy || !mayDelete} title={mayDelete ? undefined : needsPermission(DELETE_PERM)}
-              className="h-9 px-3 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 disabled:text-ink-placeholder disabled:cursor-not-allowed disabled:hover:bg-transparent">{isSupplier ? "Delete contact" : "Delete customer"}</button>
+              className="h-9 px-3 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 disabled:text-ink-disabled disabled:cursor-not-allowed disabled:hover:bg-transparent">{isSupplier ? "Delete contact" : "Delete customer"}</button>
             {!mayDelete && <span data-testid="delete-denied" className="text-2xs text-ink-tertiary text-right">{needsPermission(DELETE_PERM)}</span>}
           </div>
         </footer>

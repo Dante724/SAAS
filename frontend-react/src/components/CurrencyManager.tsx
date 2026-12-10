@@ -94,7 +94,7 @@ export default function CurrencyManager() {
           <div className="col-span-3"><label className={lbl}>Rate → 1 = ? {base?.code}</label>
             <div className="flex gap-1">
               <input type="number" step="any" value={form.rate} onChange={(e) => setForm({ ...form, rate: e.target.value })} placeholder="1.0" className={`${field} font-mono`} />
-              <button aria-label="Auto-fetch today's rate" type="button" onClick={() => autoRate(form.code, (r) => setForm((f) => ({ ...f, rate: r }))) } disabled={looking || !form.code} title="Auto-fetch today's rate" className="px-2.5 rounded-xl border border-slate-200 text-primary hover:bg-primary/5 disabled:bg-slate-50 disabled:text-ink-placeholder disabled:cursor-not-allowed"><M n={looking ? "hourglass_empty" : "auto_awesome"} c="text-sm" /></button>
+              <button aria-label="Auto-fetch today's rate" type="button" onClick={() => autoRate(form.code, (r) => setForm((f) => ({ ...f, rate: r }))) } disabled={looking || !form.code} title="Auto-fetch today's rate" className="px-2.5 rounded-xl border border-slate-200 text-primary hover:bg-primary/5 disabled:bg-slate-50 disabled:text-ink-disabled disabled:cursor-not-allowed"><M n={looking ? "hourglass_empty" : "auto_awesome"} c="text-sm" /></button>
             </div></div>
           <div className="col-span-2 flex gap-1">
             <button onClick={add} className={buttonClass("primary", "md", "flex-1")}>Add</button>
@@ -124,7 +124,7 @@ export default function CurrencyManager() {
               </div>
               <div className="col-span-3 flex items-center justify-end gap-1">
                 <button aria-label="Rate history" onClick={() => setHistFor(c)} title="Rate history" className="w-7 h-7 rounded-lg grid place-items-center text-ink-tertiary hover:bg-slate-100"><M n="history" c="text-base" /></button>
-                <button aria-label="Delete" onClick={() => remove(c)} disabled={!mayEdit} title={noRight || (c.in_use ? "In use, so it can't be removed" : "Remove")} className="w-7 h-7 rounded-lg grid place-items-center text-rose-600 hover:bg-rose-50 disabled:text-ink-placeholder disabled:cursor-not-allowed disabled:hover:bg-transparent"><M n="delete" c="text-base" /></button>
+                <button aria-label="Delete" onClick={() => remove(c)} disabled={!mayEdit} title={noRight || (c.in_use ? "In use, so it can't be removed" : "Remove")} className="w-7 h-7 rounded-lg grid place-items-center text-rose-600 hover:bg-rose-50 disabled:text-ink-disabled disabled:cursor-not-allowed disabled:hover:bg-transparent"><M n="delete" c="text-base" /></button>
               </div>
             </div>
           ))}

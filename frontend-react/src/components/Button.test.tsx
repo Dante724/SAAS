@@ -6,7 +6,7 @@ import { buttonClass, type ButtonVariant } from "./Button";
 describe("buttonClass disabled look", () => {
   it.each<ButtonVariant>(["primary", "secondary", "danger", "dangerSolid", "success"])("%s greys out instead of fading its colour", (v) => {
     const c = buttonClass(v);
-    expect(c).toContain("disabled:text-ink-placeholder");
+    expect(c).toContain("disabled:text-ink-disabled");
     expect(c).toMatch(/disabled:bg-slate-(50|100)/);
     expect(c).not.toContain("disabled:opacity");
   });
