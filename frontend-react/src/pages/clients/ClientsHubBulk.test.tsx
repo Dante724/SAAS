@@ -20,7 +20,7 @@ vi.mock("../../components/Shell", () => ({
 const dialogs = vi.hoisted(() => ({ confirm: vi.fn(async () => true), alert: vi.fn(async () => {}) }));
 vi.mock("../../lib/dialog", async (orig) => ({ ...(await orig<any>()), confirmDialog: dialogs.confirm, alertDialog: dialogs.alert }));
 
-import ClientsHub, { bulkDeleteConfirm, bulkDeleteReport } from "./ClientsHub";
+import ClientsHub, { bulkDeleteTitle, bulkDeleteReport, BULK_DELETE_BODY } from "./ClientsHub";
 
 type Call = { method: string; url: string; body?: any };
 let calls: Call[] = [];
@@ -66,7 +66,7 @@ describe("Contacts › bulk actions", () => {
     expect(dialogs.alert).toHaveBeenCalledTimes(1);
     const [text, title] = dialogs.alert.mock.calls[0] as unknown as [string, string];
     expect(title).toMatch(/kept/i);
-    expect(text).toContain("Deleted 2");
+    expect(text).toContain("2 contacts deleted.");
     expect(text).toContain("Bea");
     expect(text.toLowerCase()).toContain("merge");
   });
@@ -87,27 +87,39 @@ describe("Contacts › bulk actions", () => {
     expect(exp).toHaveAttribute("title", expect.stringContaining("Export the client list"));
     expect(del).toBeDisabled();
     expect(del).toHaveAttribute("title", expect.stringContaining("Delete and merge clients"));
+    // the reason is also visible on the page, not only in a tooltip
+    const note = screen.getByTestId("clients-bulk-denied");
+    expect(note.textContent).toContain("“Export the client list”");
+    expect(note.textContent).toContain("“Delete and merge clients”");
+  });
+
+  it("no lock note when the role has both permissions", async () => {
+    await selectAll();
+    expect(screen.queryByTestId("clients-bulk-denied")).toBeNull();
   });
 });
 
 // Polish: real counts with the right singular or plural, never "contact(s)" or "merge them" for one.
 describe("Contacts › bulk delete wording", () => {
-  it("the confirm box names the real count", async () => {
+  it("the confirm box names the real count in its title", async () => {
     const bar = await selectAll();
     await userEvent.click(within(bar).getByRole("button", { name: /Delete/ }));
-    expect((dialogs.confirm.mock.calls[0] as unknown as [string])[0]).toMatch(/^Delete 3 contacts\?/);
-    expect(bulkDeleteConfirm(1)).toMatch(/^Delete 1 contact\?/);
-    expect(bulkDeleteConfirm(1)).not.toContain("(s)");
-    expect(bulkDeleteConfirm(3)).not.toContain("(s)");
+    const [body, opts] = dialogs.confirm.mock.calls[0] as unknown as [string, { title: string }];
+    expect(opts.title).toBe("Delete 3 contacts?");
+    expect(body).toBe(BULK_DELETE_BODY);
+    expect(body).toMatch(/^This can't be undone\./);
+    expect(bulkDeleteTitle(1)).toBe("Delete 1 contact?");
   });
 
-  it("one kept contact reads 'Merge it'; several read 'Merge them'", () => {
+  it("the report is plain sentences with the right singular or plural", () => {
     const one = bulkDeleteReport({ deleted: ["a", "c"], skipped: [{ id: "b", name: "Bea", reason: "history" }] });
-    expect(one).toMatch(/^Deleted 2 · kept 1 with history\. Merge it into another contact instead\./);
+    expect(one).toBe("2 contacts deleted. Bea was kept because they have jobs, invoices or devices. To remove them, merge them into another contact.");
     const two = bulkDeleteReport({ deleted: ["a"], skipped: [{ id: "b", name: "Bea", reason: "history" }, { id: "c", name: "Cy", reason: "history" }] });
-    expect(two).toMatch(/^Deleted 1 · kept 2 with history\. Merge them into another contact instead\./);
-    expect(two).toContain("Kept: Bea, Cy.");
+    expect(two).toMatch(/^1 contact deleted\. Bea and Cy were kept because/);
+    const three = bulkDeleteReport({ deleted: ["a"], skipped: [{ id: "b", name: "Bea", reason: "history" }, { id: "c", name: "Cy", reason: "history" }, { id: "d", name: null, reason: "history" }] });
+    expect(three).toContain("Bea, Cy and 1 other contact were kept");
     const gone = bulkDeleteReport({ deleted: [], skipped: [{ id: "x", reason: "not_found" }] });
-    expect(gone).toBe("Deleted 0 · 1 not found or outside your access.");
+    expect(gone).toBe("No contacts were deleted. 1 couldn't be deleted (already gone or not yours).");
+    for (const t of [one, two, three, gone]) expect(t).not.toContain("·");
   });
 });
