@@ -1464,7 +1464,7 @@ function PartsToOrderModal({ onClose, onCreated }: { onClose: () => void; onCrea
             </div>
           )}
           {rows == null && <p className="text-xs text-ink-tertiary">Loading…</p>}
-          {rows?.length === 0 && <div className="text-center py-10 text-ink-tertiary text-sm"><M n="check_circle" c="text-3xl text-ink-tertiary block mb-2" />Nothing to order. Every open job has what it needs.</div>}
+          {rows?.length === 0 && <div className="flex flex-col items-center gap-2 py-10 text-center text-ink-tertiary text-sm"><M n="check_circle" c="text-3xl text-ink-tertiary" /><span>Nothing to order. Every open job has what it needs.</span></div>}
           {Object.entries(groups).map(([k, g]) => (
             <div key={k} className="rounded-xl border border-slate-200 overflow-hidden">
               <div className="flex items-center justify-between px-3 py-2 bg-slate-50/70 border-b border-slate-100">
