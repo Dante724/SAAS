@@ -32,11 +32,13 @@ import { laborText } from "../../lib/labor";
 import { Badge } from "../../components/Card";
 import { theadRowClass } from "../../components/Table";
 import LockNote from "../../components/LockNote";
+import { needsPermission, permName } from "../../components/permissionText";
 import GiftCardsSection from "./GiftCardsSection";
 
 const BASE_TABS = ["Info", "Devices", "Work orders", "Purchases", "Loyalty", "Communications"];
 const COMMS_TAB = 5;
-const NO_CHATS = "Your role can't see customer chats. Ask the owner to turn on “See customer chats”.";
+const CHATS_PERM = "See customer chats";
+const NO_CHATS = `Communications needs ${permName(CHATS_PERM)}. Ask the owner.`;   // one short line, visible
 const LABEL = "text-xs font-medium text-ink-secondary";
 const INPUT = "glass-input rounded-xl px-3 py-2 text-sm";
 const GHOST = "h-9 px-3.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-ink-secondary hover:bg-slate-50 disabled:opacity-50 inline-flex items-center gap-1.5";
@@ -137,7 +139,7 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
   // and points to Merge instead, which we show as is.
   async function removeClient() {
     if (!(await confirmDialog("This removes the customer for good. Customers with work orders, invoices or payments can't be deleted; merge them into another customer instead.",
-      { title: "Delete this customer?", confirmLabel: "Delete", danger: true }))) return;
+      { title: isSupplier ? "Delete this contact?" : "Delete this customer?", confirmLabel: "Delete", danger: true }))) return;
     try { await api.del(`/clients/${clientId}`); onClose(); }
     catch (e: any) { await alertDialog(e?.message || "Couldn't delete this customer. Try again, or merge them into another customer.", "Can't delete"); }
   }
@@ -169,10 +171,10 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
               id: String(i), label: t,
               count: i === 1 && c.devices ? c.devices.length : i === 2 && c.order_count != null ? c.order_count : null,
               // F14: the customer's messages need "See customer chats"; greyed with the reason, not hidden
-              ...(i === COMMS_TAB && !can("can_view_chats") ? { disabled: true, title: NO_CHATS } : {}),
+              ...(i === COMMS_TAB && !can("can_view_chats") ? { disabled: true, title: needsPermission(CHATS_PERM, "Communications") } : {}),
             }))} />
           {/* The greyed tab can't be opened, so its reason sits under the tab row in plain sight. */}
-          {!can("can_view_chats") && <LockNote testId="comms-denied" className="mt-2 mb-3 !py-2">Communications needs the <b className="font-semibold text-ink-primary">See customer chats</b> right. Ask the owner to add it to your role.</LockNote>}
+          {!can("can_view_chats") && <LockNote testId="comms-denied" className="mt-2 mb-3 !py-1.5">{NO_CHATS}</LockNote>}
         </header>
         <div className="flex-1 overflow-y-auto p-6 bg-canvas space-y-4">
           {tab === 0 ? (
@@ -252,6 +254,7 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
           ) : tab === 4 ? (
             <><LoyaltyTab clientId={clientId} /><ClientCreditNotes clientId={clientId} /></>
           ) : tab === COMMS_TAB ? (
+            // Reachable only if the tab was opened before the role finished loading.
             can("can_view_chats") ? <CommsTab clientId={clientId} /> : <div className={`${sectionCard} text-sm text-ink-tertiary p-6 text-center`}>{NO_CHATS}</div>
           ) : c.supplier?.id ? (
             <SupplierPanel supplierId={c.supplier.id} onSaved={reload} />
@@ -262,7 +265,7 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
         <footer className="px-6 py-3.5 border-t border-slate-200/90 bg-white flex items-center gap-2">
           <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Save"}</button>
           <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
-          {can("can_delete_clients") && <button onClick={removeClient} disabled={busy} className="ml-auto h-9 px-3 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-50">Delete customer</button>}
+          {can("can_delete_clients") && <button onClick={removeClient} disabled={busy} className="ml-auto h-9 px-3 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-50">{isSupplier ? "Delete contact" : "Delete customer"}</button>}
         </footer>
         {toast && <div className="absolute bottom-16 left-1/2 -translate-x-1/2 bg-ink-primary text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-drawer">{toast}</div>}
       </div>
