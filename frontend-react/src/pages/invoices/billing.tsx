@@ -120,7 +120,7 @@ export function MoreMenu({ items, label = "More actions", className = "", align 
           className="z-[80] min-w-[200px] bg-white border border-slate-200 rounded-xl shadow-menu p-1.5">
           {shown.map((i) => (
             <button key={i.label} role="menuitem" type="button" disabled={i.disabled} title={i.title} onClick={() => { setPos(null); i.onClick(); }}
-              className={`w-full flex ${i.note ? "items-start" : "items-center"} gap-2.5 px-2.5 py-2 rounded-lg text-left text-sm whitespace-nowrap ${i.note ? "disabled:text-ink-tertiary disabled:cursor-not-allowed disabled:hover:bg-transparent" : "disabled:opacity-50"} ${i.danger ? "text-rose-700 hover:bg-rose-50" : "text-ink-primary hover:bg-slate-50"}`}>
+              className={`w-full flex ${i.note ? "items-start" : "items-center"} gap-2.5 px-2.5 py-2 rounded-lg text-left text-sm whitespace-nowrap disabled:text-ink-tertiary disabled:cursor-not-allowed disabled:hover:bg-transparent ${i.danger ? "text-rose-700 hover:bg-rose-50" : "text-ink-primary hover:bg-slate-50"}`}>
               {i.icon && <M n={i.icon} c={`text-base ${i.danger ? "" : "text-ink-tertiary"}`} />}
               {i.note ? <span>{i.label}<span className="block text-2xs font-normal leading-snug text-ink-tertiary mt-0.5">{i.note}</span></span> : i.label}
             </button>

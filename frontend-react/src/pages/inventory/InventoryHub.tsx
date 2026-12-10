@@ -64,8 +64,9 @@ const sentence = (s?: string | null) => { const h = humanize(s).toLowerCase(); r
 const dayOf = (v?: string | null) => (!v ? "" : v.length <= 10 ? fmtDay(v) : fmtServerTime(v, { month: "short", day: "numeric", year: "numeric" }));
 // Bulk-bar buttons: compact ghost buttons; Archive reads as danger without shouting.
 const EXPORT_PRODUCTS = "Export products", DELETE_PRODUCTS = "Delete products", MANAGE_INVENTORY = "Manage inventory";
-const bulkBtn = "h-8 px-3 rounded-xl border border-slate-200 bg-white text-ink-secondary hover:bg-slate-50 flex items-center gap-1 disabled:opacity-50";
-const bulkDanger = "h-8 px-3 rounded-xl border border-rose-200 bg-white text-rose-700 hover:bg-rose-50 flex items-center gap-1 disabled:opacity-50";
+// Greyed, they look like every other disabled button (Button.tsx): neutral grey, not faded pink.
+const bulkBtn = buttonClass("secondary", "sm", "gap-1");
+const bulkDanger = buttonClass("danger", "sm", "gap-1");
 
 // Margin as a percentage: ink when healthy, red only when the part sells below cost.
 export function marginOf(p: Pick<Product, "margin_pct" | "sell_price" | "cost_price">): number | null {
