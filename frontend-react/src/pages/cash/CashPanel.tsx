@@ -13,12 +13,14 @@ import { todayTotals, txnDirection } from "../../lib/cashStats";
 import { isoDate } from "../../lib/localDate";
 import { useServerPage } from "../../hooks/useServerPage";
 import { fmtServerTime } from "../../lib/serverTime";
+import { fmtShop, shopToday, useShopClock } from "../../lib/shopTime";
 import { btnGhost, btnPrimary } from "../invoices/billing";
 import { loadFailed } from "../../lib/notice";
 import { clickable } from "../../lib/clickable";
 import { Badge } from "../../components/Card";
 import { theadRowClass } from "../../components/Table";
 
+const ROW_TIME: Intl.DateTimeFormatOptions = { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" };
 type TxnSummary = { count: number; income: number; expense: number; today_in?: number; today_out?: number; today_net?: number };
 type Txn = { id: string; txn_type?: string; amount?: number; account?: string; account_id?: string; cash_flow_item?: string; comment?: string; actual_date?: string; status?: string; balance_after?: number; reverses_txn_id?: string; void_reason?: string; ref_type?: string; ref_id?: string;
   // From the server: a client/supplier cash leg out of step with its contact that nobody has accepted
@@ -33,6 +35,9 @@ const iconFor = (a: Account) => a.icon || (a.payment_option === "cash" ? "paymen
 
 export default function CashPanel() {
   const { can } = useMe();
+  // The server counts "today" on the shop's clock, so the day asked for and each row's date are
+  // on the shop's clock too (the browser's put a late-evening row on the wrong day).
+  const { tz } = useShopClock();
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [sel, setSel] = useState<Account | null>(null);
   const [flow, setFlow] = useState<FlowItem[]>([]);
@@ -54,7 +59,7 @@ export default function CashPanel() {
   // The ledger pages on the server; its totals come from the same request (SQL over every row),
   // so they stay full-set however many pages there are.
   const tp = useServerPage<Txn, { summary?: TxnSummary }>("/cash/transactions",
-    { account_id: sel?.id, summary: "true", day: isoDate() }, { pageSize: 50, enabled: !!sel });
+    { account_id: sel?.id, summary: "true", day: tz ? shopToday(tz) : isoDate() }, { pageSize: 50, enabled: !!sel });
   const txns = sel ? tp.rows : null;
 
   // One key per entry: a retry of the same entry (failed or timed-out click) reuses it, so the
@@ -217,7 +222,7 @@ export default function CashPanel() {
                   const dim = del ? "opacity-50 line-through" : "";
                   return (
                     <tr key={t.id} className="hover:bg-blue-50/30" title={del ? `Deleted${t.void_reason ? `: ${t.void_reason}` : ""}` : corrected ? "Corrected — see the linked adjustment row" : ""}>
-                      <td className={`py-2.5 px-4 text-ink-tertiary whitespace-nowrap ${dim}`}>{fmtServerTime(t.actual_date, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }) || "—"}</td>
+                      <td className={`py-2.5 px-4 text-ink-tertiary whitespace-nowrap ${dim}`}>{(tz ? fmtShop(t.actual_date, tz, ROW_TIME) : fmtServerTime(t.actual_date, ROW_TIME)) || "—"}</td>
                       <td className={`py-2.5 px-4 text-ink-primary font-semibold ${dim}`}>{t.comment || "—"}{corrected && <Badge tone="warning" size="sm" className="ml-2 no-underline">Corrected</Badge>}{t.reverses_txn_id && <Badge tone="info" size="sm" className="ml-2 no-underline">Adjustment</Badge>}{t.split_pending && <span title="Only the till moved; the contact's balance didn't. Settle it with the contact, then accept it here."><Badge tone="warning" size="sm" className="ml-2 no-underline">Out of step with contact</Badge></span>}</td>
                       <td className={`py-2.5 px-4 ${dim}`}>{t.cash_flow_item || "—"}</td>
                       <td className={`py-2.5 px-4 text-right tabular-nums font-bold text-emerald-600 ${dim}`}>{inc ? money(Math.abs(t.amount || 0), sym) : ""}</td>

@@ -6,7 +6,11 @@ import userEvent from "@testing-library/user-event";
 
 vi.mock("../../components/Shell", () => ({ M: ({ n }: { n: string }) => <i data-icon={n} />, default: ({ children }: any) => <div>{children}</div> }));
 
+// The shop is on UTC+14 (Kiritimati), so its day differs from the test browser's (UTC) every evening.
+vi.mock("../../lib/shopTime", async (orig) => ({ ...(await orig<any>()), useShopClock: () => ({ tz: "Pacific/Kiritimati", failed: false, retry: () => {} }) }));
+
 import CashPanel from "./CashPanel";
+import { shopToday } from "../../lib/shopTime";
 
 let calls: { method: string; url: string; key?: string; body?: any }[] = [];
 let failNextPost = false;
@@ -193,5 +197,15 @@ describe("CashPanel today tiles", { timeout: 15000 }, () => {
     await findDelete();
     const foot = document.querySelector("tfoot tr")!.children;
     expect((foot[2] as HTMLElement).className).not.toMatch(/rose/);    // expense total (0 here)
+  });
+});
+
+describe("CashPanel › shop clock", { timeout: 15000 }, () => {
+  it("asks for the shop's today and dates each row on the shop's clock", async () => {
+    txnItems = [{ ...ROW, actual_date: "2026-12-09T20:00:00Z" }];   // Dec 9 in UTC, Dec 10 in the shop
+    render(<CashPanel />);
+    expect(await screen.findByText(/Dec 10, 2026/, {}, LOAD)).toBeTruthy();
+    const u = new URL(calls.find((c) => c.url.startsWith("/api/cash/transactions?"))!.url, "http://x");
+    expect(u.searchParams.get("day")).toBe(shopToday("Pacific/Kiritimati"));
   });
 });
