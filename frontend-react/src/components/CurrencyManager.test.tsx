@@ -44,6 +44,14 @@ describe("CurrencyManager", () => {
     }
   });
 
+  it("reads the rate line as one sentence with the home currency in it", async () => {
+    render(<CurrencyManager />);
+    expect(await screen.findByText("VND")).toBeTruthy();
+    const p = screen.getByText(/The rate is what 1 unit is worth in/);
+    expect(p.textContent).not.toMatch(/is ;|in \./);
+    expect(p.children.length).toBe(0);   // a single text run, no inline span
+  });
+
   it("shows no lock note with the right", async () => {
     render(<CurrencyManager />);
     expect(await screen.findByText("VND")).toBeTruthy();
