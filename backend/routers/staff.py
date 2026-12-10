@@ -1009,10 +1009,9 @@ async def update_company(
     if new_code and new_code != (org.currency_code or ""):
         reason = await base_currency_lock_reason(db, org.id, org.currency_code)
         if reason:
-            raise problem(409, f"The home currency can't be changed now, because {reason}. Every amount "
-                               f"already recorded is in {org.currency_code or 'the current currency'}, so "
-                               "changing it would make past figures wrong. If it was set up wrong, contact "
-                               "Tekly support.", "currency_code is locked once money exists",
+            raise problem(409, f"Home currency can't change once {reason}, because past amounts are in "
+                               f"{org.currency_code or 'the current currency'}. Contact support if it was "
+                               "set up wrong.", "currency_code is locked once money exists",
                           field="currency_code")
         sent = payload.get("currency")
         if sent and sent != org.currency and symbol_contradicts(sent, new_code):

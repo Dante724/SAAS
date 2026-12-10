@@ -77,6 +77,7 @@ def symbol_contradicts(symbol: Optional[str], code: Optional[str]) -> bool:
 
 async def base_currency_lock_reason(db: AsyncSession, org_id: str, base_code: Optional[str]) -> Optional[str]:
     """F7: why the home currency can no longer change, or None while the books are empty.
+    The reason finishes "Home currency can't change once …" (e.g. "invoices exist").
 
     Worked out now, with EXISTS queries, rather than read from a stamped column that a new money
     path could forget to set (architect review M7)."""
@@ -85,13 +86,13 @@ async def base_currency_lock_reason(db: AsyncSession, org_id: str, base_code: Op
     from backend.models import Account, Invoice, Payment, Transaction
     base = (base_code or "").upper()
     checks = (
-        ("it has invoices", exists().where(Invoice.org_id == org_id)),
-        ("it has payments", exists().where(Payment.org_id == org_id)),
-        ("money has moved through its accounts", exists().where(Transaction.org_id == org_id)),
-        ("an account is kept in another currency", exists().where(
+        ("invoices exist", exists().where(Invoice.org_id == org_id)),
+        ("payments exist", exists().where(Payment.org_id == org_id)),
+        ("money has moved through an account", exists().where(Transaction.org_id == org_id)),
+        ("an account uses another currency", exists().where(
             Account.org_id == org_id, Account.currency_code.is_not(None), Account.currency_code != "",
             Account.currency_code != base)),
-        ("other currencies are set up with rates against it", exists().where(
+        ("other currencies have rates set against it", exists().where(
             Currency.org_id == org_id, Currency.active == True,  # noqa: E712
             or_(Currency.code != base, Currency.code.is_(None)))),
     )

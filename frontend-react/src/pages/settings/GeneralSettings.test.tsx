@@ -12,7 +12,7 @@ vi.mock("../../api/client", () => ({ api: { get: vi.fn(async () => ({})), put: v
 import GeneralSettings from "./GeneralSettings";
 
 const OPTS = { countries: [], timezones: [], currencies: [["INR", "₹"], ["CHF", "CHF"]] as [string, string][], docLangs: [], industries: [] } as any;
-const MSG = "The home currency can't be changed now, because it has invoices.";
+const MSG = "Home currency can't change once invoices exist, because past amounts are in USD. Contact support if it was set up wrong.";
 
 describe("GeneralSettings save refusal", () => {
   it("shows the server's message inline by the Save bar, with no Failed: prefix", async () => {

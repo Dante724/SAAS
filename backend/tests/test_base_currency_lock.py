@@ -23,8 +23,13 @@ async def _change(client, H, code, **extra):
 def _is_lock(r):
     assert r.status_code == 409, r.text
     body = r.json()
-    text = body.get("detail") if isinstance(body.get("detail"), str) else str(body)
+    d = body.get("detail")
+    text = d if isinstance(d, str) else d.get("message", str(body)) if isinstance(d, dict) else str(body)
     assert "home currency" in text.lower(), text
+    assert text.startswith("Home currency can't change once "), text
+    assert "Contact support if it was set up wrong." in text, text
+    assert "\u2014" not in text, text      # no em dash in UI copy
+    return text
 
 
 @pytest.mark.asyncio
@@ -34,7 +39,9 @@ async def test_base_currency_locked_once_invoices_exist(client, db):
     before = (await _company(client, H))["currency_code"]
     db.add(Invoice(org_id=org, invoice_number="INV-1", total=10))
     await db.commit()
-    _is_lock(await _change(client, H, _other(before)))
+    text = _is_lock(await _change(client, H, _other(before)))
+    assert text == (f"Home currency can't change once invoices exist, because past amounts are in {before}. "
+                    "Contact support if it was set up wrong."), text
     assert (await _company(client, H))["currency_code"] == before
 
 
