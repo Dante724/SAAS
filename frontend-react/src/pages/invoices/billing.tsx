@@ -84,7 +84,7 @@ export function StatusPill({ status, label }: { status?: string; label: string }
    is open, so the closed menu adds nothing to the page. The list is placed with fixed
    coordinates so a scrolling table or drawer body never clips it; it opens upward when
    there's no room below. */
-export type MenuItem = { label: string; icon?: string; onClick: () => void; danger?: boolean; disabled?: boolean; hidden?: boolean; title?: string };
+export type MenuItem = { label: string; icon?: string; onClick: () => void; danger?: boolean; disabled?: boolean; hidden?: boolean; title?: string; note?: string };   // note: a visible sub-line, e.g. why it's greyed
 export function MoreMenu({ items, label = "More actions", className = "", align = "end" }: { items: MenuItem[]; label?: string; className?: string; align?: "start" | "end" }) {
   const [pos, setPos] = useState<{ left?: number; right?: number; top?: number; bottom?: number } | null>(null);
   const ref = useRef<HTMLDivElement>(null);
@@ -120,8 +120,9 @@ export function MoreMenu({ items, label = "More actions", className = "", align 
           className="z-[80] min-w-[200px] bg-white border border-slate-200 rounded-xl shadow-menu p-1.5">
           {shown.map((i) => (
             <button key={i.label} role="menuitem" type="button" disabled={i.disabled} title={i.title} onClick={() => { setPos(null); i.onClick(); }}
-              className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left text-sm whitespace-nowrap disabled:opacity-50 ${i.danger ? "text-rose-700 hover:bg-rose-50" : "text-ink-primary hover:bg-slate-50"}`}>
-              {i.icon && <M n={i.icon} c={`text-base ${i.danger ? "" : "text-ink-tertiary"}`} />}{i.label}
+              className={`w-full flex ${i.note ? "items-start" : "items-center"} gap-2.5 px-2.5 py-2 rounded-lg text-left text-sm whitespace-nowrap ${i.note ? "disabled:text-ink-tertiary disabled:cursor-not-allowed disabled:hover:bg-transparent" : "disabled:opacity-50"} ${i.danger ? "text-rose-700 hover:bg-rose-50" : "text-ink-primary hover:bg-slate-50"}`}>
+              {i.icon && <M n={i.icon} c={`text-base ${i.danger ? "" : "text-ink-tertiary"}`} />}
+              {i.note ? <span>{i.label}<span className="block text-2xs font-normal leading-snug text-ink-tertiary mt-0.5">{i.note}</span></span> : i.label}
             </button>
           ))}
         </div>
