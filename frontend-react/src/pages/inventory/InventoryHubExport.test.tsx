@@ -84,6 +84,13 @@ describe("Products › bulk actions", () => {
       "Adjust qty, Adjust price, Add barcodes and Archive need the “Manage inventory” permission. Ask the owner to add it to your role.");
   });
 
+  it("names Archive once when it needs two permissions", async () => {
+    perms.deny = new Set(["can_manage_inventory", "can_delete_products"]);
+    await selectBoth();
+    expect(screen.getByTestId("products-bulk-denied").textContent).toBe(
+      "Adjust qty, Adjust price, Add barcodes and Archive need the “Manage inventory” permission; Archive also needs “Delete products”. Ask the owner to add them to your role.");
+  });
+
   it("no lock note for a role with every permission", async () => {
     const bar = await selectBoth();
     expect(within(bar).getByRole("button", { name: /Adjust qty/ })).not.toBeDisabled();

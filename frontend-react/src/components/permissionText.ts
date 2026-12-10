@@ -16,11 +16,18 @@ export function needsPermission(name: string, what?: string | string[]): string 
   return needsPermissions([{ name, what: Array.isArray(what) ? what : [what] }]);
 }
 
-/** Several missing permissions in one note: "Export needs the “A” permission, and Archive needs
- *  the “B” permission. Ask the owner to add them to your role." */
+/** Several missing permissions in one sentence, each control named once: "Adjust qty and Archive
+ *  need the “A” permission; Archive also needs “B”. Ask the owner to add them to your role." */
 export function needsPermissions(rows: { name: string; what: string[] }[]): string {
-  const parts = rows.map((r) => `${andList(r.what)} ${r.what.length === 1 ? "needs" : "need"} the ${permName(r.name)} permission`);
-  return `${parts.join(", and ")}. ${ask(rows.length)}`;
+  const seen = new Set<string>(), first: string[] = [], also: string[] = [];
+  const verb = (xs: string[]) => (xs.length === 1 ? "needs" : "need");
+  for (const r of rows) {
+    const fresh = r.what.filter((w) => !seen.has(w)), again = r.what.filter((w) => seen.has(w));
+    if (fresh.length) first.push(`${andList(fresh)} ${verb(fresh)} the ${permName(r.name)} permission`);
+    if (again.length) also.push(`${andList(again)} also ${verb(again)} ${permName(r.name)}`);
+    fresh.forEach((w) => seen.add(w));
+  }
+  return `${[...first, ...also].join("; ")}. ${ask(rows.length)}`;
 }
 
 /** Short form, for a menu item's sub-line: Needs “X” */
