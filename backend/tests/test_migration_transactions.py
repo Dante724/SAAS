@@ -121,6 +121,16 @@ def test_a_failed_migration_keeps_the_ones_before_it(tmp_path):
         db_isolation.run(db_isolation.drop_postgres(url, make_url(_SUITE_URL).database))
 
 
+def _one_back() -> str:
+    """The revision one step below head; for a merge head, its first parent (the walk down then
+    also undoes the other branch's revisions that parent doesn't have)."""
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+    script = ScriptDirectory.from_config(Config("backend/alembic.ini"))
+    down = script.get_revision(script.get_current_head()).down_revision
+    return down[0] if isinstance(down, tuple) else down
+
+
 @pg_only
 def test_downgrade_base_then_upgrade_head(tmp_path):
     """The whole chain walks back to an empty database and up again (the two branches that share
@@ -132,7 +142,7 @@ def test_downgrade_base_then_upgrade_head(tmp_path):
         assert _pg(url, "SELECT version_num FROM alembic_version") == []
         assert not _pg(url, "SELECT 1 FROM information_schema.tables WHERE table_name = 'idempotency_records'")
         _ok(url, "upgrade", "head")
-        _ok(url, "downgrade", "-1")
+        _ok(url, "downgrade", _one_back())       # "-1" is ambiguous when head joins two branches
         _ok(url, "upgrade", "head")
         assert not _pg(url, "SELECT indexrelid::regclass FROM pg_index WHERE NOT indisvalid")
     finally:
