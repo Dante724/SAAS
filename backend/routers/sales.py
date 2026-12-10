@@ -1,4 +1,5 @@
 """Sales (over-the-counter POS) + Stocktake (count → variance → adjust)."""
+import math
 from datetime import datetime
 from decimal import Decimal
 from typing import Optional
@@ -37,7 +38,8 @@ async def _can_override_reservation(db, current) -> bool:
     """144at — opt-in (default-deny) override: owner, or a role with can_override_reservation
     explicitly on, may consume stock reserved for a job."""
     if not getattr(current, "role_id", None):
-        return True
+        from backend.services.auth import is_shop_owner
+        return await is_shop_owner(db, current)   # no role isn't the owner (launch B10)
     from backend.models import Role
     role = (await db.execute(select(Role).where(Role.id == current.role_id))).scalar_one_or_none()
     from backend.services.permissions import role_allows
@@ -98,7 +100,7 @@ class SaleIn(BaseModel):
         return v
 
 
-async def _check_coupon(db, org_id, code, client_id, gross):
+async def _check_coupon(db, org_id, code, client_id, spend):
     """The coupon, or (status, message) saying why it can't be used. Reads only."""
     from backend.models import Coupon
     c = (await db.execute(select(Coupon).where(
@@ -112,7 +114,7 @@ async def _check_coupon(db, org_id, code, client_id, gross):
         return None, (400, "Coupon is not valid at this time")
     if c.max_uses and c.uses >= c.max_uses:
         return None, (400, "Coupon usage limit reached")
-    if gross < c.min_total:
+    if spend < c.min_total:
         return None, (400, f"Order total below coupon minimum ({c.min_total:.2f})")
     return c, None
 
@@ -156,7 +158,8 @@ async def _price_sale(db, org_id, data: SaleIn, *, location_id, sale: Optional[S
 
     coupon = 0.0
     if data.coupon_code and data.coupon_code.strip():
-        c, err = await _check_coupon(db, org_id, data.coupon_code, data.client_id, gross)
+        # The coupon applies after the sale discount, so its minimum spend is checked on that amount.
+        c, err = await _check_coupon(db, org_id, data.coupon_code, data.client_id, remaining)
         if err:
             refuse("coupon", err)
         else:
@@ -913,6 +916,14 @@ async def _return_sale_items(sale_id: str, data: SaleReturnIn, db: AsyncSession,
     gift_paid = await sale_gift_card_paid(db, sale.id)
     gift_back = q2(value * gift_paid / float(sale.total)) if sale.total else 0.0
     money_back = q2(value - gift_back)
+    # B3 recheck: a card reader refund may already have given this money back (and a till return
+    # must not give it back a second time). The items still come back; the money stops at what is
+    # left. The sale row is held above, and a reader refund takes the same row.
+    from backend.services.terminal import sale_money_kept
+    kept = await sale_money_kept(db, sale)
+    capped = money_back > kept + 0.005
+    if capped:
+        money_back = kept
     acc = None
     tender_ok = None
     if money_back > 0:
@@ -973,9 +984,9 @@ async def _return_sale_items(sale_id: str, data: SaleReturnIn, db: AsyncSession,
         txn = await post_transaction(db, current.org_id, acc.id, "refund", -money_back,
                                      comment=f"Refund for sale {sale.sale_number}", ref_type="refund",
                                      ref_id=refund.id, employee_id=current.id)
-        # M9: cash handed back out of a till leaves that drawer, the same way the sale's cash leg
-        # entered it (post_transaction links income/expense only); otherwise every close after a
-        # cash return read short by the refund.
+        # Cash handed back from a till comes out of its open drawer, like the sale's money went in
+        # (post_transaction links income/expense only): without the link every close after a cash
+        # return read short by the refund (B3 recheck / M9).
         txn.shift_id = await open_drawer_shift(db, current.org_id, acc)
         if tender_ok is not None:
             from backend.services import till_rights
@@ -992,7 +1003,8 @@ async def _return_sale_items(sale_id: str, data: SaleReturnIn, db: AsyncSession,
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "sale", sale.id,
                            f"Items returned from sale {sale.sale_number}: refunded {money_back:g}"
-                           + (f", {gift_back:g} back on the gift card" if gift_back else ""))
+                           + (f", {gift_back:g} back on the gift card" if gift_back else "")
+                           + (" (the rest was already refunded to the card)" if capped else ""))
     await db.commit()
     return {"return_id": ret.id, "refund_id": refund.id if refund else None,
             "refunded": money_back, "gift_card": gift_back}
@@ -2027,6 +2039,8 @@ async def import_counts(
         try:
             qty = float(str(q_raw).strip().replace(",", "."))
         except (TypeError, ValueError):
+            qty = math.nan
+        if not math.isfinite(qty):          # "nan" / "inf" parse as floats (B9)
             errors.append({"row": i + 1, "error": "Quantity isn't a number"})
             continue
         if qty < 0:

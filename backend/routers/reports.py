@@ -1541,6 +1541,8 @@ async def _company_figures(db, oid: str, location_id: Optional[str]) -> dict:
     today = today_in(tz)
     today0 = day_start_utc(today, tz)
     month0 = day_start_utc(today.replace(day=1), tz)
+    # due_at is shop wall-clock; a branch can keep its own clock (no second lookup for the whole shop)
+    wall_now = utc_to_wall(now, await shop_tzname(db, oid, location_id) if location_id else tz)
 
     # Everything below is aggregated in the database, per status (a shop has a handful): Home
     # used to load every work order the shop ever had, and ten opens on a 30k-order shop took
@@ -1563,7 +1565,7 @@ async def _company_figures(db, oid: str, location_id: Optional[str]) -> dict:
         Order.status, func.count(),
         n_if(Order.created_at >= today0),
         n_if(Order.priority >= 1),
-        n_if(Order.due_at < now),
+        n_if(Order.due_at < wall_now),
         n_if(Order.created_at >= month0),
     ).where(*scope).group_by(Order.status))).all()
     open_rows = [r for r in per_status if is_open(r[0])]
@@ -1904,14 +1906,15 @@ async def home_feed(
     Each item is a group with a count and a deep link to the filtered list behind it.
     Deterministic (no AI); the order is roughly by urgency. Returns ok=True when the
     shop is all caught up."""
-    from backend.models import Lead, Role
+    from backend.models import Lead
     oid = current.org_id
     now = now_utc()
 
     # Role shapes the feed: order_scope="own" limits order/task signals to what's
     # assigned to this person; home_feed_sources (owner-set, in the roles section)
     # limits which signals show at all. Null/empty source list = show all.
-    role = (await db.execute(select(Role).where(Role.id == current.role_id))).scalar_one_or_none() if current.role_id else None
+    from backend.services.scoping import role_for
+    role = await role_for(db, current)   # a roleless invitee gets the narrowest scope (launch B10)
     own = bool(role and role.order_scope == "own")
     sources = set(role.home_feed_sources) if role and role.home_feed_sources else None
     # SEC-04: a location-limited role counts only its own branches' jobs, invoices and stock (an
@@ -1934,7 +1937,9 @@ async def home_feed(
         return (await db.execute(select(func.count()).select_from(Order).where(*conds))).scalar() or 0
 
     mine = ([Order.assigned_to_id == current.id] if own else []) + at
-    overdue = await count(*open_conds, Order.due_at != None, Order.due_at < now)  # noqa: E711
+    # due_at is shop wall-clock time, so "overdue" is measured on the shop's clock, not UTC
+    wall_now = utc_to_wall(now, await shop_tzname(db, oid, getattr(current, "location_id", None)))
+    overdue = await count(*open_conds, Order.due_at != None, Order.due_at < wall_now)  # noqa: E711
     unread = await count(Order.org_id == oid, Order.closed_at == None, Order.client_msg_unread > 0, *mine)  # noqa: E711
     urgent = await count(*open_conds, Order.priority >= 1)
     ready = await count(Order.org_id == oid, Order.closed_at == None, Order.status.in_(ready_keys), *mine) if ready_keys else 0  # noqa: E711

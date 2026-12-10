@@ -218,7 +218,6 @@ DELETE /api/timeclock/entries/{eid} [staff]  # own entry; inline _can_manage_emp
 PATCH /api/timeclock/entries/{eid} [staff]  # own entry; inline _can_manage/_can_manage_emp for another person's
 POST /api/timeclock/entries/{eid}/dispute [staff]  # own entry; inline _can_manage_emp for another person's
 POST /api/timeclock/entries/{entry_id}/stop [staff]  # own timer; inline _can_manage_emp for another person's
-POST /api/timeclock/order/{order_id}/bill [staff]  # inline _assert_line_rights (can_add_services) + _guard_editable; record_scope dep
 POST /api/timeclock/shift/clock-in [staff]  # self-service: the caller's own shift
 POST /api/timeclock/shift/clock-out [staff]  # self-service: the caller's own shift
 POST /api/timeclock/start [staff]  # self-service: the caller's own timer (record_scope dep for the job)

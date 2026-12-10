@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
 from backend.models import AutomationFire, AutomationRule
-from backend.services.dates import now_utc
+from backend.services.dates import local_now, now_utc, shop_tzname
 
 log = logging.getLogger("tekly.automation")
 
@@ -229,7 +229,8 @@ async def sweep_time_based(db: AsyncSession, org_id: str, *, backlog: bool = Fal
         AutomationRule.event.in_(TIME_EVENTS)).distinct())).scalars().all()
     if not rules:
         return 0
-    now = now_utc()
+    # due_at and scheduled_to are shop wall-clock times, so "past" is measured on the shop's clock
+    now = local_now(await shop_tzname(db, org_id))
     fired = 0
 
     if "order_overdue" in rules:

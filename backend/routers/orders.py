@@ -30,7 +30,7 @@ from backend.services import industry as _ind
 from backend.services.auth import assert_perm, get_current_employee, has_perm, require_perm, record_scope
 from backend.services.batching import names_by_id, rows_by
 from backend.services.numbering import next_number
-from backend.services.dates import now_utc
+from backend.services.dates import now_utc, wall_now_for
 from backend.services.money import Pct, Qty  # NUMERIC input bounds (N3)
 
 router = APIRouter(prefix="/api/orders", tags=["orders"],
@@ -335,8 +335,9 @@ def _intake_photos_payload(o: Order) -> list:
     return out
 
 
-def _serialize_order_scalars(o: Order) -> dict:
-    """Every field of a work order except its lines, comments and status history."""
+def _serialize_order_scalars(o: Order, now_wall: Optional[datetime] = None) -> dict:
+    """Every field of a work order except its lines, comments and status history. `now_wall` is
+    "now" on the job's branch clock (dates.wall_now_for), the clock due_at is kept in."""
     return {
         "id": o.id,
         "order_number": o.order_number,
@@ -354,6 +355,7 @@ def _serialize_order_scalars(o: Order) -> dict:
         "labour_total": o.labour_total,
         "parts_total": o.parts_total,
         "total": o.total,
+        "tax": float(o.tax or 0),            # B4: the tax inside/added to total, as stored
         "prepayment_total": getattr(o, "prepayment_total", 0.0) or 0.0,
         "deposit_amount": getattr(o, "deposit_amount", 0.0) or 0.0,
         "currency_code": o.currency_code,      # Build 122: display currency + snapshot rate
@@ -364,7 +366,7 @@ def _serialize_order_scalars(o: Order) -> dict:
         "resource_id": o.resource_id,
         "barcode": o.barcode,
         "due_at": o.due_at.isoformat() if o.due_at else None,
-        "overdue_by_date": bool(o.due_at and not o.closed_at and o.due_at < now_utc()),
+        "overdue_by_date": bool(o.due_at and not o.closed_at and now_wall and o.due_at < now_wall),
         "status_entered_at": o.status_entered_at.isoformat() if o.status_entered_at else None,
         "is_estimate": o.is_estimate,
         "estimate_approved_at": o.estimate_approved_at.isoformat() if o.estimate_approved_at else None,
@@ -406,8 +408,8 @@ def _asset_has_passcode(d) -> bool:
     return has_passcode(d)
 
 
-def _serialize_order(o: Order) -> dict:
-    row = _serialize_order_scalars(o)
+def _serialize_order(o: Order, now_wall: Optional[datetime] = None) -> dict:
+    row = _serialize_order_scalars(o, now_wall)
     row.update({
         "signature": o.signature,   # J1: the drawer shows the in-shop signature (detail view only)
         "device": {"id": o.device.id, "brand": o.device.brand, "model": o.device.model, "serial": o.device.serial, "imei": o.device.imei, "vin": o.device.vin, "hin": o.device.hin, "asset_type": o.device.asset_type, "asset_label": _ind.asset_label(getattr(o.device, "template_key", None)), "image_data": getattr(o.device, "image_data", None), "watch_out": getattr(o.device, "watch_out", None), "custom_data": _asset_custom(o.device.custom_data), "has_passcode": _asset_has_passcode(o.device)} if o.device else None,
@@ -556,11 +558,11 @@ def _device_image_url(device_id: Optional[str], has_image: bool) -> Optional[str
     return f"/api/assets/{device_id}/image" if (device_id and has_image) else None
 
 
-def _serialize_order_row(o: Order, has_image: bool) -> dict:
+def _serialize_order_row(o: Order, has_image: bool, now_wall: Optional[datetime] = None) -> dict:
     """List-row shape: every scalar field of the detail serializer, but no lines, comments or
     status history, and the asset photo as a URL instead of inline base64. The drawer loads
     GET /orders/{id} for the full record."""
-    row = _serialize_order_scalars(o)
+    row = _serialize_order_scalars(o, now_wall)
     if o.device:
         d = o.device
         row["device"] = {"id": d.id, "brand": d.brand, "model": d.model, "serial": d.serial,
@@ -661,9 +663,10 @@ async def list_orders(
                 _OCI.order_id.in_(oids), _OCI.required == True, _OCI.done == False))).all():  # noqa: E712
             pending_cl.add(oid)
     with_img = await _devices_with_images(db, [o.device_id for o in orders])
+    wall_now = await wall_now_for(db, current.org_id)
     items = []
     for o in orders:
-        row = _serialize_order_row(o, o.device_id in with_img)
+        row = _serialize_order_row(o, o.device_id in with_img, wall_now(o.location_id))
         row["invoice_status"] = inv_status.get(o.id)  # None = not invoiced
         row["checklists_pending"] = o.id in pending_cl
         items.append(row)
@@ -1244,7 +1247,8 @@ async def _create_order(data: OrderIn, db: AsyncSession, current: Employee):
     stock_writeoffs = []  # (part_id, qty, line_obj) to apply after order flush
     from backend.routers.pricing import evaluate_line_margin
     _perms_create = await _order_perms(db, current)
-    _hide_cost = bool(current.role_id) and not _perms_create.get("can_view_purchase_price")
+    _unlimited = await _no_role_limits(db, current)
+    _hide_cost = not _unlimited and not _perms_create.get("can_view_purchase_price")
     _fixed_cost = not _hide_cost and not await has_perm(db, current, "can_set_cost_price")
     for li in data.lines:
         await _assert_line_rights(db, current, li)
@@ -1253,7 +1257,7 @@ async def _create_order(data: OrderIn, db: AsyncSession, current: Employee):
             li.cost_price = await _catalog_cost(db, current.org_id, li.kind, li.ref_id)
         await _apply_client_discount(db, current.org_id, data.client_id, li)
         await _auto_apply_tax(db, current.org_id, li, data.location_id)   # launch B4: lines on a new job were never taxed
-        await _guard_discount_approval(db, current.org_id, _perms_create, li.discount, li.discount_type, is_owner=not current.role_id,
+        await _guard_discount_approval(db, current.org_id, _perms_create, li.discount, li.discount_type, is_owner=_unlimited,
                                           base=(li.qty or 0) * (li.unit_price or 0))
         # 144ha — margin-floor guardrail on create (block a below-floor line)
         _mg = await evaluate_line_margin(
@@ -1370,7 +1374,8 @@ async def _create_order(data: OrderIn, db: AsyncSession, current: Employee):
                        if data.scheduled_for else None),
         scheduled_to=(await parse_wall_dt(db, current.org_id, data.location_id, data.scheduled_to, "scheduled_to")
                       if data.scheduled_to else None),
-        due_at=parse_dt(data.due_at, "due_at") if data.due_at else None,
+        due_at=(await parse_wall_dt(db, current.org_id, data.location_id, data.due_at, "due_at")
+                if data.due_at else None),
         duration_min=data.duration_min or 60,
         resource_id=data.resource_id or None,
         type_id=data.type_id,
@@ -1402,12 +1407,7 @@ async def _create_order(data: OrderIn, db: AsyncSession, current: Employee):
     # write off stock for product lines; if insufficient, deduct what's available
     # Permission gate (Orderry): adding more than is in stock ("add without
     # deduction") requires the can_add_without_stock role permission.
-    perms = {}
-    if current.role_id:
-        from backend.models import Role
-        role = (await db.execute(select(Role).where(Role.id == current.role_id))).scalar_one_or_none()
-        from backend.services.permissions import effective_permissions as _eff
-        perms = _eff(role) if role else {c: False for c in _all_codes()}
+    perms = await _order_perms(db, current)   # a roleless invitee gets no "add without stock"
     # write off products from stock at order creation; if not enough on hand
     # record the shortfall as pending_stock (Orderry's "add without deduction"). Same deduction as
     # adding a line later: reservation-aware, row-locked, cost layers + serials drawn, and
@@ -1445,7 +1445,8 @@ async def _create_order(data: OrderIn, db: AsyncSession, current: Employee):
                  selectinload(Order.assigned_to), selectinload(Order.manager), selectinload(Order.lines),
                  selectinload(Order.comments), selectinload(Order.status_logs))
     )
-    return _serialize_order(result.scalar_one())
+    created = result.scalar_one()
+    return _serialize_order(created, (await wall_now_for(db, current.org_id))(created.location_id))
 
 @router.get("/board")
 async def board(
@@ -1506,6 +1507,7 @@ async def board(
         group_counts[g] = group_counts.get(g, 0) + n
 
     now = now_utc()
+    wall_now = await wall_now_for(db, current.org_id)
     known = list(grp_of)
     cards_by_group = {g: [] for g in group_order}
     for g in group_order:
@@ -1545,7 +1547,7 @@ async def board(
                 "age_days": (now - o.created_at).days if o.created_at else None,
                 # flag: scheduled but still in New group → needs attention (Orderry)
                 "needs_attention": bool(o.scheduled_for and g == "new"),
-                "overdue": bool(o.due_at and o.due_at < now),
+                "overdue": bool(o.due_at and o.due_at < wall_now(o.location_id)),
                 "client_msg_unread": getattr(o, "client_msg_unread", 0) or 0,
                 "rec_unread": getattr(o, "rec_unread", 0) or 0,
             })
@@ -1623,7 +1625,7 @@ async def get_order(
     from backend.services import scoping
     if not await scoping.can_view_order(db, current, order):
         raise HTTPException(403, "You can only open work orders assigned to you")
-    data = _serialize_order(order)
+    data = _serialize_order(order, (await wall_now_for(db, current.org_id))(order.location_id))
     if order.type_id:      # J6: the job type's name for the "Job type" picker
         from backend.models import WorkOrderType as _WOT
         data["type_name"] = (await db.execute(select(_WOT.name).where(
@@ -1874,16 +1876,37 @@ async def check_status_change(
         .options(selectinload(Order.lines)))).scalar_one_or_none()
     if not order:
         raise HTTPException(404, "Order not found")
+    from backend.services.order_money import balance_due
+    due_before = q2(await balance_due(db, order))
     try:
         await _apply_status_change(db, current, order, data.status, note=data.note, reason=data.reason,
                                    comment=data.comment, allow_unpaid=data.allow_unpaid,
                                    check_only=True, assume_paid=assume_paid)
+        # The dry run stops (and bills) running timers as the real close would. A close that takes
+        # the payment must not be offered for the old amount while a timer adds to it.
+        if assume_paid:
+            _timers_raise(order, due_before, q2(await balance_due(db, order)), await _org_fmt(db, current.org_id))
     except HTTPException as e:
         await db.rollback()
         d = e.detail if isinstance(e.detail, dict) else {"message": e.detail}
         return {"ok": False, "status_code": e.status_code, "code": d.get("code") or "blocked", **d}
     await db.rollback()
     return {"ok": True}
+
+
+async def _org_fmt(db, org_id):
+    from backend.services.currency import org_money
+    return await org_money(db, org_id)
+
+
+def _timers_raise(order, due_before, due_now, fmt, paying=None) -> None:
+    """Running timers billed on close added to what's owed: refuse a "Finish & take" for the old
+    amount (``paying``: the amount being taken; None = the check, before any amount is chosen)."""
+    if due_now <= due_before + 0.009 or (paying is not None and q2(paying) >= due_now):
+        return
+    raise _gate("timers_running", f"A timer is still running on {order.order_number}. Stopping it bills "
+                f"{fmt(due_now - due_before)} more, so {fmt(due_now)} is owed. Stop the timer first, "
+                "then finish the job.", owed=due_now)
 
 
 def _gate(code: str, message: str, status_code: int = 409, **extra) -> HTTPException:
@@ -2021,8 +2044,9 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
     # J6 / B11 — nobody keeps clocking time on a finished job. Before the gates, so time billed as
     # labour is in the total the "fully paid" check sees (and on the auto-drafted invoice), as if
     # each technician pressed Stop. A cancelled job's time is stopped but not billed. A refused
-    # change (or a check-only dry run) rolls back with the request.
-    if is_closing and order.status != data.status and not check_only:
+    # change (or a check-only dry run, which bills them too so its money checks see the real total)
+    # rolls back with the request.
+    if is_closing and order.status != data.status:
         await _stop_job_timers(db, order, bill=not (target and (target.status_group or "") == "dropped"))
 
     # 144gj — Orderry requirement gates on ENTERING the target status.
@@ -2266,8 +2290,14 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
                    else await credit_spent_target(db, order))
         _delta = q2(_target - _net)
         if _delta:
-            _note = (f"Order {order.order_number} ready" if is_closing
-                     else f"Order {order.order_number} reopened")
+            # a drop's adjustment says so: two "ready" rows on a statement hid the write-off
+            if is_dropping:
+                _note = (f"Order {order.order_number} dropped: balance written off"
+                         if float(order.written_off or 0) else f"Order {order.order_number} dropped")
+            elif is_closing:
+                _note = f"Order {order.order_number} ready"
+            else:
+                _note = f"Order {order.order_number} reopened"
             await post_contact_ledger(
                 db, current.org_id, order.client_id, "charge", _delta,
                 note=_note, ref_type="order", ref_id=order.id, created_by_id=_me_id)
@@ -3339,8 +3369,13 @@ async def _finish_order(order_id: str, data: FinishIn, db: AsyncSession, current
             raise HTTPException(409, "No finishing status is set up for jobs.")
         target = term.key
     p = data.payment
+    from backend.services.order_money import balance_due as _bd
+    due_before = q2(await _bd(db, order))
     # Every gate first, with the payment counted as taken: a job that can't close takes no money.
+    # (Running timers stop here and are billed, so the amount below is checked against them.)
     await _apply_status_change(db, current, order, target, check_only=True, assume_paid=bool(p))
+    if p:
+        _timers_raise(order, due_before, q2(await _bd(db, order)), await _org_fmt(db, current.org_id), p.amount)
     paid = None
     if p:
         from backend.services.auth import has_perm
@@ -4915,6 +4950,17 @@ async def _order_perms(db, current):
     return perms
 
 
+async def _no_role_limits(db, current) -> bool:
+    """No role limits apply: the shop owner without a role, or an API v2 key. A roleless
+    invitee is not that (launch B10), so `not current.role_id` alone must never stand for it."""
+    if getattr(current, "api_key_id", None):
+        return True
+    if current.role_id:
+        return False
+    from backend.services.auth import is_shop_owner
+    return await is_shop_owner(db, current)
+
+
 async def _guard_discount_approval(db, org_id, perms, discount, discount_type, is_owner=False,
                                    base: float | None = None):
     """144hd — a discount above the org threshold needs approval rights.
@@ -5144,7 +5190,7 @@ async def _add_line(order_id: str, data: LineIn, db: AsyncSession, current: Empl
     perms = await _order_perms(db, current)
     # Someone who can't see costs never saw the catalog cost, so whatever they sent is ignored
     # and the line takes the catalog's cost (0 for a custom line).
-    if current.role_id and not perms.get("can_view_purchase_price"):
+    if not await _no_role_limits(db, current) and not perms.get("can_view_purchase_price"):
         data.cost_price = await _catalog_cost(db, current.org_id, data.kind, data.ref_id)
     elif not await has_perm(db, current, "can_set_cost_price"):
         data.cost_price = await _catalog_cost(db, current.org_id, data.kind, data.ref_id)   # not theirs to set
@@ -5312,7 +5358,7 @@ async def _add_line(order_id: str, data: LineIn, db: AsyncSession, current: Empl
 
     await _apply_client_discount(db, current.org_id, order.client_id, data)
     await _auto_apply_tax(db, current.org_id, data, order.location_id)
-    await _guard_discount_approval(db, current.org_id, perms, data.discount, data.discount_type, is_owner=not current.role_id,
+    await _guard_discount_approval(db, current.org_id, perms, data.discount, data.discount_type, is_owner=await _no_role_limits(db, current),
                                    base=(data.qty or 0) * (data.unit_price or 0))
     # 144gy — margin-floor guardrail: block a line discounted below the org's minimum.
     from backend.routers.pricing import evaluate_line_margin
@@ -5470,7 +5516,10 @@ def _can_override_reservation(perms, current) -> bool:
     """Admin-override is opt-in (default-deny), unlike the rest of the default-allow catalog:
     only the owner (no role) or a role with can_override_reservation explicitly enabled may
     consume stock reserved for another job."""
-    return (not getattr(current, "role_id", None)) or (perms.get("can_override_reservation") is True)
+    if perms.get("can_override_reservation") is True:
+        return True
+    # {} is the owner (_order_perms); a roleless invitee's perms are all False (launch B10).
+    return not getattr(current, "role_id", None) and "can_override_reservation" not in perms
 
 
 async def _resolve_variant_part(db, org_id, configured, device):
@@ -5851,6 +5900,11 @@ async def update_line(
     from backend.routers.engage import refuse_redemption_edit
     refuse_redemption_edit(line)   # audit FIN-03: a gift card/coupon/points line matches its ledger
     payload = data.model_dump(exclude_unset=True)
+    # A qty change can cut the bill as surely as deleting the line, so it needs the same right.
+    if "qty" in payload and float(payload["qty"] or 0) != float(line.qty or 0):
+        need = "can_add_products" if line.kind == "product" else "can_add_services"
+        if (await _order_perms(db, current)).get(need) is False:
+            raise HTTPException(403, "You don't have permission to change quantities on this job")
     if payload.keys() & {"qty", "unit_price", "discount", "discount_type", "tax_rate", "tax_mode"}:
         from backend.services.invoice_money import assert_line_editable
         await assert_line_editable(db, line.id)   # not under a sent or paid invoice
@@ -5858,7 +5912,7 @@ async def update_line(
     # that changed nothing — QA 31 Oct 2026). The editor only sends cost when it showed it.
     if "cost_price" in payload and float(payload["cost_price"] or 0) != float(line.cost_price or 0):
         await assert_perm(db, current, "can_set_cost_price")
-    if current.role_id and not (await _order_perms(db, current)).get("can_view_purchase_price"):
+    if not await _no_role_limits(db, current) and not (await _order_perms(db, current)).get("can_view_purchase_price"):
         payload.pop("cost_price", None)
     if "discount_type" in payload and (payload["discount_type"] or "pct") != (line.discount_type or "pct"):
         await assert_perm(db, current, "can_set_discount_type")
@@ -5895,13 +5949,7 @@ async def update_line(
             and "qty" in payload and (line.qty or 0) != old_qty):
         delta = (line.qty or 0) - old_qty
         if delta > 0:
-            perms = {}
-            if current.role_id:
-                from backend.models import Role
-                from backend.services.permissions import effective_permissions as _eff
-                role = (await db.execute(select(Role).where(Role.id == current.role_id))).scalar_one_or_none()
-                perms = _eff(role) if role else {c: False for c in _all_codes()}
-            await _maybe_deduct(db, order, line, delta, perms, current)
+            await _maybe_deduct(db, order, line, delta, await _order_perms(db, current), current)
         else:
             dec = -delta
             from_pending = min(dec, line.pending_stock or 0)
@@ -5911,7 +5959,7 @@ async def update_line(
                 await _reverse_fulfillment(db, order, line.ref_id, physical)
     # 144hd — discount-approval gate on edit
     await _guard_discount_approval(db, current.org_id, await _order_perms(db, current),
-                                   line.discount, line.discount_type, is_owner=not current.role_id,
+                                   line.discount, line.discount_type, is_owner=await _no_role_limits(db, current),
                                    base=(line.qty or 0) * (line.unit_price or 0))
     # 144ha — margin-floor guardrail also on edit (can't cheap-add then discount here)
     from backend.routers.pricing import evaluate_line_margin

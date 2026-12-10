@@ -179,6 +179,15 @@ async def _denied_for_role(db: AsyncSession, org_id: str, role_id: Optional[str]
     return {c for c in ALL_CODES if not role_allows(role, c)}
 
 
+async def _my_denied(db: AsyncSession, current: Employee) -> set:
+    """What the (non-owner) editor's own role denies. Having no role isn't the owner (launch
+    B10): it denies everything, so a roleless invitee can't hand out or edit any access."""
+    if not current.role_id:
+        from backend.services.permissions import ALL_CODES
+        return set(ALL_CODES)
+    return await _denied_for_role(db, current.org_id, current.role_id)
+
+
 async def _assert_can_assign_role(db: AsyncSession, current: Employee, role_id: Optional[str]) -> None:
     owner = await _is_owner(db, current)
     # "No role" means no limits at all: every permission and no location, record or payroll scope.
@@ -187,7 +196,7 @@ async def _assert_can_assign_role(db: AsyncSession, current: Employee, role_id: 
     # widen themselves (audit 2026-10-29, H4).
     if not role_id and not owner:
         raise HTTPException(403, "Only the shop owner can give someone unlimited access. Pick a role instead.")
-    mine = set() if owner else await _denied_for_role(db, current.org_id, current.role_id)
+    mine = set() if owner else await _my_denied(db, current)
     theirs = await _denied_for_role(db, current.org_id, role_id)
     if not mine <= theirs:
         raise HTTPException(403, "You can't assign a role with more access than your own")
@@ -567,6 +576,10 @@ async def create_invite(data: InviteIn, db: AsyncSession = Depends(get_db),
     if not email or "@" not in email:
         raise HTTPException(400, "A valid email is required")
     await _assert_can_assign_role(db, current, data.role_id)
+    if not data.role_id:
+        # Someone who joins with no role can do nothing (only the owner works without one), so an
+        # invite must say what the new teammate may do.
+        raise HTTPException(422, "Pick a role for the new teammate")
     from backend.services.billing import assert_can_add
     await assert_can_add(db, current.org_id, "team_members")
     await _teammate_email_slot(current.org_id)
