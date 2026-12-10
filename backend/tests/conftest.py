@@ -47,7 +47,7 @@ import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.engine import make_url
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, OperationalError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from backend.db.database import Base, get_db
@@ -262,6 +262,7 @@ async def _reset_rate_limits():
 
 
 _pg_schema_built = False
+_sqlite_schema_version = None  # PRAGMA schema_version after the last SQLite build/cleanup
 _CLEANUP_LOCK_TIMEOUT = "60s"
 
 
@@ -324,12 +325,60 @@ async def _schema(request):
             await conn.close()
         yield
         return
-    async with test_engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
-        await conn.run_sync(Base.metadata.create_all)
+    # SQLite: the same idea as Postgres above. Rebuilding ~200 tables before and after every test
+    # cost ~0.8s a test and pushed CI shards past their time limit; emptying them costs ~0.05s.
+    # A test that changes the schema itself (drops a table or an index) bumps SQLite's
+    # schema_version, and the next test then gets a full rebuild, so nothing leaks across tests.
+    global _sqlite_schema_version
+    # Read the version on its own connection first: a transaction that reads and then writes gets
+    # "database is locked" at once (no waiting) if a previous test's background work is mid-write,
+    # while one that starts with a write waits its turn like the old rebuild did.
+    # A connection an earlier test left reading (a pooled app connection, a cancelled task's
+    # session) can stop the cleanup committing for longer than SQLite's 5s wait. Close what can
+    # be closed, collect the abandoned ones, and try again; a third failure is a real problem.
+    for attempt in range(3):
+        try:
+            async with test_engine.connect() as conn:
+                version = (await conn.exec_driver_sql("PRAGMA schema_version")).scalar()
+            async with test_engine.begin() as conn:
+                if _sqlite_schema_version is None or version != _sqlite_schema_version:
+                    await conn.run_sync(Base.metadata.drop_all)
+                    await conn.run_sync(Base.metadata.create_all)
+                    # admin_action_log refuses DELETE by trigger. Changing the schema per test (dropping and
+                    # re-adding that trigger) gets blocked by a connection a test leaves open, so the test
+                    # copy of the trigger gets one extra condition instead: it stands aside while a row
+                    # sits in _test_cleanup, which only the cleanup below ever writes. Tests still see
+                    # an append-only log.
+                    await conn.exec_driver_sql("CREATE TABLE IF NOT EXISTS _test_cleanup (x INTEGER)")
+                    await conn.exec_driver_sql("DROP TRIGGER IF EXISTS admin_action_log_no_delete")
+                    await conn.exec_driver_sql(
+                        "CREATE TRIGGER admin_action_log_no_delete BEFORE DELETE ON admin_action_log "
+                        "WHEN NOT EXISTS (SELECT 1 FROM _test_cleanup) "
+                        "BEGIN SELECT RAISE(ABORT, 'admin_action_log is append-only'); END")
+                else:
+                    # FKs are checked at commit (all rows are gone by then), so the order of deletes and
+                    # self-references don't matter. sqlite_sequence resets the AUTOINCREMENT counters a
+                    # rebuild would have reset. Data changes only, never a schema change.
+                    await conn.exec_driver_sql("PRAGMA defer_foreign_keys = ON")
+                    await conn.exec_driver_sql("INSERT INTO _test_cleanup VALUES (1)")
+                    for t in reversed(Base.metadata.sorted_tables):
+                        await conn.exec_driver_sql(f'DELETE FROM "{t.name}"')
+                    if (await conn.exec_driver_sql(
+                            "SELECT 1 FROM sqlite_master WHERE name = 'sqlite_sequence'")).first():
+                        await conn.exec_driver_sql("DELETE FROM sqlite_sequence")
+                    await conn.exec_driver_sql("DELETE FROM _test_cleanup")
+                _sqlite_schema_version = (await conn.exec_driver_sql("PRAGMA schema_version")).scalar()
+            break
+        except OperationalError as e:
+            if "database is locked" not in str(e) or attempt == 2:
+                raise
+            import gc
+
+            from backend.db.database import engine as _app_engine
+            await _app_engine.dispose()
+            await test_engine.dispose()
+            gc.collect()
     yield
-    async with test_engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
 
 
 @pytest.fixture(autouse=True)

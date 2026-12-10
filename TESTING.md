@@ -34,6 +34,20 @@ cd frontend-react && npm run test:coverage   # frontend unit tests + coverage fl
 **Local == CI.** Every tool version is pinned once in `requirements-dev.txt` / `package-lock.json`;
 `make ci` runs the same steps CI does. Verified in an exact replica of CI's pinned stack.
 
+**What CI runs, and when** (`.github/workflows/ci.yml`, decided by its `changes` job and
+`scripts/ci_changes.sh`). Each GitHub Actions run on the private repo costs real minutes, so:
+
+| Trigger | Runs |
+|---|---|
+| Draft PR | nothing — work on drafts for free |
+| PR marked ready, or a push to it | lint + migrations, the Postgres suite and the frontend — each only if its side changed (a UI-only PR skips the backend jobs; docs-only skips both) |
+| Label `full-ci`, push to main/master, or "Run workflow" | the above **plus** the SQLite suite and the combined coverage floor |
+| Always | `ci-ok`: red if any job failed or was cancelled; a job skipped on purpose counts as passed. Require this one check (with `security`, `e2e` and `docker`, which live in their own workflows). |
+
+The SQLite suite is still the fast local gate: run `make ci` (and `make test-pg` for Postgres) before
+marking a PR ready. Each test empties the tables rather than rebuilding them (as the Postgres run
+already did); a test that changes the schema itself makes the next test rebuild.
+
 **CI sharding.** On GitHub the backend suite runs as 4 parallel `test (shard N)` jobs. A hook at the end
 of `backend/tests/conftest.py` assigns whole files to shards (balanced by test count) when
 `PYTEST_SHARD`/`PYTEST_SHARD_TOTAL` are set. The `coverage` job then checks that the shards ran exactly
@@ -74,7 +88,7 @@ if the role falls short, the run stops with `TEST SETUP ERROR` naming what to gr
 check for a connection leak: if few runs share the server, it is a real bug.
 
 **A CI timeout is a hang to investigate, never a reason to rerun until it passes.** Every CI job has
-a `timeout-minutes` of about 2–3× its normal run (backend shards: 40–45 min against a normal 10–20).
+a `timeout-minutes` of about 2–3× its normal run (backend shards: 45–60 min against a normal 10–20).
 A job that hits it is stuck — a deadlock, a test waiting on a network call, a leaked connection — and
 that is a real bug: find it from the job log before rerunning.
 
