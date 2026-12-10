@@ -70,6 +70,25 @@ describe("Products › bulk actions", () => {
     expect(note).toHaveTextContent("“Export products”");
     expect(note).toHaveTextContent("“Delete products”");
   });
+
+  it("Adjust qty, Adjust price, Add barcodes and Archive are greyed without Manage inventory, with a visible reason", async () => {
+    perms.deny = new Set(["can_manage_inventory"]);
+    const bar = await selectBoth();
+    for (const name of [/Adjust qty/, /Adjust price/, /Archive/]) {
+      const b = within(bar).getByRole("button", { name });
+      expect(b).toBeDisabled();
+      expect(b).toHaveAttribute("title", expect.stringContaining("“Manage inventory”"));
+    }
+    expect(screen.getByRole("menuitem", { name: /Add barcodes/ })).toBeDisabled();
+    expect(screen.getByTestId("products-bulk-denied")).toHaveTextContent(
+      "Adjust qty, Adjust price, Add barcodes and Archive need the “Manage inventory” permission. Ask the owner to add it to your role.");
+  });
+
+  it("no lock note for a role with every permission", async () => {
+    const bar = await selectBoth();
+    expect(within(bar).getByRole("button", { name: /Adjust qty/ })).not.toBeDisabled();
+    expect(screen.queryByTestId("products-bulk-denied")).toBeNull();
+  });
 });
 
 // Polish: New stock posting and Write off damaged stock call routes that need "Manage inventory"

@@ -42,7 +42,7 @@ import { loadFailed } from "../../lib/notice";
 import { clickableRow } from "../../lib/clickable";
 import { theadRowClass } from "../../components/Table";
 import LockNote from "../../components/LockNote";
-import { needsPermission, needsPermissionShort, permName } from "../../components/permissionText";
+import { needsPermission, needsPermissions, needsPermissionShort, permName } from "../../components/permissionText";
 
 type Tab = "stock" | "devices" | "services" | "bundles" | "purchase-orders"
   | "postings" | "reservations" | "conversions" | "transfers" | "stock-takes" | "write-offs" | "returns" | "bins";
@@ -382,6 +382,15 @@ export default function InventoryHub() {
   // Stock postings and write-offs need "Manage inventory" on the server. Without it the menu item
   // is greyed, with the reason as a visible line under it (and the full sentence on hover).
   const canManageInventory = can("can_manage_inventory");
+  const noManage = canManageInventory ? undefined : needsPermission(MANAGE_INVENTORY);
+  // The products bulk bar: every action but Print labels goes through routes that need "Manage
+  // inventory" (/catalog/products/bulk, /inventory/parts/bulk-adjust, barcodes/generate-missing);
+  // Export and Archive need their own permission too. One note under the bar names what's missing.
+  const bulkLocks = [
+    ...(canManageInventory ? [] : [{ name: MANAGE_INVENTORY, what: ["Adjust qty", "Adjust price", "Add barcodes", "Archive"] }]),
+    ...(canExportProducts ? [] : [{ name: EXPORT_PRODUCTS, what: ["Export"] }]),
+    ...(canArchiveProducts ? [] : [{ name: DELETE_PRODUCTS, what: ["Archive"] }]),
+  ];
   const stockItem = (icon: string, label: string, open: () => void) => (
     <button onClick={() => { setStockMenu(false); open(); }} disabled={!canManageInventory} title={canManageInventory ? undefined : needsPermission(MANAGE_INVENTORY)}
       className={`w-full flex ${canManageInventory ? "items-center" : "items-start"} gap-2 px-3 py-2 text-left hover:bg-slate-50 text-ink-secondary disabled:text-ink-tertiary disabled:cursor-not-allowed disabled:hover:bg-transparent`}>
@@ -554,23 +563,19 @@ export default function InventoryHub() {
             <div className="bg-primary/5 rounded-xl border border-primary/30 px-4 py-2.5 mb-4 flex flex-wrap items-center gap-2 text-xs font-semibold">
               <span className="text-primary mr-1">{psel.size} selected</span>
               <button onClick={() => openLabelDlg("product")} disabled={pBusy} className={bulkBtn}><M n="print" c="text-sm" />Print labels</button>
-              <button onClick={() => setBulkAdj(true)} disabled={pBusy} className={bulkBtn}><M n="tune" c="text-sm" />Adjust qty</button>
-              <button onClick={pMarkup} disabled={pBusy} className={bulkBtn}><M n="percent" c="text-sm" />Adjust price</button>
+              <button onClick={() => setBulkAdj(true)} disabled={pBusy || !canManageInventory} title={noManage} className={bulkBtn}><M n="tune" c="text-sm" />Adjust qty</button>
+              <button onClick={pMarkup} disabled={pBusy || !canManageInventory} title={noManage} className={bulkBtn}><M n="percent" c="text-sm" />Adjust price</button>
               <MoreMenu align="start" label="More bulk actions" items={[
                 { label: "Export", icon: "download", onClick: pExport, disabled: pBusy || !canExportProducts, title: canExportProducts ? undefined : needsPermission(EXPORT_PRODUCTS), note: canExportProducts ? undefined : needsPermissionShort(EXPORT_PRODUCTS) },
-                { label: "Add barcodes", icon: "barcode", onClick: () => pAddBarcodes(true), disabled: pBusy },
+                { label: "Add barcodes", icon: "barcode", onClick: () => pAddBarcodes(true), disabled: pBusy || !canManageInventory, title: noManage, note: canManageInventory ? undefined : needsPermissionShort(MANAGE_INVENTORY) },
               ]} />
-              <button onClick={pDelete} disabled={pBusy || !canArchiveProducts} title={canArchiveProducts ? undefined : needsPermission(DELETE_PRODUCTS)} className={bulkDanger}><M n="archive" c="text-sm" />Archive</button>
+              <button onClick={pDelete} disabled={pBusy || !canArchiveProducts || !canManageInventory} title={!canManageInventory ? noManage : canArchiveProducts ? undefined : needsPermission(DELETE_PRODUCTS)} className={bulkDanger}><M n="archive" c="text-sm" />Archive</button>
               <div className="flex-1" />
               <button aria-label="Clear selection" onClick={pClear} className="px-2 py-1.5 rounded-lg hover:bg-slate-200/60 text-ink-tertiary"><M n="close" c="text-sm" /></button>
             </div>
           )}
-          {psel.size > 0 && (!canExportProducts || !canArchiveProducts) && (
-            <LockNote testId="products-bulk-denied" className="mb-4">{
-              !canExportProducts && !canArchiveProducts
-                ? `Export needs the ${permName(EXPORT_PRODUCTS)} permission, and Archive needs ${permName(DELETE_PRODUCTS)}. Ask the owner to add them to your role.`
-                : !canExportProducts ? needsPermission(EXPORT_PRODUCTS, "Export") : needsPermission(DELETE_PRODUCTS, "Archive")
-            }</LockNote>
+          {psel.size > 0 && bulkLocks.length > 0 && (
+            <LockNote testId="products-bulk-denied" className="mb-4">{needsPermissions(bulkLocks)}</LockNote>
           )}
           <div className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden">
             <div className="overflow-x-auto">
