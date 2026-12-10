@@ -394,7 +394,7 @@ export default function InventoryHub() {
   ];
   const stockItem = (icon: string, label: string, open: () => void) => (
     <button onClick={() => { setStockMenu(false); open(); }} disabled={!canManageInventory} title={canManageInventory ? undefined : needsPermission(MANAGE_INVENTORY)}
-      className={`w-full flex ${canManageInventory ? "items-center" : "items-start"} gap-2 px-3 py-2 text-left hover:bg-slate-50 text-ink-secondary disabled:text-ink-tertiary disabled:cursor-not-allowed disabled:hover:bg-transparent`}>
+      className={`w-full flex ${canManageInventory ? "items-center" : "items-start"} gap-2 px-3 py-2 text-left hover:bg-slate-50 text-ink-secondary disabled:text-ink-placeholder disabled:cursor-not-allowed disabled:hover:bg-transparent`}>
       <M n={icon} c="text-sm" />
       <span>{label}{!canManageInventory && <span className="block text-2xs font-normal leading-snug text-ink-tertiary mt-0.5">{needsPermissionShort(MANAGE_INVENTORY)}</span>}</span>
     </button>

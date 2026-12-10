@@ -9,10 +9,11 @@ export type ButtonSize = "sm" | "md" | "lg";
 
 // Disabled is one neutral grey whatever the variant (owner rule): a greyed Delete never stays pink
 // and a greyed primary never turns pale blue. Filled buttons get a grey fill, outlined ones a grey
-// border, all with tertiary-ink text; no fade, so the label stays readable.
-const BASE = "hit44 inline-flex items-center justify-center gap-1.5 rounded-xl font-semibold whitespace-nowrap transition-colors select-none disabled:cursor-not-allowed disabled:text-ink-tertiary";
+// border, all with the light placeholder ink, clearly lighter than an enabled neighbour. The
+// reason beside a greyed control (LockNote, sub-line) stays in tertiary ink so it reads well.
+const BASE = "hit44 inline-flex items-center justify-center gap-1.5 rounded-xl font-semibold whitespace-nowrap transition-colors select-none disabled:cursor-not-allowed disabled:text-ink-placeholder";
 const GREY_FILL = "disabled:bg-slate-100 disabled:hover:bg-slate-100";
-const GREY_OUTLINE = "disabled:bg-slate-50 disabled:border-slate-200 disabled:hover:bg-slate-50";
+const GREY_OUTLINE = "disabled:bg-slate-50 disabled:border-slate-100 disabled:hover:bg-slate-50";
 const VARIANT: Record<ButtonVariant, string> = {
   primary: `bg-primary text-white hover:bg-primary-container ${GREY_FILL}`,
   secondary: `bg-white border border-slate-200 text-ink-secondary hover:bg-slate-50 hover:text-ink-primary ${GREY_OUTLINE}`,
