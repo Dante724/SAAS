@@ -2799,7 +2799,7 @@ async def merge_parts(
         s.name = f"{s.name} (merged into {target.name})"
         await db.flush()
         # fill blanks on the target from the source (never overwrite real values)
-        for field in ("sku", "barcode", "brand", "category", "code", "image_data",
+        for field in ("sku", "barcode", "brand", "category", "code", "image_data", "image_blob_id",
                       "asset_brand", "asset_model", "template_key"):
             if not getattr(target, field, None) and getattr(s, field, None):
                 setattr(target, field, getattr(s, field))

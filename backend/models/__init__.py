@@ -1160,7 +1160,7 @@ class Part(OrgScoped, Base):
     weight: Mapped[Optional[float]] = mapped_column(Float)              # kg
     dimensions: Mapped[Optional[str]] = mapped_column(String(60))       # "LxWxH" cm
     image_data: Mapped[Optional[str]] = mapped_column(Text)
-    image_blob_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("media_blobs.id"))            # data URL / base64 thumbnail
+    image_blob_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("media_blobs.id"), index=True)  # N1: the file guard looks photos up by it
     # ── variants (sizes/colors/configs): a variant is a Part whose parent_id points to the base product ──
     parent_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("parts.id"), index=True)
     variant_attrs: Mapped[Optional[dict]] = mapped_column(JSON)         # {"Size":"L","Color":"Red"}
@@ -1615,7 +1615,7 @@ class PurchaseOrder(OrgScoped, Base):
     supplier_invoice_total: Mapped[Optional[float]] = mapped_column(Money(12, 2))
     # Build 144aj — the supplier's invoice PDF/image, stored as a media blob (evidence for
     # the three-way match).
-    supplier_invoice_blob_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("media_blobs.id"))
+    supplier_invoice_blob_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("media_blobs.id"), index=True)
     supplier_invoice_name: Mapped[Optional[str]] = mapped_column(String(200))
     notes: Mapped[Optional[str]] = mapped_column(Text)
     # optional, customizable charges: [{"label": "Shipping", "amount": 12.5}, ...]
@@ -2316,7 +2316,7 @@ class EventFeedItem(OrgScoped, Base):
     body: Mapped[Optional[str]] = mapped_column(Text)       # comment text / system message
     # For photo/signature/file: data URL or base64 payload kept inline for the demo
     media_data: Mapped[Optional[str]] = mapped_column(Text)
-    media_blob_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("media_blobs.id"))
+    media_blob_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("media_blobs.id"), index=True)
     media_name: Mapped[Optional[str]] = mapped_column(String(300))
     media_mime: Mapped[Optional[str]] = mapped_column(String(100))
     visibility: Mapped[str] = mapped_column(String(20), default="private")
