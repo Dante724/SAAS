@@ -169,12 +169,19 @@ async def test_finish_and_take_sees_the_running_timer(client, tenant, db):
     assert o["status"] == "new" and o["total"] == 178          # nothing taken, nothing billed
     assert (await client.get(f"/api/cash/orders/{oid}/payment-context", headers=tenant)).json()["remaining"] == 178
 
-    # taking what's really owed closes it, with the timer billed once
-    r = await client.post(f"/api/orders/{oid}/finish", json={
-        "payment": {"method": "cash", "account_id": aid, "amount": 278}}, headers=tenant)
+    # taking what's really owed closes it, with the timer billed once. The timer keeps running
+    # while the test does, so a slow runner can owe a few cents past 278: pay what the server says.
+    owed = 278
+    for _ in range(3):
+        r = await client.post(f"/api/orders/{oid}/finish", json={
+            "payment": {"method": "cash", "account_id": aid, "amount": owed}}, headers=tenant)
+        if r.status_code != 409:
+            break
+        owed = r.json()["detail"]["owed"]
     assert r.status_code == 200, r.text
+    assert 278 <= owed < 279
     o = (await client.get(f"/api/orders/{oid}", headers=tenant)).json()
-    assert o["status"] == "done" and o["total"] == 278
+    assert o["status"] == "done" and o["total"] == pytest.approx(owed)
     assert (await client.get(f"/api/cash/orders/{oid}/payment-context", headers=tenant)).json()["remaining"] == 0
 
 
