@@ -34,7 +34,7 @@ import { theadRowClass } from "../../components/Table";
 import LockNote from "../../components/LockNote";
 import GiftCardsSection from "./GiftCardsSection";
 
-const BASE_TABS = ["General info", "Devices & assets", "Work orders", "Purchases", "Loyalty & payout", "Communications"];
+const BASE_TABS = ["Info", "Devices", "Work orders", "Purchases", "Loyalty", "Communications"];
 const COMMS_TAB = 5;
 const NO_CHATS = "Your role can't see customer chats. Ask the owner to turn on “See customer chats”.";
 const LABEL = "text-xs font-medium text-ink-secondary";
