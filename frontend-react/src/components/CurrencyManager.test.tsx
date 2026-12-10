@@ -31,7 +31,7 @@ describe("CurrencyManager", () => {
     perms.deny.add("can_manage_currencies");
     render(<CurrencyManager />);
     const note = await screen.findByRole("note");
-    expect(note.textContent).toContain("Manage currencies and rates");
+    expect(note.textContent).toBe("Only roles with “Manage currencies and rates” can change these. You can still see each rate’s history.");
   });
 
   it("greyed symbol and rate inputs use the muted disabled look, not the white editable one", async () => {
@@ -39,7 +39,7 @@ describe("CurrencyManager", () => {
     render(<CurrencyManager />);
     for (const el of [await screen.findByDisplayValue("₫"), screen.getByDisplayValue("0.00003931")]) {
       expect(el.className).toMatch(/disabled:bg-slate-50/);
-      expect(el.className).toMatch(/disabled:opacity-60/);
+      expect(el.className).toMatch(/disabled:opacity-50/);   // one disabled fade across the card
       expect(el.className).toMatch(/disabled:cursor-not-allowed/);
     }
   });
