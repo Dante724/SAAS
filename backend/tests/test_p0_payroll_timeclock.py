@@ -221,8 +221,9 @@ async def test_lab03_single_approval_pays_nothing_for_attendance_paid_staff(clie
 async def test_lab03_nobody_approves_and_pays_their_own_entry(client, db):
     H, org, _ = await _register(client)
     _, MH = await _teammate(client, H, await _role(db, org))
-    r = await client.post("/api/timeclock/entries", json={
-        "started_at": "2026-08-04T09:00:00", "ended_at": "2026-08-04T17:00:00", "category": "admin"}, headers=MH)
+    r = await client.post("/api/timeclock/entries", json={       # PR D: your own hand-made time needs a reason
+        "started_at": "2026-08-04T09:00:00", "ended_at": "2026-08-04T17:00:00", "category": "admin",
+        "reason": "stock take"}, headers=MH)
     assert r.status_code == 201, r.text
     assert (await client.post(f"/api/timeclock/entries/{r.json()['id']}/approve", headers=MH)).status_code == 403
 
@@ -371,13 +372,14 @@ async def test_timesheet_approval_of_an_unknown_employee_is_404(client, tenant):
 
 
 # ── RPT-01 / LAB-06 ─────────────────────────────────────────────────────────────────────────────
-async def _ny_day(client, H):
+async def _ny_day(client, H, emp=None):
     """One local working day in New York (EST, UTC-5), 3 Nov 2026: 09:00-17:00, then 19:30-22:00.
-    In UTC the evening entry is on 4 Nov."""
+    In UTC the evening entry is on 4 Nov. With `emp`, H logs it for that person (PR D: a manager's
+    entry for someone else is already reviewed; the person's own would be a Request)."""
     await _set_tz(client, H, "America/New_York")
     for s, e in (("2026-11-03T14:00:00Z", "2026-11-03T22:00:00Z"), ("2026-11-04T00:30:00Z", "2026-11-04T03:00:00Z")):
         r = await client.post("/api/timeclock/entries", headers=H,
-                              json={"started_at": s, "ended_at": e, "category": "job"})
+                              json={"started_at": s, "ended_at": e, "category": "job", **({"employee_id": emp} if emp else {})})
         assert r.status_code == 201, r.text
 
 
@@ -399,11 +401,11 @@ async def test_rpt01_timesheet_counts_the_shops_day(client, tenant):
 async def test_rpt01_timesheet_approval_pays_the_shops_day_overtime(client, db):
     from backend.models import Employee
     H, org, _ = await _register(client)
-    emp, TH = await _teammate(client, H, await _role(db, org))
+    emp, _ = await _teammate(client, H, await _role(db, org))
     e = (await db.execute(select(Employee).where(Employee.id == emp))).scalar_one()
     e.hourly_cost_rate = 20
     await db.commit()
-    await _ny_day(client, TH)
+    await _ny_day(client, H, emp)
     r = await _approve_window(client, H, emp, "2026-11-03", "2026-11-03")
     assert r.status_code == 200, r.text
     assert r.json()["approved"] == 2

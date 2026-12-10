@@ -88,9 +88,34 @@ def _refund(row, who, ctx) -> str:
     return s + (f" on{on}" if on else "")
 
 
+_TIME_VERBS = {   # PR D: staff time requests
+    "time_entry.request": "logged time by hand for {whose}, waiting for a manager",
+    "time_entry.add": "added time for {whose}",
+    "time_entry.self_edit": "changed {whose} hours, waiting for a manager",
+    "time_entry.edit": "changed hours for {whose}",
+    "time_entry.confirm": "confirmed hand-logged time for {whose}",
+}
+
+
+def _time(row, who, ctx) -> str:
+    diff = row.diff if isinstance(row.diff, dict) else {}
+    emp = diff.get("employee_id")
+    whose = "their own" if emp and emp == row.actor_id else (ctx["names"].get(emp) or "a teammate")
+    if row.action == "time_entry.request" and whose == "their own":
+        whose = "themself"
+    elif whose == "their own" and row.action != "time_entry.self_edit":
+        whose = "themself"
+    text = f"{who} {_TIME_VERBS[row.action].format(whose=whose)}"
+    mins = diff.get("minutes")
+    if mins:
+        text += f" ({mins // 60}h {mins % 60}m)" if mins >= 60 else f" ({mins}m)"
+    return text
+
+
 TEMPLATES: dict[str, Callable] = {
     "refund.created": _refund,
     "refund.create": _refund,
+    **{action: _time for action in _TIME_VERBS},
 }
 
 VERBS = {"created": "created", "updated": "changed", "deleted": "deleted"}

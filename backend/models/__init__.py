@@ -2825,6 +2825,12 @@ class NotificationLog(OrgScoped, Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now, index=True)
 
 
+# PR D: why a time entry is flagged. manual / self_edit / api are "Requests" (the person's own
+# time, or the API's); the rest are automatic checks.
+TIME_REVIEW_REASONS = ("manual", "self_edit", "api", "too_long", "auto_stop", "clipped", "empty")
+TIME_REQUEST_REASONS = ("manual", "self_edit", "api")
+
+
 class TimeEntry(OrgScoped, Base):
     """A span of labor time, tracked against a work order (or non-job time when
     order_id is null). Rates are snapshotted at start so later raises don't
@@ -2839,9 +2845,13 @@ class TimeEntry(OrgScoped, Base):
         CheckConstraint(_one_of("category", ("job", "task", "break", "admin", "other")), name="category_valid"),
         CheckConstraint(_one_of("source", ("timer", "manual")), name="source_valid"),
         CheckConstraint("duration_sec >= 0", name="duration_nonneg"),
+        CheckConstraint(_one_of("review_reason", TIME_REVIEW_REASONS), name="review_reason_valid"),
+        # PR D: the flagged-time window query (services/time_review.flagged_time)
+        Index("ix_time_entries_review", "org_id", "needs_review", "started_at"),
     )
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    # no index of its own: ix_time_entries_review (org_id, needs_review, started_at) leads with it (DB-17)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
     employee_id: Mapped[str] = mapped_column(String, ForeignKey("employees.id"), index=True)
     order_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("orders.id"), index=True)
     # 144v: attribute a tech's time to a specific labour/service line on the order,
@@ -2867,6 +2877,17 @@ class TimeEntry(OrgScoped, Base):
     disputed: Mapped[bool] = mapped_column(Boolean, default=False)
     dispute_note: Mapped[Optional[str]] = mapped_column(Text)
     approved_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
+    # PR D (audit H5): a "Request" is time someone logged or changed for themself, or that came in
+    # through the API. review_reason says why the entry is flagged (NULL on older rows and on
+    # normal punches); request_reason is what the person wrote; original_* keep the clock's first
+    # punch before any hand edit; created_by / reviewed_by say who made it and who confirmed it.
+    review_reason: Mapped[Optional[str]] = mapped_column(String(16))
+    request_reason: Mapped[Optional[str]] = mapped_column(String(500))
+    original_started_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    original_ended_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    created_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"), index=True)
+    reviewed_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"), index=True)
+    reviewed_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=_now, onupdate=_now)
 

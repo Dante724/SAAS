@@ -18,7 +18,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.db.database import get_db
-from backend.models import Employee, Order, TimeEntry, TimeEntryAudit
+from backend.models import TIME_REQUEST_REASONS, Employee, Order, TimeEntry, TimeEntryAudit
 from backend.services.dates import (
     day_end_utc,
     day_start_utc,
@@ -48,7 +48,14 @@ def _audit(db, e, action, actor_id, *, field=None, old=None, new=None):
     db.add(TimeEntryAudit(org_id=e.org_id, time_entry_id=e.id, action=action, field=field,
                           old_value=None if old is None else str(old),
                           new_value=None if new is None else str(new), actor_id=actor_id))
-from backend.services.auth import assert_not_self, get_current_employee, require_perm, record_scope
+from backend.services.auth import (
+    assert_not_self,
+    get_current_employee,
+    has_perm,
+    is_shop_owner,
+    record_scope,
+    require_perm,
+)
 from backend.core import paging as _paging
 from backend.services.money import d2, q2, q4
 
@@ -462,7 +469,7 @@ def _elapsed_sec(e: TimeEntry, now: Optional[datetime] = None) -> int:
 
 
 def _ser(e: TimeEntry, order_no: Optional[str] = None, emp_name: Optional[str] = None, task_title: Optional[str] = None,
-         *, show_pay: bool = True) -> dict:
+         *, show_pay: bool = True, names: Optional[dict] = None) -> dict:
     sec = _elapsed_sec(e)
     out = {
         "id": e.id, "employee_id": e.employee_id, "employee_name": emp_name,
@@ -476,6 +483,15 @@ def _ser(e: TimeEntry, order_no: Optional[str] = None, emp_name: Optional[str] =
         "labor_billable": q2(sec / 3600 * (e.billable_rate or 0)) if e.billable else 0.0,
         "note": e.note, "source": e.source, "state": e.state, "needs_review": e.needs_review,
         "disputed": getattr(e, "disputed", False), "dispute_note": getattr(e, "dispute_note", None),
+        # PR D: a Request (time the person logged or changed themself, or the API's) waits for a
+        # manager. "Added by" names whoever made it for someone else (owner call D1); the owner's
+        # own time is self-approved (D4). original_* is the clock's punch before a hand edit.
+        "review_reason": e.review_reason, "request_reason": e.request_reason,
+        "request": bool(e.needs_review and e.review_reason in TIME_REQUEST_REASONS),
+        "original_started_at": utc_iso(e.original_started_at), "original_ended_at": utc_iso(e.original_ended_at),
+        "created_by_id": e.created_by_id,
+        "created_by_name": (names or {}).get(e.created_by_id) if e.created_by_id and e.created_by_id != e.employee_id else None,
+        "self_approved": bool(e.reviewed_by_id and e.reviewed_by_id == e.employee_id and not e.needs_review),
     }
     if not show_pay:                 # someone else's pay rate the caller may not see
         out["cost_rate"] = out["labor_cost"] = None
@@ -913,14 +929,15 @@ async def list_entries(
     oids = {e.order_id for e in rows if e.order_id}
     nos = dict((await db.execute(select(Order.id, Order.order_number).where(
         Order.org_id == current.org_id, Order.id.in_(oids)))).all()) if oids else {}
-    return {"items": [_ser(e, nos.get(e.order_id), names.get(e.employee_id)) for e in rows],
+    return {"items": [_ser(e, nos.get(e.order_id), names.get(e.employee_id), names=names) for e in rows],
             "total": total, "skip": skip, "limit": limit}
 
 
 async def _can_manage(db: AsyncSession, emp: Employee) -> bool:
-    """Owners (no role) and roles not explicitly denied can manage all timesheets."""
+    """The owner, and roles with payroll rights, can manage timesheets. Someone else with no role
+    manages nobody's time (audit F12: no role used to mean "the owner")."""
     if not emp.role_id:
-        return True
+        return await is_shop_owner(db, emp)
     from backend.models import Role
     from backend.services.permissions import role_allows
     role = (await db.execute(select(Role).where(Role.id == emp.role_id))).scalar_one_or_none()
@@ -941,6 +958,33 @@ async def _can_manage_emp(db: AsyncSession, current: Employee, employee_id: Opti
 async def _assert_manage_emp(db: AsyncSession, current: Employee, employee_id: Optional[str]) -> None:
     if not await _can_manage_emp(db, current, employee_id):
         raise HTTPException(403, "This person's time and pay are outside what your role can manage")
+
+
+async def _reviews_for(db: AsyncSession, current: Employee, employee_id: str) -> bool:
+    """PR D: does what the caller writes on this person's time count as reviewed? Someone else's
+    time with "Approve staff hours" (owner call D1); their own only for the shop owner, who has
+    nobody to ask (D4). Scope is the caller's to check (_can_manage_emp)."""
+    if employee_id == current.id:
+        return await is_shop_owner(db, current)
+    return await has_perm(db, current, "can_approve_time")
+
+
+def _mark_reviewed(e: TimeEntry, reviewer: Employee) -> None:
+    e.needs_review = False
+    e.reviewed_by_id = reviewer.id
+    e.reviewed_at = now_utc()
+
+
+async def _day_in_closed_payroll(db: AsyncSession, e: TimeEntry, days) -> bool:
+    """Is any of these shop days inside an accrued or paid payroll run of this person?"""
+    from backend.models import PayrollRun
+    for day in days:
+        if (await db.execute(select(PayrollRun.id).where(
+                PayrollRun.org_id == e.org_id, PayrollRun.employee_id == e.employee_id,
+                PayrollRun.status.notin_(("draft", "void")),
+                PayrollRun.period_start <= day, PayrollRun.period_end >= day).limit(1))).first():
+            return True
+    return False
 
 
 async def _pay_visible(db: AsyncSession, current: Employee):
@@ -998,6 +1042,8 @@ class ManualIn(BaseModel):
     duration_min: Optional[float] = None
     billable: Optional[bool] = None
     note: Optional[str] = None
+    # PR D: why the time is being added by hand. Required when it becomes a Request.
+    reason: Optional[str] = Field(None, max_length=500)
 
 
 @router.post("/entries", status_code=201)
@@ -1021,6 +1067,12 @@ async def create_manual(
         raise HTTPException(400, "Provide ended_at or duration_min")
     if end <= start:
         raise HTTPException(400, "End must be after start")
+    from backend.services.time_review import assert_plausible_span, too_long
+    assert_plausible_span(start, end)                       # owner call D2: refused
+    reviewed = await _reviews_for(db, current, emp_id)
+    reason = (data.reason or "").strip() or None
+    if not reviewed and not reason:
+        raise HTTPException(422, "Say why you're adding this time (for example: forgot to start the timer).")
     await _assert_no_overlap(db, current.org_id, emp_id, start, end)
     # 144cw — scope to the caller's org: a manager must not log time for a foreign-org
     # employee (would leak that employee's pay rates + pollute this org's payroll).
@@ -1035,14 +1087,29 @@ async def create_manual(
         location_id=emp.location_id, category=data.category if not data.order_id else "job",
         started_at=start, ended_at=end, duration_sec=int((end - start).total_seconds()),
         billable=billable, cost_rate=cost, billable_rate=billable_rate,
-        note=data.note, source="manual", state="stopped")
+        note=data.note, source="manual", state="stopped",
+        created_by_id=current.id, original_started_at=start, original_ended_at=end, request_reason=reason)
+    # PR D: the person's own time (or time added by someone who can't approve it) is a Request;
+    # 12 h or more is flagged whoever made it (owner calls D1, D2, D4).
+    if not reviewed:
+        e.needs_review, e.review_reason = True, "manual"
+    elif too_long(start, end):
+        e.needs_review, e.review_reason = True, "too_long"
+    else:
+        _mark_reviewed(e, current)
     db.add(e)
     await db.flush()
     _audit(db, e, "create", current.id, new=f"{start.isoformat()}→{end.isoformat()}")  # 144ay
+    from backend.services import audit
+    await audit.record(db, org_id=current.org_id, actor_id=current.id,
+                       action="time_entry.request" if e.review_reason == "manual" else "time_entry.add",
+                       entity_type="time_entry", entity_id=e.id, reason=reason,
+                       diff={"employee_id": emp_id, "started_at": start.isoformat(), "ended_at": end.isoformat(),
+                             "minutes": round((end - start).total_seconds() / 60), "needs_review": e.needs_review})
     warn = await _apply_labour_billing(db, e)   # a manual order-linked entry bills too
     await db.commit()
     await db.refresh(e)
-    return _with_warning(_ser(e, await _order_no(db, e.order_id), emp.name), warn)
+    return _with_warning(_ser(e, await _order_no(db, e.order_id), emp.name, names={current.id: current.name}), warn)
 
 
 class EntryPatch(BaseModel):
@@ -1051,6 +1118,8 @@ class EntryPatch(BaseModel):
     billable: Optional[bool] = None
     category: Optional[str] = None
     note: Optional[str] = None
+    # PR D: why the times changed (kept as the Request's reason on a self-edit)
+    reason: Optional[str] = Field(None, max_length=500)
 
 
 @router.patch("/entries/{eid}")
@@ -1069,26 +1138,43 @@ async def edit_entry(
     # waits for this edit) instead of the edit re-timing a paid entry.
     await _lock_employee(db, e.employee_id)
     await db.refresh(e)
-    if e.state == "approved":
-        raise HTTPException(409, "Entry is approved and locked; reopen it first")
     if e.state == "running":
         raise HTTPException(409, "Stop the timer before editing")
     if e.state == "void":
         raise HTTPException(409, "This entry was voided")
+    new_start = _udt(data.started_at, "started_at") if data.started_at else None
+    new_end = _udt(data.ended_at, "ended_at") if data.ended_at else None
+    retime = (new_start is not None and new_start != e.started_at) or (new_end is not None and new_end != e.ended_at)
+    own = e.employee_id == current.id
+    reviewed = await _reviews_for(db, current, e.employee_id)
+    reason = (data.reason or "").strip() or None
+    if retime and not own and not reviewed:
+        raise HTTPException(403, "Changing someone else's hours needs the \"Approve staff hours\" right.")
+    if e.state == "approved":
+        if not retime:
+            raise HTTPException(409, "Entry is approved and locked; reopen it first")
+        # PR D: changing approved hours takes them back out of payroll (the reopen wage reversal),
+        # unless that day is in payroll already accrued or paid.
+        tz = await _emp_tz(db, current.org_id, e.employee_id)
+        days = {_shop_day(e, tz)}
+        if new_start is not None:
+            days.add(utc_to_wall(new_start, tz).date())
+        if await _day_in_closed_payroll(db, e, days):
+            raise HTTPException(409, "This day is in payroll that's already accrued. "
+                                     "Add a bonus or penalty this month instead.")
+        await _unapprove(db, e, current, tz, action="unapprove")
+        e.needs_review = True               # a manager's edit below confirms it, the person's own can't
     # 144ay — record each field change to the append-only audit trail (old → new).
+    before = (e.started_at, e.ended_at)
     times_changed = False
-    if data.started_at:
-        nv = _udt(data.started_at, "started_at")
-        if nv != e.started_at:
-            _audit(db, e, "edit", current.id, field="started_at", old=e.started_at, new=nv)
-            e.started_at = nv
-            times_changed = True
-    if data.ended_at:
-        nv = _udt(data.ended_at, "ended_at")
-        if nv != e.ended_at:
-            _audit(db, e, "edit", current.id, field="ended_at", old=e.ended_at, new=nv)
-            e.ended_at = nv
-            times_changed = True
+    if new_start is not None and new_start != e.started_at:
+        _audit(db, e, "edit", current.id, field="started_at", old=e.started_at, new=new_start)
+        e.started_at = new_start
+        times_changed = True
+    if new_end is not None and new_end != e.ended_at:
+        _audit(db, e, "edit", current.id, field="ended_at", old=e.ended_at, new=new_end)
+        e.ended_at = new_end
+        times_changed = True
     if data.category and data.category in CATEGORIES and data.category != e.category:
         _audit(db, e, "edit", current.id, field="category", old=e.category, new=data.category)
         e.category = data.category
@@ -1101,18 +1187,34 @@ async def edit_entry(
     if e.ended_at and e.ended_at <= e.started_at:
         raise HTTPException(400, "End must be after start")
     if times_changed and e.ended_at:
+        from backend.services.time_review import assert_plausible_span
+        assert_plausible_span(e.started_at, e.ended_at)          # owner call D2, as on create
         await _assert_no_overlap(db, current.org_id, e.employee_id, e.started_at, e.ended_at, exclude_id=e.id)
-        # LAB-04: someone without payroll rights may still fix the hours of their own entry (a
-        # forgotten clock-out), but the entry is flagged so whoever approves it looks at it.
-        if e.employee_id == current.id and not await _can_manage(db, current):
-            e.needs_review = True
-    # Decision 6: a manager's edit (a correction, or saving it unchanged to confirm it) resolves a
-    # flagged entry, so payroll can approve its period. Never the person's own edit.
-    if e.needs_review and e.employee_id != current.id and await _can_manage(db, current):
+        if e.original_started_at is None:            # PR D: keep the clock's punch from before the first edit
+            e.original_started_at, e.original_ended_at = before
+        # LAB-04 / PR D: anyone may fix the hours of their own entry (a forgotten clock-out), but it
+        # becomes a Request: whoever approves it looks at it first. Managers included; only the
+        # owner's own time counts as reviewed (owner call D4).
+        if not reviewed:
+            e.needs_review, e.review_reason = True, "self_edit"
+            e.request_reason = reason
+    # Decision 6 / PR D: a reviewer's edit of someone else's entry (a correction, or saving it
+    # unchanged to confirm it) resolves a flagged entry, so payroll can approve its period. Never
+    # the person's own edit (the owner excepted).
+    if e.needs_review and reviewed:
         _audit(db, e, "edit", current.id, field="needs_review", old=True, new=False)
-        e.needs_review = False
+        _mark_reviewed(e, current)
     if e.ended_at:
         e.duration_sec = int((e.ended_at - e.started_at).total_seconds())
+    if times_changed or reason:
+        from backend.services import audit
+        await audit.record(db, org_id=current.org_id, actor_id=current.id,
+                           action="time_entry.self_edit" if e.review_reason == "self_edit" and e.needs_review
+                           else "time_entry.edit",
+                           entity_type="time_entry", entity_id=e.id, reason=reason,
+                           diff={"employee_id": e.employee_id, "started_at": e.started_at.isoformat(),
+                                 "ended_at": e.ended_at.isoformat() if e.ended_at else None,
+                                 "needs_review": e.needs_review})
     warn = await _apply_labour_billing(db, e)   # reprice the labour line if time changed
     await db.commit()
     await db.refresh(e)
@@ -1144,11 +1246,66 @@ async def void_entry(
     return _with_warning({"ok": True}, warn)
 
 
+class ConfirmIn(BaseModel):
+    ids: list[str] = Field(..., min_length=1, max_length=200)
+    reason: Optional[str] = Field(None, max_length=500)
+
+
+@router.post("/entries/confirm")
+async def confirm_entries(
+    data: ConfirmIn,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_approve_time")),
+):
+    """PR D, "Confirm all": accept flagged entries as recorded, so their period can be approved.
+    Only other people's time inside the caller's payroll scope (the owner may confirm their own,
+    owner call D4); each one gets an audit row and an activity line. Confirming isn't paying: the
+    hours reach payroll when the period is approved."""
+    from backend.services import audit
+    from backend.services.payroll_views import in_scope, payroll_scope_ids
+    ids = list(dict.fromkeys(data.ids))
+    rows = {e.id: e for e in (await db.execute(select(TimeEntry).where(
+        TimeEntry.org_id == current.org_id, TimeEntry.id.in_(ids)))).scalars().all()}
+    owner = await is_shop_owner(db, current)
+    scope = await payroll_scope_ids(db, current)
+    reason = (data.reason or "").strip() or "Confirmed as recorded"
+    confirmed, skipped, own_only = 0, [], True
+    for i in ids:
+        e = rows.get(i)
+        if e is None:
+            skipped.append({"id": i, "why": "not found"})
+            own_only = False
+            continue
+        if e.employee_id == current.id and not owner:
+            skipped.append({"id": i, "why": "your own time: ask the owner or another manager"})
+            continue
+        own_only = False
+        if not in_scope(scope, e.employee_id):
+            skipped.append({"id": i, "why": "outside the people your role manages"})
+            continue
+        await _lock_employee(db, e.employee_id)
+        await db.refresh(e)
+        if not e.needs_review or e.state == "void":
+            skipped.append({"id": i, "why": "nothing to confirm"})
+            continue
+        _audit(db, e, "confirm", current.id, field="needs_review", old=True, new=False)
+        _mark_reviewed(e, current)
+        await audit.record(db, org_id=current.org_id, actor_id=current.id, action="time_entry.confirm",
+                           entity_type="time_entry", entity_id=e.id, reason=reason,
+                           diff={"employee_id": e.employee_id, "started_at": e.started_at.isoformat(),
+                                 "minutes": round((e.duration_sec or 0) / 60)})
+        confirmed += 1
+    if not confirmed and skipped and own_only:
+        raise HTTPException(403, "You can't confirm your own time. Ask the owner or another manager.")
+    await db.commit()
+    return {"ok": True, "confirmed": confirmed, "skipped": skipped}
+
+
 @router.post("/entries/{eid}/approve")
 async def approve_entry(
     eid: str,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_manage_payroll")),
+    current: Employee = Depends(require_perm("can_approve_time")),
 ):
     e = (await db.execute(select(TimeEntry).where(
         TimeEntry.id == eid, TimeEntry.org_id == current.org_id))).scalar_one_or_none()
@@ -1211,6 +1368,25 @@ async def entry_audit(
                        "actor": names.get(a.actor_id, "—"), "at": utc_iso(a.at)} for a in rows]}
 
 
+async def _unapprove(db: AsyncSession, e: TimeEntry, current: Employee, tz: Optional[str], *,
+                     action: str = "reopen"):
+    """Take an approved entry back to "stopped" and its wage back out of payroll: a reversing
+    ledger row for a legacy-paid day (LAB-01, N-5), then the day(s) re-priced, so the rest of the
+    day's overtime moves (N-11). Reopen and an edit of approved hours (PR D) share it. Call with
+    the employee locked. Returns (own_legacy, others_legacy, posted, deltas) for reopen's answer."""
+    own_legacy, others_legacy, moved = await _reverse_legacy_wage(db, e, tz)
+    _audit(db, e, action, current.id, field="state", old="approved", new="stopped")
+    e.state = "stopped"
+    e.approved_by_id = None
+    await db.flush()
+    # re-price the day(s): the reopened entry's wage comes back, the others' overtime moves, and
+    # legacy-paid entries whose shares were taken off their old row are paid per entry (N-5)
+    deltas: dict = {}
+    posted, _ = await _sync_wages(db, current.org_id, e.employee_id, {_shop_day(x, tz) for x in [e, *moved]},
+                                  tz, fresh=frozenset(x.id for x in moved), deltas=deltas)
+    return own_legacy, others_legacy, posted, deltas
+
+
 @router.post("/entries/{eid}/reopen")
 async def reopen_entry(
     eid: str,
@@ -1230,16 +1406,7 @@ async def reopen_entry(
     # append-only), and re-prices the rest of that day, whose overtime may move. Approving the
     # corrected entry then pays it once.
     tz = await _emp_tz(db, current.org_id, e.employee_id)
-    own_legacy, others_legacy, moved = await _reverse_legacy_wage(db, e, tz)
-    _audit(db, e, "reopen", current.id, field="state", old="approved", new="stopped")
-    e.state = "stopped"
-    e.approved_by_id = None
-    await db.flush()
-    # re-price the day(s): the reopened entry's wage comes back, the others' overtime moves, and
-    # legacy-paid entries whose shares were taken off their old row are paid per entry (N-5)
-    deltas: dict = {}
-    posted, _ = await _sync_wages(db, current.org_id, e.employee_id, {_shop_day(x, tz) for x in [e, *moved]},
-                                  tz, fresh=frozenset(x.id for x in moved), deltas=deltas)
+    own_legacy, others_legacy, posted, deltas = await _unapprove(db, e, current, tz)
     await db.commit()
     # N-11: wage_reversed is this entry's wage taken back; day_repriced what the rest of the day
     # moved by (it used to be folded into wage_reversed).
@@ -1701,6 +1868,7 @@ async def timesheet(
     straight_h, ot_h = _overtime_split(rows, tz)
     approved = [e for e in rows if e.state == "approved"]
     nos = await _order_nos(db, current.org_id, [e.order_id for e in rows])
+    names = await _emp_map(db, current.org_id) if any(e.created_by_id for e in rows) else {}
     return {
         "employee_id": emp_id, "date_from": date_from, "date_to": date_to,
         "total_sec": total, "total_hours": q2(total / 3600),
@@ -1710,7 +1878,7 @@ async def timesheet(
         "labor_cost": q2(cost), "labor_billable": q2(bill),
         "approved_count": len(approved), "entry_count": len(rows),
         "utilization": round(billable / total, 3) if total else 0,
-        "entries": [_ser(e, nos.get(e.order_id), None) for e in rows],
+        "entries": [_ser(e, nos.get(e.order_id), None, names=names) for e in rows],
     }
 
 
@@ -1724,7 +1892,7 @@ class TimesheetApproveIn(BaseModel):
 async def approve_timesheet(
     data: TimesheetApproveIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_manage_payroll")),
+    current: Employee = Depends(require_perm("can_approve_time")),
 ):
     """Approve (lock) every stopped entry in the window and pay each one into the payroll ledger
     (_sync_wages). Days are the shop's days. Nothing is paid twice: an entry already paid is

@@ -20,15 +20,18 @@ const SHIFT: Flagged = { kind: "shift", id: "sh1", employee_id: "e1", employee_n
 const BLOCKED = { detail: { message: "Can't approve payroll for this period: 2 items need a manager's review.", flagged: [ENTRY, SHIFT] } };
 
 let calls: { method: string; url: string; body: any }[] = [];
+let confirmSkips: { id: string; why: string }[] = [];
 const reply = (status: number, body: unknown) => ({ ok: status < 400, status, statusText: "", headers: new Headers(), json: async () => body, text: async () => JSON.stringify(body) }) as Response;
 
 beforeEach(() => {
   calls = [];
+  confirmSkips = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method || "GET";
     calls.push({ method, url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
     if (method === "POST" && url.includes("/timeclock/timesheet/approve")) return reply(409, BLOCKED);
     if (method === "PATCH") return reply(200, { ok: true });
+    if (method === "POST" && url.includes("/timeclock/entries/confirm")) return reply(200, { ok: true, confirmed: 1, skipped: confirmSkips });
     if (url.includes("/staff/employees")) return reply(200, { items: [{ id: "e1", name: "Ana Silva" }] });
     if (url.includes("/timeclock/timesheet")) return reply(200, { entries: [], entry_count: 0, approved_count: 0 });
     return reply(200, { items: [] });
@@ -64,7 +67,7 @@ describe("NeedsReviewList", () => {
     const u = userEvent.setup();
     render(<NeedsReviewList items={[ENTRY, SHIFT]} onDone={() => {}} />);
     await u.click(within(screen.getAllByRole("listitem")[0]).getByRole("button", { name: "Confirm" }));
-    expect(patches()).toEqual([{ method: "PATCH", url: "/api/timeclock/entries/te1", body: {} }]);
+    expect(patches()).toEqual([{ method: "PATCH", url: "/api/timeclock/entries/te1", body: { reason: "Confirmed as recorded" } }]);
     expect(screen.getAllByRole("listitem")).toHaveLength(1);
     expect(screen.queryByText(ENTRY.reason)).toBeNull();
   });
@@ -109,6 +112,56 @@ describe("NeedsReviewList", () => {
     await u.type(within(form).getByLabelText("Reason"), "left at midnight");
     await u.click(within(form).getByRole("button", { name: "Save" }));
     expect(patches()[0].body.reason).toBe("left at midnight");
+  });
+});
+
+describe("Requests and Confirm all (PR D)", () => {
+  const REQ: Flagged = { ...ENTRY, id: "te2", reason: 'Ana Silva added this time by hand: "forgot the timer"', request: true,
+    request_reason: "forgot the timer", created_by_name: "Ana Silva" };
+
+  it("marks a request with a grey Request badge", () => {
+    render(<NeedsReviewList items={[REQ, ENTRY]} onDone={() => {}} />);
+    const rows = screen.getAllByRole("listitem");
+    expect(within(rows[0]).getByText("Request")).toBeTruthy();
+    expect(within(rows[1]).queryByText("Request")).toBeNull();
+  });
+
+  it("Confirm all is the first button: entries in one call, shifts one by one, then approve again", async () => {
+    const u = userEvent.setup();
+    const done = vi.fn();
+    render(<NeedsReviewList items={[REQ, ENTRY, SHIFT]} onDone={done} />);
+    const first = screen.getAllByRole("button")[0];
+    expect(first.textContent).toBe("Confirm all");
+    await u.click(first);
+    const post = calls.find((c) => c.url.includes("/timeclock/entries/confirm"));
+    expect(post?.body).toEqual({ ids: ["te2", "te1"], reason: "Confirmed as recorded" });
+    expect(patches()).toEqual([{ method: "PATCH", url: "/api/timeclock/shifts/sh1", body: { reason: "Confirmed as recorded" } }]);
+    expect(screen.queryAllByRole("listitem")).toHaveLength(0);
+    expect(done).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps what wasn't confirmed and says why", async () => {
+    const u = userEvent.setup();
+    confirmSkips = [{ id: "te2", why: "your own time: ask the owner or another manager" }];
+    render(<NeedsReviewList items={[REQ, ENTRY]} onDone={() => {}} />);
+    await u.click(screen.getByRole("button", { name: "Confirm all" }));
+    expect(screen.getAllByRole("listitem")).toHaveLength(1);
+    expect(screen.getByText(/your own time/)).toBeTruthy();
+  });
+
+  it("no Confirm all for a single row", () => {
+    render(<NeedsReviewList items={[REQ]} onDone={() => {}} />);
+    expect(screen.queryByRole("button", { name: "Confirm all" })).toBeNull();
+  });
+
+  it("the entries table labels requests and who added an entry", async () => {
+    const { entryNote } = await import("./TimesheetsHub");
+    expect(entryNote({ id: "a", created_by_name: "Marc Dubois" })).toBe("Added by Marc Dubois");
+    expect(entryNote({ id: "b", self_approved: true })).toBe("Self-approved");
+    expect(entryNote({ id: "c", request: true, request_reason: "forgot the timer" })).toBe('"forgot the timer"');
+    expect(entryNote({ id: "d", started_at: "2026-08-05T09:00:00Z", ended_at: "2026-08-05T18:00:00Z",
+      original_started_at: "2026-08-05T09:00:00Z", original_ended_at: "2026-08-05T17:00:00Z" })).toMatch(/^Clock said /);
+    expect(entryNote({ id: "e" })).toBe("");
   });
 });
 
