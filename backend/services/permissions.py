@@ -102,9 +102,9 @@ CATALOG = {
         ("can_issue_credit_notes", "Issue and cancel credit notes"),
     ],
     "Finance": [
-        ("can_create_incomes", "Create incomes"),
+        ("can_create_incomes", "Record income"),
         ("can_transfer_money", "Transfer money"),
-        ("can_create_expenses", "Create expenses"),
+        ("can_create_expenses", "Record expenses"),
         ("can_retroactive_cash", "Create cash entries retroactively"),
         ("can_view_cashflow", "View the cash flow"),
         ("can_view_cashflow_any_period", "View the cash flow for any period"),

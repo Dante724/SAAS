@@ -126,7 +126,7 @@ export default function SupplierPanel({ supplierId, onSaved }: { supplierId: str
 
           <div className="rounded-2xl bg-slate-50/70 border border-slate-200/80 p-4">
             <div className="flex items-baseline justify-between mb-3">
-              <span className="text-[11px] font-bold text-ink-tertiary ">Statement — what we owe</span>
+              <span className="text-[11px] font-bold text-ink-tertiary ">Statement: what we owe</span>
               <div className="flex items-center gap-2">
                 <span className="text-lg font-bold text-ink-primary">{money(led?.supplier_balance ?? f.balance ?? 0)}</span>
                 <button onClick={() => setPaying((v) => !v)} className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold text-primary border border-primary/30 hover:bg-primary/10"><M n="payments" c="text-[13px]" />Record payment</button>

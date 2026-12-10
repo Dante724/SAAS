@@ -191,7 +191,7 @@ export default function CashPanel() {
             <div className="px-4 py-3 border-b border-slate-100 space-y-2.5">
               <div className="flex items-baseline gap-1.5 flex-wrap">
                 <span className="text-sm font-bold text-ink-primary">Activity</span>
-                <span className="text-xs text-ink-tertiary">· {sel?.name || "—"} · {live.length} transactions</span>
+                <span className="text-xs text-ink-tertiary">· {sel?.name || "—"} · {live.length} transaction{live.length === 1 ? "" : "s"}</span>
               </div>
               <div className="flex items-center gap-2 flex-wrap">
                 {can("can_create_incomes") && <button onClick={() => sel && openTxn("income")} disabled={!sel} className={btnGhost}><M n="add" c="text-sm text-emerald-600" />Income</button>}
@@ -240,7 +240,7 @@ export default function CashPanel() {
                 })}
               </tbody>
               {txns && txns.length > 0 && (
-                <tfoot><tr className="bg-slate-50/70 border-t border-slate-200 text-xs font-bold text-ink-primary"><td className="py-2.5 px-4" colSpan={3}>Total — {live.length}</td><td className={`py-2.5 px-4 text-right tabular-nums ${income ? "text-emerald-600" : ""}`}>{money(income, sym)}</td><td className={`py-2.5 px-4 text-right tabular-nums ${expense ? "text-rose-600" : ""}`}>{money(expense, sym)}</td><td className="py-2.5 px-4 text-right tabular-nums">{money(sel?.balance, sym)}</td><td className="py-2.5 px-4"></td></tr></tfoot>
+                <tfoot><tr className="bg-slate-50/70 border-t border-slate-200 text-xs font-bold text-ink-primary"><td className="py-2.5 px-4" colSpan={3}>Total ({live.length})</td><td className={`py-2.5 px-4 text-right tabular-nums ${income ? "text-emerald-600" : ""}`}>{money(income, sym)}</td><td className={`py-2.5 px-4 text-right tabular-nums ${expense ? "text-rose-600" : ""}`}>{money(expense, sym)}</td><td className="py-2.5 px-4 text-right tabular-nums">{money(sel?.balance, sym)}</td><td className="py-2.5 px-4"></td></tr></tfoot>
               )}
             </table>
             </div>
