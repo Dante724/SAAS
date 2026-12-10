@@ -272,8 +272,7 @@ FK_WITHOUT_INDEX = {
         "stocktake_serials.serialized_item_id", "sales.location_id",
         "stock_transfers.from_location_id", "stock_transfers.to_location_id",
         "stock_transfers.from_warehouse_id", "stock_transfers.to_warehouse_id", "manager_approvals.location_id")},
-    **{k: BLOB for k in ("event_feed_items.media_blob_id", "parts.image_blob_id", "orders.signature_blob_id",
-                         "purchase_orders.supplier_invoice_blob_id")},
+    **{k: BLOB for k in ("orders.signature_blob_id",)},   # the other three are indexed now (n1m01)
 }
 
 
