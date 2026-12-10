@@ -8,7 +8,7 @@ from datetime import timedelta
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.db.database import get_db
@@ -130,9 +130,13 @@ async def _unbound_kind(db: AsyncSession, blob: MediaBlob) -> tuple[str, Optiona
     if (await db.execute(select(Organisation.id).where(
             Organisation.id == blob.org_id, Organisation.logo_data.in_((url, ref))))).scalar_one_or_none():
         return "logo", None
+    # N1: the indexed blob id first. Only a file it misses reads image_data (an unindexed text
+    # column holding photos), and a migration moved old /api/media links into the blob id.
     part = (await db.execute(select(Part.id).where(
-        Part.org_id == blob.org_id,
-        or_(Part.image_blob_id == blob.id, Part.image_data.in_((url, ref)))).limit(1))).scalar_one_or_none()
+        Part.org_id == blob.org_id, Part.image_blob_id == blob.id).limit(1))).scalar_one_or_none()
+    if not part:
+        part = (await db.execute(select(Part.id).where(
+            Part.org_id == blob.org_id, Part.image_data.in_((url, ref))).limit(1))).scalar_one_or_none()
     if part:
         return "product_image", part
     if blob.created_at and blob.created_at >= now_utc() - PENDING_UPLOAD_WINDOW:
