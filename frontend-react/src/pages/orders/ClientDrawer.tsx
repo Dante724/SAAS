@@ -39,6 +39,7 @@ const BASE_TABS = ["Info", "Devices", "Work orders", "Purchases", "Loyalty", "Co
 const COMMS_TAB = 5;
 const CHATS_PERM = "See customer chats";
 const NO_CHATS = needsPermission(CHATS_PERM, "Communications");
+const DELETE_PERM = "Delete and merge clients";
 const LABEL = "text-xs font-medium text-ink-secondary";
 const INPUT = "glass-input rounded-xl px-3 py-2 text-sm";
 const GHOST = "h-9 px-3.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-ink-secondary hover:bg-slate-50 disabled:opacity-50 inline-flex items-center gap-1.5";
@@ -64,6 +65,7 @@ function F({ l, v }: { l: string; v: string }) {
 
 export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: { woNum?: string; clientId: string; onClose: () => void; onOpenAsset?: () => void }) {
   const { can } = useMe();
+  const mayDelete = can("can_delete_clients");
   const nav = useNavigate();
   // Open a work order in the work orders hub (it reads ?open=<id>), and close this drawer.
   const openOrder = (id: string) => { onClose(); nav(`/orders?open=${encodeURIComponent(id)}`); };
@@ -265,7 +267,13 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
         <footer className="px-6 py-3.5 border-t border-slate-200/90 bg-white flex items-center gap-2">
           <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Save"}</button>
           <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
-          {can("can_delete_clients") && <button onClick={removeClient} disabled={busy} className="ml-auto h-9 px-3 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-50">{isSupplier ? "Delete contact" : "Delete customer"}</button>}
+          {/* Without "Delete and merge clients" (the server's DELETE /clients/{id} needs it) the
+              button stays, greyed, with the reason underneath (owner rule: grey, don't hide). */}
+          <div className="ml-auto flex flex-col items-end gap-0.5">
+            <button onClick={removeClient} disabled={busy || !mayDelete} title={mayDelete ? undefined : needsPermission(DELETE_PERM)}
+              className="h-9 px-3 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 disabled:text-ink-placeholder disabled:cursor-not-allowed disabled:hover:bg-transparent">{isSupplier ? "Delete contact" : "Delete customer"}</button>
+            {!mayDelete && <span data-testid="delete-denied" className="text-2xs text-ink-tertiary text-right">{needsPermission(DELETE_PERM)}</span>}
+          </div>
         </footer>
         {toast && <div className="absolute bottom-16 left-1/2 -translate-x-1/2 bg-ink-primary text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-drawer">{toast}</div>}
       </div>
