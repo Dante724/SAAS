@@ -1770,9 +1770,9 @@ async def create_public_appointment(slug: str, data: PublicAppointmentIn, reques
             client_id = existing.id
 
     from backend.services import marketing_source as mk
+    # Kept on the booking only: a public form never writes to a client matched by phone. Staff
+    # converting the booking to a job carry it to the client (appointments._appointment_to_order).
     tags = await mk.from_utm(db, org.id, data.utm_source, data.utm_campaign, data.utm_medium)
-    if client_id and tags["source"]:   # a known customer keeps the source they already have
-        mk.carry(tags, existing)
     b = Appointment(org_id=org.id, location_id=loc.id if loc else None,
                 source=tags["source"], campaign=tags["campaign"], medium=tags["medium"],
                 client_id=client_id, client_name=data.name.strip(),

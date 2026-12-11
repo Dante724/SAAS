@@ -443,6 +443,8 @@ async def submit_checkin(token: str, data: CheckinIn, request: Request, db: Asyn
             raise HTTPException(409, "This check-in has just been closed. Please ask at the counter.")
 
     terms_hash = hashlib.sha256(form["terms"].encode()).hexdigest()
+    # P3-07: the "How did you hear about us?" button they tapped (only one the page offered)
+    heard = data.heard_from if data.heard_from and data.heard_from in await mk.kiosk_options(db, point.org_id) else None
     if existing:
         c = existing
         lead = (await db.execute(select(Lead).where(Lead.id == c.lead_id))).scalar_one()
@@ -450,11 +452,12 @@ async def submit_checkin(token: str, data: CheckinIn, request: Request, db: Asyn
         # Adding to what they wrote, never replacing it: the first issue is often the real one.
         if issue.lower() not in (lead.inquiry or "").lower():
             lead.inquiry = "\n".join(x for x in [lead.inquiry, issue] if x)[:2000]
+        if heard:          # their open inquiry gets it too, without replacing one already recorded
+            mk.carry({"source": heard}, lead)
     else:
-        # P3-07: the button they tapped, else Walk-in (being at the counter says so)
-        heard = data.heard_from if data.heard_from in await mk.kiosk_options(db, point.org_id) else None
+        # being at the counter is the channel (walk_in), not where they heard of the shop
         lead = Lead(org_id=point.org_id, location_id=point.location_id, name=name, phone=data.phone.strip(),
-                    marketing_source=heard or mk.for_channel("walk_in"),
+                    marketing_source=heard,
                     email=(data.email or "").strip() or None, source="walk_in", inquiry=inquiry,
                     sla_due_at=datetime.utcnow() + timedelta(minutes=15))
         db.add(lead)

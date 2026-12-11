@@ -15,6 +15,7 @@ Rules (owner decision D21):
 """
 from __future__ import annotations
 
+import unicodedata
 from typing import Optional
 
 from fastapi import HTTPException
@@ -49,11 +50,16 @@ def read(obj) -> dict:
     return {k: (getattr(obj, c, None) or None) for k, c in zip(KEYS, columns(obj))}
 
 
+def _printable(v: str) -> str:
+    """Text without control or format characters (a tag pasted into a link can carry them)."""
+    return "".join(ch for ch in v if not unicodedata.category(ch).startswith("C")) if v else v
+
+
 def clean(values: Optional[dict]) -> dict:
     out = {}
     for k in KEYS:
         v = (values or {}).get(k)
-        v = v.strip() if isinstance(v, str) else None
+        v = " ".join(_printable(v).split()) if isinstance(v, str) else None
         out[k] = v[:_LIMITS[k]] if v else None
     if not out["source"]:   # a campaign or medium without a source says nothing about where from
         out["campaign"] = out["medium"] = None
@@ -191,14 +197,15 @@ def _match(value: str, options: list[str]) -> Optional[str]:
 async def from_utm(db: AsyncSession, org_id: str, utm_source: Optional[str] = None,
                    utm_campaign: Optional[str] = None, utm_medium: Optional[str] = None) -> dict:
     """utm tags from a booking link or web form -> {source, campaign, medium} in the shop's words.
-    "google" / "gmb" / "fb" become the list's "Google search" / "Google Maps" / "Facebook"; a value
-    the list doesn't have is kept as sent (it shows in the Marketing report as it is)."""
-    src = (utm_source or "").strip()
+    "google" / "gmb" / "fb" become the list's "Google search" / "Google Maps" / "Facebook". A source
+    neither the list nor the aliases know becomes "Other": anyone can type a link, and the source
+    is never overwritten, so a made-up value must not be what sticks."""
+    src = _printable((utm_source or "").strip())
     if not src:
         return clean({})
     sources = await list_values(db, org_id, "lead_source")
     alias = UTM_ALIASES.get(_norm(src))
-    source = _match(src, sources) or (alias and (_match(alias, sources) or alias)) or src
+    source = _match(src, sources) or (alias and (_match(alias, sources) or alias)) or _match("Other", sources) or "Other"
     camp = (utm_campaign or "").strip()
     campaign = (_match(camp, await list_values(db, org_id, "campaign")) or camp) if camp else None
     return clean({"source": source, "campaign": campaign, "medium": (utm_medium or "").strip().lower() or None})

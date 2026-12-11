@@ -2,7 +2,7 @@
 
 - booking links and web forms: utm tags, mapped to the shop's own lists;
 - calls to one of the shop's tracking numbers;
-- four optional buttons on the self check-in (no extra step), Walk-in when none is tapped;
+- four optional buttons on the self check-in (no extra step), no source when none is tapped;
 - "medium" stays hidden unless the shop turns it on; the settings need "Manage settings";
 - migration mk02 (appointments), safe downgrade.
 """
@@ -53,8 +53,17 @@ async def test_utm_tags_map_to_the_shops_own_list(client, tenant, db):
     got = await mk.from_utm(db, org.id, "gmb", "spring", "cpc")
     assert got == {"source": "Google Maps", "campaign": "spring", "medium": "cpc"}
     assert (await mk.from_utm(db, org.id, "YELP"))["source"] == "Yelp"
-    assert (await mk.from_utm(db, org.id, "nextdoor"))["source"] == "nextdoor"     # kept as sent
+    # a source nobody set up is "Other": a link anyone can type must not decide what sticks
+    assert (await mk.from_utm(db, org.id, "nextdoor"))["source"] == "Other"
+    assert (await mk.from_utm(db, org.id, "Free\u202emoney\x00"))["source"] == "Other"
     assert (await mk.from_utm(db, org.id, None, "spring"))["source"] is None        # no source, nothing
+
+
+async def test_control_characters_never_reach_a_stored_value(client, tenant, db):
+    await _seed_lists(client, tenant)
+    org = await _org(db)
+    got = await mk.from_utm(db, org.id, "goo\x00gle", "Spring\u202e\n promo", "c\tpc")
+    assert got == {"source": "Google search", "campaign": "Spring promo", "medium": "cpc"}
 
 
 async def test_a_campaign_on_the_shops_list_is_spelled_its_way(client, tenant, db):
@@ -102,10 +111,23 @@ async def test_a_known_customer_keeps_their_source_but_the_job_gets_the_links(cl
                              headers=tenant)).json()["id"]
     aid = await _book(client, slug, phone="+15550123456", utm_source="facebook")
     assert (await _fresh(db, Client, cid)).source == "Referral"
+    assert (await _fresh(db, Appointment, aid)).source == "Facebook"
     r = await client.post(f"/api/appointments/{aid}/to-order", headers=tenant)
     assert r.status_code == 201, r.text
     assert (await _fresh(db, Client, cid)).source == "Referral"
     assert (await _fresh(db, Order, r.json()["order_id"])).source == "Facebook"
+
+
+async def test_a_public_booking_never_writes_to_a_client_matched_by_phone(client, tenant, db):
+    slug = await _booking_setup(client, tenant)
+    cid = (await client.post("/api/clients", json={"name": "Bea", "phone": "+15550123457"}, headers=tenant)).json()["id"]
+    aid = await _book(client, slug, phone="+15550123457", utm_source="facebook", utm_campaign="Spring")
+    c = await _fresh(db, Client, cid)
+    assert (c.source, c.campaign) == (None, None)              # only the booking has it...
+    r = await client.post(f"/api/appointments/{aid}/to-order", headers=tenant)
+    assert r.status_code == 201, r.text
+    c = await _fresh(db, Client, cid)
+    assert (c.source, c.campaign) == ("Facebook", "Spring")    # ...until staff convert it
 
 
 async def test_a_booking_with_no_tags_changes_nothing(client, tenant, db):
@@ -181,7 +203,7 @@ async def test_the_check_in_page_offers_four_buttons_from_the_shops_list(client,
     assert opts == ["Google search", "Google Maps", "Yelp", "Facebook"]     # not Walk-in: they're here
 
 
-async def test_a_tapped_button_is_the_inquirys_source_otherwise_walk_in(client, tenant, db):
+async def test_a_tapped_button_is_the_inquirys_source_otherwise_none(client, tenant, db):
     s = await _setup(client, tenant)
     r = await client.post(f"/api/public/checkin/{s['token']}", json=_body(s, heard_from="Yelp"))
     assert r.status_code == 201, r.text
@@ -189,14 +211,26 @@ async def test_a_tapped_button_is_the_inquirys_source_otherwise_walk_in(client, 
     r = await client.post(f"/api/public/checkin/{s['token']}",
                           json=_body(s, name="Al Ng", phone="+1 555 014 3300", issue="Grinding"))
     assert r.status_code == 201, r.text
-    assert (await db.execute(select(Lead.marketing_source).where(Lead.phone == "+1 555 014 3300"))).scalar_one() == "Walk-in"
+    # being at the counter is the channel, not a source: a real one can still be recorded later
+    lead = (await db.execute(select(Lead).where(Lead.phone == "+1 555 014 3300"))).scalar_one()
+    assert (lead.source, lead.marketing_source) == ("walk_in", None)
+
+
+async def test_a_button_tapped_when_updating_a_check_in_reaches_its_inquiry(client, tenant, db):
+    s = await _setup(client, tenant)
+    url = f"/api/public/checkin/{s['token']}"
+    a = (await client.post(url, json=_body(s))).json()
+    r = await client.post(url, json=_body(s, issue="Also the handbrake", status_token=a["status_token"],
+                                          heard_from="Google Maps"))
+    assert r.status_code == 201 and r.json()["updated"] is True, r.text
+    assert (await db.execute(select(Lead.marketing_source))).scalar_one() == "Google Maps"
 
 
 async def test_a_value_that_is_not_one_of_the_buttons_is_ignored(client, tenant, db):
     s = await _setup(client, tenant)
     r = await client.post(f"/api/public/checkin/{s['token']}", json=_body(s, heard_from="<script>"))
     assert r.status_code == 201, r.text
-    assert (await db.execute(select(Lead.marketing_source))).scalar_one() == "Walk-in"
+    assert (await db.execute(select(Lead.marketing_source))).scalar_one() is None
 
 
 async def test_the_shop_can_pick_its_own_kiosk_buttons(client, tenant):
