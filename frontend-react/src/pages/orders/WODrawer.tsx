@@ -57,6 +57,7 @@ import { jobTypeLabel, type WOTypeRef } from "./jobType";
 import { Badge } from "../../components/Card";
 import { theadRowClass } from "../../components/Table";
 import TeamNotes from "../../components/TeamNotes";
+import SourceField from "../../components/SourceField";
 import { rememberJob } from "../../lib/recentJob";
 import { isStaleOrder, patchOrderHeader, rememberOrderVersion } from "./orderVersion";
 
@@ -696,6 +697,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                   </Ro>
                   <Ro label="Manager"><SelEmp label="Manager" value={d.manager?.id || ""} emps={emps.filter((e) => e.in_managers !== false || e.id === d.manager?.id)} onChange={(id) => reassign("manager_id", id)} /></Ro>
                   <Ro label="Technician"><SelEmp label="Technician" value={d.assigned_to?.id || ""} emps={emps.filter((e) => e.in_assignees !== false || e.id === d.assigned_to?.id)} onChange={(id) => reassign("assigned_to_id", id)} /></Ro>
+                  <SourceField entity="order" id={d.id} value={(d as any).marketing} onSaved={(m) => setD({ ...d, marketing: m } as Detail)} />
                   <Ro label="Time on this job">
                     {byEmp.length > 0 ? (
                       <div className="rounded-lg bg-slate-50 border border-slate-200/70 p-2 space-y-1">
