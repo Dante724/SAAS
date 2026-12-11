@@ -176,8 +176,14 @@ export default function ClientsHub() {
     if (!deleted) return;
     setBulkBusy(true);
     try {
-      for (const id of deleted.ids) await api.post(`/clients/recently-deleted/${id}/restore`, {});
-      setDeleted(null); loadClients();
+      const left = { ids: [...deleted.ids], names: [...deleted.names] };
+      try {
+        while (left.ids.length) {
+          await api.post(`/clients/recently-deleted/${left.ids[0]}/restore`, {});
+          left.ids.shift(); left.names.shift();   // a retry after a failure skips the ones already back
+        }
+      } finally { setDeleted(left.ids.length ? left : null); }
+      loadClients();
     }
     catch (e: any) { setErr(e.message || "Undo failed"); loadClients(); }
     finally { setBulkBusy(false); }

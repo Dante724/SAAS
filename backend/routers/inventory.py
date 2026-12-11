@@ -1873,13 +1873,14 @@ async def merge_draft_pos(
         note = f"Merged into {target.po_number}"
         src.notes = f"{src.notes}\n{note}" if src.notes else note
     await db.flush()
-    target.total = round(sum(float(ln.qty_ordered or 0) * float(ln.unit_cost or 0) for ln in by_key.values()), 2)
+    final = (await db.execute(select(POLine).where(POLine.po_id == target.id))).scalars().all()
+    target.total = round(sum(float(ln.qty_ordered or 0) * float(ln.unit_cost or 0) for ln in final), 2)
     await _audit(db, org_id=current.org_id, actor_id=current.id, action="po.merge",
                  entity_type="purchase_order", entity_id=target.id,
                  diff={"into": target.po_number, "merged": [p.po_number for p in sources], "lines_moved": moved})
     await db.commit()
     return {"ok": True, "po_id": target.id, "po_number": target.po_number,
-            "merged": [p.po_number for p in sources], "lines": len(by_key)}
+            "merged": [p.po_number for p in sources], "lines": len(final)}
 
 
 class SendPOIn(BaseModel):
