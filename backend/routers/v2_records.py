@@ -647,11 +647,12 @@ def _invoice(i: Invoice, order_ids: list) -> dict:
 
 @router.get("/invoices", summary="List invoices",
             description="Newest first. Filter by `status` (`draft`, `issued`, `partial`, `paid`, `cancelled`…), "
-                        "`client_id`, `issued_since`, and `updated_since`: invoices created, issued, or with a "
+                        "`client_id`, `order_id` (invoices that bill that work order, alone or with others), `issued_since`, and `updated_since`: invoices created, issued, or with a "
                         "payment or refund recorded (on the invoice or the jobs it bills) since then. Scope: `invoices:read` (or `read`).",
             responses=_ok({"data": [_INVOICE_EX], "page": 1, "page_size": 25, "total": 1}, _READ_ERRORS))
 async def list_invoices(status: Optional[str] = Query(None, min_length=1, max_length=30),
                         client_id: Optional[str] = Query(None, min_length=1, max_length=64),
+                        order_id: Optional[str] = Query(None, min_length=1, max_length=64),
                         updated_since: Optional[str] = _since_q("created, issued or paid"),
                         issued_since: Optional[str] = _since_q("issued"),
                         page: int = _page_q(), page_size: int = _size_q(),
@@ -661,6 +662,11 @@ async def list_invoices(status: Optional[str] = Query(None, min_length=1, max_le
         conds.append(Invoice.status == status)
     if client_id is not None:
         conds.append(Invoice.client_id == client_id)
+    if order_id is not None:
+        # the primary job (older invoices have no link rows) or any job the invoice bills
+        billed = select(InvoiceOrder.invoice_id).where(InvoiceOrder.org_id == p.org_id,
+                                                       InvoiceOrder.order_id == order_id)
+        conds.append(or_(Invoice.order_id == order_id, Invoice.id.in_(billed)))
     if (s := _since(issued_since, "issued_since")) is not None:
         conds.append(Invoice.issued_at >= s)
     if (u := _since(updated_since, "updated_since")) is not None:

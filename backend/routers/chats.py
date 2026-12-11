@@ -11,7 +11,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.db.database import get_db
@@ -76,7 +76,8 @@ async def list_threads(
     last_by: dict = {}
     if tids:
         sub = (select(ChatMessage.thread_id, func.max(ChatMessage.created_at).label("mx"))
-               .where(ChatMessage.thread_id.in_(tids)).group_by(ChatMessage.thread_id)).subquery()
+               .where(ChatMessage.thread_id.in_(tids), ChatMessage.kind == cs.MESSAGE)
+               .group_by(ChatMessage.thread_id)).subquery()
         lm = (await db.execute(select(ChatMessage).join(sub, and_(
             ChatMessage.thread_id == sub.c.thread_id, ChatMessage.created_at == sub.c.mx)))).scalars().all()
         for m in lm:
@@ -103,12 +104,172 @@ async def thread_messages(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_view_chats")),
 ):
-    await _load(db, current, tid)
-    msgs = (await db.execute(select(ChatMessage).where(ChatMessage.thread_id == tid)
-        .order_by(ChatMessage.created_at))).scalars().all()
-    return {"items": [{"id": m.id, "direction": m.direction, "body": m.body,
-                       "status": m.status, "created_at": _iso(m.created_at)}
-                      for m in msgs]}
+    t = await _load(db, current, tid)
+    msgs = list((await db.execute(select(ChatMessage).where(
+        ChatMessage.thread_id == tid, ChatMessage.kind == cs.MESSAGE).order_by(ChatMessage.created_at))).scalars().all())
+    # P2-11 (D12): the job's and the customer's team notes sit in the timeline as internal entries.
+    # They are read here for display only; nothing on this router sends a stored row anywhere.
+    links = []
+    if t.order_id:
+        links.append(ChatMessage.order_id == t.order_id)
+    if t.client_id:
+        links.append(_customer_notes(current.org_id, t.client_id))
+    if links:
+        # the newest TIMELINE_NOTES only: a customer with many jobs can't load thousands
+        notes = (await db.execute(select(ChatMessage).where(
+            ChatMessage.org_id == current.org_id, ChatMessage.kind == cs.NOTE, or_(*links),
+            *(await _note_scope(db, current))).order_by(ChatMessage.created_at.desc())
+            .limit(TIMELINE_NOTES))).scalars().all()
+        if notes:   # merged by time; the messages keep their own order (sort is stable)
+            msgs = sorted([*msgs, *notes], key=lambda m: m.created_at)
+    names = await _author_names(db, current, msgs)
+    return {"items": [_ser_message(m, names) for m in msgs]}
+
+
+TIMELINE_NOTES = 100
+# Owner decision 2026-12-11: migration ch02 copied each job's manager note into a team note with
+# this id prefix and no author; it shows as "Team note · From manager notes".
+MOVED_NOTE_PREFIX = "mgrnote-"
+MOVED_NOTE_LABEL = "From manager notes"
+
+
+def _ser_message(m: ChatMessage, names: dict, can_delete: Optional[bool] = None) -> dict:
+    note = m.kind == cs.NOTE
+    out = {"id": m.id, "kind": cs.NOTE if note else cs.MESSAGE, "internal": note,
+           "direction": m.direction, "body": m.body, "status": m.status,
+           "author": names.get(m.author_id) or (MOVED_NOTE_LABEL if note and not m.author_id
+                                                 and m.id.startswith(MOVED_NOTE_PREFIX) else None),
+           "order_id": m.order_id if note else None,
+           "created_at": _iso(m.created_at)}
+    if can_delete is not None:          # the note box only (the timeline has no delete control)
+        out["can_delete"] = can_delete
+    return out
+
+
+async def _may_delete_any_note(db: AsyncSession, current: Employee) -> bool:
+    """Removing someone else's note: the same right as removing someone else's job post."""
+    from backend.services.auth import has_perm
+    return await has_perm(db, current, "can_delete_orders")
+
+
+async def _author_names(db: AsyncSession, current: Employee, msgs) -> dict:
+    from backend.services.batching import names_by_id
+    return await names_by_id(db, Employee.id, Employee.name, [m.author_id for m in msgs if m.author_id],
+                             org_col=Employee.org_id, org_id=current.org_id)
+
+
+def _customer_notes(org_id: str, client_id: str):
+    """A customer's notes: written on them, or on one of their jobs (a job note follows its job, so
+    moving the job to another customer moves its notes too)."""
+    from backend.models import Order
+    return or_(ChatMessage.client_id == client_id, ChatMessage.order_id.in_(
+        select(Order.id).where(Order.org_id == org_id, Order.client_id == client_id)))
+
+
+async def _note_scope(db: AsyncSession, current: Employee) -> list:
+    """A job's note is seen only by people who can see that job (a customer's timeline must not
+    show notes from jobs outside the reader's scope)."""
+    from backend.services import scoping
+    scope = await scoping.scope_for(db, current)
+    if scope.full:
+        return []
+    return [or_(ChatMessage.order_id.is_(None),
+                ChatMessage.order_id.in_(scoping.visible_orders_subq(scope, current.org_id)))]
+
+
+# ── P2-11: team notes (owner decision D12) ────────────────────────────────────
+# Written from the job / customer note box, shown in the chat timeline as internal entries.
+# A note must never reach the customer: this route stores a row and nothing else. It never calls
+# _transport, never touches the thread (status, last_outbound_at, last_message_at), and a note has
+# no thread, so no send path, AI draft or status rule (all thread-based) can ever pick it up.
+
+class NoteIn(BaseModel):
+    body: str = Field(max_length=4000)
+    order_id: Optional[str] = Field(None, max_length=64)
+    client_id: Optional[str] = Field(None, max_length=64)
+
+
+async def _guard_note_target(db: AsyncSession, current: Employee, order_id, client_id):
+    """(order, client_id) for a note, each checked against the caller's scope. A job's note is
+    the job's alone (client_id None): its customer is read through the job."""
+    from backend.services.scoping import require_client, require_order
+    if not order_id and not client_id:
+        raise HTTPException(422, "A team note needs a job or a customer")
+    order = None
+    if order_id:
+        order = await require_order(db, current, order_id)
+        if client_id and client_id != order.client_id:
+            raise HTTPException(422, "That job belongs to another customer")
+        client_id = None
+    elif client_id:
+        await require_client(db, current, client_id)
+    return order, client_id
+
+
+@router.post("/notes", status_code=201)
+async def add_team_note(
+    data: NoteIn,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    """Add an internal team note to a job (it is the job's customer's too) or to a customer."""
+    body = (data.body or "").strip()
+    if not body:
+        raise HTTPException(400, "The note is empty")
+    order, client_id = await _guard_note_target(db, current, data.order_id, data.client_id)
+    m = ChatMessage(org_id=current.org_id, thread_id=None, kind=cs.NOTE, direction="note",
+                    status="note", body=body, author_id=current.id,
+                    order_id=order.id if order else None, client_id=client_id)
+    db.add(m)
+    await db.flush()
+    from backend.services import audit
+    await audit.record(db, org_id=current.org_id, actor_id=current.id, action="team_note.add",
+                       entity_type="order" if order else "client", entity_id=order.id if order else client_id,
+                       diff={"note_id": m.id})
+    await db.commit()
+    return _ser_message(m, {current.id: current.name}, can_delete=True)
+
+
+@router.delete("/notes/{note_id}")
+async def delete_team_note(
+    note_id: str,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    """Remove a mistaken team note: its author, or someone who may delete jobs. Logged."""
+    m = (await db.execute(select(ChatMessage).where(
+        ChatMessage.id == note_id, ChatMessage.org_id == current.org_id,
+        ChatMessage.kind == cs.NOTE))).scalar_one_or_none()
+    if m is None:
+        raise HTTPException(404, "Note not found")
+    await _guard_note_target(db, current, m.order_id, m.client_id)          # the job / customer is in scope
+    if m.author_id != current.id and not await _may_delete_any_note(db, current):
+        raise HTTPException(403, "You can only delete your own notes")
+    from backend.services import audit
+    await audit.record(db, org_id=current.org_id, actor_id=current.id, action="team_note.delete",
+                       entity_type="order" if m.order_id else "client", entity_id=m.order_id or m.client_id,
+                       diff={"note_id": m.id, "author_id": m.author_id})
+    await db.delete(m)
+    await db.commit()
+    return {"ok": True}
+
+
+@router.get("/notes")
+async def list_team_notes(
+    order_id: Optional[str] = None,
+    client_id: Optional[str] = None,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    """The note box: a job's notes, or a customer's (their own plus their jobs'), newest first."""
+    order, client_id = await _guard_note_target(db, current, order_id, None if order_id else client_id)
+    cond = (ChatMessage.order_id == order.id) if order else _customer_notes(current.org_id, client_id)
+    rows = (await db.execute(select(ChatMessage).where(
+        ChatMessage.org_id == current.org_id, ChatMessage.kind == cs.NOTE, cond,
+        *(await _note_scope(db, current))).order_by(ChatMessage.created_at.desc()).limit(200))).scalars().all()
+    names = await _author_names(db, current, rows)
+    any_note = await _may_delete_any_note(db, current)
+    return {"items": [_ser_message(m, names, can_delete=any_note or m.author_id == current.id) for m in rows]}
 
 
 class ThreadPatch(BaseModel):
@@ -400,7 +561,7 @@ async def generic_inbound(org_id: str, data: InboundIn, request: Request,
         if not ext:
             return {"thread_id": None, "message_id": None, "duplicate": False, "stored": False}
         dup = (await db.execute(select(ChatMessage).join(ChatThread, ChatThread.id == ChatMessage.thread_id)
-                                .where(ChatThread.org_id == org_id,
+                                .where(ChatThread.org_id == org_id, ChatMessage.kind == cs.MESSAGE,
                                        ChatMessage.external_id == ext))).scalars().first()
         return {"thread_id": dup.thread_id if dup else None, "message_id": dup.id if dup else None,
                 "duplicate": True}
@@ -420,7 +581,7 @@ async def thread_to_lead(
     if t.lead_id:
         raise HTTPException(409, "This chat already has a lead")
     first_in = (await db.execute(select(ChatMessage).where(
-        ChatMessage.thread_id == tid, ChatMessage.direction == "in")
+        ChatMessage.thread_id == tid, ChatMessage.direction == "in", ChatMessage.kind == cs.MESSAGE)
         .order_by(ChatMessage.created_at).limit(1))).scalars().first()
     from datetime import timedelta
     lead = Lead(org_id=current.org_id, location_id=current.location_id,
@@ -507,7 +668,7 @@ async def _thread_to_order(tid: str, is_estimate: bool, db: AsyncSession, curren
         t.client_id = client_id
 
     first_in = (await db.execute(select(ChatMessage).where(
-        ChatMessage.thread_id == tid, ChatMessage.direction == "in")
+        ChatMessage.thread_id == tid, ChatMessage.direction == "in", ChatMessage.kind == cs.MESSAGE)
         .order_by(ChatMessage.created_at).limit(1))).scalars().first()
 
     # Re-review N2 (WO-05/06): the shared create pipeline. A starting status from the record's own

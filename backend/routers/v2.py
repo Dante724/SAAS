@@ -681,4 +681,4 @@ async def docs_redirect():
 
 
 # Integrator gaps: more v2 routes registered on this same router (they appear in the v2 OpenAPI).
-from backend.routers import v2_records, v2_bookings  # noqa: E402,F401
+from backend.routers import v2_records, v2_bookings, v2_tasks  # noqa: E402,F401

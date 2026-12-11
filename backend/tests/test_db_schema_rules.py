@@ -143,6 +143,9 @@ CIRCULAR = ("organisations <-> a table whose org_id references organisations: an
             "circular (DB-17); the settings endpoints check the id belongs to the shop")
 LOG = "a migration's own log/backup table: it must outlive the rows it describes"
 SOFT_REFS = {
+    # P2-02: the record a bulk run touched (orders today, other entity_types later) and the request
+    # id the run's audit rows share (a correlation id, not a row of ours)
+    "bulk_run_rows.entity_id": POLY, "bulk_runs.request_id": "the request id shared with the run's audit_log rows, not a row",
     # polymorphic references (backend/db/tenancy._SOFT_REFS checks the catalog ones on write)
     "order_lines.ref_id": POLY, "sale_lines.ref_id": POLY, "recommendations.ref_id": POLY,
     "bundle_components.ref_id": POLY, "transactions.ref_id": POLY, "stock_movements.ref_id": POLY,
@@ -150,7 +153,10 @@ SOFT_REFS = {
     "serial_events.ref_id": POLY, "client_ledger_entries.ref_id": POLY, "loyalty_ledger.ref_id": POLY,
     "gift_card_ledger.ref_id": POLY, "employee_balance_ledger.ref_id": POLY, "approval_requests.ref_id": POLY,
     "audit_log.entity_id": POLY, "event_feed_items.entity_id": POLY, "taggables.entity_id": POLY,
+    "record_attachments.record_id": "polymorphic (P2-09): transactions or expenses, by record_type; checked in services/record_attachments.load_parent",
     "tax_exceptions.target_id": POLY, "price_type_items.item_id": POLY, "merge_logs.target_id": POLY,
+    # P2-14: the id of a contact that was deleted (the row is gone; restore brings it back with this id)
+    "deleted_records.entity_id": "the id of a deleted row (P2-14 Recently deleted): it must outlive the row",
     "invoice_lines.source_id": POLY, "custom_fields.upsell_ref_id": POLY,
     "checklist_template_items.upsell_ref_id": POLY, "order_checklist_items.upsell_ref_id": POLY,
     "recommendations.source_ref_id": POLY, "integration_mappings.local_id": POLY,
@@ -216,6 +222,11 @@ BLOB = "a media blob loaded by this row; blobs are never looked up the other way
 NEVER_DELETED = ("points at a row that is archived or voided, never deleted (orders, coupons, conversions): "
                  "no parent delete scans it, and nothing filters on it alone")
 FK_WITHOUT_INDEX = {
+    # P2-02: a run's rows are read by run_id (ix_bulk_run_rows_run), runs by shop and date
+    # (ix_bulk_runs_org_created; a 1-10 person shop makes a few runs a day)
+    "bulk_run_rows.org_id": "read through the run: ix_bulk_run_rows_run (run_id); deleted with the run (CASCADE)",
+    "bulk_runs.actor_id": "read with the shop: ix_bulk_runs_org_created, then filtered on the few runs left",
+    "bulk_runs.undone_by_id": ACTOR,
     "appointments.employee_id": "read with the shop: ix_appointments_org_id_employee_id (org_id, employee_id)",
     **{k: NEVER_DELETED for k in ("orders.converted_from_id", "orders.converted_order_id", "sales.coupon_id",
                                   "asset_product_conversions.reversed_by_id")},
@@ -226,7 +237,7 @@ FK_WITHOUT_INDEX = {
         "api_keys.created_by_id", "api_keys.rotated_by_id", "approval_requests.requested_by_id", "approval_requests.decided_by_id",
         "cash_shifts.opened_by_id", "currency_rate_history.changed_by", "custom_reports.created_by_id",
         "event_feed_items.author_id", "expenses.recorded_by_id", "import_batches.actor_id", "invites.invited_by",
-        "merge_logs.created_by_id", "payroll_runs.voided_by_id", "processor_payouts.created_by_id",
+        "merge_logs.created_by_id", "deleted_records.deleted_by_id", "payroll_runs.voided_by_id", "processor_payouts.created_by_id",
         "cash_drawer_movements.created_by_id", "client_ledger_entries.created_by_id", "consent_log.actor_id",
         "sales.voided_by_id", "transactions.voided_by_id", "postings.created_by_id",
         "purchase_returns.created_by_id", "stock_transfers.created_by_id", "write_offs.created_by_id",
@@ -370,7 +381,7 @@ GLOBAL_UNIQUE = {
 _ID_KEYS = {"automation_fires", "price_type_items", "taggables", "user_prefs", "cash_shifts", "storage_bins",
             "stock_levels", "memberships", "membership_assets", "membership_usage", "order_items", "checkins",
             "invoice_orders", "chat_messages", "payment_intents", "task_overdue_alerts", "terminal_charges",
-            "time_entries", "stocktake_serials", "shifts"}
+            "time_entries", "stocktake_serials", "shifts", "record_attachments"}
 
 
 def _org_scoped_uniques():

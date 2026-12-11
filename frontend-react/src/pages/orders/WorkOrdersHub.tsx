@@ -22,6 +22,9 @@ import FloatingMenu from "../../components/FloatingMenu";
 import { loadFailed, showNotice } from "../../lib/notice";
 import { clickable, clickableRow } from "../../lib/clickable";
 import { Badge } from "../../components/Card";
+import BulkPreview, { type BulkRequest, type BulkRunResult } from "./BulkPreview";
+import UndoBar, { type UndoRun } from "./UndoBar";
+import { needsPermission } from "../../components/permissionText";
 
 type Kpis = { new?: number; urgent?: number; overdue?: number; receivables?: number };
 type Status = { id: string; name?: string; key?: string; status_group?: string; color?: string };
@@ -93,8 +96,9 @@ export default function WorkOrdersHub() {
   const [filter, setFilter] = useState<string | null>(null);   // status key
   // Multi-facet filter panel — sent to the server with status + text, so paging stays exact.
   // One open toolbar menu at a time (FloatingMenu: closes on outside click or Escape).
-  const [menu, setMenu] = useState<null | "filter" | "cols" | "views">(null);
-  const toggleMenu = (m: "filter" | "cols" | "views") => setMenu((cur) => (cur === m ? null : m));
+  type Menu = "filter" | "cols" | "views" | "bulk-status" | "bulk-assign" | "bulk-priority" | "bulk-more";
+  const [menu, setMenu] = useState<null | Menu>(null);
+  const toggleMenu = (m: Menu) => setMenu((cur) => (cur === m ? null : m));
   const closeMenu = () => setMenu(null);
   const toolBtn = buttonClass("secondary", "md", "flex-shrink-0");
   const [fAssignee, setFAssignee] = useState("");              // "" any · "__none" unassigned · else employee id
@@ -108,7 +112,6 @@ export default function WorkOrdersHub() {
   const [q, setQ] = useState("");
   const [dq, setDq] = useState("");   // debounced search text sent to the server
   useEffect(() => { const t = setTimeout(() => setDq(q.trim()), 300); return () => clearTimeout(t); }, [q]);
-  const [busy, setBusy] = useState(false);
   const [view, setView] = useState<"table" | "board" | "scheduler">("table");
   const [woPage, setWoPage] = useState(1);   // table-view pagination
   const [drag, setDrag] = useState<string | null>(null);
@@ -289,30 +292,44 @@ export default function WorkOrdersHub() {
 
   function toggle(id: string) { setSel((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; }); }
   function toggleAll() { setSel((s) => s.size === rows.length && rows.length > 0 ? new Set() : new Set(rows.map((o) => o.id))); }
-  async function bulkStatus(key: string) {
-    if (!key || sel.size === 0) return;
+  // P2-04: every bulk action opens the preview (BulkPreview: dry run, what it sets off, confirm);
+  // on success the Undo bar shows the result with the main "Undo". Rights are the single-job ones:
+  // an action this role can't do stays in the bar, greyed, with the reason.
+  const [bulk, setBulk] = useState<BulkRequest | null>(null);
+  const [undoRun, setUndoRun] = useState<UndoRun | null>(null);
+  const [emps, setEmps] = useState<{ id: string; name: string; in_assignees?: boolean; active?: boolean }[] | null>(null);
+  const canAssign = can("can_assign_staff"), canPriority = can("can_create_tickets"), canInvoice = can("can_create_invoices");
+  const lockWhy = {
+    assign: canAssign ? null : needsPermission("Assign managers and technicians"),
+    priority: canPriority ? null : needsPermission("Create tickets"),
+    invoice: canInvoice ? null : needsPermission("Create invoices"),
+    archive: canArchive ? null : needsPermission("Delete and archive work orders"),
+  };
+  function openAssign() {
+    toggleMenu("bulk-assign");
+    if (!emps) api.get<any>("/staff/employees").then((r) => setEmps((r.items || r || []).filter((e: any) => e.active !== false && e.in_assignees !== false))).catch(loadFailed("the staff list"));
+  }
+  async function pickStatus(key: string, name: string) {
+    closeMenu();
     let reason: string | null = null;
     { const ds = droppedStatus(statuses, key); if (ds) { reason = await askCancelReason(ds.name, sel.size); if (reason === null) return; } }
-    setBusy(true);
-    // Single atomic call (was N per-row PATCHes). action=set_status.
-    try { await api.post("/orders/bulk", { order_ids: [...sel], action: "set_status", value: key, reason: reason || undefined }); setSel(new Set()); refetch(); }
-    catch { let failed = 0, why = ""; for (const id of sel) { await api.patch(`/orders/${id}/status`, { status: key, reason: reason || undefined }).catch((e: any) => { failed++; why ||= e?.message || ""; }); } if (failed) showNotice(failed === 1 && why ? why : `Couldn't change the status of ${failed} job${failed === 1 ? "" : "s"}.${why ? ` ${why}` : ""}`); setSel(new Set()); refetch(); }
-    finally { setBusy(false); }
+    setBulk({ action: "set_status", value: key, title: `Set status to ${name}`, reason: reason || undefined });
   }
-  // 144-G: bulk archive (soft-delete, reversible). Orders carrying unrefunded payments are
-  // skipped server-side and reported back.
-  async function bulkArchive() {
-    if (sel.size === 0) return;
-    const reason = await promptDialog(`Archive ${sel.size} work order(s)? They move to the archive and can be restored. Reason:`, { defaultValue: "" });
-    if (reason === null) return;
-    setBusy(true);
-    try {
-      const r = await api.post<any>("/orders/bulk", { order_ids: [...sel], action: "archive", reason, refund: true });
-      setSel(new Set()); refetch();
-      if (r.skipped?.length) await alertDialog(`${r.message}. Skipped: ${r.skipped.map((s: any) => s.reason).join("; ")}`);
-    } catch (e: any) { await alertDialog(e.message || "Couldn't archive the work orders. Try again."); }
-    finally { setBusy(false); }
+  function bulkDone(r: BulkRunResult) {
+    const req = bulk;
+    setBulk(null); setSel(new Set()); refetch();
+    if (!req) return;
+    const n = r.updated ?? 0;
+    const what = `${n} work order${n === 1 ? "" : "s"}`;
+    const head = req.action === "set_status" ? `Status changed on ${what}` : req.action === "assign" ? `Assigned ${what}`
+      : req.action === "set_priority" ? `Priority changed on ${what}` : req.action === "archive" ? `Archived ${what}`
+      : req.action === "restore" ? `Restored ${what}` : (r.message || `Invoiced ${what}`);
+    const skipped = r.skipped?.length ? `, ${r.skipped.length} skipped` : "";
+    setUndoRun(r.run_id ? { runId: r.run_id, message: head + skipped, undoable: !!r.undoable } : null);
+    if (!r.run_id) showNotice(head + skipped);
   }
+  const orderLabel = (id: string) => (orders || []).find((o) => o.id === id)?.order_number || id.slice(0, 8);
+  const bulkBtn = buttonClass("secondary", "sm");
   // Archived orders overlay (backend: GET /orders/archived).
   const [archived, setArchived] = useState<any[] | null | "loading">(null);
   function openArchived() { setArchived("loading"); api.get<{ items: any[] }>("/orders/archived").then((r) => setArchived(r.items || [])).catch(() => setArchived([])); }
@@ -402,22 +419,61 @@ export default function WorkOrdersHub() {
           </div>
         </div>
 
-        {/* Bulk action bar */}
+        {/* Bulk action bar (P2-04): at most five actions, the rest under More. Each opens the preview. */}
         {sel.size > 0 && (
-          <div className="bg-white text-ink-primary rounded-xl border border-slate-200/90 px-4 py-2.5 flex flex-wrap items-center gap-3 text-xs font-semibold" role="region" aria-label="Selected work orders">
-            <span className="tabular-nums">{sel.size} selected</span>
-            <div className="h-4 w-px bg-slate-200" />
-            <label className="flex items-center gap-2"><span className="text-ink-secondary font-medium">Set status</span>
-            <TeklySelect disabled={busy} onChange={(e) => { bulkStatus(e.target.value); e.target.value = ""; }} className="bg-white border border-slate-200 rounded-lg px-2 py-1 text-ink-primary text-xs focus:outline-none focus:ring-2 focus:ring-primary/30">
-              <option value="">Choose…</option>
-              {statuses.map((s) => <option key={s.id} value={s.key || norm(s.name)}>{s.name}</option>)}
-            </TeklySelect></label>
-            <div className="h-4 w-px bg-slate-200" />
-            <JobLabelsButton pick={{ orderIds: [...sel] }} label="Print QR labels" className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-ink-secondary hover:bg-slate-50" />
-            {canArchive && <button disabled={busy} onClick={bulkArchive} className={buttonClass("secondary", "sm")}><M n="archive" c="text-[13px]" />Archive</button>}
+          <div className="bg-white text-ink-primary rounded-xl border border-slate-200/90 px-4 py-2.5 flex flex-wrap items-center gap-2 text-xs font-semibold" role="region" aria-label="Selected work orders">
+            <span className="tabular-nums pr-1">{sel.size} selected</span>
+            <div className="h-4 w-px bg-slate-200 mr-1" />
+            <button data-wo-menu="bulk-status" aria-expanded={menu === "bulk-status"} onClick={() => toggleMenu("bulk-status")} className={bulkBtn}><M n="flag" c="text-sm" />Status<M n="expand_more" c="text-sm" /></button>
+            <button data-wo-menu="bulk-assign" aria-expanded={menu === "bulk-assign"} disabled={!canAssign} title={lockWhy.assign || undefined} onClick={openAssign} className={bulkBtn}><M n="engineering" c="text-sm" />Assign<M n="expand_more" c="text-sm" /></button>
+            <button data-wo-menu="bulk-priority" aria-expanded={menu === "bulk-priority"} disabled={!canPriority} title={lockWhy.priority || undefined} onClick={() => toggleMenu("bulk-priority")} className={bulkBtn}><M n="priority_high" c="text-sm" />Priority<M n="expand_more" c="text-sm" /></button>
+            <button disabled={!canInvoice} title={lockWhy.invoice || undefined} onClick={() => setBulk({ action: "create_invoice", title: "Create an invoice for each work order" })} className={bulkBtn}><M n="request_quote" c="text-sm" />Invoice</button>
+            <button disabled={!canArchive} title={lockWhy.archive || undefined} onClick={() => setBulk({ action: "archive", title: `Archive ${sel.size} work order${sel.size === 1 ? "" : "s"}` })} className={bulkBtn}><M n="archive" c="text-sm" />Archive</button>
+            <button data-wo-menu="bulk-more" aria-expanded={menu === "bulk-more"} onClick={() => toggleMenu("bulk-more")} className={bulkBtn}><M n="more_horiz" c="text-sm" />More</button>
             <button onClick={() => setSel(new Set())} className="ml-auto px-2.5 py-1 rounded-lg text-ink-secondary hover:bg-slate-100">Clear selection</button>
           </div>
         )}
+        {sel.size > 0 && (lockWhy.assign || lockWhy.priority || lockWhy.invoice || lockWhy.archive) && (
+          <p className="-mt-2 px-1 text-2xs text-ink-tertiary" data-testid="bulk-locks">
+            {[lockWhy.assign && `Assign: ${lockWhy.assign}`, lockWhy.priority && `Priority: ${lockWhy.priority}`, lockWhy.invoice && `Invoice: ${lockWhy.invoice}`, lockWhy.archive && `Archive: ${lockWhy.archive}`].filter(Boolean).join(" ")}
+          </p>
+        )}
+        {menu === "bulk-status" && (
+          <FloatingMenu anchorSel='[data-wo-menu="bulk-status"]' onClose={closeMenu} width={220}>
+            <div className="px-2 py-1 text-2xs font-semibold text-ink-tertiary">Set status to</div>
+            {statuses.map((st) => <button key={st.id} onClick={() => pickStatus(st.key || norm(st.name), st.name || st.key || "")} className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 focus:bg-slate-50 outline-none text-left text-xs font-medium text-ink-primary">{pill(st.key, st, true)}</button>)}
+          </FloatingMenu>
+        )}
+        {menu === "bulk-assign" && (
+          <FloatingMenu anchorSel='[data-wo-menu="bulk-assign"]' onClose={closeMenu} width={220}>
+            <div className="px-2 py-1 text-2xs font-semibold text-ink-tertiary">Assign to</div>
+            {!emps && <div className="px-2 py-1.5 text-xs text-ink-tertiary">Loading…</div>}
+            {(emps || []).map((e) => <button key={e.id} onClick={() => { closeMenu(); setBulk({ action: "assign", value: e.id, title: `Assign to ${e.name}` }); }} className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 focus:bg-slate-50 outline-none text-left text-xs font-medium text-ink-primary"><Avatar name={e.name} size={20} />{e.name}</button>)}
+            <div className="border-t border-slate-100 my-1" />
+            <button onClick={() => { closeMenu(); setBulk({ action: "assign", value: "", title: "Remove the technician" }); }} className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 focus:bg-slate-50 outline-none text-left text-xs font-medium text-ink-secondary">Nobody (unassign)</button>
+          </FloatingMenu>
+        )}
+        {menu === "bulk-priority" && (
+          <FloatingMenu anchorSel='[data-wo-menu="bulk-priority"]' onClose={closeMenu} width={200}>
+            {([["0", "Normal"], ["1", "High"], ["2", "Urgent, same day"]] as const).map(([v, l]) => (
+              <button key={v} onClick={() => { closeMenu(); setBulk({ action: "set_priority", value: v, title: `Set priority to ${l}` }); }} className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 focus:bg-slate-50 outline-none text-left text-xs font-medium text-ink-primary">{l}</button>
+            ))}
+          </FloatingMenu>
+        )}
+        {menu === "bulk-more" && (
+          <FloatingMenu anchorSel='[data-wo-menu="bulk-more"]' onClose={closeMenu} width={248}>
+            <button disabled={!canInvoice} onClick={() => { closeMenu(); setBulk({ action: "group_invoice", title: "One invoice per customer" }); }} className="w-full flex flex-col items-start px-2 py-1.5 rounded-lg hover:bg-slate-50 focus:bg-slate-50 outline-none text-left text-xs font-medium text-ink-primary disabled:text-ink-disabled disabled:hover:bg-transparent">
+              One invoice per customer{!canInvoice && <span className="text-2xs font-normal text-ink-tertiary">Needs “Create invoices”</span>}
+            </button>
+            <button disabled className="w-full flex flex-col items-start px-2 py-1.5 rounded-lg outline-none text-left text-xs font-medium text-ink-disabled cursor-not-allowed">
+              Restore<span className="text-2xs font-normal text-ink-tertiary">These aren't archived. Open Archived to restore work orders.</span>
+            </button>
+            <div className="border-t border-slate-100 my-1" />
+            <div className="px-1"><JobLabelsButton pick={{ orderIds: [...sel] }} label="Print QR labels" className="w-full text-left px-1 py-1.5 rounded-lg text-xs font-medium text-ink-primary hover:bg-slate-50" /></div>
+          </FloatingMenu>
+        )}
+        {bulk && <BulkPreview ids={[...sel]} req={bulk} labelOf={orderLabel} onClose={() => setBulk(null)} onDone={bulkDone} />}
+        {undoRun && <UndoBar key={undoRun.runId} run={undoRun} onClose={() => setUndoRun(null)} onUndone={refetch} />}
 
         {/* Table */}
         {view === "table" && (

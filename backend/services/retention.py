@@ -74,6 +74,9 @@ def _statements(kind: str, org_id: str, cutoff: datetime) -> list:
         return [
             delete(ChatMessage).where(ChatMessage.created_at < cutoff, ChatMessage.thread_id.in_(
                 select(ChatThread.id).where(ChatThread.org_id == org_id))),
+            # P2-11: team notes (no thread) age out with the messages
+            delete(ChatMessage).where(ChatMessage.org_id == org_id, ChatMessage.created_at < cutoff,
+                                      ChatMessage.kind == "note"),
             delete(InboxMessage).where(InboxMessage.org_id == org_id, InboxMessage.created_at < cutoff),
         ]
     if kind == "audit":
@@ -122,6 +125,10 @@ async def purge_all(db: AsyncSession, now: datetime | None = None) -> dict:
     from backend.models import Organisation
     from backend.services import portal_links
     total: dict = {"portal_links": await portal_links.purge_expired(db)}
+    await db.commit()
+    # P2-14: copies of deleted contacts older than 30 days (always, whatever the shop's settings)
+    from backend.services import recently_deleted
+    total["recently_deleted"] = await recently_deleted.purge_expired(db, now)
     await db.commit()
     orgs = [(oid, days) for oid, days in (await db.execute(
         select(Organisation.id, Organisation.retention_days)

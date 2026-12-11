@@ -1098,13 +1098,20 @@ class ChatMessage(OrgScoped, Base):
     __tablename__ = "chat_messages"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)   # DB-02: its own shop, filled from the parent (tenancy.ORG_PARENTS)
-    thread_id: Mapped[str] = mapped_column(String, ForeignKey("chat_threads.id"))
-    direction: Mapped[str] = mapped_column(String(5))  # in|out
+    # P2-11: a team note has no thread (it belongs to a job and/or a customer, below), so no
+    # thread-based path (send, status, AI draft, Communication tab) ever sees it.
+    thread_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("chat_threads.id"))
+    direction: Mapped[str] = mapped_column(String(5))  # in|out|note
     body: Mapped[str] = mapped_column(Text)
     author_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
-    status: Mapped[str] = mapped_column(String(15), default="sent")  # sent|failed|received
+    status: Mapped[str] = mapped_column(String(15), default="sent")  # sent|failed|received|system|note
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     external_id: Mapped[Optional[str]] = mapped_column(String(160), index=True)  # C4: provider message id (de-dupe)
+    # P2-11 (owner decision D12): message = to/from the customer; note = an internal team note that
+    # must never reach the customer. Readers are pinned by tests/test_p2_team_notes.py.
+    kind: Mapped[str] = mapped_column(String(10), default="message", server_default="message")
+    order_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("orders.id"), index=True)    # a note's job
+    client_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("clients.id"), index=True)  # a note's customer
     # C4: a provider retry racing the first delivery can't store the message twice.
     __table_args__ = (Index("uq_chat_messages_thread_external", "thread_id", "external_id", unique=True),)
 
@@ -1979,7 +1986,7 @@ TASK_CLOSED = ("done", "cancelled")
 TASK_PRIORITY_WORDS = {"low": 0, "normal": 0, "": 0, "high": 1, "urgent": 2, "critical": 3}
 TASK_PRIORITY_MAX = 3
 # Where a task came from. Automatic sources carry a source_ref so they can't duplicate.
-TASK_SOURCES = ("manual", "automation", "inquiry", "missed_call", "go_part_request")
+TASK_SOURCES = ("manual", "automation", "inquiry", "missed_call", "go_part_request", "api")
 
 
 def normalise_task_priority(value) -> int:
@@ -4061,6 +4068,31 @@ class MediaBlob(OrgScoped, Base):
         "clients.id", ondelete="SET NULL", use_alter=True, name="fk_media_blobs_client_id"), index=True)
 
 
+RECORD_ATTACHMENT_TYPES = ("transaction", "expense")
+
+
+class RecordAttachment(OrgScoped, Base):
+    """P2-09: a file (a receipt, an invoice) attached to a money record: a transaction or an expense.
+
+    The single source of who may open the file: /api/media/{id} looks here first, and a file
+    listed here opens only for finance viewers who can see the record (routers/media). Files are
+    uploaded inline with the attach request, never adopted by blob id, so a row here always
+    names the record the file was uploaded for. media_blobs is left as it is."""
+    __tablename__ = "record_attachments"
+    __table_args__ = (
+        Index("ix_record_attachments_record", "org_id", "record_type", "record_id"),
+        CheckConstraint(_one_of("record_type", RECORD_ATTACHMENT_TYPES), name="record_type_valid"),
+    )
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))  # indexed by ix_record_attachments_record
+    record_type: Mapped[str] = mapped_column(String(20))
+    record_id: Mapped[str] = mapped_column(String)
+    blob_id: Mapped[str] = mapped_column(String, ForeignKey("media_blobs.id", ondelete="CASCADE"), unique=True)
+    created_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id", ondelete="SET NULL"),
+                                                         index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+
+
 class MediaUsageAlert(OrgScoped, Base):
     """PERF-22: a shop's stored media went past MEDIA_ALERT_BYTES. Platform admins only (shown in
     /admin and /metrics); shops never see it and nothing is blocked. One open row per shop
@@ -4569,6 +4601,24 @@ class MergeLog(OrgScoped, Base):
     undone_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
 
 
+class DeletedRecord(OrgScoped, Base):
+    """P2-14 — "Recently deleted": an encrypted copy of a deleted contact, kept KEEP_DAYS (30) so
+    it can be restored with its original id (services/recently_deleted). The daily retention job
+    purges expired copies; a GDPR erase never keeps one and purges any copy already kept.
+
+    The copy is the full row as JSON, Fernet-encrypted with TOKEN_ENCRYPTION_KEY (services/crypto),
+    so the name shown in the list is read from it, never stored in clear."""
+    __tablename__ = "deleted_records"
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    entity_type: Mapped[Optional[str]] = mapped_column(String(30))    # "client"
+    entity_id: Mapped[Optional[str]] = mapped_column(String, index=True)
+    payload_enc: Mapped[Optional[str]] = mapped_column(Text)
+    deleted_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id", ondelete="SET NULL"))
+    deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime, default=_now)
+    expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime, index=True)
+
+
 class MessageTemplate(OrgScoped, Base):
     """Build 143 — a reusable message snippet the front desk inserts into a reply
     (Phase 4: templates + snippet insertion). Org-scoped, per channel."""
@@ -4789,6 +4839,59 @@ class IdempotencyRecord(OrgScoped, Base):
     response: Mapped[Optional[dict]] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now, index=True)
     __table_args__ = (UniqueConstraint("org_id", "key", name="uq_idempotency_org_key"),)
+
+
+class BulkRun(OrgScoped, Base):
+    """One bulk run (P2-02): who changed what on how many records, what its preview said, and
+    whether it can still be undone. Runs are synchronous and capped at 500 rows; the per-row old
+    and new values live in bulk_run_rows. kind: bulk | export | import."""
+    __tablename__ = "bulk_runs"
+    __table_args__ = (
+        Index("ix_bulk_runs_org_created", "org_id", "created_at"),
+        CheckConstraint("kind IN ('bulk','export','import')", name="kind_valid"),
+        CheckConstraint("status IN ('running','done')", name="status_valid"),
+    )
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
+    actor_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id", ondelete="SET NULL"))
+    kind: Mapped[str] = mapped_column(String(10), default="bulk", server_default="bulk")
+    # Written "running" before the first job, "done" after the last: a run that stopped midway
+    # still has its record and the rows of the jobs it changed, so it can be undone.
+    status: Mapped[str] = mapped_column(String(10), default="done", server_default="done")
+    entity_type: Mapped[str] = mapped_column(String(30), default="order", server_default="order")
+    action: Mapped[str] = mapped_column(String(30))
+    value: Mapped[Optional[str]] = mapped_column(String(100))
+    label: Mapped[Optional[str]] = mapped_column(String(200))        # readable value: "Ready", "Anna"
+    reason: Mapped[Optional[str]] = mapped_column(String(500))
+    request_id: Mapped[Optional[str]] = mapped_column(String(64))    # the audit rows of this run
+    total_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    done_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    skipped_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    preview: Mapped[Optional[dict]] = mapped_column(JSON)            # the dry-run result it ran after
+    silent: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())   # no customer messages
+    undoable: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    undo_until: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    undone_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    undone_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id", ondelete="SET NULL"))
+    undo_result: Mapped[Optional[dict]] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+
+
+class BulkRunRow(OrgScoped, Base):
+    """One record of a bulk run: its value before and after (the undo value), and what happened
+    to it in the run and in the undo."""
+    __tablename__ = "bulk_run_rows"
+    __table_args__ = (Index("ix_bulk_run_rows_run", "run_id"),)
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
+    run_id: Mapped[str] = mapped_column(String, ForeignKey("bulk_runs.id", ondelete="CASCADE"))
+    entity_id: Mapped[str] = mapped_column(String)
+    old_value: Mapped[Optional[str]] = mapped_column(String(100))
+    new_value: Mapped[Optional[str]] = mapped_column(String(100))
+    outcome: Mapped[str] = mapped_column(String(10), default="done", server_default="done")   # done | skipped
+    reason: Mapped[Optional[str]] = mapped_column(String(300))
+    undo_outcome: Mapped[Optional[str]] = mapped_column(String(10))                            # restored | skipped
+    undo_reason: Mapped[Optional[str]] = mapped_column(String(300))
 
 
 class MessageHandoff(OrgScoped, Base):

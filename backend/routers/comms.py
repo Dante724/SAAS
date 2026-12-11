@@ -399,6 +399,9 @@ async def _task_for_missed_call(db, org_id, call, client_id):
         priority=_priority_or_normal(cfg.get("priority")),   # legacy words → 0-3
         status="todo", source="missed_call")
     db.add(task)
+    await db.flush()
+    from backend.services.tasks_core import emit_created
+    await emit_created(db, task)        # task.created (+ task.assigned), in this commit
     await db.commit()
     await db.refresh(task)
     return task.id

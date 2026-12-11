@@ -29,6 +29,12 @@ Every event you can subscribe to. Each delivery wraps the event's payload in the
 | [`bundle.deleted`](#bundlecreated-bundleupdated-bundledeleted) | A bundle is deleted. |
 | [`product.created`](#productcreated-productupdated) | A product is added through API v2. |
 | [`product.updated`](#productcreated-productupdated) | A product is changed through API v2. |
+| [`task.created`](#task-events) | A task is made: in the app, through API v2, from Tekly Go or by an automation. |
+| [`task.assigned`](#task-events) | People are put on a task. |
+| [`task.status_changed`](#task-events) | A task moves to another status. |
+| [`task.completed`](#task-events) | A task is marked done. |
+| [`task.overdue`](#task-events) | An open task passes its due time. |
+| [`bulk.completed`](#bulkcompleted) | A bulk change on many work orders finished (one event per run). |
 
 Subscribe to `*` (**All events** in the app) to get every event, including ones added later. [`webhook.test`](05-webhooks.md#send-a-test-event) is sent only when you ask for it, and isn't subscribable.
 
@@ -455,3 +461,58 @@ A product was added or changed **through API v2**. Products added or edited in t
 ```
 
 The payload never has cost fields. Read the product with `GET /api/v2/products/{id}` for the rest.
+
+## Task events
+
+`task.created`, `task.assigned`, `task.status_changed`, `task.completed` and `task.overdue` carry the
+[task object](10-api-v2.md#the-task-object) **without `description`**: it's free text and can hold
+customer details, so read it with [`GET /api/v2/tasks/{id}`](10-api-v2.md#tasks) (scope `tasks:read`)
+when you need it. They are sent from the one place tasks change, so a task
+made or changed in the app, through [API v2](10-api-v2.md#tasks), from Tekly Go or by an automation
+sends the same events, each once.
+
+| Event | When | Extra field |
+|---|---|---|
+| `task.created` | A task is made. A task made with people on it is followed by `task.assigned`. | |
+| `task.assigned` | People are put on a task (when it is made, or later). | `assigned_ids`: only the newcomers. |
+| `task.status_changed` | The status moves (`todo`, `in_progress`, `done`, `cancelled`). An edit that keeps the status sends nothing. | `previous_status` |
+| `task.completed` | The task is marked done. It follows `task.status_changed`. | |
+| `task.overdue` | An open task passes `due_at`. Once per overdue spell: moving the due date later and into the future lets it fire again. Held outside the branch's opening hours, like the staff alert. Sent even when nobody is on the task. | |
+
+```json
+{
+  "id": "3b1e…", "title": "Order iPhone 14 screen", "status": "in_progress",
+  "priority": 2, "assigned_to_id": "e7a0…", "assignee_ids": ["e7a0…"], "created_by_id": "c19f…",
+  "order_id": "a83d5f2c-…", "client_id": null, "lead_id": null, "location_id": "1d2e…",
+  "parent_task_id": null, "due_at": "2026-10-27T17:00:00Z", "completed_at": null,
+  "completed_on_time": null, "source": "api", "created_at": "2026-10-26T09:00:00Z",
+  "updated_at": "2026-10-26T09:30:00Z", "previous_status": "todo"
+}
+```
+
+Comments, deleting and restoring a task send no event.
+
+## `bulk.completed`
+
+A bulk change finished: many work orders were changed at once from the work-order list (status,
+technician, priority, invoice, archive or restore). One event per run.
+
+**Sources:** `POST /api/orders/bulk`.
+
+```json
+{
+  "run_id": "7d3c1a52-9e4b-4f0a-b6c2-1e8f5a9d4c37",
+  "entity_type": "order",
+  "action": "set_status",
+  "value": "ready",
+  "count": 38,
+  "skipped_count": 2,
+  "ids": ["3f2a…", "…"],
+  "events_dropped": 0
+}
+```
+
+The run also sends the usual per-job events (`order.status_changed`, `order.updated`, …), at most
+1,000 of them per run. Past that they are left out and counted in `events_dropped`: when it is not
+0, read the jobs in `ids` again instead of relying on the per-job events. An undo of a run sends the
+per-job events of the jobs it puts back, and no `bulk.completed`.

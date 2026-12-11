@@ -37,7 +37,7 @@ export function confirmDialog(message: string, opts: ConfirmOpts = {}): Promise<
       return (
         <div className={overlay}>
           <div className={scrim} aria-hidden="true" onClick={() => done(false)} />
-          <div className={card}>
+          <div className={card} role="alertdialog" aria-modal="true" aria-label={opts.title || message}>
             {opts.title && <h3 className="text-sm font-semibold text-ink-primary">{opts.title}</h3>}
             <p className="text-xs text-ink-secondary whitespace-pre-line">{message}</p>
             <div className={footer}>
@@ -58,7 +58,7 @@ export function alertDialog(message: string, title?: string): Promise<void> {
       return (
         <div className={overlay}>
           <div className={scrim} aria-hidden="true" onClick={done} />
-          <div className={card}>
+          <div className={card} role="alertdialog" aria-modal="true" aria-label={title || message}>
             {title && <h3 className="text-sm font-semibold text-ink-primary">{title}</h3>}
             <p className="text-xs text-ink-secondary whitespace-pre-line">{message}</p>
             <div className={footer}><button autoFocus className={btnMain()} onClick={done}>OK</button></div>
@@ -77,7 +77,7 @@ export function promptDialog(message: string, opts: PromptOpts = {}): Promise<st
       return (
         <div className={overlay}>
           <div className={scrim} aria-hidden="true" onClick={() => done(null)} />
-          <div className={card}>
+          <div className={card} role="dialog" aria-modal="true" aria-label={opts.title || message}>
             {opts.title && <h3 className="text-sm font-semibold text-ink-primary">{opts.title}</h3>}
             <p className="text-xs text-ink-secondary whitespace-pre-line">{message}</p>
             <input autoFocus defaultValue={val} placeholder={opts.placeholder} type={opts.type || "text"}
@@ -110,7 +110,7 @@ export function selectDialog(message: string, options: string[], opts: SelectOpt
       return (
         <div className={overlay}>
           <div className={scrim} aria-hidden="true" onClick={() => done(null)} />
-          <div className={card} data-sel-dialog>
+          <div className={card} role="dialog" aria-modal="true" aria-label={opts.title || message} data-sel-dialog>
             {opts.title && <h3 className="text-sm font-semibold text-ink-primary">{opts.title}</h3>}
             <p className="text-xs text-ink-secondary whitespace-pre-line">{message}</p>
             <div className="max-h-64 overflow-y-auto space-y-1">

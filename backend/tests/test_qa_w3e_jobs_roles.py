@@ -107,6 +107,7 @@ LATER |= {"can_approve_time"}         # PR D: approve staff hours, off for techn
 LATER |= {"can_discount_no_approval", "can_edit_sale_price_no_approval", "can_refund_cash", "can_refund_cashless",
           "can_override_fx_rate", "can_export_gift_card_codes", "can_set_discount"}
 LATER |= {"can_manage_currencies"}   # F10 (p1c01): manage currencies and rates, off for technicians
+LATER |= {"can_merge_products"}      # P2-05 (rv03_merge_products): merge products, off for technicians
 
 
 def _then(perms: dict) -> dict:
