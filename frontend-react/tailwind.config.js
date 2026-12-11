@@ -72,6 +72,10 @@ export default {
         "go-sub": ["14px", { lineHeight: "19px" }],
         "go-caption": ["12px", { lineHeight: "16px" }],
       },
+      // One corner system (design pass 1): 8px for every control (buttons, inputs, selects, filter
+      // chips — rounded-lg and rounded-xl), 12px for cards and panels (rounded-2xl), 16px only for
+      // large sheets (rounded-3xl). rounded-full stays for status badges, avatars and toggles.
+      borderRadius: { lg: "8px", xl: "8px", "2xl": "12px", "3xl": "16px" },
       boxShadow: {
         // Shadows follow the theme (soft clay in light; quiet in dark, where surfaces carry depth).
         "clay-sm": "var(--sh-sm)",

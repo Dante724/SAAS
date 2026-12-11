@@ -537,9 +537,9 @@ export function WatchdogPanel() {
   return (
     <section aria-label="Watchdog" className="rounded-2xl bg-white border border-slate-200/80 shadow-clay-sm p-4 space-y-3">
       <div className="flex items-center gap-2">
-        <h3 className="text-sm font-semibold text-ink-primary flex items-center gap-1.5"><Spark /> Watchdog</h3>
-        <span className="text-[11px] text-ink-tertiary">Last {d.window_days || 30} days · only you see this</span>
-        <button onClick={() => setTeam((v) => !v)} aria-expanded={team} className="ml-auto text-[11px] font-semibold text-ink-secondary hover:text-primary">{team ? "Hide team scorecard" : "Team scorecard"}</button>
+        <h3 className="text-sm font-semibold text-ink-primary">Watchdog</h3>
+        <span className="text-xs text-ink-tertiary">Last {d.window_days || 30} days · only you see this</span>
+        <button onClick={() => setTeam((v) => !v)} aria-expanded={team} className="ml-auto text-xs font-semibold text-ink-secondary hover:text-primary">{team ? "Hide team scorecard" : "Team scorecard"}</button>
       </div>
       {d.flags.length === 0 ? (
         <div className="flex items-center gap-2 text-sm text-ink-tertiary"><M n="check_circle" c="text-base text-emerald-500" />Nothing unusual.</div>
