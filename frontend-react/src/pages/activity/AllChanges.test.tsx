@@ -8,7 +8,7 @@ const get = vi.fn();
 vi.mock("../../api/client", () => ({ api: { get: (...a: unknown[]) => get(...a) } }));
 vi.mock("../../lib/notice", () => ({ showNotice: vi.fn() }));
 
-import AllChanges from "./AllChanges";
+import AllChanges, { whenText } from "./AllChanges";
 
 const RUN = { columns: ["When", "Entity", "Event"], rows: [
   ["2026-12-11 23:03", "order", "Status changed: diagnosed → ready"],
@@ -39,5 +39,12 @@ describe("All changes", () => {
     });
     render(<AllChanges />);
     expect(await screen.findByText(/don't have the right to see every change/)).toBeInTheDocument();
+  });
+});
+
+describe("whenText", () => {
+  it("reads the report's shop-clock time in the same words as the bulk changes", () => {
+    expect(whenText("2026-12-11 23:03")).toMatch(/Dec 11.*11:03\s?PM/);
+    expect(whenText("")).toBe("—");
   });
 });

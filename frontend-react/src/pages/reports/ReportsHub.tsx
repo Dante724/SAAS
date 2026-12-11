@@ -25,6 +25,7 @@ import { loadFailed } from "../../lib/notice";
 import { buttonClass } from "../../components/Button";
 import { theadRowClass } from "../../components/Table";
 import { serverDate } from "../../lib/serverTime";
+import { shopTodayDate } from "../../lib/shopTime";
 
 const REPORT_PAGE = 50;
 
@@ -87,8 +88,8 @@ export function CustomView() {
   const [filters, setFilters] = useState<{ field: string; op: string; value: string }[]>([]);
   const [groupBy, setGroupBy] = useState("");
   const [aggs, setAggs] = useState<{ fn: string; field: string }[]>([{ fn: "count", field: "" }]);
-  const [from, setFrom] = useState(iso(new Date(Date.now() - 30 * 864e5)));
-  const [to, setTo] = useState(iso(new Date()));
+  const [from, setFrom] = useState(() => { const d = shopTodayDate(); d.setDate(d.getDate() - 30); return iso(d); });
+  const [to, setTo] = useState(() => iso(shopTodayDate()));
   const [locs, setLocs] = useState<{ id: string; name: string }[]>([]);
   const [locId, setLocId] = useState("");
   const [res, setRes] = useState<CRun | null>(null);
@@ -340,8 +341,8 @@ export default function ReportsHub() {
   const [active, setActive] = useState<string | null>(null);
   const [result, setResult] = useState<RunResult | null>(null);
   const [loading, setLoading] = useState(false);
-  const [from, setFrom] = useState(iso(new Date(Date.now() - 30 * 864e5)));
-  const [to, setTo] = useState(iso(new Date()));
+  const [from, setFrom] = useState(() => { const d = shopTodayDate(); d.setDate(d.getDate() - 30); return iso(d); });
+  const [to, setTo] = useState(() => iso(shopTodayDate()));
   const [view, setView] = useState<"reports" | "total_profit" | "profitability" | "insights" | "feedback" | "custom" | "fleet" | "gopilot">("reports");
   const [profit, setProfit] = useState<any[] | null>(null);
   const [insights, setInsights] = useState<any[] | null>(null);
@@ -386,13 +387,14 @@ export default function ReportsHub() {
   }
 
   // ── date presets (Orderry-style quick ranges) ──
+  // Counted from the SHOP's today: reports read dates on the shop's clock (lib/shopTime).
   const presets: [string, () => [Date, Date]][] = [
-    ["Today", () => { const d = new Date(); return [d, d]; }],
-    ["This week", () => { const n = new Date(); const s = new Date(n); s.setDate(n.getDate() - ((n.getDay() + 6) % 7)); return [s, n]; }],
-    ["This month", () => { const n = new Date(); return [new Date(n.getFullYear(), n.getMonth(), 1), n]; }],
-    ["Last month", () => { const n = new Date(); return [new Date(n.getFullYear(), n.getMonth() - 1, 1), new Date(n.getFullYear(), n.getMonth(), 0)]; }],
-    ["This quarter", () => { const n = new Date(); const q0 = Math.floor(n.getMonth() / 3) * 3; return [new Date(n.getFullYear(), q0, 1), n]; }],
-    ["Year to date", () => { const n = new Date(); return [new Date(n.getFullYear(), 0, 1), n]; }],
+    ["Today", () => { const d = shopTodayDate(); return [d, d]; }],
+    ["This week", () => { const n = shopTodayDate(); const s = new Date(n); s.setDate(n.getDate() - ((n.getDay() + 6) % 7)); return [s, n]; }],
+    ["This month", () => { const n = shopTodayDate(); return [new Date(n.getFullYear(), n.getMonth(), 1), n]; }],
+    ["Last month", () => { const n = shopTodayDate(); return [new Date(n.getFullYear(), n.getMonth() - 1, 1), new Date(n.getFullYear(), n.getMonth(), 0)]; }],
+    ["This quarter", () => { const n = shopTodayDate(); const q0 = Math.floor(n.getMonth() / 3) * 3; return [new Date(n.getFullYear(), q0, 1), n]; }],
+    ["Year to date", () => { const n = shopTodayDate(); return [new Date(n.getFullYear(), 0, 1), n]; }],
   ];
   function applyPreset(fn: () => [Date, Date]) {
     const [s, e] = fn(); const f = iso(s), t = iso(e);
