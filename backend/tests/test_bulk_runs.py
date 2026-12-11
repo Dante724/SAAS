@@ -194,7 +194,7 @@ async def test_bulk_completed_webhook_and_event_cap(client, tenant, db, monkeypa
     rows = (await db.execute(select(WebhookDelivery).where(WebhookDelivery.org_id == me["org_id"]))).scalars().all()
     events = [d.event for d in rows]
     assert events.count("order.status_changed") == 2
-    (done,) = [d for d in rows if d.event == "bulk.completed"]
+    (done,) = (d for d in rows if d.event == "bulk.completed")
     payload = done.payload if isinstance(done.payload, dict) else __import__("json").loads(done.payload)
     data = payload.get("data", payload)
     assert data["run_id"] == r.json()["run_id"] and data["count"] == 4 and data["events_dropped"] == 2
@@ -332,14 +332,14 @@ async def test_list_runs_and_rows(client, tenant, db):
     run = (await _bulk(client, tenant, ids, "set_status", value=st, silent=True)).json()["run_id"]
     r = await client.get("/api/bulk-runs", headers=tenant)
     assert r.status_code == 200, r.text
-    (item,) = [i for i in r.json()["items"] if i["id"] == run]
+    (item,) = (i for i in r.json()["items"] if i["id"] == run)
     assert item["count"] == 2 and item["can_undo"] is True
     assert "2 work orders" in item["title"] and item["title"].startswith("Changed status")
     d = (await client.get(f"/api/bulk-runs/{run}", headers=tenant)).json()
     assert {x["entity_id"] for x in d["rows"]} == set(ids)
     assert all(x["label"] for x in d["rows"])          # the order number, readable
     assert (await _undo(client, tenant, run)).status_code == 200
-    (item,) = [i for i in (await client.get("/api/bulk-runs", headers=tenant)).json()["items"] if i["id"] == run]
+    (item,) = (i for i in (await client.get("/api/bulk-runs", headers=tenant)).json()["items"] if i["id"] == run)
     assert item["can_undo"] is False and item["undone_at"]
     assert item["undo_result"]["restored"] == 2
 

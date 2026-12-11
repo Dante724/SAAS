@@ -77,9 +77,9 @@ export default function ActivityLogPage() {
                   <li key={r.id} className="px-5 py-3.5" data-testid="run">
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                       <div className="min-w-0 flex-1 space-y-0.5">
-                        <p className="text-[13px] font-semibold text-ink-primary">{r.title}
+                        <p className="text-sm font-semibold text-ink-primary">{r.title}
                           {r.skipped_count > 0 && <span className="font-medium text-ink-tertiary"> · {r.skipped_count} skipped</span>}
-                          {r.silent && <span className="ml-2 align-middle px-1.5 py-0.5 rounded-md bg-slate-100 text-[11px] font-medium text-ink-secondary">No customer messages</span>}
+                          {r.silent && <span className="ml-2 align-middle px-1.5 py-0.5 rounded-md bg-slate-100 text-2xs font-medium text-ink-secondary">No customer messages</span>}
                         </p>
                         <p className="text-xs text-ink-tertiary">{[r.actor_name, when(r.created_at)].filter(Boolean).join(" · ")}{runNote(r) && <> · <span className={r.undone_at ? "text-ink-secondary" : ""}>{runNote(r)}</span></>}</p>
                         {(r.count + r.skipped_count) > 0 && (
@@ -89,7 +89,7 @@ export default function ActivityLogPage() {
                         )}
                       </div>
                       {r.undoable || r.undo_blocked_reason ? (
-                        <Button size="sm" variant="secondary" icon={<M n="undo" c="text-[13px]" />} disabled={!r.can_undo} busy={busy === r.id}
+                        <Button size="sm" variant="secondary" icon={<M n="undo" c="text-sm" />} disabled={!r.can_undo} busy={busy === r.id}
                           title={r.can_undo ? undefined : (r.undo_blocked_reason || undefined)} onClick={() => undo(r)}>Undo</Button>
                       ) : null}
                     </div>
