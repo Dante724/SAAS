@@ -222,6 +222,24 @@ def _plan_category(ctx: Ctx, row: Row, field_key="category"):
         row.errors.append(f"Category '{path}' doesn't exist — add it first or choose “Create missing categories”")
 
 
+def _match_id(ctx: Ctx, row: Row, noun: str) -> bool:
+    """P2-21/22: a row carrying a Tekly ID (from Export) updates exactly that record of this shop and
+    is never matched any other way. An ID that isn't one of this shop's records is the row's error:
+    it is never turned into a new record, and another shop's record is never touched (the lookup
+    only holds this shop's rows). Returns False when the row is finished (an error)."""
+    rid = row.rec.get("id")
+    if not rid:
+        return True
+    target = ctx.data["by_id"].get(str(rid).strip())
+    if target is None:
+        row.label = str(row.rec.get("name") or row.rec.get("brand") or rid)
+        row.errors.append(f"No {noun} with Tekly ID {str(rid)[:64]} in this shop. Clear the Tekly ID to add it as a "
+                          f"new {noun}")
+        return False
+    row.target, row.matched_on = target, "id"
+    return True
+
+
 # ── kinds ────────────────────────────────────────────────────────────────────
 class Kind:
     key = ""
@@ -574,6 +592,8 @@ class Services(Kind):
     key, sheet, noun, table = "services", "Services", "service", "services"
     access = ("can_edit_labors",)
     fields = [
+        F("id", "Tekly ID", "code", maxlen=64, in_template=False, synonyms=("tekly id", "record id"),
+          help="Filled in by Export. Keep it to update that exact record; leave it blank for a new one"),
         F("name", "Name", required=True, maxlen=300, synonyms=("service", "service name", "labor", "title"),
           help="Service or labour name", example="Screen replacement — iPhone 13"),
         F("is_labor", "Type", "choice", choices=("Service", "Labor"), synonyms=("service type", "kind"),
@@ -589,7 +609,7 @@ class Services(Kind):
         F("flat_rate", "Flat-rate labour", "bool", synonyms=("flat rate",), help="yes = billed as booked hours × price"),
         F("description", "Description", maxlen=2000, synonyms=("notes", "details")),
     ]
-    match_help = "barcode, then name"
+    match_help = "Tekly ID (from Export), then barcode, then name"
 
     async def lists(self, db, org_id):
         paths = await _category_paths(db, org_id, "service")
@@ -598,13 +618,20 @@ class Services(Kind):
     async def load(self, ctx):
         rows = (await ctx.db.execute(select(Service).where(
             Service.org_id == ctx.org.id, Service.active == True))).scalars().all()  # noqa: E712
+        ctx.data["by_id"] = {s.id: s for s in rows}
         ctx.data["by_barcode"] = {C.code_key(s.barcode): s for s in rows if s.barcode}
         ctx.data["by_name"] = {s.name.strip().lower(): s for s in rows}
         ctx.data["cats"] = await _category_paths(ctx.db, ctx.org.id, "service")
 
     async def plan(self, ctx, row):
         rec = row.rec
-        if rec.get("barcode") and C.code_key(rec["barcode"]) in ctx.data["by_barcode"]:
+        if not _match_id(ctx, row, self.noun):
+            return
+        if row.target is not None:
+            owner = ctx.data["by_barcode"].get(C.code_key(rec["barcode"])) if rec.get("barcode") else None
+            if owner is not None and owner.id != row.target.id:
+                row.errors.append(f"Barcode {rec['barcode']} is already on the service “{owner.name}”")
+        elif rec.get("barcode") and C.code_key(rec["barcode"]) in ctx.data["by_barcode"]:
             row.target, row.matched_on = ctx.data["by_barcode"][C.code_key(rec["barcode"])], "barcode"
         elif rec.get("name") and rec["name"].lower() in ctx.data["by_name"]:
             row.target, row.matched_on = ctx.data["by_name"][rec["name"].lower()], "name"
@@ -719,6 +746,8 @@ class Assets(Kind):
     key, sheet, noun, table = "assets", "Assets", "asset", "devices"
     access = ("can_view_asset_info",)
     fields = [
+        F("id", "Tekly ID", "code", maxlen=64, in_template=False, synonyms=("tekly id", "record id"),
+          help="Filled in by Export. Keep it to update that exact record; leave it blank for a new one"),
         F("asset_type", "Type", maxlen=50, synonyms=("asset type", "device type", "kind", "category"),
           help="Device, Vehicle, Tool, … (blank = Device)", example="Device"),
         F("brand", "Brand", required=True, maxlen=100, synonyms=("make", "manufacturer"), example="Apple"),
@@ -736,12 +765,13 @@ class Assets(Kind):
         F("purchase_date", "Purchase date", "date", synonyms=("bought", "purchased", "date purchased"), help="YYYY-MM-DD"),
         F("purchase_price", "Purchase price", "num", cost=True, synonyms=("cost", "price paid")),
     ]
-    match_help = "IMEI, then serial"
+    match_help = "Tekly ID (from Export), then IMEI, then serial"
     cost_perm = "can_see_asset_cost"
 
     async def load(self, ctx):
         from backend.services import identifiers as ids
         rows = (await ctx.db.execute(select(Device).where(Device.org_id == ctx.org.id))).scalars().all()
+        ctx.data["by_id"] = {d.id: d for d in rows}
         ctx.data["by_imei"] = {d.imei: d for d in rows if d.imei}
         ctx.data["by_serial"] = {d.serial: d for d in rows if d.serial}
         clients = (await ctx.db.execute(select(Client).where(Client.org_id == ctx.org.id))).scalars().all()
@@ -754,7 +784,15 @@ class Assets(Kind):
     async def plan(self, ctx, row):
         ids, rec = ctx.data["ids"], row.rec
         imei, serial = ids.normalize("imei", rec.get("imei")), ids.normalize("serial", rec.get("serial"))
-        if imei and imei in ctx.data["by_imei"]:
+        if not _match_id(ctx, row, self.noun):
+            return
+        if row.target is not None:
+            for k, v in (("imei", imei), ("serial", serial)):
+                owner = ctx.data[f"by_{k}"].get(v) if v else None
+                if owner is not None and owner.id != row.target.id:
+                    row.errors.append(f"{k.upper() if k == 'imei' else 'Serial'} {rec[k]} is already on another asset "
+                                      f"({' '.join(x for x in (owner.brand, owner.model) if x)})")
+        elif imei and imei in ctx.data["by_imei"]:
             row.target, row.matched_on = ctx.data["by_imei"][imei], "imei"
         elif serial and serial in ctx.data["by_serial"]:
             row.target, row.matched_on = ctx.data["by_serial"][serial], "serial"
@@ -1399,3 +1437,112 @@ async def template(db, org_id: str, kind_key: str, fmt: str) -> tuple[bytes, str
     wb.save(buf)
     return (buf.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             f"tekly-{kind_key}-template.xlsx")
+
+
+# ── export (P2-21, P2-22): the import columns, filled in, with the Tekly ID ─────────────────────
+EXPORT_KINDS = ("services", "assets")
+CLIENT_INFO_PERM = "can_view_client_info"
+
+
+def _yes(v) -> str:
+    return "yes" if v else "no"
+
+
+async def export_columns(db, current, kind_key: str) -> list[F]:
+    """The columns this person gets: the Tekly ID and the template's columns, without cost columns
+    for a role that can't see costs and, on assets, without the owner's phone and email for a role
+    that can't see client details. A file without those columns imports back without touching them
+    (blank or missing cells never clear a value)."""
+    kind = KINDS[kind_key]
+    show_cost = await has_perm(db, current, getattr(kind, "cost_perm", COST_PERM))
+    show_owner = await has_perm(db, current, CLIENT_INFO_PERM)
+    cols = [kind.field("id")]
+    for f in kind.fields:
+        if not f.in_template or (f.cost and not show_cost):
+            continue
+        if f.key in ("owner_phone", "owner_email") and not show_owner:
+            continue
+        cols.append(f)
+    return cols
+
+
+async def _export_rows(db, org_id: str, kind_key: str, keys: list[str]) -> list[list]:
+    if kind_key == "services":
+        paths = {v[0]: v[1] for v in (await _category_paths(db, org_id, "service")).values()}
+        recs = (await db.execute(select(Service).where(Service.org_id == org_id, Service.active == True)  # noqa: E712
+                                 .order_by(Service.name, Service.id))).scalars().all()
+
+        def value(s, k):
+            if k == "is_labor":
+                return "Labor" if s.is_labor else "Service"
+            if k == "category":
+                return paths.get(s.category_id) or s.category
+            if k in ("bookable", "flat_rate"):
+                return _yes(getattr(s, k))
+            return getattr(s, k)
+    else:
+        from sqlalchemy.orm import defer
+        recs = (await db.execute(select(Device).where(Device.org_id == org_id).options(defer(Device.image_data))
+                                 .order_by(Device.created_at, Device.id))).scalars().all()
+        cids = {d.client_id for d in recs if d.client_id}
+        owners = {c.id: c for c in (await db.execute(select(Client).where(
+            Client.org_id == org_id, Client.id.in_(cids)))).scalars().all()} if cids else {}
+
+        def value(d, k):
+            owner = owners.get(d.client_id) if d.client_id else None
+            if k == "owner_phone":
+                return owner.phone if owner else None
+            if k == "owner_email":
+                return owner.email if owner else None
+            if k == "purchase_date":
+                return d.purchase_date.isoformat() if d.purchase_date else None
+            return getattr(d, k)
+    out = []
+    for r in recs:
+        row = []
+        for k in keys:
+            v = value(r, k)
+            row.append(float(v) if isinstance(v, Decimal) else v)
+        out.append(row)
+    return out
+
+
+async def export(db, current, kind_key: str, fmt: str) -> tuple[bytes, str, str, int]:
+    """This shop's services (active) or assets as a file the import centre reads back: same
+    labels, so the columns match themselves, and a Tekly ID per row so a re-import updates that
+    exact record. Returns (body, mime type, file name, row count)."""
+    cols = await export_columns(db, current, kind_key)
+    rows = await _export_rows(db, current.org_id, kind_key, [f.key for f in cols])
+    labels = [f.label for f in cols]
+    stamp = datetime.utcnow().strftime("%Y-%m-%d")
+    if fmt == "csv":
+        import csv as _csv
+        buf = io.StringIO()
+        w = _csv.writer(buf)
+        w.writerow(labels)
+        for r in rows:
+            w.writerow(["" if v is None else safe_cell(str(v) if not isinstance(v, str) else v) for v in r])
+        return ("﻿" + buf.getvalue()).encode("utf-8"), "text/csv", f"tekly-{kind_key}-{stamp}.csv", len(rows)
+
+    import openpyxl
+    from openpyxl.styles import Font, PatternFill
+    from openpyxl.utils import get_column_letter
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = KINDS[kind_key].sheet
+    ws.append(labels)
+    fill = PatternFill("solid", fgColor="E8EEF9")
+    for i, f in enumerate(cols, start=1):
+        c = ws.cell(row=1, column=i)
+        c.font, c.fill = Font(bold=True), fill
+        ws.column_dimensions[get_column_letter(i)].width = 38 if f.key == "id" else max(12, min(40, len(f.label) + 6))
+    ws.freeze_panes = "B2"
+    text_cols = [i for i, f in enumerate(cols, start=1) if f.type in ("code", "barcode")]
+    for r in rows:
+        ws.append([safe_cell(v) for v in r])
+        for i in text_cols:
+            ws.cell(row=ws.max_row, column=i).number_format = "@"
+    buf = io.BytesIO()
+    wb.save(buf)
+    return (buf.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            f"tekly-{kind_key}-{stamp}.xlsx", len(rows))
