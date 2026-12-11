@@ -5,6 +5,7 @@ import { M } from "../../components/Shell";
 import { api } from "../../api/client";
 import { autoPrintForJob } from "../../lib/autoPrint";
 import InquiryFields from "./InquiryFields";
+import SourceField from "../../components/SourceField";
 import { callsLabel, changes, channelLabel, fmt, sla, SRC_ICON, type FeedItem, type Lead, type LeadType } from "./inquiries";
 import { buttonClass } from "../../components/Button";
 
@@ -101,6 +102,7 @@ export default function InquiryDrawer({ lead, types, onClose, onChanged, onOpenO
             </div>
           )}
           <InquiryFields value={form} onChange={setForm} types={types} creating={false} />
+          <SourceField entity="lead" id={lead.id} value={lead.marketing} onSaved={(m) => { if (!dirty) onChanged({ ...lead, marketing: m }, "Source updated"); }} />
           {dirty && !closed && (
             <div className="flex items-center justify-end gap-2">
               <button onClick={() => setForm(lead)} className="px-3 py-1.5 rounded-lg border border-slate-200 text-ink-secondary font-semibold">Undo changes</button>
