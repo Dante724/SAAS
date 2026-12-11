@@ -2,7 +2,7 @@
 
 Each job's non-empty manager note (orders.diagnosis) is copied into ONE team note on that job:
 kind 'note', direction 'note', order_id the job, org_id the job's shop, no author (the UI shows
-"Team note · Moved from manager notes"), dated at the job's last change, body unchanged.
+"Team note · From manager notes"), dated at the job's last change, body unchanged.
 
 - Idempotent: a copy's id is MOVED_PREFIX + the job's id, and a job that already has one is skipped,
   so running the copy again (or after a partial run) never makes a second note.
