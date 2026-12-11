@@ -2726,40 +2726,205 @@ class MergeIn(BaseModel):
     source_ids: list[str]     # merged into the target, then deactivated (max 9)
 
 
-@router.post("/parts/merge")
-async def merge_parts(
-    data: MergeIn,
-    db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_manage_inventory")),
-):
-    """Merge duplicate products into one (Orderry: up to 10 at a time).
+# P2-05: a field that differs between the target and a source is a conflict. The target's value
+# is kept (never overwritten); a blank target field is filled from the first source that has one.
+_MERGE_FIELDS = (("name", "Name"), ("sku", "SKU"), ("barcode", "Main barcode"), ("mpn", "MPN"),
+                 ("brand", "Brand"), ("category", "Category"), ("code", "Code"),
+                 ("sell_price", "Sell price"), ("repair_price", "Price on jobs"), ("cost_price", "Cost price"))
+_MERGE_FILL = ("sku", "barcode", "brand", "category", "code", "image_data", "image_blob_id",
+               "asset_brand", "asset_model", "template_key")
+_OPEN_PO = ("received", "cancelled", "grouped")
 
-    Stock levels, movements, serialized units and batches are re-pointed at the
-    target; empty fields on the target are filled from the sources (first non-empty
-    wins) so nothing is silently lost. Sources are deactivated rather than deleted,
-    keeping historical documents intact. A serialized product can only be merged
-    with another serialized product — mixing the two would break unit identity.
-    """
-    from backend.models import SerializedItem, StockItemBatch
+
+async def _merge_load(db, current, data):
+    """The target and sources (this shop's), checked; 400/404 as the merge always answered."""
     if not data.source_ids:
         raise HTTPException(400, "Pick at least one product to merge in")
     if len(data.source_ids) > 9:
         raise HTTPException(400, "You can merge at most 10 products at once")
     if data.target_id in data.source_ids:
         raise HTTPException(400, "The target can't also be a source")
-
+    if len(set(data.source_ids)) != len(data.source_ids):
+        raise HTTPException(400, "Each product can be picked once")
     target = (await db.execute(select(Part).where(
         Part.id == data.target_id, Part.org_id == current.org_id))).scalar_one_or_none()
     if not target:
         raise HTTPException(404, "Target product not found")
-    sources = (await db.execute(select(Part).where(
-        Part.id.in_(data.source_ids), Part.org_id == current.org_id))).scalars().all()
-    if len(sources) != len(data.source_ids):
+    found = {p.id: p for p in (await db.execute(select(Part).where(
+        Part.id.in_(data.source_ids), Part.org_id == current.org_id))).scalars().all()}
+    if len(found) != len(data.source_ids):
         raise HTTPException(404, "One or more source products not found")
+    return target, [found[i] for i in data.source_ids]
+
+
+def _merge_blocking(target, sources) -> list:
+    """Why these products can't be merged at all (the merge refuses; the preview says why)."""
+    out = []
+    for s in sources:
+        if bool(s.serialized) != bool(target.serialized):
+            out.append(f"{s.name}: serialized products can only be merged with serialized products.")
+        if (s.uom or "pcs") != (target.uom or "pcs"):
+            out.append(f"{s.name}: counted in a different unit ({s.uom or 'pcs'}, the target uses "
+                       f"{target.uom or 'pcs'}), so its stock can't be added up.")
+    return out
+
+
+def _num(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return v
+
+
+async def _merge_plan(db, current, target, sources) -> dict:
+    """Everything a merge would move or keep, read only (the preview, and the merge's own log)."""
+    from backend.models import (Bundle, BundleComponent, Location, Order, OrderLine, POLine, PriceType,
+                                PriceTypeItem, ProductBarcode, PurchaseOrder, Sale, SaleLine,
+                                StockItemBatch, StockReservation, Warehouse)
+    sids = [s.id for s in sources]
+    all_ids = [target.id, *sids]
+    org = current.org_id
+
+    async def count(stmt):
+        return int((await db.execute(stmt)).scalar() or 0)
+
+    # stock per place (location + warehouse)
+    rows = (await db.execute(select(StockLevel.part_id, StockLevel.location_id, StockLevel.warehouse_id,
+                                    StockLevel.qty_available).where(StockLevel.part_id.in_(all_ids)))).all()
+    places: dict = {}
+    for pid, loc, wh, qty in rows:
+        p = places.setdefault((loc, wh), {"location_id": loc, "warehouse_id": wh,
+                                          "target_qty": 0.0, "moving_qty": 0.0})
+        p["target_qty" if pid == target.id else "moving_qty"] += float(qty or 0)
+    loc_names = await names_by_id(db, Location.id, Location.name, {k[0] for k in places if k[0]})
+    wh_names = await names_by_id(db, Warehouse.id, Warehouse.name, {k[1] for k in places if k[1]})
+    stock = []
+    for (loc, wh), p in sorted(places.items(), key=lambda kv: (loc_names.get(kv[0][0]) or "", wh_names.get(kv[0][1]) or "")):
+        p["target_qty"], p["moving_qty"] = round(p["target_qty"], 4), round(p["moving_qty"], 4)
+        p["after_qty"] = round(p["target_qty"] + p["moving_qty"], 4)
+        p["place"] = " · ".join(x for x in (loc_names.get(loc), wh_names.get(wh)) if x) or "Stock"
+        stock.append(p)
+    total = round(sum(p["after_qty"] for p in stock), 4)
+
+    open_pos = select(PurchaseOrder.id).where(PurchaseOrder.org_id == org, PurchaseOrder.status.not_in(_OPEN_PO))
+    closed_pos = select(PurchaseOrder.id).where(PurchaseOrder.org_id == org, PurchaseOrder.status.in_(_OPEN_PO))
+    org_orders = select(Order.id).where(Order.org_id == org)
+    org_sales = select(Sale.id).where(Sale.org_id == org)
+    org_bundles = select(Bundle.id).where(Bundle.org_id == org)
+
+    # price lists: a source's price moves unless the target already has one in that list (a conflict)
+    items = (await db.execute(select(PriceTypeItem).where(
+        PriceTypeItem.org_id == org, PriceTypeItem.item_type == "product",
+        PriceTypeItem.item_id.in_(all_ids)))).scalars().all()
+    tgt_price = {i.price_type_id: i for i in items if i.item_id == target.id}
+    pt_names = await names_by_id(db, PriceType.id, PriceType.name, {i.price_type_id for i in items})
+    names = {s.id: s.name for s in sources}
+    price_moves, price_clash = [], {}
+    for i in items:
+        if i.item_id == target.id:
+            continue
+        if i.price_type_id in tgt_price or any(m.price_type_id == i.price_type_id for m in price_moves):
+            price_clash.setdefault(i.price_type_id, []).append({"id": i.item_id, "name": names.get(i.item_id),
+                                                                "value": _num(i.price)})
+        else:
+            price_moves.append(i)
+
+    conflicts = []
+    for field, label in _MERGE_FIELDS:
+        tv = getattr(target, field, None)
+        diff = [{"id": s.id, "name": s.name, "value": _num(getattr(s, field, None))} for s in sources
+                if getattr(s, field, None) not in (None, "", 0) and _num(getattr(s, field, None)) != _num(tv)]
+        if diff and tv not in (None, "", 0):
+            conflicts.append({"field": field, "label": label, "kept": _num(tv), "target": _num(tv), "sources": diff})
+    for ptid, srcs in price_clash.items():
+        kept = tgt_price.get(ptid)
+        conflicts.append({"field": "price_list", "label": f"Price in {pt_names.get(ptid) or 'price list'}",
+                          "kept": _num(kept.price) if kept else _num([m for m in price_moves if m.price_type_id == ptid][0].price),
+                          "target": _num(kept.price) if kept else None, "sources": srcs})
+
+    fills = []
+    for field in ("sku", "barcode", "brand", "category", "code"):
+        if not getattr(target, field, None):
+            src = next((s for s in sources if getattr(s, field, None)), None)
+            if src:
+                fills.append({"field": field, "value": getattr(src, field), "from": src.name})
+
+    barcodes = sorted({b for (b,) in (await db.execute(select(ProductBarcode.barcode).where(
+        ProductBarcode.part_id.in_(sids)))).all() if b} | {s.barcode for s in sources if s.barcode})
+
+    moves = {
+        "stock_rows": sum(1 for pid, *_ in rows if pid != target.id),
+        "job_lines": await count(select(func.count()).select_from(OrderLine).where(
+            OrderLine.kind == "product", OrderLine.ref_id.in_(sids), OrderLine.order_id.in_(org_orders))),
+        "sale_lines": await count(select(func.count()).select_from(SaleLine).where(
+            SaleLine.kind == "product", SaleLine.ref_id.in_(sids), SaleLine.sale_id.in_(org_sales))),
+        "po_lines": await count(select(func.count()).select_from(POLine).where(
+            POLine.part_id.in_(sids), POLine.po_id.in_(open_pos))),
+        "serials": await count(select(func.count()).select_from(SerializedItem).where(SerializedItem.part_id.in_(sids))),
+        "batches": await count(select(func.count()).select_from(StockItemBatch).where(StockItemBatch.part_id.in_(sids))),
+        "reservations": await count(select(func.count()).select_from(StockReservation).where(
+            StockReservation.org_id == org, StockReservation.part_id.in_(sids))),
+        "kit_components": await count(select(func.count()).select_from(BundleComponent).where(
+            BundleComponent.ref_type == "product", BundleComponent.ref_id.in_(sids),
+            BundleComponent.bundle_id.in_(org_bundles))),
+        "prices": len(price_moves),
+        "barcodes": len(barcodes),
+    }
+    # history that stays on the archived source (received or cancelled POs)
+    kept = {"closed_po_lines": await count(select(func.count()).select_from(POLine).where(
+        POLine.part_id.in_(sids), POLine.po_id.in_(closed_pos)))}
+    blocking = _merge_blocking(target, sources)
+    return {
+        "target": {"id": target.id, "name": target.name, "sku": target.sku},
+        "sources": [{"id": s.id, "name": s.name, "sku": s.sku} for s in sources],
+        "stock": stock, "stock_total_before": total, "stock_total_after": total,
+        "moves": moves, "kept_on_source": kept, "barcodes": barcodes,
+        "conflicts": conflicts, "fills": fills, "blocking": blocking, "can_merge": not blocking,
+        "_price_moves": [i.id for i in price_moves],
+    }
+
+
+@router.post("/parts/merge/preview")
+async def merge_parts_preview(
+    data: MergeIn,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_merge_products")),
+):
+    """P2-05: what merging these products would do, changing nothing. The merge has no undo, so
+    the screen shows this (stock per place, lines, serials, prices, barcodes, conflicts) and asks
+    to confirm before calling /parts/merge."""
+    target, sources = await _merge_load(db, current, data)
+    plan = await _merge_plan(db, current, target, sources)
+    plan.pop("_price_moves")
+    return plan
+
+
+@router.post("/parts/merge")
+async def merge_parts(
+    data: MergeIn,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_merge_products")),
+):
+    """Merge duplicate products into one (Orderry: up to 10 at a time). One transaction, logged
+    (product.merge); there is no undo, so the screen previews it first (/parts/merge/preview).
+
+    Stock levels, movements, serialized units and batches are re-pointed at the
+    target; empty fields on the target are filled from the sources (first non-empty
+    wins) so nothing is silently lost. Sources are deactivated rather than deleted,
+    keeping historical documents intact. A serialized product can only be merged
+    with another serialized product — mixing the two would break unit identity.
+    P2-05: nor can products counted in different units; job and sale lines, open PO lines and
+    price-list prices (where the target has none in that list) follow the source too.
+    """
+    from backend.models import SerializedItem, StockItemBatch
+    target, sources = await _merge_load(db, current, data)
     for s in sources:
         if s.serialized != target.serialized:
             raise HTTPException(
                 400, "Serialized products can only be merged with serialized products")
+    blocking = _merge_blocking(target, sources)
+    if blocking:
+        raise HTTPException(409, " ".join(blocking))
 
     # Audit INV-04: lock every product in the merge (id order, as receipts do) and their stock rows,
     # so a sale or receipt can't change them between the read below and the fold.
@@ -2780,6 +2945,8 @@ async def merge_parts(
         await db.refresh(p)
     await db.execute(select(StockLevel.id).where(StockLevel.part_id.in_(all_ids))
                      .order_by(StockLevel.id).with_for_update())
+    # P2-05: what moves, read under the locks (the log records it; the price-list moves come from it)
+    plan = await _merge_plan(db, current, target, sources)
 
     # The merged product's average is the qty-weighted mean of everything on hand (the source's
     # units used to be revalued at the target's average).
@@ -2869,14 +3036,35 @@ async def merge_parts(
         moved["job_lines"] += (await db.execute(_upd(OrderLine).where(
             OrderLine.kind == "product", OrderLine.ref_id == s.id, OrderLine.order_id.in_(org_orders))
             .values(ref_id=target.id).execution_options(synchronize_session=False))).rowcount or 0
+        # P2-05: till sales follow too (a return gives the unit back to the target, like job lines)
+        from backend.models import Sale, SaleLine
+        org_sales = select(Sale.id).where(Sale.org_id == current.org_id)
+        moved["sale_lines"] = moved.get("sale_lines", 0) + ((await db.execute(_upd(SaleLine).where(
+            SaleLine.kind == "product", SaleLine.ref_id == s.id, SaleLine.sale_id.in_(org_sales))
+            .values(ref_id=target.id).execution_options(synchronize_session=False))).rowcount or 0)
         # Q1: the merge itself is on the target's movement history (no qty: the stock moved with
         # the source's own movements, re-pointed above)
         db.add(StockMovement(part_id=target.id, location_id=(await _first_location(db, target.id, current.org_id)),
                              movement_type="merge", qty=0, ref_type="part_merge", ref_id=s.id,
                              created_by_id=current.id))
 
+    # P2-05: price-list prices move where the target has none in that list; a clashing source price
+    # stays on the archived source (the target's is kept, the preview showed it as a conflict)
+    if plan["_price_moves"]:
+        from backend.models import PriceTypeItem
+        moved["prices"] = (await db.execute(_upd(PriceTypeItem).where(
+            PriceTypeItem.org_id == current.org_id, PriceTypeItem.id.in_(plan["_price_moves"]))
+            .values(item_id=target.id).execution_options(synchronize_session=False))).rowcount or 0
+
     if new_avg is not None:
         target.avg_cost = new_avg
+    from backend.services.audit import record as _audit
+    await _audit(db, org_id=current.org_id, actor_id=current.id, action="product.merge",
+                 entity_type="part", entity_id=target.id,
+                 diff={"target": {"id": target.id, "name": target.name},
+                       "sources": [{"id": x["id"], "name": x["name"], "sku": x["sku"]} for x in plan["sources"]],
+                       "moved": moved, "stock_total": plan["stock_total_before"],
+                       "conflicts": [{"field": c["field"], "kept": c["kept"]} for c in plan["conflicts"]]})
     await db.commit()
     return {"ok": True, "target_id": target.id, "merged": len(sources), "moved": moved}
 
