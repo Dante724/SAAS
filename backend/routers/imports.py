@@ -87,6 +87,11 @@ async def export(kind: str, fmt: str = Query("xlsx", pattern="^(xlsx|csv)$"),
     body, mime, name, n = await importer.export(db, current, kind, fmt)
     from backend.services.whole_export import logged_export
     noun = importer.KINDS[kind].noun
+    # P2-02's run record, kind "export": the export shows in the Activity log (nothing to undo).
+    # logged_export commits it with the activity row.
+    from backend.models import BulkRun
+    db.add(BulkRun(org_id=current.org_id, actor_id=current.id, kind="export", status="done", entity_type=noun,
+                   action="export", value=fmt, total_count=n, done_count=n, undoable=False))
     await logged_export(db, current, action=f"{noun}.export", entity_type=noun, what=kind, counts={kind: n})
     return Response(body, media_type=mime, headers={"Content-Disposition": f'attachment; filename="{name}"'})
 

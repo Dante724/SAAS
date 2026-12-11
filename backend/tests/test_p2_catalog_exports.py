@@ -374,3 +374,22 @@ async def test_reimport_never_puts_one_identifier_on_two_records(client, db):
     svc = await _services(db, org)
     assert sum(1 for v in svc.values() if v.name == "Glass fit") <= 1
     assert sum(1 for v in svc.values() if v.barcode == "BC-9") <= 1
+
+
+async def test_an_export_is_a_run_in_the_activity_log(client, db):
+    """Each export is recorded as a bulk run of kind "export" (no undo: nothing changed)."""
+    from backend.models import BulkRun
+    H, org = await _shop(client)
+    await _service(client, H, name="Screen fit")
+    await _service(client, H, name="Battery swap")
+    await _export(client, H, "services", "csv")
+    runs = (await db.execute(select(BulkRun).where(BulkRun.org_id == org))).scalars().all()
+    assert [(r.kind, r.entity_type, r.action, r.done_count, r.undoable) for r in runs] == \
+        [("export", "service", "export", 2, False)]
+    items = (await client.get("/api/bulk-runs", headers=H)).json()["items"]
+    assert [(i["kind"], i["title"], i["can_undo"]) for i in items] == [("export", "Exported 2 services", False)]
+    one = await client.get(f"/api/bulk-runs/{items[0]['id']}", headers=H)
+    assert one.status_code == 200, one.text
+    assert (await client.post(f"/api/bulk-runs/{items[0]['id']}/undo", headers=H)).status_code in (400, 409)
+    H2, _ = await _shop(client)
+    assert (await client.get("/api/bulk-runs", headers=H2)).json()["items"] == []

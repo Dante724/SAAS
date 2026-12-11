@@ -194,8 +194,10 @@ _TITLES = {
     "restore": "Restored {n}",
     "create_invoice": "Invoiced {n}",
     "group_invoice": "Put {n} on group invoices",
+    "export": "Exported {n}",
 }
-_NOUN = {"order": ("work order", "work orders")}
+_NOUN = {"order": ("work order", "work orders"), "service": ("service", "services"),
+         "asset": ("asset", "assets")}
 
 
 def title(run) -> str:
