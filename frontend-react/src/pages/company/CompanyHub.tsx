@@ -150,12 +150,11 @@ function Dashboard() {
   const [feedShowAll, setFeedShowAll] = useState(false);
   const toggleFeed = () => setFeedOpen((o) => { const n = !(o ?? true); try { localStorage.setItem("ros_feed_open", n ? "1" : "0"); } catch { /* ignore */ } return n; });
   const FEED_CAP = 5;
-  // Colour only on the small icon, so urgency reads at a glance without a rainbow of boxes.
   const feedTone: Record<string, string> = {
-    danger: "text-rose-600",
-    warning: "text-amber-600",
-    success: "text-emerald-600",
-    info: "text-ink-tertiary",
+    danger: "bg-rose-50 text-rose-600 border-rose-100",
+    warning: "bg-amber-50 text-amber-600 border-amber-100",
+    success: "bg-emerald-50 text-emerald-600 border-emerald-100",
+    info: "bg-blue-50 text-primary border-blue-100",
   };
   const k = d?.kpis ?? {}, t = d?.today ?? {}, m = d?.monthly ?? {};
   const isZero = (n?: number) => !n;
@@ -197,8 +196,8 @@ function Dashboard() {
             <h3 className="text-sm font-semibold text-ink-primary">Needs you</h3>
           </div>
           {feedOpen !== false && (
-            <div className="mt-2 divide-y divide-slate-100" aria-hidden>
-              {[0, 1, 2].map((i) => <div key={i} className="h-[46px] px-1 flex items-center gap-3"><span className="sk w-5 h-5" /><span className="sk h-3.5 w-48 max-w-[50%]" /></div>)}
+            <div className="space-y-1.5 mt-2.5" aria-hidden>
+              {[0, 1, 2].map((i) => <div key={i} className="h-[46px] rounded-xl border border-slate-200/70 px-3 flex items-center gap-3"><span className="sk w-7 h-7" /><span className="sk h-3.5 w-48 max-w-[50%]" /></div>)}
             </div>
           )}
         </div>
@@ -213,24 +212,24 @@ function Dashboard() {
               className="w-full flex items-center gap-2 py-0.5 text-left focus:outline-none">
               <M n={expanded ? "expand_more" : "chevron_right"} c="text-ink-tertiary text-base" />
               <h3 className="text-sm font-semibold text-ink-primary">Needs you</h3>
-              {n > 0 && <span className="text-sm font-medium tabular-nums text-ink-tertiary">{n}</span>}
+              {n > 0 && <span className="text-[11px] font-bold bg-rose-100 text-rose-600 rounded-full px-1.5 py-0.5 leading-none">{n}</span>}
               {feed.ok && <span className="text-[11px] font-semibold text-emerald-600 flex items-center gap-1"><M n="check_circle" c="text-xs" />All caught up</span>}
             </button>
             {expanded && (
               feed.ok ? (
                 <div className="flex items-center gap-2 text-sm text-ink-tertiary py-2 mt-1"><M n="check_circle" c="text-base text-emerald-500" />Nothing needs attention right now.</div>
               ) : (
-                <div className="mt-2 divide-y divide-slate-100">
+                <div className="space-y-1.5 mt-2.5">
                   {shown.map((it) => {
                     const a = FEED_ACTIONS[it.key] || { label: "Review", icon: "chevron_right" };
                     return (
                       <div key={it.key}
-                        className="group w-full flex items-center gap-3 px-1 py-2.5 transition-colors">
-                        <span className={`w-5 flex items-center justify-center shrink-0 ${feedTone[it.kind] || feedTone.info}`}><M n={it.icon} c="text-base" /></span>
-                        <button onClick={() => navigate(it.to)} className="flex-1 py-1 text-sm font-medium text-ink-primary text-left group-hover:text-primary focus:outline-none">{it.title}</button>
+                        className="w-full flex items-center gap-3 rounded-xl border border-slate-200/70 hover:border-primary/50 hover:bg-blue-50/30 px-3 py-2 transition-all">
+                        <span className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 ${feedTone[it.kind] || feedTone.info}`}><M n={it.icon} c="text-sm" /></span>
+                        <button onClick={() => navigate(it.to)} className="flex-1 py-1 text-sm font-medium text-ink-primary text-left focus:outline-none">{it.title}</button>
                         <button onClick={() => navigate(it.to)}
-                          className="shrink-0 inline-flex items-center h-8 px-3 text-xs font-semibold rounded-lg border border-slate-200 bg-white text-ink-secondary hover:text-ink-primary hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
-                          {a.label}
+                          className={`shrink-0 inline-flex items-center gap-1 text-xs font-semibold rounded-full border px-2.5 py-1 ${feedTone[it.kind] || feedTone.info} hover:brightness-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40`}>
+                          <M n={a.icon} c="text-sm" />{a.label}
                         </button>
                       </div>
                     );
