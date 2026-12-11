@@ -4791,6 +4791,55 @@ class IdempotencyRecord(OrgScoped, Base):
     __table_args__ = (UniqueConstraint("org_id", "key", name="uq_idempotency_org_key"),)
 
 
+class BulkRun(OrgScoped, Base):
+    """One bulk run (P2-02): who changed what on how many records, what its preview said, and
+    whether it can still be undone. Runs are synchronous and capped at 500 rows; the per-row old
+    and new values live in bulk_run_rows. kind: bulk | export | import."""
+    __tablename__ = "bulk_runs"
+    __table_args__ = (
+        Index("ix_bulk_runs_org_created", "org_id", "created_at"),
+        CheckConstraint("kind IN ('bulk','export','import')", name="kind_valid"),
+    )
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
+    actor_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id", ondelete="SET NULL"))
+    kind: Mapped[str] = mapped_column(String(10), default="bulk", server_default="bulk")
+    entity_type: Mapped[str] = mapped_column(String(30), default="order", server_default="order")
+    action: Mapped[str] = mapped_column(String(30))
+    value: Mapped[Optional[str]] = mapped_column(String(100))
+    label: Mapped[Optional[str]] = mapped_column(String(200))        # readable value: "Ready", "Anna"
+    reason: Mapped[Optional[str]] = mapped_column(String(500))
+    request_id: Mapped[Optional[str]] = mapped_column(String(64))    # the audit rows of this run
+    total_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    done_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    skipped_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    preview: Mapped[Optional[dict]] = mapped_column(JSON)            # the dry-run result it ran after
+    silent: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())   # no customer messages
+    undoable: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    undo_until: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    undone_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    undone_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id", ondelete="SET NULL"))
+    undo_result: Mapped[Optional[dict]] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+
+
+class BulkRunRow(OrgScoped, Base):
+    """One record of a bulk run: its value before and after (the undo value), and what happened
+    to it in the run and in the undo."""
+    __tablename__ = "bulk_run_rows"
+    __table_args__ = (Index("ix_bulk_run_rows_run", "run_id"),)
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
+    run_id: Mapped[str] = mapped_column(String, ForeignKey("bulk_runs.id", ondelete="CASCADE"))
+    entity_id: Mapped[str] = mapped_column(String)
+    old_value: Mapped[Optional[str]] = mapped_column(String(100))
+    new_value: Mapped[Optional[str]] = mapped_column(String(100))
+    outcome: Mapped[str] = mapped_column(String(10), default="done", server_default="done")   # done | skipped
+    reason: Mapped[Optional[str]] = mapped_column(String(300))
+    undo_outcome: Mapped[Optional[str]] = mapped_column(String(10))                            # restored | skipped
+    undo_reason: Mapped[Optional[str]] = mapped_column(String(300))
+
+
 class MessageHandoff(OrgScoped, Base):
     """A text or WhatsApp a staff member opened on their own phone from Tekly Go. Tekly fills in
     the message; the phone's own SMS/WhatsApp app sends it after the person taps Send, so Tekly

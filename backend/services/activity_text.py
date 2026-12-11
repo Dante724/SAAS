@@ -120,6 +120,7 @@ _BULK_VERBS = {   # F1: the one summary line of a bulk run (services/bulk_log.re
     "set_status": "moved {jobs} to {label}",
     "create_invoice": "invoiced {jobs}",
     "group_invoice": "put {jobs} on group invoices",
+    "undo": "undid \"{label}\" on {jobs}",          # P2-03: the undo of a bulk run
 }
 
 
