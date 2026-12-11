@@ -58,7 +58,11 @@ export function money(n?: number, sym?: string, cents = false) {
   const v = n ?? 0;
   const s = sym ?? _sym;
   // The sign goes before the symbol: "−₹135", never "₹-135".
-  return `${v < 0 ? "−" : ""}${s}${symbolGap(s)}${Math.abs(v).toLocaleString(loc, cents ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : undefined)}`;
+  // Whole amounts stay short ("₹18,000"); an amount with paise or cents always shows both digits
+  // ("₹129,959.50", never "₹129,959.5").
+  const a = Math.abs(v);
+  const two = cents || Math.round(a * 100) % 100 !== 0;
+  return `${v < 0 ? "−" : ""}${s}${symbolGap(s)}${a.toLocaleString(loc, two ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : { maximumFractionDigits: 0 })}`;
 }
 // Same rule as the backend's format_money: a letter-only symbol longer than one character
 // ("CHF", "kr", "AED") reads as a word, so it gets a space: "CHF 1,250", but "$1,250", "R$1,250".
