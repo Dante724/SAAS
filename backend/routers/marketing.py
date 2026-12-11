@@ -125,3 +125,95 @@ async def put_settings(data: SettingsIn, db: AsyncSession = Depends(get_db),
     row.config = cfg
     await db.commit()
     return await _settings_out(db, current.org_id)
+
+
+# ── P3-08: the Marketing report and campaign spend ───────────────────────────
+REPORT_PERM = "can_view_cashflow"     # the same right as Reports > Job profitability
+SPEND_PERM = "can_create_expenses"    # "Record expenses": adding or removing what was spent
+
+
+@router.get("/report")
+async def marketing_report(
+    date_from: Optional[str] = None, date_to: Optional[str] = None, location_id: Optional[str] = None,
+    db: AsyncSession = Depends(get_db), current: Employee = Depends(require_perm(REPORT_PERM)),
+):
+    """Jobs, revenue and profit per source and campaign, with spend and cost per job. Profit only
+    for people with "See profit" (and purchase prices); everyone else gets it greyed with the reason."""
+    from backend.routers.reports import _allowed_for, _report_window, _require_some
+    from backend.services import marketing_report as rep
+    from backend.services.auth import check_location_access, has_perm
+    from backend.services.dates import shop_tzname
+    from backend.services.redact import can_see_costs
+    tz = await shop_tzname(db, current.org_id, location_id)
+    df, dt = _report_window(date_from, date_to, tz)
+    allow = await _allowed_for(db, current)
+    _require_some(allow)
+    if location_id:
+        await check_location_access(db, current, location_id)
+    show = await has_perm(db, current, "can_see_profit") and await can_see_costs(db, current)
+    return await rep.build(db, current.org_id, df, dt, tz=tz, location_id=location_id, allowed_locations=allow,
+                           show_profit=show)
+
+
+class SpendIn(BaseModel):
+    month: str = Field(..., pattern=r"^\d{4}-\d{2}(-\d{2})?$")      # 2026-11 or any day in it
+    source: str = Field(..., min_length=1, max_length=100)
+    campaign: Optional[str] = Field(None, max_length=120)
+    amount: float = Field(..., ge=0, le=10_000_000)
+    note: Optional[str] = Field(None, max_length=200)
+
+
+def _ser_spend(s) -> dict:
+    return {"id": s.id, "month": s.month.isoformat()[:7], "source": s.source, "campaign": s.campaign,
+            "amount": float(s.amount or 0), "note": s.note}
+
+
+@router.get("/spend")
+async def list_spend(date_from: Optional[str] = None, date_to: Optional[str] = None,
+                     db: AsyncSession = Depends(get_db), current: Employee = Depends(require_perm(REPORT_PERM))):
+    from backend.routers.reports import _report_window
+    from backend.services import marketing_report as rep
+    from backend.services.dates import shop_tzname
+    tz = await shop_tzname(db, current.org_id, None)
+    df, dt = _report_window(date_from, date_to, tz)
+    return {"items": [_ser_spend(s) for s in await rep.spend_in(db, current.org_id, df, dt, tz)]}
+
+
+@router.post("/spend", status_code=201)
+async def add_spend(data: SpendIn, db: AsyncSession = Depends(get_db),
+                    current: Employee = Depends(require_perm(SPEND_PERM))):
+    """What the shop spent on a source (and campaign) in a month."""
+    from datetime import date as _date
+    from decimal import Decimal
+
+    from fastapi import HTTPException
+
+    from backend.models import MarketingSpend
+    try:
+        y, m = int(data.month[:4]), int(data.month[5:7])
+        month = _date(y, m, 1)
+    except ValueError:
+        raise HTTPException(422, "Use a month like 2026-11")
+    # one of the shop's Lead sources, spelled the list's way: a typo would make its own report row
+    from backend.routers.directories import DEFAULT_ITEMS
+    sources = await mk.list_values(db, current.org_id, "lead_source") or DEFAULT_ITEMS["lead_source"]
+    source = mk._match(data.source.strip(), sources)
+    if not source:
+        raise HTTPException(422, "Pick a source from your Lead sources list")
+    row = MarketingSpend(org_id=current.org_id, month=month, source=source,
+                         campaign=(data.campaign or "").strip() or None, amount=Decimal(str(round(data.amount, 2))),
+                         note=(data.note or "").strip() or None, created_by_id=current.id)
+    db.add(row)
+    await db.commit()
+    return _ser_spend(row)
+
+
+@router.delete("/spend/{spend_id}")
+async def delete_spend(spend_id: str, db: AsyncSession = Depends(get_db),
+                       current: Employee = Depends(require_perm(SPEND_PERM))):
+    from backend.models import MarketingSpend
+    from backend.services.owned import get_owned_or_404
+    row = await get_owned_or_404(db, MarketingSpend, spend_id, current.org_id, "Spend entry")
+    await db.delete(row)
+    await db.commit()
+    return {"ok": True}
