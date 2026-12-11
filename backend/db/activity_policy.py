@@ -50,6 +50,8 @@ SKIP_TABLES: dict[str, str] = {
     "user_prefs": "a person's own screen preferences",
     "saved_filters": "a person's own saved filters",
     "idempotency_records": "retry de-duplication",
+    "bulk_runs": "the bulk-run record; its summary row (order.bulk) and each job's change are recorded",
+    "bulk_run_rows": "per-job undo values of a bulk run; each job's change is recorded",
     "api_idempotency_keys": "API retry de-duplication",
     "webhook_deliveries": "outbound webhook delivery attempts",
     "payment_webhook_events": "provider event de-duplication",

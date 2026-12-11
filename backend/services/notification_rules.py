@@ -350,9 +350,15 @@ async def queue_order_event(db: AsyncSession, *, org_id: str, order_id: str, eve
     mark = len(push_later) if push_later is not None else 0
     try:
         async with db.begin_nested():
-            res = await evaluate(db, org_id=org_id, order_id=order_id, event=event,
-                                 status_key=status_key, commit=False) or {}
-            if legacy_trigger and not res.get("matched"):
+            # P2-02: "change without messaging" on a bulk run (and every undo) queues no customer
+            # messages for this request; staff alerts still go.
+            from backend.services.bulk_runs import customer_messages_off
+            if customer_messages_off.get():
+                res = {"silenced": True}
+            else:
+                res = await evaluate(db, org_id=org_id, order_id=order_id, event=event,
+                                     status_key=status_key, commit=False) or {}
+            if legacy_trigger and not res.get("matched") and not res.get("silenced"):
                 from backend.services.notifications import dispatch_order_notifications
                 res["legacy_queued"] = await dispatch_order_notifications(
                     db, org_id=org_id, order_id=order_id, trigger_event=legacy_trigger,
