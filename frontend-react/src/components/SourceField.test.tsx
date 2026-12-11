@@ -62,6 +62,16 @@ describe("SourceField", () => {
     expect(screen.getByLabelText("Medium")).toHaveValue("cpc");
   });
 
+  it("lets a client's first source through with the client-edit right, not a change", () => {
+    perms.create = false;
+    const { unmount } = render(<SourceField entity="client" id="c1" value={null} firstRight="can_create_clients" />);
+    expect(screen.getByRole("button", { name: "Edit source" })).toBeEnabled();
+    unmount();
+    render(<SourceField entity="client" id="c1" value={yelp} firstRight="can_create_clients" />);
+    expect(screen.getByRole("button", { name: "Edit source" })).toBeDisabled();
+    expect(screen.getByText(NO_RIGHT)).toBeInTheDocument();
+  });
+
   it("is greyed with the reason without the Create tickets right", () => {
     perms.create = false;
     render(<SourceField entity="client" id="c1" value={null} />);

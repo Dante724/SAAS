@@ -17,9 +17,9 @@ const reply = (body: unknown) => ({ ok: true, status: 200, headers: new Headers(
 
 function Where() { const l = useLocation(); return <div data-testid="where">{l.pathname + l.search}</div>; }
 
-function open() {
+function open(extra: Record<string, unknown> = {}) {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
-    if (/\/clients\/c1$/.test(url)) return reply({ id: "c1", name: "Ana Diaz", balance: 0, order_count: 1 });
+    if (/\/clients\/c1$/.test(url)) return reply({ id: "c1", name: "Ana Diaz", balance: 0, order_count: 1, ...extra });
     if (url.includes("/orders?client_id=c1")) return reply({ items: [{ id: "o9", order_number: "WO-00009", status: "in_repair", total: 50 }] });
     return reply({ items: [] });
   }));
@@ -31,6 +31,17 @@ function open() {
 afterEach(() => { vi.unstubAllGlobals(); denied = []; });
 
 describe("ClientDrawer", () => {
+  it("says a contact was created from a call from created_from, not the lead source", async () => {
+    open({ created_from: "call", source: "Yelp" });
+    expect(await screen.findByText("Created from call")).toBeInTheDocument();
+  });
+
+  it("lets staff without Create tickets record a first lead source", async () => {
+    denied = ["can_create_tickets"];
+    open({ marketing: { source: null, campaign: null, medium: null } });
+    expect(await screen.findByRole("button", { name: "Edit source" })).toBeEnabled();
+  });
+
   it("offers a new estimate next to a new work order", async () => {
     open();
     fireEvent.click(await screen.findByRole("button", { name: /New estimate/ }));

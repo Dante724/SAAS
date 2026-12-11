@@ -218,7 +218,7 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
                 phone: { half: true, el: <F l="Phone number" v={c.phone || ""} /> },
                 email: { half: true, el: <F l="Email address" v={c.email || ""} /> },
                 // P3-09: one compact field; a change is a logged correction (saved on its own)
-                source: { half: true, el: <SourceField entity="client" id={clientId} label={<>Lead source{reqStar(layout, "source")}</>}
+                source: { half: true, el: <SourceField entity="client" id={clientId} firstRight="can_create_clients" label={<>Lead source{reqStar(layout, "source")}</>}
                   value={(c as any).marketing || { source: source || null, campaign: null, medium: null }} onSaved={(m) => setSource(m.source || "")} /> },
                 loyalty_tier: { half: true, el: <F l="Loyalty tier" v={c.loyalty_tier || ""} /> },
                 discount_card: { half: true, el: <F l="Discount card or member ID" v={c.discount_card || ""} /> },

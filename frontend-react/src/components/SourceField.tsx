@@ -1,7 +1,8 @@
 // P3-09 — where the customer came from, as one compact field on the job, client and inquiry
 // screens: "Google Maps · Spring promo" with an Edit button. The value is recorded by itself (P3-06,
 // P3-07); a change here is a correction: it needs the "Create tickets" right and goes to the
-// activity log. Without the right the field is greyed with the reason, never hidden.
+// activity log. A client's FIRST source is simply recorded with the client-edit right (firstRight),
+// as on the client form. Without the right the field is greyed with the reason, never hidden.
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import { useMe } from "../context/Me";
@@ -29,12 +30,14 @@ export function describeSource(m: Marketing | null | undefined, withMedium = fal
   return [m.source, m.campaign, withMedium ? m.medium : null].filter(Boolean).join(" · ");
 }
 
-export default function SourceField({ entity, id, value, onSaved, label = "Source" }: {
+export default function SourceField({ entity, id, value, onSaved, label = "Source", firstRight }: {
   entity: SourceEntity; id: string; value?: Marketing | null; onSaved?: (m: Marketing) => void; label?: React.ReactNode;
+  /** the right that may record a FIRST source (clients: "can_create_clients"); a change always needs Create tickets */
+  firstRight?: string;
 }) {
   const { can } = useMe();
-  const allowed = can("can_create_tickets");
   const [cur, setCur] = useState<Marketing>(value || EMPTY);
+  const allowed = can("can_create_tickets") || (!!firstRight && !cur.source && can(firstRight));
   const [draft, setDraft] = useState<Marketing | null>(null);
   const [medium, setMedium] = useState(false);
   const [err, setErr] = useState("");
