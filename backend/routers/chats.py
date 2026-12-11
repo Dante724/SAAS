@@ -128,9 +128,9 @@ async def thread_messages(
 
 TIMELINE_NOTES = 100
 # Owner decision 2026-12-11: migration ch02 copied each job's manager note into a team note with
-# this id prefix and no author; it shows as "Team note · Moved from manager notes".
+# this id prefix and no author; it shows as "Team note · From manager notes".
 MOVED_NOTE_PREFIX = "mgrnote-"
-MOVED_NOTE_LABEL = "Moved from manager notes"
+MOVED_NOTE_LABEL = "From manager notes"
 
 
 def _ser_message(m: ChatMessage, names: dict, can_delete: Optional[bool] = None) -> dict:

@@ -641,7 +641,7 @@ def test_ch01_up_down_up_postgres():
 # ch02 copies each job's non-empty manager note into one team note on that job (author none,
 # dated at the job's last change), once. The old column stays for its other readers.
 
-MOVED_LABEL = "Moved from manager notes"
+MOVED_LABEL = "From manager notes"
 
 
 def _ch02_round_trip(alembic, rows, execute, insert_order):

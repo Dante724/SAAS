@@ -25,7 +25,7 @@ describe("Job notes section", () => {
   });
 
   it("labels a note copied from the old manager notes", () => {
-    render(<TeamNoteEntry note={{ id: "mgrnote-o1", body: "Board-level repair", author: "Moved from manager notes" }} />);
-    expect(screen.getByTestId("team-note")).toHaveTextContent("Team note · Moved from manager notes");
+    render(<TeamNoteEntry note={{ id: "mgrnote-o1", body: "Board-level repair", author: "From manager notes" }} />);
+    expect(screen.getByTestId("team-note")).toHaveTextContent("Team note · From manager notes");
   });
 });

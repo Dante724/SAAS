@@ -17,12 +17,12 @@ export function TeamNoteEntry({ note, onDelete }: { note: TeamNote; onDelete?: (
   return (
     <div data-testid="team-note" className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2">
       <div className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-800">
-        <M n="lock" c="text-xs" />
-        <span>Team note{note.author ? ` · ${note.author}` : ""}</span>
-        {note.created_at && <span className="ml-auto font-normal text-amber-700/80 tabular-nums">{fmtServerTime(note.created_at)}</span>}
+        <M n="lock" c="text-xs shrink-0" />
+        <span className="min-w-0 truncate" title={note.author ? `Team note · ${note.author}` : undefined}>Team note{note.author ? ` · ${note.author}` : ""}</span>
+        {note.created_at && <span className="ml-auto shrink-0 whitespace-nowrap font-normal text-amber-700/80 tabular-nums">{fmtServerTime(note.created_at)}</span>}
         {onDelete && (
           <button type="button" onClick={onDelete} aria-label="Delete note" title="Delete note"
-            className={`${note.created_at ? "" : "ml-auto "}-mr-1 grid h-6 w-6 place-items-center rounded-md text-amber-700/70 hover:bg-amber-100 hover:text-rose-700`}>
+            className={`${note.created_at ? "" : "ml-auto "}-mr-1 grid shrink-0 h-6 w-6 place-items-center rounded-md text-amber-700/70 hover:bg-amber-100 hover:text-rose-700`}>
             <M n="delete" c="text-xs" />
           </button>
         )}
