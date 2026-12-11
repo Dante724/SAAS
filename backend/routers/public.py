@@ -1042,7 +1042,6 @@ async def portal_order(token: str, order_id: str, request: Request, db: AsyncSes
         # An expired track link (owner decision 8) is not handed out: the portal hides the parts
         # that need it instead of offering buttons that answer 410.
         "public_token": None if await link_expired(db, order) else order.public_token,
-        "diagnosis": order.diagnosis,
         "warranty_until": order.warranty_until.isoformat() if order.warranty_until else None,
         "can_approve": payload["awaiting_approval"],
     })
