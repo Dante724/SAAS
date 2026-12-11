@@ -631,6 +631,9 @@ class Services(Kind):
             owner = ctx.data["by_barcode"].get(C.code_key(rec["barcode"])) if rec.get("barcode") else None
             if owner is not None and owner.id != row.target.id:
                 row.errors.append(f"Barcode {rec['barcode']} is already on the service “{owner.name}”")
+            named = ctx.data["by_name"].get(rec["name"].strip().lower()) if rec.get("name") else None
+            if named is not None and named.id != row.target.id:
+                row.errors.append(f"Another service is already called “{named.name}”")
         elif rec.get("barcode") and C.code_key(rec["barcode"]) in ctx.data["by_barcode"]:
             row.target, row.matched_on = ctx.data["by_barcode"][C.code_key(rec["barcode"])], "barcode"
         elif rec.get("name") and rec["name"].lower() in ctx.data["by_name"]:
@@ -638,8 +641,12 @@ class Services(Kind):
         row.label = rec.get("name") or (row.target.name if row.target is not None else "")
         if row.target is not None:
             ctx.claim("service", row.target.id, row, row.label)
+            if row.matched_on == "id" and rec.get("name") and rec["name"].strip().lower() != (row.target.name or "").strip().lower():
+                ctx.claim("service-name", rec["name"].lower(), row, f"Name {rec['name']}")
         elif rec.get("name"):
             ctx.claim("service-name", rec["name"].lower(), row, f"Name {rec['name']}")
+        if rec.get("barcode") and (row.target is None or C.code_key(rec["barcode"]) != C.code_key(row.target.barcode or "")):
+            ctx.claim("barcode", C.code_key(rec["barcode"]), row, f"Barcode {rec['barcode']}")
         _plan_category(ctx, row)
         values = {k: rec[k] for k in ("name", "unit", "price", "cost_price", "duration_min", "warranty_days",
                                       "barcode", "bookable", "flat_rate", "description") if k in rec}
@@ -777,6 +784,7 @@ class Assets(Kind):
         clients = (await ctx.db.execute(select(Client).where(Client.org_id == ctx.org.id))).scalars().all()
         ctx.data["c_phone"] = {C.digits(c.phone): c for c in clients if C.digits(c.phone)}
         ctx.data["c_email"] = {c.email.strip().lower(): c for c in clients if c.email}
+        ctx.data["c_by_id"] = {c.id: c for c in clients}
         ctx.data["ids"] = ids
         from backend.services import industry as ind
         ctx.data["template_key"] = ind.normalize_template_key(ctx.org.industry_template)
@@ -798,6 +806,10 @@ class Assets(Kind):
             row.target, row.matched_on = ctx.data["by_serial"][serial], "serial"
         if row.target is not None:
             ctx.claim("asset", row.target.id, row, rec.get(row.matched_on))
+            # a new IMEI/serial given by ID is this row's: another row may not take it too
+            for k, v in (("imei", imei), ("serial", serial)):
+                if v and v != ids.normalize(k, getattr(row.target, k)):
+                    ctx.claim(k, v, row, f"{'IMEI' if k == 'imei' else 'Serial'} {rec[k]}")
         elif imei:
             ctx.claim("imei", imei, row, f"IMEI {rec['imei']}")
         elif serial:
@@ -813,7 +825,15 @@ class Assets(Kind):
                 if warn:
                     row.warnings.append(warn)
         owner = None
-        if rec.get("owner_phone"):
+        # The asset's current owner wins when the row's phone/email is theirs: two clients can share
+        # a number (a family), and an unchanged re-import must never move the asset to the other.
+        current = ctx.data["c_by_id"].get(row.target.client_id) if row.target is not None and row.target.client_id else None
+        if current is not None and (
+                (rec.get("owner_phone") and C.digits(rec["owner_phone"]) == C.digits(current.phone)) or
+                (not rec.get("owner_phone") and rec.get("owner_email") and current.email and
+                 rec["owner_email"].strip().lower() == current.email.strip().lower())):
+            owner = current
+        elif rec.get("owner_phone"):
             owner = ctx.data["c_phone"].get(C.digits(rec["owner_phone"]))
             if owner is None:
                 row.errors.append(f"No client with phone {rec['owner_phone']} — import clients first")
@@ -1466,7 +1486,8 @@ async def export_columns(db, current, kind_key: str) -> list[F]:
     return cols
 
 
-async def _export_rows(db, org_id: str, kind_key: str, keys: list[str]) -> list[list]:
+async def _export_rows(db, current, kind_key: str, keys: list[str]) -> list[list]:
+    org_id = current.org_id
     if kind_key == "services":
         paths = {v[0]: v[1] for v in (await _category_paths(db, org_id, "service")).values()}
         recs = (await db.execute(select(Service).where(Service.org_id == org_id, Service.active == True)  # noqa: E712
@@ -1484,9 +1505,13 @@ async def _export_rows(db, org_id: str, kind_key: str, keys: list[str]) -> list[
         from sqlalchemy.orm import defer
         recs = (await db.execute(select(Device).where(Device.org_id == org_id).options(defer(Device.image_data))
                                  .order_by(Device.created_at, Device.id))).scalars().all()
+        # Owner phone/email only for clients this person may see (a role on "own contacts" gets
+        # blanks for the rest; a blank cell never changes the owner on re-import).
+        from backend.services.scoping import client_conds, scope_for
+        seen = client_conds(await scope_for(db, current))
         cids = {d.client_id for d in recs if d.client_id}
         owners = {c.id: c for c in (await db.execute(select(Client).where(
-            Client.org_id == org_id, Client.id.in_(cids)))).scalars().all()} if cids else {}
+            Client.org_id == org_id, Client.id.in_(cids), *seen))).scalars().all()} if cids else {}
 
         def value(d, k):
             owner = owners.get(d.client_id) if d.client_id else None
@@ -1512,7 +1537,7 @@ async def export(db, current, kind_key: str, fmt: str) -> tuple[bytes, str, str,
     labels, so the columns match themselves, and a Tekly ID per row so a re-import updates that
     exact record. Returns (body, mime type, file name, row count)."""
     cols = await export_columns(db, current, kind_key)
-    rows = await _export_rows(db, current.org_id, kind_key, [f.key for f in cols])
+    rows = await _export_rows(db, current, kind_key, [f.key for f in cols])
     labels = [f.label for f in cols]
     stamp = datetime.utcnow().strftime("%Y-%m-%d")
     if fmt == "csv":

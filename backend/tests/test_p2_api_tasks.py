@@ -322,11 +322,16 @@ async def test_task_webhooks_fire_once_from_the_screen(client, db):
     assert len(changed) == 1 and changed[0][1]["status"] == "in_progress"
     assert changed[0][1]["previous_status"] == "todo"
 
+    old = (await db.execute(select(Task).where(Task.id == t["id"]))).scalar_one()
+    old.updated_at = now_utc() - timedelta(hours=1)     # the payload must show this change's time
+    await db.commit()
     await client.patch(f"/api/tasks/{t['id']}", json={"status": "done"}, headers=H)
     await client.patch(f"/api/tasks/{t['id']}", json={"title": "Fit screen!"}, headers=H)   # no status event
     assert len(await _events(db, org, "task.status_changed")) == 2
     completed = await _events(db, org, "task.completed")
     assert len(completed) == 1 and completed[0][1]["status"] == "done" and completed[0][1]["completed_at"]
+    stamped = completed[0][1]["updated_at"]
+    assert stamped > (now_utc() - timedelta(minutes=5)).replace(microsecond=0).isoformat() + "Z"
     # a title edit, a comment, a delete and a restore send no task event
     before = len(await _events(db, org))
     await client.post(f"/api/tasks/{t['id']}/comments", json={"body": "hi"}, headers=H)
@@ -382,6 +387,22 @@ async def test_task_overdue_webhook_fires_once_per_spell(client, db, monkeypatch
     assert sorted(d["id"] for _, d in evs) == sorted([t["id"], pool["id"]])
     assert all(d["status"] == "todo" for _, d in evs)
 
+    # Someone joining a late task re-arms the staff alert for the newcomer only; the integration
+    # already heard about this lateness, so no second task.overdue.
+    _, sam = await _employee(client, db, org, {})
+    for tid in (t["id"], pool["id"]):
+        r = await client.patch(f"/api/tasks/{tid}", json={"assignee_ids": [me["id"], sam.id]}, headers=H)
+        assert r.status_code == 200, r.text
+    await sweep_overdue(db, org)
+    assert len(await _events(db, org, "task.overdue")) == 2
+
+    # A new spell (due moved later, then that passes too) is a new event.
+    row = (await db.execute(select(Task).where(Task.id == t["id"]))).scalar_one()
+    row.due_at, row.overdue_alerted_at = now_utc() - timedelta(minutes=5), None
+    await db.commit()
+    await sweep_overdue(db, org)
+    assert len(await _events(db, org, "task.overdue")) == 3
+
 
 @pytest.mark.asyncio
 async def test_task_events_do_not_reach_other_events_subscribers(client, db):
@@ -406,3 +427,50 @@ async def test_rolled_back_task_writes_send_nothing(client, db, monkeypatch):
     assert r.status_code == 500
     assert await _events(db, org) == []
     assert (await db.execute(select(EventFeedItem).where(EventFeedItem.org_id == org))).scalars().all() == []
+
+
+@pytest.mark.asyncio
+async def test_converting_an_inquiry_sends_its_call_back_task_events_once(client, db):
+    H, org = await _register(client)
+    await _hook(db, org, "task.status_changed,task.completed")
+    lead = (await client.post("/api/leads", json={"name": "Call Me", "phone": "+14155550177"}, headers=H)).json()
+    t = (await client.post("/api/tasks", json={"title": "Call back", "lead_id": lead["id"]}, headers=H)).json()
+    r = await client.post(f"/api/leads/{lead['id']}/convert", headers=H)
+    assert r.status_code == 200, r.text
+    evs = await _events(db, org)
+    assert [e for e, _ in evs] == ["task.status_changed", "task.completed"]
+    assert all(d["id"] == t["id"] and d["status"] == "done" for _, d in evs)
+    assert evs[0][1]["previous_status"] == "todo"
+
+
+@pytest.mark.asyncio
+async def test_legacy_missed_call_task_sends_task_created_once(client, db):
+    H, org = await _register(client)
+    await _hook(db, org, "task.created")
+    off = await client.put("/api/leads/missed-call-settings", json={"enabled": False}, headers=H)
+    assert off.status_code == 200, off.text       # the inquiry flow off: the older task-only automation
+    await client.put("/api/comms/automations/task_on_missed_call", json={"enabled": True}, headers=H)
+    sec = (await client.get("/api/settings/webhook-secret", headers=H)).json()["webhook_secret"]
+    r = await client.post(f"/api/comms/calls/webhook?org_id={org}", json={
+        "provider": "test", "direction": "inbound", "from_number": "+15550199",
+        "to_number": "+1999", "status": "missed"}, headers={"X-Webhook-Token": sec})
+    assert r.status_code == 201, r.text
+    tid = r.json()["follow_up_task_id"]
+    assert tid
+    evs = await _events(db, org)
+    assert [(e, d["id"], d["source"]) for e, d in evs] == [("task.created", tid, "missed_call")]
+
+
+@pytest.mark.asyncio
+async def test_api_treats_deleted_tasks_as_gone(client, db):
+    H, org = await _register(client)
+    W = await _key(client, H, ["tasks:read", "tasks:write"])
+    t = (await client.post("/api/tasks", json={"title": "binned"}, headers=H)).json()
+    assert (await client.delete(f"/api/tasks/{t['id']}", headers=H)).status_code in (200, 204)
+    assert (await client.get(f"/api/v2/tasks/{t['id']}", headers=W)).status_code == 404
+    assert (await client.patch(f"/api/v2/tasks/{t['id']}", json={"title": "x"}, headers=W)).status_code == 404
+    assert (await client.post(f"/api/v2/tasks/{t['id']}/complete", headers=W)).status_code == 404
+    r = await client.post("/api/v2/tasks", json={"title": "child", "parent_task_id": t["id"]}, headers=W)
+    assert r.status_code == 404
+    row = (await db.execute(select(Task).where(Task.id == t["id"]))).scalar_one()
+    assert row.title == "binned" and row.status == "todo"

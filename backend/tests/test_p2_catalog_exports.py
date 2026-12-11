@@ -28,8 +28,8 @@ async def _shop(client):
     return {"Authorization": f"Bearer {r.json()['access_token']}"}, r.json()["org_id"]
 
 
-async def _staff(client, db, org_id, perms: dict):
-    role = Role(org_id=org_id, name=f"R-{uuid.uuid4().hex[:5]}", permissions=perms, perms_explicit=True)
+async def _staff(client, db, org_id, perms: dict, **role_kw):
+    role = Role(org_id=org_id, name=f"R-{uuid.uuid4().hex[:5]}", permissions=perms, perms_explicit=True, **role_kw)
     db.add(role)
     await db.flush()
     email = f"st-{uuid.uuid4().hex[:6]}@p2x.test"
@@ -318,3 +318,59 @@ async def test_template_is_unchanged_by_the_id_column(client):
     for kind in ("services", "assets"):
         r = await client.get(f"/api/imports/{kind}/template", params={"fmt": "csv"}, headers=H)
         assert "Tekly ID" not in r.content.decode("utf-8-sig").splitlines()[0]
+
+
+async def test_assets_export_shows_only_owner_contacts_the_role_may_see(client, db):
+    """A role limited to its own contacts gets no phone or email for other people's clients, and
+    re-importing that file keeps every owner."""
+    H, org = await _shop(client)
+    a, b = await _seed_assets(db, org)
+    staff = await _staff(client, db, org, {"can_view_asset_info": True, "can_view_client_info": True,
+                                           "can_manage_inventory": True}, contact_scope="own")
+    rows = _sheet((await _export(client, staff, "assets")).content)
+    assert "Owner phone" in rows[0]
+    assert all("+15550100" not in str(v) and "dana@x.dev" not in str(v) for r in rows for v in r if v is not None)
+    rows[1][rows[0].index("Color")] = "Blue"
+    assert (await _reimport(client, staff, "assets", _xlsx(rows))).status_code == 200
+    d = await _assets(db, org)
+    assert d[a].client_id is not None and d[a].owner_type == "client"
+
+
+async def test_assets_reimport_keeps_owner_when_clients_share_a_phone(client, db):
+    """Family members on one number: an unchanged file never moves an asset to the other one."""
+    H, org = await _shop(client)
+    mum = Client(org_id=org, name="Mum", phone="+15550142")
+    kid = Client(org_id=org, name="Kid", phone="+15550142")
+    db.add_all([mum, kid])
+    await db.flush()
+    pa = Device(org_id=org, brand="Apple", model="iPad", serial="FAM1", asset_type="Device",
+                owner_type="client", client_id=mum.id, asset_status="in_use")
+    pb = Device(org_id=org, brand="Apple", model="iPhone", serial="FAM2", asset_type="Device",
+                owner_type="client", client_id=kid.id, asset_status="in_use")
+    db.add_all([pa, pb])
+    await db.commit()
+    want = {pa.id: mum.id, pb.id: kid.id}
+    rows = _sheet((await _export(client, H, "assets")).content)
+    rows[1][rows[0].index("Color")] = "Red"          # an edit, so the file is new to the import centre
+    r = await _reimport(client, H, "assets", _xlsx(rows))
+    assert r.status_code == 200, r.text
+    assert {k: v.client_id for k, v in (await _assets(db, org)).items()} == want
+
+
+async def test_reimport_never_puts_one_identifier_on_two_records(client, db):
+    H, org = await _shop(client)
+    a, b = await _seed_assets(db, org)
+    rows = [["Tekly ID", "Brand", "IMEI"], [b, "Bosch", "490154203237518"], ["", "Nokia", "490154203237518"]]
+    out = (await _reimport(client, H, "assets", _xlsx(rows))).json()
+    assert "error" in [x["action"] for x in out["rows"]]
+    assert (await db.execute(select(func.count()).select_from(Device).where(
+        Device.org_id == org, Device.imei == "490154203237518"))).scalar() <= 1
+
+    s1 = await _service(client, H, name="Screen fit")
+    rows = [["Tekly ID", "Name", "Barcode"], [s1, "Glass fit", "BC-9"], ["", "Glass fit", ""],
+            ["", "Other", "BC-9"]]
+    out = (await _reimport(client, H, "services", _xlsx(rows))).json()
+    assert [x["action"] for x in out["rows"]][1:] == ["error", "error"]
+    svc = await _services(db, org)
+    assert sum(1 for v in svc.values() if v.name == "Glass fit") <= 1
+    assert sum(1 for v in svc.values() if v.barcode == "BC-9") <= 1

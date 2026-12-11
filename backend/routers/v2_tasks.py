@@ -102,6 +102,15 @@ def _actor(p: ApiPrincipal) -> Employee:
     return p.actor.creator
 
 
+async def _live(db: AsyncSession, me: Employee, tid: str) -> Task:
+    """A task the key's creator may see and that is not deleted (deleted tasks are 404 here, as
+    the list leaves them out; restoring one is done in the app)."""
+    t = await core.load(db, me, tid)
+    if t.archived_at is not None:
+        raise HTTPException(404, "Task not found")
+    return t
+
+
 async def _check_people(db: AsyncSession, org_id: str, ids) -> None:
     for i in dict.fromkeys(x for x in (ids or []) if x):
         await _must_exist(db, Employee, org_id, i, "Employee")
@@ -139,7 +148,7 @@ async def list_tasks(status: Optional[str] = Query(None, min_length=1, max_lengt
 
 @router.get("/tasks/{tid}", summary="Get a task", responses=_ok({"data": _TASK_EX}, _ONE))
 async def get_task(tid: str, db: AsyncSession = Depends(get_db), p: ApiPrincipal = R("tasks")):
-    return {"data": core.task_data(await core.load(db, _actor(p), tid))}
+    return {"data": core.task_data(await _live(db, _actor(p), tid))}
 
 
 @router.post("/tasks", status_code=201, summary="Create a task",
@@ -157,7 +166,7 @@ async def create_task(data: TaskCreateIn, db: AsyncSession = Depends(get_db), p:
         await _must_exist(db, Lead, p.org_id, data.lead_id, "Inquiry")
         await _must_exist(db, Location, p.org_id, data.location_id, "Location")
         if data.parent_task_id:
-            await core.load(db, me, data.parent_task_id)
+            await _live(db, me, data.parent_task_id)
         t = await core.create(db, me, body, ids, primary, source="api")
         await _audited(db, p, "task.create", "task", t.id, title=t.title)
         return {"data": core.task_data(t)}
@@ -171,7 +180,7 @@ async def create_task(data: TaskCreateIn, db: AsyncSession = Depends(get_db), p:
 async def update_task(tid: str, data: TaskPatchIn, db: AsyncSession = Depends(get_db),
                       p: ApiPrincipal = W("tasks")):
     me = _actor(p)
-    t = await core.load(db, me, tid)
+    t = await _live(db, me, tid)
     sent = data.model_dump(exclude_unset=True)
     await _check_people(db, p.org_id, (sent.get("assignee_ids") or []) + [sent.get("assigned_to_id")])
     await _must_exist(db, Client, p.org_id, sent.get("client_id") or None, "Contact")
@@ -189,7 +198,7 @@ async def complete_task(tid: str, db: AsyncSession = Depends(get_db), p: ApiPrin
                         idempotency_key: Optional[str] = _idem_h()):
     async def run():
         me = _actor(p)
-        t = await core.load(db, me, tid)
+        t = await _live(db, me, tid)
         if t.status != "done":
             t = await core.complete(db, me, t)
             await _audited(db, p, "task.complete", "task", t.id)

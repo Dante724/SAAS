@@ -526,6 +526,34 @@ async def emit_changes(db: AsyncSession, t: Task, *, added=(), prev_status: Opti
         await _emit(db, t, "task.completed")
 
 
+async def _overdue_already_sent(db: AsyncSession, t: Task) -> bool:
+    """Was task.overdue already queued for this task at its current due time (this spell)?
+
+    The sweep's claim is re-armed when someone joins a late task, so they get their own staff
+    alert; the integration has already heard about this lateness and must not hear it twice.
+    The outbox is the record: rows for this task queued since it fell due, with the same due_at."""
+    import json
+
+    from backend.models import WebhookDelivery
+    if t.due_at is None:
+        return False
+    rows = (await db.execute(select(WebhookDelivery.payload).where(
+        WebhookDelivery.org_id == t.org_id, WebhookDelivery.event == "task.overdue",
+        WebhookDelivery.created_at >= t.due_at, WebhookDelivery.payload.contains(t.id)))).scalars()
+    due = _iso(t.due_at)
+    for raw in rows:
+        try:
+            data = json.loads(raw).get("data") or {}
+        except (ValueError, AttributeError):
+            continue
+        if data.get("id") == t.id and data.get("due_at") == due:
+            return True
+    return False
+
+
 async def emit_overdue(db: AsyncSession, t: Task) -> None:
-    """task.overdue, queued by the overdue sweep when it claims the task. Caller commits."""
+    """task.overdue, queued by the overdue sweep when it claims the task: once per overdue spell
+    (one due time), however often the claim is re-armed for newcomers. Caller commits."""
+    if await _overdue_already_sent(db, t):
+        return
     await _emit(db, t, "task.overdue")
