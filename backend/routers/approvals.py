@@ -92,7 +92,7 @@ async def _in_scope(db, approver, location_id) -> bool:
 @router.get("/approvers")
 async def approvers(
     action: str = Query(...),
-    pct: float = Query(0, ge=0, le=100),
+    pct: float = Query(0, ge=0, le=100, allow_inf_nan=False),
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):

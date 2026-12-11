@@ -1,3 +1,4 @@
+import math
 from fastapi import APIRouter, Depends, HTTPException, Query, Body, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
@@ -823,6 +824,10 @@ async def _record_payment(invoice_id: str, data: "PaymentIn", db: AsyncSession, 
         change_from.amount = float(d2(change_from.amount) + excess)
     payment = parts[0]
     await db.flush()   # need payment.id for the ledger ref
+    # Money for the invoice's own lines (no job to bill it on close) is billed as it is paid, so
+    # it never reads as client credit and a payment from balance uses the credit up (B3 recheck).
+    from backend.services.ledger import charge_jobless_invoice_money
+    await charge_jobless_invoice_money(db, current.org_id, inv, parts, created_by_id=current.id)
     # 144av: real money (cash/card/transfer) must land in a cashbox account, not just move the
     # client's balance. 'balance' settles on account (no cash moves) → no Transaction.
     if moves_cash:
@@ -857,6 +862,7 @@ async def _record_payment(invoice_id: str, data: "PaymentIn", db: AsyncSession, 
         back = _pay(excess, invoice_id=invoice_id, order_id=change_from.order_id, kind="refund",
                     reference=f"Overpayment on invoice {label} refunded")
         await db.flush()
+        await charge_jobless_invoice_money(db, current.org_id, inv, [back], created_by_id=current.id)
         if moves_cash:
             change = await post_transaction(db, current.org_id, acc.id, "expense", -float(excess),
                                             comment=f"Refund overpayment on invoice {label}", ref_type="invoice",
@@ -894,6 +900,8 @@ def _denoms_total(d: Optional[dict]) -> float:
             total += float(k) * float(n)
         except (TypeError, ValueError):
             continue
+    if not math.isfinite(total):    # {"nan": 1} or {"20": "inf"}: refused, not saved as NaN (B9)
+        raise HTTPException(422, "Denominations and counts must be real numbers")
     return q2(total)
 
 
@@ -916,21 +924,22 @@ async def _expected_cash(db, shift: CashShift) -> dict:
     cash_refunds = (await db.execute(select(func.coalesce(func.sum(Payment.amount), 0.0)).where(
         Payment.shift_id == shift.id, Payment.method.in_(("cash", "refund")),
         Payment.kind == "refund"))).scalar() or 0.0
+    from backend.models import Transaction
     pay_in = (await db.execute(select(func.coalesce(func.sum(CashDrawerMovement.amount), 0.0)).where(
         CashDrawerMovement.shift_id == shift.id, CashDrawerMovement.direction == "in"))).scalar() or 0.0
     pay_out = (await db.execute(select(func.coalesce(func.sum(CashDrawerMovement.amount), 0.0)).where(
         CashDrawerMovement.shift_id == shift.id, CashDrawerMovement.direction == "out"))).scalar() or 0.0
     # 144bh: manual cash income/expense booked on this location's till during the shift (signed:
     # income +, expense −). Linked at post time via Transaction.shift_id.
-    from backend.models import Transaction
     manual_cash = (await db.execute(select(func.coalesce(func.sum(Transaction.amount), 0.0)).where(
         Transaction.shift_id == shift.id, Transaction.status != "deleted",
         Transaction.txn_type.in_(("income", "expense"))))).scalar() or 0.0
-    # M9: a POS return's cash leg is a "refund" Transaction on the till (sales have no Payment
-    # row), linked to the shift at post time; job refunds carry the shift on their Payment above.
+    # M9 / B3 recheck: a counter-sale return's cash leg is a "refund" Transaction on the till (sales
+    # have no Payment row), linked to the shift when the return is made (sales._return_sale_items);
+    # job refunds carry the shift on their Payment above, so only ref_type "refund" counts here.
     pos_refunds = (await db.execute(select(func.coalesce(func.sum(Transaction.amount), 0.0)).where(
         Transaction.shift_id == shift.id, Transaction.status == "active",
-        Transaction.txn_type == "refund"))).scalar() or 0.0
+        Transaction.txn_type == "refund", Transaction.ref_type == "refund"))).scalar() or 0.0
     cash_refunds = abs(dec(cash_refunds)) + abs(dec(pos_refunds))
     # Decimal throughout: opening_float and the drawer movements read back as Decimal (audit R4).
     expected = d2(dec(shift.opening_float) + dec(cash_in) - abs(dec(cash_refunds))
@@ -1190,7 +1199,8 @@ async def drawer_movement(
 @router.post("/shifts/{shift_id}/close")
 async def close_shift(
     shift_id: str,
-    closing_float: Optional[float] = Query(None),   # back-compat; or send a body with denoms
+    # back-compat; or send a body with denoms. B9: ?closing_float=nan saved NaN and broke the shifts list
+    closing_float: Optional[float] = Query(None, allow_inf_nan=False),
     data: Optional[ShiftCloseIn] = Body(None),
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_view_cashbox")),
@@ -1227,6 +1237,9 @@ async def close_shift(
         from backend.services.permissions import role_allows
         role = (await db.execute(select(Role).where(Role.id == current.role_id))).scalar_one_or_none()
         show_expected = role_allows(role, "can_view_finance")
+    else:
+        from backend.services.auth import is_shop_owner
+        show_expected = await is_shop_owner(db, current)   # no role isn't the owner (launch B10)
     resp = {"ok": True, "counted": counted}
     if show_expected:
         resp["expected_cash"] = shift.expected_cash

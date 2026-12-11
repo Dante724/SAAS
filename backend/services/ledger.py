@@ -17,6 +17,7 @@ Rows are written through :func:`post_contact_ledger` only, so the ledger and the
 
 Entry types used across the app:
     charge          a completed work order's total is billed to the client   (+)
+                    (ref_type "invoice_payment": invoice money paid for no job)
     income          a payment received against an order                      (-)
     prepayment      money taken before the work is billed                    (-)
     refund          an over-payment handed back to the client                (+)
@@ -171,20 +172,60 @@ def _open_jobs(org_id: str, client_id: str):
 
 async def _held_rows(db: AsyncSession, org_id: str, client_id: str, order_id: Optional[str]) -> float:
     """Net of the ledger rows that aren't free credit when paying for ``order_id``: that job's own
-    rows (its charges and the money taken for it) and the money taken for every other open job of
-    the client (held for that job until it is billed; its credit-spend charge still counts)."""
+    rows (its charges and the money taken for it), the money taken for every other open job of
+    the client (held for that job until it is billed; its credit-spend charge still counts), and
+    a credit note on another open job's invoice up to what that job still owes (it lowers that
+    job's bill, so it isn't money to pay a different job with: B3 recheck review). The part of a
+    credit note beyond what its job still owes is real credit (a job already paid in full)."""
     from sqlalchemy import or_
 
     from backend.models import Payment
-    held = Payment.order_id.in_(_open_jobs(org_id, client_id))
+    open_jobs = _open_jobs(org_id, client_id)
+    held = Payment.order_id.in_(open_jobs)
     if order_id:
         held = or_(held, Payment.order_id == order_id)
     conds = (ClientLedgerEntry.ref_type == "payment") & ClientLedgerEntry.ref_id.in_(
         select(Payment.id).where(held))
     if order_id:
         conds = conds | ((ClientLedgerEntry.ref_type == "order") & (ClientLedgerEntry.ref_id == order_id))
-    return float((await db.execute(select(func.coalesce(func.sum(ClientLedgerEntry.amount), 0)).where(
+    total = float((await db.execute(select(func.coalesce(func.sum(ClientLedgerEntry.amount), 0)).where(
         ClientLedgerEntry.client_id == client_id, conds))).scalar() or 0)
+    return total + await _held_credit_notes(db, org_id, client_id, order_id, open_jobs)
+
+
+async def _held_credit_notes(db: AsyncSession, org_id: str, client_id: str, order_id: Optional[str],
+                             open_jobs) -> float:
+    """The (negative) part of credit notes on the client's other open jobs that is still held for
+    them: per invoice, at most what its open jobs still owe (their totals less the money taken)."""
+    from backend.models import CreditNote, Invoice, InvoiceOrder, Order, Payment
+    other_open = open_jobs.where(Order.id != order_id) if order_id else open_jobs
+    noted = (await db.execute(
+        select(CreditNote.invoice_id, func.coalesce(func.sum(ClientLedgerEntry.amount), 0))
+        .join(CreditNote, CreditNote.id == ClientLedgerEntry.ref_id)
+        .where(ClientLedgerEntry.client_id == client_id, ClientLedgerEntry.ref_type == "credit_note",
+               CreditNote.org_id == org_id, CreditNote.invoice_id.isnot(None))
+        .group_by(CreditNote.invoice_id))).all()
+    if not noted:
+        return 0.0
+    open_ids = set((await db.execute(other_open)).scalars().all())
+    held = 0.0
+    for invoice_id, amount in noted:
+        noted_amount = -float(amount or 0)          # a credit note's ledger row is negative
+        if noted_amount <= 0:
+            continue
+        jobs = set((await db.execute(select(Invoice.order_id).where(Invoice.id == invoice_id))).scalars().all())
+        jobs |= set((await db.execute(select(InvoiceOrder.order_id).where(
+            InvoiceOrder.invoice_id == invoice_id))).scalars().all())
+        jobs = {j for j in jobs if j in open_ids}
+        if not jobs:
+            continue
+        cost = float((await db.execute(select(func.coalesce(func.sum(Order.total), 0)).where(
+            Order.id.in_(jobs)))).scalar() or 0)
+        taken = -float((await db.execute(select(func.coalesce(func.sum(ClientLedgerEntry.amount), 0)).where(
+            ClientLedgerEntry.client_id == client_id, ClientLedgerEntry.ref_type == "payment",
+            ClientLedgerEntry.ref_id.in_(select(Payment.id).where(Payment.order_id.in_(jobs)))))).scalar() or 0)
+        held -= min(noted_amount, max(0.0, cost - taken))
+    return held
 
 
 async def available_credit(db: AsyncSession, org_id: str, client_id: Optional[str],
@@ -195,13 +236,36 @@ async def available_credit(db: AsyncSession, org_id: str, client_id: Optional[st
     taken for it, and money held on the client's other open jobs), less what this job has already
     been paid from credit: that part is earmarked against its charge. A "pay from balance" moves
     no money: it marks the job paid out of that credit and spends it through
-    :func:`spend_credit`."""
+    :func:`spend_credit`. Money for an invoice's own (job-less) lines paid by other methods is
+    billed as it is paid (:func:`charge_jobless_invoice_money`), so it never reads as credit."""
     if not client_id:
         return 0.0
+    # No row lock here: two balance-pays at once are serialised by spend_credit's guarded UPDATE.
     bal = (await db.execute(select(Client.balance).where(
         Client.id == client_id, Client.org_id == org_id))).scalar() or 0
     held = await _held_rows(db, org_id, client_id, order_id)
     return q2(max(0.0, -(float(bal) - held) - await credit_paid(db, order_id)))
+
+
+async def charge_jobless_invoice_money(db: AsyncSession, org_id: str, inv, payments,
+                                       created_by_id: str | None = None) -> None:
+    """Bill the part of an invoice payment that belongs to no job (B3 recheck).
+
+    A job is billed to the ledger when it closes; an invoice's own lines (a standalone invoice, or
+    free lines beside its jobs) never are. So money taken for them read as client credit, and a
+    "pay from balance" for them never used any credit up. Each job-less payment is billed as it
+    is paid (cash nets to zero against its income row; a balance payment is charged by
+    :func:`spend_credit` instead), and
+    change handed back (a job-less refund row) takes its share off again. Caller commits."""
+    for p in payments:
+        if p is None or p.order_id or not inv.client_id:
+            continue
+        if p.method == "balance":
+            continue        # spend_credit charges a job-less balance share to the invoice itself
+        amt = -abs(float(p.amount or 0)) if p.kind == "refund" else float(p.amount or 0)
+        await post_contact_ledger(db, org_id, inv.client_id, "charge", amt,
+                                  note=f"Invoice {inv.invoice_number or ''}".strip(), ref_type="invoice_payment",
+                                  ref_id=p.id, created_by_id=created_by_id)
 
 
 async def spend_credit(db: AsyncSession, org_id: str, client_id: str, amount: float, *,

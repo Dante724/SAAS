@@ -1887,7 +1887,7 @@ async def public_pay_info(intent_id: str, db: AsyncSession = Depends(get_db)):
         "shop_phone": (loc.phone if (loc and loc.phone) else getattr(org, "company_phone", None)),
     }
     # A cancelled request, or one for nothing, must never show a live Pay button.
-    payable = i.status in ("created", "pending", "failed") and (i.amount or 0) > 0
+    payable = i.status in ("created", "viewed", "pending", "failed") and (i.amount or 0) > 0
     # A link sent before the shop was suspended takes no money while it is (services/org_live):
     # no Pay button and no provider checkout link, only a neutral line on whom to contact.
     # Resuming the shop makes the same link payable again. A paid link still reads as paid.

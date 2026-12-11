@@ -31,8 +31,10 @@ def d2(x) -> Decimal:
 
     Always a plain ``Decimal``, also for an ``Exact`` input (whose own ``quantize`` stays Exact):
     documents print it with its two places ("10.50"). Lift it with ``dec``/``Exact`` before mixing
-    it with floats."""
-    return Decimal.quantize(dec(x), _CENT, rounding=ROUND_HALF_UP)
+    it with floats. NaN/Infinity pass through unchanged (Infinity can't be quantized): inputs refuse
+    them, and one stored before B9 goes out as null, so reading it must not fail (core/finite_numbers.py)."""
+    d = dec(x)
+    return Decimal.quantize(d, _CENT, rounding=ROUND_HALF_UP) if d.is_finite() else d
 
 
 def q2(x) -> float:

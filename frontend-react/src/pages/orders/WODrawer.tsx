@@ -10,7 +10,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, useNavigate } from "react-router-dom";
 import Section, { sectionCard } from "../../components/Section";
-import { fmtServerTime } from "../../lib/serverTime";
+import { fmtServerTime, wallDate } from "../../lib/serverTime";
 import { ChannelPicker, DeliveryNote, useThread, type SendChannel, type ThreadSent } from "./ConversationPanel";
 import SignaturePad from "../../components/SignaturePad";
 import SendMenu, { type SendWay } from "../../components/SendMenu";
@@ -86,7 +86,8 @@ const btnGhost = "h-9 px-3.5 rounded-xl text-xs font-semibold text-ink-secondary
 const houseInput = "glass-input rounded-xl px-3 py-2 text-sm";
 const menuRow = "w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left hover:bg-slate-50";
 const or = (real: any, sample: string) => (real != null && real !== "" ? String(real) : sample);
-const fmtDT = (iso?: string | null) => (iso ? new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "");
+// Due times are the shop's wall clock; the estimated ready time is an instant (fmtServerTime).
+const fmtDT = (iso?: string | null) => wallDate(iso)?.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) ?? "";
 const fmtDur = (min?: number | null) => {
   if (min == null) return "";
   if (min < 60) return `${Math.round(min)} min`;
@@ -557,7 +558,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                 {timing.predicted_ready_at && (
                   <span className="ml-auto flex items-center gap-1.5 text-ink-secondary">
                     <M n="event_available" c="text-sm text-emerald-600" />
-                    Est. ready <span className="font-semibold text-ink-primary">{fmtDT(timing.predicted_ready_at)}</span>
+                    Est. ready <span className="font-semibold text-ink-primary">{fmtServerTime(timing.predicted_ready_at)}</span>
                     {timing.confidence === "low" && <span className="text-ink-tertiary" title={`Based on ${timing.sample_n} past job(s)`}>· rough</span>}
                     <ReadyWhy sampleN={timing.sample_n} typicalMin={timing.typical_min} fmt={fmtDur} />
                   </span>
@@ -765,7 +766,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
 
           {tab === "services" && (
             <div className="space-y-4">
-              <ServicesTab orderId={order.id} locationId={(d as any).location_id} deviceId={d.device?.id} lines={d.lines} total={d.total} onFlash={flash} onChanged={reload}
+              <ServicesTab orderId={order.id} locationId={(d as any).location_id} deviceId={d.device?.id} lines={d.lines} total={d.total} tax={d.tax} onFlash={flash} onChanged={reload}
                 labor={labor} onClockIn={(lineId) => startTimer(lineId)} isEstimate={isEst} emps={emps}
                 locked={isClosed && !can("can_edit_closed_ticket")} />
             </div>
@@ -1350,7 +1351,7 @@ export function displayName(description: string, kitName?: string | null): strin
   return description.endsWith(suffix) && description.length > suffix.length ? description.slice(0, -suffix.length) : description;
 }
 const lineKindLabel = (l: Line) => LINE_KIND[(l.kind || l.line_type || "").toLowerCase()] || humanize(l.kind || l.line_type) || "Item";
-export function ServicesTab({ orderId, locationId, deviceId, lines, total, onFlash, onChanged, labor, onClockIn, isEstimate, emps, locked }: { orderId: string; locationId?: string; deviceId?: string; lines?: Line[]; total?: number; onFlash: (m: string) => void; onChanged?: () => void; labor?: any; onClockIn?: (lineId: string) => void; isEstimate?: boolean; emps?: { id: string; name: string }[]; locked?: boolean }) {
+export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, onFlash, onChanged, labor, onClockIn, isEstimate, emps, locked }: { orderId: string; locationId?: string; deviceId?: string; lines?: Line[]; total?: number; tax?: number; onFlash: (m: string) => void; onChanged?: () => void; labor?: any; onClockIn?: (lineId: string) => void; isEstimate?: boolean; emps?: { id: string; name: string }[]; locked?: boolean }) {
   const { can } = useMe();
   const seePrices = can("can_view_item_prices");   // off: the API leaves line prices out
   const [recsVersion, setRecsVersion] = useState(0);   // bumped when a deferred item becomes a draft
@@ -1736,6 +1737,8 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, onFla
         {/* Totals are for the whole job, whatever filter is on. No lines yet but a price on the job
             (agreed at check-in) reads as the quoted price, not a $0 subtotal next to a real total. */}
         {seePrices && (lines || []).length > 0 && <div className="flex justify-between text-xs text-ink-secondary"><span>Subtotal ({(lines || []).length} {(lines || []).length === 1 ? "line" : "lines"})</span><span className="tabular-nums font-semibold text-ink-primary">{money((lines || []).reduce((s, l) => s + (l.total || 0), 0))}</span></div>}
+        {/* B4: line totals already carry their tax, so show how much of the total is tax */}
+        {seePrices && !!tax && <div className="flex justify-between text-xs text-ink-secondary"><span>Tax included</span><span className="tabular-nums font-semibold text-ink-primary">{money(tax)}</span></div>}
         <div className={`${(lines || []).length ? "pt-2 border-t border-slate-200 " : ""}flex justify-between items-baseline`}><span className="text-sm font-semibold text-ink-primary">{(lines || []).length ? "Total" : "Quoted price"}</span><span className="text-xl font-semibold tracking-tight tabular-nums text-ink-primary">{money(total)}</span></div>
         {!(lines || []).length && !!total && <div className="text-[11px] text-ink-tertiary">Agreed when the job came in. Add services and parts to build the invoice.</div>}
       </div>
