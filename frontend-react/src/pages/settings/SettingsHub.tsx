@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import type { RoleLevels, RoleLimits } from "./TeamSettings";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
 import DeviceList from "../../components/DeviceList";
@@ -218,6 +219,8 @@ export default function SettingsHub() {
   const [invites, setInvites] = useState<any[] | null>(null);
   const [rbacRoles, setRbacRoles] = useState<any[] | null>(null);
   const [rbacCatalog, setRbacCatalog] = useState<Record<string, { code: string; label: string }[]> | null>(null);
+  // PR C2: the catalog's three-way rights and role limits (the till's discount and price rules)
+  const [rbacMeta, setRbacMeta] = useState<{ levels?: RoleLevels; limits?: RoleLimits }>({});
   const [roleEdit, setRoleEdit] = useState<any | "new" | null>(null);
   const [empEdit, setEmpEdit] = useState<any | "new" | null>(null);
   const [payrollEdit, setPayrollEdit] = useState<any | "new" | null>(null);
@@ -239,7 +242,7 @@ export default function SettingsHub() {
     }
     if (sec === "team" && invites === null) reloadInvites();
     if (sec === "team" && rbacRoles === null) reloadRbac();
-    if (sec === "team" && rbacCatalog === null) api.get<any>("/settings/rbac/catalog").then((r) => setRbacCatalog(r.catalog || {})).catch(() => setRbacCatalog({}));
+    if (sec === "team" && rbacCatalog === null) api.get<any>("/settings/rbac/catalog").then((r) => { setRbacMeta({ levels: r.levels || {}, limits: r.limits || {} }); setRbacCatalog(r.catalog || {}); }).catch(() => setRbacCatalog({}));
     if (sec === "team" && lists["payroll-rules"] === undefined && proOk("payroll")) api.get<any>("/payroll/rules").then((r) => { const d = r?.items ?? r; setLists((s) => ({ ...s, "payroll-rules": Array.isArray(d) ? d : (d ? [d] : []) })); }).catch(() => setLists((s) => ({ ...s, "payroll-rules": [] })));
     if (sec === "notifications" && !proOk("notification_rules")) return;
     if (sec === "notifications" && notifTemplates === null) reloadNotifTemplates();
@@ -329,29 +332,27 @@ export default function SettingsHub() {
     flash("Saved"); setEditing(null); cfg.reload();
   }
 
+  // A refusal throws; General shows the server's sentence inline in its Save bar (no toast).
   async function saveCompany() {
-    try {
-      await api.put("/staff/company", {
-        name: co.name, company_email: co.company_email, company_phone: co.company_phone, company_address: co.company_address,
-        company_details: co.company_details, company_note: co.company_note, logo_data: co.logo_data,
-        website: co.website, country: co.country, timezone: co.timezone,
-        currency: co.currency, currency_code: co.currency_code, document_language: co.document_language,
-        industry_template: co.industry_template,
-        prohibit_dup_phone: co.prohibit_dup_phone, prohibit_dup_email: co.prohibit_dup_email,
-        require_mfa: co.require_mfa, clock_wo_enabled: co.clock_wo_enabled, clock_attendance_enabled: co.clock_attendance_enabled,
-        clock_labour_billing: co.clock_labour_billing, rounding_enabled: co.rounding_enabled,
-        default_comment_visibility: co.default_comment_visibility || "private",
-        default_file_visibility: co.default_file_visibility || "private",
-      });
-      // Switching industry also seeds its starter brands/models and refreshes the app's wording.
-      const prevInd = coSaved.current?.industry_template;
-      if (co.industry_template && co.industry_template !== prevInd) {
-        await api.put("/settings/industry-template", { template_key: co.industry_template });
-        resetTerminology();
-      }
-      flash("Settings saved");
-      return true;
-    } catch (e: any) { flash(`Failed: ${e.message}`); return false; }
+    await api.put("/staff/company", {
+      name: co.name, company_email: co.company_email, company_phone: co.company_phone, company_address: co.company_address,
+      company_details: co.company_details, company_note: co.company_note, logo_data: co.logo_data,
+      website: co.website, country: co.country, timezone: co.timezone,
+      currency: co.currency, currency_code: co.currency_code, document_language: co.document_language,
+      industry_template: co.industry_template,
+      prohibit_dup_phone: co.prohibit_dup_phone, prohibit_dup_email: co.prohibit_dup_email,
+      require_mfa: co.require_mfa, clock_wo_enabled: co.clock_wo_enabled, clock_attendance_enabled: co.clock_attendance_enabled,
+      clock_labour_billing: co.clock_labour_billing, rounding_enabled: co.rounding_enabled,
+      default_comment_visibility: co.default_comment_visibility || "private",
+      default_file_visibility: co.default_file_visibility || "private",
+    });
+    // Switching industry also seeds its starter brands/models and refreshes the app's wording.
+    const prevInd = coSaved.current?.industry_template;
+    if (co.industry_template && co.industry_template !== prevInd) {
+      await api.put("/settings/industry-template", { template_key: co.industry_template });
+      resetTerminology();
+    }
+    flash("Settings saved");
   }
   const [rebuilding, setRebuilding] = useState(false);
   async function rebuildBalances() {
@@ -566,7 +567,7 @@ export default function SettingsHub() {
         />
       )}
       {roleEdit && rbacCatalog && (
-        <RoleEditor role={roleEdit === "new" ? null : roleEdit} catalog={rbacCatalog} statuses={statuses}
+        <RoleEditor role={roleEdit === "new" ? null : roleEdit} catalog={rbacCatalog} levels={rbacMeta.levels} limits={rbacMeta.limits} statuses={statuses}
           members={roleEdit === "new" ? 0 : (lists.team || []).filter((e: any) => e.role_id === roleEdit.id).length + (invites || []).filter((i: any) => i.role_id === roleEdit.id).length}
           onClose={() => setRoleEdit(null)} onSaved={() => { flash("Role saved"); setRoleEdit(null); reloadRbac(); }} />
       )}
@@ -1160,7 +1161,7 @@ function FeedbackSettingsEditor() {
               <SettingRow label="Subheading" htmlFor="fb-sub"><input id="fb-sub" value={c.subheading || ""} onChange={(e) => set("subheading", e.target.value)} className={inp} /></SettingRow>
               <SettingRow label="Question" htmlFor="fb-q"><input id="fb-q" value={c.question || ""} onChange={(e) => set("question", e.target.value)} className={inp} /></SettingRow>
               <SettingRow label="Follow-up question" help="Asked after they rate." htmlFor="fb-clarify"><input id="fb-clarify" value={c.clarify_question || ""} onChange={(e) => set("clarify_question", e.target.value)} className={inp} /></SettingRow>
-              <SettingRow label="Public review link" help="Happy customers get a one-tap button to post a public review here." htmlFor="fb-review">
+              <SettingRow label="Public review link" help="Every customer who rates the job gets a one-tap button to post a public review here, whatever their score." htmlFor="fb-review">
                 <input id="fb-review" value={c.google_review_url || ""} onChange={(e) => set("google_review_url", e.target.value)} placeholder="https://g.page/r/…/review" className={inp} />
               </SettingRow>
             </SettingGroup>
@@ -2168,6 +2169,8 @@ function SsoSettings() {
     catch (e: any) { alertDialog(e.message || "Failed"); } finally { setBusy(false); }
   }
   async function del(id: string) { try { await api.del(`/sso/config/${id}`); reload(); } catch (e: any) { alertDialog(e.message); } }
+  // Audit SEC-07: a domain signs nobody in until a DNS TXT record proves the shop owns it.
+  async function verify(id: string) { try { await api.post(`/sso/config/${id}/verify-domain`, {}); reload(); } catch (e: any) { alertDialog(e.message); } }
   const inp = (k: string, label: string, extra: { placeholder?: string; type?: string } = {}) => (
     <div><label htmlFor={`sso-${k}`} className={lbl}>{label}</label><input id={`sso-${k}`} type={extra.type || "text"} value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} placeholder={extra.placeholder} className={field} /></div>
   );
@@ -2202,8 +2205,16 @@ function SsoSettings() {
             <span className="font-medium text-ink-primary">{s.display_name}</span>
             {s.email_domain && <span className="text-xs text-ink-tertiary">@{s.email_domain}</span>}
             <div className="flex-1" />
+            {s.domain_verification && <Badge tone={s.domain_verification.verified ? "success" : "warning"} size="sm">{s.domain_verification.verified ? "Domain verified" : "Domain not verified"}</Badge>}
             <Badge tone={s.enabled ? "success" : "neutral"} size="sm">{s.enabled ? "Enabled" : "Disabled"}</Badge>
             <button type="button" aria-label="Delete" onClick={() => del(s.id)} className="w-8 h-8 grid place-items-center rounded-lg text-ink-tertiary hover:text-rose-600 hover:bg-rose-50"><M n="delete" c="text-sm" /></button>
+          </div>
+        ))}
+        {(items || []).filter((s) => s.domain_verification && !s.domain_verification.verified).map((s) => (
+          <div key={`${s.id}-dns`} className="px-5 py-3 space-y-2 text-xs text-ink-secondary">
+            <div>To prove you own {s.email_domain}, add this TXT record at your DNS provider, then check it. Until then nobody is sent to this sign-in.</div>
+            <div className="font-mono break-all text-ink-primary">{s.domain_verification.value}</div>
+            <button type="button" onClick={() => verify(s.id)} className={btnSecondary}>Check DNS record</button>
           </div>
         ))}
         {items && items.length === 0 && <div className="px-5 py-3 text-xs text-ink-tertiary">No SSO connections. Staff sign in with email and password until one is enabled.</div>}

@@ -5,16 +5,18 @@ Accounts hold balances and gate which payment methods appear at checkout.
 Every money movement posts a Transaction. Closing a paid order posts an
 income transaction to the chosen account (or to client debt).
 """
+import math
+from decimal import Decimal
 from datetime import datetime, timedelta
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.db.database import get_db
-from backend.services.dates import day_end_utc, day_start_utc, now_utc, parse_dt, shop_today, shop_tzname, today_in
+from backend.services.dates import day_end_utc, day_start_utc, now_utc, shop_today, shop_tzname, today_in
 from backend.models import (
     Account,
     CashFlowItem,
@@ -30,24 +32,67 @@ from backend.models import (
 )
 from backend.services.auth import assert_perm, get_current_employee, has_perm, require_perm, record_scope
 from backend.core import paging as _paging
-from backend.services.money import add_to_column, claim_status, q2
+from backend.services.money import MAX_MONEY, add_to_column, check_money, claim_status, q2
+from backend.services import scoping
+from backend.services.money import Pct, Rate  # NUMERIC input bounds (N3)
+from backend.services.currency import rate_at_scale
 
 
-async def _check_backdating(db, org_id):
-    """Raise 422 if the org forbids backdating and now precedes the last invoice."""
-    from backend.models import Organisation
+async def _check_backdating(db, org_id, issued_at: Optional[datetime] = None):
+    """Audit FIN-06: with "Prevent backdating invoices" on, a new invoice may not be dated before
+    the newest invoice already issued, nor in the future. ``issued_at`` is the date a person typed
+    (a manual invoice); None means the invoice is dated now. Compared as shop days: the check used to
+    compare the clock with the last invoice's date, so it never caught a backdated manual invoice
+    and only fired after someone had future-dated one."""
     org = (await db.execute(select(Organisation).where(Organisation.id == org_id))).scalar_one_or_none()
-    if org and org.prevent_backdating_invoices:
-        last = (await db.execute(select(Invoice).where(Invoice.org_id == org_id)
-                .order_by(Invoice.issued_at.desc()).limit(1))).scalar_one_or_none()
-        if last and last.issued_at and now_utc() < last.issued_at:
-            raise HTTPException(422, "Backdating invoices is not allowed")
+    if not (org and org.prevent_backdating_invoices):
+        return
+    tz = await shop_tzname(db, org_id)
+    today = today_in(tz)
+    new_day = _invoice_day(issued_at, tz) if issued_at else today
+    if new_day > today:
+        raise HTTPException(422, "Backdating is prevented, so an invoice can't be dated in the future either")
+    last = (await db.execute(select(Invoice.issued_at).where(
+        Invoice.org_id == org_id, Invoice.issued_at.isnot(None),
+        func.coalesce(Invoice.status, "").not_in(("cancelled", "canceled")))
+        .order_by(Invoice.issued_at.desc()).limit(1))).scalar_one_or_none()
+    if last is not None and new_day < _invoice_day(last, tz):
+        raise HTTPException(422, f"Backdating invoices is not allowed: the last invoice is dated "
+                                 f"{_invoice_day(last, tz).isoformat()}")
+
+
+def _invoice_day(value: datetime, tz: str):
+    """The shop day an invoice is dated. A date a person picked is stored as that day's midnight;
+    an invoice made by the system is stamped with the UTC instant."""
+    from backend.services.dates import utc_to_wall
+    if (value.hour, value.minute, value.second, value.microsecond) == (0, 0, 0, 0):
+        return value.date()
+    return utc_to_wall(value, tz).date()
 
 router = APIRouter(prefix="/api/cash", tags=["cash"],
                    dependencies=[Depends(record_scope)])   # role record scope on {order_id}/{client_id}
 
 
 # ── helpers ──────────────────────────────────────────
+
+class system_posting:
+    """Re-review money N4: postings into an account the cashier didn't choose (the safe a cash drop
+    goes into, the cashbox a job's payment came from when it is refunded on archive, the online
+    account a customer's payment settles into) are not limited by the role's cashbox list. The
+    scope is lifted only inside the block and put back after, even on error."""
+
+    def __init__(self, db):
+        self.db = db
+
+    def __enter__(self):
+        self.prev = scoping.session_allowed_accounts(self.db)
+        scoping.bind_account_scope(self.db, None)
+        return self
+
+    def __exit__(self, *exc):
+        scoping.bind_account_scope(self.db, sorted(self.prev) if self.prev is not None else None)
+        return False
+
 
 async def post_transaction(db, org_id, account_id, txn_type, amount, *,
                            cash_flow_item_id=None, comment=None, ref_type=None,
@@ -69,6 +114,8 @@ async def post_transaction(db, org_id, account_id, txn_type, amount, *,
         Account.id == account_id, Account.org_id == org_id))).scalar_one_or_none() if account_id else None
     if acc is None:
         raise HTTPException(404, "Account not found")
+    # Audit SEC-02 / FIN-05: a role limited to some cashboxes can't move money in any other.
+    scoping.assert_account_allowed(db, acc.id)
     txn = Transaction(
         org_id=org_id, account_id=account_id, txn_type=txn_type, amount=amount,
         cash_flow_item_id=cash_flow_item_id, comment=comment, ref_type=ref_type,
@@ -107,7 +154,17 @@ async def open_drawer_shift(db, org_id, acc) -> Optional[str]:
     if acc.location_id:
         q = q.where(CashShift.location_id == acc.location_id)
     shifts = (await db.execute(q)).scalars().all()
-    return shifts[0].id if len(shifts) == 1 else None
+    if len(shifts) != 1:
+        return None
+    # Audit FIN-12: a close running now claims the shift (UPDATE ... WHERE closed_at IS NULL) and then
+    # totals what the drawer should hold. Lock the shift row (FOR SHARE on Postgres: payments on the
+    # same drawer don't wait for each other, a close does) and re-check it is still open in the same
+    # statement. Either this payment's transaction ends first and the close counts it, or the close
+    # committed first and the payment links to no shift; never to one that has been totalled already.
+    # SQLite ignores the lock; it serialises writers anyway.
+    return (await db.execute(select(CashShift.id).where(
+        CashShift.id == shifts[0].id, CashShift.closed_at.is_(None))
+        .with_for_update(read=True))).scalar_one_or_none()
 
 
 def _ser_account(a: Account) -> dict:
@@ -128,7 +185,7 @@ class AccountIn(BaseModel):
     is_company: bool = False
     is_virtual: bool = False
     location_id: Optional[str] = None
-    fee_pct: float = 0.0
+    fee_pct: Pct = 0.0
     fee_fixed: float = 0.0
     currency_code: Optional[str] = None   # Build 144cr: chosen at create, locked after
 
@@ -150,11 +207,7 @@ async def list_accounts(
     rows = (await db.execute(q.order_by(Account.name))).scalars().all()
     # C: per-account (cashbox) ACL — a role restricted to specific accounts only
     # sees those (role rights still gate the whole finance area).
-    from backend.services import scoping
-    role = await scoping.role_for(db, current)
-    allowed = scoping.allowed_accounts(role)
-    if allowed is not None:
-        rows = [a for a in rows if a.id in allowed]
+    rows = [a for a in rows if scoping.account_allowed(db, a.id)]
     return {"items": [_ser_account(a) for a in rows]}
 
 
@@ -170,8 +223,8 @@ async def total_money(
     from backend.models import Currency
     sym = {c.code: c.symbol for c in (await db.execute(select(Currency).where(
         Currency.org_id == current.org_id, Currency.active == True))).scalars().all()}  # noqa: E712
-    rows = (await db.execute(select(Account).where(
-        Account.org_id == current.org_id, Account.active == True))).scalars().all()  # noqa: E712
+    rows = (await db.execute(scoping.scope_accounts(select(Account).where(
+        Account.org_id == current.org_id, Account.active == True), db, Account.id))).scalars().all()  # noqa: E712
     groups: dict[str, dict] = {}
     for a in rows:
         code = a.currency_code or base
@@ -209,11 +262,16 @@ async def create_account(
 async def update_account(
     account_id: str, data: AccountIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_view_finance")),
+    # Audit FIN-10: a cashbox's method and fees are set up like the cashbox itself (create and
+    # delete need this right); "View finance" alone could turn a cash till into a card account.
+    current: Employee = Depends(require_perm("can_manage_accounts")),
 ):
     a = (await db.execute(select(Account).where(Account.id == account_id, Account.org_id == current.org_id))).scalar_one_or_none()
     if not a:
         raise HTTPException(404, "Account not found")
+    scoping.assert_account_allowed(db, a.id)
+    if not data.name.strip():
+        raise HTTPException(400, "Name is required")
     a.name, a.icon, a.payment_option = data.name, data.icon, data.payment_option
     a.is_company, a.is_virtual = data.is_company, data.is_virtual
     a.fee_pct, a.fee_fixed = data.fee_pct, data.fee_fixed
@@ -227,9 +285,16 @@ async def delete_account(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_manage_accounts")),
 ):
-    a = (await db.execute(select(Account).where(Account.id == account_id, Account.org_id == current.org_id))).scalar_one_or_none()
+    a = (await db.execute(select(Account).where(Account.id == account_id, Account.org_id == current.org_id)
+                          .with_for_update())).scalar_one_or_none()
     if not a:
         raise HTTPException(404, "Account not found")
+    scoping.assert_account_allowed(db, a.id)
+    # Audit FIN-10: a deactivated account drops out of Total money and every cashbox list, so
+    # money still in it vanished from the reports. Move it out first (a transfer), then close it.
+    if q2(a.balance or 0) != 0:
+        raise HTTPException(409, f"“{a.name}” still holds {q2(a.balance or 0):.2f}. Transfer the money to "
+                                 "another account first, then deactivate it.")
     a.active = False
     await db.commit()
     return {"ok": True}
@@ -258,8 +323,10 @@ async def list_flow_items(
 async def create_flow_item(
     data: CashFlowItemIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_view_finance")),
+    current: Employee = Depends(require_perm("can_manage_accounts")),
 ):
+    """F20: a new category changes the books, so it takes the right that creates, edits and
+    deletes accounts (seeing finance is only enough to list them)."""
     c = CashFlowItem(org_id=current.org_id, name=data.name, direction=data.direction)
     db.add(c)
     await db.commit()
@@ -276,6 +343,14 @@ class TxnIn(BaseModel):
     cash_flow_item_id: Optional[str] = None
     comment: Optional[str] = None
     actual_date: Optional[str] = None
+
+    @field_validator("amount")
+    @classmethod
+    def _amount(cls, v):   # audit FIN-11: finite, positive, below the money cap
+        check_money(v, allow_negative=True)
+        if q2(abs(v)) <= 0:
+            raise ValueError("Amount must be greater than zero")
+        return v
 
 
 @router.post("/transactions", status_code=201)
@@ -296,12 +371,17 @@ async def _create_transaction(data: TxnIn, db: AsyncSession, current: Employee):
     if data.txn_type not in ("income", "expense"):
         raise HTTPException(400, "Use income or expense (transfer has its own endpoint)")
     await assert_perm(db, current, "can_create_incomes" if data.txn_type == "income" else "can_create_expenses")
-    amt = abs(data.amount) * (1 if data.txn_type == "income" else -1)
+    amt = q2(abs(data.amount)) * (1 if data.txn_type == "income" else -1)
     retro = False
     actual = None
     if data.actual_date:
-        actual = parse_dt(data.actual_date, "actual_date")
-        retro = actual.date() < await shop_today(db, current.org_id)
+        # BE-3: a date-only actual_date is that day on the shop's clock, not UTC midnight.
+        from backend.services.dates import parse_money_moment
+        actual, day = await parse_money_moment(db, current.org_id, data.actual_date, "actual_date")
+        today = await shop_today(db, current.org_id)
+        if day > today:   # audit FIN-11: money isn't recorded before it moves
+            raise HTTPException(422, "The date can't be in the future")
+        retro = day < today
         if retro:
             await assert_perm(db, current, "can_retroactive_cash")
     await post_transaction(
@@ -338,32 +418,91 @@ _DOCUMENT_LEGS = {"order": "work order payment", "invoice": "invoice payment", "
 _CHANGED = "Someone else just changed this transaction. Refresh and try again."
 
 
+SUPPLIER_PAYMENT_REVERSAL = "supplier_payment_reversal"   # Transaction.ref_type of a reversal row
+
+# Audit FIN-02: cash legs with a twin on a contact's books. A client advance or payout (and an
+# invoice overpayment kept as credit) also moved the client's balance; a supplier payment also
+# lowered what we owe them. Voiding or correcting only the cash row reversed the till while the
+# client kept the credit (and could spend it) or the supplier stayed paid, and each side still
+# matched its own ledger. Like the document legs above, they're changed from the contact side.
+# Restore stays allowed: since this guard, such a leg can't be deleted, so a deleted one was
+# voided on its own before it, and restoring it puts the till back in line with the contact
+# (reconcile reports these as "split_leg").
+_CONTACT_LEGS = {
+    "client": "This transaction is the cash side of a client balance movement (an advance, a payout or "
+              "an overpayment kept as credit). Undo it from the client's Balance tab with the opposite "
+              "movement, so the till and their credit stay in sync.",
+    "supplier_payment": "This transaction is the cash side of a supplier payment, which also lowered what "
+                        "you owe that supplier. It can't be undone from Cash on its own, or the supplier "
+                        "would still show as paid.",
+    # The till side of a reversed supplier payment (routers/suppliers.reverse_supplier_payment): it put
+    # the money back and the supplier balance up again, so voiding it alone would split them again.
+    SUPPLIER_PAYMENT_REVERSAL: "This transaction reversed a supplier payment, which also put what you owe "
+                               "that supplier back. It can't be undone from Cash on its own; pay the "
+                               "supplier again instead.",
+    # Audit FIN-09: the money a gift card was sold for. Voiding it alone leaves the card spendable.
+    "gift_card": "This transaction is the money a gift card was sold for. It can't be undone from Cash on "
+                 "its own, or the card would stay spendable with no money behind it.",
+}
+
+
 def _guard_document_leg(t) -> None:
     if t.ref_type in _DOCUMENT_LEGS:
         raise HTTPException(409, f"This transaction is the cash side of a {_DOCUMENT_LEGS[t.ref_type]}. "
                                  "Refund or void it from that document so everything stays in sync.")
+    if t.ref_type in _CONTACT_LEGS:
+        raise HTTPException(409, _CONTACT_LEGS[t.ref_type])
 
 
 @router.post("/transactions/{txn_id}/correct", status_code=201)
 async def correct_transaction(
     txn_id: str,
     data: CorrectionIn,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_correct_transactions")),
 ):
     """Correct a transaction by posting a signed delta row that references the
     original. The original is never mutated (amount/method stay put); the ledger
-    stays append-only. Reason is mandatory."""
+    stays append-only. Reason is mandatory. Audit FIN-13: a retry with the same Idempotency-Key
+    gets the first answer back; without a key the same correction again within a few seconds is
+    refused as a double click."""
+    from backend.services.idempotency import run_once
+    return await run_once(db, current.org_id, request, "cash.correct", {"txn_id": txn_id, "body": data},
+                          lambda: _correct_transaction(txn_id, data, db, current, keyed=_keyed(request)))
+
+
+async def _correct_transaction(txn_id: str, data: CorrectionIn, db: AsyncSession, current: Employee, *,
+                               keyed: bool):
     orig = await _get_txn(db, current.org_id, txn_id)
     if orig.status == "deleted":
         raise HTTPException(400, "Cannot correct a deleted transaction")
     _guard_document_leg(orig)
+    scoping.assert_account_allowed(db, orig.account_id)
+    # Audit FIN-13: shifting one half of a transfer left the pair no longer netting to zero.
+    if orig.transfer_pair_id:
+        raise HTTPException(409, "This is one side of a transfer. Delete the transfer and make it again "
+                                 "with the right amount, or transfer the difference.")
     if not (data.reason or "").strip():
         raise HTTPException(400, "A reason is required")
-    if data.delta == 0:
+    delta = q2(data.delta) if data.delta is not None and math.isfinite(data.delta) else 0
+    if delta == 0:
         raise HTTPException(400, "Delta must be non-zero")
+    if abs(delta) >= MAX_MONEY:
+        raise HTTPException(422, "Amount is too large")
+    # Serialise corrections of one transaction (row lock; a write on SQLite), then refuse the
+    # same delta posted again a moment ago without a key.
+    from sqlalchemy import update
+    await db.execute(update(Transaction).where(Transaction.id == orig.id)
+                     .values(status=Transaction.status).execution_options(synchronize_session=False))
+    if not keyed:
+        since = now_utc() - timedelta(seconds=_DOUBLE_CLICK_S)
+        if (await db.execute(select(Transaction.id).where(
+                Transaction.org_id == current.org_id, Transaction.reverses_txn_id == orig.id,
+                Transaction.amount == delta, Transaction.created_at >= since).limit(1))).scalar_one_or_none():
+            raise HTTPException(409, "This correction was just posted. If it's needed twice, post it again in a moment.")
     corr = await post_transaction(
-        db, current.org_id, orig.account_id, orig.txn_type, q2(data.delta),
+        db, current.org_id, orig.account_id, orig.txn_type, delta,
         cash_flow_item_id=orig.cash_flow_item_id,
         comment=f"Correction: {data.reason.strip()}",
         ref_type=orig.ref_type, ref_id=orig.ref_id, employee_id=current.id,
@@ -401,6 +540,8 @@ async def delete_transaction(
         legs = (await db.execute(select(Transaction).where(
             Transaction.org_id == current.org_id,
             Transaction.transfer_pair_id == t.transfer_pair_id).order_by(Transaction.id))).scalars().all()
+    for leg in legs:   # SEC-02: both sides of a transfer must be accounts this role may use
+        scoping.assert_account_allowed(db, leg.account_id)
     for leg in legs:
         if leg.status == "deleted":
             continue
@@ -416,6 +557,68 @@ async def delete_transaction(
             await add_to_column(db, acc, "balance", -float(leg.amount or 0))
     await db.commit()
     return {"ok": True, "voided": len(legs)}
+
+
+SPLIT_LEG_ACCEPTED = "cash.split_leg_accepted"   # services/reconcile reads it
+
+
+class AcceptSplitIn(BaseModel):
+    reason: str
+
+
+# Contact legs that accept-split takes, and the shape that makes one split: voided on its own, or a
+# correction delta the contact never saw (services/reconcile._split_legs reports the same rows).
+_SPLIT_LEG_TYPES = ("client", "supplier_payment")
+
+
+def _is_split_leg(t) -> bool:
+    if t.ref_type not in _SPLIT_LEG_TYPES:
+        return False
+    return bool((t.status == "deleted" and not t.reverses_txn_id) or (t.status != "deleted" and t.reverses_txn_id))
+
+
+def supplier_payment_reversible(t) -> bool:
+    """A supplier payment as booked (not a correction delta), still standing."""
+    return (t.ref_type == "supplier_payment" and t.status == "active" and not t.reverses_txn_id
+            and float(t.amount or 0) < 0)
+
+
+async def _split_leg_accepted(db, org_id: str, txn_id: str) -> bool:
+    from backend.models import AuditLog
+    return (await db.execute(select(AuditLog.id).where(
+        AuditLog.org_id == org_id, AuditLog.action == SPLIT_LEG_ACCEPTED,
+        AuditLog.entity_type == "transaction", AuditLog.entity_id == txn_id).limit(1))).first() is not None
+
+
+@router.post("/transactions/{txn_id}/accept-split")
+async def accept_split_leg(
+    txn_id: str,
+    data: AcceptSplitIn,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_correct_transactions")),
+):
+    """Re-review money N7: a client/supplier cash leg voided on its own, or corrected, before those
+    were guarded (#213) moved the till but not the contact, and can no longer be deleted or corrected
+    (409). Once the contact side has been settled by hand, the owner accepts it here with a reason:
+    the nightly split_leg sweep stops reporting it, and a voided one can't be restored any more
+    (that would put the till off by the same amount again). Nothing moves; the record says who and why."""
+    t = await _get_txn(db, current.org_id, txn_id)
+    if t.ref_type not in _SPLIT_LEG_TYPES:
+        raise HTTPException(409, "Only the cash side of a client balance movement or a supplier payment is "
+                                 "checked against its contact.")
+    if not _is_split_leg(t):
+        raise HTTPException(409, "This transaction is in step with its contact; there's nothing to accept.")
+    scoping.assert_account_allowed(db, t.account_id)
+    reason = (data.reason or "").strip()
+    if not reason:
+        raise HTTPException(400, "A reason is required")
+    if await _split_leg_accepted(db, current.org_id, t.id):
+        return {"ok": True, "accepted": True}
+    from backend.models import AuditLog
+    db.add(AuditLog(org_id=current.org_id, actor_id=current.id, action=SPLIT_LEG_ACCEPTED,
+                    entity_type="transaction", entity_id=t.id, diff={"reason": reason[:300]}))
+    await db.commit()
+    return {"ok": True, "accepted": True}
 
 
 @router.post("/transactions/{txn_id}/restore")
@@ -438,11 +641,18 @@ async def restore_transaction(
     if t.ref_type in _DOCUMENT_LEGS:
         raise HTTPException(409, f"This transaction is the cash side of a {_DOCUMENT_LEGS[t.ref_type]} "
                                  "that was voided. Take the payment again from that document instead.")
+    # Re-review N7: a contact leg accepted as settled by hand stays voided; restoring it would count
+    # the money a second time.
+    if t.ref_type in _CONTACT_LEGS and await _split_leg_accepted(db, current.org_id, t.id):
+        raise HTTPException(409, "This transaction was accepted as settled on the contact's side, so restoring "
+                                 "it would count the money twice.")
     legs = [t]
     if t.transfer_pair_id:
         legs = (await db.execute(select(Transaction).where(
             Transaction.org_id == current.org_id,
             Transaction.transfer_pair_id == t.transfer_pair_id).order_by(Transaction.id))).scalars().all()
+    for leg in legs:
+        scoping.assert_account_allowed(db, leg.account_id)
     for leg in legs:
         if leg.status != "deleted":
             continue
@@ -460,13 +670,21 @@ class TransferIn(BaseModel):
     from_account_id: str
     to_account_id: str
     amount: float
-    rate: Optional[float] = None       # Build 144cr: exchange rate for cross-currency (1 secondary = rate base)
+    rate: Optional[Rate] = None       # Build 144cr: exchange rate for cross-currency (1 secondary = rate base)
     comment: Optional[str] = None
+
+    @field_validator("amount")
+    @classmethod
+    def _amount(cls, v):   # audit FIN-11
+        return check_money(v, allow_negative=True)
 
 
 async def _org_base_code(db, org_id: str) -> str:
     from backend.routers.currencies import _base   # single source of truth
     return (await _base(db, org_id))["code"]
+
+
+FX_BAND = 0.02   # PR C1 (owner decision 4): a transfer's rate may differ from the registry's by 2% at most
 
 
 async def _registry_rate(db, org_id: str, code: str) -> Optional[float]:
@@ -494,7 +712,7 @@ async def transfer(
 async def _transfer(data: TransferIn, db: AsyncSession, current: Employee):
     if data.from_account_id == data.to_account_id:
         raise HTTPException(400, "Choose two different accounts")
-    if data.amount <= 0:
+    if q2(data.amount) <= 0:
         raise HTTPException(400, "Amount must be positive")
 
     frm = (await db.execute(select(Account).where(
@@ -520,10 +738,25 @@ async def _transfer(data: TransferIn, db: AsyncSession, current: Employee):
         if from_ccy != base and to_ccy != base:
             raise HTTPException(400, "One account must be in the base currency for a cross-currency transfer")
         secondary = to_ccy if from_ccy == base else from_ccy
-        rate = data.rate if (data.rate and data.rate > 0) else await _registry_rate(db, current.org_id, secondary)
-        if not rate or rate <= 0:
-            raise HTTPException(400, f"No exchange rate available for {secondary}")
-        rate = round(float(rate), 6)
+        # PR C1 (logic F4): the rate is Settings › Currencies'. A different one needs "Change the
+        # exchange rate on a transfer" and stays within 2% of it, the owner too (owner call C9): a
+        # caller-sent rate of 1000 put 10,000 on the till's books. The transfer screen sends none.
+        reg = await _registry_rate(db, current.org_id, secondary)
+        if not reg or reg <= 0:
+            raise HTTPException(400, f"Set the {secondary} exchange rate in Settings › Currencies first.")
+        rate = rate_at_scale(reg)   # F6: full column scale, never 6 dp
+        if data.rate and rate_at_scale(data.rate) != rate:
+            if not await has_perm(db, current, "can_override_fx_rate"):
+                raise HTTPException(403, "The exchange rate comes from Settings › Currencies. "
+                                         "Ask the owner to change it there.")
+            if abs(float(data.rate) / rate - 1) > FX_BAND + 1e-12:
+                raise HTTPException(422, f"Keep the rate within 2% of {rate:g}, or update it in Settings › Currencies.")
+            from backend.services import audit
+            await audit.record(db, org_id=current.org_id, actor_id=current.id, action="cash.fx_rate_override",
+                               entity_type="account", entity_id=frm.id,
+                               diff={"registry_rate": float(rate), "rate": float(rate_at_scale(data.rate)),
+                                     "currency": secondary, "amount": float(debit)})
+            rate = rate_at_scale(data.rate)
         # rate = base per 1 secondary.
         if from_ccy != base:      # secondary -> base : multiply
             credit = q2(debit * rate)
@@ -534,9 +767,12 @@ async def _transfer(data: TransferIn, db: AsyncSession, current: Employee):
     await post_transaction(db, current.org_id, frm.id, "transfer", -debit,
                            comment=data.comment or "Transfer out", ref_type="manual",
                            employee_id=current.id, transfer_pair_id=pair, fx_rate=fx)
-    await post_transaction(db, current.org_id, to.id, "transfer", credit,
-                           comment=data.comment or "Transfer in", ref_type="manual",
-                           employee_id=current.id, transfer_pair_id=pair, fx_rate=fx)
+    # The money must come out of a cashbox this role may use (checked above); it may go into any
+    # (a cash drop from the till into the safe). The role still can't see the safe's balance.
+    with system_posting(db):
+        await post_transaction(db, current.org_id, to.id, "transfer", credit,
+                               comment=data.comment or "Transfer in", ref_type="manual",
+                               employee_id=current.id, transfer_pair_id=pair, fx_rate=fx)
     await db.commit()
     return {"ok": True, "debited": debit, "credited": credit, "rate": fx,
             "from_currency": from_ccy, "to_currency": to_ccy}
@@ -544,10 +780,26 @@ async def _transfer(data: TransferIn, db: AsyncSession, current: Employee):
 
 # ── Close order → payment ────────────────────────────
 
+# BE-2: Payment.method is a fact the money code relies on (gift_card is left out of money-in and
+# can't be refunded as cash; refund and balance have their own handling), so a client may only send
+# the methods its screen offers. Gift-card money comes in through redeem-giftcard only.
+_TAKE_METHODS = ("cash", "cashless", "card", "balance")
+_PREPAY_METHODS = ("cash", "cashless", "card")
+
+
+def _allowed_method(v: str, allowed: tuple) -> str:
+    v = (v or "").strip().lower()
+    if v not in allowed:
+        raise ValueError(f"Payment method must be one of: {', '.join(allowed)}")
+    return v
+
+
 class OrderPaymentIn(BaseModel):
     method: str                      # cash|cashless|card|balance
     account_id: Optional[str] = None  # required unless method == balance
     amount: Optional[float] = None    # defaults to order total
+
+    _method = field_validator("method")(classmethod(lambda cls, v: _allowed_method(v, _TAKE_METHODS)))
 
 
 @router.get("/orders/{order_id}/payment-context")
@@ -566,7 +818,8 @@ async def order_payment_context(
     accts = (await db.execute(select(Account).where(Account.org_id == current.org_id, Account.active == True))).scalars().all()  # noqa: E712
     by_method = {"cash": [], "cashless": [], "card": []}
     for a in accts:
-        by_method.setdefault(a.payment_option, []).append(_ser_account(a))
+        if scoping.account_allowed(db, a.id):   # SEC-02: only the cashboxes this role may use
+            by_method.setdefault(a.payment_option, []).append(_ser_account(a))
     # Paid net of refunds, and what's still owed net of credit notes: the shared definitions the
     # pay endpoint enforces, so the pre-filled amount is never more than the balance due.
     from backend.services.order_money import balance_due, credited, net_paid, overpaid
@@ -683,6 +936,8 @@ async def pay_order(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_take_payments")),
 ):
+    from backend.services.stepup import assert_payment_pin
+    await assert_payment_pin(db, current)   # PR B (L1): Tekly Go's PIN, checked by the server
     # A retried click with the same Idempotency-Key returns the first payment's answer: the row
     # lock below only stops a second "pay the balance", not a part payment sent twice.
     from backend.services.idempotency import idem_begin
@@ -733,7 +988,7 @@ async def _pay_order(order_id: str, data: OrderPaymentIn, db: AsyncSession, curr
 
     from backend.routers.feed import log_system_event
 
-    from backend.services.invoice_money import apply_order_payment, notify_payment_received
+    from backend.services.invoice_money import apply_order_payment
     if data.method == "balance":
         # Paid out of credit the client already has with the shop (an advance, an overpayment).
         # No money moves: posting "income" here erased real debt when the client had no credit at
@@ -753,8 +1008,12 @@ async def _pay_order(order_id: str, data: OrderPaymentIn, db: AsyncSession, curr
                                f"Paid from client credit: {amount}")
         await db.flush()
         await cancel_open_pay_links(db, o)
+        from backend.services.notification_rules import queue_payment_received
+        _pushes: list = []
+        await queue_payment_received(db, current.org_id, [order_id], current.id, push_later=_pushes)   # WO-08
         await db.commit()
-        await notify_payment_received(db, current.org_id, [order_id], current.id)
+        from backend.services.push import dispatch_deferred
+        await dispatch_deferred(db, _pushes)
         return {"ok": True, "method": "balance", "amount": amount}
 
     # cash/cashless/card -> must hit an account
@@ -763,6 +1022,7 @@ async def _pay_order(order_id: str, data: OrderPaymentIn, db: AsyncSession, curr
     acc = (await db.execute(select(Account).where(Account.id == data.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
     if not acc:
         raise HTTPException(404, "Account not found")
+    scoping.assert_account_allowed(db, acc.id)
     if not keyed:
         from backend.services.invoice_money import lock_order
         await lock_order(db, o.id)
@@ -771,9 +1031,13 @@ async def _pay_order(order_id: str, data: OrderPaymentIn, db: AsyncSession, curr
     _pay, fee = await post_order_payment(db, current.org_id, o, amount, acc, data.method, actor_id=current.id)
     await log_system_event(db, current.org_id, "order", order_id,
                            f"Payment {amount} via {data.method} to {acc.name}")
+    # 144jc: payment_received notifications (client receipt + staff), saved with the payment.
+    from backend.services.notification_rules import queue_payment_received
+    _pushes: list = []
+    await queue_payment_received(db, current.org_id, [order_id], current.id, push_later=_pushes)   # WO-08
     await db.commit()
-    # 144jc: payment_received notifications (client receipt + staff), best-effort.
-    await notify_payment_received(db, current.org_id, [order_id], current.id)
+    from backend.services.push import dispatch_deferred
+    await dispatch_deferred(db, _pushes)
     return {"ok": True, "method": data.method, "amount": amount, "fee": fee, "account": acc.name}
 
 
@@ -781,6 +1045,14 @@ class PrepayIn(BaseModel):
     amount: float
     account_id: str
     method: str = "cash"
+    approval_id: Optional[str] = Field(None, max_length=64)   # PR C1: refund only (cash back for card money)
+
+    _method = field_validator("method")(classmethod(lambda cls, v: _allowed_method(v, _PREPAY_METHODS)))
+
+    @field_validator("amount")
+    @classmethod
+    def _amount(cls, v):   # audit FIN-11: finite and below the cap; > 0 is checked with a clear 400
+        return q2(check_money(v, allow_negative=True))
 
 
 @router.post("/orders/{order_id}/prepay", status_code=201)
@@ -789,7 +1061,8 @@ async def prepay_order(
     data: PrepayIn,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_view_finance")),
+    # F10 (PR C1): money in needs "Take payments", like /pay (gc144g1 copied it from finance)
+    current: Employee = Depends(require_perm("can_take_payments")),
 ):
     """Take a prepayment on an order. Posts income to the chosen cashbox and
     records a Payment(kind=prepayment) that the close-window math subtracts. It lands on the
@@ -826,6 +1099,7 @@ async def _prepay_order(order_id: str, data: PrepayIn, db: AsyncSession, current
     acc = (await db.execute(select(Account).where(Account.id == data.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
     if not acc:
         raise HTTPException(404, "Account not found")
+    scoping.assert_account_allowed(db, acc.id)
     if not keyed:
         await _refuse_double_click(db, current.org_id, o.id, acc.id, data.amount)
     sales = (await db.execute(select(CashFlowItem).where(CashFlowItem.org_id == current.org_id, CashFlowItem.name == "Sales"))).scalar_one_or_none()
@@ -841,7 +1115,7 @@ async def _prepay_order(order_id: str, data: PrepayIn, db: AsyncSession, current
     o.prepayment_total = (o.prepayment_total or 0) + data.amount
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "order", order_id, f"Prepayment {data.amount} to {acc.name}")
-    from backend.services.invoice_money import apply_order_money, notify_payment_received
+    from backend.services.invoice_money import apply_order_money
     from backend.services.order_money import cancel_open_pay_links, resync_write_off
     await db.flush()
     # The invoice before the client ledger (Invoice -> Client), the order Invoices › Record
@@ -855,8 +1129,12 @@ async def _prepay_order(order_id: str, data: PrepayIn, db: AsyncSession, current
                                   ref_id=pay.id, created_by_id=current.id)
     await resync_write_off(db, o, current.id)   # paid after dropping: less is written off
     await cancel_open_pay_links(db, o)
+    from backend.services.notification_rules import queue_payment_received
+    _pushes: list = []
+    await queue_payment_received(db, current.org_id, [order_id], current.id, push_later=_pushes)   # WO-08
     await db.commit()
-    await notify_payment_received(db, current.org_id, [order_id], current.id)
+    from backend.services.push import dispatch_deferred
+    await dispatch_deferred(db, _pushes)
     return {"ok": True, "prepaid": o.prepayment_total}
 
 
@@ -864,9 +1142,19 @@ async def _prepay_order(order_id: str, data: PrepayIn, db: AsyncSession, current
 async def refund_overpayment(
     order_id: str,
     data: PrepayIn,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_view_finance")),
 ):
+    """Audit FIN-01: a retry with the same Idempotency-Key gets the first answer back instead of
+    paying out again; without a key, the same refund again within a few seconds is refused."""
+    from backend.services.idempotency import run_once
+    return await run_once(db, current.org_id, request, "cash.refund_overpayment",
+                          {"order_id": order_id, "body": data},
+                          lambda: _refund_overpayment(order_id, data, db, current, keyed=_keyed(request)))
+
+
+async def _refund_overpayment(order_id: str, data: PrepayIn, db: AsyncSession, current: Employee, *, keyed: bool):
     """Give money back on a job without changing its price, from a cashbox: an overpayment
     (prepayments exceeded the order total) or (W3-C) a deposit on a job that isn't closed yet —
     the customer pays at pickup instead. The job's total stays; only what was paid goes down. It's
@@ -885,10 +1173,13 @@ async def refund_overpayment(
     acc = (await db.execute(select(Account).where(Account.id == data.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
     if not acc:
         raise HTTPException(404, "Account not found")
+    scoping.assert_account_allowed(db, acc.id)
     # Only money actually received beyond the total, or a deposit still held on an open job, can go
     # back out here — this endpoint used to pay any amount (or a negative one) out of the till.
     from backend.routers.returns import book_refund, refundable_without_discount
+    from backend.services import refunds
     from backend.services.order_money import overpaid
+    await refunds.assert_refund_right(db, current, acc)     # PR C1 (owner call C6)
     excess = await overpaid(db, o)
     room = max(excess, await refundable_without_discount(db, o))
     if data.amount is None or data.amount <= 0:
@@ -896,8 +1187,21 @@ async def refund_overpayment(
     if data.amount > room + 0.005:
         raise HTTPException(400, f"Only the overpayment can be refunded here ({excess:g})" if room <= excess + 0.005
                                  else f"Only the deposit still held can be refunded here ({room:g})")
+    too_much = await refunds.refund_cap_error(db, o, data.amount)   # PR C1 (H4): less credit notes
+    if too_much:
+        raise HTTPException(400, too_much)
+    await refunds.require_drawer(db, current.org_id, acc, o.location_id)
+    approval = await refunds.check_order_tender(db, current, o, acc, data.amount, data.approval_id)
+    if not keyed:
+        from backend.routers.returns import refuse_double_refund
+        await refuse_double_refund(db, current.org_id, o.id, acc.id, data.amount)
     what = "Overpayment refund" if data.amount <= excess + 0.005 else "Deposit refund"
     refund = await book_refund(db, current, o, acc, data.amount, reason=what, reference=what)
+    if approval is not None:
+        from backend.services import till_rights
+        await till_rights.link(db, approval, "refund", refund.id, actor_id=current.id,
+                               action="refund.other_tender_approved",
+                               after={"amount": data.amount, "order_number": o.order_number})
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "order", order_id, f"{what} {data.amount:g} from {acc.name}")
     await db.commit()
@@ -958,12 +1262,13 @@ async def list_order_invoices(
     await assert_perm(db, current, "can_view_invoices_tab")   # the work order's Invoices and payments tab
     if not (await db.execute(select(Order.id).where(
             Order.id == order_id, Order.org_id == current.org_id))).scalar_one_or_none():
-        raise HTTPException(404, "Order not found")   # payments below aren't org-filtered
+        raise HTTPException(404, "Order not found")
     linked = select(InvoiceOrder.invoice_id).where(InvoiceOrder.order_id == order_id)   # shared invoices too
     invs = (await db.execute(select(Invoice).where(
         (Invoice.order_id == order_id) | Invoice.id.in_(linked), Invoice.org_id == current.org_id)
         .order_by(Invoice.created_at))).scalars().all()
-    pays = (await db.execute(select(Payment).where(Payment.order_id == order_id))).scalars().all()
+    pays = (await db.execute(select(Payment).where(
+        Payment.order_id == order_id, Payment.org_id == current.org_id))).scalars().all()
     return {
         "invoices": [{"id": i.id, "invoice_number": i.invoice_number, "total": i.total,
                       "amount_paid": i.amount_paid, "status": i.status} for i in invs],
@@ -984,6 +1289,10 @@ async def void_document_legs(db, org_id, ref_type, ref_id, reason, actor_id) -> 
         Transaction.org_id == org_id, Transaction.ref_type == ref_type, Transaction.ref_id == ref_id,
         func.coalesce(Transaction.status, "active") != "deleted")
         .order_by(Transaction.account_id, Transaction.id))).scalars().all()
+    # SEC-02 (re-review): every cashbox the document touched must be one this role may use, checked
+    # before any leg moves (the caller's other undo steps roll back with the 403).
+    for leg in legs:
+        scoping.assert_account_allowed(db, leg.account_id)
     for leg in legs:
         acc = (await db.execute(select(Account).where(
             Account.id == leg.account_id, Account.org_id == org_id))).scalar_one_or_none()
@@ -1021,7 +1330,9 @@ async def list_transactions(
     limit = _paging.clamp(limit)
     q = select(Transaction).where(Transaction.org_id == current.org_id)
     if account_id:
+        scoping.assert_account_allowed(db, account_id)
         q = q.where(Transaction.account_id == account_id)
+    q = scoping.scope_accounts(q, db, Transaction.account_id)   # SEC-02: only usable cashboxes
     since = await cash_flow_floor(db, current)
     if since:
         q = q.where(Transaction.actual_date >= since)
@@ -1040,6 +1351,14 @@ async def list_transactions(
     accts = {a.id: a.name for a in (await db.execute(select(Account).where(Account.org_id == current.org_id))).scalars().all()}
     emps = {e.id: e.name for e in (await db.execute(select(Employee).where(Employee.org_id == current.org_id))).scalars().all()}
     items = {c.id: c.name for c in (await db.execute(select(CashFlowItem).where(CashFlowItem.org_id == current.org_id))).scalars().all()}
+    # Re-review N7: which rows on this page are a split contact leg nobody has accepted yet, so the UI
+    # offers "Accept" only there (POST /transactions/{id}/accept-split).
+    split_ids = {t.id for t in rows if _is_split_leg(t)}
+    if split_ids:
+        from backend.models import AuditLog
+        split_ids -= set((await db.execute(select(AuditLog.entity_id).where(
+            AuditLog.org_id == current.org_id, AuditLog.action == SPLIT_LEG_ACCEPTED,
+            AuditLog.entity_type == "transaction", AuditLog.entity_id.in_(sorted(split_ids))))).scalars().all())
 
     return {"items": [{
         "id": t.id, "txn_type": t.txn_type, "amount": t.amount,
@@ -1051,6 +1370,8 @@ async def list_transactions(
         # A1: append-only ledger fields
         "status": t.status, "balance_after": t.balance_after,
         "reverses_txn_id": t.reverses_txn_id, "void_reason": t.void_reason,
+        "split_pending": t.id in split_ids,
+        "supplier_payment_reversible": supplier_payment_reversible(t),
     } for t in rows], "total": total, "skip": skip, "limit": limit, **extra}
 
 
@@ -1105,14 +1426,38 @@ async def cash_summary(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_view_finance")),
 ):
-    accts = (await db.execute(select(Account).where(Account.org_id == current.org_id, Account.active == True))).scalars().all()  # noqa: E712
-    total = sum(a.balance for a in accts if not a.is_virtual)
+    accts = (await db.execute(scoping.scope_accounts(select(Account).where(
+        Account.org_id == current.org_id, Account.active == True), db, Account.id))).scalars().all()  # noqa: E712
+    # Every till into one home-currency figure: a foreign till (a CHF float) is converted with its
+    # stored rate (Currency.rate = home per 1 unit). With no rate it is listed in `unconverted`
+    # and left out of the total, never counted as home money.
+    from backend.models import Currency
+    from backend.services.currency import symbol_for
+    base = (await _org_base_code(db, current.org_id) or "").upper()
+    regs = {(c.code or "").upper(): c for c in (await db.execute(select(Currency).where(
+        Currency.org_id == current.org_id, Currency.active == True))).scalars().all()}  # noqa: E712
+    total, unconverted = Decimal(0), {}
+    for a in accts:
+        if a.is_virtual:
+            continue
+        code, bal = (a.currency_code or "").upper(), Decimal(str(a.balance or 0))
+        if not code or code == base:
+            total += bal
+        elif code in regs and regs[code].rate:
+            total += bal * Decimal(str(regs[code].rate))
+        else:
+            unconverted[code] = unconverted.get(code, Decimal(0)) + bal
+    def sym(code):
+        return (regs[code].symbol if code in regs and regs[code].symbol else None) or symbol_for(code, code)
     # Client balance > 0 means the client owes the shop (services/ledger.py sign convention).
     debt = (await db.execute(
         select(func.coalesce(func.sum(Client.balance), 0)).where(Client.org_id == current.org_id, Client.balance > 0)
     )).scalar() or 0
     return {
-        "total_cash": total,
+        "total_cash": q2(total),
+        "unconverted": [{"code": c, "symbol": sym(c), "amount": q2(v)} for c, v in sorted(unconverted.items())],
         "client_debt": abs(debt),
-        "accounts": [_ser_account(a) for a in accts],
+        # each account in its own currency; currency_symbol is null for home-currency accounts
+        "accounts": [{**_ser_account(a), "currency_symbol": sym((a.currency_code or "").upper())
+                      if a.currency_code and a.currency_code.upper() != base else None} for a in accts],
     }

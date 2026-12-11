@@ -28,9 +28,11 @@ LABELS = svc.LABELS
 @router.get("/board")
 async def leads_board(
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_view_leads")),
 ):
-    rows = (await db.execute(select(Lead).where(Lead.org_id == current.org_id)
+    from backend.services import scoping
+    seen = scoping.lead_conds(await scoping.scope_for(db, current))
+    rows = (await db.execute(select(Lead).where(Lead.org_id == current.org_id, *seen)
         .order_by(Lead.created_at.desc()).limit(2000))).scalars().all()
     cards = await svc.ser_many(db, rows)
     cols = [{"key": k, "label": LABELS[k], "cards": [c for c in cards if c["status"] == k]}
@@ -46,10 +48,12 @@ async def list_leads(
     page: int = Query(1, ge=1),
     page_size: int = Query(25, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_view_leads")),
 ):
-    """Paged list, newest first (Tekly Go and the list view)."""
-    cond = [Lead.org_id == current.org_id]
+    """Paged list, newest first (Tekly Go and the list view). PR E: the inquiry right, and the
+    role's branches / own contacts (isolation ML3)."""
+    from backend.services import scoping
+    cond = [Lead.org_id == current.org_id, *scoping.lead_conds(await scoping.scope_for(db, current))]
     if status:
         if status not in STATUSES:
             raise HTTPException(422, f"status must be one of {STATUSES}")
@@ -185,7 +189,7 @@ async def create_lead(
     response: Response,
     idempotency_key: Optional[str] = Header(None, max_length=64),
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_create_tickets")),
 ):
     lead, created = await svc.create_lead(db, current.org_id, data.model_dump(), actor=current,
                                           idempotency_key=idempotency_key or data.idempotency_key)
@@ -195,12 +199,14 @@ async def create_lead(
 
 
 async def _get(db, current: Employee, lead_id: str) -> Lead:
-    return await svc.own(db, Lead, lead_id, current.org_id, "Inquiry")
+    """The inquiry (this shop's), within the caller's branches / own contacts (PR E)."""
+    from backend.services.scoping import require_lead
+    return await require_lead(db, current, lead_id)
 
 
 @router.get("/{lead_id}")
 async def get_lead(lead_id: str, db: AsyncSession = Depends(get_db),
-                   current: Employee = Depends(get_current_employee)):
+                   current: Employee = Depends(require_perm("can_view_leads"))):
     return await svc.ser_one(db, await _get(db, current, lead_id))
 
 
@@ -224,7 +230,7 @@ async def update_lead(
     lead_id: str,
     data: LeadUpdate,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_create_tickets")),
 ):
     lead = await _get(db, current, lead_id)
     lead = await svc.update_lead(db, current.org_id, lead, data.model_dump(exclude_unset=True), actor=current)

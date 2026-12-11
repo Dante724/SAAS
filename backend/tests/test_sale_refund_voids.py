@@ -133,7 +133,7 @@ async def test_sale_void_puts_back_stock_layers_holds_rewards_and_cash(client, d
                                                       Transaction.ref_id == sale["id"]))).scalar_one()
     assert leg.status == "deleted" and leg.void_reason == "rang up twice"
     assert (await db.execute(select(Coupon.uses).where(Coupon.org_id == org, Coupon.code == "VOID10"))).scalar_one() == 0
-    assert float((await db.execute(select(GiftCard.balance).where(GiftCard.code == card["code"]))).scalar_one()) == 20
+    assert float((await db.execute(select(GiftCard.balance).where(GiftCard.code_last4 == card["code"][-4:]))).scalar_one()) == 20
     pts = (await db.execute(select(func.sum(LoyaltyLedger.points)).where(LoyaltyLedger.client_id == cid))).scalar_one()
     assert float(pts) == 400
 

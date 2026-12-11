@@ -174,26 +174,58 @@ async def _held_rows(db: AsyncSession, org_id: str, client_id: str, order_id: Op
     """Net of the ledger rows that aren't free credit when paying for ``order_id``: that job's own
     rows (its charges and the money taken for it), the money taken for every other open job of
     the client (held for that job until it is billed; its credit-spend charge still counts), and
-    a credit note on another open job's invoice (it lowers what that job owes when it is billed,
-    so it isn't money to pay a different job with; B3 recheck review)."""
+    a credit note on another open job's invoice up to what that job still owes (it lowers that
+    job's bill, so it isn't money to pay a different job with: B3 recheck review). The part of a
+    credit note beyond what its job still owes is real credit (a job already paid in full)."""
     from sqlalchemy import or_
 
-    from backend.models import CreditNote, Invoice, InvoiceOrder, Order, Payment
+    from backend.models import Payment
     open_jobs = _open_jobs(org_id, client_id)
     held = Payment.order_id.in_(open_jobs)
     if order_id:
         held = or_(held, Payment.order_id == order_id)
     conds = (ClientLedgerEntry.ref_type == "payment") & ClientLedgerEntry.ref_id.in_(
         select(Payment.id).where(held))
-    other_open = open_jobs.where(Order.id != order_id) if order_id else open_jobs
-    noted_invoices = select(Invoice.id).where(Invoice.order_id.in_(other_open)).union(
-        select(InvoiceOrder.invoice_id).where(InvoiceOrder.order_id.in_(other_open)))
-    conds = conds | ((ClientLedgerEntry.ref_type == "credit_note") & ClientLedgerEntry.ref_id.in_(
-        select(CreditNote.id).where(CreditNote.invoice_id.in_(noted_invoices))))
     if order_id:
         conds = conds | ((ClientLedgerEntry.ref_type == "order") & (ClientLedgerEntry.ref_id == order_id))
-    return float((await db.execute(select(func.coalesce(func.sum(ClientLedgerEntry.amount), 0)).where(
+    total = float((await db.execute(select(func.coalesce(func.sum(ClientLedgerEntry.amount), 0)).where(
         ClientLedgerEntry.client_id == client_id, conds))).scalar() or 0)
+    return total + await _held_credit_notes(db, org_id, client_id, order_id, open_jobs)
+
+
+async def _held_credit_notes(db: AsyncSession, org_id: str, client_id: str, order_id: Optional[str],
+                             open_jobs) -> float:
+    """The (negative) part of credit notes on the client's other open jobs that is still held for
+    them: per invoice, at most what its open jobs still owe (their totals less the money taken)."""
+    from backend.models import CreditNote, Invoice, InvoiceOrder, Order, Payment
+    other_open = open_jobs.where(Order.id != order_id) if order_id else open_jobs
+    noted = (await db.execute(
+        select(CreditNote.invoice_id, func.coalesce(func.sum(ClientLedgerEntry.amount), 0))
+        .join(CreditNote, CreditNote.id == ClientLedgerEntry.ref_id)
+        .where(ClientLedgerEntry.client_id == client_id, ClientLedgerEntry.ref_type == "credit_note",
+               CreditNote.org_id == org_id, CreditNote.invoice_id.isnot(None))
+        .group_by(CreditNote.invoice_id))).all()
+    if not noted:
+        return 0.0
+    open_ids = set((await db.execute(other_open)).scalars().all())
+    held = 0.0
+    for invoice_id, amount in noted:
+        noted_amount = -float(amount or 0)          # a credit note's ledger row is negative
+        if noted_amount <= 0:
+            continue
+        jobs = set((await db.execute(select(Invoice.order_id).where(Invoice.id == invoice_id))).scalars().all())
+        jobs |= set((await db.execute(select(InvoiceOrder.order_id).where(
+            InvoiceOrder.invoice_id == invoice_id))).scalars().all())
+        jobs = {j for j in jobs if j in open_ids}
+        if not jobs:
+            continue
+        cost = float((await db.execute(select(func.coalesce(func.sum(Order.total), 0)).where(
+            Order.id.in_(jobs)))).scalar() or 0)
+        taken = -float((await db.execute(select(func.coalesce(func.sum(ClientLedgerEntry.amount), 0)).where(
+            ClientLedgerEntry.client_id == client_id, ClientLedgerEntry.ref_type == "payment",
+            ClientLedgerEntry.ref_id.in_(select(Payment.id).where(Payment.order_id.in_(jobs)))))).scalar() or 0)
+        held -= min(noted_amount, max(0.0, cost - taken))
+    return held
 
 
 async def available_credit(db: AsyncSession, org_id: str, client_id: Optional[str],

@@ -236,15 +236,16 @@ async def test_pnl_reads_percent_discount_and_tax_correctly(client, tenant):
 
 # ── B3: refunds on the reader and in cash share one cap ──────────────────────
 async def _reader_paid_job(client, h):
-    cash = await _account(client, h, "cash", "Cash")
-    await _account(client, h, "card", "Card")
+    await _account(client, h, "cash", "Cash")
+    card = await _account(client, h, "card", "Card")
     t = await _reader(client, h)
     cid = await _client(client, h)
     oid = await _job(client, h, cid, 100)
     ch = (await _charge(client, h, t["id"], order_id=oid)).json()
     r = await client.post(f"/api/payments/terminal/charges/{ch['id']}/simulate", json={"outcome": "approve"}, headers=h)
     assert r.status_code == 200, r.text
-    return cash, cid, oid, ch
+    # PR C1 (owner call C5): card money goes back by card (cash back for it needs a manager's PIN)
+    return card, cid, oid, ch
 
 
 @pytest.mark.asyncio

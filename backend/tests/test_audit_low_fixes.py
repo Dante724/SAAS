@@ -125,7 +125,7 @@ async def test_disabled_and_suspended_accounts_get_one_message(client, tenant, d
     emp, _ = await _member(db, me["org_id"], {}, active=False)
     off = await client.post("/api/auth/token", data={"username": emp.email, "password": "pw-test-12345"})
     org = await db.get(Organisation, me["org_id"])
-    org.sub_status = "suspended"
+    org.admin_status = "suspended"   # PR F: the admin switch
     await db.commit()
     susp = await client.post("/api/auth/token", data={"username": me["email"], "password": "pw-test-12345"})
     assert off.status_code == susp.status_code == 403
@@ -158,7 +158,8 @@ async def test_reset_token_redeems_once_when_two_requests_race(client, tenant, d
 @pytest.mark.asyncio
 async def test_api_key_stops_when_its_creator_is_deactivated(client, tenant, db):
     me = await _me(client, tenant)
-    emp, h = await _member(db, me["org_id"], {"can_manage_settings": True})
+    # PR B: the key can do what its creator can do, so reading contacts needs that right too.
+    emp, h = await _member(db, me["org_id"], {"can_manage_settings": True, "can_view_client_info": True})
     key = (await client.post("/api/api-keys", json={"name": "zap", "scopes": "read"}, headers=h)).json()["key"]
     kh = {"Authorization": f"Bearer {key}"}
     assert (await client.get("/api/v1/contacts", headers=kh)).status_code == 200

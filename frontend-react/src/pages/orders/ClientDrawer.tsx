@@ -31,8 +31,15 @@ import { MembershipDrawer } from "../memberships/MembershipsView";
 import { laborText } from "../../lib/labor";
 import { Badge } from "../../components/Card";
 import { theadRowClass } from "../../components/Table";
+import LockNote from "../../components/LockNote";
+import { needsPermission } from "../../components/permissionText";
+import GiftCardsSection from "./GiftCardsSection";
 
-const BASE_TABS = ["General info", "Devices & assets", "Work orders", "Purchases", "Loyalty & payout", "Communications"];
+const BASE_TABS = ["Info", "Devices", "Work orders", "Purchases", "Loyalty", "Communications"];
+const COMMS_TAB = 5;
+const CHATS_PERM = "See customer chats";
+const NO_CHATS = needsPermission(CHATS_PERM, "Communications");
+const DELETE_PERM = "Delete and merge clients";
 const LABEL = "text-xs font-medium text-ink-secondary";
 const INPUT = "glass-input rounded-xl px-3 py-2 text-sm";
 const GHOST = "h-9 px-3.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-ink-secondary hover:bg-slate-50 disabled:opacity-50 inline-flex items-center gap-1.5";
@@ -58,6 +65,7 @@ function F({ l, v }: { l: string; v: string }) {
 
 export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: { woNum?: string; clientId: string; onClose: () => void; onOpenAsset?: () => void }) {
   const { can } = useMe();
+  const mayDelete = can("can_delete_clients");
   const nav = useNavigate();
   // Open a work order in the work orders hub (it reads ?open=<id>), and close this drawer.
   const openOrder = (id: string) => { onClose(); nav(`/orders?open=${encodeURIComponent(id)}`); };
@@ -133,7 +141,7 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
   // and points to Merge instead, which we show as is.
   async function removeClient() {
     if (!(await confirmDialog("This removes the customer for good. Customers with work orders, invoices or payments can't be deleted; merge them into another customer instead.",
-      { title: "Delete this customer?", confirmLabel: "Delete", danger: true }))) return;
+      { title: isSupplier ? "Delete this contact?" : "Delete this customer?", confirmLabel: "Delete", danger: true }))) return;
     try { await api.del(`/clients/${clientId}`); onClose(); }
     catch (e: any) { await alertDialog(e?.message || "Couldn't delete this customer. Try again, or merge them into another customer.", "Can't delete"); }
   }
@@ -158,11 +166,17 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
             <div><div className="text-base font-bold text-ink-primary">{c.name || "Customer"}</div><div className="text-xs text-ink-tertiary">{c.order_count ?? 0} work orders · {c.loyalty_tier?.toLowerCase() === "vip" ? "VIP" : humanize(c.loyalty_tier) || "Standard"}</div></div>
           </div>
           <div className="pb-3"><TagChips entityType="contact" entityId={clientId} /></div>
-          <Tabs look="underline" label="Customer sections" className="border-b-0" value={String(tab)} onChange={(id) => setTab(Number(id))}
+          {/* Six or seven sections in a 680px drawer: a tighter gap, and the row scrolls with a fade
+              at the edge (Tabs) when it still doesn't fit. */}
+          <Tabs look="underline" label="Customer sections" className="border-b-0 !gap-4" value={String(tab)} onChange={(id) => setTab(Number(id))}
             tabs={(isSupplier ? [...BASE_TABS, "Supplier"] : BASE_TABS).map((t, i) => ({
               id: String(i), label: t,
               count: i === 1 && c.devices ? c.devices.length : i === 2 && c.order_count != null ? c.order_count : null,
+              // F14: the customer's messages need "See customer chats"; greyed with the reason, not hidden
+              ...(i === COMMS_TAB && !can("can_view_chats") ? { disabled: true, title: NO_CHATS } : {}),
             }))} />
+          {/* The greyed tab can't be opened, so its reason sits under the tab row in plain sight. */}
+          {!can("can_view_chats") && <LockNote testId="comms-denied" className="mt-2 mb-3 !py-1.5">{NO_CHATS}</LockNote>}
         </header>
         <div className="flex-1 overflow-y-auto p-6 bg-canvas space-y-4">
           {tab === 0 ? (
@@ -241,8 +255,9 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
             <PurchasesTab clientId={clientId} />
           ) : tab === 4 ? (
             <><LoyaltyTab clientId={clientId} /><ClientCreditNotes clientId={clientId} /></>
-          ) : tab === 5 ? (
-            <CommsTab clientId={clientId} />
+          ) : tab === COMMS_TAB ? (
+            // Reachable only if the tab was opened before the role finished loading.
+            can("can_view_chats") ? <CommsTab clientId={clientId} /> : <div className={`${sectionCard} text-sm text-ink-tertiary p-6 text-center`}>{NO_CHATS}</div>
           ) : c.supplier?.id ? (
             <SupplierPanel supplierId={c.supplier.id} onSaved={reload} />
           ) : (
@@ -252,7 +267,13 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
         <footer className="px-6 py-3.5 border-t border-slate-200/90 bg-white flex items-center gap-2">
           <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Save"}</button>
           <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
-          {can("can_delete_clients") && <button onClick={removeClient} disabled={busy} className="ml-auto h-9 px-3 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-50">Delete customer</button>}
+          {/* Without "Delete and merge clients" (the server's DELETE /clients/{id} needs it) the
+              button stays, greyed, with the reason underneath (owner rule: grey, don't hide). */}
+          <div className="ml-auto flex flex-col items-end gap-0.5">
+            <button onClick={removeClient} disabled={busy || !mayDelete} title={mayDelete ? undefined : needsPermission(DELETE_PERM)}
+              className="h-9 px-3 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 disabled:text-ink-disabled disabled:cursor-not-allowed disabled:hover:bg-transparent">{isSupplier ? "Delete contact" : "Delete customer"}</button>
+            {!mayDelete && <span data-testid="delete-denied" className="text-2xs text-ink-tertiary text-right">{needsPermission(DELETE_PERM)}</span>}
+          </div>
         </footer>
         {toast && <div className="absolute bottom-16 left-1/2 -translate-x-1/2 bg-ink-primary text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-drawer">{toast}</div>}
       </div>
@@ -337,34 +358,21 @@ function LoyaltyTab({ clientId }: { clientId: string }) {
   // Same gates the server uses: credit = client payments, coupons = discounts, gift cards = finance.
   const canCredit = can("can_make_client_payments");
   const canCoupon = can("can_set_discount");
-  const canGift = can("can_view_finance");
+  // BE-8: this issues a promotional card (no money behind it), an owner-level act on the server
+  const canGift = can("can_view_finance") && can("can_manage_settings");
   const [loy, setLoy] = useState<any>(null);
   const [coupons, setCoupons] = useState<any[] | null>(null);
   const [bal, setBal] = useState<any>(null);
-  const [cards, setCards] = useState<any[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [creditOpen, setCreditOpen] = useState(false);
   const [creditVal, setCreditVal] = useState("");
   const [couponOpen, setCouponOpen] = useState(false);
   const [couponPct, setCouponPct] = useState("");
-  const [cardOpen, setCardOpen] = useState(false);
-  const [cardVal, setCardVal] = useState("");
-  const [cardExp, setCardExp] = useState("");
   const [err, setErr] = useState<string | null>(null);
   function reload() {
     api.get<any>(`/clients/${clientId}/loyalty`).then(setLoy).catch(() => setLoy({}));
     api.get<any>(`/clients/${clientId}/coupons`).then((r) => setCoupons(r.items || [])).catch(() => setCoupons([]));
     api.get<any>(`/clients/${clientId}/balance`).then(setBal).catch(() => setBal({}));
-    api.get<any>(`/giftcards`).then((r) => setCards((r.items || []).filter((g: any) => g.client_id === clientId))).catch(() => setCards([]));
-  }
-  async function issueCard() {
-    const val = Number(cardVal);
-    if (!cardVal || isNaN(val) || val <= 0) { setErr("Enter a gift card value greater than 0."); return; }
-    // Expiry is optional: blank means it never expires. The code is generated on the server.
-    const expires_at = cardExp ? new Date(`${cardExp}T23:59:59`).toISOString() : null;
-    setBusy(true); setErr(null);
-    try { await api.post(`/giftcards`, { value: val, client_id: clientId, expires_at }); setCardOpen(false); setCardVal(""); setCardExp(""); reload(); }
-    catch (e: any) { setErr(e.message || "Couldn't issue the gift card. Try again."); } finally { setBusy(false); }
   }
   useEffect(reload, [clientId]);
   async function genCoupon() {
@@ -381,7 +389,7 @@ function LoyaltyTab({ clientId }: { clientId: string }) {
     try { await api.post(`/clients/${clientId}/balance`, { kind: "advance", amount: amt, note: "Advance / credit" }); setCreditVal(""); setCreditOpen(false); reload(); }
     catch (e: any) { setErr(e.message || "Couldn't add the credit. Try again."); } finally { setBusy(false); }
   }
-  if (!loy || !coupons || !bal || !cards) return <Loading />;
+  if (!loy || !coupons || !bal) return <Loading />;
   const sym: string | undefined = bal.currency?.symbol || undefined;   // the customer's billing currency, else the shop's
   const bv = balanceView(bal.balance);
   const PRIMARY = "h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold disabled:opacity-50";
@@ -425,25 +433,8 @@ function LoyaltyTab({ clientId }: { clientId: string }) {
           </div>
         ))}</div>}
       </Section>
-      <Section title="Gift cards" meta={cards.length || undefined} actions={canGift ? (cardOpen ? (
-        <>
-          <label className="flex items-center gap-1.5"><span className={LABEL}>Value</span>
-            <input autoFocus value={cardVal} onChange={(e) => setCardVal(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") setCardOpen(false); }} inputMode="decimal" className={`w-24 ${INPUT} tabular-nums`} /></label>
-          <span className={LABEL}>Expires</span>
-          <DateField mode="date" label="Gift card expiry date" placeholder="Never" value={cardExp} onChange={setCardExp} />
-          <button onClick={issueCard} disabled={busy} className={PRIMARY}>Issue gift card</button>
-          <button onClick={() => { setCardOpen(false); setCardVal(""); setCardExp(""); }} className={GHOST}>Cancel</button>
-        </>
-      ) : <button onClick={() => setCardOpen(true)} disabled={busy} className={GHOST}><M n="add" c="text-sm" />Issue gift card</button>) : undefined}>
-        {cards.length === 0 ? <div className="text-xs text-ink-tertiary">No gift cards for this customer.</div> : <div className="divide-y divide-slate-100">{cards.map((g) => (
-          <div key={g.id} className="py-2 flex items-center gap-2">
-            <span className="font-mono font-bold text-primary text-xs">{g.code}</span>
-            <span className="text-[11px] text-ink-secondary">{money(g.balance ?? 0, sym)} left <span className="text-ink-tertiary">of {money(g.initial_value ?? 0, sym)}</span>{g.expires_at ? ` · expires ${d(g.expires_at)}` : ""}</span>
-            <div className="flex-1" />
-            {(g.balance ?? 0) <= 0 ? pill("muted", "Spent") : g.active ? pill("ok", "Active") : pill("bad", "Inactive")}
-          </div>
-        ))}</div>}
-      </Section>
+      {/* PR C2: masked codes, the issue-once panel and the owner's export */}
+      <GiftCardsSection clientId={clientId} canIssue={canGift} sym={sym} />
     </div>
   );
 }

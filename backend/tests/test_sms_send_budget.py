@@ -10,7 +10,7 @@ clear message; a shop on its own Twilio account is never capped.
 """
 import asyncio
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
@@ -194,7 +194,10 @@ async def test_only_an_active_subscription_gets_the_full_cap(client, tenant, ope
     """A lapsed / unpaid / suspended shop is read-only in the app, but its scheduled texts (reminders)
     still run: they get the trial cap, not the paying one."""
     org = await _org(db)
-    org.sub_status = status
+    if status == "suspended":       # PR F: the admin's switch; billing stays as it was (trial)
+        org.admin_status = status
+    else:
+        org.sub_status = status
     await db.commit()
     adapter = notifications._adapter_for("sms", await notifications.notif_creds(db, org.id, "sms"))
     got = [(await adapter.send(recipient="+15550003000", subject=None, body="x"))["status"] for _ in range(4)]
@@ -293,7 +296,7 @@ async def test_scheduled_win_back_texts_use_the_marketing_budget(client, tenant,
                             "agent.collections:e", "agent.collections:f"]):
         db.add(NotificationLog(org_id=org.id, scope="client", channel="sms", trigger_event=ev,
                                recipient=f"+1555000900{i}", body="x", status="scheduled",
-                               send_at=datetime(2020, 1, 1)))
+                               send_at=datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=1)))  # due, not stale
     await db.commit()
     await notification_rules.run_due(db, org_id=org.id)
     rows = {r.trigger_event: r.status for r in (await db.execute(select(NotificationLog).where(

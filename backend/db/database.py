@@ -80,13 +80,20 @@ from backend.core.observability import install_slow_query_log  # noqa: E402
 install_slow_query_log()
 
 from backend.db import (
+    activity,  # noqa: E402,F401 — the activity log: every change, recorded centrally (PR L)
     actors,  # noqa: E402,F401 — records who discounted, refunded, closed a drawer
+    soft_void,  # noqa: E402,F401 — voided payments stay on record but out of every read (DB-11)
     tenancy,  # noqa: E402,F401 — registers the cross-tenant reference guard
 )
 
 
 class Base(DeclarativeBase):
     metadata = MetaData(naming_convention=_NAMING_CONVENTION)
+
+
+# Audit SEC-08: the flush-time check on soft (FK-less) id columns, registered with every session.
+from backend.db import soft_refs as _soft_refs  # noqa: E402,F401
+
 
 async def insert_ignore(db: AsyncSession, model, **values) -> bool:
     """INSERT … ON CONFLICT DO NOTHING, for seeds that several requests can run at once (a new
@@ -97,6 +104,13 @@ async def insert_ignore(db: AsyncSession, model, **values) -> bool:
         from sqlalchemy.dialects.postgresql import insert
     else:
         from sqlalchemy.dialects.sqlite import insert
+    # A Core insert skips the ORM flush that fills a child row's shop from its parent (tenancy.
+    # ORG_PARENTS): fill it here the same way, so the NOT NULL org_id never sees a gap.
+    from backend.db.tenancy import ORG_PARENTS, org_for_new_row
+    table = model.__table__.name
+    if table in ORG_PARENTS and not values.get("org_id"):
+        tenant = db.sync_session.info.get("tenant_org")
+        values["org_id"] = await db.run_sync(lambda s: org_for_new_row(s, table, values, tenant))
     res = await db.execute(insert(model).values(**values).on_conflict_do_nothing())
     return res.rowcount == 1
 

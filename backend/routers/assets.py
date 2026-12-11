@@ -17,6 +17,7 @@ from backend.models import Client, Device, Employee, Order
 from backend.services import asset_catalog as _cat
 from backend.services import identifiers as _ids
 from backend.services import industry as _ind
+from backend.services import media as _media
 from backend.core import paging as _paging
 from backend.services.auth import get_current_employee, has_perm, require_perm
 from backend.services.dates import shop_today
@@ -44,17 +45,28 @@ def _plate_col(key: str):
 
 def _search_conds(org_id: str, search: str) -> list:
     """21 — one box finds an asset by brand / model / owner or any identifier: serial, IMEI,
-    VIN, HIN or licence plate, typed with or without spaces."""
-    t = search.strip()
+    VIN, HIN or licence plate, typed with or without spaces or dashes. Several words match in
+    any order across brand, model, type and the owner's name ("iphone 12 apple", "smith john").
+    Owner lookups are pinned to the shop."""
+    from backend.services import search_match as sm
+    t = " ".join(search.split())
     pat, comp = _like(t), _compact(t)
     conds = [col.ilike(pat, escape="\\") for col in
              (Device.serial, Device.imei, Device.vin, Device.hin, Device.brand, Device.model, Device.asset_type)]
-    conds.append(Device.client_id.in_(select(Client.id).where(
-        Client.org_id == org_id, Client.name.ilike(pat, escape="\\"))))
+
+    def owner_has(word):
+        return Device.client_id.in_(select(Client.id).where(
+            Client.org_id == org_id, Client.name.icontains(word, autoescape=True)))
+
+    words = sm.words_in_any((Device.brand, Device.model, Device.asset_type), t, extra=owner_has)
+    if words is not None:
+        conds.append(words)
+    for col in (Device.serial, Device.imei, Device.vin, Device.hin):
+        code = sm.code_match(col, t)
+        if code is not None:
+            conds.append(code)
     if comp:
         cpat = _like(comp)
-        if comp != t:
-            conds += [col.ilike(cpat, escape="\\") for col in (Device.serial, Device.imei, Device.vin, Device.hin)]
         conds += [_plate_col(k).like(cpat, escape="\\") for k in PLATE_KEYS]
     return conds
 
@@ -223,6 +235,14 @@ async def create_asset(
 ):
     if data.owner_type == "client" and not data.client_id:
         raise HTTPException(400, "Client is required for a client-owned asset")
+    # Re-review N5: a client's device booked in at the counter is any staff member's job; a company
+    # asset is shop inventory, so it needs inventory rights, and either kind may only be placed at
+    # a location the person's role can act on.
+    from backend.services.auth import check_location_access
+    if data.owner_type != "client" and not await has_perm(db, current, "can_manage_inventory"):
+        raise HTTPException(403, "Adding a company-owned asset needs inventory rights. Set the owner to the "
+                                 "customer, or ask a manager.")
+    await check_location_access(db, current, data.location_id)
     if not await has_perm(db, current, "can_see_asset_cost"):
         data.purchase_price = 0.0
     from backend.routers.forms import check_entity_required
@@ -247,7 +267,7 @@ async def create_asset(
         template_key=template_key, asset_group_id=data.asset_group_id,
         is_generated_serial=generated, color=data.color, condition=data.condition,
         location_id=data.location_id,
-        image_data=data.image_data,
+        image_data=await _media.inline_photo(data.image_data),   # PERF-22: 10 MB, shrunk
         custom_data=data.custom_data or {},
         asset_status=data.asset_status or ("in_use" if data.owner_type == "client" else "in_stock"),
         purchase_price=data.purchase_price or 0.0, sale_price=data.sale_price or 0.0,
@@ -444,9 +464,11 @@ async def get_asset(
         Device.id == asset_id, Device.org_id == current.org_id))).scalar_one_or_none()
     if not d:
         raise HTTPException(404, "Asset not found")
-    # full work-order history for this asset
-    orders = (await db.execute(
-        select(Order).where(Order.device_id == asset_id)
+    # full work-order history for this asset — SEC-05: the jobs this role may open, as the job list
+    from backend.services import scoping
+    orders = (await db.execute(scoping.scope_orders(
+        select(Order).where(Order.device_id == asset_id, Order.org_id == current.org_id),
+        await scoping.role_for(db, current), current)
         .order_by(desc(Order.created_at))
     )).scalars().all()
     owner = None
@@ -533,6 +555,8 @@ async def update_asset(
         if not owner:
             raise HTTPException(404, "Asset not found")
     payload = data.model_dump(exclude_unset=True)
+    if payload.get("image_data"):
+        payload["image_data"] = await _media.inline_photo(payload["image_data"])   # PERF-22
     if not await has_perm(db, current, "can_see_asset_cost"):
         payload.pop("purchase_price", None)          # a cost they never saw stays as it was
     if payload.get("owner_type") == "client" and not (payload.get("client_id") or d.client_id):
@@ -612,13 +636,17 @@ class TransferIn(BaseModel):
 async def transfer_asset(
     asset_id: str, data: TransferIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_manage_inventory")),
 ):
     """Move an asset between owners/locations, logging the transfer."""
     d = (await db.execute(select(Device).where(
         Device.id == asset_id, Device.org_id == current.org_id))).scalar_one_or_none()
     if not d:
         raise HTTPException(404, "Asset not found")
+    # Audit SEC-06: a location-scoped role moves only assets at, and to, its own locations.
+    from backend.services.auth import check_location_access
+    await check_location_access(db, current, d.location_id)
+    await check_location_access(db, current, data.to_location_id)
     before = "Company" if d.owner_type == "company" else "Client"
     if data.to_client_id:
         d.owner_type = "client"
@@ -675,7 +703,7 @@ async def convert_to_product(
     current: Employee = Depends(require_perm("can_convert_asset_to_product")),
 ):
     """Orderry: turn a non-sellable company asset into a sellable product (stock)."""
-    from backend.models import Location, Part, StockMovement
+    from backend.models import Location, Part
     d = (await db.execute(select(Device).where(
         Device.id == asset_id, Device.org_id == current.org_id))).scalar_one_or_none()
     if not d:
@@ -691,7 +719,7 @@ async def convert_to_product(
         sell_price=data.sale_price or d.sale_price or 0.0,
         cost_price=d.purchase_price or 0.0,
     )
-    from backend.services import product_codes, stock_rows
+    from backend.services import product_codes
     await product_codes.ensure_sku_free(db, current.org_id, part.sku)
     db.add(part)
     await db.flush()
@@ -703,11 +731,13 @@ async def convert_to_product(
             Location.org_id == current.org_id).order_by(Location.id))).scalars().first()
         loc_id = default_loc.id if default_loc else None
     if loc_id:
-        await stock_rows.add(db, part.id, loc_id, 1)
-        # record the stock movement so the product's History shows where the unit came from
-        db.add(StockMovement(part_id=part.id, location_id=loc_id, movement_type="receive",
-                             qty=1, unit_cost=float(d.purchase_price or 0),
-                             ref_type="conversion", ref_id=asset_id, created_by_id=current.id))
+        # Audit INV-07: received through the one stock-inflow engine — the movement (so the product's
+        # History shows where the unit came from) and a cost layer at what the asset cost.
+        from backend.services import stock_posting
+        await stock_posting.apply_receipt_line(
+            db, org_id=current.org_id, part=part, location_id=loc_id, qty=1,
+            unit_cost=float(d.purchase_price or 0), created_by_id=current.id,
+            ref_type="conversion", ref_id=asset_id, cost_known=True)
     d.converted_to_part_id = part.id
     d.asset_status = "sold"
     # build 144aa: record the conversion document so it appears on the Conversions page

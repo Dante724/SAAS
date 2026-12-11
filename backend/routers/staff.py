@@ -1,19 +1,26 @@
 import asyncio
+import re
 from datetime import date
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, field_validator, Field
-from sqlalchemy import func, select
+from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.db.database import get_db
-from backend.models import Employee, Role, Task
+from backend.models import Employee, Role
 from backend.services import audit
 from backend.services import multi_asset as _ma
-from backend.services.auth import (get_current_employee, hash_password, is_old_default_password, norm_email,
-                                   require_perm, verify_password)
-from backend.services.dates import now_utc, parse_wall_dt
+from backend.services.auth import (
+    get_current_employee,
+    hash_password,
+    is_old_default_password,
+    norm_email,
+    require_perm,
+)
+from backend.services.dates import now_utc
+from backend.services.money import Pct  # NUMERIC input bounds (N3)
 
 router = APIRouter(prefix="/api/staff", tags=["staff"])
 
@@ -38,8 +45,8 @@ class EmployeeIn(BaseModel):
     location_id: Optional[str] = None
     wage_type: str = "fixed"
     wage_value: float = 0.0
-    commission_labour: float = 0.0
-    commission_parts: float = 0.0
+    commission_labour: Pct = 0.0
+    commission_parts: Pct = 0.0
     weekly_hours: Optional[float] = None
     hourly_basis: Optional[str] = None    # labour|attendance (null = labour)
     track_job_hours: bool = True          # show the work-order labour timer
@@ -60,8 +67,8 @@ class EmployeeUpdate(BaseModel):
     location_id: Optional[str] = None
     wage_type: Optional[str] = None
     wage_value: Optional[float] = None
-    commission_labour: Optional[float] = None
-    commission_parts: Optional[float] = None
+    commission_labour: Optional[Pct] = None
+    commission_parts: Optional[Pct] = None
     weekly_hours: Optional[float] = None
     hourly_basis: Optional[str] = None
     track_job_hours: Optional[bool] = None
@@ -88,17 +95,6 @@ class RoleIn(BaseModel):
     warehouse_ids: list[str] = []
     payroll_visibility_days: Optional[int] = None
 
-
-class TaskIn(BaseModel):
-    title: str
-    description: Optional[str] = None
-    assigned_to_id: Optional[str] = None
-    order_id: Optional[str] = None
-    priority: str = "normal"
-    due_at: Optional[str] = None
-
-class TaskUpdate(BaseModel):
-    status: str  # todo|in_progress|done
 
 @router.get("/employees")
 async def list_employees(
@@ -205,26 +201,47 @@ async def _assert_can_assign_role(db: AsyncSession, current: Employee, role_id: 
     if not mine <= theirs:
         raise HTTPException(403, "You can't assign a role with more access than your own")
     # Permissions alone aren't the whole story: a role also limits which locations, orders,
-    # contacts and warehouses its holders see. Never hand out wider data scope than you have.
-    if current.role_id and role_id and not owner:
-        from backend.routers.rbac import _assert_scope_not_wider
-        editor = (await db.execute(select(Role).where(Role.id == current.role_id))).scalar_one_or_none()
-        target = (await db.execute(select(Role).where(Role.id == role_id))).scalar_one_or_none()
-        if editor and target:
-            from backend.routers.rbac import PAYROLL_ACCESS
-            from backend.services.permissions import role_allows
-            _assert_scope_not_wider(editor, _ScopeView(target),
-                                    grants_payroll=any(role_allows(target, c) for c in PAYROLL_ACCESS))
+    # contacts, warehouses, cashboxes and statuses its holders see. Never hand out wider data
+    # scope than you have.
+    if role_id and not owner:
+        await _assert_scope_covers(db, current, role_id)
+
+
+async def _assert_scope_covers(db: AsyncSession, current: Employee, target_role_id: Optional[str]) -> None:
+    """The (non-owner) actor's role must cover the target role's data scope: locations, record
+    scope, warehouses, cashboxes, hidden statuses and payroll. No target role, or a dangling one,
+    reads as unlimited (the safe direction). An actor with no role has no limits to stay within."""
+    if not current.role_id:
+        return
+    from backend.routers.rbac import PAYROLL_ACCESS, _assert_scope_not_wider
+    from backend.services.permissions import role_allows
+    editor = (await db.execute(select(Role).where(
+        Role.id == current.role_id, Role.org_id == current.org_id))).scalar_one_or_none()
+    if editor is None:
+        raise HTTPException(403, "Your role is missing; ask the owner")
+    target = (await db.execute(select(Role).where(
+        Role.id == target_role_id, Role.org_id == current.org_id))).scalar_one_or_none() if target_role_id else None
+    grants_payroll = target is None or any(role_allows(target, c) for c in PAYROLL_ACCESS)
+    _assert_scope_not_wider(editor, _ScopeView(target), grants_payroll=grants_payroll)
 
 
 class _ScopeView:
-    """A role's data-scope fields in the shape rbac._assert_scope_not_wider reads."""
-    def __init__(self, role: Role):
-        import json
+    """A role's data-scope fields in the shape rbac._assert_scope_not_wider reads. None (no role)
+    is the unlimited view."""
+    def __init__(self, role: Optional[Role]):
+        from backend.routers.rbac import _id_list
         for f in ("order_scope", "contact_scope", "warehouse_scope", "location_scope", "payroll_scope"):
-            setattr(self, f, getattr(role, f, None) or "all")
-        self.payroll_employee_ids = getattr(role, "payroll_employee_ids", None) or []
-        self.location_ids = json.loads(role.location_ids or "[]") if isinstance(role.location_ids, str) else (role.location_ids or [])
+            setattr(self, f, (getattr(role, f, None) or "all") if role is not None else "all")
+        self.payroll_employee_ids = _id_list(getattr(role, "payroll_employee_ids", None))
+        self.location_ids = _id_list(getattr(role, "location_ids", None))
+        # "selected" with no locations picked was read as "every location" by some screens (the
+        # role editor refuses to save it, rbac._check_locations). An old row like that counts as
+        # all locations here, so a location-limited manager can't hand it out or manage its holders.
+        if self.location_scope == "selected" and not self.location_ids:
+            self.location_scope = "all"
+        self.warehouse_ids = _id_list(getattr(role, "warehouse_ids", None))
+        self.account_ids = _id_list(getattr(role, "account_ids", None))      # [] = every cashbox
+        self.hidden_status_keys = _id_list(getattr(role, "hidden_status_keys", None))
 
 
 async def _is_owner(db: AsyncSession, emp: Employee) -> bool:
@@ -232,9 +249,12 @@ async def _is_owner(db: AsyncSession, emp: Employee) -> bool:
     return await is_shop_owner(db, emp)
 
 
-async def _assert_current_password(current: Employee, password: Optional[str]) -> None:
-    if not password or not await asyncio.to_thread(verify_password, password, current.password_hash):
+async def _assert_current_password(db: AsyncSession, current: Employee, password: Optional[str]) -> None:
+    if not password:
         raise HTTPException(403, "Enter your current password to change this")
+    # PR B (finding M2): lockout-aware, shared with sign-in failures (services/lockout).
+    from backend.services.lockout import recheck_password
+    await recheck_password(db, current, password)
 
 
 async def _assert_can_manage(db: AsyncSession, current: Employee, emp: Employee) -> None:
@@ -244,13 +264,24 @@ async def _assert_can_manage(db: AsyncSession, current: Employee, emp: Employee)
     # an equally-privileged teammate must not be able to take it over.
     if await _is_owner(db, emp):
         raise HTTPException(403, "Only the shop owner can change the owner's account")
-    mine = set() if await _is_owner(db, current) else await _my_denied(db, current)
+    owner = await _is_owner(db, current)
+    mine = set() if owner else await _denied_for_role(db, current.org_id, current.role_id)
     try:
         theirs = await _denied_for_role(db, current.org_id, emp.role_id)
     except HTTPException:
         theirs = set()   # dangling role → treat as full access (the safe direction)
     if not mine <= theirs:
         raise HTTPException(403, "You can't change an account with more access than your own")
+    # SEC-02 (final review): permissions alone aren't the whole story. A manager limited to some
+    # locations, their own records, some cashboxes or warehouses must not set the password, 2FA
+    # or email of a teammate who sees more, then sign in as them.
+    if not owner:
+        try:
+            await _assert_scope_covers(db, current, emp.role_id)
+        except HTTPException as e:
+            if e.status_code != 403:
+                raise
+            raise HTTPException(403, "You can't change an account with wider access than your own") from None
 
 
 @router.post("/employees", status_code=201)
@@ -366,10 +397,9 @@ async def update_employee(
         raise HTTPException(404, "Employee not found")
     await _assert_can_manage(db, current, emp)
     payload = data.model_dump(exclude_unset=True)
-    from backend.services.auth import has_perm
+    from backend.services.auth import has_perm, is_shop_owner
     from backend.services.payroll_views import in_scope, payroll_scope_ids
-    from backend.services.auth import is_shop_owner
-    own_pay = emp.id == current.id and not await is_shop_owner(db, current)
+    own_pay = emp.id == current.id and current.role_id and not await is_shop_owner(db, current)
     if own_pay or not await has_perm(db, current, "can_view_payroll") \
             or not in_scope(await payroll_scope_ids(db, current), emp.id):
         # Pay is hidden from this role in list_employees (no payroll view, or outside its payroll
@@ -390,7 +420,7 @@ async def update_employee(
         if emp.id == current.id:
             # Changing your own sign-in email then resetting the password is an account takeover
             # for anyone holding a session token, so it needs the password too.
-            await _assert_current_password(current, current_password)
+            await _assert_current_password(db, current, current_password)
         # skip_tenant_filter: sign-in emails are unique across every shop (one email = one login).
         dupe = (await db.execute(select(Employee.id).where(
             func.lower(Employee.email) == payload["email"], Employee.id != emp.id)
@@ -412,6 +442,10 @@ async def update_employee(
         changes["tax_id"] = {"changed": True}   # an identifier: record the change, not the value
     for k, v in payload.items():
         setattr(emp, k, v)
+    if changes.get("active", {}).get("to") is False:
+        await _forget_devices(db, emp)
+        from backend.services.apikeys import flag_creator_keys
+        await flag_creator_keys(db, emp, actor_id=current.id, why="switched off")
     await audit.record(db, org_id=current.org_id, actor_id=current.id, action="employee.update",
                        entity_type="employee", entity_id=emp.id,
                        diff={"fields": sorted(payload), **changes})
@@ -433,13 +467,14 @@ async def reset_password(
         raise HTTPException(404, "Employee not found")
     await _assert_can_manage(db, current, emp)
     if emp.id == current.id:
-        await _assert_current_password(current, data.current_password)
+        await _assert_current_password(db, current, data.current_password)
     if len(data.password) < MIN_PASSWORD_LEN:
         raise HTTPException(400, f"Password must be at least {MIN_PASSWORD_LEN} characters")
     if is_old_default_password(data.password):
         raise HTTPException(400, "Choose a different password")
     emp.password_hash = await asyncio.to_thread(hash_password, data.password)
-    emp.token_version = (emp.token_version or 0) + 1   # sign out existing sessions
+    from backend.services.sessions import sign_out_everywhere
+    await sign_out_everywhere(db, emp, actor_id=current.id, reason="password_set")   # devices + pushes
     emp.must_reset_password = False
     await audit.record(db, org_id=current.org_id, actor_id=current.id, action="employee.password_set",
                        entity_type="employee", entity_id=emp.id)
@@ -674,6 +709,15 @@ async def delete_role(
     await db.commit()
     return {"ok": True}
 
+
+async def _forget_devices(db: AsyncSession, emp: Employee) -> None:
+    """CLI-02: someone who has left gets no more job pushes (order numbers, statuses and the
+    customer's complaint) on their own phone. Their browser subscribes again if they are ever
+    reactivated and sign in."""
+    from backend.services.sessions import forget_push
+    await forget_push(db, emp)
+
+
 @router.delete("/employees/{emp_id}")
 async def deactivate_employee(
     emp_id: str,
@@ -686,6 +730,9 @@ async def deactivate_employee(
         raise HTTPException(404, "Employee not found")
     await _assert_can_manage(db, current, emp)
     emp.active = False
+    await _forget_devices(db, emp)
+    from backend.services.apikeys import flag_creator_keys
+    await flag_creator_keys(db, emp, actor_id=current.id, why="switched off")
     await audit.record(db, org_id=current.org_id, actor_id=current.id, action="employee.deactivate",
                        entity_type="employee", entity_id=emp.id)
     await db.commit()
@@ -694,62 +741,8 @@ async def deactivate_employee(
     return {"ok": True}
 
 # ── Tasks ─────────────────────────────────────
-
-@router.get("/tasks")
-async def list_tasks(
-    status: Optional[str] = None,
-    assigned_to_id: Optional[str] = None,
-    db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
-):
-    q = select(Task).where(Task.org_id == current.org_id).order_by(Task.due_at.asc())
-    if status:
-        q = q.where(Task.status == status)
-    if assigned_to_id:
-        q = q.where(Task.assigned_to_id == assigned_to_id)
-    result = await db.execute(q)
-    tasks = result.scalars().all()
-    return [{"id": t.id, "title": t.title, "status": t.status,
-             "priority": t.priority, "assigned_to_id": t.assigned_to_id,
-             "order_id": t.order_id,
-             "due_at": t.due_at.isoformat() if t.due_at else None,
-             "completed_at": t.completed_at.isoformat() if t.completed_at else None} for t in tasks]
-
-@router.post("/tasks", status_code=201)
-async def create_task(
-    data: TaskIn,
-    db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
-):
-    task = Task(
-        org_id=current.org_id,
-        title=data.title, description=data.description,
-        assigned_to_id=data.assigned_to_id, created_by_id=current.id,
-        order_id=data.order_id, priority=data.priority,
-        # shop wall-clock, like /api/tasks: an offset is converted to the shop's clock
-        due_at=await parse_wall_dt(db, current.org_id, None, data.due_at, "due_at") if data.due_at else None,
-        status="todo",
-    )
-    db.add(task)
-    await db.commit()
-    await db.refresh(task)
-    return {"id": task.id, "title": task.title}
-
-@router.patch("/tasks/{task_id}")
-async def update_task(
-    task_id: str, data: TaskUpdate,
-    db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
-):
-    result = await db.execute(select(Task).where(Task.id == task_id, Task.org_id == current.org_id))
-    task = result.scalar_one_or_none()
-    if not task:
-        raise HTTPException(404, "Task not found")
-    task.status = data.status
-    if data.status == "done":
-        task.completed_at = now_utc()
-    await db.commit()
-    return {"ok": True}
+# The old /api/staff/tasks endpoints (no permission checks, no feed, no alerts) were removed in
+# tasks phase 0. Tasks live at /api/tasks (routers/tasks.py).
 
 
 def _ser_location(ln) -> dict:
@@ -971,6 +964,9 @@ async def update_company(
     if not org:
         raise HTTPException(404, "Company not found")
     payload = data.model_dump(exclude_unset=True)
+    if payload.get("logo_data"):
+        from backend.services.media import check_size
+        check_size(payload["logo_data"])   # PERF-22: the one per-file limit (413)
     if "industry_template" in payload:
         from backend.services import industry as _ind
         valid = set(_ind.TEMPLATE_KEYS) | set(_ind.LEGACY_ALIASES)
@@ -1019,6 +1015,27 @@ async def update_company(
     # Build 121: the API field is 'currencies' but the column is 'currencies_json'
     if "currencies" in payload:
         org.currencies_json = payload.pop("currencies")
+    # F7: the home currency is fixed once the shop has money in its books; every stored amount is
+    # in it. The settings screen resends every field, so only a real change is checked.
+    from backend.services.currency import base_currency_lock_reason, symbol_contradicts, symbol_for
+    new_code = payload.get("currency_code")
+    if new_code and new_code != (org.currency_code or ""):
+        reason = await base_currency_lock_reason(db, org.id, org.currency_code)
+        if reason:
+            raise problem(409, f"Home currency can't change once {reason}, because past amounts are in "
+                               f"{org.currency_code or 'the current currency'}. Contact support if it was "
+                               "set up wrong.", "currency_code is locked once money exists",
+                          field="currency_code")
+        sent = payload.get("currency")
+        if sent and sent != org.currency and symbol_contradicts(sent, new_code):
+            raise problem(422, f"{sent} isn't the symbol for {new_code}.",
+                          "currency contradicts currency_code", field="currency")
+        if not sent or sent == org.currency:     # the old symbol resent: the new code's own symbol
+            payload["currency"] = symbol_for(new_code)
+    elif payload.get("currency") and payload["currency"] != org.currency \
+            and symbol_contradicts(payload["currency"], org.currency_code):
+        raise problem(422, f"{payload['currency']} isn't the symbol for {org.currency_code}.",
+                      "currency contradicts currency_code", field="currency")
     old_tz = org.timezone
     for k, v in payload.items():
         setattr(org, k, v)
@@ -1255,6 +1272,17 @@ async def update_public_pages(
     return {"ok": True}
 
 
+# SEC-01: never usable as a shop's public subdomain: anything shaped like an org id (32 hex digits,
+# dashes ignored) and the names of the app's own hosts and public routes.
+_ID_SHAPED = re.compile(r"[0-9a-f]{32}")
+RESERVED_SUBDOMAINS = frozenset({
+    "www", "api", "app", "admin", "book", "booking", "portal", "track", "status", "lookup",
+    "public", "static", "assets", "media", "cdn", "mail", "email", "smtp", "help", "support",
+    "docs", "blog", "login", "signin", "signup", "register", "dashboard", "account", "billing",
+    "tekly", "repairos", "staging", "dev", "test", "demo",
+})
+
+
 class SubdomainIn(BaseModel):
     subdomain: str
 
@@ -1270,9 +1298,16 @@ async def change_subdomain(
     slug = data.subdomain.strip().lower()
     if not _re.fullmatch(r"[a-z0-9][a-z0-9-]{2,40}", slug):
         raise HTTPException(422, "Subdomain must be 3-40 chars: a-z, 0-9, hyphens")
+    # SEC-01 (final review): a shop's booking link is /book/<org id> until it picks a subdomain,
+    # so a subdomain that looks like an id could take over another shop's link. Ids are UUIDs:
+    # refuse anything id-shaped (any shop's id included), and the words the app's own routes use.
+    if _ID_SHAPED.fullmatch(slug.replace("-", "")) or slug in RESERVED_SUBDOMAINS:
+        raise HTTPException(422, "That subdomain isn't available. Pick a name with letters in it.")
     from backend.models import Organisation
-    taken = (await db.execute(select(Organisation).where(
-        Organisation.subdomain == slug, Organisation.id != current.org_id))).scalar_one_or_none()
+    # skip_tenant_filter: subdomains are unique across every shop.
+    taken = (await db.execute(select(Organisation.id).where(
+        or_(Organisation.subdomain == slug, Organisation.id == slug), Organisation.id != current.org_id)
+        .execution_options(skip_tenant_filter=True))).first()
     if taken:
         raise HTTPException(409, "That subdomain is already taken")
     org = (await db.execute(select(Organisation).where(Organisation.id == current.org_id))).scalar_one()

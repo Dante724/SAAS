@@ -109,10 +109,16 @@ class NonFiniteValue(HTTPException):
         self.column = column
 
 
+def _is_number_type(t) -> bool:
+    # Money/Qty/Pct (db/exact.py) are TypeDecorators over Numeric: look through to what they wrap.
+    impl = getattr(t, "impl_instance", None) or getattr(t, "impl", None)
+    return isinstance(t, (Float, Numeric)) or isinstance(impl, (Float, Numeric))
+
+
 @cache
 def _number_attrs(mapper) -> tuple:
     return tuple(a.key for a in mapper.column_attrs
-                 if len(a.columns) == 1 and isinstance(a.columns[0].type, (Float, Numeric)))
+                 if len(a.columns) == 1 and _is_number_type(a.columns[0].type))
 
 
 def _non_finite(v) -> bool:

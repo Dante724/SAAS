@@ -16,7 +16,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import defer
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -31,10 +31,11 @@ from backend.services import product_codes
 from backend.services.money import MAX_MONEY, q2
 from backend.services.owned import get_owned_or_404, require_unique_name
 from backend.services.redact import can_see_costs, drop_cost_fields
-from backend.core.likes import contains as _contains
+from backend.services import valuation
 from backend.core.spreadsheet import (
     MAX_IMPORT_ROWS, MAX_XLSX_BYTES, open_xlsx, safe_row, too_many_rows, unguard_cell,
 )
+from backend.services.money import Pct, Qty  # NUMERIC input bounds (N3)
 
 router = APIRouter(prefix="/api/catalog", tags=["catalog-products"])
 
@@ -245,11 +246,17 @@ def _ser_product(p: Part, qty=0.0, reserved=0.0, variant_count=0, image=_FULL, h
             "custom_data": p.custom_data or {},
             "compatibility_json": p.compatibility_json or {},
             "margin_pct": margin, "qty_available": qty, "qty_reserved": reserved,
+            # BUG-04: the cost basis and value the Stock tab and stock reports use (services/valuation),
+            # so Details never multiplies a raw avg_cost of 0 for stock that has no average yet.
+            "unit_cost": q2(valuation.unit_cost(p)), "stock_value": valuation.stock_value(p, qty),
             "low_stock": qty <= (p.min_stock or 0), "active": p.active}
 
 
-async def _stock_for(db, part_id, warehouse_id=None, wh_location_id=None):
+async def _stock_for(db, part_id, warehouse_id=None, wh_location_id=None, reach=None):
     q = select(StockLevel).where(StockLevel.part_id == part_id)
+    from backend.services import warehouses as _whs
+    if reach is not None:          # SEC-04: only warehouses the person can reach
+        q = q.where(_whs.reach_clause(reach))
     if warehouse_id:
         # Match the warehouse's own rows, plus location-level rows (warehouse_id NULL) for the
         # same location — postings/sales write location-keyed stock, so a warehouse filter must
@@ -266,14 +273,15 @@ async def _stock_for(db, part_id, warehouse_id=None, wh_location_id=None):
 async def list_products(search: Optional[str] = None, category_id: Optional[str] = None,
                         warehouse_id: Optional[str] = None, include_variants: bool = False,
                         q_: Optional[str] = Query(None, alias="q"),     # QA E6: `q` is the usual name
+                        # PERF-12: an optional page (no limit = the whole catalogue, as before)
+                        limit: Optional[int] = Query(None, ge=1, le=1000), skip: int = Query(0, ge=0),
                         db: AsyncSession = Depends(get_db), current: Employee = Depends(get_current_employee)):
     search = search or q_
     q = select(Part).where(Part.org_id == current.org_id, Part.active == True)  # noqa: E712
     if not include_variants:
         q = q.where(Part.parent_id.is_(None))  # base products only
-    if search:
-        q = q.where(or_(*(_contains(c, search) for c in (Part.name, Part.sku, Part.barcode, Part.code, Part.mpn)),
-                        Part.id.in_(product_codes.barcode_part_ids(current.org_id, search.strip()))))   # ii144a
+    if search and search.strip():
+        q = q.where(product_codes.list_search(current.org_id, search))   # + extra barcodes (ii144a)
     if category_id:
         q = q.where(Part.category_id == category_id)
     wh_location_id = None
@@ -281,7 +289,14 @@ async def list_products(search: Optional[str] = None, category_id: Optional[str]
         from backend.models import Warehouse
         wh_location_id = (await db.execute(select(Warehouse.location_id).where(
             Warehouse.id == warehouse_id, Warehouse.org_id == current.org_id))).scalar_one_or_none()
-    rows = (await db.execute(q.options(defer(Part.image_data)).order_by(Part.name))).scalars().all()
+    paged = bool(limit is not None or skip)
+    total = None
+    if paged and not warehouse_id:
+        total = (await db.execute(select(func.count()).select_from(q.subquery()))).scalar() or 0
+        q = q.order_by(Part.name, Part.id).offset(skip).limit(limit)
+    else:
+        q = q.order_by(Part.name, Part.id)
+    rows = (await db.execute(q.options(defer(Part.image_data)))).scalars().all()
     # Stock and variant counts for the whole page in two grouped queries (this used to be two
     # queries per product — ~2,000 round trips for a 1,000-item catalogue).
     ids = [p.id for p in rows]
@@ -296,6 +311,10 @@ async def list_products(search: Optional[str] = None, category_id: Optional[str]
             if wh_location_id:
                 cond = cond | ((StockLevel.warehouse_id.is_(None)) & (StockLevel.location_id == wh_location_id))
             sq = sq.where(cond)
+        from backend.services import warehouses as _whs
+        _reach = await _whs.reach(db, current)
+        if _reach is not None:     # SEC-04: on-hand only at warehouses the person can reach
+            sq = sq.where(_whs.reach_clause(_reach))
         stock = {pid: (qty, res) for pid, qty, res in (await db.execute(sq.group_by(StockLevel.part_id))).all()}
         variants = dict((await db.execute(select(Part.parent_id, func.count()).where(
             Part.parent_id.in_(ids)).group_by(Part.parent_id))).all())
@@ -314,7 +333,12 @@ async def list_products(search: Optional[str] = None, category_id: Optional[str]
         out.append({**_ser_product(p, qty, res, variants.get(p.id, 0), image=thumbs.get(p.id),
                                    has_image=p.id in thumbs),
                     "extra_barcodes": extras.get(p.id, [])})   # ii144a: the list's search finds them
-    return {"items": out}
+    if total is None:
+        # one warehouse's view drops the parts with nothing there, so its page is cut after that
+        total = len(out)
+        if paged:
+            out = out[skip:skip + limit] if limit is not None else out[skip:]
+    return {"items": out, "total": total}
 
 
 async def _checked_mpn(db, org_id, mpn, exclude_id=None) -> Optional[str]:
@@ -422,8 +446,11 @@ def _make_thumb(data_url: str) -> Optional[str]:
     """A small JPEG for list rows and the POS grid (a few KB instead of the full photo)."""
     try:
         from PIL import Image
+
+        from backend.services.images import open_capped
         raw = base64.b64decode(data_url.split(",", 1)[1], validate=False)
-        img = Image.open(io.BytesIO(raw))
+        # Header first: over the decode cap is no thumbnail (a big JPEG opens at a lower scale).
+        img, _ = open_capped(raw, draft_edge=THUMB_EDGE * 2)
         img.thumbnail((THUMB_EDGE, THUMB_EDGE))
         if img.mode not in ("RGB", "L"):
             bg = Image.new("RGB", img.size, (255, 255, 255))
@@ -434,6 +461,20 @@ def _make_thumb(data_url: str) -> Optional[str]:
         return "data:image/jpeg;base64," + base64.b64encode(out.getvalue()).decode()
     except Exception:  # noqa: BLE001 — an unreadable photo just shows no thumbnail
         return None
+
+
+# When PIL can't read a photo (a format or variant it lacks, a truncated file) the browser often
+# still can, so the list sends the photo itself, up to this size; past it, a plain grey tile, so
+# the row still shows that the product has a photo (the product view has the full one).
+THUMB_FALLBACK_MAX = 160_000      # characters of data URL (~120 KB)
+THUMB_PLACEHOLDER = ("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4"
+                     "nGN49OIDAAVqAru/zcVKAAAAAElFTkSuQmCC")          # 1x1 slate-200 PNG
+
+
+def _thumb_fallback(data_url: Optional[str]) -> Optional[str]:
+    if not data_url:
+        return None
+    return data_url if len(data_url) <= THUMB_FALLBACK_MAX else THUMB_PLACEHOLDER
 
 
 async def _thumbnails(db, ids: list) -> dict:
@@ -448,8 +489,13 @@ async def _thumbnails(db, ids: list) -> dict:
     if stale:
         if len(_THUMBS) > 20_000:
             _THUMBS.clear()
-        for pid, data in (await db.execute(select(Part.id, Part.image_data).where(Part.id.in_(stale)))).all():
-            _THUMBS[pid] = (sig[pid], _make_thumb(data or ""))
+        photos = (await db.execute(select(Part.id, Part.image_data).where(Part.id.in_(stale)))).all()
+        # N-6: decoding and resizing a page of full photos (PIL) is CPU work: on a cold cache (after
+        # a deploy, per worker) it blocked the event loop for every shop. It runs on a worker thread.
+        made = await asyncio.to_thread(lambda: [(pid, _make_thumb(data or "") or _thumb_fallback(data))
+                                                for pid, data in photos])
+        for pid, thumb in made:
+            _THUMBS[pid] = (sig[pid], thumb)
     return {pid: _THUMBS[pid][1] for pid in sig}
 
 
@@ -485,7 +531,7 @@ class BulkProductsIn(BaseModel):
     ids: list[str]
     action: str                       # category | price | delete
     category_id: Optional[str] = None
-    price_pct: Optional[float] = None  # adjust by +/- percent
+    price_pct: Optional[Pct] = None  # adjust by +/- percent
     price_set: Optional[float] = None  # set absolute price
     write_off_remaining: bool = False  # delete: write off what's still in stock, then archive
 
@@ -563,10 +609,32 @@ _FIELD_COL = {"code": "Code", "sku": "SKU", "barcode": "Barcode", "category_id":
               "warranty_days": "Client warranty (days)", "serialized": "Serialized"}
 
 
+class ProductExportIn(BaseModel):
+    ids: list[str] = Field(default_factory=list, max_length=5000)
+
+
 @router.get("/products/export")
-async def export_products(db: AsyncSession = Depends(get_db), current: Employee = Depends(get_current_employee)):
+async def export_products(db: AsyncSession = Depends(get_db),
+                          current: Employee = Depends(require_perm("can_export_products"))):
+    """The whole catalogue as Excel. F15: needs "Export products", is logged and tells the owner."""
+    return await _export_products(db, current, None)
+
+
+@router.post("/products/export")
+async def export_selected_products(data: ProductExportIn, db: AsyncSession = Depends(get_db),
+                                   current: Employee = Depends(require_perm("can_export_products"))):
+    """F15: the list's "Export selected", built here (ids in the body) so it gets the same right,
+    activity row and owner alert as the whole export. Ids of another shop are ignored."""
+    return await _export_products(db, current, data.ids)
+
+
+async def _export_products(db: AsyncSession, current: Employee, ids: Optional[list]):
     import openpyxl
-    rows = (await db.execute(select(Part).where(Part.org_id == current.org_id, Part.parent_id.is_(None)))).scalars().all()
+    from backend.services.whole_export import logged_export
+    q = select(Part).where(Part.org_id == current.org_id, Part.parent_id.is_(None))
+    if ids is not None:
+        q = q.where(Part.id.in_(ids))
+    rows = (await db.execute(q)).scalars().all()
     # category id -> path
     cats = {c.id: c for c in (await db.execute(select(Category).where(
         Category.org_id == current.org_id, Category.entity_type == "product"))).scalars().all()}
@@ -581,6 +649,9 @@ async def export_products(db: AsyncSession = Depends(get_db), current: Employee 
         ws.append(safe_row([p.code, p.sku, p.barcode, p.name, path(p.category_id), p.uom, p.cost_price if show_cost else None,
                             p.sell_price, p.min_stock, p.warranty_days, "yes" if p.serialized else "no", p.mpn]))
     buf = io.BytesIO(); await asyncio.to_thread(wb.save, buf); buf.seek(0)
+    await logged_export(db, current, action="product.export", entity_type="product",
+                        what="selected products" if ids is not None else "products",
+                        counts={"products": len(rows)})
     return StreamingResponse(buf, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                              headers={"Content-Disposition": 'attachment; filename="products.xlsx"'})
 
@@ -773,11 +844,13 @@ async def get_product(pid: str, db: AsyncSession = Depends(get_db), current: Emp
     p = (await db.execute(select(Part).where(Part.id == pid, Part.org_id == current.org_id))).scalar_one_or_none()
     if not p:
         raise HTTPException(404, "Product not found")
-    qty, res = await _stock_for(db, pid)
+    from backend.services import warehouses as _whs
+    _reach = await _whs.reach(db, current)          # SEC-04
+    qty, res = await _stock_for(db, pid, reach=_reach)
     variants = (await db.execute(select(Part).where(Part.parent_id == pid))).scalars().all()
     var_out = []
     for v in variants:
-        vqty, vres = await _stock_for(db, v.id)
+        vqty, vres = await _stock_for(db, v.id, reach=_reach)
         var_out.append(_ser_product(v, vqty, vres))
     serials = []
     if p.serialized:
@@ -1074,7 +1147,7 @@ async def generate_serials(pid: str, data: SerialsIn, db: AsyncSession = Depends
 # ── Write-off (Orderry rules: serial vs non-serial, FEFO) ─────────────────────
 class WriteOffIn(BaseModel):
     location_id: str
-    qty: Optional[float] = None           # non-serialized
+    qty: Optional[Qty] = None           # non-serialized
     serials: Optional[list[str]] = None   # serialized: specific serial numbers
     comment: Optional[str] = None
 

@@ -566,7 +566,8 @@ async def change_order_status(oid: str, data: StatusIn, db: AsyncSession = Depen
                                  selectinload(Order.manager), selectinload(Order.lines))
         prev = order.status
         try:
-            res = await _apply_status_change(db, ApiActor(org_id=p.org_id, api_key_id=p.key_id), order,
+            res = await _apply_status_change(db, ApiActor(org_id=p.org_id, api_key_id=p.key_id, id=p.creator_id,
+                                                      role_id=p.actor.creator.role_id if p.actor else None), order,
                                              data.status, note=data.comment, reason=data.cancel_reason)
         except HTTPException as e:
             if e.status_code == 403:   # a transfer rule: a gate here, not a scope problem
@@ -609,9 +610,9 @@ async def add_order_comment(oid: str, data: OrderCommentIn, db: AsyncSession = D
         db.add(c)
         await db.flush()
         await _audit(db, p, "order.comment", "order", o.id, comment_id=c.id, visible_to_client=bool(visible))
-        await v1._commit(db)
-        if visible:
+        if visible:   # queued with the comment, in its transaction (audit WO-08)
             await notify_comment_added(db, p.org_id, o.id, actor_id=None)
+        await v1._commit(db)
         created = getattr(c, "created_at", None)
         return {"data": {"id": c.id, "order_id": o.id, "body": c.body, "visible_to_client": bool(visible),
                          "created_at": created.replace(microsecond=0).isoformat() + "Z" if created else None}}
@@ -663,10 +664,11 @@ async def list_invoices(status: Optional[str] = Query(None, min_length=1, max_le
     if (s := _since(issued_since, "issued_since")) is not None:
         conds.append(Invoice.issued_at >= s)
     if (u := _since(updated_since, "updated_since")) is not None:
-        paid = select(Payment.invoice_id).where(Payment.invoice_id.isnot(None), Payment.paid_at >= u)
+        paid = select(Payment.invoice_id).where(Payment.org_id == p.org_id, Payment.invoice_id.isnot(None),
+                                                Payment.paid_at >= u)
         # refunds are often recorded on the job rather than the invoice
-        refunded = select(Payment.order_id).where(Payment.invoice_id.is_(None), Payment.kind == "refund",
-                                                  Payment.paid_at >= u)
+        refunded = select(Payment.order_id).where(Payment.org_id == p.org_id, Payment.invoice_id.is_(None),
+                                                  Payment.kind == "refund", Payment.paid_at >= u)
         linked = select(InvoiceOrder.invoice_id).where(InvoiceOrder.order_id.in_(refunded))
         conds.append(or_(Invoice.created_at >= u, Invoice.issued_at >= u, Invoice.id.in_(paid),
                          Invoice.order_id.in_(refunded), Invoice.id.in_(linked)))
@@ -702,7 +704,7 @@ async def list_invoice_payments(iid: str, db: AsyncSession = Depends(get_db), p:
     cond = Payment.invoice_id == i.id
     if oids:
         cond = or_(cond, (Payment.invoice_id.is_(None)) & (Payment.kind == "refund") & Payment.order_id.in_(oids))
-    rows = (await db.execute(select(Payment).where(cond).order_by(Payment.paid_at, Payment.id).limit(1000))).scalars().all()
+    rows = (await db.execute(select(Payment).where(cond, Payment.org_id == p.org_id).order_by(Payment.paid_at, Payment.id).limit(1000))).scalars().all()
     # Cash accounts, shifts, who took it and card-reader charge ids stay in the app.
     return {"data": [{"id": x.id, "kind": x.kind, "method": x.method, "amount": abs(float(x.amount or 0)),
                       "reference": x.reference, "paid_at": _iso(x.paid_at), "invoice_id": x.invoice_id,

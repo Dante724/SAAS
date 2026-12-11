@@ -305,9 +305,40 @@ async def create_intent(db: AsyncSession, *, org_id: str, order_id: Optional[str
     return intent
 
 
+ONLINE_ACCOUNT_NAME = "Online payments"
+
+
+async def online_account(db: AsyncSession, org_id: str) -> Account:
+    """Where card money taken online lands when the link names no account. Audit FIN-15: this was
+    "the first active account", often the cash till, whose balance then held card money that was
+    never in the drawer. Now: a card or cashless account (company-wide first); with none, an
+    "Online payments" card account is made for it, never a cash till."""
+    from sqlalchemy import case
+    acc = (await db.execute(select(Account).where(
+        Account.org_id == org_id, Account.active == True,  # noqa: E712
+        Account.payment_option.in_(("card", "cashless")))
+        .order_by(case((Account.name == ONLINE_ACCOUNT_NAME, 0), else_=1),
+                  case((Account.payment_option == "card", 0), else_=1),
+                  Account.is_company.desc(), Account.created_at, Account.id))).scalars().first()
+    if acc is None:
+        acc = Account(org_id=org_id, name=ONLINE_ACCOUNT_NAME, icon="card", payment_option="card",
+                      is_company=True)
+        db.add(acc)
+        await db.flush()
+    return acc
+
+
 # ── Reconciliation (shared by Stripe webhook + simulated confirm) ────────────
 async def mark_succeeded(db: AsyncSession, intent: PaymentIntent) -> PaymentIntent:
-    """Idempotently reconcile a succeeded intent into the cash system."""
+    """Idempotently reconcile a succeeded intent into the cash system. The customer already paid,
+    into the link's account or the online account: no cashier picked it, so a restricted staff
+    request that happens to settle it isn't refused (re-review money N4)."""
+    from backend.routers.cash import system_posting
+    with system_posting(db):
+        return await _mark_succeeded(db, intent)
+
+
+async def _mark_succeeded(db: AsyncSession, intent: PaymentIntent) -> PaymentIntent:
     if intent.status == "succeeded" and intent.payment_id:
         return intent  # already reconciled
     # Claim the intent atomically before posting anything: the Stripe webhook, Square webhook and
@@ -329,9 +360,7 @@ async def mark_succeeded(db: AsyncSession, intent: PaymentIntent) -> PaymentInte
         account = (await db.execute(select(Account).where(
             Account.id == intent.account_id, Account.org_id == intent.org_id))).scalar_one_or_none()
     if not account:
-        account = (await db.execute(select(Account).where(
-            Account.org_id == intent.org_id, Account.active == True)  # noqa: E712
-            .order_by(Account.is_company.desc()))).scalars().first()
+        account = await online_account(db, intent.org_id)
 
     # Order -> Invoice -> Client, taken before the cashbox posting below (M22): a link settling
     # on a job held the till and the job, then wrote the shared invoice that Record payment was
@@ -372,7 +401,8 @@ async def mark_succeeded(db: AsyncSession, intent: PaymentIntent) -> PaymentInte
     # on the invoice when there's no job) rather than refused.
     from backend.services import invoice_money as im
     from backend.services.invoicing import balance_due as invoice_balance
-    fields = dict(method="online", account_id=account.id if account else None,
+    # The intent knows its shop: a link paid with no job, invoice or cash box still belongs to it (DB-01).
+    fields = dict(org_id=intent.org_id, method="online", account_id=account.id if account else None,
                   reference=f"{intent.provider}:{intent.provider_ref}")
     amount = q2(intent.amount)
     billed: list = []
@@ -463,10 +493,7 @@ async def mark_succeeded(db: AsyncSession, intent: PaymentIntent) -> PaymentInte
                                  ref_type="payment", ref_id=pay.id,
                                  note=f"Earned on payment ({intent.provider})"))
             # auto-tier from lifetime earned points
-            from sqlalchemy import func as _f
-            earned = (await db.execute(select(_f.coalesce(_f.sum(LoyaltyLedger.points), 0.0)).where(
-                LoyaltyLedger.org_id == intent.org_id, LoyaltyLedger.client_id == client_id,
-                LoyaltyLedger.points > 0))).scalar_one()
+            earned = await lifetime_earned_points(db, intent.org_id, client_id)
             cl = (await db.execute(select(Client).where(Client.id == client_id))).scalar_one_or_none()
             if cl:
                 lifetime = float(earned) + pts
@@ -496,9 +523,13 @@ async def mark_succeeded(db: AsyncSession, intent: PaymentIntent) -> PaymentInte
     except Exception:
         pass
 
+    from backend.services.notification_rules import queue_payment_received
+    from backend.services.push import dispatch_deferred
+    _pushes: list = []
+    await queue_payment_received(db, intent.org_id, job_ids, push_later=_pushes)   # WO-08: saved with it
     await db.commit()
     await db.refresh(intent)
-    await im.notify_payment_received(db, intent.org_id, job_ids)
+    await dispatch_deferred(db, _pushes)
     return intent
 
 
@@ -565,3 +596,16 @@ async def _poll_provider(db: AsyncSession, intent: PaymentIntent, org_creds) -> 
                     return intent
                 return await mark_succeeded(db, intent)
     return intent
+
+
+async def lifetime_earned_points(db, org_id: str, client_id: str) -> float:
+    """Points a client has earned, for the tier. Points given back when a redemption line is
+    removed (ref_type "order", positive) were earned once already, so they don't count again
+    (re-review money N8)."""
+    from sqlalchemy import func as _f
+    from sqlalchemy import or_
+    from backend.models import LoyaltyLedger
+    earned = (await db.execute(select(_f.coalesce(_f.sum(LoyaltyLedger.points), 0.0)).where(
+        LoyaltyLedger.org_id == org_id, LoyaltyLedger.client_id == client_id, LoyaltyLedger.points > 0,
+        or_(LoyaltyLedger.ref_type.is_(None), LoyaltyLedger.ref_type != "order")))).scalar_one()
+    return float(earned or 0)

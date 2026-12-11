@@ -99,6 +99,20 @@ def _load_migration():
     return mig
 
 
+# Rights added to the editor after ce144w3 ran, which its frozen Specialist template can't know about
+# (PR E: whole-shop export, off for technicians). A Specialist role saved before then has no value.
+LATER = {"can_export_whole_shop"}
+LATER |= {"can_approve_time"}         # PR D: approve staff hours, off for technicians
+# PR C1: the till rights it now enforces (and Specialist discounts became "Needs approval", owner call C2)
+LATER |= {"can_discount_no_approval", "can_edit_sale_price_no_approval", "can_refund_cash", "can_refund_cashless",
+          "can_override_fx_rate", "can_export_gift_card_codes", "can_set_discount"}
+LATER |= {"can_manage_currencies"}   # F10 (p1c01): manage currencies and rates, off for technicians
+
+
+def _then(perms: dict) -> dict:
+    return {k: v for k, v in perms.items() if k not in LATER}
+
+
 def test_migration_takes_closed_edit_off_untouched_specialist_roles_only(tmp_path, caplog):
     import json as _json
     import logging
@@ -107,7 +121,7 @@ def test_migration_takes_closed_edit_off_untouched_specialist_roles_only(tmp_pat
     from alembic.migration import MigrationContext
     from alembic.operations import Operations
     mig = _load_migration()
-    old_tech = {**P.new_role_permissions("Specialist"), "can_edit_closed_ticket": True}   # the template until now
+    old_tech = {**_then(P.new_role_permissions("Specialist")), "can_edit_closed_ticket": True}   # the template until now
     custom = {**old_tech, "can_view_reports": True}                 # the owner changed this one
     partner = {**P.new_role_permissions("Partner"), "can_edit_closed_ticket": True}
     manager = P.new_role_permissions("Manager")
@@ -147,8 +161,8 @@ def test_migration_takes_closed_edit_off_untouched_specialist_roles_only(tmp_pat
 
 def test_migration_matches_what_the_current_template_saves():
     mig = _load_migration()
-    assert mig.is_untouched_specialist({**P.new_role_permissions("Specialist"), "can_edit_closed_ticket": True})
-    assert not mig.is_untouched_specialist(P.new_role_permissions("Specialist"))      # already off
+    assert mig.is_untouched_specialist({**_then(P.new_role_permissions("Specialist")), "can_edit_closed_ticket": True})
+    assert not mig.is_untouched_specialist(_then(P.new_role_permissions("Specialist")))      # already off
     assert not mig.is_untouched_specialist({**P.new_role_permissions("Partner"), "can_edit_closed_ticket": True})
 
 

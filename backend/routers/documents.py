@@ -9,6 +9,7 @@ products table, pre-built table blocks ({Products Table} etc.), and
 Orderry-exact default Estimate + Price-tag templates seeded for new orgs.
 """
 import html as _html_mod
+import logging
 import re
 import json
 from fastapi import APIRouter, Depends, HTTPException
@@ -31,6 +32,8 @@ from backend.services.codes import (
 from backend.config import settings
 from backend.services.dates import now_utc
 from backend.services.money import d2
+
+log = logging.getLogger(__name__)
 
 
 class _Html(str):
@@ -447,9 +450,9 @@ async def list_templates(
 
 
 class TemplateIn(BaseModel):
-    name: str
+    name: str = Field(max_length=200)
     doc_type: str = "work_order"
-    body_html: str = ""
+    body_html: str = Field("", max_length=settings.TEMPLATE_BODY_MAX_CHARS)
     auto_print_on: Optional[str] = None      # older form: one event, or several comma-joined
     auto_print_events: Optional[list[str]] = None   # create | close | sale; [] = never by itself
     is_default: bool = False
@@ -505,6 +508,7 @@ async def create_template(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_manage_settings")),
 ):
+    await _refuse_component_cycle(db, current.org_id, None, data)
     t = DocumentTemplate(org_id=current.org_id, name=data.name, doc_type=data.doc_type,
                          body_html=clean_template_html(data.body_html), auto_print_on=data.events_value(),
                          is_default=data.is_default,
@@ -531,6 +535,7 @@ async def update_template(
         DocumentTemplate.id == tid, DocumentTemplate.org_id == current.org_id))).scalar_one_or_none()
     if not t:
         raise HTTPException(404, "Template not found")
+    await _refuse_component_cycle(db, current.org_id, t.id, data)
     t.name = data.name
     t.doc_type = data.doc_type
     t.body_html = clean_template_html(data.body_html)
@@ -1275,11 +1280,15 @@ def _render(body: str, doc: dict, rows: list) -> str:
         if "<table" in inner.lower():
             return m.group(0)
         chunks = []
+        size = 0
         for r in rows:
             c = inner
             for k, v in r.items():
                 c = c.replace(k, _sub(v))
             chunks.append(c)
+            size += len(c)
+            if size > settings.DOC_RENDER_MAX_BYTES * 4:   # PR A: a huge row x many lines
+                raise DocumentTooBig()
         if not rows:
             chunks.append(_ROW_VAR_RE.sub("", inner))
         return open_tag + "".join(chunks) + close_tag
@@ -1296,20 +1305,105 @@ def _render(body: str, doc: dict, rows: list) -> str:
 _COMPONENT_RE = re.compile(r"\{\{\s*component\s*:\s*([^}]+?)\s*\}\}", re.I)
 
 
+_COMPONENT_DEPTH = 6        # nested blocks resolved (as before: the body plus 5 more levels)
+_COMPONENT_MAX_USES = 5000  # block insertions in one document; real templates use a handful
+TOO_BIG = "This document is too big to print. Remove some repeated blocks and try again."
+
+
+class DocumentTooBig(HTTPException):
+    """PR A: the {{component: …}} blocks (or repeated rows) expand past DOC_RENDER_MAX_BYTES."""
+
+    def __init__(self):
+        super().__init__(422, TOO_BIG)
+
+
+def _component_name(raw: str) -> str:
+    return raw.strip().lower()
+
+
 async def _expand_components(db, org_id, body: str, _depth: int = 0) -> str:
     """144id — inline reusable blocks. A template marked doc_type='component' can be
     embedded anywhere with {{component: Name}} so branding (header/footer) is authored
-    once and reused. Nested components resolve up to 5 levels; unknown names drop out."""
-    if not body or "{{" not in body or _depth > 5:
+    once and reused. Nested components resolve up to 5 levels; unknown names drop out.
+
+    PR A: one load and one pass. A block that (directly or through others) includes itself drops
+    out there instead of repeating, a block nested deeper than the limit drops out too, and the
+    whole expansion stops at DOC_RENDER_MAX_BYTES (DocumentTooBig, a plain 422)."""
+    if not body or "{{" not in body or not _COMPONENT_RE.search(body):
         return body
-    if not _COMPONENT_RE.search(body):
-        return body
-    comps = (await db.execute(select(DocumentTemplate).where(
+    comps = (await db.execute(select(DocumentTemplate.name, DocumentTemplate.body_html).where(
         DocumentTemplate.org_id == org_id,
-        DocumentTemplate.doc_type == "component"))).scalars().all()
-    by_name = {(c.name or "").strip().lower(): (c.body_html or "") for c in comps}
-    body = _COMPONENT_RE.sub(lambda m: by_name.get(m.group(1).strip().lower(), ""), body)
-    return await _expand_components(db, org_id, body, _depth + 1)
+        DocumentTemplate.doc_type == "component"))).all()
+    by_name: dict = {}
+    for name, html in comps:
+        by_name[_component_name(name or "")] = html or ""   # a repeated name: the last one, as before
+    budget = [int(settings.DOC_RENDER_MAX_BYTES), _COMPONENT_MAX_USES]
+
+    def resolve(text: str, stack: tuple) -> str:
+        def sub(m):
+            n = _component_name(m.group(1))
+            if n in stack or len(stack) >= _COMPONENT_DEPTH or n not in by_name:
+                return ""
+            out = resolve(by_name[n], stack + (n,))
+            budget[0] -= len(out)
+            budget[1] -= 1
+            if budget[0] < 0 or budget[1] < 0:
+                raise DocumentTooBig()
+            return out
+        if "{{" not in text:
+            return text
+        return _COMPONENT_RE.sub(sub, text)
+    return resolve(body, ())
+
+
+def _component_refs(body: str) -> set:
+    return {_component_name(m.group(1)) for m in _COMPONENT_RE.finditer(body or "")}
+
+
+def _find_cycle(graph: dict, start: str) -> Optional[list]:
+    """The loop back to ``start`` through the {{component: …}} references, as names, or None."""
+    seen: set = set()
+    path: list = [start]
+
+    def walk(node: str) -> bool:
+        for nxt in sorted(graph.get(node, ())):
+            if nxt == start:
+                path.append(nxt)
+                return True
+            if nxt in seen or nxt not in graph:
+                continue
+            seen.add(nxt)
+            path.append(nxt)
+            if walk(nxt):
+                return True
+            path.pop()
+        return False
+    return path if walk(start) else None
+
+
+async def _refuse_component_cycle(db, org_id: str, tid: Optional[str], data) -> None:
+    """PR A: a block can't include itself, directly or through other blocks (A → B → A). Checked
+    on save with the saved version substituted, from one query of the shop's blocks."""
+    if data.doc_type != "component":
+        return
+    name = _component_name(data.name or "")
+    rows = (await db.execute(select(DocumentTemplate.id, DocumentTemplate.name, DocumentTemplate.body_html).where(
+        DocumentTemplate.org_id == org_id, DocumentTemplate.doc_type == "component"))).all()
+    graph: dict = {}
+    label: dict = {}
+    for rid, rname, rbody in rows:
+        if rid == tid:
+            continue   # replaced by the version being saved
+        n = _component_name(rname or "")
+        graph.setdefault(n, set()).update(_component_refs(rbody))
+        label.setdefault(n, (rname or "").strip())
+    graph[name] = _component_refs(data.body_html)
+    label[name] = (data.name or "").strip()
+    loop = _find_cycle(graph, name)
+    if loop:
+        names = " → ".join(label.get(n, n) for n in loop)
+        raise HTTPException(422, f'The block "{label[name]}" includes itself ({names}). '
+                                 "Remove one of the {{component: …}} lines and save again.")
 
 
 def _apply(body: str, vars: dict) -> str:  # kept for backward compatibility
@@ -1355,7 +1449,7 @@ async def render_document(
 
 
 class PreviewIn(BaseModel):
-    body_html: str = ""
+    body_html: str = Field("", max_length=settings.TEMPLATE_BODY_MAX_CHARS)
     doc_type: str = "work_order"
     order_id: Optional[str] = None
     barcode_field: Optional[str] = None      # opa: label preview shows the chosen barcode source
@@ -1373,6 +1467,18 @@ async def _assert_sample_perm(db, current, doc_type):
         await assert_perm(db, current, perm)
 
 
+
+async def _seen_invoices(db, current) -> list:
+    """PR E: a sample invoice is one the person may see (their branches / jobs)."""
+    from backend.services import scoping
+    return scoping.invoice_conds(await scoping.scope_for(db, current), current.org_id)
+
+
+async def _seen_orders(db, current) -> list:
+    """PR E: a sample job is one the person may see."""
+    from backend.services import scoping
+    return scoping.order_conds(await scoping.scope_for(db, current))
+
 @router.post("/preview")
 async def preview_template(
     data: PreviewIn,
@@ -1387,7 +1493,7 @@ async def preview_template(
     await _assert_sample_perm(db, current, data.doc_type)   # samples are real invoices / credit notes
     if (data.doc_type or "") == "invoice":
         await _guard_invoices(db, current)
-        inv = (await db.execute(select(Invoice).where(Invoice.org_id == current.org_id)
+        inv = (await db.execute(select(Invoice).where(Invoice.org_id == current.org_id, *await _seen_invoices(db, current))
             .order_by(Invoice.created_at.desc()))).scalars().first()
         body = await _expand_components(db, current.org_id, data.body_html)
         if inv:
@@ -1438,7 +1544,7 @@ async def preview_template(
             return {"html": _render(body, varmap, []), "sample": part.name}
 
     q = select(Order).where(Order.id == data.order_id, Order.org_id == current.org_id) if data.order_id \
-        else select(Order).where(Order.org_id == current.org_id).order_by(Order.created_at.desc())
+        else select(Order).where(Order.org_id == current.org_id, *await _seen_orders(db, current)).order_by(Order.created_at.desc())
     order = (await db.execute(q.options(
         selectinload(Order.lines), selectinload(Order.client),
         selectinload(Order.device), selectinload(Order.assigned_to)))).scalars().first()
@@ -1521,7 +1627,7 @@ def _print_doc(body_html, doc, rows, *, font="Inter", page_size="a4", w=None, h=
 
 
 class PrintViewIn(BaseModel):
-    body_html: str = ""
+    body_html: str = Field("", max_length=settings.TEMPLATE_BODY_MAX_CHARS)
     doc_type: str = "estimate"
     order_id: Optional[str] = None
     page_size: str = "a4"
@@ -1545,7 +1651,7 @@ async def print_view(
         await assert_perm(db, current, "can_print_itemised_copy")
     if (data.doc_type or "") == "invoice":
         await _guard_invoices(db, current)
-        inv = (await db.execute(select(Invoice).where(Invoice.org_id == current.org_id)
+        inv = (await db.execute(select(Invoice).where(Invoice.org_id == current.org_id, *await _seen_invoices(db, current))
             .order_by(Invoice.created_at.desc()))).scalars().first()
         doc, rows = (await _resolve_invoice(db, current.org_id, inv, itemised=data.itemised, hide_prices=await _hides_prices(db, current))) if inv else (await _no_record_doc(db, current.org_id), [])
     elif (data.doc_type or "") == "credit_note":
@@ -1553,7 +1659,7 @@ async def print_view(
         doc, rows = (await _resolve_credit_note(db, current.org_id, cn)) if cn else (await _no_record_doc(db, current.org_id), [])
     else:
         q = select(Order).where(Order.id == data.order_id, Order.org_id == current.org_id) if data.order_id \
-            else select(Order).where(Order.org_id == current.org_id).order_by(Order.created_at.desc())
+            else select(Order).where(Order.org_id == current.org_id, *await _seen_orders(db, current)).order_by(Order.created_at.desc())
         order = (await db.execute(q.options(
             selectinload(Order.lines), selectinload(Order.client),
             selectinload(Order.device), selectinload(Order.assigned_to)))).scalars().first()
@@ -1704,14 +1810,11 @@ async def render_invoice_document(
     await _guard_invoices(db, current)   # it carries job notes and custom fields too
     tpl = (await db.execute(select(DocumentTemplate).where(
         DocumentTemplate.id == template_id, DocumentTemplate.org_id == current.org_id))).scalar_one_or_none()
-    inv = (await db.execute(select(Invoice).where(
-        Invoice.id == invoice_id, Invoice.org_id == current.org_id))).scalar_one_or_none()
     if not tpl:
         raise HTTPException(404, "Template not found")
-    if not inv:
-        raise HTTPException(404, "Invoice not found")
+    from backend.services import scoping
+    inv = await scoping.require_invoice(db, current, invoice_id)    # PR E: any one billed job in scope
     if inv.order_id:   # it shows the job's notes and fields: a role limited to its own jobs sees only those
-        from backend.services import scoping
         job = (await db.execute(select(Order).where(Order.id == inv.order_id, Order.org_id == current.org_id))).scalar_one_or_none()
         if job and not await scoping.can_view_order(db, current, job):
             raise HTTPException(403, "You can only print invoices for work orders assigned to you")
@@ -1883,7 +1986,7 @@ class AssetLabelIn(BaseModel):
 async def render_asset_labels(
     data: AssetLabelIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_view_asset_info")),
 ):
     """144ic — print anything: render a label template against selected ASSETS, one label
     per physical page at exact size (the asset equivalent of product price-tag bulk print)."""
@@ -2098,7 +2201,11 @@ async def auto_print(
     out = []
     from backend.routers.feed import log_system_event
     for tpl in tpls:
-        body = await _expand_components(db, current.org_id, tpl.body_html)
+        try:
+            body = await _expand_components(db, current.org_id, tpl.body_html)
+        except DocumentTooBig:   # PR A: one oversized document never stops the others printing
+            log.warning("auto-print skipped template %s: too big", tpl.id)
+            continue
         if tpl.doc_type in ASSET_LABEL_TYPES:
             tiles = []
             for a in assets or [None]:
@@ -2255,7 +2362,11 @@ async def auto_print_sale(
     doc, rows = await _resolve_sale(db, current.org_id, sale, current)
     out = []
     for tpl in tpls:
-        body = await _expand_components(db, current.org_id, tpl.body_html)
+        try:
+            body = await _expand_components(db, current.org_id, tpl.body_html)
+        except DocumentTooBig:   # PR A: one oversized document never stops the others printing
+            log.warning("auto-print skipped template %s: too big", tpl.id)
+            continue
         out.append({"template_id": tpl.id, "name": tpl.name, "doc_type": tpl.doc_type,
                     "html": _sale_html(tpl, body, doc, rows)})
     return {"docs": out}
@@ -2265,7 +2376,7 @@ async def auto_print_sale(
 async def render_client_labels(
     data: ClientLabelIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_view_client_info")),
 ):
     """144ie — print anything: render a template against selected CLIENTS, one per physical
     page at exact size (contact cards, loyalty tags, mailing labels)."""

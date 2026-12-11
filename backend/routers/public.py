@@ -7,7 +7,8 @@ and event-feed items explicitly marked client-visible. The customer can also
 accept or decline an estimate, which is recorded back into the event feed.
 """
 import hashlib
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+import hmac
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, desc
@@ -45,20 +46,37 @@ EST_STAGE_BY_GROUP = {"new": 0, "in_progress": 0, "pending": 1, "ready": 1, "clo
 
 class AcceptIn(BaseModel):
     decision: str          # accept | decline
-    signature: Optional[str] = None   # data URL
-    name: Optional[str] = None
+    signature: Optional[str] = Field(None, max_length=280_000)   # PNG data URL (services/images.clean_signature)
+    name: Optional[str] = Field(None, max_length=200)
     reason: Optional[str] = Field(default=None, max_length=1000)   # E5: why they declined
     skip_line_ids: list[Annotated[str, Field(max_length=64)]] = Field(default_factory=list, max_length=200)   # E5: lines left out on accept
 
 
-async def _load(db: AsyncSession, token: str) -> Order:
+async def _load(db: AsyncSession, token: str, *, action: bool = False) -> Order:
+    """The order behind a tracking link. ``action``: the customer is doing something (approving,
+    messaging, paying a deposit, asking for new work), which a suspended or lapsed shop doesn't
+    take. Just looking stays open for a lapsed shop (the customer's device may still be in the
+    shop); an ADMIN-suspended shop's page is off (owner call F5, services/org_live)."""
     if not token:
         raise HTTPException(404, "Not found")
+    # SEC-12: compares the token's SHA-256 (services/track_links), never a stored plaintext
     row = await db.execute(select(Order).where(Order.public_token == token))
     order = row.scalar_one_or_none()
-    if not order:
+    # QA-7: a deleted (archived) job is gone for the customer too (it may have been opened on the
+    # wrong customer); restoring it brings the link back.
+    if not order or order.archived:
         raise HTTPException(404, "Order not found")
     set_tenant(db, order.org_id)   # the rest of this request only sees this order's shop
+    from backend.services.org_live import assert_public_view_open
+    await assert_public_view_open(db, order.org_id, order.location_id)
+    # Owner decision 8: 90 days after the job closed the link stops: a 410 with the shop's contact
+    # (the page's "this link has expired" state), never the job. Photos and PDFs come through here too.
+    from backend.services.track_links import TrackLinkExpired, link_expired, shop_contact
+    if await link_expired(db, order):
+        raise TrackLinkExpired(await shop_contact(db, order))
+    if action:
+        from backend.services.org_live import assert_public_live
+        await assert_public_live(db, order.org_id)
     return order
 
 
@@ -287,19 +305,48 @@ async def _move_for_customer(db: AsyncSession, order: "Order", target, note: str
                                f"Moved to '{target.name}' for the customer without the usual check: {exc.detail}")
         await db.flush()
         if getattr(target, "converts_to_order", False) and order.is_estimate and not order.converted_order_id:
-            return await _convert_estimate(db, actor, order)
+            try:
+                return await _convert_estimate(db, actor, order)
+            except HTTPException as conv:
+                # Q27: e.g. the asset is still on an open job. The customer's decision stands; the
+                # shop converts it once the other job is closed.
+                await log_system_event(db, order.org_id, "order", order.id,
+                                       f"Accepted, but not converted to a work order: {conv.detail}")
+                await db.flush()
+                return None
         return None
 
 
 @router.get("/track/{token}")
-async def track(token: str, db: AsyncSession = Depends(get_db)):
+async def track(token: str, request: Request, db: AsyncSession = Depends(get_db)):
     order = await _load(db, token)
-    return await _track_payload(db, order)
+    return _etagged(request, await _track_payload(db, order, f"/api/media/track/{token}"))
 
 
-async def _track_payload(db: AsyncSession, order: "Order") -> dict:
+# A busy job's updates are capped like the staff timeline (feed.py): newest first.
+TRACK_UPDATES_LIMIT = 200
+_MEDIA_ITEMS = ("photo", "signature", "file")
+
+
+def _etagged(request: Request, payload: dict) -> Response:
+    """The page polls every 20 s (PERF-01): answer 304 while nothing it shows has changed.
+    `no-cache` lets the browser keep the copy but revalidate every poll; never a shared cache."""
+    from fastapi.encoders import jsonable_encoder
+    from fastapi.responses import JSONResponse
+    resp = JSONResponse(jsonable_encoder(payload))
+    etag = '"' + hashlib.sha256(resp.body).hexdigest()[:32] + '"'
+    headers = {"ETag": etag, "Cache-Control": "private, no-cache", "Referrer-Policy": "no-referrer"}
+    inm = request.headers.get("if-none-match") or ""
+    if etag in [t.strip().removeprefix("W/") for t in inm.split(",")]:
+        return Response(status_code=304, headers=headers)
+    resp.headers.update(headers)
+    return resp
+
+
+async def _track_payload(db: AsyncSession, order: "Order", media_base: str) -> dict:
     """Everything the customer sees for one job. The track page and the customer portal's job
-    view both show this, so the two pages never drift apart."""
+    view both show this, so the two pages never drift apart. Photos and files are URLs under
+    ``media_base`` (the link's own token, routers/media.py), never inline base64 (PERF-01)."""
     client = (await db.execute(select(Client).where(Client.id == order.client_id))).scalar_one_or_none() if order.client_id else None
     device = (await db.execute(select(Device).where(Device.id == order.device_id))).scalar_one_or_none() if order.device_id else None
     org = (await db.execute(select(Organisation).where(Organisation.id == order.org_id))).scalar_one_or_none()
@@ -310,14 +357,18 @@ async def _track_payload(db: AsyncSession, order: "Order") -> dict:
         select(OrderStatusLog).where(OrderStatusLog.order_id == order.id).order_by(OrderStatusLog.changed_at)
     )).scalars().all()
 
-    # only client-visible feed items
+    # only client-visible feed items; the attachment itself stays in the DB / storage
     feed = (await db.execute(
-        select(EventFeedItem).where(
+        select(EventFeedItem.id, EventFeedItem.item_type, EventFeedItem.body,
+               EventFeedItem.media_name, EventFeedItem.media_mime, EventFeedItem.created_at,
+               (EventFeedItem.media_data.isnot(None) | EventFeedItem.media_blob_id.isnot(None)).label("has_media"))
+        .where(
+            EventFeedItem.org_id == order.org_id,
             EventFeedItem.entity_type == "order",
             EventFeedItem.entity_id == order.id,
             EventFeedItem.visibility == "client",
-        ).order_by(desc(EventFeedItem.created_at))
-    )).scalars().all()
+        ).order_by(desc(EventFeedItem.created_at)).limit(TRACK_UPDATES_LIMIT)
+    )).all()
 
     # 144ct — staff replies to the customer are client-visible OrderComments (the work-order
     # ConversationPanel posts them). Surface them here so the customer actually sees the reply,
@@ -466,7 +517,7 @@ async def _track_payload(db: AsyncSession, order: "Order") -> dict:
         # server-side. When it's closed for this order, the page offers "Start a new request".
         **(await _message_fields(db, order, org)),
         "allow_recommend": getattr(org, "oe_allow_recommend", True),
-        "recommendations": await _public_recommendations(db, order),
+        "recommendations": await _public_recommendations(db, order, media_base),
         "checklist": await _public_checklist(db, order),
         "invoice": (lambda i: _public_invoice_block(i, _fx) if i else None)(await _order_invoice(db, order)),
         "has_signature": bool((await db.execute(select(DocumentSignature.id).where(
@@ -479,13 +530,16 @@ async def _track_payload(db: AsyncSession, order: "Order") -> dict:
         "updates": sorted(
             [
                 {"type": f.item_type, "body": f.body,
-                 "media_data": f.media_data if f.item_type in ("photo", "signature", "file") else None,
-                 "media_name": f.media_name, "media_mime": getattr(f, "media_mime", None),
+                 # a URL now (PERF-01); the field keeps its name so older pages still show it
+                 "media_data": (_url := (f"{media_base}/feed/{f.id}"
+                                         if f.item_type in _MEDIA_ITEMS and f.has_media else None)),
+                 "media_url": _url,
+                 "media_name": f.media_name, "media_mime": f.media_mime,
                  "at": f.created_at.isoformat() if f.created_at else None}
                 for f in feed
             ] + [
                 # 144ct — staff reply shown to the customer as a shop message
-                {"type": "shop_message", "body": c.body, "media_data": None,
+                {"type": "shop_message", "body": c.body, "media_data": None, "media_url": None,
                  "media_name": None, "media_mime": None,
                  "at": c.created_at.isoformat() if c.created_at else None}
                 for c in staff_msgs
@@ -497,7 +551,7 @@ async def _track_payload(db: AsyncSession, order: "Order") -> dict:
 
 @router.post("/track/{token}/respond")
 async def respond(token: str, data: AcceptIn, request: Request, db: AsyncSession = Depends(get_db)):
-    order = await _load(db, token)
+    order = await _load(db, token, action=True)
     # E2 — lock the row so two clicks (or two tabs) can't both decide
     order = (await db.execute(select(Order).where(Order.id == order.id).with_for_update())).scalar_one()
     who = data.name or (
@@ -526,7 +580,15 @@ async def _respond(db: AsyncSession, order: "Order", data: AcceptIn, who: str, r
         if not await _line_choice(db, order):
             raise HTTPException(403, "This shop asks you to approve the whole estimate. Contact them to change it.")
         await _skip_lines(db, order, data.skip_line_ids, who)
-    return await _decide_estimate(db, order, data.decision, data.signature, who, request, reason=data.reason)
+    signature = data.signature
+    if signature:
+        # PR A: a PNG of sane size, checked from its header before decoding (a bomb never decodes)
+        from backend.services import images
+        try:
+            signature = await images.clean_signature(signature)
+        except images.BadSignature:
+            raise HTTPException(422, images.SIGNATURE_ERROR)
+    return await _decide_estimate(db, order, data.decision, signature, who, request, reason=data.reason)
 
 
 async def _line_choice(db: AsyncSession, order: "Order") -> bool:
@@ -667,7 +729,7 @@ async def track_deposit_link(token: str, request: Request, db: AsyncSession = De
     (the same link again while it still asks for that amount)."""
     from backend.services.ratelimit import aenforce as _rate, client_ip as _ip
     await _rate("track_deposit", f"{_ip(request)}:{token}", limit=10, window_sec=600)
-    order = await _load(db, token)
+    order = await _load(db, token, action=True)
     order = (await db.execute(select(Order).where(Order.id == order.id).with_for_update())).scalar_one()
     block = await _deposit_block(db, order, 1)
     if not block or not block["can_pay"]:
@@ -703,14 +765,16 @@ async def track_certificate(token: str, db: AsyncSession = Depends(get_db)):
     latest client signature (estimate or work order). No auth: the track token is the
     customer's capability to their own document."""
     from fastapi.responses import Response
-    from backend.services.signcert import build_certificate
+    from backend.services import signcert
+    from backend.services.ratelimit import aenforce
     order = await _load(db, token)
+    await aenforce("track_cert", order.id, 20, 600)   # PR A: a customer re-opening it is fine, a loop is not
     sig = (await db.execute(select(DocumentSignature).where(
         DocumentSignature.order_id == order.id).order_by(DocumentSignature.signed_at.desc()))).scalars().first()
     if not sig:
         raise HTTPException(404, "No signed document for this order")
     org = (await db.execute(select(Organisation).where(Organisation.id == order.org_id))).scalar_one_or_none()
-    pdf = build_certificate(sig, order, org)
+    pdf = await signcert.certificate_pdf(sig, order, org)   # off the event loop, built once
     fname = f"approval-{order.order_number or order.id[:8]}.pdf"
     return Response(content=pdf, media_type="application/pdf",
                     headers={"Content-Disposition": f'inline; filename="{fname}"'})
@@ -741,6 +805,10 @@ async def _paid_fields(db: AsyncSession, order: "Order", fx) -> dict:
     total = float(order.total or 0)
     paid = max(0.0, await net_paid(db, order.id))
     due = await balance_due(db, order)          # net of payments, refunds and credit notes
+    return _paid_dict(total, paid, due, fx)
+
+
+def _paid_dict(total: float, paid: float, due: float, fx) -> dict:
     rate = fx or 1
     return {
         "amount_paid": q2(paid * rate),
@@ -749,7 +817,95 @@ async def _paid_fields(db: AsyncSession, order: "Order", fx) -> dict:
     }
 
 
-async def _client_by_portal(db: AsyncSession, token: str) -> Client:
+_VOID_INVOICE = ("void", "voided", "cancelled", "canceled")
+
+
+async def _paid_fields_many(db: AsyncSession, orders: list, fx_by_id: dict) -> dict:
+    """QA-7: _paid_fields for a page of jobs in a fixed number of queries. Same rule as
+    services/order_money (net_paid, credited, balance_due); test_fr_x1_access checks they agree."""
+    from sqlalchemy import func as _f, or_ as _or
+    from backend.models import Invoice, InvoiceOrder, Payment
+    if not orders:
+        return {}
+    ids = [o.id for o in orders]
+    by_kind: dict = {}
+    for oid, kind, amt in (await db.execute(
+            select(Payment.order_id, Payment.kind, _f.coalesce(_f.sum(Payment.amount), 0))
+            .where(Payment.order_id.in_(ids)).group_by(Payment.order_id, Payment.kind))).all():
+        by_kind.setdefault(oid, {})[kind] = float(amt or 0)
+    # Credit notes: every non-void invoice with credit that bills one of these jobs, directly or
+    # through the link table, shared by order total when it bills several.
+    linked = select(InvoiceOrder.invoice_id).where(InvoiceOrder.order_id.in_(ids))
+    invs = (await db.execute(select(Invoice.id, Invoice.order_id, Invoice.credited).where(
+        _or(Invoice.order_id.in_(ids), Invoice.id.in_(linked)), Invoice.credited > 0,
+        Invoice.status.notin_(_VOID_INVOICE)))).all()
+    billed: dict = {iid: ({primary} if primary else set()) for iid, primary, _c in invs}
+    if invs:
+        for iid, oid in (await db.execute(select(InvoiceOrder.invoice_id, InvoiceOrder.order_id).where(
+                InvoiceOrder.invoice_id.in_(list(billed))))).all():
+            billed[iid].add(oid)
+    shared = {oid for oids in billed.values() if len(oids) > 1 for oid in oids}
+    totals = dict((await db.execute(select(Order.id, Order.total).where(Order.id.in_(shared)))).all()) if shared else {}
+    credit: dict = {}
+    for iid, _primary, cred in invs:
+        oids = billed[iid]
+        whole = sum(float(totals.get(o) or 0) for o in oids) if len(oids) > 1 else 0
+        for oid in oids:
+            if len(oids) <= 1:
+                share = 1.0
+            else:
+                share = float(totals.get(oid) or 0) / whole if whole else 1 / len(oids)
+            credit[oid] = credit.get(oid, 0.0) + float(cred or 0) * share
+    out = {}
+    for o in orders:
+        k = by_kind.get(o.id, {})
+        net = q2(q2(k.get("payment", 0.0) + k.get("prepayment", 0.0)) - q2(abs(k.get("refund", 0.0))))
+        due = q2(max(0.0, float(o.total or 0) - float(getattr(o, "written_off", 0) or 0)
+                     - net - q2(credit.get(o.id, 0.0))))
+        out[o.id] = _paid_dict(float(o.total or 0), max(0.0, net), due, fx_by_id.get(o.id))
+    return out
+
+
+async def _can_sign_many(db: AsyncSession, org, orders: list, statuses: dict) -> dict:
+    """QA-7: _can_sign for a page of jobs without per-job queries. `statuses` maps
+    (record_type, key) to the shop's OrderStatus row."""
+    if not orders or org is None:
+        return {o.id: False for o in orders}
+    decided = set((await db.execute(select(
+        DocumentSignature.order_id, DocumentSignature.doc_type, DocumentSignature.revision).where(
+        DocumentSignature.order_id.in_([o.id for o in orders])))).all())
+    today_at: dict = {}
+    out = {}
+    for o in orders:
+        doc_type = "estimate" if o.is_estimate else "work_order"
+        if (o.id, doc_type, _revision(o)) in decided:
+            out[o.id] = False
+            continue
+        vu = getattr(o, "estimate_valid_until", None)
+        if o.is_estimate and vu:
+            if o.location_id not in today_at:
+                today_at[o.location_id] = await shop_today(db, o.org_id, o.location_id)
+            if vu < today_at[o.location_id]:
+                out[o.id] = False
+                continue
+        if o.is_estimate:
+            on, raw = getattr(org, "oe_allow_approval", True), getattr(org, "oe_approval_statuses", "") or ""
+        else:
+            on, raw = getattr(org, "oe_wo_allow_approval", False), getattr(org, "oe_wo_approval_statuses", "") or ""
+        if not on:
+            out[o.id] = False
+            continue
+        allowed = [s.strip() for s in raw.split(",") if s.strip()]
+        if allowed:
+            out[o.id] = o.status in allowed
+        else:
+            st = statuses.get((doc_type, o.status))
+            out[o.id] = not (st and (st.is_terminal or st.status_group in ("closed", "dropped")))
+    return out
+
+
+async def _client_by_portal(db: AsyncSession, token: str, *, action: bool = False) -> Client:
+    """The customer behind a portal link; ``action`` as in _load (reading stays open)."""
     if not token:
         raise HTTPException(404, "Not found")
     from backend.services import portal_links
@@ -757,6 +913,11 @@ async def _client_by_portal(db: AsyncSession, token: str) -> Client:
     if not client:
         raise HTTPException(404, "Portal not found")
     set_tenant(db, client.org_id)   # the rest of this request only sees this client's shop
+    from backend.services.org_live import assert_public_view_open
+    await assert_public_view_open(db, client.org_id)    # owner call F5: off while admin-suspended
+    if action:
+        from backend.services.org_live import assert_public_live
+        await assert_public_live(db, client.org_id)
     return client
 
 
@@ -775,13 +936,29 @@ def _order_card(o: "Order") -> dict:
     }
 
 
+PORTAL_PAGE_DEFAULT = 50
+PORTAL_PAGE_MAX = 100
+
+
 @router.get("/portal/{token}")
-async def portal_home(token: str, db: AsyncSession = Depends(get_db)):
+async def portal_home(token: str, db: AsyncSession = Depends(get_db),
+                      limit: int = Query(PORTAL_PAGE_DEFAULT, ge=1, le=PORTAL_PAGE_MAX),
+                      skip: int = Query(0, ge=0)):
+    """The customer's jobs and estimates, newest first. QA-7: deleted (archived) jobs are left
+    out, the list is paged (`limit`/`skip`, `has_more`; `counts` are the full totals), and a
+    page costs the same handful of queries however many jobs it holds."""
+    from sqlalchemy import func as _f
     client = await _client_by_portal(db, token)
     org = (await db.execute(select(Organisation).where(Organisation.id == client.org_id))).scalar_one_or_none()
-    orders = (await db.execute(
-        select(Order).where(Order.client_id == client.id).order_by(desc(Order.created_at))
+    live = (Order.client_id == client.id, Order.archived.is_not(True))
+    rows = (await db.execute(
+        select(Order).where(*live).order_by(desc(Order.created_at), desc(Order.id)).offset(skip).limit(limit + 1)
     )).scalars().all()
+    has_more = len(rows) > limit
+    orders = rows[:limit]
+    totals = {bool(est): (n, w) for est, n, w in (await db.execute(
+        select(Order.is_estimate, _f.count(Order.id), _f.count(Order.warranty_until))
+        .where(*live).group_by(Order.is_estimate))).all()}
 
     # What the job list shows beside each card: the item, the total in the customer's currency,
     # and whether the customer has something to do (approve, or choose recommended work).
@@ -796,31 +973,37 @@ async def portal_home(token: str, db: AsyncSession = Depends(get_db)):
             open_recs[oid] = open_recs.get(oid, 0) + 1
     ci = await _cur.resolve_for_client(db, client.org_id, client.id, None)
     # The shop's own status names, as the job page shows them.
-    from backend.models import OrderStatus as _OS
-    names = {(s.record_type, s.key): s.name for s in (await db.execute(
-        select(_OS).where(_OS.org_id == client.org_id))).scalars().all()}
+    statuses: dict = {}
+    for s in (await db.execute(select(OrderStatus).where(OrderStatus.org_id == client.org_id))).scalars().all():
+        statuses.setdefault((s.record_type, s.key), s)
+    # Same currency rule as the job page: the order's own currency wins over the client's
+    # (one lookup per currency, not per job).
+    by_code = {ci["code"]: ci}
+    for code in {o.currency_code for o in orders if o.currency_code} - set(by_code):
+        by_code[code] = await _cur.resolve_for_client(db, client.org_id, client.id, code)
+    cur_of = {o.id: by_code[o.currency_code] if o.currency_code else ci for o in orders}
+    fx = {o.id: o.fx_rate or cur_of[o.id]["rate"] or 1 for o in orders}
+    can_sign = await _can_sign_many(db, org, orders, statuses)
+    paid = await _paid_fields_many(db, orders, fx)
 
-    async def card(o: "Order") -> dict:
+    def card(o: "Order") -> dict:
         c = _order_card(o)
-        c["stage_label"] = STAGE_LABEL.get(o.status) or names.get(
-            ("estimate" if o.is_estimate else "work_order", o.status)) or c["stage_label"]
+        kind = "estimate" if o.is_estimate else "work_order"
+        st = statuses.get((kind, o.status))
+        c["stage_label"] = STAGE_LABEL.get(o.status) or (st.name if st else None) or c["stage_label"]
         d = devices.get(o.device_id)
-        # Same currency rule as the job page: the order's own currency wins over the client's.
-        oci = ci if not o.currency_code or o.currency_code == ci["code"] else \
-            await _cur.resolve_for_client(db, client.org_id, client.id, o.currency_code)
-        fx = o.fx_rate or oci["rate"] or 1
         c.update({
             "device": (" ".join(p for p in [d.brand, d.model] if p) or None) if d else None,
-            "total_converted": q2((o.total or 0) * fx),
-            "currency_symbol": oci["symbol"],
-            "awaiting_approval": await _can_sign(db, o),
-            **(await _paid_fields(db, o, fx)),
+            "total_converted": q2((o.total or 0) * fx[o.id]),
+            "currency_symbol": cur_of[o.id]["symbol"],
+            "awaiting_approval": can_sign[o.id],
+            **paid[o.id],
             "open_recommendations": open_recs.get(o.id, 0),
         })
         return c
 
-    work_orders = [await card(o) for o in orders if not o.is_estimate]
-    estimates = [await card(o) for o in orders if o.is_estimate]
+    work_orders = [card(o) for o in orders if not o.is_estimate]
+    estimates = [card(o) for o in orders if o.is_estimate]
     _show_logo = getattr(org, "page_show_logo", True) or getattr(org, "oe_show_logo", True)
     return {
         "shop_name": org.name if org else "Repair shop",
@@ -830,43 +1013,49 @@ async def portal_home(token: str, db: AsyncSession = Depends(get_db)):
         "currency_symbol": ci["symbol"],
         "work_orders": work_orders,
         "estimates": estimates,
+        "has_more": has_more,
+        "skip": skip,
+        "limit": limit,
         "counts": {
-            "work_orders": len(work_orders),
-            "estimates": len(estimates),
-            "under_warranty": sum(1 for o in orders if o.warranty_until),
+            "work_orders": totals.get(False, (0, 0))[0],
+            "estimates": totals.get(True, (0, 0))[0],
+            "under_warranty": sum(w for _n, w in totals.values()),
         },
     }
 
 
 @router.get("/portal/{token}/order/{order_id}")
-async def portal_order(token: str, order_id: str, db: AsyncSession = Depends(get_db)):
+async def portal_order(token: str, order_id: str, request: Request, db: AsyncSession = Depends(get_db)):
     """One job in the portal: the same payload as the track page, plus the portal's own fields.
     `public_token` lets the portal reach the per-job extras (rating, new request, signed PDF,
     e-invoice) — the portal holder is the job's own customer, who already gets that link."""
     client = await _client_by_portal(db, token)
     order = (await db.execute(
-        select(Order).where(Order.id == order_id, Order.client_id == client.id)
+        select(Order).where(Order.id == order_id, Order.client_id == client.id, Order.archived.is_not(True))
     )).scalar_one_or_none()
     if not order:
         raise HTTPException(404, "Order not found")
-    payload = await _track_payload(db, order)
+    payload = await _track_payload(db, order, f"/api/media/portal/{token}/{order.id}")
+    from backend.services.track_links import link_expired
     payload.update({
         "id": order.id,
-        "public_token": order.public_token,
+        # An expired track link (owner decision 8) is not handed out: the portal hides the parts
+        # that need it instead of offering buttons that answer 410.
+        "public_token": None if await link_expired(db, order) else order.public_token,
         "diagnosis": order.diagnosis,
         "warranty_until": order.warranty_until.isoformat() if order.warranty_until else None,
         "can_approve": payload["awaiting_approval"],
     })
-    return payload
+    return _etagged(request, payload)
 
 
 @router.post("/portal/{token}/order/{order_id}/respond")
 async def portal_respond(token: str, order_id: str, data: AcceptIn, request: Request, db: AsyncSession = Depends(get_db)):
-    client = await _client_by_portal(db, token)
+    client = await _client_by_portal(db, token, action=True)
     if data.decision not in ("accept", "decline"):
         raise HTTPException(400, "Invalid decision")
     order = (await db.execute(
-        select(Order).where(Order.id == order_id, Order.client_id == client.id).with_for_update()
+        select(Order).where(Order.id == order_id, Order.client_id == client.id, Order.archived.is_not(True)).with_for_update()
     )).scalar_one_or_none()
     if not order:
         raise HTTPException(404, "Order not found")
@@ -877,7 +1066,7 @@ async def portal_respond(token: str, order_id: str, data: AcceptIn, request: Req
 
 # ── Customer → shop messages (land in the work-order feed) — 144ba ──
 class MessageIn(BaseModel):
-    body: str
+    body: str = Field(max_length=20_000)   # kept to 2000 when posted, as before; past this is abuse
     name: Optional[str] = Field(None, max_length=120)
 
 
@@ -932,15 +1121,19 @@ async def _public_checklist(db: AsyncSession, order: "Order") -> list[dict]:
     return out
 
 
-async def _public_recommendations(db: AsyncSession, order: "Order") -> list[dict]:
+async def _public_recommendations(db: AsyncSession, order: "Order", media_base: str) -> list[dict]:
     """Recommendations the customer should see: everything published (sent) or
-    already decided. Drafts stay hidden. Public-safe fields only."""
+    already decided. Drafts stay hidden. Public-safe fields only; the photo is a URL."""
+    from sqlalchemy.orm import defer
     from backend.models import Recommendation as _R
     if not await _recommend_enabled(db, order.org_id):
         return []
-    rows = (await db.execute(select(_R).where(
+    has_media = _R.media_data.isnot(None).label("has_media")
+    rows = (await db.execute(select(_R, has_media).options(defer(_R.media_data)).where(
         _R.order_id == order.id, _R.status.in_(("sent", "approved", "declined")))
-        .order_by(_R.created_at))).scalars().all()
+        .order_by(_R.created_at))).all()
+    media = {r.id for r, m in rows if m}
+    rows = [r for r, _m in rows]
     # Several items per job: say which item each one is for, so the customer decides per item.
     from backend.services.multi_asset import item_names
     names = await item_names(db, order.org_id, [r.order_item_id for r in rows])
@@ -948,7 +1141,7 @@ async def _public_recommendations(db: AsyncSession, order: "Order") -> list[dict
         "id": r.id, "title": r.title, "note": r.note,
         "qty": r.qty, "unit_price": r.unit_price,
         "line_total": q2((r.qty or 0) * (r.unit_price or 0)),
-        "media_data": r.media_data, "status": r.status,
+        "media_data": f"{media_base}/rec/{r.id}" if r.id in media else None, "status": r.status,
         "kind": r.kind, "urgency": r.urgency, "decline_reason": r.decline_reason,
         "decided_by_name": r.decided_by_name,
         "decided_at": r.decided_at.isoformat() if r.decided_at else None,
@@ -958,10 +1151,10 @@ async def _public_recommendations(db: AsyncSession, order: "Order") -> list[dict
 
 
 class RecDecideIn(BaseModel):
-    approve_ids: list[str] = []
-    decline_ids: list[str] = []          # older pages: "Decline all"
-    later_ids: list[str] = []            # "Not now": saved for later, the shop can raise it again
-    name: Optional[str] = None           # the name the customer typed when confirming
+    approve_ids: list[Annotated[str, Field(max_length=64)]] = Field(default_factory=list, max_length=200)
+    decline_ids: list[Annotated[str, Field(max_length=64)]] = Field(default_factory=list, max_length=200)  # older pages: "Decline all"
+    later_ids: list[Annotated[str, Field(max_length=64)]] = Field(default_factory=list, max_length=200)    # "Not now": saved for later
+    name: Optional[str] = Field(None, max_length=200)   # the name the customer typed when confirming
 
 
 REMIND_AFTER_DAYS = 90
@@ -1129,7 +1322,7 @@ async def track_message(token: str, data: MessageIn, request: Request,
     from backend.services.ratelimit import client_ip as _ip
     await aenforce("track_msg", f"{_ip(request)}:{token}", limit=10, window_sec=600)
     await aenforce("track_msg_ip", client_ip(request), 30, 600)
-    order = await _load(db, token)
+    order = await _load(db, token, action=True)
     await aenforce("track_msg", order.id, 10, 600)   # no flooding a shop's inbox from one link
     who = data.name
     if not who and order.client_id:
@@ -1143,7 +1336,7 @@ async def track_message(token: str, data: MessageIn, request: Request,
 
 
 class NewRequestIn(BaseModel):
-    body: str
+    body: str = Field(max_length=20_000)
 
 
 @router.post("/track/{token}/new-request", status_code=201)
@@ -1159,7 +1352,7 @@ async def track_new_request(token: str, data: NewRequestIn, request: Request, db
     from backend.services.ratelimit import client_ip as _ip
     from backend.services.ratelimit import aenforce as _rate
     await _rate("track_new_req", f"{_ip(request)}:{token}", limit=3, window_sec=3600)
-    order = await _load(db, token)
+    order = await _load(db, token, action=True)
     st = await messaging_state(db, order, await _org(db, order.org_id))
     if st["reason"] not in ("status", "expired"):
         raise HTTPException(409, "Send a message on this order instead")
@@ -1184,8 +1377,8 @@ async def track_new_request(token: str, data: NewRequestIn, request: Request, db
 
 # ── 144ix — customer review capture on the track page (no auth; track token gated) ──
 class TrackFeedbackIn(BaseModel):
-    rating: int
-    comment: Optional[str] = None
+    rating: int = Field(ge=-1, le=10)          # per rating system: routers/feedback.check_rating
+    comment: Optional[str] = Field(None, max_length=2000)
 
 
 @router.post("/track/{token}/feedback")
@@ -1193,16 +1386,20 @@ async def track_submit_feedback(token: str, data: TrackFeedbackIn, db: AsyncSess
     """Submit a rating for this order straight from the track page. Finds the
     order's feedback row (created by the status trigger) or creates one on the fly
     so the review ask works even without a configured trigger. Returns the band
-    message + the shop's public-review link for high raters."""
-    order = await _load(db, token)
+    message + the shop's public-review link. F22: the link goes to every rater, whatever
+    the score; never gate it on the rating (Google review policy, FTC review rule)."""
+    order = await _load(db, token, action=True)
     fset = (await db.execute(select(FeedbackSettings).where(
         FeedbackSettings.org_id == order.org_id))).scalar_one_or_none()
     if not fset or not fset.active:
         raise HTTPException(403, "Feedback is not enabled for this shop")
+    from backend.routers.feedback import already_rated, check_rating, lock_feedback
+    check_rating(fset.system, data.rating)
+    await lock_feedback(db, order.org_id)   # PR A: two posts at once can't both rate the job
+    if await already_rated(db, order.id):
+        raise HTTPException(409, "Feedback already submitted")
     fb = (await db.execute(select(Feedback).where(
         Feedback.order_id == order.id).order_by(Feedback.created_at.desc()))).scalars().first()
-    if fb and fb.submitted_at:
-        raise HTTPException(409, "Feedback already submitted")
     if not fb:
         fb = Feedback(org_id=order.org_id, order_id=order.id,
                       client_id=order.client_id, system=fset.system)
@@ -1226,8 +1423,8 @@ async def portal_message(token: str, order_id: str, data: MessageIn, request: Re
                          db: AsyncSession = Depends(get_db)):
     from backend.services.ratelimit import aenforce as _rate, client_ip as _ip
     await _rate("track_msg", f"{_ip(request)}:{token}", limit=10, window_sec=600)
-    client = await _client_by_portal(db, token)
-    order = (await db.execute(select(Order).where(Order.id == order_id, Order.client_id == client.id))).scalar_one_or_none()
+    client = await _client_by_portal(db, token, action=True)
+    order = (await db.execute(select(Order).where(Order.id == order_id, Order.client_id == client.id, Order.archived.is_not(True)))).scalar_one_or_none()
     if not order:
         raise HTTPException(404, "Order not found")
     await _post_client_message(db, order, data.body, data.name or client.name)
@@ -1237,7 +1434,7 @@ async def portal_message(token: str, order_id: str, data: MessageIn, request: Re
 
 @router.post("/track/{token}/recommendations/decide")
 async def track_decide_recs(token: str, data: RecDecideIn, request: Request, db: AsyncSession = Depends(get_db)):
-    order = await _load(db, token)
+    order = await _load(db, token, action=True)
     # lock the job: the decision may move its status, which must not race a second tap
     order = (await db.execute(select(Order).where(Order.id == order.id).with_for_update())).scalar_one()
     result = await _decide_recommendations(db, order, data, request)
@@ -1248,9 +1445,9 @@ async def track_decide_recs(token: str, data: RecDecideIn, request: Request, db:
 @router.post("/portal/{token}/order/{order_id}/recommendations/decide")
 async def portal_decide_recs(token: str, order_id: str, data: RecDecideIn, request: Request,
                              db: AsyncSession = Depends(get_db)):
-    client = await _client_by_portal(db, token)
+    client = await _client_by_portal(db, token, action=True)
     order = (await db.execute(select(Order).where(
-        Order.id == order_id, Order.client_id == client.id).with_for_update())).scalar_one_or_none()
+        Order.id == order_id, Order.client_id == client.id, Order.archived.is_not(True)).with_for_update())).scalar_one_or_none()
     if not order:
         raise HTTPException(404, "Order not found")
     result = await _decide_recommendations(db, order, data, request)
@@ -1269,14 +1466,27 @@ from backend.services.public_name import public_staff_name
 from backend.services.money import q2
 
 
+async def _org_for_slug(db: AsyncSession, slug: Optional[str]) -> Optional[_Org]:
+    """The shop a public link names: its org id, else its subdomain.
+    SEC-01 (final review): the id is tried FIRST. A shop's link is /book/<org id> until it picks a
+    subdomain, and a subdomain set to another shop's id (refused since, staff.change_subdomain,
+    but possibly already saved) used to win and take that shop's page and bookings."""
+    if not slug:
+        return None
+    org = (await db.execute(select(_Org).where(_Org.id == slug))).scalar_one_or_none()
+    if org is None:
+        org = (await db.execute(select(_Org).where(_Org.subdomain == slug.lower()))).scalar_one_or_none()
+    return org
+
+
 async def _org_by_slug(db: AsyncSession, slug: str) -> _Org:
-    # slug matches the org subdomain, else the raw org id (fallback)
-    org = (await db.execute(select(_Org).where(_Org.subdomain == slug))).scalar_one_or_none()
-    if not org:
-        org = (await db.execute(select(_Org).where(_Org.id == slug))).scalar_one_or_none()
+    org = await _org_for_slug(db, slug)
     if not org:
         raise HTTPException(404, "Appointment page not found")
     set_tenant(db, org.id)   # the rest of this request only sees this shop
+    from backend.services.org_live import PUBLIC_OFF_MESSAGE, org_is_live
+    if not org_is_live(org):     # suspended: no online booking (services/org_live)
+        raise HTTPException(403, PUBLIC_OFF_MESSAGE)
     return org
 
 
@@ -1461,16 +1671,16 @@ async def appointment_days(slug: str, response: Response, start: Optional[str] =
 
 
 class PublicAppointmentIn(BaseModel):
-    name: str
-    phone: Optional[str] = None
-    email: Optional[str] = None
-    service_id: Optional[str] = None
-    employee_id: Optional[str] = None
-    location_id: Optional[str] = None
-    date: str          # YYYY-MM-DD
-    time: str          # HH:MM
-    note: Optional[str] = None
-    identifier: Optional[str] = None   # VIN / HIN / serial, per the shop's industry
+    name: str = Field(max_length=200)
+    phone: Optional[str] = Field(None, max_length=40)
+    email: Optional[str] = Field(None, max_length=200)
+    service_id: Optional[str] = Field(None, max_length=64)
+    employee_id: Optional[str] = Field(None, max_length=64)
+    location_id: Optional[str] = Field(None, max_length=64)
+    date: str = Field(max_length=32)          # YYYY-MM-DD
+    time: str = Field(max_length=16)          # HH:MM
+    note: Optional[str] = Field(None, max_length=2000)
+    identifier: Optional[str] = Field(None, max_length=100)   # VIN / HIN / serial, per the shop's industry
 
 
 @router.post("/appointment/{slug}", status_code=201)
@@ -1587,12 +1797,12 @@ class AppointmentRequestIn(BaseModel):
     """No-dead-end fallback: when nothing fits (no slots, no matching service),
     the visitor leaves a request instead of bouncing. Lands as a web Lead in the
     Inquiries board with the shop's SLA clock running."""
-    name: str
-    phone: Optional[str] = None
-    email: Optional[str] = None
-    issue: Optional[str] = None
-    service_name: Optional[str] = None
-    identifier: Optional[str] = None
+    name: str = Field(max_length=200)
+    phone: Optional[str] = Field(None, max_length=40)
+    email: Optional[str] = Field(None, max_length=200)
+    issue: Optional[str] = Field(None, max_length=2000)
+    service_name: Optional[str] = Field(None, max_length=200)
+    identifier: Optional[str] = Field(None, max_length=100)
 
 
 @router.post("/appointment/{slug}/request", status_code=201)
@@ -1678,6 +1888,13 @@ async def public_pay_info(intent_id: str, db: AsyncSession = Depends(get_db)):
     }
     # A cancelled request, or one for nothing, must never show a live Pay button.
     payable = i.status in ("created", "viewed", "pending", "failed") and (i.amount or 0) > 0
+    # A link sent before the shop was suspended takes no money while it is (services/org_live):
+    # no Pay button and no provider checkout link, only a neutral line on whom to contact.
+    # Resuming the shop makes the same link payable again. A paid link still reads as paid.
+    from backend.services.org_live import PAY_OFF_MESSAGE, org_is_live
+    message, checkout_url = None, i.checkout_url
+    if not org_is_live(org) and i.status != "succeeded":
+        payable, checkout_url, message = False, None, PAY_OFF_MESSAGE
     # Build 144dv — when the intent bills an invoice, show its line items exactly as
     # the invoice's Order-display mode resolves them, so the client sees the same
     # breakdown (per-line, per-ticket, or a single line) as the printed document.
@@ -1692,11 +1909,17 @@ async def public_pay_info(intent_id: str, db: AsyncSession = Depends(get_db)):
     return {"intent_id": i.id, "amount": i.amount, "currency": i.currency,
             "status": i.status, "order_number": order_no,
             "invoice_number": invoice_number, "display_mode": display_mode, "lines": lines,
-            "provider": i.provider, "checkout_url": i.checkout_url,
-            "payable": payable, **shop}
+            "provider": i.provider, "checkout_url": checkout_url,
+            "payable": payable, "message": message, **shop}
 
 
 # ══ Build 109: public status lookup + embeddable widget ══════════════════════
+# Audit SEC-10: lookups per customer phone per hour, whoever asks (on top of the per-caller limits).
+# Someone who knows a customer's phone could otherwise walk order numbers across every shop from
+# many addresses. A real customer types their number a few times at most.
+LOOKUP_PER_PHONE = 10
+
+
 class LookupIn(BaseModel):
     order_number: str = Field(max_length=40)
     phone: str = Field(max_length=32)
@@ -1724,6 +1947,8 @@ async def lookup_order(data: LookupIn, request: Request, db: AsyncSession = Depe
     phone = "".join(ch for ch in data.phone if ch.isdigit())[-10:]  # last 10 digits, format-agnostic
     if not num or not phone:
         raise HTTPException(422, "Order number and phone are both required")
+    # SEC-10: per phone, across every caller (the per-IP buckets don't stop a spread-out walk).
+    await aenforce("lookup_phone", phone, LOOKUP_PER_PHONE, 3600)
 
     # Security: order numbers are unique only WITHIN an org, so a bare
     # ``order_number == num`` with .first() resolves an *arbitrary* tenant's order and
@@ -1733,11 +1958,11 @@ async def lookup_order(data: LookupIn, request: Request, db: AsyncSession = Depe
     # matches, so we still never return an order the caller can't prove is theirs.
     # Until the phone pins one shop this may span shops, so it reads columns only (ids, shop ids,
     # phone digits): no other shop's order or client is loaded into the session (tenancy rule).
-    q = select(Order.id, Order.org_id, Order.client_id).where(Order.order_number == num)
+    # QA-7: a deleted (archived) job isn't the customer's to look up any more.
+    q = select(Order.id, Order.org_id, Order.client_id).where(
+        Order.order_number == num, Order.archived == False)  # noqa: E712
     if data.shop:
-        org = (await db.execute(select(_Org).where(_Org.subdomain == data.shop))).scalar_one_or_none()
-        if not org:
-            org = (await db.execute(select(_Org).where(_Org.id == data.shop))).scalar_one_or_none()
+        org = await _org_for_slug(db, data.shop)   # SEC-01: id first, then subdomain
         if not org:
             # same opaque 404 — don't confirm whether the shop/number/phone exists
             raise HTTPException(404, "No matching order — check the number and phone")
@@ -1746,27 +1971,47 @@ async def lookup_order(data: LookupIn, request: Request, db: AsyncSession = Depe
     await aenforce("lookup_num", f"{org.id if data.shop else '*'}:{ip}:{num}", 5, 3600)
 
     candidates = (await db.execute(q)).all()
+    # SEC-10: one read for every candidate's phone, so the time taken doesn't depend on how far
+    # down the list the match is (or how many shops share the number).
+    cids = {c for _i, _o, c in candidates if c}
+    phones = {(cid, org): p for cid, org, p in (await db.execute(select(Client.id, Client.org_id, Client.phone).where(
+        Client.id.in_(cids or [""])))).all()} if cids else {}
     match = None
     for cand_id, cand_org, cand_client in candidates:
         if not cand_client:
             continue
-        on_file = (await db.execute(select(Client.phone).where(
-            Client.id == cand_client, Client.org_id == cand_org))).scalar_one_or_none()
-        on_file = "".join(ch for ch in (on_file or "") if ch.isdigit())[-10:]
-        if on_file and on_file == phone:
+        on_file = "".join(ch for ch in (phones.get((cand_client, cand_org)) or "") if ch.isdigit())[-10:]
+        if on_file and match is None and hmac.compare_digest(on_file, phone):
             match = (cand_id, cand_org)   # the phone match pins the tenant when no slug was given
-            break
     if not match:
         # same 404 whether the shop, number or phone is wrong — don't confirm a number exists
         raise HTTPException(404, "No matching order — check the number and phone")
     set_tenant(db, match[1])
     order = (await db.execute(select(Order).where(Order.id == match[0]))).scalar_one()
 
-    if not order.public_token:
-        import secrets
-        order.public_token = secrets.token_urlsafe(16)
+    # PR F (audit public.md F4, owner call F4): a link staff turned off stays off. The answer comes
+    # only after the number and phone matched, so it tells the caller nothing new.
+    from backend.services import track_links
+    if track_links.is_revoked(order):
+        await _lookup_note(db, order, "revoked")
         await db.commit()
+        from fastapi.responses import JSONResponse
+        return JSONResponse(status_code=410, content={"detail": track_links.REVOKED_MESSAGE, "revoked": True},
+                            headers={"Cache-Control": "no-store"})
+    result = "existing"
+    if not order.public_token:          # a job that never had a link (legacy rows): mint one
+        await track_links.ensure_link(db, order)
+        result = "issued"
+    await _lookup_note(db, order, result)
+    await db.commit()
     return {"token": order.public_token, "track_path": f"/track/{order.public_token}"}
+
+
+async def _lookup_note(db: AsyncSession, order: Order, result: str) -> None:
+    """Activity log: a customer looked the job up (no contact details)."""
+    from backend.services.audit import record
+    await record(db, org_id=order.org_id, actor_id=None, action="order.track_link_lookup",
+                 entity_type="order", entity_id=order.id, diff={"result": result})
 
 
 @router.get("/widget.js")
@@ -1801,7 +2046,8 @@ async def status_widget_js():
     var out=mount.querySelector('#ros-out'); out.textContent='Checking…';
     fetch(API+'/api/public/lookup',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({order_number:num,phone:ph,shop:SHOP||undefined})})
-      .then(function(r){if(!r.ok)throw new Error('not found');return r.json();})
+      .then(function(r){if(r.status===410)return r.json().then(function(j){throw new Error(j.detail||'off');});
+        if(!r.ok)throw new Error('not found');return r.json();})
       .then(function(d){return fetch(API+'/api/public/track/'+d.token);})
       .then(function(r){return r.json();})
       .then(function(s){
@@ -1812,7 +2058,8 @@ async def status_widget_js():
           +'<div style="color:#667085;margin-top:8px">'+esc(s.device||'')
           +(s.scheduled_for?(' · ready '+new Date(s.scheduled_for).toLocaleDateString()):'')+'</div>';
       })
-      .catch(function(){out.innerHTML='<span style="color:#c0392b">No matching order — check the number and phone.</span>';});
+      .catch(function(e){var off=e&&e.message&&e.message!=='not found'&&e.message.indexOf('turned off')>=0;
+        out.innerHTML='<span style="color:#c0392b">'+(off?esc(e.message):'No matching order — check the number and phone.')+'</span>';});
   };
 })();"""
     return Response(content=js, media_type="application/javascript",

@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Upload
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import defer, selectinload
 
 from backend.core import paging as _paging
 from backend.db.database import get_db
@@ -19,6 +19,7 @@ from backend.services.numbering import next_number
 from backend.services.redact import can_see_costs, drop_cost_fields
 from backend.services.dates import now_utc
 from backend.services.owned import get_owned_or_404, problem, require_location
+from backend.services.money import Pct, Qty  # NUMERIC input bounds (N3)
 
 router = APIRouter(prefix="/api/inventory", tags=["inventory"])
 
@@ -34,7 +35,7 @@ class PartIn(BaseModel):
     barcode: Optional[str] = None
     code: Optional[str] = None           # internal code (ii144a: may be the shop's unique identifier)
     min_stock: int = 0
-    min_order_qty: float = 0
+    min_order_qty: Qty = 0
     weight: Optional[float] = None       # kg — used for weight-basis freight allocation (144ar)
     dimensions: Optional[str] = None     # "LxWxH" cm
     active: Optional[bool] = None        # false archives (refused while the product still has stock)
@@ -52,7 +53,7 @@ _ADJUST_TYPES = {"receive", "adjust", "writeoff"}
 
 class StockAdjust(BaseModel):
     location_id: str
-    qty: float
+    qty: Qty
     movement_type: str = "receive"  # receive|writeoff|adjust (transfers go through /transfers)
     note: Optional[str] = None
     # What stock coming in cost (opening stock, a count-up). Omitted → the current average cost,
@@ -82,7 +83,21 @@ def _guard_qty(*vals) -> None:
             raise HTTPException(422, f"Quantity {v} is out of range (max {MAX_STOCK_QTY:,}). "
                                      "This looks like a barcode or serial, not a count.")
 
-def _ser_part(p: Part, stock: list[StockLevel]) -> dict:
+async def _reachable_rows(db, current, rows):
+    """Audit SEC-04: the stock rows / movements / layers / holds at warehouses this person may
+    reach (all of them for an unrestricted role)."""
+    from backend.services import warehouses as _whs
+    r = await _whs.reach(db, current)
+    if r is None:
+        return list(rows)
+    return [x for x in rows if _whs.reachable(r, getattr(x, "location_id", None), getattr(x, "warehouse_id", None))]
+
+
+_FULL_PHOTO = object()
+
+
+def _ser_part(p: Part, stock: list[StockLevel], image=_FULL_PHOTO) -> dict:
+    """`image`: the full photo by default; the list passes a thumbnail (PERF-03)."""
     total_qty = sum(s.qty_available for s in stock if s.part_id == p.id)
     total_res = sum(s.qty_reserved for s in stock if s.part_id == p.id)
     margin = round((p.sell_price - p.cost_price) / p.sell_price * 100, 1) if p.sell_price else 0
@@ -92,7 +107,7 @@ def _ser_part(p: Part, stock: list[StockLevel]) -> dict:
         "cost_price": p.cost_price, "avg_cost": p.avg_cost, "sell_price": p.sell_price, "repair_price": p.repair_price,
         "barcode": p.barcode, "mpn": p.mpn, "min_stock": p.min_stock, "margin_pct": margin,
         "weight": getattr(p, "weight", None), "dimensions": getattr(p, "dimensions", None),
-        "image_data": getattr(p, "image_data", None),
+        "image_data": getattr(p, "image_data", None) if image is _FULL_PHOTO else image,
         "min_order_qty": getattr(p, "min_order_qty", 0) or 0,
         "qty_available": total_qty, "qty_reserved": total_res,
         "low_stock": total_qty <= p.min_stock,
@@ -115,25 +130,31 @@ async def list_parts(
     q = select(Part).where(Part.org_id == current.org_id, Part.active == True)
     if search:
         # Build 144an — POS findability: match name, SKU, barcode, or internal code.
-        s = search.strip()
-        q = q.where(or_(Part.name.icontains(s), Part.sku.icontains(s),
-                        Part.barcode.icontains(s), Part.code.icontains(s), Part.mpn.icontains(s),
-                        Part.id.in_(product_codes.barcode_part_ids(current.org_id, s))))   # ii144a: extra barcodes
+        q = q.where(product_codes.list_search(current.org_id, search))   # + extra barcodes (ii144a)
     if category_id:
         q = q.where(Part.category_id == category_id)
     if category:
         q = q.where(Part.category == category)
-    result = await db.execute(q.offset(skip).limit(limit))
+    # PERF-20: a stable order, so pages never repeat or skip a product, and a total over every
+    # match, not the page. PERF-03: the photo is sent as a list thumbnail, never read whole here.
+    total = None
+    if not (low_stock or compatible_only):       # those two filter in Python, below
+        total = (await db.execute(select(func.count()).select_from(
+            q.with_only_columns(Part.id).order_by(None).subquery()))).scalar_one()
+    result = await db.execute(q.options(defer(Part.image_data))
+                              .order_by(Part.name, Part.id).offset(skip).limit(limit))
     parts = result.scalars().all()
+    from backend.routers.catalog_products import _thumbnails
+    thumbs = await _thumbnails(db, [p.id for p in parts])
 
     part_ids = [p.id for p in parts]
     _sq = select(StockLevel).where(StockLevel.part_id.in_(part_ids))
     if location_id:
         _sq = _sq.where(StockLevel.location_id == location_id)
     stock_result = await db.execute(_sq)
-    stocks = stock_result.scalars().all()
+    stocks = await _reachable_rows(db, current, stock_result.scalars().all())   # SEC-04
 
-    items = [_ser_part(p, stocks) for p in parts]
+    items = [_ser_part(p, stocks, image=thumbs.get(p.id)) for p in parts]
     if device_id:
         from backend.models import Device
         from backend.services.compatibility import part_fits
@@ -146,7 +167,7 @@ async def list_parts(
             items = [i for i in items if i.get("fits")]
     if low_stock:
         items = [i for i in items if i["low_stock"]]
-    return {"total": len(items), "items": items}
+    return {"total": len(items) if total is None else total, "items": items}
 
 
 @router.get("/scan")
@@ -228,7 +249,7 @@ async def get_part(
     if not part:
         raise HTTPException(404, "Part not found")
     stock_result = await db.execute(select(StockLevel).where(StockLevel.part_id == part_id))
-    stocks = stock_result.scalars().all()
+    stocks = await _reachable_rows(db, current, stock_result.scalars().all())   # SEC-04
     return _ser_part(part, stocks)
 
 @router.put("/parts/{part_id}")
@@ -353,7 +374,7 @@ async def adjust_stock(
 class ScanAdjust(BaseModel):
     code: str                         # scanned SKU / barcode / internal code
     location_id: str
-    qty: float
+    qty: Qty
     movement_type: str = "receive"    # receive|writeoff|adjust
     note: Optional[str] = None
     serials: Optional[list[SerialStr]] = Field(None, max_length=500)   # QA F2: serialized products
@@ -392,9 +413,9 @@ async def scan_adjust(
 
 class PostingLine(BaseModel):
     part_id: str
-    qty: float
+    qty: Qty
     purchase_price: float = 0.0
-    markup_pct: Optional[float] = None   # if set, new sell price = purchase * (1 + markup/100)
+    markup_pct: Optional[Pct] = None   # if set, new sell price = purchase * (1 + markup/100)
     serials: Optional[list[SerialStr]] = Field(None, max_length=500)  # serial-tracked: one serial / IMEI per unit
     bin_id: Optional[str] = None         # ii144a: put away straight into a bin at the posting's location
     lot: Optional[str] = Field(None, max_length=40)   # ii144b: batch / lot (GS1 (10) from the label)
@@ -490,9 +511,9 @@ class PreviewRow(BaseModel):
     code: Optional[str] = None       # sku / barcode / code typed or pasted
     mpn: Optional[str] = None        # opa: manufacturer part number column
     name: Optional[str] = None
-    qty: float = 1
+    qty: Qty = 1
     purchase_price: Optional[float] = None
-    markup_pct: Optional[float] = None
+    markup_pct: Optional[Pct] = None
     product_type: Optional[str] = Field(None, max_length=60)   # 16a: supplier sheet "Type" (serialized / expiry …)
     serials: Optional[list[SerialStr]] = Field(None, max_length=500)  # serials already pasted for this row
 
@@ -600,9 +621,9 @@ class CommitRow(BaseModel):
     new_sku: Optional[str] = Field(None, max_length=100)
     new_mpn: Optional[str] = Field(None, max_length=64)
     new_type: Optional[str] = None       # 16a: standard | serialized | expiry (new products only)
-    qty: float = 1
+    qty: Qty = 1
     purchase_price: Optional[float] = None
-    markup_pct: Optional[float] = None
+    markup_pct: Optional[Pct] = None
     serials: Optional[list[SerialStr]] = Field(None, max_length=1000)  # one per unit for serial-tracked products
     expiry_date: Optional[date] = None   # dates this delivery's batch (expiry-tracked products)
     lot: Optional[str] = Field(None, max_length=40)   # ii144b: batch / lot, e.g. GS1 (10) from the label
@@ -853,7 +874,7 @@ async def extract_posting(
 
 class BulkAdjustRow(BaseModel):
     part_id: str
-    set_qty: Optional[float] = None      # set absolute on-hand at the location
+    set_qty: Optional[Qty] = None      # set absolute on-hand at the location
     delta: Optional[float] = None        # or add/subtract this much
     note: Optional[str] = None
 
@@ -1006,7 +1027,7 @@ async def part_movements(
         .order_by(StockMovement.created_at.desc())
         .limit(200)
     )
-    movements = result.scalars().all()
+    movements = await _reachable_rows(db, current, result.scalars().all())   # SEC-04
     # resolve location, bin and people names in one pass each
     from backend.models import Employee as _Emp
     from backend.models import Location, StorageBin
@@ -1045,6 +1066,7 @@ async def part_batches(
         select(StockItemBatch).where(
             StockItemBatch.org_id == current.org_id, StockItemBatch.part_id == part_id)
         .order_by(StockItemBatch.received_at.desc()).limit(300))).scalars().all()
+    rows = await _reachable_rows(db, current, rows)   # SEC-04
     po_ids = {r.po_id for r in rows if r.po_id}
     loc_ids = {r.location_id for r in rows if r.location_id}
     wh_ids = {r.warehouse_id for r in rows if r.warehouse_id}
@@ -1100,15 +1122,17 @@ async def part_stock(
     if not part:
         raise HTTPException(404, "Product not found")
     from backend.models import Location, StorageBin
-    unit_cost = float(part.avg_cost or part.cost_price or 0)   # valuation basis
-    loc_ids = {sl.location_id for sl in part.stock_levels}
-    bin_ids = {sl.bin_id for sl in part.stock_levels if sl.bin_id}
+    from backend.services.valuation import unit_cost as _valuation_cost
+    unit_cost = _valuation_cost(part)   # the one valuation basis (services/valuation)
+    levels = await _reachable_rows(db, current, part.stock_levels)   # SEC-04: only reachable warehouses
+    loc_ids = {sl.location_id for sl in levels}
+    bin_ids = {sl.bin_id for sl in levels if sl.bin_id}
     locs = dict((await db.execute(select(Location.id, Location.name).where(
         Location.id.in_(loc_ids), Location.org_id == current.org_id))).all()) if loc_ids else {}
     bins = dict((await db.execute(select(StorageBin.id, StorageBin.name).where(
         StorageBin.id.in_(bin_ids), StorageBin.org_id == current.org_id))).all()) if bin_ids else {}
     rows = []
-    for sl in sorted(part.stock_levels, key=lambda r: (locs.get(r.location_id) or "", r.bin_id is None,
+    for sl in sorted(levels, key=lambda r: (locs.get(r.location_id) or "", r.bin_id is None,
                                                        bins.get(r.bin_id) or "")):
         avail = sl.qty_available or 0
         rows.append({"location": locs.get(sl.location_id) or "—", "location_id": sl.location_id,
@@ -1167,7 +1191,7 @@ async def _release_expired(db: AsyncSession, org_id: str):
     for r in rows:
         if r.released:
             continue
-        await stock_rows.reserve(db, r.part_id, r.location_id, -r.qty)
+        await stock_rows.reserve(db, r.part_id, r.location_id, -r.qty, ref_type="reservation", ref_id=r.id)
         r.released = True
     await db.commit()
 
@@ -1211,7 +1235,8 @@ async def reserve_stock(
         raise HTTPException(409, f"Only {free:g} available to reserve")
     if avail <= 0:
         raise HTTPException(404, "No stock at this location")
-    await stock_rows.reserve(db, data.part_id, data.location_id, data.qty)
+    await stock_rows.reserve(db, data.part_id, data.location_id, data.qty,
+                             ref_type="order" if data.order_id else None, ref_id=data.order_id)
     r = StockReservation(org_id=current.org_id, part_id=data.part_id, location_id=data.location_id,
                          order_id=data.order_id, qty=data.qty,
                          expires_at=now_utc() + timedelta(days=hold_days))
@@ -1239,7 +1264,7 @@ async def release_reservation(
                           .with_for_update().execution_options(populate_existing=True))).scalar_one()
     if r.released:
         raise HTTPException(404, "Reservation not found or already released")
-    await stock_rows.reserve(db, r.part_id, r.location_id, -r.qty)
+    await stock_rows.reserve(db, r.part_id, r.location_id, -r.qty, ref_type="reservation", ref_id=r.id)
     r.released = True
     await db.commit()
     return {"ok": True}
@@ -1254,6 +1279,7 @@ async def list_reservations(
     rows = (await db.execute(select(StockReservation).where(
         StockReservation.org_id == current.org_id, StockReservation.released == False  # noqa: E712
     ))).scalars().all()
+    rows = await _reachable_rows(db, current, rows)   # SEC-04
     parts = await names_by_id(db, Part.id, Part.name, [r.part_id for r in rows],
                               org_col=Part.org_id, org_id=current.org_id)
     return {"items": [{"id": r.id, "part_id": r.part_id, "part": parts.get(r.part_id), "qty": r.qty,
@@ -1265,7 +1291,7 @@ async def list_reservations(
 
 class POLineIn(BaseModel):
     part_id: str
-    qty_ordered: float
+    qty_ordered: Qty
     unit_cost: float = 0.0
 
 class POIn(BaseModel):
@@ -1278,11 +1304,47 @@ class POIn(BaseModel):
 
 
 def _po_charges(po: PurchaseOrder) -> list:
-    return [c for c in (po.charges or []) if isinstance(c, dict)]
+    from backend.services.po_charges import charge_rows
+    return charge_rows(po.charges)
 
 
 def _po_charges_total(po: PurchaseOrder) -> float:
-    return q2(sum(float(c.get("amount") or 0) for c in _po_charges(po)))
+    from backend.services.po_charges import charges_total
+    return charges_total(po.charges)
+
+
+def _po_charges_owed(po: PurchaseOrder, lines) -> float:
+    """What of the PO's charges is in the supplier balance (bought on credit; the supplier bills
+    them): capitalised, the freight already put into received units (it rode in the received
+    cost); not capitalised, the whole charges once fully received (receive_po posts them then)."""
+    if not po.on_credit:
+        return 0.0
+    if po.charges_to_cost:
+        return q2(po.freight_capitalised or 0)
+    fully = bool(lines) and all((pl.qty_received or 0) >= (pl.qty_ordered or 0) for pl in lines)
+    return _po_charges_total(po) if fully else 0.0
+
+
+async def _post_charges_owed(db, current, po: PurchaseOrder, lines, before: float) -> None:
+    """A changed freight bill moves what we owe the supplier by the difference (one write-path,
+    services/ledger.adjust_supplier_ap, so the contact ledger moves with it)."""
+    delta = q2(_po_charges_owed(po, lines) - before)
+    if abs(delta) < 0.005:
+        return
+    sup = (await db.execute(select(Supplier).where(
+        Supplier.id == po.supplier_id, Supplier.org_id == current.org_id))).scalar_one_or_none()
+    if sup:
+        from backend.services.ledger import adjust_supplier_ap
+        await adjust_supplier_ap(db, current.org_id, sup, delta, entry_type="posting",
+                                 note=f"PO {po.po_number} charges revised", ref_type="po",
+                                 ref_id=po.id, created_by_id=current.id)
+
+
+def _po_retotal(po: PurchaseOrder, lines) -> None:
+    """A PO's total is its line subtotal plus its charges; every path that changes either calls
+    this (the nightly reconcile's ``po`` check re-derives the same sum)."""
+    subtotal = sum((l.qty_ordered or 0) * (l.unit_cost or 0) for l in lines)
+    po.total = q2(subtotal + _po_charges_total(po))
 
 
 # ── 144ar — landed-cost allocation basis ────────────────────────────────────
@@ -1560,7 +1622,7 @@ class POChargeIn(BaseModel):
 class POEditLineIn(BaseModel):
     id: Optional[str] = None          # existing line to update; omit to add a new one
     part_id: str
-    qty_ordered: float
+    qty_ordered: Qty
     unit_cost: float = 0.0
 
 
@@ -1663,8 +1725,7 @@ async def edit_po(
 
     # recompute total = line subtotal + charges
     lines = (await db.execute(select(POLine).where(POLine.po_id == po.id))).scalars().all()
-    subtotal = sum((l.qty_ordered or 0) * (l.unit_cost or 0) for l in lines)
-    po.total = q2(subtotal + _po_charges_total(po))
+    _po_retotal(po, lines)
     await db.commit()
 
     supplier = (await db.execute(select(Supplier).where(Supplier.id == po.supplier_id))).scalar_one_or_none()
@@ -1946,6 +2007,7 @@ async def recost_po(
     po_lines = (await db.execute(select(POLine).where(POLine.po_id == po_id)
                                  .with_for_update())).scalars().all()
     await stock_posting.lock_parts(db, [pl.part_id for pl in po_lines])   # id order: no deadlock
+    owed_before = _po_charges_owed(po, po_lines)
     if data.charges is not None:
         po.charges = [{"label": (c.label or "Charge").strip(), "amount": q2(float(c.amount or 0))}
                       for c in (data.charges or []) if (c.amount or 0) or (c.label or "").strip()]
@@ -1953,9 +2015,13 @@ async def recost_po(
         po.charges_to_cost = data.charges_to_cost
     if data.alloc_basis is not None:
         po.alloc_basis = data.alloc_basis if data.alloc_basis in _ALLOC_BASES else "value"
+    _po_retotal(po, po_lines)            # new charges change what the PO is worth (it went stale)
 
     charges_total = _po_charges_total(po)
-    if not (po.charges_to_cost and charges_total > 0):
+    # A capitalised bill that is lowered to nothing still has freight sitting in stock (and in what
+    # we owe): it goes on to the recost below, which takes it back out (a negative delta).
+    if not (po.charges_to_cost and (charges_total > 0 or abs(float(po.freight_capitalised or 0)) >= 0.005)):
+        await _post_charges_owed(db, current, po, po_lines, owed_before)
         await db.commit()
         return {"ok": True, "applied": 0.0, "note": "No capitalised charges to recost"}
 
@@ -1979,12 +2045,22 @@ async def recost_po(
 
     delta_total = q2(target - (po.freight_capitalised or 0))
     if abs(delta_total) < 0.005:
+        await _post_charges_owed(db, current, po, po_lines, owed_before)
         await db.commit()
         return {"ok": True, "applied": 0.0, "note": "Already up to date"}
 
     # QA fix D: the freight belongs to this PO's units only. What lands on stock is the share of its
     # units still on hand; the share of units already sold / used is sunk COGS (`expensed`). Both
     # count as accounted for, so the same bill recosted again applies nothing.
+    if not target:
+        # The bill went to nothing: take the capitalised freight back out of the same units, spread
+        # by the same basis (a unit charge stands in for the bill to get each part's share).
+        ref = _freight_per_unit(po_lines, 1.0, basis, weights)
+        per_part_target = {}
+        for pl in po_lines:
+            if (pl.qty_received or 0) > 0:
+                per_part_target[pl.part_id] = per_part_target.get(pl.part_id, 0.0) + ref.get(pl.id, 0.0) * pl.qty_received
+        target = sum(per_part_target.values())
     applied = expensed = 0.0
     scale = (delta_total / target) if target else 0
     for part_id, tpart in sorted(per_part_target.items()):      # products locked above
@@ -1998,6 +2074,7 @@ async def recost_po(
         applied += res["applied"]
         expensed += res["expensed"]
     po.freight_capitalised = q2((po.freight_capitalised or 0) + delta_total)
+    await _post_charges_owed(db, current, po, po_lines, owed_before)
     if abs(expensed) >= 0.005:
         # The freight on units already sold or used can't go into stock any more — it's cost of goods
         # sold now. Record it as a (non-cash) business expense so it reaches profit instead of vanishing.
@@ -2054,7 +2131,7 @@ async def set_po_invoice(
 
 class ReceiveLineIn(BaseModel):
     po_line_id: str
-    qty: float
+    qty: Qty
     bin_id: Optional[str] = None        # post-to-bin (Orderry: enter the matching bin per product)
     serials: Optional[list[SerialStr]] = Field(None, max_length=500)  # serialized intake: one serial per unit
 
@@ -2186,7 +2263,8 @@ async def receive_po(
         to_reserve = recv - await apply_receipt_to_orders(db, current.org_id, po, pl, recv)
         if pl.reserved_order_id and to_reserve > 0:
             from backend.models import StockReservation
-            await stock_rows.reserve(db, pl.part_id, po.location_id, to_reserve)   # ii144a: on the location
+            await stock_rows.reserve(db, pl.part_id, po.location_id, to_reserve,   # ii144a: on the location
+                                     ref_type="po", ref_id=po.id)
             db.add(StockReservation(org_id=current.org_id, part_id=pl.part_id,
                                     location_id=po.location_id, order_id=pl.reserved_order_id,
                                     qty=to_reserve, released=False))
@@ -2274,16 +2352,30 @@ async def part_pos(
 
 @router.get("/reorder-list")
 async def reorder_list(
+    location_id: Optional[str] = Query(None),
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_manage_inventory")),
 ):
-    """Parts at or below min stock — the suggested reorder list."""
+    """Parts at or below min stock — the suggested reorder list.
+
+    F19: buying is "Manage inventory" (as create-pos and the digest), and the stock counted is
+    only what this person reaches (services/warehouses.reach); `?location_id=` narrows it to one
+    branch they reach (403 otherwise)."""
+    from backend.services import warehouses as _whs
+    r = await _whs.reach(db, current)
+    if location_id:
+        await require_location(db, current.org_id, location_id)
+        if r is not None and not r.touches(location_id):
+            raise await _whs.deny(db, location_id)
     parts = (await db.execute(
-        select(Part).where(Part.org_id == current.org_id, Part.active == True).options(selectinload(Part.stock_levels))  # noqa: E712
+        select(Part).where(Part.org_id == current.org_id, Part.active == True)  # noqa: E712
+        .options(selectinload(Part.stock_levels), defer(Part.image_data))   # PERF-03: no photos
     )).scalars().all()
     out = []
     for p in parts:
-        avail = sum(s.qty_available for s in p.stock_levels)
+        avail = sum(s.qty_available for s in p.stock_levels
+                    if _whs.reachable(r, s.location_id, s.warehouse_id)
+                    and (not location_id or s.location_id == location_id))
         if avail <= (p.min_stock or 0):
             out.append({"id": p.id, "name": p.name, "sku": p.sku, "available": avail,
                         "min_stock": p.min_stock, "suggested_qty": max((p.min_stock or 0) * 2 - avail, 1)})
@@ -2370,23 +2462,29 @@ async def purchasing_cockpit(
     return {"buckets": buckets, "counts": {k: len(v) for k, v in buckets.items()}}
 
 
-async def _forecast_suggestions(db, org_id: str):
+async def _forecast_suggestions(db, org_id: str, reach=None):
     """Velocity-based reorder suggestions as structured rows (with ids), so the
-    forecast can turn into real POs. Mirrors the reorder_forecast report's math."""
+    forecast can turn into real POs. Mirrors the reorder_forecast report's math.
+    `reach` (services/warehouses.reach; None = everywhere) limits the use, stock and incoming
+    POs counted to the places one person reaches (F19)."""
+    from backend.services import warehouses as _whs
     WINDOW, COVER = 28, 14
     since = now_utc() - timedelta(days=WINDOW)
-    vel = {pid: float(q or 0) for pid, q in (await db.execute(
-        select(StockMovement.part_id, func.sum(func.abs(StockMovement.qty)))
-        .join(Part, StockMovement.part_id == Part.id)
-        .where(Part.org_id == org_id, StockMovement.movement_type == "use",
-               StockMovement.created_at >= since)
-        .group_by(StockMovement.part_id))).all()}
+    vq = (select(StockMovement.part_id, func.sum(func.abs(StockMovement.qty)))
+          .join(Part, StockMovement.part_id == Part.id)
+          .where(Part.org_id == org_id, StockMovement.movement_type == "use",
+                 StockMovement.created_at >= since))
+    if reach is not None:
+        vq = vq.where(_whs.reach_clause(reach, StockMovement))
+    vel = {pid: float(q or 0) for pid, q in (await db.execute(vq.group_by(StockMovement.part_id))).all()}
     incoming: dict = {}
     open_pos = (await db.execute(select(PurchaseOrder)
         .join(Supplier, PurchaseOrder.supplier_id == Supplier.id)
         .where(Supplier.org_id == org_id,
                PurchaseOrder.status.notin_(["received", "cancelled", "canceled", "grouped"])))).scalars().all()
     for po in open_pos:
+        if reach is not None and not reach.touches(po.location_id):
+            continue
         for ln in (await db.execute(select(POLine).where(POLine.po_id == po.id))).scalars().all():
             out = (ln.qty_ordered or 0) - (ln.qty_received or 0)
             if out > 0:
@@ -2403,8 +2501,9 @@ async def _forecast_suggestions(db, org_id: str):
         daily = vel.get(p.id, 0) / WINDOW
         if daily <= 0:
             continue
-        avail = sum(s.qty_available or 0 for s in p.stock_levels)
-        res = sum(s.qty_reserved or 0 for s in p.stock_levels)
+        levels = [s for s in p.stock_levels if _whs.reachable(reach, s.location_id, s.warehouse_id)]
+        avail = sum(s.qty_available or 0 for s in levels)
+        res = sum(s.qty_reserved or 0 for s in levels)
         free = avail - res
         lead = sup_lead.get(p.default_supplier_id, 0)
         suggest = daily * (lead + COVER) - free - incoming.get(p.id, 0)
@@ -2429,16 +2528,25 @@ async def _forecast_suggestions(db, org_id: str):
 @router.get("/reorder-forecast")
 async def reorder_forecast(
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_manage_inventory")),
 ):
     """Structured velocity reorder suggestions (with part/supplier ids) for the
-    'create PO from forecast' flow."""
-    return {"items": await _forecast_suggestions(db, current.org_id)}
+    'create PO from forecast' flow.
+
+    F19: "Manage inventory" only, counted over the places this person reaches, and the unit and
+    estimated cost only for people who may see the purchase price (as the product export)."""
+    from backend.services import warehouses as _whs
+    items = await _forecast_suggestions(db, current.org_id, await _whs.reach(db, current))
+    if not await can_see_costs(db, current):
+        for i in items:
+            i.pop("unit_cost", None)
+            i.pop("est_cost", None)
+    return {"items": items}
 
 
 class ForecastPOItem(BaseModel):
     part_id: str
-    qty: float
+    qty: Qty
 
 
 class ForecastPOIn(BaseModel):
@@ -2499,7 +2607,7 @@ async def create_pos_from_forecast(
 @router.post("/reorder-digest")
 async def reorder_digest(
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_manage_inventory")),
 ):
     """Push a weekly 'what to reorder' digest to inventory managers' notification feed.
     Intended to be called on a schedule (e.g. weekly), like /automations/sweep. No-op
@@ -2561,6 +2669,7 @@ async def list_movements(
         .join(Part, StockMovement.part_id == Part.id)
         .where(Part.org_id == current.org_id, StockMovement.movement_type.in_(types))
         .order_by(StockMovement.created_at.desc()).limit(300))).scalars().all()
+    rows = await _reachable_rows(db, current, rows)   # SEC-04
     parts = await names_by_id(db, Part.id, Part.name, [m.part_id for m in rows],
                               org_col=Part.org_id, org_id=current.org_id)
     locs = {l.id: l.name for l in (await db.execute(
@@ -2652,14 +2761,47 @@ async def merge_parts(
             raise HTTPException(
                 400, "Serialized products can only be merged with serialized products")
 
-    moved = {"stock": 0, "movements": 0, "units": 0, "batches": 0}
+    # Audit INV-04: lock every product in the merge (id order, as receipts do) and their stock rows,
+    # so a sale or receipt can't change them between the read below and the fold.
+    from backend.models import BundleComponent, Order, OrderLine, PurchaseOrder
+    from backend.services import stock_posting, valuation
+    all_ids = [target.id] + [s.id for s in sources]
+    # Re-review N4: the fold moves stock at every place these products are held, outside the stock
+    # row service, so it checks warehouse reach itself: every row must be one this person can reach.
+    from backend.services import warehouses as _whs
+    _r = await _whs.reach(db, current)
+    if _r is not None:
+        for _loc, _wid in (await db.execute(select(StockLevel.location_id, StockLevel.warehouse_id).where(
+                StockLevel.part_id.in_(all_ids)).distinct())).all():
+            if not _whs.reachable(_r, _loc, _wid):
+                raise await _whs.deny(db, _loc, _wid)
+    await stock_posting.lock_parts(db, all_ids)
+    for p in [target, *sources]:
+        await db.refresh(p)
+    await db.execute(select(StockLevel.id).where(StockLevel.part_id.in_(all_ids))
+                     .order_by(StockLevel.id).with_for_update())
+
+    # The merged product's average is the qty-weighted mean of everything on hand (the source's
+    # units used to be revalued at the target's average).
+    async def _on_hand(pid):
+        return max(float((await db.execute(select(func.coalesce(func.sum(StockLevel.qty_available), 0))
+                                           .where(StockLevel.part_id == pid))).scalar_one() or 0), 0.0)
+    qty_sum, value = 0.0, 0.0
+    for p in [target, *sources]:
+        q = await _on_hand(p.id)
+        qty_sum += q
+        value += q * valuation.unit_cost(p)
+    new_avg = round(value / qty_sum, 4) if qty_sum > 1e-9 else None
+
+    moved = {"stock": 0, "movements": 0, "units": 0, "batches": 0, "reservations": 0,
+             "po_lines": 0, "kit_components": 0, "job_lines": 0}
     for s in sources:
         # ii144a: archive the source first, so its SKU / barcodes are free before the target takes them
         s.active = False
         s.name = f"{s.name} (merged into {target.name})"
         await db.flush()
         # fill blanks on the target from the source (never overwrite real values)
-        for field in ("sku", "barcode", "brand", "category", "code", "image_data",
+        for field in ("sku", "barcode", "brand", "category", "code", "image_data", "image_blob_id",
                       "asset_brand", "asset_model", "template_key"):
             if not getattr(target, field, None) and getattr(s, field, None):
                 setattr(target, field, getattr(s, field))
@@ -2674,10 +2816,12 @@ async def merge_parts(
             tgt_sl = await stock_rows.row_for(db, target.id, sl.location_id, sl.bin_id,
                                               warehouse_id=sl.warehouse_id)
             if tgt_sl:
-                await _atomic_add(db, tgt_sl, "qty_available", sl.qty_available, round_to=None)   # atomic
-                await _atomic_add(db, tgt_sl, "qty_reserved", sl.qty_reserved or 0, round_to=None)
-                sl.qty_available = 0
-                sl.qty_reserved = 0
+                # both rows are locked: move exactly what the source row holds, atomically
+                qa, qr = float(sl.qty_available or 0), float(sl.qty_reserved or 0)
+                await _atomic_add(db, tgt_sl, "qty_available", qa, round_to=None)
+                await _atomic_add(db, tgt_sl, "qty_reserved", qr, round_to=None)
+                await _atomic_add(db, sl, "qty_available", -qa, round_to=None)
+                await _atomic_add(db, sl, "qty_reserved", -qr, round_to=None)
             else:
                 sl.part_id = target.id
                 await db.flush()
@@ -2703,14 +2847,52 @@ async def merge_parts(
                 StockItemBatch.part_id == s.id))).scalars().all():
             b.part_id = target.id
             moved["batches"] += 1
+        # INV-04: everything else that names the source follows it — holds (their qty_reserved moved
+        # with the stock rows above), open PO lines, kit components and job lines (so removing a line
+        # gives the unit back to the target, where its "use" movement now is).
+        for r in (await db.execute(select(StockReservation).where(
+                StockReservation.org_id == current.org_id, StockReservation.part_id == s.id))).scalars().all():
+            r.part_id = target.id
+            moved["reservations"] += 1
+        open_pos = select(PurchaseOrder.id).where(PurchaseOrder.org_id == current.org_id,
+                                                  PurchaseOrder.status.not_in(("received", "cancelled")))
+        moved["po_lines"] += (await db.execute(_upd(POLine).where(
+            POLine.part_id == s.id, POLine.po_id.in_(open_pos)).values(part_id=target.id)
+            .execution_options(synchronize_session=False))).rowcount or 0
+        from backend.models import Bundle
+        org_bundles = select(Bundle.id).where(Bundle.org_id == current.org_id)
+        moved["kit_components"] += (await db.execute(_upd(BundleComponent).where(
+            BundleComponent.ref_type == "product", BundleComponent.ref_id == s.id,
+            BundleComponent.bundle_id.in_(org_bundles)).values(ref_id=target.id)
+            .execution_options(synchronize_session=False))).rowcount or 0
+        org_orders = select(Order.id).where(Order.org_id == current.org_id)
+        moved["job_lines"] += (await db.execute(_upd(OrderLine).where(
+            OrderLine.kind == "product", OrderLine.ref_id == s.id, OrderLine.order_id.in_(org_orders))
+            .values(ref_id=target.id).execution_options(synchronize_session=False))).rowcount or 0
+        # Q1: the merge itself is on the target's movement history (no qty: the stock moved with
+        # the source's own movements, re-pointed above)
+        db.add(StockMovement(part_id=target.id, location_id=(await _first_location(db, target.id, current.org_id)),
+                             movement_type="merge", qty=0, ref_type="part_merge", ref_id=s.id,
+                             created_by_id=current.id))
 
+    if new_avg is not None:
+        target.avg_cost = new_avg
     await db.commit()
     return {"ok": True, "target_id": target.id, "merged": len(sources), "moved": moved}
 
 
+async def _first_location(db, part_id: str, org_id: str):
+    """A location for a zero-qty audit movement: where the product has stock rows, else the shop's first."""
+    from backend.models import Location
+    loc = (await db.execute(select(StockLevel.location_id).where(StockLevel.part_id == part_id)
+                            .order_by(StockLevel.qty_available.desc()).limit(1))).scalar_one_or_none()
+    return loc or (await db.execute(select(Location.id).where(Location.org_id == org_id)
+                                    .order_by(Location.created_at).limit(1))).scalar_one_or_none()
+
+
 # ── Build 79: markup-based auto-pricing ──────────────────────────────────────
 class MarkupIn(BaseModel):
-    markup_pct: float          # sell = cost * (1 + markup/100)
+    markup_pct: Pct          # sell = cost * (1 + markup/100)
     part_ids: Optional[list[str]] = None   # default: every active product
     basis: str = "avg_cost"    # avg_cost|cost_price
     allow_lower: bool = False  # W3-D: a price the markup would lower is kept unless this is set

@@ -12,6 +12,7 @@ import Chip from "./Chip";
 import { finishWithPayment } from "../lib/finish";
 import { changeDue, clampAmount, money, quickTender } from "../lib/pay";
 import { newKey } from "../lib/photos";
+import { withServerPin } from "../lib/pin";
 import { haptic } from "../lib/scanner";
 import { useToast } from "../lib/useGo";
 import { useLock } from "./Lock";
@@ -32,7 +33,9 @@ export default function PaySheet({ open, onClose, orderId, orderNumber, customer
   const { me, can } = useMe();
   const fmt = (n?: number | null) => money(me?.currency, n);
   const toast = useToast();
-  const { confirmMoney } = useLock();
+  const { confirmMoney, askPin } = useLock();
+  // The server checks the PIN too (PR B): if it says the check lapsed, ask once and retry.
+  const serverPin = <T,>(run: () => Promise<T>, what: string) => withServerPin(run, () => askPin(what));
   const [ctx, setCtx] = useState<Ctx | null>(null);
   const [method, setMethod] = useState<Method | null>(null);
   const [amountRaw, setAmountRaw] = useState("");
@@ -88,7 +91,7 @@ export default function PaySheet({ open, onClose, orderId, orderNumber, customer
     const payMethod = method === "card" ? (ctx?.accounts_by_method.card?.some((a) => a.id === accountId) ? "card" : "cashless") : "cash";
     if (finishTo) {
       try {
-        await finishWithPayment(api.postOnce, orderId, finishTo.key, { method: payMethod, account_id: accountId, amount }, key.current);
+        await serverPin(() => finishWithPayment(api.postOnce, orderId, finishTo.key, { method: payMethod, account_id: accountId, amount }, key.current), `Take ${fmt(amount)}`);
         haptic();
         toast({ title: `${fmt(amount)} taken`, body: `${orderNumber} finished · ${finishTo.name}` });
         key.current = newKey();
@@ -100,7 +103,7 @@ export default function PaySheet({ open, onClose, orderId, orderNumber, customer
       return;
     }
     try {
-      await api.postOnce(`/cash/orders/${encodeURIComponent(orderId)}/pay`, { method: method === "card" ? (ctx?.accounts_by_method.card?.some((a) => a.id === accountId) ? "card" : "cashless") : "cash", account_id: accountId, amount }, key.current);
+      await serverPin(() => api.postOnce(`/cash/orders/${encodeURIComponent(orderId)}/pay`, { method: method === "card" ? (ctx?.accounts_by_method.card?.some((a) => a.id === accountId) ? "card" : "cashless") : "cash", account_id: accountId, amount }, key.current), `Take ${fmt(amount)}`);
       haptic();
       const left = Math.max(0, Math.round((remaining - amount) * 100) / 100);
       toast({ title: `${fmt(amount)} taken`, body: left > 0 ? `${fmt(left)} still to pay` : undefined });
@@ -119,7 +122,7 @@ export default function PaySheet({ open, onClose, orderId, orderNumber, customer
     if (!(await confirmMoney("Make a pay link"))) { setMethod(null); return; }
     setBusy(true);
     try {
-      const r = await api.post<{ url: string; qr_svg: string }>(`/orders/${encodeURIComponent(orderId)}/payment-link`);
+      const r = await serverPin(() => api.post<{ url: string; qr_svg: string }>(`/orders/${encodeURIComponent(orderId)}/payment-link`), "Make a pay link");
       setLink(r);
     } catch (e: any) { toast({ title: "Couldn't make a pay link", body: e?.message, tone: "error" }); }
     finally { setBusy(false); }

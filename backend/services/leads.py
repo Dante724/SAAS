@@ -22,6 +22,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.models import (
+    TASK_CLOSED,
     AutomationSetting,
     Client,
     Device,
@@ -30,10 +31,10 @@ from backend.models import (
     LeadType,
     Location,
     Order,
-    OrderStatus,
     OrderStatusLog,
     Shift,
     Task,
+    normalise_task_priority,
 )
 from backend.services.dates import now_utc
 
@@ -216,7 +217,14 @@ async def convert_lead(db: AsyncSession, org_id: str, lead: Lead, *, actor: Opti
 
     Self check-in passes `device_for(client) -> device_id` to pick or create the device itself
     (VIN / HIN as well as IMEI / serial) and `extra(order, client)` to fill the job before the
-    commit, so the whole conversion lands at once."""
+    commit, so the whole conversion lands at once.
+
+    WO-05: the job then goes through the same steps as one made at the counter: a valid starting
+    status (WO-06), one open ticket per asset (Q27), the order.create audit row, and after the
+    commit the creation notifications, commissions, automations, checklists and webhook."""
+    from backend.routers.orders import (
+        SystemActor, _new_job_steps, _queue_created_messages, active_employee_id, assert_asset_free, initial_job_status,
+        record_job_created, stamp_new_job)
     from backend.services.call_contacts import find_client
     from backend.services.numbering import next_number
     if lead.converted_order_id:
@@ -232,6 +240,10 @@ async def convert_lead(db: AsyncSession, org_id: str, lead: Lead, *, actor: Opti
         db.add(client)
         await db.flush()
     lead.client_id = client.id
+    # F23: where the customer came from (phone, walk-in, Instagram...) goes with them; a source the
+    # contact already has is never overwritten. (The job's own source waits for its column.)
+    if lead.source and not (client.source or "").strip():
+        client.source = lead.source
 
     device_id = None
     if device_for is not None:
@@ -257,22 +269,26 @@ async def convert_lead(db: AsyncSession, org_id: str, lead: Lead, *, actor: Opti
             await db.flush()
         device_id = dev.id
 
-    init = (await db.execute(select(OrderStatus).where(
-        OrderStatus.org_id == org_id,
-        OrderStatus.record_type == ("estimate" if is_estimate else "work_order"),
-        OrderStatus.is_default == True, OrderStatus.active == True))).scalars().first()  # noqa: E712
+    if not is_estimate:
+        await assert_asset_free(db, org_id, device_id)
     location_id = lead.location_id or (actor.location_id if actor else None) or await _default_location(db, org_id)
     if not location_id:
         raise HTTPException(409, "Add a location before converting inquiries")
+    # CLI-02: never onto someone who has left
+    assignee = await active_employee_id(db, org_id, lead.manager_id) or (actor.id if actor else None)
     order = Order(org_id=org_id, location_id=location_id, client_id=client.id, device_id=device_id,
                   order_number=await next_number(db, org_id, "order"),
-                  status=(init.key if init else ("est_draft" if is_estimate else "new")), is_estimate=is_estimate,
+                  status=await initial_job_status(db, org_id, is_estimate=is_estimate), is_estimate=is_estimate,
                   complaint=lead.inquiry or f"Inquiry from {lead.name}",
-                  assigned_to_id=lead.manager_id or (actor.id if actor else None))
+                  assigned_to_id=assignee)
+    await stamp_new_job(db, order)
     db.add(order)
     await db.flush()
     if extra is not None:
         await extra(order, client)
+        if order.type_id and not is_estimate:   # self check-in picked a job type: its own start
+            order.status = await initial_job_status(db, org_id, type_id=order.type_id)
+    await record_job_created(db, org_id, actor.id if actor else None, order, source=f"inquiry:{lead.source}")
     db.add(OrderStatusLog(order_id=order.id, from_status=None, to_status=order.status,
                           changed_by_id=actor.id if actor else None,
                           note=f"Created from inquiry ({lead.source})"))
@@ -284,17 +300,20 @@ async def convert_lead(db: AsyncSession, org_id: str, lead: Lead, *, actor: Opti
     await _feed(db, org_id, lead.id, f"Converted to {'estimate' if is_estimate else 'job'} {order.order_number}")
     # Any open call-back task for this inquiry is done: the customer is now a job.
     for t in (await db.execute(select(Task).where(Task.org_id == org_id, Task.lead_id == lead.id,
-                                                  Task.status != "done"))).scalars().all():
+                                                  Task.archived_at.is_(None),
+                                                  Task.status.notin_(TASK_CLOSED)))).scalars().all():
         t.order_id = t.order_id or order.id
         t.status, t.completed_at = "done", now_utc()
     await _emit(db, org_id, "inquiry.converted", lead)
-    if not is_estimate:   # same as a job made on the work-order screen (estimates don't emit it)
-        from backend.services.webhooks import emit_event
-        await emit_event(db, org_id, "order.created", {"id": order.id, "order_number": order.order_number,
-                                                       "status": order.status, "source": "inquiry"})
+    actor_or_api = actor or SystemActor(org_id, name="API")
+    _pushes = await _queue_created_messages(db, actor_or_api, order)   # WO-08: saved with the job
     await db.commit()
+    # order.created webhook (work orders only, with "source"), notifications, commissions…
+    client_id = client.id
+    await _new_job_steps(db, actor_or_api, order, pushes=_pushes,
+                         notify_assignee=True if actor is None else None, webhook_extra={"source": "inquiry"})
     return {"ok": True, "order_id": order.id, "order_number": order.order_number,
-            "client_id": client.id, "device_id": device_id}
+            "client_id": client_id, "device_id": device_id}
 
 
 # ── Missed call → inquiry ────────────────────────────────────────────────────
@@ -403,23 +422,25 @@ async def on_missed_call(db: AsyncSession, org_id: str, call) -> Optional[dict]:
     legacy_cfg = (legacy.config if legacy and legacy.enabled and isinstance(legacy.config, dict) else {}) or {}
     if legacy_cfg.get("assign_to") and not cfg.get("fallback_employee_id"):
         cfg = {**cfg, "fallback_employee_id": legacy_cfg["assign_to"]}
-    priority = str(legacy_cfg.get("priority") or "high")[:20]
+    try:
+        priority = normalise_task_priority(legacy_cfg.get("priority") or "high")
+    except ValueError:
+        priority = 1
     people, duty = await _recipients(db, org_id, client, cfg)
-    task = (await db.execute(select(Task).where(Task.org_id == org_id, Task.lead_id == lead.id,
-                                                Task.status != "done").limit(1))).scalar_one_or_none()
-    if task is None:
-        assignee = None
-        if client and client.manager_id and any(p.id == client.manager_id for p in people):
-            assignee = client.manager_id
-        elif people:
-            assignee = people[0].id
-        task = Task(org_id=org_id, title=f"Call back {name}"[:500],
-                    description=f"Missed call from {number}. Return the call.",
-                    assigned_to_id=assignee, client_id=lead.client_id, lead_id=lead.id,
-                    location_id=lead.location_id, priority=priority, status="todo",
-                    due_at=lead.sla_due_at)
-        db.add(task)
-    else:
+    assignee = None
+    if client and client.manager_id and any(p.id == client.manager_id for p in people):
+        assignee = client.manager_id
+    elif people:
+        assignee = people[0].id
+    # One open call-back task per inquiry (source_ref lead:<id>); the people on duty are alerted
+    # below with a missed_call push, so the task itself doesn't add a second alert.
+    from backend.services.auto_tasks import ensure_task
+    task, created = await ensure_task(
+        db, org_id=org_id, source="inquiry", source_ref=f"lead:{lead.id}",
+        title=f"Call back {name}", description=f"Missed call from {number}. Return the call.",
+        assigned_to_id=assignee, client_id=lead.client_id, lead_id=lead.id,
+        location_id=lead.location_id, priority=priority, due_at=lead.sla_due_at, notify=False)
+    if not created:
         task.description = f"Missed call from {number} ({lead.call_count} calls). Return the call."
     await db.commit()
     await db.refresh(task)

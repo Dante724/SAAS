@@ -13,7 +13,7 @@ from backend.services.dates import platform_today
 
 
 async def _key(client, h):
-    r = await client.post("/api/api-keys", json={"name": "zap", "scopes": "*"}, headers=h)
+    r = await client.post("/api/api-keys", json={"name": "zap", "scopes": "*", "password": "pw-test-12345"}, headers=h)
     assert r.status_code == 201, r.text
     body = r.json()
     return body.get("key") or body.get("token") or body.get("plaintext")
@@ -33,7 +33,7 @@ async def test_key_rejected_once_org_is_suspended(client, tenant, db):
     assert (await client.get("/api/v1/contacts", headers=auth)).status_code == 200
 
     org = await _org(db, client, tenant)
-    org.sub_status = "suspended"
+    org.admin_status = "suspended"   # PR F: the admin switch
     await db.commit()
     r = await client.get("/api/v1/contacts", headers=auth)
     assert r.status_code == 403 and "can't sign in" in r.text
@@ -43,7 +43,13 @@ async def test_key_rejected_once_org_is_suspended(client, tenant, db):
 async def test_key_rejected_after_subscription_end(client, tenant, db):
     key = await _key(client, tenant)
     org = await _org(db, client, tenant)
-    org.sub_end = platform_today() - timedelta(days=1)   # the lock-out's clock: the UTC day
+    # Owner decision 7: a week's grace after the term ends, then the key stops (the UTC day).
+    from backend.config import settings
+    org.sub_end = platform_today() - timedelta(days=settings.SUB_LAPSE_GRACE_DAYS)
+    await db.commit()
+    r = await client.get("/api/v1/contacts", headers={"Authorization": f"Bearer {key}"})
+    assert r.status_code == 200
+    org.sub_end = platform_today() - timedelta(days=settings.SUB_LAPSE_GRACE_DAYS + 1)
     await db.commit()
     r = await client.get("/api/v1/contacts", headers={"Authorization": f"Bearer {key}"})
     assert r.status_code == 403

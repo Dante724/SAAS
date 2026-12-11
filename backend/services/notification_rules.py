@@ -9,14 +9,22 @@ A NotificationRule decides *whether and when* to send; a NotificationTemplate is
     working morning instead of waking the customer
   * **appointment reminders** — fire N minutes *before* an order's scheduled_for
 
-Delayed/reminder sends are written to NotificationLog with status='scheduled' and a
-`send_at`. A worker tick (`run_due`) flushes the ones that have come due, so nothing
-depends on a long-lived in-process timer.
+Every send is an outbox row: evaluating a rule writes a NotificationLog with status='scheduled'
+and a `send_at` (now, or later for delayed / out-of-hours / reminder sends), in the caller's
+transaction. Nothing calls Twilio or SMTP inside a request. The worker tick (`run_due`) claims each
+due row with a compare-and-set, sends it, retries transient provider errors with backoff, gives up
+("dead") on permanent errors or after OUTBOX_MAX_ATTEMPTS, and reclaims rows a crashed worker left
+in "sending". Same shape as the webhook outbox in services/webhooks.py.
 """
+import asyncio
+import atexit
+import logging
+import re
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -27,8 +35,12 @@ from backend.models import (
     NotificationTemplate,
     Order,
 )
-from backend.services.notifications import _adapter_for, channel_consented, notif_creds, try_oauth_email
 from backend.services.dates import now_utc
+from backend.services.notifications import _adapter_for, channel_consented, notif_creds, try_oauth_email
+
+logger = logging.getLogger("tekly.notifications")
+
+log_ = logging.getLogger("tekly.notifications")
 
 
 # Texts that market to the customer rather than tell them about their own job/booking: they use
@@ -36,6 +48,17 @@ from backend.services.dates import now_utc
 def is_marketing_event(trigger_event: Optional[str]) -> bool:
     ev = trigger_event or ""
     return ev == "birthday" or ev.startswith("agent.win_back")
+
+
+def outbox_message_id(log) -> str:
+    """The Message-ID of an outbox email: made from the row, so every try of the same message
+    (a retry after a timeout, a resend after a crash) is the same message to the receiving mail
+    system, which keeps one copy (audit NTF-05). Texts have no such key at Twilio."""
+    from urllib.parse import urlparse
+
+    from backend.config import settings
+    host = urlparse(settings.public_base).hostname or "localhost"
+    return f"<notif.{log.id}@{host}>"
 
 
 async def _send(db, org_id, channel, *, recipient, subject, body, log=None, headers=None, transactional=None):
@@ -49,14 +72,23 @@ async def _send(db, org_id, channel, *, recipient, subject, body, log=None, head
     SMTP, since the mailbox send can't set them."""
     from backend.services.notifications import log_is_html
     html = await log_is_html(db, log) if log is not None else False
+    # NTF-05: an outbox email is the same message on every try (see outbox_message_id).
+    message_id = outbox_message_id(log) if channel == "email" and log is not None and log.id else None
     if channel == "email" and not headers:
-        result = await try_oauth_email(db, org_id, recipient=recipient, subject=subject, body=body, html=html)
+        if message_id:
+            result = await try_oauth_email(db, org_id, recipient=recipient, subject=subject, body=body,
+                                           html=html, message_id=message_id)
+        else:
+            result = await try_oauth_email(db, org_id, recipient=recipient, subject=subject, body=body, html=html)
         if result is not None:
             return result
     if transactional is None:
         transactional = not is_marketing_event(log.trigger_event if log is not None else None)
     creds = await notif_creds(db, org_id, channel, transactional=transactional)
     adapter = _adapter_for(channel, creds)
+    from backend.services.notifications import SmtpEmailAdapter
+    if message_id and isinstance(adapter, SmtpEmailAdapter):
+        headers = {**(headers or {}), "Message-ID": message_id}
     if headers:
         return await adapter.send(recipient=recipient, subject=subject, body=body, html=html, headers=headers)
     return await adapter.send(recipient=recipient, subject=subject, body=body, html=html)
@@ -225,14 +257,21 @@ async def with_opt_out(db: AsyncSession, org_id: str, client_id: Optional[str], 
     prior = (await db.execute(select(NotificationLog.id).where(
         NotificationLog.org_id == org_id, NotificationLog.client_id == client_id,
         NotificationLog.channel.in_(["sms", "whatsapp"]),
-        NotificationLog.status.in_(["sent", "scheduled"])).limit(1))).scalar_one_or_none()
+        NotificationLog.status.in_(["sent", "scheduled", "sending"])).limit(1))).scalar_one_or_none()
     return body if prior else f"{(body or '').rstrip()}\n{OPT_OUT_FOOTER}"
 
 
+# Order events fired by a job ENTERING a status (orders.py: "closed" when the new status closes it).
+STATUS_EVENTS = ("status_changed", "closed")
+
+
 async def evaluate(db: AsyncSession, *, org_id: str, order_id: str, event: str,
-                   status_key: Optional[str] = None, now: Optional[datetime] = None) -> dict:
-    """Run every matching rule for an order event. Immediate sends go out now;
-    delayed / out-of-hours sends are queued with a due time."""
+                   status_key: Optional[str] = None, now: Optional[datetime] = None,
+                   commit: bool = True) -> dict:
+    """Run every matching rule for an order event and queue what it sends: immediate sends are
+    due now, delayed / out-of-hours ones later. The outbox sweep (`run_due`) delivers them; this
+    never calls a provider. commit=False leaves the rows in the caller's transaction, so they are
+    saved together with the change that triggered them (or not at all)."""
     from backend.services.billing import org_has_feature
     if not await org_has_feature(db, org_id, "notification_rules"):   # Shop plan and up
         return {"sent": 0, "scheduled": 0, "matched": 0}
@@ -248,7 +287,7 @@ async def evaluate(db: AsyncSession, *, org_id: str, order_id: str, event: str,
 
     matched = _status_overrides(
         [r for r in rules if _rule_matches(r, event=event, status_key=status_key, order=order)])
-    sent = scheduled = 0
+    queued = scheduled = 0
     for rule in matched:
         subject, body, tpl_id = await _render(db, org_id, order, rule)
         client = order.client
@@ -270,6 +309,10 @@ async def evaluate(db: AsyncSession, *, org_id: str, order_id: str, event: str,
             org_id=org_id, scope="client", channel=channel, trigger_event=event,
             template_id=tpl_id, rule_id=rule.id, order_id=order.id, client_id=order.client_id,
             recipient=recipient, subject=subject, body=body, send_at=send_at)
+        if status_key and event in STATUS_EVENTS:
+            # Tasks phase 0: a delayed "your device is ready" must not go out after the job has
+            # moved on (collected, cancelled ...). run_due re-checks this before sending.
+            log.expect_status = order.status
         db.add(log)
 
         if not recipient:
@@ -278,16 +321,120 @@ async def evaluate(db: AsyncSession, *, org_id: str, order_id: str, event: str,
         elif not channel_consented(client, channel):
             log.status = "skipped"
             log.error = f"No client consent for {channel}"
-        elif send_at <= now:
-            result = await _send(db, org_id, channel, recipient=recipient, subject=subject, body=body, log=log)
-            log.status = result["status"]
-            log.error = result.get("error")
-            sent += 1 if log.status == "sent" else 0
         else:
-            log.status = "scheduled"      # a worker tick will flush it when due
-            scheduled += 1
-    await db.commit()
-    return {"sent": sent, "scheduled": scheduled, "matched": len(matched)}
+            log.status = "scheduled"      # the outbox sweep sends it when due
+            if send_at <= now:
+                queued += 1
+            else:
+                scheduled += 1
+    await (db.commit() if commit else db.flush())
+    return {"sent": 0, "queued": queued, "scheduled": scheduled, "matched": len(matched)}
+
+
+async def queue_order_event(db: AsyncSession, *, org_id: str, order_id: str, event: str,
+                            status_key: Optional[str] = None, actor_id: Optional[str] = None,
+                            legacy_trigger: Optional[str] = None,
+                            push_later: Optional[list] = None) -> dict:
+    """Queue everything an order event sends, inside the CALLER's transaction (audit WO-08).
+
+    Call it after the business change is made and before the caller commits: the customer's
+    messages (rules, or the shop's templates when no rule matched and `legacy_trigger` names the
+    template event: the only path on plans without rules), and the staff alerts, are then saved
+    in the same commit as the change. A crash, a DB blip or a failed commit between the two can no
+    longer keep the change and lose its messages; the outbox (run_due) delivers what was saved.
+
+    The work runs in a savepoint: if a rule or template fails, only the messages are rolled back
+    and logged, and the business change still commits (as before). Staff web pushes are collected
+    into `push_later` (sent by the caller after its commit); the ones made inside a failed
+    savepoint are dropped with it. Never raises an Exception."""
+    mark = len(push_later) if push_later is not None else 0
+    try:
+        async with db.begin_nested():
+            res = await evaluate(db, org_id=org_id, order_id=order_id, event=event,
+                                 status_key=status_key, commit=False) or {}
+            if legacy_trigger and not res.get("matched"):
+                from backend.services.notifications import dispatch_order_notifications
+                res["legacy_queued"] = await dispatch_order_notifications(
+                    db, org_id=org_id, order_id=order_id, trigger_event=legacy_trigger,
+                    status_key=status_key, commit=False)
+            await notify_staff_order(db, org_id=org_id, order_id=order_id, event=event,
+                                     status_key=status_key, actor_id=actor_id, commit=False,
+                                     push_later=push_later)
+        return res
+    except Exception:  # noqa: BLE001 — messages never undo the change that caused them
+        if push_later is not None:
+            del push_later[mark:]
+        logger.exception("notification rules failed for org %s order %s (%s); the change is kept",
+                         org_id, order_id, event)
+        return {"failed": True}
+
+
+async def queue_payment_received(db: AsyncSession, org_id: str, order_ids, actor_id: Optional[str] = None,
+                                 push_later: Optional[list] = None) -> None:
+    """payment_received messages (customer receipt + staff) for every job the money reached,
+    queued in the CALLER's transaction: call it before the payment's commit, then send
+    `push_later` with push.dispatch_deferred after it (audit WO-08: they used to be made after the
+    commit, so a crash in between kept the payment and lost the receipt). Never raises."""
+    for oid in dict.fromkeys(o for o in order_ids if o):
+        await queue_order_event(db, org_id=org_id, order_id=oid, event="payment_received",
+                                actor_id=actor_id, push_later=push_later)
+
+
+RESCHEDULED = "Job was rescheduled before this reminder was sent"
+
+
+async def _reminder_lead(db: AsyncSession, rule_id: Optional[str]) -> Optional[timedelta]:
+    if not rule_id:
+        return None
+    off = (await db.execute(select(NotificationRule.reminder_offset_min).where(
+        NotificationRule.id == rule_id))).scalar_one_or_none()
+    return None if off is None else timedelta(minutes=off or 0)
+
+
+async def _still_due_at(db: AsyncSession, org_id: str, scheduled_for, location_id, lead, send_at,
+                       tz_cache: dict) -> bool:
+    """The comparison behind _reminder_still_due, from values already read."""
+    from backend.services.dates import shop_tzname, wall_to_utc
+    if scheduled_for is None:
+        return False
+    if lead is None or send_at is None:
+        return True                       # the rule is gone: nothing to compare with, leave it
+    key = location_id or ""
+    if key not in tz_cache:
+        tz_cache[key] = await shop_tzname(db, org_id, location_id)
+    return abs(wall_to_utc(scheduled_for - lead, tz_cache[key]) - send_at) < timedelta(seconds=1)
+
+
+async def _reminder_still_due(db: AsyncSession, org_id: str, log, tz_cache: dict) -> bool:
+    """Is a queued job reminder still for the job's current time? Its send_at was worked out from
+    the job's scheduled_for when it was queued (scheduled_for minus the rule's lead, on the shop's
+    clock), so a job that was moved since no longer gives the same send_at (audit NTF-04)."""
+    row = (await db.execute(select(Order.scheduled_for, Order.location_id).where(
+        Order.id == log.order_id, Order.org_id == org_id))).first()
+    if row is None:
+        return False
+    return await _still_due_at(db, org_id, row.scheduled_for, row.location_id,
+                               await _reminder_lead(db, log.rule_id), log.send_at, tz_cache)
+
+
+async def _cancel_moved_reminders(db: AsyncSession, org_id: str, tz_cache: dict) -> int:
+    """Skip queued job reminders whose job has been moved (or unscheduled) since they were queued,
+    so the history shows them as cancelled and queue_reminders queues one for the new time.
+    One joined read for every queued reminder with its job's time and its rule's lead (re-review
+    N9: it used to query the job and the rule once per reminder, every 2-minute tick)."""
+    rows = (await db.execute(
+        select(NotificationLog, Order.scheduled_for, Order.location_id, NotificationRule.reminder_offset_min)
+        .outerjoin(Order, and_(Order.id == NotificationLog.order_id, Order.org_id == org_id))
+        .outerjoin(NotificationRule, NotificationRule.id == NotificationLog.rule_id)
+        .where(NotificationLog.org_id == org_id, NotificationLog.trigger_event == "reminder",
+               NotificationLog.status == "scheduled", NotificationLog.order_id.isnot(None)))).all()
+    n = 0
+    for log, scheduled_for, location_id, offset in rows:
+        lead = None if offset is None else timedelta(minutes=offset or 0)
+        if not await _still_due_at(db, org_id, scheduled_for, location_id, lead, log.send_at, tz_cache):
+            log.status, log.error, log.claimed_at = "skipped", RESCHEDULED, None
+            n += 1
+    return n
 
 
 async def queue_reminders(db: AsyncSession, *, org_id: str,
@@ -304,6 +451,7 @@ async def queue_reminders(db: AsyncSession, *, org_id: str,
         NotificationRule.active == True))).scalars().all()  # noqa: E712
     queued = 0
     tz_cache: dict = {}
+    await _cancel_moved_reminders(db, org_id, tz_cache)   # NTF-04: a moved job's old reminder
     for rule in rules:
         lead = timedelta(minutes=rule.reminder_offset_min or 0)
         orders = (await db.execute(select(Order).where(
@@ -319,10 +467,13 @@ async def queue_reminders(db: AsyncSession, *, org_id: str,
                                               lead, now, tz_cache)
             if send_at is None:
                 continue
-            # Any earlier row is a duplicate, whatever its status: a send that failed (a Twilio
-            # timeout) used to be queued again on every 2-minute tick, ~30 texts an hour.
+            # Any earlier row for this job's CURRENT time is a duplicate, whatever its status: a
+            # send that failed (a Twilio timeout) used to be queued again on every 2-minute tick,
+            # ~30 texts an hour. The time is part of the key (send_at follows scheduled_for), so a
+            # rescheduled job gets a reminder for its new time (audit NTF-04), as appointments do.
             dupe = (await db.execute(select(NotificationLog.id).where(
                 NotificationLog.rule_id == rule.id, NotificationLog.order_id == order.id,
+                NotificationLog.send_at == send_at,
             ).limit(1))).scalar_one_or_none()
             if dupe:
                 continue
@@ -346,75 +497,357 @@ async def queue_reminders(db: AsyncSession, *, org_id: str,
     return queued
 
 
-async def run_due(db: AsyncSession, *, org_id: str, now: Optional[datetime] = None) -> dict:
-    """Worker tick: dispatch every scheduled notification whose send_at has passed."""
+# ── The outbox: delivering queued notifications ────────────────────────────────────────────
+# Wait before attempt 2, 3, ... (1m, 5m, 30m, 2h, 8h); after OUTBOX_MAX_ATTEMPTS sends the row is
+# "dead". A permanent error (bad number/address, opted out, no provider) is dead at once.
+RETRY_SCHEDULE_S = (60, 300, 1800, 7200, 28800)
+OUTBOX_MAX_ATTEMPTS = 1 + len(RETRY_SCHEDULE_S)
+# A row "sending" for this long was left by a worker that died mid-send (provider calls time out
+# after 10 seconds). It is retried, so a crash can at worst repeat one message; it never loses it.
+STUCK_SENDING_AFTER = timedelta(minutes=10)
+OUTBOX_BATCH = 200                 # per shop per tick; the rest go next tick
+# A batch stops claiming new rows after this long, and one send is cut off after SEND_TIMEOUT_S,
+# so nothing a batch claims can sit in "sending" anywhere near STUCK_SENDING_AFTER.
+OUTBOX_BATCH_SECONDS = 120
+SEND_TIMEOUT_S = 60
+LAST_ERROR_MAX = 240
+INTERRUPTED = "Interrupted while sending"
+# A queued message more than this late is skipped, not sent. Rows wait while their shop is
+# suspended (services/org_live), and "your device is ready" or a reminder for yesterday's booking
+# arriving days late is wrong, not helpful. 24 hours outlasts the whole retry ladder above
+# (about 10.6 hours of backoff, plus STUCK_SENDING_AFTER per reclaimed try), so a message that is
+# merely retrying is never cut off; anything past it has missed its moment. The cutoff runs from
+# send_at, the time the message was meant to go out.
+MAX_SEND_LATENESS = timedelta(hours=24)
+TOO_LATE = "Too late to send: it was due more than 24 hours ago"
+
+_PERMANENT_TEXT = (
+    "on file",                        # "No phone number on file", "Client has no sms on file"
+    "no recipient",
+    "consent",                        # "No client consent for sms"
+    "opted out",
+    "unsubscribed",
+    "provider is configured",         # a deploy with no provider for the channel
+    "must be a public address",       # a shop SMTP host we refuse to connect to
+    "live twilio texting is off",     # test servers refuse billed texts (twilio_voice.sms_refusal)
+)
+
+
+def is_permanent_error(error: Optional[str]) -> bool:
+    """Would sending the same message again fail the same way? Then retrying is pointless (and,
+    for a customer who replied STOP, wrong). Unknown errors count as transient: they get the
+    bounded retries and then end "dead" anyway."""
+    if not error:
+        return False
+    e = error.lower()
+    if any(t in e for t in _PERMANENT_TEXT):
+        return True
+    m = re.match(r"twilio (\d{3})\b", e)
+    if m:   # a 4xx is the request itself (bad/unsubscribed number), except auth, timeout, rate limit
+        code = int(m.group(1))
+        return 400 <= code < 500 and code not in (401, 403, 408, 429)
+    if e.startswith("smtp"):  # the server refused the recipient address (550 / 5.1.x)
+        return bool(re.search(r"@[^']*': \(5[0-5]\d,|\b5\.1\.\d+\b", e))
+    return False
+
+
+def next_retry_delay(attempts: int) -> Optional[int]:
+    """Seconds to wait after the `attempts`-th failed send, or None once out of attempts."""
+    if attempts < 1 or attempts >= OUTBOX_MAX_ATTEMPTS:
+        return None
+    return RETRY_SCHEDULE_S[attempts - 1]
+
+
+def _short(error: Optional[str]) -> Optional[str]:
+    return (str(error).strip()[:LAST_ERROR_MAX] or None) if error else None
+
+
+def _due(now: datetime):
+    """A queued row whose time has come (and, after a failed try, whose backoff is over)."""
+    return and_(NotificationLog.status == "scheduled",
+                NotificationLog.send_at.isnot(None), NotificationLog.send_at <= now,
+                or_(NotificationLog.next_attempt_at.is_(None), NotificationLog.next_attempt_at <= now))
+
+
+def _stuck(now: datetime):
+    return and_(NotificationLog.status == "sending", NotificationLog.claimed_at.isnot(None),
+                NotificationLog.claimed_at < now - STUCK_SENDING_AFTER)
+
+
+async def orgs_with_due(db: AsyncSession, now: Optional[datetime] = None) -> list:
+    """Live shops that have something for the outbox to do right now (one query for all). A
+    suspended shop's queue waits untouched until it is unsuspended (services/org_live)."""
+    from backend.models import Organisation
+    from backend.services.org_live import live_org_clause
     now = now or now_utc()
-    due = (await db.execute(select(NotificationLog).where(
-        NotificationLog.org_id == org_id, NotificationLog.status == "scheduled",
-        NotificationLog.send_at.isnot(None), NotificationLog.send_at <= now))).scalars().all()
-    sent = failed = 0
-    from sqlalchemy import update as _update
-    for log in due:
-        if not log.recipient:
-            log.status = "skipped"
-            await db.commit()
-            continue
-        # Tekly Sense agent messages: the agent must still be on (and the platform switch off),
-        # win-back still needs marketing consent, and nothing goes outside opening hours.
-        if (log.trigger_event or "").startswith("agent."):
-            from backend.services import sense_agents
-            verdict, why = await sense_agents.send_check(db, org_id, log, now)
-            if verdict == "later":
-                log.send_at = why
-                await db.commit()
-                continue
-            if verdict == "stop":
-                log.status, log.error = "skipped", why
-                await db.commit()
-                continue
-        # Consent is checked again at send time: a customer who replied STOP after this
-        # message was queued must not receive it.
-        if log.client_id:
-            from backend.models import Client
-            c = (await db.execute(select(Client).where(
-                Client.id == log.client_id, Client.org_id == org_id))).scalar_one_or_none()
-            if c is None or not channel_consented(c, log.channel):
-                log.status = "skipped"
-                log.error = ("Client no longer on file" if c is None
-                             else f"No client consent for {log.channel}")
-                await db.commit()
-                continue
-        # Claim the row before sending and commit after each message: the old loop sent
-        # everything and committed once at the end, so a crash mid-sweep re-sent every message
-        # already delivered, and two runners could both send the same row. A row left in
-        # "sending" by a crash is never re-sent automatically (no duplicates to customers).
-        claimed = await db.execute(_update(NotificationLog)
-            .where(NotificationLog.id == log.id, NotificationLog.status == "scheduled")
-            .values(status="sending").execution_options(synchronize_session=False))
+    return list((await db.execute(
+        select(NotificationLog.org_id).distinct()
+        .join(Organisation, Organisation.id == NotificationLog.org_id)
+        .where(live_org_clause(), or_(_due(now), _stuck(now)))
+    )).scalars().all())
+
+
+async def _reclaim_stuck(db: AsyncSession, org_id: str, now: datetime) -> int:
+    """Rows a crashed worker left in "sending": the interrupted try counts as an attempt (so a
+    message that crashes the worker every time still runs out), then they are due again. Old rows
+    from before the outbox have no claimed_at and are left alone, as they always were."""
+    retry = await db.execute(update(NotificationLog).where(
+        NotificationLog.org_id == org_id, _stuck(now),
+        NotificationLog.attempts + 1 < OUTBOX_MAX_ATTEMPTS)
+        .values(status="scheduled", attempts=NotificationLog.attempts + 1, next_attempt_at=now,
+                last_error=INTERRUPTED, claimed_at=None)
+        .execution_options(synchronize_session=False))
+    # Out of attempts: dead. Through the ORM so the row is redacted like every finished message.
+    spent = (await db.execute(select(NotificationLog).where(
+        NotificationLog.org_id == org_id, _stuck(now))
+        .execution_options(populate_existing=True))).scalars().all()
+    for row in spent:
+        row.attempts = (row.attempts or 0) + 1
+        row.status, row.error, row.last_error = "dead", INTERRUPTED, INTERRUPTED
+        row.claimed_at = row.next_attempt_at = None
+    await db.commit()
+    n = (retry.rowcount or 0) + len(spent)
+    if n:
+        log_.warning("notification outbox: org %s reclaimed %d stuck message(s), %d given up",
+                     org_id, n, len(spent))
+    return n
+
+
+async def _claim(db: AsyncSession, org_id: str, log_id: str, now: datetime) -> bool:
+    """Compare-and-set scheduled → sending, committed, so exactly one sweep (in any process) sends
+    a row. Re-checks that it is still due: another sweep may have just tried and backed it off.
+    claimed_at is the moment of THIS claim (not when the batch started): a long batch must not
+    make its later rows look stuck to the reclaimer."""
+    res = await db.execute(update(NotificationLog)
+        .where(NotificationLog.id == log_id, NotificationLog.org_id == org_id, _due(now))
+        .values(status="sending", claimed_at=now_utc()).execution_options(synchronize_session=False))
+    await db.commit()
+    return res.rowcount == 1
+
+
+async def _hold_or_skip(db: AsyncSession, org_id: str, log, now: datetime) -> bool:
+    """Checks made at the moment of sending, on a row this sweep has claimed. True when the row
+    was settled here (skipped, or put back to wait) and must not be sent now."""
+    if not log.recipient:
+        log.status, log.claimed_at = "skipped", None
+        return True
+    # Missed its moment (typically waited out a long suspension): skip it rather than send late.
+    if log.send_at is not None and log.send_at < now - MAX_SEND_LATENESS:
+        log.status, log.error, log.claimed_at = "skipped", TOO_LATE, None
+        return True
+    # Tekly Sense agent messages: the agent must still be on (and the platform switch off),
+    # win-back still needs marketing consent, and nothing goes outside opening hours.
+    if (log.trigger_event or "").startswith("agent."):
+        from backend.services import sense_agents
+        verdict, why = await sense_agents.send_check(db, org_id, log, now)
+        if verdict == "later":
+            log.status, log.send_at, log.next_attempt_at, log.claimed_at = "scheduled", why, None, None
+            return True
+        if verdict == "stop":
+            log.status, log.error, log.claimed_at = "skipped", why, None
+            return True
+    # A job reminder is only true while the job is still booked for the time it names (NTF-04).
+    if log.trigger_event == "reminder" and log.order_id and not await _reminder_still_due(db, org_id, log, {}):
+        log.status, log.error, log.claimed_at = "skipped", RESCHEDULED, None
+        return True
+    # Send-time status guard: a message queued because the job entered a status is only
+    # still true while the job is in it.
+    if log.expect_status and log.order_id:
+        cur = (await db.execute(select(Order.status).where(
+            Order.id == log.order_id, Order.org_id == org_id))).scalar_one_or_none()
+        if cur != log.expect_status:
+            log.status, log.claimed_at = "skipped", None
+            log.error = (f"Job left status {log.expect_status!r} before this was sent"
+                         + (f" (now {cur!r})" if cur else " (job no longer on file)"))[:500]
+            return True
+    # Consent is checked again at send time: a customer who replied STOP after this
+    # message was queued must not receive it.
+    if log.client_id:
+        from backend.models import Client
+        c = (await db.execute(select(Client).where(
+            Client.id == log.client_id, Client.org_id == org_id))).scalar_one_or_none()
+        if c is None or not channel_consented(c, log.channel):
+            log.status, log.claimed_at = "skipped", None
+            log.error = ("Client no longer on file" if c is None
+                         else f"No client consent for {log.channel}")
+            return True
+    return False
+
+
+def _record(log, result: dict) -> str:
+    """Write one send's outcome on the row: sent, retrying (back to scheduled, later) or dead.
+    The backoff runs from when this send finished, not from when the batch started."""
+    log.attempts = (log.attempts or 0) + 1
+    log.claimed_at = None
+    if (result or {}).get("status") == "sent":
+        log.status, log.error, log.next_attempt_at = "sent", None, None
+        return "sent"
+    err = _short((result or {}).get("error")) or "Delivery failed"
+    log.last_error = err
+    delay = None if is_permanent_error(err) else next_retry_delay(log.attempts)
+    if delay is None:
+        log.status, log.error, log.next_attempt_at = "dead", err, None
+        return "dead"
+    # Still "scheduled" (not "failed"): it is still owed, and a queued row keeps its live portal
+    # link (services/notifications._freeze_log redacts finished ones).
+    log.status, log.error = "scheduled", None
+    log.next_attempt_at = now_utc() + timedelta(seconds=delay)
+    return "retrying"
+
+
+async def run_due(db: AsyncSession, *, org_id: str, now: Optional[datetime] = None,
+                  limit: int = OUTBOX_BATCH) -> dict:
+    """Outbox tick for one shop: reclaim stuck rows, then claim and send every due one, committing
+    after each so a crash never re-sends what already went out."""
+    now = now or now_utc()
+    from backend.services.org_live import org_id_is_live
+    if not await org_id_is_live(db, org_id):
+        # Suspended (or switched off) at send time: send nothing and leave every row as it is
+        # (no attempt used), so unsuspending delivers them.
+        return {"due": 0, "sent": 0, "failed": 0, "retrying": 0, "dead": 0, "reclaimed": 0,
+                "held": "shop_not_live"}
+    reclaimed = await _reclaim_stuck(db, org_id, now)
+    due = (await db.execute(select(NotificationLog.id).where(
+        NotificationLog.org_id == org_id, _due(now))
+        .order_by(NotificationLog.send_at).limit(limit))).scalars().all()
+    counts = {"sent": 0, "retrying": 0, "dead": 0}
+    started = time.monotonic()
+    for i, log_id in enumerate(due):
+        if i and time.monotonic() - started > OUTBOX_BATCH_SECONDS:
+            break                                     # out of time: the rest go next tick
+        outcome = await _deliver_one(db, org_id, log_id, now)
+        if outcome in counts:
+            counts[outcome] += 1
+    return {"due": len(due), "sent": counts["sent"], "failed": counts["retrying"] + counts["dead"],
+            "retrying": counts["retrying"], "dead": counts["dead"], "reclaimed": reclaimed}
+
+
+async def _deliver_one(db: AsyncSession, org_id: str, log_id: str, now: datetime) -> Optional[str]:
+    """Claim one due outbox row, send it and record the outcome, committing at each step so a crash
+    never re-sends what already went out. Returns sent | retrying | dead | held (settled without
+    sending: skipped, or put back to wait), or None when another sweep has the row."""
+    if not await _claim(db, org_id, log_id, now):
+        return None                                   # another sweep has it
+    log = (await db.execute(select(NotificationLog).where(
+        NotificationLog.id == log_id, NotificationLog.org_id == org_id)
+        .execution_options(populate_existing=True))).scalar_one()
+    if await _hold_or_skip(db, org_id, log, now):
         await db.commit()
-        if claimed.rowcount == 0:
-            continue
-        # Sense emails carry List-Unsubscribe headers (and have no template, so they are plain
-        # text either way); every other message passes its log so HTML-ness follows the template.
-        extra = {"log": log}
-        if (log.trigger_event or "").startswith("agent."):
-            from backend.services.sense_agents import email_headers
-            h = email_headers(log)
-            extra = {"headers": h} if h else {}   # no template: plain text, nothing to look up
-        if is_marketing_event(log.trigger_event):
-            # Win-back / birthday: the marketing part of the operator's daily text budget. (Agent
-            # texts carry no log here, so _send can't tell from it; everything else is transactional.)
-            extra["transactional"] = False
-        result = await _send(db, org_id, log.channel,
-            recipient=log.recipient, subject=log.subject, body=log.body, **extra)
-        log.status = result["status"]
-        log.error = result.get("error")
-        await db.commit()
-        if log.status == "sent":
-            sent += 1
-        else:
-            failed += 1
-    return {"due": len(due), "sent": sent, "failed": failed}
+        return "held"
+    # Sense emails carry List-Unsubscribe headers (and have no template, so they are plain
+    # text either way); every other message passes its log so HTML-ness follows the template.
+    extra = {"log": log}
+    if (log.trigger_event or "").startswith("agent."):
+        from backend.services.sense_agents import email_headers
+        h = email_headers(log)
+        extra = {"headers": h} if h else {}   # no template: plain text, nothing to look up
+    if is_marketing_event(log.trigger_event):
+        # Win-back / birthday: the marketing part of the operator's daily text budget. (Agent
+        # texts carry no log here, so _send can't tell from it; everything else is transactional.)
+        extra["transactional"] = False
+    try:
+        result = await asyncio.wait_for(_send(db, org_id, log.channel,
+            recipient=log.recipient, subject=log.subject, body=log.body, **extra), SEND_TIMEOUT_S)
+    except Exception as exc:  # noqa: BLE001 — one bad row must not stop the rows behind it
+        # Only the error type: a raw message could carry the recipient or provider details.
+        result = {"status": "failed",
+                  "error": "Timed out" if isinstance(exc, asyncio.TimeoutError) else type(exc).__name__}
+        await db.rollback()                       # the claim is committed; drop anything half-done
+        log = (await db.execute(select(NotificationLog).where(
+            NotificationLog.id == log_id, NotificationLog.org_id == org_id)
+            .execution_options(populate_existing=True))).scalar_one()
+    # A worker that dies here (killed, cancelled) leaves the row "sending"; _reclaim_stuck retries it.
+    outcome = _record(log, result)
+    await db.commit()
+    if outcome != "sent":
+        log_.warning("notification %s (org %s, %s) %s after attempt %d: %s", log_id, org_id,
+                     log.channel, "will retry" if outcome == "retrying" else "gave up",
+                     log.attempts, log.last_error)
+    return outcome
+
+
+async def deliver_now(db: AsyncSession, *, org_id: str, log_id: str) -> str:
+    """Send one queued (committed) outbox row straight away, for a staff member waiting on the
+    answer (the job's Message customer button). Same claim, send-time checks, retry and record as
+    the sweep, so a failed try is retried later and the answer is the row's real state: sent |
+    retrying | dead | skipped | waiting (out of hours, shop not live) | sending (another worker
+    has it)."""
+    from backend.services.org_live import org_id_is_live
+    if await org_id_is_live(db, org_id):
+        outcome = await _deliver_one(db, org_id, log_id, now_utc())
+        if outcome in ("sent", "retrying", "dead"):
+            return outcome
+    st = (await db.execute(select(NotificationLog.status).where(
+        NotificationLog.id == log_id, NotificationLog.org_id == org_id)
+        .execution_options(populate_existing=True))).scalar_one_or_none()
+    return {"scheduled": "waiting", None: "skipped"}.get(st, st)
+
+
+# ── Account emails (password reset, email verification) ─────────────────────────────────────
+# These don't go through the outbox: the body holds a one-time sign-in link whose token is only
+# ever stored hashed, and the shop's message history is readable by staff, so the link must not
+# be written to notification_logs. They also go out from the platform's mail account, not the
+# shop's. Instead: the first try as before, then a bounded retry in the background on a
+# transient failure, and every failure logged (never the link).
+ACCOUNT_EMAIL_RETRY_S = (5, 30)
+_ACCOUNT_EMAIL_TASKS: set = set()
+_EMAIL_ADDR = re.compile(r"[^\s'\"<>]+@[^\s'\"<>]+")
+
+
+def _mail_failed(res) -> Optional[str]:
+    """The error of a failed send, else None (fakes and old callers may return nothing)."""
+    if isinstance(res, dict) and res.get("status") not in (None, "sent"):
+        # Scrub first, then shorten: shortening first can cut an address in half and leave the
+        # local part where the pattern no longer sees it.
+        return _short(_EMAIL_ADDR.sub("<address>", str(res.get("error") or ""))) or "Delivery failed"
+    return None
+
+
+async def _account_try(send, recipient, subject, body):
+    try:
+        return _mail_failed(await send(recipient, subject, body))
+    except Exception as exc:  # noqa: BLE001 — a crashed send is a failed try, not a crashed request
+        return type(exc).__name__
+
+
+async def send_account_email(send, recipient: str, subject: str, body: str, *, what: str) -> None:
+    """Send an account email with `send` (send_direct_email, looked up by the caller so tests can
+    swap it). A transient failure is retried in the background (ACCOUNT_EMAIL_RETRY_S)."""
+    err = await _account_try(send, recipient, subject, body)
+    if err is None:
+        return
+    who = (recipient or "")[:3] + "…"
+    if is_permanent_error(err) or not ACCOUNT_EMAIL_RETRY_S:
+        log_.error("%s email to %s not sent: %s", what, who, err)
+        return
+    log_.warning("%s email to %s failed, will retry: %s", what, who, err)
+
+    async def _retry():
+        last = err
+        for attempt, delay in enumerate(ACCOUNT_EMAIL_RETRY_S, start=2):
+            await asyncio.sleep(delay)
+            last = await _account_try(send, recipient, subject, body)
+            if last is None:
+                log_.info("%s email to %s sent on attempt %d", what, who, attempt)
+                return
+            if is_permanent_error(last):
+                break
+        log_.error("%s email to %s not sent after retrying: %s", what, who, last)
+
+    task = asyncio.get_running_loop().create_task(_retry())
+    _ACCOUNT_EMAIL_TASKS.add(task)          # kept referenced until done
+    task.add_done_callback(_ACCOUNT_EMAIL_TASKS.discard)
+
+
+@atexit.register
+def warn_pending_account_emails() -> int:
+    """At shutdown, say how many account-email retries were still waiting (they live in memory
+    and are lost). Only a count: never an address or a link."""
+    pending = sum(1 for t in _ACCOUNT_EMAIL_TASKS if not t.done())
+    if pending:
+        log_.warning("shutting down with %d account email retry(ies) not finished; "
+                     "those emails were not sent", pending)
+    return pending
 
 
 # ── Build 85: appointment notifications ──────────────────────────────────────────
@@ -437,7 +870,7 @@ async def evaluate_appointment(db: AsyncSession, *, org_id: str, appointment_id:
     if not b:
         return {"sent": 0, "scheduled": 0, "matched": 0}
 
-    sent = scheduled = 0
+    queued = scheduled = 0
     for rule in rules:
         if rule.location_id and rule.location_id != b.location_id:
             continue
@@ -469,17 +902,14 @@ async def evaluate_appointment(db: AsyncSession, *, org_id: str, appointment_id:
         elif not await _appointment_consented(db, b, rule.channel):
             log.status = "skipped"
             log.error = f"No client consent for {rule.channel}"
-        elif send_at <= now:
-            res = await _send(db, org_id, rule.channel, 
-                recipient=recipient, subject=subject, body=body, log=log)
-            log.status = res["status"]
-            log.error = res.get("error")
-            sent += 1 if log.status == "sent" else 0
         else:
-            log.status = "scheduled"
-            scheduled += 1
+            log.status = "scheduled"      # the outbox sweep sends it when due
+            if send_at <= now:
+                queued += 1
+            else:
+                scheduled += 1
     await db.commit()
-    return {"sent": sent, "scheduled": scheduled, "matched": len(rules)}
+    return {"sent": 0, "queued": queued, "scheduled": scheduled, "matched": len(rules)}
 
 
 async def _appointment_consented(db: AsyncSession, b: Appointment, channel: str) -> bool:
@@ -556,13 +986,18 @@ async def queue_appointment_reminders(db: AsyncSession, *, org_id: str,
 async def notify_staff_order(db: AsyncSession, *, org_id: str, order_id: str, event: str,
                              status_key: Optional[str] = None,
                              actor_id: Optional[str] = None,
-                             now: Optional[datetime] = None) -> int:
+                             now: Optional[datetime] = None, commit: bool = True,
+                             push_later: Optional[list] = None) -> int:
     """Fire `module="order"`, `scope="staff"` rules on an order event — Orderry's
     Internal › Workflows. Targets the people responsible for the job: the assigned
     technician and the order's manager. Never notifies the person who made the change.
 
     Channel `push`/`in_app` → in-app bell + web push (StaffNotification). `email`/`sms`
-    → the employee's email/phone via the usual adapter + a NotificationLog row.
+    → a NotificationLog row queued for the employee's email/phone (sent by the outbox sweep).
+    Returns how many notifications were made (bell items + queued messages).
+
+    push_later: collect the web pushes into this list instead of sending them, for a caller
+    running inside a transaction; it sends them with push.dispatch_deferred after its commit.
     """
     from backend.models import Employee as _Emp
     from backend.services import push as _push
@@ -578,6 +1013,13 @@ async def notify_staff_order(db: AsyncSession, *, org_id: str, order_id: str, ev
     if not order:
         return 0
 
+    # Re-review N3 (CLI-02): only people who still work here. Deactivating someone leaves them on
+    # their open jobs, and their email/phone on file is now a personal one.
+    people = {order.assigned_to_id, order.manager_id} - {None, actor_id}
+    active = set((await db.execute(select(_Emp.id).where(
+        _Emp.id.in_(people), _Emp.org_id == org_id, _Emp.active == True)))  # noqa: E712
+        .scalars().all()) if people else set()
+
     sent = 0
     for rule in rules:
         if rule.record_type and getattr(order, "record_type", "work_order") != rule.record_type:
@@ -586,9 +1028,7 @@ async def notify_staff_order(db: AsyncSession, *, org_id: str, order_id: str, ev
             continue
         if rule.location_id and rule.location_id != order.location_id:
             continue
-        targets = {order.assigned_to_id, order.manager_id}
-        targets.discard(None)
-        targets.discard(actor_id)          # don't notify whoever made the change
+        targets = set(active)              # assignee + manager, not whoever made the change
         if not targets:
             continue
         subject = f"{order.order_number}: {event.replace('_', ' ')}"
@@ -598,7 +1038,8 @@ async def notify_staff_order(db: AsyncSession, *, org_id: str, order_id: str, ev
             if rule.channel in ("push", "in_app"):
                 await _push.notify(db, org_id=org_id, employee_id=emp_id,
                                    kind=f"workflow.{event}", title=subject, body=body,
-                                   deep_link=f"/tech#/order/{order.id}", commit=False)
+                                   deep_link=f"/tech#/order/{order.id}", commit=False,
+                                   deferred=push_later)
                 sent += 1
                 continue
             emp = (await db.execute(select(_Emp).where(_Emp.id == emp_id))).scalar_one_or_none()
@@ -614,12 +1055,9 @@ async def notify_staff_order(db: AsyncSession, *, org_id: str, order_id: str, ev
                 log.status = "skipped"
                 log.error = f"Employee has no {rule.channel}"
             else:
-                res = await _send(db, org_id, rule.channel, 
-                    recipient=recipient, subject=subject, body=body, log=log)
-                log.status = res["status"]
-                log.error = res.get("error")
-                sent += 1 if log.status == "sent" else 0
-    await db.commit()
+                log.status = "scheduled"      # the outbox sweep sends it
+                sent += 1
+    await (db.commit() if commit else db.flush())
     return sent
 
 
@@ -631,7 +1069,8 @@ async def notify_contact_birthdays(db: AsyncSession, *, org_id: str,
     lifecycle greeting to the contact, not tied to any order.
 
     Idempotent per client+rule+year: a client who already has a birthday send this
-    calendar year is skipped, so the daily sweep never double-greets.
+    calendar year is skipped, so the daily sweep never double-greets. Returns how many
+    greetings were queued (the outbox sweep sends them).
     """
     from backend.services.billing import org_has_feature
     if not await org_has_feature(db, org_id, "notification_rules"):   # Shop plan and up
@@ -697,28 +1136,113 @@ async def notify_contact_birthdays(db: AsyncSession, *, org_id: str,
                 log.status = "skipped"
                 log.error = f"No client consent for {rule.channel}"
             else:
-                res = await _send(db, org_id, rule.channel, 
-                    recipient=recipient, subject=subject, body=body, log=log)
-                log.status = res["status"]
-                log.error = res.get("error")
-                sent += 1 if log.status == "sent" else 0
+                log.status = "scheduled"      # the outbox sweep sends it
+                sent += 1
     await db.commit()
     return sent
 
 
 # ── Build 86: internal task notifications ────────────────────────────────────
+# Tasks phase 0: task alerts land in the staff bell (StaffNotification) + Web Push, like missed
+# calls and job assignments, in addition to any email/SMS rules the shop configured.
+TASK_PUSH_KINDS = {"assigned": "task.assigned", "changed": "task.changed", "completed": "task.completed",
+                   "overdue": "task.overdue"}
+_TASK_BELL_TITLES = {"assigned": "New task for you", "changed": "Task updated",
+                     "completed": "Task completed", "overdue": "Task overdue"}
+TASK_LINK = "/tasks?task={id}"   # every task alert opens the task (bell row and push payload)
+
+
+def task_people(task) -> set:
+    """Everyone the task is assigned to: the primary owner and every extra assignee."""
+    return {i for i in ([task.assigned_to_id] + list(task.assignee_ids or [])) if i}
+
+
+def _task_targets(task, event: str, actor_id: Optional[str], recipients=None) -> set:
+    """Who hears about `event`. `recipients` narrows "assigned" to the people just added, so an
+    edit never re-announces an assignment. Never the person who acted."""
+    if recipients is not None:
+        targets = {i for i in recipients if i}
+    elif event in ("assigned", "overdue"):
+        targets = task_people(task)
+    elif event in ("changed", "completed"):
+        targets = task_people(task) | ({task.created_by_id} if task.created_by_id else set())
+    else:
+        targets = set()
+    targets.discard(actor_id)
+    return targets
+
+
+def task_due_label(due_at, tzname: Optional[str]) -> str:
+    """A task's due time as staff read it, on the shop's clock: "today 14:30", "12 Nov 14:30";
+    a date-only due (23:59:59 shop time) has no time: "today", "12 Nov"."""
+    from backend.services.dates import today_in, utc_to_wall
+    wall = utc_to_wall(due_at, tzname)
+    day = "today" if wall.date() == today_in(tzname) else f"{wall:%d %b}".lstrip("0")
+    if (wall.hour, wall.minute, wall.second) == (23, 59, 59):
+        return day
+    return f"{day} {wall:%H:%M}"
+
+
+async def notify_task_bell(db: AsyncSession, *, org_id: str, task, event: str,
+                           actor_id: Optional[str] = None, recipients=None,
+                           deferred: Optional[list] = None, tz: Optional[str] = None) -> int:
+    """Staff bell + push for a task event. "changed" is collapsed: while someone still has an
+    unread "Task updated" for this task, further edits and comments don't add another.
+    `deferred`: collect the pushes there (push.notify) for the caller to send after its commit.
+    `tz`: the shop's zone when the caller already has it (the overdue sweep)."""
+    from backend.models import Employee as _Emp
+    from backend.models import StaffNotification
+    from backend.services.push import notify as push_notify
+    kind = TASK_PUSH_KINDS.get(event)
+    targets = _task_targets(task, event, actor_id, recipients)
+    if not kind or not targets:
+        return 0
+    live = set((await db.execute(select(_Emp.id).where(
+        _Emp.id.in_(targets), _Emp.org_id == org_id, _Emp.active == True))).scalars().all())  # noqa: E712
+    link = TASK_LINK.format(id=task.id)
+    if task.due_at and tz is None:
+        from backend.services.dates import shop_tzname
+        tz = await shop_tzname(db, org_id)
+    body = (task.title or "")[:200] + (f" · due {task_due_label(task.due_at, tz)}" if task.due_at else "")
+    sent = 0
+    for emp_id in sorted(live):
+        if event == "changed":
+            pending = (await db.execute(select(StaffNotification.id).where(
+                StaffNotification.employee_id == emp_id, StaffNotification.kind == kind,
+                StaffNotification.deep_link == link, StaffNotification.read_at.is_(None),
+                StaffNotification.dismissed_at.is_(None)).limit(1))).scalar_one_or_none()
+            if pending:
+                continue
+        try:
+            if await push_notify(db, org_id=org_id, employee_id=emp_id, kind=kind,
+                                 title=_TASK_BELL_TITLES[event], body=body, deep_link=link,
+                                 commit=False, deferred=deferred):
+                sent += 1
+        except Exception:  # noqa: BLE001 — one person's push must not stop the others
+            logger.warning("task bell/push failed (task=%s employee=%s)", task.id, emp_id, exc_info=True)
+    return sent
+
+
 async def notify_task(db: AsyncSession, *, org_id: str, task, event: str,
-                      actor_id: Optional[str] = None) -> int:
-    """Notify the people involved in a task (assignee + author).
+                      actor_id: Optional[str] = None, recipients=None,
+                      deferred: Optional[list] = None, tz: Optional[str] = None) -> int:
+    """Notify the people involved in a task: every assignee, plus the author on changes and
+    completion.
 
     Orderry's rule, which we follow: **you are never notified about something you did
     yourself.** Create a task for yourself and you get nothing; another employee
     creates one for you and you hear about it.
 
-    Targets employees, not clients — so these rules use `module="task"` and resolve the
-    recipient from the employee record.
+    Always goes to the staff bell + push (notify_task_bell). Shops can add email/SMS on top with
+    `module="task"` rules, which resolve the recipient from the employee record.
     """
     from backend.models import Employee as _Emp
+
+    try:
+        await notify_task_bell(db, org_id=org_id, task=task, event=event, actor_id=actor_id,
+                               recipients=recipients, deferred=deferred, tz=tz)
+    except Exception:  # noqa: BLE001 — logged; the email/SMS rules still run
+        logger.warning("task bell notification failed (task=%s event=%s)", task.id, event, exc_info=True)
 
     rules = (await db.execute(select(NotificationRule).where(
         NotificationRule.org_id == org_id, NotificationRule.module == "task",
@@ -727,47 +1251,40 @@ async def notify_task(db: AsyncSession, *, org_id: str, task, event: str,
     if not rules:
         return 0
 
-    # who cares about this event
-    targets = set()
-    if event in ("assigned", "changed") and task.assigned_to_id:
-        targets.add(task.assigned_to_id)
-    if event in ("changed", "completed") and task.created_by_id:
-        targets.add(task.created_by_id)
-    targets.discard(actor_id)          # never notify the person who did it
+    targets = _task_targets(task, event, actor_id, recipients)
     if not targets:
         return 0
 
     sent = 0
     now = now_utc()
+    if task.due_at and tz is None:
+        from backend.services.dates import shop_tzname
+        tz = await shop_tzname(db, org_id)
+    due = f" Due {task_due_label(task.due_at, tz)}." if task.due_at else ""
     for rule in rules:
-        for emp_id in targets:
-            emp = (await db.execute(select(_Emp).where(_Emp.id == emp_id))).scalar_one_or_none()
+        for emp_id in sorted(targets):
+            emp = (await db.execute(select(_Emp).where(
+                _Emp.id == emp_id, _Emp.org_id == org_id))).scalar_one_or_none()
             if not emp:
                 continue
             recipient = emp.email if rule.channel == "email" else getattr(emp, "phone", None)
             subject = f"Task {event}: {task.title}"
-            body = (f"Task “{task.title}” was {event}."
-                    + (f" Due {task.due_at:%Y-%m-%d %H:%M}." if task.due_at else ""))
+            body = f"Task “{task.title}” was {event}." + due
             send_at = now + timedelta(minutes=rule.delay_min or 0)
             if rule.working_hours_only:
                 send_at = shift_into_working_hours(send_at)
 
             log = NotificationLog(
                 org_id=org_id, scope="employee", channel=rule.channel,
-                trigger_event=f"task_{event}", rule_id=rule.id,
+                trigger_event=f"task_{event}", rule_id=rule.id, employee_id=emp_id,
                 recipient=recipient, subject=subject, body=body, send_at=send_at)
             db.add(log)
             if not recipient:
                 log.status = "skipped"
                 log.error = f"Employee has no {rule.channel}"
-            elif send_at <= now:
-                res = await _send(db, org_id, rule.channel, 
-                    recipient=recipient, subject=subject, body=body, log=log)
-                log.status = res["status"]
-                log.error = res.get("error")
-                sent += 1 if log.status == "sent" else 0
             else:
-                log.status = "scheduled"
+                log.status = "scheduled"      # the outbox sweep sends it when due
+                sent += 1 if send_at <= now else 0
     return sent
 
 

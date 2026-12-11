@@ -7,6 +7,7 @@
 5. A technician doesn't read the team list's contact details, invites or the role list.
 """
 import uuid
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import select
@@ -94,8 +95,11 @@ def test_technician_templates_deny_billing_and_balances(template):
     perms = P.new_role_permissions(template)
     for code in ("can_view_balance", "can_view_cashbox", "can_view_invoices", "can_create_invoices",
                  "can_view_credit_notes", "can_create_credit_notes", "can_create_returns",
-                 "can_approve_discount", "can_set_discount", "can_view_purchase_price"):
+                 "can_approve_discount", "can_view_purchase_price"):
         assert perms[code] is False, code
+    # PR C1 (owner call C2): discounts are "Needs approval" (a manager's PIN at the till), never outright
+    assert perms["can_discount_no_approval"] is False and not P.discount_allowed(SimpleNamespace(
+        permissions=perms, perms_explicit=True))
     assert perms["can_create_tickets"] is True and perms["can_add_products"] is True
 
 

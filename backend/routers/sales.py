@@ -28,6 +28,7 @@ from backend.services.numbering import next_number
 from backend.services.money import add_to_column, d2, dec, q2, q4
 from backend.core.spreadsheet import MAX_IMPORT_ROWS, safe_row
 from backend.services.dates import now_utc
+from backend.services.money import Points, Qty  # NUMERIC input bounds (N3)
 
 router = APIRouter(prefix="/api/sales", tags=["sales"])
 st_router = APIRouter(prefix="/api/stocktake", tags=["stocktake"])
@@ -50,7 +51,7 @@ class SaleLineIn(BaseModel):
     kind: str  # product|service
     ref_id: Optional[str] = None
     description: str = ""
-    qty: float = 1
+    qty: Qty = 1
     unit_price: float = 0
     discount: float = 0  # pct
     serials: Optional[list[str]] = Field(None, max_length=500)   # ii144c: which units are sold
@@ -86,9 +87,10 @@ class SaleIn(BaseModel):
     lines: list[SaleLineIn] = []
     coupon_code: Optional[str] = None     # 144bb — POS rewards
     gift_card_code: Optional[str] = None  # B5: a tender, not a discount
-    redeem_points: float = 0
+    redeem_points: Points = 0
     cash_tendered: Optional[float] = None   # B5: cash the customer handed over → change due
     expected_due: Optional[float] = None    # B5: what the Charge button showed; a different charge is refused
+    approval_id: Optional[str] = Field(None, max_length=64)   # PR C1: a manager's PIN approval (POST /api/manager-approvals)
 
     @field_validator("discount", "redeem_points")
     @classmethod
@@ -117,10 +119,10 @@ async def _check_coupon(db, org_id, code, client_id, spend):
     return c, None
 
 
-async def _check_gift_card(db, org_id, code):
-    from backend.models import GiftCard
-    g = (await db.execute(select(GiftCard).where(
-        GiftCard.org_id == org_id, GiftCard.code == code.strip().upper()))).scalar_one_or_none()
+async def _check_gift_card(db, org_id, code, actor_id=None):
+    """PR C1: one indexed lookup by the code's hash; misses with a full code are rate limited."""
+    from backend.services import giftcards
+    g = await giftcards.find(db, org_id, code, actor_id=actor_id)
     if not g or not g.active:
         return None, (404, "Gift card not found or inactive")
     if g.expires_at and g.expires_at < now_utc():
@@ -128,7 +130,8 @@ async def _check_gift_card(db, org_id, code):
     return g, None
 
 
-async def _price_sale(db, org_id, data: SaleIn, *, location_id, sale: Optional[Sale] = None) -> dict:
+async def _price_sale(db, org_id, data: SaleIn, *, location_id, sale: Optional[Sale] = None,
+                      actor_id: Optional[str] = None) -> dict:
     """B5 — the one way a counter sale is priced, shared by the quote and the charge so the Charge
     button always shows what is saved. Order: line discounts → whole-sale discount → coupon →
     loyalty points → line tax on what is left (the tax engine, doc family tickets_sales) → the
@@ -141,6 +144,7 @@ async def _price_sale(db, org_id, data: SaleIn, *, location_id, sale: Optional[S
     from backend.services.tax import resolve_taxes
     problems: dict = {}
     status: dict = {}
+    gift_card_row = None
 
     def refuse(field, err):
         if sale is not None:
@@ -231,10 +235,11 @@ async def _price_sale(db, org_id, data: SaleIn, *, location_id, sale: Optional[S
 
     gift = 0.0
     if data.gift_card_code and data.gift_card_code.strip():
-        g, err = await _check_gift_card(db, org_id, data.gift_card_code)
+        g, err = await _check_gift_card(db, org_id, data.gift_card_code, actor_id)
         if err:
             refuse("gift_card", err)
         else:
+            gift_card_row = g
             # Decimal: compared/written against the (Numeric) balance, reported as a float.
             gift_amt = d2(min(dec(g.balance or 0), max(dec(total), dec(0))))
             gift = float(gift_amt)
@@ -256,7 +261,7 @@ async def _price_sale(db, org_id, data: SaleIn, *, location_id, sale: Optional[S
         "taxes": list(taxes.values()), "tax_total": q2(added), "tax_included": q2(included),
         "total": total, "gift_card": gift, "due": due,
         "cash_tendered": tendered, "change_due": q2(max(tendered - due, 0)) if tendered is not None else None,
-        "problems": problems, "_status": status,
+        "problems": problems, "_status": status, "_gift_card": gift_card_row,
     }
 
 
@@ -295,8 +300,22 @@ async def quote_sale(
 ):
     """B5 — price the cart exactly as a charge would save it, without saving anything. The POS
     calls this on every cart or tender change and shows its `due` on the Charge button."""
-    out = await _price_sale(db, current.org_id, data, location_id=await _sale_location(db, current))
+    loc = await _sale_location(db, current)
+    out = await _price_sale(db, current.org_id, data, location_id=loc, actor_id=current.id)
     out.pop("_status")
+    out.pop("_gift_card")
+    # PR C1: over the seller's limit the quote says so (it never refuses: it is a dry run), so the
+    # till can ask for a manager's PIN when Charge is pressed. Within the limit: no `approval` key.
+    from backend.services import till_rights
+    try:
+        chk = await till_rights.check_sale(db, current, data, loc)
+    except HTTPException as e:
+        out["approval"] = {"needed": True, "denied": True, **(e.detail if isinstance(e.detail, dict) else {})}
+    else:
+        if chk.needs:
+            out["approval"] = {"needed": True, "message": chk.message, "action": chk.action,
+                               "requested_pct": chk.requested_pct, "max_pct": chk.max_pct,
+                               "fingerprint": chk.fingerprint}
     await db.rollback()
     return out
 
@@ -365,7 +384,9 @@ async def list_sales(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_create_sales")),
 ):
-    _q = select(Sale).where(Sale.org_id == current.org_id)
+    from backend.services import scoping
+    # SEC-06: a role limited to some locations sees only those branches' sales
+    _q = scoping.scope_sales(select(Sale).where(Sale.org_id == current.org_id), await scoping.role_for(db, current))
     if location_id:
         _q = _q.where(Sale.location_id == location_id)
     rows = (await db.execute(_q.order_by(Sale.created_at.desc()).limit(200))).scalars().all()
@@ -399,6 +420,7 @@ async def delete_sale(
         Sale.id == sale_id, Sale.org_id == current.org_id).with_for_update())).scalar_one_or_none()
     if not sale:
         raise HTTPException(404, "Sale not found")
+    await _assert_sale_location(db, current, sale)
     if sale.voided_at:
         raise HTTPException(409, "This sale was already deleted")
     # F2: voiding only reverses the books; money taken on a card reader must go back to the card first.
@@ -448,7 +470,8 @@ async def delete_sale(
             if hold:
                 hold.qty = (hold.qty or 0) + d["qty"]
                 hold.released = False
-                await stock_rows.reserve(db, ln.ref_id, sale.location_id, d["qty"])
+                await stock_rows.reserve(db, ln.ref_id, sale.location_id, d["qty"],
+                                         ref_type="sale_void", ref_id=sale.id)
 
     if sale.coupon_id:
         await db.execute(sa_update(Coupon).where(Coupon.id == sale.coupon_id, Coupon.uses > 0)
@@ -515,9 +538,19 @@ async def _create_sale(data: SaleIn, db: AsyncSession, current: Employee):
     if any(ln.kind == "service" for ln in data.lines):
         await assert_perm(db, current, "can_sell_services")
     loc_id = await _sale_location(db, current)
+    # PR C1 (H3): discounts and prices against the list price and the seller's rights, before
+    # anything is written. Within the limit nothing happens here; over it, a manager's approval for
+    # this exact cart is used (once), else 403 needs_approval.
+    from backend.services import till_rights
+    chk = await till_rights.check_sale(db, current, data, loc_id)
+    approval = None
+    if chk.needs:
+        approval = await till_rights.consume(db, current, approval_id=data.approval_id, fingerprint_=chk.fingerprint,
+                                             actions=("sale.discount", "sale.price"),
+                                             refuse=till_rights.needs_approval(chk))
     # B5: price it first, before anything is written: a bad code, a total that isn't the one on the
     # cashier's screen, or too little cash is refused with nothing saved.
-    pre = await _price_sale(db, current.org_id, data, location_id=loc_id)
+    pre = await _price_sale(db, current.org_id, data, location_id=loc_id, actor_id=current.id)
     if pre["problems"]:
         field = next(iter(pre["problems"]))
         raise HTTPException(pre["_status"][field], pre["problems"][field])
@@ -609,7 +642,29 @@ async def _create_sale(data: SaleIn, db: AsyncSession, current: Employee):
 
     # B5 — the same pricing as the quote, now taking the coupon, points and gift card. The gift
     # card is a tender: it pays part of the total; the rest is due in the cashbox.
-    priced = await _price_sale(db, current.org_id, data, location_id=loc_id, sale=sale)
+    priced = await _price_sale(db, current.org_id, data, location_id=loc_id, sale=sale, actor_id=current.id)
+    card = priced.get("_gift_card")
+    if card is not None and card.client_id and priced["gift_card"]:
+        if not sale.client_id:
+            sale.client_id = card.client_id          # PR C1: a sale paid by a card is that customer's
+        elif sale.client_id != card.client_id:
+            # owner call C7: a card given to someone else may be used by them; it is logged
+            from backend.models import Client
+            from backend.services import audit, giftcards
+            names = dict((await db.execute(select(Client.id, Client.name).where(
+                Client.id.in_([card.client_id, sale.client_id])))).all())
+            await audit.record(db, org_id=current.org_id, actor_id=current.id, action="giftcard.used_by_other",
+                               entity_type="sale", entity_id=sale.id,
+                               diff={"gift_card_id": card.id, "card_client_id": card.client_id,
+                                     "sale_client_id": sale.client_id, "code": giftcards.masked(card)},
+                               reason=f"Card of {names.get(card.client_id, 'another customer')} used for "
+                                      f"{names.get(sale.client_id, 'this customer')}")
+    if approval is not None:
+        await till_rights.link(db, approval, "sale", sale.id, actor_id=current.id,
+                               action="sale.discount_approved" if approval.action == "sale.discount"
+                               else "sale.price_approved",
+                               after={"requested_pct": chk.requested_pct, "max_pct": chk.max_pct,
+                                      "sale_number": sale.sale_number})
     sale.discount = priced["discount_total"]
     sale.total = priced["total"]
     # Launch B4: store the tax charged — on the sale (tax added on top + VAT inside the price) and on
@@ -672,7 +727,16 @@ async def _load_sale(db, current, sale_id, lock=False) -> Sale:
     sale = (await db.execute(q.with_for_update() if lock else q)).scalar_one_or_none()
     if not sale:
         raise HTTPException(404, "Sale not found")
+    await _assert_sale_location(db, current, sale)
     return sale
+
+
+async def _assert_sale_location(db, current, sale: Sale) -> None:
+    """SEC-06: a role limited to some locations can't open, pay, return or void another
+    branch's sale (the stock and cash it would move belong to that branch)."""
+    from backend.services import scoping
+    if not scoping.may_use_location(await scoping.role_for(db, current), sale.location_id):
+        raise HTTPException(403, "Your role is not allowed to act on this location")
 
 
 async def _unsell_serials(db, org_id: str, ids: list, *, ref_type: Optional[str] = None,
@@ -750,7 +814,7 @@ async def _pay_sale(sale_id: str, data: SalePayIn, db: AsyncSession, current: Em
 
 class SaleReturnLineIn(BaseModel):
     line_id: str
-    qty: float = Field(gt=0)
+    qty: Qty = Field(gt=0)
     serials: Optional[list[str]] = Field(None, max_length=500)   # QA F2: which sold units came back
 
 
@@ -758,6 +822,7 @@ class SaleReturnIn(BaseModel):
     lines: list[SaleReturnLineIn]
     account_id: Optional[str] = None   # the cashbox the money goes back out of
     reason: Optional[str] = Field(default=None, max_length=300)
+    approval_id: Optional[str] = Field(None, max_length=64)   # PR C1: cash back for a sale paid another way
 
 
 @router.post("/{sale_id}/returns", status_code=201)
@@ -860,6 +925,7 @@ async def _return_sale_items(sale_id: str, data: SaleReturnIn, db: AsyncSession,
     if capped:
         money_back = kept
     acc = None
+    tender_ok = None
     if money_back > 0:
         if not data.account_id:
             raise HTTPException(422, "Choose the cashbox the refund comes out of")
@@ -867,6 +933,14 @@ async def _return_sale_items(sale_id: str, data: SaleReturnIn, db: AsyncSession,
             Account.id == data.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
         if not acc:
             raise HTTPException(404, "Cashbox not found")
+        # PR C1: the right for this payment type, cash back only for a cash sale (else a manager's
+        # PIN), and an open drawer where this location uses drawers.
+        from backend.services import refunds
+        await refunds.assert_refund_right(db, current, acc)
+        await refunds.require_drawer(db, current.org_id, acc, sale.location_id)
+        tender_ok = await refunds.check_sale_tender(db, current, sale, acc, money_back,
+                                                    [{"line_id": r.line_id, "qty": r.qty} for r in data.lines],
+                                                    data.approval_id)
     reason = (data.reason or "").strip()
 
     # C-6: what came back, so net sales takes it off revenue, tax and cost of goods (revenue.py)
@@ -914,6 +988,11 @@ async def _return_sale_items(sale_id: str, data: SaleReturnIn, db: AsyncSession,
         # (post_transaction links income/expense only): without the link every close after a cash
         # return read short by the refund (B3 recheck / M9).
         txn.shift_id = await open_drawer_shift(db, current.org_id, acc)
+        if tender_ok is not None:
+            from backend.services import till_rights
+            await till_rights.link(db, tender_ok, "refund", refund.id, actor_id=current.id,
+                                   action="refund.other_tender_approved",
+                                   after={"amount": money_back, "sale_number": sale.sale_number})
     if gift_back > 0:
         leg = (await db.execute(select(GiftCardLedger).where(
             GiftCardLedger.ref_type == "sale", GiftCardLedger.ref_id == sale.id))).scalars().first()
@@ -1130,9 +1209,7 @@ async def sale_receipt(
 ):
     """The receipt for the after-sale Print / Email / WhatsApp choices."""
     from backend.models import Client, Organisation
-    sale = (await db.execute(select(Sale).where(Sale.id == sale_id, Sale.org_id == current.org_id))).scalar_one_or_none()
-    if not sale:
-        raise HTTPException(404, "Sale not found")
+    sale = await _load_sale(db, current, sale_id)
     org = (await db.execute(select(Organisation).where(Organisation.id == current.org_id))).scalar_one_or_none()
     lines = (await db.execute(select(SaleLine).where(SaleLine.sale_id == sale.id))).scalars().all()
     client = (await db.execute(select(Client).where(
@@ -1348,7 +1425,7 @@ async def get_stocktake(
 
 
 class CountIn(BaseModel):
-    counted_qty: float
+    counted_qty: Qty
 
 
 @st_router.patch("/{st_id}/lines/{line_id}")
@@ -1413,8 +1490,35 @@ async def post_stocktake(
     # QA F2 / W3-D: each line's variance was taken against the book when it was counted
     # (_mark_counted), and is applied to the book as it is now. The product's rows are locked
     # first so a sale can't land between reading and adjusting.
-    for pid in sorted({l.part_id for l in lines}):
-        await stock_rows.rows(db, pid, st.location_id, lock=True)
+    held = {pid: await stock_rows.rows(db, pid, st.location_id, lock=True)
+            for pid in sorted({l.part_id for l in lines})}
+    # Audit INV-01: a shortage is applied to the book as it is now, so stock that left after the
+    # count can leave less on the shelf than the count says is missing (counted 3 of 5, then 4
+    # written off: −2 against 1). That count no longer describes the shelf — taking it would drive
+    # stock negative and skew the next receipt's moving average — so nothing posts until those
+    # lines are recounted (a recount reads the book again).
+    stale = []
+    for l in lines:
+        if not l.variance or l.variance > 0:
+            continue
+        line_bin = l.bin_id or st.bin_id
+        if line_bin:
+            target = [r for r in held[l.part_id] if r.bin_id == line_bin]
+        elif st.by_bin:
+            target = [r for r in held[l.part_id] if r.bin_id is None]
+        else:
+            target = held[l.part_id]
+        on_shelf = sum(max(float(r.qty_available or 0), 0) for r in target)
+        if -l.variance > on_shelf + 1e-9:
+            stale.append((l, on_shelf))
+    if stale:
+        names = dict((await db.execute(select(Part.id, Part.name).where(
+            Part.id.in_({l.part_id for l, _ in stale}), Part.org_id == current.org_id))).all())
+        what = "; ".join(f"{names.get(l.part_id, 'a product')} (counted {l.counted_qty:g}, "
+                         f"{on_shelf:g} left in stock now)" for l, on_shelf in stale)
+        await db.rollback()
+        raise HTTPException(409, f"Stock left after these were counted, so the count no longer fits "
+                                 f"what's in stock: {what}. Recount them, then post.")
     adjusted = 0
     for l in lines:
         if not l.variance:
@@ -1431,12 +1535,12 @@ async def post_stocktake(
         if line_bin or l.variance > 0:
             await stock_rows.add(db, l.part_id, st.location_id, l.variance, bin_id=line_bin)
             moved = l.variance
-        elif st.by_bin:      # the no-bin line of a by-bin count: only the unbinned rows, none below zero
+        elif st.by_bin:      # the no-bin line of a by-bin count: only the unbinned rows, none below zero (checked above)
             loose = [r for r in await stock_rows.rows(db, l.part_id, st.location_id) if r.bin_id is None]
-            taken = await stock_rows.draw(db, l.part_id, st.location_id, -l.variance, allow_short=True, only=loose)
+            taken = await stock_rows.draw(db, l.part_id, st.location_id, -l.variance, only=loose)
             moved = -sum(q for _b, q in taken)
         else:
-            taken = await stock_rows.draw(db, l.part_id, st.location_id, -l.variance, allow_short=True)
+            taken = await stock_rows.draw(db, l.part_id, st.location_id, -l.variance)
             moved = -sum(q for _b, q in taken)
         # council M3: the cost layers follow the shelf. A shortage drains layers the way a write-off
         # does (FIFO / FEFO, locked); a surplus gets its own layer at the average cost. Before this
@@ -1460,13 +1564,74 @@ async def post_stocktake(
                              ref_type="stocktake", ref_id=st.id, created_by_id=current.id))
         adjusted += 1
     await _settle_counted_units(db, current, st)
+    warnings = await _fit_holds_to_shelf(db, current, st,
+                                         sorted({l.part_id for l in lines if l.variance and l.variance < 0}))
     st.status = "posted"
     st.posted_at = now_utc()
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "stocktake", st.id,
-                           f"Stocktake posted: {adjusted} adjustment(s)")
+                           f"Stocktake posted: {adjusted} adjustment(s)"
+                           + (f". {' '.join(warnings)}" if warnings else ""))
     await db.commit()
-    return {"ok": True, "adjustments": adjusted}
+    out = {"ok": True, "adjustments": adjusted}
+    if warnings:
+        out["warnings"] = warnings
+    return out
+
+
+async def _fit_holds_to_shelf(db, current, st: Stocktake, part_ids: list) -> list[str]:
+    """Follow-up of #207: a count that finds fewer units than are reserved used to leave
+    `qty_reserved` above on-hand, so the shelf showed negative free stock and every hold looked
+    covered while some of them could never be picked.
+
+    The count is not refused: it is what is physically on the shelf, and refusing it would leave the
+    book wrong with no way to correct it. Reservations already work this way — a hold can only be
+    placed on free stock (inventory.reserve), a transfer can't box held units, and a job can't take
+    another job's hold without override — so after a count the holds are trimmed to what is there,
+    the newest hold first (expired holds before live ones): the job that asked first keeps its
+    units. The trimmed amount is released with an `unreserve` movement naming the stocktake, and
+    the poster gets one sentence per product saying which jobs lost how many units (also on the
+    stocktake's feed event). Returns those sentences."""
+    from backend.models import Order, StockLevel, StockReservation
+    out: list[str] = []
+    now = now_utc()
+    for pid in part_ids:
+        avail, held = (await db.execute(select(
+            func.coalesce(func.sum(StockLevel.qty_available), 0),
+            func.coalesce(func.sum(StockLevel.qty_reserved), 0)).where(
+            StockLevel.part_id == pid, StockLevel.location_id == st.location_id))).one()
+        avail, held = max(float(avail or 0), 0.0), float(held or 0)
+        excess = held - avail
+        if excess <= 1e-9:
+            continue
+        holds = (await db.execute(select(StockReservation).where(
+            StockReservation.org_id == current.org_id, StockReservation.part_id == pid,
+            StockReservation.location_id == st.location_id, StockReservation.released == False)  # noqa: E712
+            .with_for_update().execution_options(populate_existing=True))).scalars().all()
+        holds = sorted(holds, key=lambda h: (not (h.expires_at and h.expires_at < now),
+                                             -(h.created_at or datetime.min).timestamp(), h.id))
+        left, cut = excess, []
+        for h in holds:
+            if left <= 1e-9:
+                break
+            take = min(float(h.qty or 0), left)
+            if take <= 1e-9:
+                continue
+            h.qty = q4(float(h.qty or 0) - take)
+            if float(h.qty) <= 1e-9:
+                h.released = True
+            left -= take
+            cut.append((h.order_id, take, float(h.qty)))
+        # the whole excess comes off the location's reserved (also any that no hold row explains)
+        await stock_rows.reserve(db, pid, st.location_id, -excess, ref_type="stocktake", ref_id=st.id)
+        name = (await db.execute(select(Part.name).where(Part.id == pid))).scalar_one_or_none() or "a product"
+        nums = dict((await db.execute(select(Order.id, Order.order_number).where(
+            Order.id.in_([o for o, _t, _k in cut if o] or [""])))).all())
+        who = ", ".join((f"job {nums.get(o) or '?'}" if o else "a hold with no job") + f" lost {t:g}"
+                        + (f" (keeps {k:g})" if k > 1e-9 else "") for o, t, k in cut) or "no hold named them"
+        out.append(f"Only {avail:g} of “{name}” counted but {held:g} were reserved, so {excess:g} "
+                   f"reserved unit(s) were released: {who}.")
+    return out
 
 
 async def _settle_counted_units(db, current, st: Stocktake) -> None:
@@ -1598,7 +1763,7 @@ async def list_stocktakes(
 # ── Build 91: stocktake depth ────────────────────────────────────────────────
 class ScanIn(BaseModel):
     code: str = Field(max_length=500)   # barcode, SKU, MPN, a unit serial — or a bin label
-    qty: float = 1                  # each scan adds this much (a blind count always adds one)
+    qty: Qty = 1                  # each scan adds this much (a blind count always adds one)
     bin_id: Optional[str] = None
     register_unknown: bool = False  # create a product for a code we don't recognise
 

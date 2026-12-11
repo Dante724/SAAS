@@ -33,8 +33,9 @@ async def test_my_work_when_tech_owns_every_open_job(client, tenant, db):
     await db.execute(insert(Device), devs)
     for oid, d in zip(ids, devs):
         await db.execute(update(Order).where(Order.id == oid).values(device_id=d["id"]))
-    await db.execute(insert(OrderLine), [dict(id=str(uuid.uuid4()), order_id=oid, kind="service",
-                                              line_type="labour", description="Fix", qty=1, unit_price=10,
+    await db.execute(insert(OrderLine), [dict(id=str(uuid.uuid4()), order_id=oid, org_id=me["org_id"],
+                                              kind="service", line_type="labour", description="Fix", qty=1,
+                                              unit_price=10,
                                               technician_id=me["id"]) for oid in ids])
     await db.commit()
 

@@ -1,10 +1,11 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import {
-  Check, X, Paperclip, Receipt, Download, MapPin, Clock, Phone, Star, ThumbsUp, ThumbsDown, ExternalLink,
+  Check, X, Paperclip, Receipt, Download, MapPin, Clock, Phone, Star, ThumbsUp, ThumbsDown, ExternalLink, Mail, Hourglass, Store,
 } from "lucide-react";
 import { safeFileHref, safeHttpHref } from "../lib/safeFileHref";
 import { buttonClass, IconButton } from "../components/Button";
 import EmptyState from "../components/EmptyState";
+import { symbolFor } from "../pages/orders/types";
 import PublicLayout, { accentFill, onColor, shopAccent, initials, publicCard, textareaCls, inputCls, fieldLabelCls } from "./PublicLayout";
 
 export { onColor, initials };
@@ -50,7 +51,7 @@ export type Track = {
   stages?: { label: string }[]; stage_index?: number; stopped?: boolean; awaiting_approval?: boolean;
   device?: string; asset_label?: string; complaint?: string; total?: number;
   amount_paid?: number; balance_due?: number; paid_in_full?: boolean;   // customer currency
-  total_converted?: number; fx_rate?: number; currency_symbol?: string;
+  total_converted?: number; fx_rate?: number; currency_symbol?: string; currency_code?: string;
   lines?: Line[]; recommendations?: Rec[]; updates?: Update[]; timeline?: TL[];
   custom_fields?: { label: string; value: string }[];   // fields the shop set to show on the portal
   invoice?: any; has_signature?: boolean; allow_messages?: boolean; messages_until?: string | null; can_new_request?: boolean; allow_recommend?: boolean;
@@ -83,7 +84,9 @@ export const money = (n: number, sym = "$") => {
 };
 const docTotal = (d: Track) => (d?.fx_rate && Number(d.fx_rate) !== 1
   ? (d.total_converted != null ? d.total_converted : (d.total || 0) * d.fx_rate) : (d?.total || 0));
-const fmtDoc = (d: Track) => money(docTotal(d), d?.currency_symbol || "$");
+const fmtDoc = (d: Track) => money(docTotal(d), docSymbol(d));
+// F12: the shop's own symbol (or its code's), never an assumed "$".
+const docSymbol = (d: Track) => d?.currency_symbol || symbolFor(d?.currency_code);
 // Paid / balance due, in plain words beside every total, so a settled job never reads as owed.
 export function PaidNote({ paid, balance, paidInFull, sym, className = "" }: {
   paid?: number; balance?: number; paidInFull?: boolean; sym: string; className?: string;
@@ -126,10 +129,17 @@ export function scheduleLines(from?: string | null, to?: string | null): { label
 // 144ct — sender label for the two-way message items in the updates feed
 const UPD_SENDER: Record<string, string> = { shop_message: "Shop", client_message: "You" };
 
+// Owner decision 8: 90 days after the job closed its link answers 410 with the shop's contact only.
+export type ExpiredLink = { shop: { name?: string | null; phone?: string | null; email?: string | null } };
+// Owner call F5: a shop the platform has paused answers 403 {off: true} with its contact only.
+export type OffShop = ExpiredLink;
+
 // Load one public document and keep it fresh: poll every 20s, pause while the tab is hidden.
 export function usePublicDoc(url: string) {
   const [d, setD] = useState<Track | null>(null);
   const [err, setErr] = useState(false);
+  const [expired, setExpired] = useState<ExpiredLink | null>(null);
+  const [off, setOff] = useState<OffShop | null>(null);
   const [updatedAt, setUpdatedAt] = useState<number>(0);
   const urlRef = useRef(url);
   urlRef.current = url;
@@ -138,15 +148,25 @@ export function usePublicDoc(url: string) {
     const at = urlRef.current;
     try {
       const r = await fetch(at);
+      if (r.status === 410) {
+        const body = await r.json().catch(() => null);
+        if (body?.expired && urlRef.current === at) { setExpired({ shop: body.shop || {} }); setD(null); return; }
+      }
+      if (r.status === 403) {
+        const body = await r.json().catch(() => null);
+        if (body?.off && urlRef.current === at) { setOff({ shop: body.shop || {} }); setD(null); return; }
+      }
       if (!r.ok) throw new Error();
       const data: Track = await r.json();
       if (urlRef.current !== at) return;   // the visitor moved on to another job meanwhile
       setD(data);
       setErr(false);
+      setExpired(null);
+      setOff(null);
       setUpdatedAt(Date.now());
     } catch { if (!silent && urlRef.current === at) setErr(true); }
   }
-  useEffect(() => { setD(null); setErr(false); load(); }, [url]);
+  useEffect(() => { setD(null); setErr(false); setExpired(null); setOff(null); load(); }, [url]);
   useEffect(() => {
     let id: ReturnType<typeof setInterval> | null = null;
     const start = () => { if (!id) id = setInterval(() => load(true), 20000); };
@@ -156,14 +176,16 @@ export function usePublicDoc(url: string) {
     document.addEventListener("visibilitychange", onVis);
     return () => { stop(); document.removeEventListener("visibilitychange", onVis); };
   }, []);
-  return { d, err, updatedAt, load };
+  return { d, err, expired, off, updatedAt, load };
 }
 
 export default function PublicTrack() {
   const token = location.pathname.split("/track/")[1]?.replace(/\/$/, "") || "";
   const api = "/api/public/track/" + token;
-  const { d, err, updatedAt, load } = usePublicDoc(api);
+  const { d, err, expired, off, updatedAt, load } = usePublicDoc(api);
 
+  if (expired) return <ExpiredTrack shop={expired.shop} />;
+  if (off) return <ShopOff shop={off.shop} />;
   if (err)
     return (
       <PublicLayout title="Track your repair">
@@ -175,6 +197,48 @@ export default function PublicTrack() {
     );
   if (!d) return <PublicLayout shop={null}><span className="sr-only" role="status">Loading…</span></PublicLayout>;
   return <TrackView d={d} updatedAt={updatedAt} api={api} extrasApi={api} reload={load} />;
+}
+
+// The shop's contact as buttons (call first), for the pages that can only send the customer to it.
+function ShopContact({ shop }: { shop: ExpiredLink["shop"] }) {
+  if (!shop.phone && !shop.email) return null;
+  return (
+    <div className="flex flex-wrap justify-center gap-2">
+      {shop.phone && <a href={`tel:${shop.phone}`} className={buttonClass("primary", "lg")}><Phone size={15} /> {shop.phone}</a>}
+      {shop.email && <a href={`mailto:${shop.email}`} className={buttonClass("secondary", "lg")}><Mail size={15} /> {shop.email}</a>}
+    </div>
+  );
+}
+
+// Owner call F5: the platform paused this shop. Never says why; points the customer to the shop.
+export function ShopOff({ shop }: { shop: OffShop["shop"] }) {
+  return (
+    <PublicLayout shop={{ name: shop.name || "Repair shop" }}>
+      <div className={publicCard}>
+        <EmptyState size="page" icon={<Store size={20} />} title="This shop isn't taking requests online right now"
+          body="Please contact the shop directly." action={<ShopContact shop={shop} />} />
+      </div>
+    </PublicLayout>
+  );
+}
+
+// The link ran out (90 days after the job closed): say so kindly and give the shop's contact.
+function ExpiredTrack({ shop }: { shop: ExpiredLink["shop"] }) {
+  const contact = (shop.phone || shop.email) && (
+    <div className="flex flex-wrap justify-center gap-2">
+      {shop.phone && <a href={`tel:${shop.phone}`} className={buttonClass("primary", "lg")}><Phone size={15} /> {shop.phone}</a>}
+      {shop.email && <a href={`mailto:${shop.email}`} className={buttonClass("secondary", "lg")}><Mail size={15} /> {shop.email}</a>}
+    </div>
+  );
+  return (
+    <PublicLayout shop={{ name: shop.name || "Repair shop" }}>
+      <div className={publicCard}>
+        <EmptyState size="page" icon={<Hourglass size={20} />} title="This link has expired"
+          body="Tracking links stop working some time after a repair is finished. If you need anything about this repair, please contact the shop."
+          action={contact || undefined} />
+      </div>
+    </PublicLayout>
+  );
 }
 
 // One job as the customer sees it: status, recommendations, estimate, updates, invoice,
@@ -287,7 +351,7 @@ export function TrackView({ d, updatedAt, api, extrasApi, reload, onResponded, t
   }
 
   const isEst = d.is_estimate === true;
-  const sym = d.currency_symbol || "$";
+  const sym = docSymbol(d);
   const accent = shopAccent(d.brand_color);
   const onAccent = onColor(accent);
   const fill = accentFill(accent);
@@ -626,6 +690,7 @@ export function TrackView({ d, updatedAt, api, extrasApi, reload, onResponded, t
               {fbResult ? (
                 <div>
                   <div className="flex items-center gap-2 text-base font-semibold text-ink-primary"><Check size={16} className="text-emerald-600" /> {fbResult.message}</div>
+                  {/* F22: every rater gets the link, whatever the score. Never gate it on the rating. */}
                   {safeHttpHref(fbResult.google_review_url) && (
                     <a href={safeHttpHref(fbResult.google_review_url)} target="_blank" rel="noopener" className={`${main} mt-3`} style={fill}>
                       <ExternalLink size={15} /> Leave a public review

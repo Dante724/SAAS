@@ -22,6 +22,7 @@ The rules:
 Callers commit; notify_payment_received() runs after the commit.
 """
 from datetime import datetime
+from typing import Optional
 
 from fastapi import HTTPException
 from sqlalchemy import case, select
@@ -32,7 +33,7 @@ from backend.services.invoicing import VOID_STATUSES, balance_due, invoice_order
 from backend.services.money import add_to_column, q2
 
 MONEY_IN = ("payment", "prepayment")
-_COPY = ("client_id", "method", "kind", "order_id", "account_id", "received_by_id", "shift_id",
+_COPY = ("org_id", "client_id", "method", "kind", "order_id", "account_id", "received_by_id", "shift_id",
          "reference", "provider_ref", "paid_at")
 
 
@@ -84,6 +85,44 @@ async def billed_on(db: AsyncSession, order_id: str, *, exclude_invoice_id: str 
         elif whole is None:
             whole = inv
     return whole, lines
+
+
+class AlreadyInvoiced(HTTPException):
+    """A whole-job invoice for a job that is already billed (F4). A 409, so a route that lets it
+    through answers like the other "already billed" refusals; bulk runs report it as a skip."""
+
+    def __init__(self, order: Order, inv: Invoice):
+        super().__init__(409, f"{order.order_number or 'This job'} is already billed on invoice "
+                              f"{inv.invoice_number}. Open that invoice instead.")
+        self.order_id, self.invoice_id = order.id, inv.id
+
+
+async def assert_unbilled(db: AsyncSession, order: Order) -> None:
+    """Raise AlreadyInvoiced when the job has a whole-job invoice or any billed line. Call it
+    under lock_order."""
+    whole, lines = await billed_on(db, order.id)
+    if whole or lines:
+        raise AlreadyInvoiced(order, whole or next(iter(lines.values())))
+
+
+async def not_invoiceable(db: AsyncSession, order: Order) -> str | None:
+    """Why a bulk "Create invoice" skips this job, or None. Read under lock_order. A closed
+    ("done") job stays invoiceable: that is the normal case."""
+    if order.is_estimate:
+        return "An estimate, not a work order: convert it first"
+    if order.archived:
+        return "Archived: restore it first"
+    from backend.models import OrderStatus
+    dropped = (await db.execute(select(OrderStatus.id).where(
+        OrderStatus.org_id == order.org_id, OrderStatus.key == order.status,
+        OrderStatus.record_type == "work_order", OrderStatus.status_group == "dropped").limit(1))).scalar()
+    if dropped:
+        return "Dropped: nothing to bill"
+    try:
+        await assert_unbilled(db, order)
+    except AlreadyInvoiced as e:
+        return e.detail
+    return None
 
 
 async def invoices_for_order(db: AsyncSession, order_id: str) -> list[Invoice]:
@@ -158,11 +197,20 @@ async def new_invoice(db: AsyncSession, *, org_id: str, orders: list[Order] = ()
                       issued_at: datetime | None = None, **extra) -> Invoice:
     """The one way an invoice is made. ``lines`` bills just those job lines (one job); otherwise
     each job in ``orders`` is billed whole. ``subtotal`` overrides the computed one (manual
-    invoices); percentages, when given, are turned into amounts on the final subtotal."""
+    invoices); percentages, when given, are turned into amounts on the final subtotal.
+
+    F4: a whole-job invoice is refused (AlreadyInvoiced) when a job already has a whole-job
+    invoice or any of its lines is billed. The check runs after the jobs are locked, so two
+    requests can't both pass it; the jobs are locked in id order, so two requests naming the same
+    jobs in different orders queue instead of deadlocking. Line-split invoices (``lines``) keep
+    their callers' per-line check (cash.create_sub_invoice, multi_asset)."""
     from backend.services.numbering import next_number
     orders = list(orders)
-    for o in orders:
+    for o in sorted(orders, key=lambda o: o.id):
         await lock_order(db, o.id)
+    if not lines:
+        for o in orders:
+            await assert_unbilled(db, o)
     inv = Invoice(invoice_number=await next_number(db, org_id, "invoice"), org_id=org_id,
                   order_id=orders[0].id if orders else None,
                   client_id=client_id or (orders[0].client_id if orders else None),
@@ -243,6 +291,13 @@ async def _credit(db: AsyncSession, inv: Invoice, amount: float) -> None:
         await freeze_lines(db, inv)
 
 
+async def _sync_plan_periods(db: AsyncSession, *, invoice_ids=(), order_ids=()) -> None:
+    """QA-5: a membership period billed on this invoice / job is marked paid with the payment
+    (the memberships list used to do it on every GET, for the whole shop, and commit)."""
+    from backend.services.memberships import sync_paid_by
+    await sync_paid_by(db, invoice_ids=invoice_ids, order_ids=order_ids)
+
+
 async def apply_order_money(db: AsyncSession, order: Order) -> float:
     """Put money held on the job (deposits, payments taken before it had an invoice for them) on
     its open invoices, oldest first, each up to its balance. Refunds not tied to an invoice come
@@ -280,6 +335,9 @@ async def apply_order_money(db: AsyncSession, order: Order) -> float:
         if not rows or applied >= pool:
             break
     await db.flush()
+    if applied:
+        await _sync_plan_periods(db, invoice_ids=[i.id for i in await invoices_for_order(db, order.id)],
+                                 order_ids=[order.id])
     return applied
 
 
@@ -311,6 +369,7 @@ async def apply_order_payment(db: AsyncSession, order: Order, amount: float, **f
     await db.flush()
     from backend.services.order_money import resync_write_off   # paid after dropping: less is written off
     await resync_write_off(db, order, fields.get("received_by_id"))
+    await _sync_plan_periods(db, invoice_ids=[p.invoice_id for p in out], order_ids=[order.id])
     return out
 
 
@@ -343,6 +402,7 @@ async def apply_payment_to_invoice(db: AsyncSession, inv: Invoice, amount: float
     from backend.services.order_money import resync_write_off   # paid after dropping: less is written off
     for o in orders:
         await resync_write_off(db, o, fields.get("received_by_id"))
+    await _sync_plan_periods(db, invoice_ids=[inv.id], order_ids=[o.id for o in orders])
     return out
 
 
@@ -362,6 +422,17 @@ async def freeze_lines(db: AsyncSession, inv: Invoice) -> None:
                                qty=l.qty, unit_price=l.unit_price, total=l.total))
             n += 1
     await db.flush()
+
+
+async def _take_off_paid(db: AsyncSession, inv: Invoice, amount: float) -> None:
+    """Lower an invoice's paid amount by `amount`, capped at what it holds. Re-review inventory N6:
+    the cap was read from the in-memory row, which a refund on another job sharing this invoice may
+    have lowered meanwhile (callers lock the job, not the invoice), so the decrement went below zero
+    and tripped ck_invoices_amount_paid_nonneg (a 500). The row is locked and re-read first: the
+    job's lock is already held, so this keeps the Order -> Invoice order."""
+    paid = (await db.execute(select(Invoice.amount_paid).where(Invoice.id == inv.id).with_for_update()
+                             .execution_options(populate_existing=True))).scalar_one()
+    await add_to_column(db, inv, "amount_paid", -min(float(amount), float(paid or 0)))
 
 
 async def release_payments(db: AsyncSession, inv: Invoice, amount: float, *, prefer_order: str | None = None) -> float:
@@ -384,7 +455,7 @@ async def release_payments(db: AsyncSession, inv: Invoice, amount: float, *, pre
             r.invoice_id = None
         left = q2(left - take)
     moved = q2(amount - left)
-    await add_to_column(db, inv, "amount_paid", -min(moved, float(inv.amount_paid or 0)))
+    await _take_off_paid(db, inv, moved)
     settle_status(inv)
     await db.flush()
     return moved
@@ -549,20 +620,37 @@ async def reverse_charge(db: AsyncSession, order: Order, charge_ref: str | None,
         if iid:
             inv = (await db.execute(select(Invoice).where(Invoice.id == iid))).scalar_one_or_none()
             if inv:
-                await add_to_column(db, inv, "amount_paid", -min(amt, float(inv.amount_paid or 0)))
+                await _take_off_paid(db, inv, amt)
                 settle_status(inv)
     await db.flush()
     return out
+
+
+async def _refuse_gift_card_money_as_cash(db: AsyncSession, order: Order, amount: float) -> None:
+    """FIN-09: what gift cards paid on a job goes back to the card (engage.return_to_gift_card),
+    never out of a cashbox: a cash refund is capped at the money the customer paid themselves."""
+    from backend.routers.engage import gift_card_paid
+    from backend.services.order_money import net_paid
+    by_card = await gift_card_paid(db, order.id)
+    if by_card <= 0:
+        return
+    own = q2(await net_paid(db, order.id) - by_card)
+    if q2(amount) > own + 0.005:
+        raise HTTPException(409, f"{by_card:.2f} of what this job was paid came from a gift card. That goes back "
+                                 f"to the card (Give back to gift card), not as cash: at most {max(own, 0):.2f} "
+                                 "can be refunded here.")
 
 
 async def refund_payments(db: AsyncSession, order: Order, amount: float, **fields) -> list[Payment]:
     """Money handed back on a job (a refund, a deposit given back, a deleted job), W3-C. It comes
     off money held on the job first, then off the job's invoices, newest first, each lowered by
     what it gives back — so an invoice never stays "paid" for money the customer has back. One
-    refund Payment per invoice it touches (invoice_id None = held money), all with one paid_at so
-    deleting the refund finds them together (refund_siblings). Caller commits."""
+    refund Payment per invoice it touches (invoice_id None = held money). Pass refund_id so voiding
+    the refund finds exactly these rows (refund_rows). Caller commits."""
     from sqlalchemy import func
     await lock_order(db, order.id)
+    if fields.get("method") != "gift_card":
+        await _refuse_gift_card_money_as_cash(db, order, amount)
     held_in, held_out = (float(x or 0) for x in (await db.execute(select(
         func.coalesce(func.sum(case((Payment.kind.in_(MONEY_IN), Payment.amount), else_=0)), 0),
         func.coalesce(func.sum(case((Payment.kind == "refund", func.abs(Payment.amount)), else_=0)), 0))
@@ -595,21 +683,48 @@ async def refund_payments(db: AsyncSession, order: Order, amount: float, **field
     return out
 
 
-async def refund_siblings(db: AsyncSession, pay: Payment) -> list[Payment]:
-    """Every Payment one refund_payments() call wrote, given one of them."""
-    return list((await db.execute(select(Payment).where(
-        Payment.order_id == pay.order_id, Payment.kind == "refund", Payment.paid_at == pay.paid_at,
-        Payment.account_id == pay.account_id))).scalars().all()) if pay.order_id else [pay]
+async def refund_rows(db: AsyncSession, refund, first: Optional[Payment] = None) -> list[Payment]:
+    """The live refund Payment rows a Refund wrote (audit DB-11): every row carrying its id. Rows
+    written before payments carried refund_id are found from ``first`` (the refund's own row, by
+    its payment_id or the caller's legacy match), plus the unlinked rows refund_payments() wrote
+    with it (same job, cashbox and paid_at) — matched only among unlinked rows, so another
+    refund's linked rows are never taken."""
+    linked = list((await db.execute(select(Payment).where(
+        Payment.refund_id == refund.id, Payment.kind == "refund"))).scalars().all())
+    if linked:
+        return linked
+    if first is None and refund.payment_id:
+        first = (await db.execute(select(Payment).where(
+            Payment.id == refund.payment_id))).scalar_one_or_none()
+    if first is None or first.kind != "refund" or first.refund_id is not None:
+        return []
+    if not first.order_id:
+        return [first]
+    rows = list((await db.execute(select(Payment).where(
+        Payment.order_id == first.order_id, Payment.kind == "refund", Payment.refund_id.is_(None),
+        Payment.paid_at == first.paid_at, Payment.account_id == first.account_id))).scalars().all())
+    # two legacy refunds written in the same second match each other's rows: unless the matches
+    # add up to exactly this refund, take only its own row rather than void someone else's money
+    if abs(sum(float(p.amount or 0) for p in rows) - float(refund.amount or 0)) > 0.005:
+        return [first]
+    return rows
 
 
-async def unrefund_payment(db: AsyncSession, pay: Payment) -> None:
-    """A refund Payment is deleted (the refund was voided): its invoice counts the money again."""
+async def void_refund_payment(db: AsyncSession, pay: Payment, voided_by_id: Optional[str]) -> None:
+    """A refund Payment is voided (its refund was voided), never deleted (audit DB-11): the row
+    stays on record with who and when, every read leaves it out (db/soft_void.py), and its
+    invoice counts the money again."""
+    if pay.voided_at is not None:
+        return
     if pay.invoice_id:
         inv = (await db.execute(select(Invoice).where(Invoice.id == pay.invoice_id))).scalar_one_or_none()
         if inv is not None and (inv.status or "") not in VOID_STATUSES:
             await add_to_column(db, inv, "amount_paid", float(pay.amount or 0))
             settle_status(inv)
-    await db.delete(pay)
+    from backend.services.dates import now_utc
+    pay.voided_at = now_utc()
+    pay.voided_by_id = voided_by_id
+    await db.flush()
 
 
 async def notify_payment_received(db: AsyncSession, org_id: str, order_ids, actor_id: str | None = None) -> None:

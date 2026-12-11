@@ -46,9 +46,26 @@ async def rows(db, part_id: str, location_id: str, *, lock: bool = False) -> lis
 
 
 async def totals(db, part_id: str, location_id: str) -> tuple[float, float]:
-    """(available, reserved) at the location, over every bin."""
+    """(available, reserved) at the location, over every bin.
+
+    Wave 4 (follow-up of re-review N3): `available` counts only the rows the person on the request
+    can reach — the same rows `draw` may take from — so an availability check can't promise units
+    in a warehouse they can't touch (the draw then fell short: a hold on stock nobody could pick,
+    a sale told "stock changed, retry", a job line silently pending past `can_add_without_stock`).
+    `reserved` stays the whole location's: holds are per location, not per warehouse, so free
+    stock (available - reserved) errs on the safe side. A location they reach nothing at is a 403,
+    as in `draw`. No person (background jobs) = every row."""
+    from backend.services import warehouses as _wh
+    reach = await _wh.reach(db)
+    avail_col = StockLevel.qty_available
+    if reach is not None:
+        # nothing at this location is theirs: the same 403 a draw gives (not "only 0 here")
+        if not (reach.touches(location_id) if isinstance(reach, _wh.Reach) else _wh.reachable(reach, location_id)):
+            raise await _wh.deny(db, location_id)
+        from sqlalchemy import case
+        avail_col = case((_wh.reach_clause(reach), StockLevel.qty_available), else_=0)
     avail, res = (await db.execute(select(
-        func.coalesce(func.sum(StockLevel.qty_available), 0),
+        func.coalesce(func.sum(avail_col), 0),
         func.coalesce(func.sum(StockLevel.qty_reserved), 0)).where(
         StockLevel.part_id == part_id, StockLevel.location_id == location_id))).one()
     return float(avail or 0), float(res or 0)
@@ -128,31 +145,39 @@ async def warehouse_for(db, location_id: str, bin_id: Optional[str] = None) -> O
 async def add(db, part_id: str, location_id: str, qty: float, *, bin_id: Optional[str] = None,
               warehouse_id: Optional[str] = None) -> StockLevel:
     """Add `qty` (may be negative for a correction the caller has checked) to the exact row."""
+    warehouse_id = await _check_reach(db, location_id, warehouse_id, bin_id=bin_id)
     row = await row_for(db, part_id, location_id, bin_id, create=True, warehouse_id=warehouse_id)
     await _bump(db, row, "qty_available", qty)
     return row
 
 
 async def draw(db, part_id: str, location_id: str, qty: float, *, bin_id: Optional[str] = None,
-               allow_short: bool = False, only: Optional[list[StockLevel]] = None) -> list[tuple[Optional[str], float]]:
+               only: Optional[list[StockLevel]] = None) -> list[tuple[Optional[str], float]]:
     """Take `qty` out of the location. Returns [(bin_id, taken), …] in the order taken.
 
     Each row is decremented by a guarded UPDATE (`qty_available >= take`), so two requests drawing
     at once can't push a bin negative; a lost race re-reads and tries again. When the rows don't
-    hold enough: `NotEnoughStock` (nothing is changed), or with `allow_short` the rest is taken
-    from the unbinned row, which may go negative — the old behaviour of paths that never checked.
-    `only` limits the draw to the given rows (a warehouse's rows, for stock documents)."""
+    hold enough: `NotEnoughStock` (nothing is changed). On-hand never goes below zero (audit DB-07:
+    a CHECK on stock_levels; the old `allow_short`, which booked the shortfall as negative stock on
+    the unbinned row, had no caller left and is gone). `only` limits the draw to the given rows (a warehouse's rows, for stock documents)."""
     if qty <= _EPS:
         return []
+    from backend.services import warehouses as _wh
+    reach = await _wh.reach(db)
+    if reach is not None and not (reach.touches(location_id) if isinstance(reach, _wh.Reach)
+                                  else _wh.reachable(reach, location_id)):
+        raise await _wh.deny(db, location_id)
     for _attempt in range(5):
         candidates = only if only is not None else await rows(db, part_id, location_id)
         if only is not None:
             for r in candidates:
                 await db.refresh(r, attribute_names=["qty_available"])
+        if reach is not None:      # re-review N3: only the warehouses this person can reach
+            candidates = [r for r in candidates if _wh.reachable(reach, r.location_id, r.warehouse_id)]
         if bin_id:
             candidates = sorted(candidates, key=lambda r: r.bin_id != bin_id)
         have = sum(max(r.qty_available or 0, 0) for r in candidates)
-        if have + _EPS < qty and not allow_short:
+        if have + _EPS < qty:
             raise NotEnoughStock(have, qty)
         plan, left = [], qty
         for r in candidates:
@@ -179,31 +204,34 @@ async def draw(db, part_id: str, location_id: str, qty: float, *, bin_id: Option
             continue
         for r, _take in done:
             await db.refresh(r, attribute_names=["qty_available"])
-        out = [(r.bin_id, take) for r, take in done]
-        if left > _EPS and allow_short:
-            main = await row_for(db, part_id, location_id, None, create=True)
-            await _bump(db, main, "qty_available", -left)
-            out.append((None, left))
-        return out
-    if allow_short:      # kept losing races: the caller allowed a shortfall, so book it on the main row
-        main = await row_for(db, part_id, location_id, None, create=True)
-        await _bump(db, main, "qty_available", -qty)
-        return [(None, qty)]
+        return [(r.bin_id, take) for r, take in done]
     raise NotEnoughStock(0, qty)
 
 
-async def reserve(db, part_id: str, location_id: str, delta: float) -> None:
+async def reserve(db, part_id: str, location_id: str, delta: float, *,
+                  ref_type: Optional[str] = None, ref_id: Optional[str] = None) -> None:
     """Hold (`delta` > 0) or release (`delta` < 0) stock at the location. A release never takes
-    reserved below zero."""
-    if delta > 0:
-        main = await row_for(db, part_id, location_id, None, create=True)
+    reserved below zero. Audit Q1: the change is logged as a zero-qty `reserve` / `unreserve`
+    movement (on-hand doesn't move, so the movement ledger still sums to the shelf), naming the
+    document behind it when the caller gives one."""
+    from backend.models import StockMovement
+    if delta > 0:     # a release is always allowed: it only frees what someone else held
+        # Wave 4: a limited person's hold sits on a row they can reach (their warehouse's unbinned
+        # row), not on whichever unbinned row is largest — that was often another warehouse's, so
+        # the hold was refused although the units it is checked against are theirs.
+        target = await _check_reach(db, location_id, None)
+        main = await row_for(db, part_id, location_id, None, create=True, warehouse_id=target)
+        await _check_reach(db, location_id, main.warehouse_id)
         await _bump(db, main, "qty_reserved", delta)
+        db.add(StockMovement(part_id=part_id, location_id=location_id, warehouse_id=main.warehouse_id,
+                             movement_type="reserve", qty=0, ref_type=ref_type, ref_id=ref_id,
+                             created_by_id=db.info.get("actor_id")))
         return
-    left = -delta
+    want = left = -delta
     for _attempt in range(5):
         for r in await rows(db, part_id, location_id):
             if left <= _EPS:
-                return
+                break
             await db.refresh(r, attribute_names=["qty_reserved"])
             take = min(max(r.qty_reserved or 0, 0), left)
             if take <= _EPS:
@@ -217,7 +245,10 @@ async def reserve(db, part_id: str, location_id: str, delta: float) -> None:
                 await db.refresh(r, attribute_names=["qty_reserved"])
                 left -= take
         if left <= _EPS:
-            return
+            break
+    if want - max(left, 0) > _EPS:
+        db.add(StockMovement(part_id=part_id, location_id=location_id, movement_type="unreserve", qty=0,
+                             ref_type=ref_type, ref_id=ref_id, created_by_id=db.info.get("actor_id")))
 
 
 async def check_bin(db, org_id: str, location_id: str, bin_id: str):
@@ -242,6 +273,34 @@ async def default_bin(db, org_id: str, location_id: str) -> Optional[str]:
         Warehouse.org_id == org_id, Warehouse.location_id == location_id, Warehouse.kind == "product",
         Warehouse.deleted_at.is_(None), StorageBin.active == True,  # noqa: E712
         StorageBin.location_id == location_id).order_by(Warehouse.is_default.desc()))).scalars().first()
+
+
+async def _check_reach(db, location_id: Optional[str], warehouse_id: Optional[str] = None, *,
+                       bin_id: Optional[str] = None) -> Optional[str]:
+    """Audit SEC-04: every stock change checks the warehouse scope of the person on the request
+    (none for background jobs), here rather than in each of the many routes that move stock.
+
+    Re-review N3: the check is per warehouse. Stock added with no warehouse named lands in the
+    bin's warehouse, else the location's default one, else (for someone who can reach only
+    another warehouse at the location) the warehouse they can reach. Returns the warehouse the
+    row should be in (None = leave it to `row_for`, unchanged for unrestricted people)."""
+    from backend.services import warehouses as _wh
+    reach = await _wh.reach(db)
+    if reach is None:
+        return warehouse_id
+    if not isinstance(reach, _wh.Reach) or location_id in reach.locations:
+        await _wh.require_reach(db, location_id, warehouse_id)
+        return warehouse_id
+    target = warehouse_id or await warehouse_for(db, location_id, bin_id)
+    if target is not None and not _wh.reachable(reach, location_id, target) and not warehouse_id and not bin_id:
+        from backend.models import Warehouse
+        mine = (await db.execute(select(Warehouse.id).where(
+            Warehouse.location_id == location_id, Warehouse.kind == "product", Warehouse.deleted_at.is_(None),
+            Warehouse.id.in_(list(reach.warehouses) or [""])).order_by(Warehouse.created_at))).scalars().first()
+        target = mine or target
+    if not _wh.reachable(reach, location_id, target):
+        raise await _wh.deny(db, location_id, target if warehouse_id or bin_id else None)
+    return target
 
 
 async def _bump(db, row: StockLevel, attr: str, delta: float) -> None:

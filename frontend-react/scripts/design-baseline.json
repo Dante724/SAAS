@@ -108,7 +108,7 @@
     "text-px": 10
   },
   "pages/orders/ClientDrawer.tsx": {
-    "text-px": 15
+    "text-px": 14
   },
   "pages/orders/ConversationPanel.tsx": {
     "text-px": 4
@@ -120,7 +120,7 @@
     "text-px": 2
   },
   "pages/orders/JobTasks.tsx": {
-    "text-px": 3
+    "text-px": 2
   },
   "pages/orders/KitGroupHeader.tsx": {
     "text-px": 7
@@ -209,14 +209,8 @@
   "pages/settings/TeamSettings.tsx": {
     "text-px": 6
   },
-  "pages/settings/TemplateEditorDrawer.tsx": {
-    "text-px": 19
-  },
   "pages/settings/WebhooksSettings.tsx": {
     "text-px": 3
-  },
-  "pages/tasks/TasksHub.tsx": {
-    "text-px": 13
   },
   "pages/timesheets/BayChecklist.tsx": {
     "text-px": 7

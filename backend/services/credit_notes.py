@@ -30,6 +30,16 @@ STATUSES = ("draft", "issued", "canceled")
 _HUNDRED = Decimal(100)
 
 
+def drop_lines(cn: CreditNote) -> None:
+    """Delete a DRAFT's lines (issued notes are never edited or deleted)."""
+    from sqlalchemy.orm import object_session
+    sess = object_session(cn)
+    for line in list(cn.lines):
+        if sess is not None and line in sess:
+            sess.delete(line)
+    cn.lines.clear()
+
+
 def line_amounts(qty, unit_price, tax_rate) -> tuple[Decimal, Decimal, Decimal]:
     """(net, tax, total) for one line, each rounded half-up to the cent."""
     net = d2(Decimal(str(qty or 0)) * Decimal(str(unit_price or 0)))
@@ -38,8 +48,9 @@ def line_amounts(qty, unit_price, tax_rate) -> tuple[Decimal, Decimal, Decimal]:
 
 
 def build_lines(cn: CreditNote, lines: list[dict]) -> None:
-    """Replace a draft's lines and recompute its totals."""
-    cn.lines.clear()
+    """Replace a draft's lines and recompute its totals. The old lines are deleted explicitly:
+    CreditNote.lines has no delete-orphan cascade (audit DB-12)."""
+    drop_lines(cn)
     sub = tax_total = Decimal(0)
     for i, l in enumerate(lines):
         net, tax, total = line_amounts(l.get("qty"), l.get("unit_price"), l.get("tax_rate"))
@@ -77,6 +88,14 @@ async def issue(db: AsyncSession, cn: CreditNote, actor_id: str | None) -> None:
         raise HTTPException(422, "Add at least one line with an amount before issuing")
     inv = None
     if cn.invoice_id:
+        # PR C1 (H4): the invoice's jobs are locked first, Order -> Invoice, the order refunds take,
+        # so a refund and a credit note on the same job can't both pay the same money back.
+        from backend.services.invoice_money import lock_order
+        peek = (await db.execute(select(Invoice).where(
+            Invoice.id == cn.invoice_id, Invoice.org_id == cn.org_id))).scalar_one_or_none()
+        oids = sorted(await invoice_order_ids(db, peek)) if peek is not None else []
+        for oid in oids:
+            await lock_order(db, oid)
         inv = await lock_invoice(db, cn.org_id, cn.invoice_id)
         if (inv.status or "") in VOID_STATUSES:
             raise HTTPException(409, "That invoice was cancelled, so it can't be credited")
@@ -86,6 +105,11 @@ async def issue(db: AsyncSession, cn: CreditNote, actor_id: str | None) -> None:
         room = creditable(inv)
         if total > room:
             raise HTTPException(422, f"This credit note is more than the invoice still allows ({room})")
+        if oids:
+            left = await _left_on_jobs(db, oids)
+            if total > left:
+                raise HTTPException(422, f"This would credit more than the customer still has on this job "
+                                         f"({left}). Part of it was already refunded.")
     elif not cn.client_id:
         raise HTTPException(422, "A credit note needs a client or an invoice")
     cn.number = await next_number(db, cn.org_id, "credit_note")
@@ -102,6 +126,18 @@ async def issue(db: AsyncSession, cn: CreditNote, actor_id: str | None) -> None:
     await post_contact_ledger(db, cn.org_id, cn.client_id, "credit_note", float(-total),
                               note=f"Credit note {cn.number} ({what})", ref_type="credit_note",
                               ref_id=cn.id, created_by_id=actor_id)
+
+
+async def _left_on_jobs(db: AsyncSession, order_ids: list) -> Decimal:
+    """What a credit note can still give back on these jobs: each job's total (a refund that gave
+    money back already lowered it) less what was written off and what was already credited."""
+    from backend.models import Order
+    from backend.services.order_money import credited
+    left = Decimal("0")
+    for o in (await db.execute(select(Order).where(Order.id.in_(order_ids)))).scalars():
+        left += max(Decimal("0"), d2(o.total or 0) - d2(getattr(o, "written_off", 0) or 0)
+                    - d2(await credited(db, o.id)))
+    return d2(left)
 
 
 async def invoice_order_ids(db: AsyncSession, inv: Invoice) -> set:

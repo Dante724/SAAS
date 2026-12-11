@@ -22,7 +22,8 @@ import { Badge } from "../../components/Card";
 import { theadRowClass } from "../../components/Table";
 
 type Tab = "cashboxes" | "overview" | "pnl" | "reconcile" | "balances" | "refunds" | "payroll";
-type Account = { id: string; name?: string; balance?: number; payment_option?: string; is_virtual?: boolean };
+type Account = { id: string; name?: string; balance?: number; payment_option?: string; is_virtual?: boolean; currency_code?: string | null; currency_symbol?: string | null };
+type Unconverted = { code: string; symbol: string; amount: number };
 type Balance = { id: string; name?: string; phone?: string; balance?: number };
 
 // A raw API value ("high", "draft") as a sentence-case label ("High", "Draft").
@@ -144,10 +145,15 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
   }, [tab]);
 
   const accounts: Account[] = cash?.accounts || [];
+  const unconverted: Unconverted[] = cash?.unconverted || [];
 
   // Each KPI jumps to the Finance tab that explains it; Outstanding opens the Invoices page.
   const kpiStats: SummaryStat[] = [
-    { label: "Cash and bank now", value: money(cash?.total_cash), onClick: () => setTab(can("can_view_cashbox") ? "cashboxes" : "balances") },
+    // Foreign tills are converted with their stored rate on the server; one with no rate is
+    // left out of the total and named here, never counted as home money.
+    { label: "Cash and bank now", value: money(cash?.total_cash),
+      hint: unconverted.length ? `Not included, no exchange rate: ${unconverted.map((u) => money(u.amount, u.symbol)).join(", ")}. Add a rate in Settings › Currencies.` : undefined,
+      onClick: () => setTab(can("can_view_cashbox") ? "cashboxes" : "balances") },
     { label: "Sales", value: money(fin?.total_revenue), hint: "Sales after returns and refunds. Money collected is under Paid on Home.", onClick: () => setTab("pnl") },
     { label: "Still owed to you", value: money(fin?.total_outstanding), onClick: () => navigate("/invoices") },
     { label: "Expenses", value: money(fin?.total_expenses), onClick: () => setTab("pnl") },
@@ -181,7 +187,7 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
               {accounts.map((a) => (
                 <div key={a.id} className="px-5 py-3 flex items-center justify-between text-xs">
                   <div className="flex items-center gap-2.5"><div className="w-8 h-8 rounded-lg bg-blue-50 text-primary flex items-center justify-center"><M n={a.payment_option === "cash" ? "payments" : a.payment_option === "card" ? "credit_card" : "account_balance"} c="text-sm" /></div><span className="font-bold text-ink-primary">{a.name}</span>{a.is_virtual && <span className="text-[11px] px-1.5 py-0.5 rounded bg-slate-100 text-ink-tertiary font-bold ">Virtual</span>}</div>
-                  <span className="tabular-nums font-bold text-ink-primary">{money(a.balance)}</span>
+                  <span className="tabular-nums font-bold text-ink-primary">{money(a.balance, a.currency_symbol || undefined)}</span>
                 </div>
               ))}
             </div>

@@ -15,11 +15,18 @@ import { fmtServerTime } from "../../lib/serverTime";
 import { loadFailed } from "../../lib/notice";
 import { buttonClass } from "../../components/Button";
 import { theadRowClass } from "../../components/Table";
+import NeedsReviewList, { flaggedFrom, type Flagged } from "./NeedsReviewList";
+import { Badge } from "../../components/Card";
 
 // Timesheets — React port of legacy timesheets.js. Per-employee grid + approve,
 // manual entry add/void/reopen, and a live "who's on the clock" roster.
 // Endpoints: /timeclock/timesheet, /timesheet/approve, /entries(+/{id}, /reopen), /roster.
-type Entry = { id: string; started_at?: string; ended_at?: string; order_number?: string; category?: string; duration_min?: number; billable?: boolean; state?: string; note?: string };
+type Entry = {
+  id: string; started_at?: string; ended_at?: string; order_number?: string; category?: string; duration_min?: number; billable?: boolean; state?: string; note?: string;
+  // PR D: a Request is time the person logged or changed themself (or the API's), waiting for a manager.
+  request?: boolean; request_reason?: string | null; created_by_name?: string | null; self_approved?: boolean;
+  original_started_at?: string | null; original_ended_at?: string | null;
+};
 type Sheet = { total_hours?: number; straight_hours?: number; overtime_hours?: number; billable_sec?: number; utilization?: number; labor_cost?: number; entry_count?: number; approved_count?: number; entries?: Entry[] };
 
 function weekAgo() { const d = new Date(); d.setDate(d.getDate() - 6); return isoDate(d); }
@@ -28,6 +35,18 @@ const STATE_LABEL: Record<string, string> = { logged: "Logged", running: "Runnin
 const hm = (min?: number) => { const m = Math.round(min || 0); return `${Math.floor(m / 60)}h ${m % 60}m`; };
 // Hours as "Xh Ym" (0.0111h → "0h 1m"), never a long decimal. Negative values keep their sign.
 const hrs = (h?: number | null) => { const v = Number(h) || 0; return `${v < 0 ? "-" : ""}${hm(Math.abs(v) * 60)}`; };
+const clock = (iso?: string | null) => (iso ? new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "");
+
+/** The grey line under an entry: who added it, why, and what the clock said before a hand edit. */
+export function entryNote(e: Entry): string {
+  const bits: string[] = [];
+  if (e.created_by_name) bits.push(`Added by ${e.created_by_name}`);
+  else if (e.self_approved) bits.push("Self-approved");
+  if (e.request_reason) bits.push(`"${e.request_reason}"`);
+  const moved = e.original_started_at && (e.original_started_at !== e.started_at || e.original_ended_at !== e.ended_at);
+  if (moved) bits.push(`Clock said ${clock(e.original_started_at)}–${clock(e.original_ended_at)}`);
+  return bits.join(" · ");
+}
 
 export default function TimesheetsHub() {
   const [topTab, setTopTab] = useState<"timesheet" | "hours">("timesheet");
@@ -42,6 +61,8 @@ export default function TimesheetsHub() {
   const [sched, setSched] = useState<any[] | null>(null);
   const [cmp, setCmp] = useState<any | null>(null);
   const [addSched, setAddSched] = useState(false);
+  // Decision 6: what a refused approval says needs a manager's review first (null = nothing).
+  const [review, setReview] = useState<{ key: number; items: Flagged[] } | null>(null);
   const flash = (m: string) => { setToast(m); setTimeout(() => setToast(null), 1800); };
 
   useEffect(() => { api.get<any>("/staff/employees").then((r) => { const it = r.items || r || []; setEmps(it); if (it[0] && !empId) setEmpId(it[0].id); }).catch(loadFailed("the staff list")); }, []);
@@ -57,7 +78,11 @@ export default function TimesheetsHub() {
   useEffect(() => { loadSched(); }, [empId, from, to]); // eslint-disable-line
   async function delSched(id: string) { try { await api.del(`/schedules/${id}`); loadSched(); } catch (e: any) { flash(e.message); } }
 
-  async function approve() { try { await api.post("/timeclock/timesheet/approve", { employee_id: empId, date_from: from, date_to: to }); flash("Timesheet approved"); load(); } catch (e: any) { flash(e.message); } }
+  async function approve() {
+    try { await api.post("/timeclock/timesheet/approve", { employee_id: empId, date_from: from, date_to: to }); setReview(null); flash("Timesheet approved"); load(); }
+    catch (e: any) { const f = flaggedFrom(e); if (f) setReview({ key: Date.now(), items: f }); else flash(e.message); }
+  }
+  useEffect(() => { setReview(null); }, [empId, from, to]);
   async function voidEntry(id: string) { if (!(await confirmDialog("Void this entry?", { danger: true, confirmLabel: "Void" }))) return; try { await api.del(`/timeclock/entries/${id}`); load(); } catch (e: any) { flash(e.message); } }
   async function reopen(id: string) { try { await api.post(`/timeclock/entries/${id}/reopen`, {}); load(); } catch (e: any) { flash(e.message); } }
 
@@ -80,6 +105,8 @@ export default function TimesheetsHub() {
           <div><label className="block text-[11px] font-bold text-ink-tertiary mb-1">To</label><DateField mode="date" value={to} onChange={setTo} className="w-40" /></div>
         </div>
 
+        {review && <NeedsReviewList key={review.key} items={review.items} onDone={() => { setReview(null); flash("All reviewed. Approve the range again."); load(); }} />}
+
         {/* summary */}
         <PageSummary stats={[
           { label: "Hours worked", value: hrs(sheet?.total_hours) },
@@ -101,9 +128,11 @@ export default function TimesheetsHub() {
                 {sheet?.entries?.map((e) => (
                   <tr key={e.id}>
                     <td className="py-2.5 px-4 text-ink-secondary">{fmtServerTime(e.started_at) || "—"}</td>
-                    <td className="py-2.5 px-4 font-semibold text-ink-primary">{e.order_number || e.category || "—"}{e.billable ? "" : <span className="ml-1 text-[11px] text-ink-tertiary">Not billable</span>}</td>
+                    <td className="py-2.5 px-4 font-semibold text-ink-primary">{e.order_number || e.category || "—"}{e.billable ? "" : <span className="ml-1 text-[11px] text-ink-tertiary">Not billable</span>}
+                      {entryNote(e) && <div className="mt-0.5 text-2xs font-medium text-ink-tertiary">{entryNote(e)}</div>}</td>
                     <td className="py-2.5 px-4 text-right tabular-nums">{hm(e.duration_min)}</td>
-                    <td className="py-2.5 px-4"><span className={`text-[11px]  font-bold px-1.5 py-0.5 rounded ${e.state === "approved" ? "bg-emerald-100 text-emerald-700" : e.state === "running" ? "bg-blue-100 text-primary" : "bg-slate-100 text-ink-secondary"}`}>{STATE_LABEL[e.state || "logged"] || (e.state ? e.state.charAt(0).toUpperCase() + e.state.slice(1).replace(/_/g, " ") : "")}</span></td>
+                    <td className="py-2.5 px-4"><span className={`text-[11px]  font-bold px-1.5 py-0.5 rounded ${e.state === "approved" ? "bg-emerald-100 text-emerald-700" : e.state === "running" ? "bg-blue-100 text-primary" : "bg-slate-100 text-ink-secondary"}`}>{STATE_LABEL[e.state || "logged"] || (e.state ? e.state.charAt(0).toUpperCase() + e.state.slice(1).replace(/_/g, " ") : "")}</span>
+                      {e.request && <Badge size="sm" className="ml-1.5">Request</Badge>}</td>
                     <td className="py-2.5 px-4 text-right whitespace-nowrap">{e.state === "approved" ? <button onClick={() => reopen(e.id)} className="text-primary font-semibold">Reopen</button> : <button onClick={() => voidEntry(e.id)} className="text-rose-600 font-semibold">Void</button>}</td>
                   </tr>
                 ))}
@@ -166,13 +195,13 @@ export default function TimesheetsHub() {
 }
 
 function ManualEntryDrawer({ employees, defaultEmp, onClose, onDone }: { employees: { id: string; name: string }[]; defaultEmp: string; onClose: () => void; onDone: () => void }) {
-  const [f, setF] = useState<any>({ employee_id: defaultEmp, category: "job", started_at: isoDateTimeLocal(), duration_min: 60, billable: true, note: "" });
+  const [f, setF] = useState<any>({ employee_id: defaultEmp, category: "job", started_at: isoDateTimeLocal(), duration_min: 60, billable: true, note: "", reason: "" });
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
   const set = (k: string, v: any) => setF((s: any) => ({ ...s, [k]: v }));
   async function save() {
     if (!f.started_at) { setErr("Start time is required"); return; }
     setBusy(true); setErr(null);
-    try { await api.post("/timeclock/entries", { employee_id: f.employee_id, category: f.category, started_at: new Date(f.started_at).toISOString(), duration_min: Number(f.duration_min) || 0, billable: f.billable, note: f.note || null }); onDone(); }
+    try { await api.post("/timeclock/entries", { employee_id: f.employee_id, category: f.category, started_at: new Date(f.started_at).toISOString(), duration_min: Number(f.duration_min) || 0, billable: f.billable, note: f.note || null, reason: f.reason.trim() || null }); onDone(); }
     catch (e: any) { setErr(e.message || "Could not add"); setBusy(false); }
   }
   const fld = "glass-input rounded-lg px-3 py-2 text-sm w-full";
@@ -192,6 +221,8 @@ function ManualEntryDrawer({ employees, defaultEmp, onClose, onDone }: { employe
           <div><label className={lbl}>Started at</label><DateField mode="datetime" value={f.started_at} onChange={(v) => set("started_at", v)} /></div>
           <label className="flex items-center gap-2 text-xs font-medium text-ink-secondary"><input type="checkbox" checked={f.billable} onChange={(e) => set("billable", e.target.checked)} className="accent-primary" />Billable</label>
           <div><label className={lbl}>Note</label><textarea value={f.note} onChange={(e) => set("note", e.target.value)} rows={2} className={fld} /></div>
+          <div><label htmlFor="me-reason" className={lbl}>Why are you adding this?</label><input id="me-reason" value={f.reason} onChange={(e) => set("reason", e.target.value)} maxLength={500} placeholder="e.g. forgot to start the timer" className={fld} />
+            <p className="mt-1 text-2xs text-ink-tertiary">Time you add for yourself waits for a manager to confirm it.</p></div>
         </div>
         <div className="px-5 py-4 border-t border-slate-200 flex justify-start gap-2"><button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Add entry"}</button><button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button></div>
       </div>

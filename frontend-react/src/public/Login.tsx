@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { ago } from "../components/DeviceList";
 import { safeNext } from "../lib/safeNext";
+import { clearCurrencySymbol } from "../pages/orders/types";
 import { ArrowLeft, Eye, EyeOff } from "lucide-react";
 import Button from "../components/Button";
 import { AuthShell, Field, FootLink, Notice, Submit, inputCls as input } from "./authUi";
@@ -44,6 +45,7 @@ export default function Login() {
 
   function finish(token: string) {
     localStorage.setItem("ros_tok", token);
+    clearCurrencySymbol();   // F12: the next shop's symbol comes from its own /me
     window.location.replace(safeNext(window.location.search));   // same-site ?next= only (Tekly Go)
   }
 
@@ -83,7 +85,9 @@ export default function Login() {
       if (r.status === 401 && r.headers.get("X-MFA-Required") === "1") {
         const retry = step === "code";
         setStep("code"); setCode(""); setBusy(false);
-        setErr(retry ? "That code didn't work. Try the newest code, or a recovery code." : null);
+        // The server says how many tries are left before a short wait (PR B lockout).
+        const said = typeof j.detail === "string" && /tries? left/.test(j.detail) ? j.detail : null;
+        setErr(retry ? said || "That code didn't work. Try the newest code, or a recovery code." : null);
         return;
       }
       if (r.status === 409 && r.headers.get("X-Session-Limit") === "1" && j?.detail?.limit_token) {
@@ -91,7 +95,7 @@ export default function Login() {
         setPick(""); setStep("limit"); setBusy(false);
         return;
       }
-      if (r.status === 429) throw new Error("Too many attempts. Wait a few minutes and try again.");
+      if (r.status === 429) throw new Error(typeof j.detail === "string" ? j.detail : "Too many attempts. Wait a few minutes and try again.");
       if (!r.ok) throw new Error(typeof j.detail === "string" ? j.detail : "Could not sign in");
       finish(j.access_token);
     } catch (e: any) {

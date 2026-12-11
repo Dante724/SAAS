@@ -18,7 +18,7 @@ much may be taken before calling this.
 """
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from backend.services import stock_rows
 
@@ -45,18 +45,162 @@ async def _draw_what_is_there(db, part_id, location_id, qty) -> float:
             return 0.0
 
 
-async def _consume_layers(db, org_id, part_id, qty) -> tuple[float, float]:
-    """FIFO-draw up to `qty` from the part's cost layers. Returns (units drawn, their total cost)."""
+def _layer_q(org_id, part_id, location_id, *, warehouse_id=None, live=True):
+    """The part's cost layers at one location (audit INV-02: never another branch's), locked and
+    read fresh. `warehouse_id` keeps them to that warehouse's layers plus the location's untagged ones."""
+    from sqlalchemy import or_
+
     from backend.models import StockItemBatch
-    from backend.services.serialized import consume_fifo_lifo
-    layered = (await db.execute(select(func.coalesce(func.sum(StockItemBatch.qty_remaining), 0)).where(
-        StockItemBatch.org_id == org_id, StockItemBatch.part_id == part_id,
-        StockItemBatch.qty_remaining > 0))).scalar_one()
-    take = min(Decimal(str(qty)), Decimal(str(layered or 0)))
-    if take <= 0:
+    q = select(StockItemBatch).where(StockItemBatch.org_id == org_id, StockItemBatch.part_id == part_id,
+                                     StockItemBatch.location_id == location_id)
+    if warehouse_id:
+        q = q.where(or_(StockItemBatch.warehouse_id == warehouse_id, StockItemBatch.warehouse_id.is_(None)))
+    if live:
+        q = q.where(StockItemBatch.qty_remaining > 0)
+    return q.with_for_update().execution_options(populate_existing=True)
+
+
+async def _consume_layers(db, org_id, part_id, qty, location_id, *, fefo: bool = False,
+                          warehouse_id=None, journal=None) -> tuple[float, float]:
+    """FIFO-draw (FEFO with `fefo`) up to `qty` from the part's cost layers at `location_id`.
+    Returns (units drawn, their total cost) — never more than the layers hold. `journal` (a job
+    line) records each layer drawn on the line (`note_draw`), so a restore can refill exactly those.
+
+    Audit INV-02: jobs drew layers org-wide while sales and write-offs drew the location's, so a
+    job at branch A emptied branch B's layers and branch valuation/COGS drifted. The layers are
+    locked (FOR UPDATE) and re-read, so two consumers can't both take the same units."""
+    from backend.models import StockItemBatch
+    if qty <= _EPS:
         return 0.0, 0.0
-    res = await consume_fifo_lifo(db, org_id=org_id, part_id=part_id, qty=take, method="fifo")
-    return float(take), float(res["total_cost"])
+    q = _layer_q(org_id, part_id, location_id, warehouse_id=warehouse_id)
+    if fefo:    # dated (perishable) stock first, undated last
+        q = q.order_by(StockItemBatch.expiry_date.is_(None), StockItemBatch.expiry_date,
+                       StockItemBatch.received_at, StockItemBatch.id)
+    else:
+        q = q.order_by(StockItemBatch.received_at, StockItemBatch.id)
+    left, drawn, cost = Decimal(str(qty)), Decimal("0"), Decimal("0")
+    for b in (await db.execute(q)).scalars().all():
+        if left <= 0:
+            break
+        take = min(Decimal(str(b.qty_remaining or 0)), left)
+        if take <= 0:
+            continue
+        b.qty_remaining = Decimal(str(b.qty_remaining or 0)) - take
+        drawn += take
+        cost += take * Decimal(str(b.unit_cost or 0))
+        left -= take
+        if journal is not None:
+            note_draw(journal, b.id, location_id, float(take))
+    return float(drawn), float(cost)
+
+
+# ── INV-02: the per-line layer journal (order_lines.stock_draws, w4i01) ──────────────────────────
+# A job line keeps {"layers": [{"batch_id", "location_id", "qty"}, ...]} in the order it drew them,
+# like sale_lines.stock_draws. A restore takes from the end (the last drawn goes back first, the
+# exact reverse of the draw) and refills those batches; a line with no journal (drawn before w4i01)
+# or units no layer covered fall back to the newest layer with room.
+
+def note_draw(line, batch_id: str, location_id: str, qty: float) -> None:
+    """Record that `line` drew `qty` from layer `batch_id` (merged with its last entry when same)."""
+    draws = dict(getattr(line, "stock_draws", None) or {})
+    layers = [dict(d) for d in (draws.get("layers") or [])]
+    if layers and layers[-1].get("batch_id") == batch_id and layers[-1].get("location_id") == location_id:
+        layers[-1]["qty"] = round(float(layers[-1]["qty"]) + qty, 6)
+    else:
+        layers.append({"batch_id": batch_id, "location_id": location_id, "qty": round(qty, 6)})
+    draws["layers"] = layers
+    line.stock_draws = draws          # a new dict: the JSON column sees the change
+
+
+async def _journal_lines(db, order_id, part_id, line=None) -> list:
+    """The job's lines for this part with a journal: the named line first, then the most recently
+    added. Read fresh, so a journal written by another request in this transaction is current."""
+    from backend.models import OrderLine
+    rows = list((await db.execute(select(OrderLine).where(
+        OrderLine.order_id == order_id, OrderLine.ref_id == part_id, OrderLine.stock_draws.is_not(None))
+        .execution_options(populate_existing=True))).scalars().all()) if order_id else []
+    from datetime import datetime
+    rows.sort(key=lambda ln: (ln.created_at or datetime.min, ln.id or ""), reverse=True)
+    if line is not None:
+        rows = [line] + [r for r in rows if r.id != line.id]
+    return rows
+
+
+async def _restore_from_journal(db, org_id, part_id, location_id, qty: Decimal, lines) -> Decimal:
+    """Put up to `qty` back on the layers the lines' journals name at `location_id`, the last
+    drawn first; each journal entry shrinks by what went back. Returns the units restored."""
+    from backend.models import StockItemBatch
+    done, settled = Decimal("0"), Decimal("0")
+    for ln in lines:
+        if settled >= qty:
+            break
+        layers = [dict(d) for d in ((ln.stock_draws or {}).get("layers") or [])]
+        changed = False
+        for d in reversed(layers):
+            if settled >= qty:
+                break
+            if d.get("location_id") != location_id or float(d.get("qty") or 0) <= _EPS:
+                continue
+            want = min(Decimal(str(d["qty"])), qty - settled)
+            b = (await db.execute(select(StockItemBatch).where(
+                StockItemBatch.id == d["batch_id"], StockItemBatch.org_id == org_id,
+                StockItemBatch.part_id == part_id, StockItemBatch.location_id == location_id)
+                .with_for_update().execution_options(populate_existing=True))).scalar_one_or_none()
+            back = Decimal("0")
+            if b is not None:
+                room = Decimal(str(b.qty_received or 0)) - Decimal(str(b.qty_remaining or 0))
+                back = max(min(room, want), Decimal("0"))
+                if back > 0:
+                    b.qty_remaining = Decimal(str(b.qty_remaining or 0)) + back
+            # the entry is settled either way: what had no room (a layer since refilled by
+            # something else) or no layer (deleted) goes back newest-first, by the caller
+            d["qty"] = round(float(Decimal(str(d["qty"])) - want), 6)
+            done += back
+            settled += want
+            changed = True
+        if changed:
+            draws = dict(ln.stock_draws or {})
+            draws["layers"] = [d for d in layers if float(d.get("qty") or 0) > _EPS]
+            ln.stock_draws = draws
+    return done
+
+
+async def restore_layers(db, org_id, part_id, location_id, qty, *, warehouse_id=None,
+                         order_id=None, line=None) -> float:
+    """Put `qty` units back on the part's cost layers at `location_id` — the reverse of a draw.
+    Returns the units restored (INV-02: only this location's layers, locked, so a line removed at
+    branch A can't refill branch B).
+
+    With `order_id` (and optionally the `line` giving units back), the layers the job's lines
+    journalled go back first — exactly the ones they drew, the last drawn first. Whatever no journal
+    covers goes on the newest layer first, never above what a layer received."""
+    from backend.models import StockItemBatch
+    left = Decimal(str(qty))
+    if left <= 0:
+        return 0.0
+    exact = Decimal("0")
+    if order_id or line is not None:
+        lines = await _journal_lines(db, order_id or getattr(line, "order_id", None), part_id, line)
+        if line is not None and line not in lines:
+            lines = [line] + lines
+        exact = await _restore_from_journal(db, org_id, part_id, location_id, left, lines)
+        left -= exact
+        if left <= 0:
+            return float(exact)
+    q = _layer_q(org_id, part_id, location_id, warehouse_id=warehouse_id, live=False).order_by(
+        StockItemBatch.received_at.desc(), StockItemBatch.id.desc())
+    done = Decimal("0")
+    for b in (await db.execute(q)).scalars().all():
+        if left <= 0:
+            break
+        room = Decimal(str(b.qty_received or 0)) - Decimal(str(b.qty_remaining or 0))
+        if room <= 0:
+            continue
+        back = min(room, left)
+        b.qty_remaining = Decimal(str(b.qty_remaining or 0)) + back
+        left -= back
+        done += back
+    return float(done + exact)
 
 
 async def _allocate_serials(db, org_id, part_id, order_id, n: int) -> None:
@@ -84,7 +228,7 @@ async def consume_for_line(db, *, org_id: str, order_id: str, line, location_id:
         return 0.0
     db.add(StockMovement(part_id=part_id, location_id=location_id, movement_type="use",
                          qty=-taken, ref_type="order", ref_id=order_id))
-    layered, layer_cost = await _consume_layers(db, org_id, part_id, taken)
+    layered, layer_cost = await _consume_layers(db, org_id, part_id, taken, location_id, journal=line)
     if layered > _EPS:
         old_cost = float(line.cost_price or 0)
         new_unit = (layer_cost + (taken - layered) * old_cost) / taken

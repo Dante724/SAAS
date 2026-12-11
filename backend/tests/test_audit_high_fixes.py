@@ -116,7 +116,17 @@ async def test_receive_cannot_change_another_shops_part_even_with_a_stray_po_lin
         "supplier_id": sup.get("id") or sup["supplier"]["id"], "location_id": await _loc(client, B),
         "lines": [{"part_id": pb["id"], "qty_ordered": 5, "unit_cost": 999}]}, headers=B)).json()
     line = (await db.execute(select(POLine).where(POLine.po_id == po["po_id"]))).scalar_one()
-    line.part_id = pa["id"]          # simulate legacy cross-tenant data written before the guard
+    line_id = line.id
+    # The ORM can no longer write it: a PO line carries its shop (DB-02), so the flush guard refuses.
+    from backend.db.tenancy import CrossTenantReference
+    line.part_id = pa["id"]
+    with pytest.raises(CrossTenantReference):
+        await db.flush()
+    await db.rollback()
+    # Legacy cross-tenant data written before the guard: plant it with a Core UPDATE (no flush).
+    from sqlalchemy import update
+    await db.execute(update(POLine.__table__).where(POLine.__table__.c.id == line_id)
+                     .values(part_id=pa["id"]))
     await db.commit()
     r = await client.post(f"/api/inventory/po/{po['po_id']}/receive", json={}, headers=B)
     assert r.status_code in (403, 404, 409, 422), r.text
@@ -217,19 +227,16 @@ async def test_deleting_lines_after_a_gift_card_cannot_make_money(client, tenant
         headers=tenant)).json()
     r = await client.post(f"/api/orders/{o['id']}/redeem-giftcard", json={"code": code, "amount": 100}, headers=tenant)
     assert r.status_code == 200, r.text
+    # FIN-09: the card paid the job in full, so its invoice is paid and the line can't go from under it
     r = await client.delete(f"/api/orders/{o['id']}/lines/{line['line_id']}", headers=tenant)
-    assert r.status_code == 200, r.text
-    order = (await client.get(f"/api/orders/{o['id']}", headers=tenant)).json()
-    assert float(order["total"]) == 0
-    # the parts of the total still add up to the total
-    assert float(order.get("labour_total") or 0) + float(order.get("parts_total") or 0) == pytest.approx(0)
+    assert r.status_code == 409, r.text
     ctx = (await client.get(f"/api/cash/orders/{o['id']}/payment-context", headers=tenant)).json()
     assert float(ctx["overpaid"]) == 0
     await client.post("/api/cash/accounts", json={"name": "Till", "payment_option": "cash"}, headers=tenant)
     acc = (await client.get("/api/cash/accounts", headers=tenant)).json()["items"][0]["id"]
     r = await client.post(f"/api/cash/orders/{o['id']}/refund", json={"amount": 100, "account_id": acc,
                                                                       "method": "cash"}, headers=tenant)
-    assert r.status_code == 400, r.text
+    assert r.status_code in (400, 409), r.text   # the card's money never comes out of a till
 
 
 # ── M1: a file item can't carry a javascript: link onto the public page ─────

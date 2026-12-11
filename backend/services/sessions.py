@@ -111,7 +111,9 @@ async def issue_session(db: AsyncSession, emp: Employee, request: Optional[Reque
         expires_at=datetime.utcfromtimestamp(now + settings.REFRESH_TOKEN_EXPIRE_MINUTES * 60),
         token_expires_at=token_expiry(now, now),
         ip=(client_ip(request) if request is not None else None), device=device_label(ua, client)[:80],
-        via=via, mfa=mfa)
+        via=via, mfa=mfa, client=(client or "").strip().lower()[:10] or None,
+        # A 2-step sign-in just now counts as a fresh code for the next 10 minutes (services/stepup).
+        mfa_verified_at=datetime.utcfromtimestamp(now) if mfa else None)
     db.add(row)
     await db.flush()
     await _audit(db, org_id=emp.org_id, actor_id=emp.id, action="auth.session_created",
@@ -141,6 +143,28 @@ async def revoke_all(db: AsyncSession, emp: Employee, *, actor_id: Optional[str]
             continue
         await revoke(db, row, actor_id=actor_id, reason=reason)
         n += 1
+    return n
+
+
+async def forget_push(db: AsyncSession, emp: Employee) -> None:
+    """Their phones and browsers get no more job pushes (order numbers, statuses, the customer's
+    complaint). A device subscribes again when the person signs in on it. Caller commits."""
+    from sqlalchemy import delete
+
+    from backend.models import PushSubscription
+    await db.execute(delete(PushSubscription).where(
+        PushSubscription.org_id == emp.org_id, PushSubscription.employee_id == emp.id))
+
+
+async def sign_out_everywhere(db: AsyncSession, emp: Employee, *, actor_id: Optional[str], reason: str) -> int:
+    """Every device signed out at once (PR B, finding L2): the device rows are revoked, every token
+    stops (token_version), and push subscriptions go too, so a lost phone stops getting job
+    notifications. One row in the activity log. Caller commits."""
+    n = await revoke_all(db, emp, actor_id=actor_id, reason=reason[:20])
+    emp.token_version = (emp.token_version or 0) + 1
+    await forget_push(db, emp)
+    await _audit(db, org_id=emp.org_id, actor_id=actor_id, action="auth.signed_out_everywhere",
+                 entity_type="employee", entity_id=emp.id, diff={"reason": reason, "devices": n})
     return n
 
 

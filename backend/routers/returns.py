@@ -3,30 +3,32 @@ documents, per Orderry's Feb-2026 split. A refund claws back the refunded share 
 the order's commissions via the payroll engine."""
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from backend.db.database import get_db
 from backend.models import (
-    ClientReturn, ClientReturnLine, Refund, Order, StockMovement,
+    ClientReturn, ClientReturnLine, Refund, Order,
     Account, Employee, Part, Payment,
 )
 from backend.services.auth import assert_perm, get_current_employee, has_perm, require_perm
 from backend.services.dates import now_utc
+from backend.services.money import Qty  # NUMERIC input bounds (N3)
 
 router = APIRouter(prefix="/api/returns", tags=["returns"])
 
 
 class ReturnLineIn(BaseModel):
     part_id: str
-    qty: float = 1
+    qty: Qty = 1
     restock: bool = True
     serials: Optional[list[str]] = None   # QA F2: a serialized product — which units came back
 
 
 class ReturnIn(BaseModel):
     order_id: Optional[str] = None
+    sale_id: Optional[str] = None     # INV-06: the counter sale the goods came from (bounds the return)
     client_id: Optional[str] = None
     reason: Optional[str] = None
     lines: list[ReturnLineIn] = []
@@ -58,6 +60,8 @@ async def create_return(
 async def _create_return(data: ReturnIn, db: AsyncSession, current: Employee):
     if not data.lines:
         raise HTTPException(400, "A return needs at least one line")
+    if data.order_id and data.sale_id:
+        raise HTTPException(422, "A return comes back against a job or a sale, not both")
     loc_id = current.location_id
     if not loc_id:      # an owner without a home location: the shop's first location (as the till does)
         from backend.models import Location
@@ -72,8 +76,13 @@ async def _create_return(data: ReturnIn, db: AsyncSession, current: Employee):
         # W3-C: two returns for one job queue up here, and each sees what the other took back
         from backend.services.invoice_money import lock_order
         await lock_order(db, order.id)
-    ret = ClientReturn(org_id=current.org_id, order_id=data.order_id,
-                       client_id=data.client_id or (order.client_id if order else None), location_id=loc_id,
+    sale, sale_lines = None, []
+    if data.sale_id:
+        sale, sale_lines = await _lock_sale(db, current, data.sale_id)
+        loc_id = sale.location_id          # back on the shelf the sale took it from
+    ret = ClientReturn(org_id=current.org_id, order_id=data.order_id, sale_id=sale.id if sale else None,
+                       client_id=data.client_id or (order.client_id if order else None)
+                       or (sale.client_id if sale else None), location_id=loc_id,
                        reason=data.reason, created_by_id=current.id)
     db.add(ret)
     await db.flush()
@@ -87,7 +96,14 @@ async def _create_return(data: ReturnIn, db: AsyncSession, current: Employee):
             raise HTTPException(422, "Return a positive quantity")
         if order is not None:
             await _check_job_holds(db, order, part, li.qty)
-        units = await _returned_units(db, current, part, li, order) if li.restock and li.qty > 0 else []
+        elif sale is not None:
+            _check_sale_left(sale, sale_lines, part, li.qty)
+        elif li.restock:
+            await _check_free_standing(db, current, part, li.qty)
+        sold_ids = [u for ln in sale_lines if ln.ref_id == part.id
+                    for u in ((ln.stock_draws or {}).get("serials") or [])] if sale is not None else None
+        units = (await _returned_units(db, current, part, li, order, sold_ids=sold_ids)
+                 if li.restock and li.qty > 0 else [])
         db.add(ClientReturnLine(return_id=ret.id, part_id=li.part_id,
                                 qty=li.qty, restock=li.restock))
         await db.flush()
@@ -103,22 +119,157 @@ async def _create_return(data: ReturnIn, db: AsyncSession, current: Employee):
                                       label=data.reason or "Customer return", actor_id=current.id)
                 restocked += 1
             continue
+        if sale is not None:
+            await _return_against_sale(db, current, ret, sale, sale_lines, part, li, units, data.reason)
+            restocked += 1 if li.restock else 0
+            continue
         if li.restock and li.qty > 0:
-            from backend.services import serial_log, stock_rows
-            await stock_rows.add(db, li.part_id, loc_id, li.qty)
-            db.add(StockMovement(part_id=li.part_id, location_id=loc_id,
-                                 movement_type="return", qty=li.qty,
-                                 ref_type="client_return", ref_id=ret.id))
-            for u in units:
-                u.status, u.location_id, u.bin_id, u.warehouse_id, u.order_id = "in_stock", loc_id, None, None, None
-                serial_log.record(db, u, "returned", ref_type="client_return", ref_id=ret.id,
-                                  label=data.reason or "Customer return", actor_id=current.id)
+            await _restock_free_standing(db, current, ret, part, loc_id, li.qty, units, data.reason)
             restocked += 1
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "return", ret.id,
                            f"Client return: {len(data.lines)} line(s), {restocked} restocked")
     await db.commit()
     return {"id": ret.id, "restocked": restocked}
+
+
+MAX_RETURN_QTY = 10_000     # one line of goods back over the counter; more is a typo or a scan
+
+
+# ── INV-06: a walk-in return that names the sale the goods came from ──────────────────────────────
+# Bounded by that sale, like a return against a job is bounded by the job: only products it sold,
+# never more than it sold less what already came back — through the till (POST /sales/{id}/returns)
+# or an earlier walk-in return, which share one counter (sale_lines.stock_draws["returned"]) — and
+# a serialized unit only if this sale sold it. The goods go back on the sale's own cost layers at
+# its location, so the front desk needs no inventory rights for it. Money is a separate Refund.
+
+async def _lock_sale(db, current, sale_id: str):
+    """The sale, locked (a write on its row: FOR UPDATE is a no-op on SQLite) and read fresh, with
+    its lines — so two returns of one sale queue up and the second sees what the first took back."""
+    from sqlalchemy import update as sa_update
+
+    from backend.models import Sale, SaleLine
+    sale = (await db.execute(select(Sale).where(Sale.id == sale_id, Sale.org_id == current.org_id)
+                             .with_for_update())).scalar_one_or_none()
+    if sale is None:
+        raise HTTPException(404, "Sale not found")
+    await db.execute(sa_update(Sale).where(Sale.id == sale.id).values(paid=Sale.paid)
+                     .execution_options(synchronize_session=False))
+    await db.refresh(sale)
+    if sale.voided_at:
+        raise HTTPException(409, "This sale was deleted, so nothing can come back on it")
+    lines = list((await db.execute(select(SaleLine).where(SaleLine.sale_id == sale.id)
+                                   .execution_options(populate_existing=True))).scalars().all())
+    return sale, lines
+
+
+def _back_already(ln) -> float:
+    return float((ln.stock_draws or {}).get("returned") or 0)
+
+
+def _sold_left(ln) -> float:
+    return float(ln.qty or 0) - _back_already(ln)
+
+
+def _check_sale_left(sale, lines, part, qty: float) -> None:
+    from backend.services import stock_rows
+    if qty > MAX_RETURN_QTY:
+        raise HTTPException(422, f"At most {MAX_RETURN_QTY:,} units of “{part.name}” per return line")
+    stock_rows.check_whole(part, qty)
+    mine = [ln for ln in lines if ln.kind == "product" and ln.ref_id == part.id]
+    num = sale.sale_number or "this sale"
+    if not mine:
+        raise HTTPException(409, f"“{part.name}” wasn't sold on sale {num}, so it can't come back on it")
+    sold = sum(float(ln.qty or 0) for ln in mine)
+    left = max(sum(_sold_left(ln) for ln in mine), 0.0)
+    if qty > left + 1e-9:
+        raise HTTPException(409, f"Only {left:g} of “{part.name}” from sale {num} can still come back "
+                                 f"(it sold {sold:g}; the rest is already back)")
+
+
+async def _return_against_sale(db, current, ret, sale, lines, part, li, units: list, reason) -> None:
+    """Spread the qty over the sale's lines for this product (each unit on the line that sold it,
+    the rest oldest line first): count it as returned there and, when restocked, put it back on
+    the shelf with a `return` movement and onto the cost layers that line drew."""
+    from backend.models import StockMovement
+    from backend.routers.sales import _restore_layers, _unsell_serials
+    from backend.services import stock_rows
+    from backend.services.money import q4
+    mine = [ln for ln in lines if ln.kind == "product" and ln.ref_id == part.id]
+    by_line: dict = {}
+    for u in units:
+        ln = next(x for x in mine if u.id in ((x.stock_draws or {}).get("serials") or []))
+        by_line.setdefault(ln.id, []).append(u)
+    plan = {ln_id: float(len(us)) for ln_id, us in by_line.items()}
+    left = float(li.qty) - sum(plan.values())
+    for ln in mine:
+        if left <= 1e-9:
+            break
+        take = min(max(_sold_left(ln) - plan.get(ln.id, 0.0), 0.0), left)
+        if take > 1e-9:
+            plan[ln.id] = plan.get(ln.id, 0.0) + take
+            left -= take
+    label = f"Returned from sale {sale.sale_number or ''}".strip()
+    for ln in mine:
+        q = plan.get(ln.id, 0.0)
+        if q <= 1e-9:
+            continue
+        back = by_line.get(ln.id, [])
+        draws = dict(ln.stock_draws or {})
+        draws["returned"] = q4(_back_already(ln) + q)
+        if li.restock:
+            back_ids = {u.id for u in back}
+            draws["serials"] = [u for u in (draws.get("serials") or []) if u not in back_ids]
+            await _unsell_serials(db, current.org_id, list(back_ids), ref_type="client_return", ref_id=ret.id,
+                                  label=reason or label, actor_id=current.id)
+            for u in back:          # back on the unbinned row at the sale's shop, like a till return
+                u.bin_id, u.location_id, u.warehouse_id, u.order_id = None, sale.location_id, None, None
+            draws["layers"] = await _restore_layers(db, current.org_id, draws.get("layers") or [], q,
+                                                    first=[u.batch_id for u in back if u.batch_id])
+            await stock_rows.add(db, part.id, sale.location_id, q)
+            db.add(StockMovement(part_id=part.id, location_id=sale.location_id, movement_type="return",
+                                 qty=q, unit_cost=ln.cost_price or 0, ref_type="client_return",
+                                 ref_id=ret.id, created_by_id=current.id))
+        ln.stock_draws = draws
+
+
+async def _check_free_standing(db, current, part, qty: float) -> None:
+    """Audit INV-06 — a return with no job behind it puts stock on the shelf that no document took
+    off it. A serialized product is bounded by its units (each must be one this shop sold); any other
+    product needs `can_manage_inventory` (the front desk returns goods against a job), a sane
+    quantity, and a whole one for products counted in whole units."""
+    from backend.services import stock_rows
+    if qty > MAX_RETURN_QTY:
+        raise HTTPException(422, f"At most {MAX_RETURN_QTY:,} units of “{part.name}” per return line")
+    stock_rows.check_whole(part, qty)
+    if not part.serialized:
+        if not await has_perm(db, current, "can_manage_inventory"):
+            raise HTTPException(403, "Taking goods back without a job needs inventory rights — return them "
+                                     "against the job, or ask a manager")
+
+
+async def _restock_free_standing(db, current, ret, part, loc_id: str, qty: float, units: list, reason) -> None:
+    """INV-06 — the units come in as a receipt of the return document: on a cost layer (a returned
+    unit at its own cost, else the product's valuation cost), with a `return` movement naming the
+    return, through the one stock-inflow engine. The returned serial units are re-attached to it."""
+    from backend.services import serial_log, stock_posting, valuation
+    out: dict = {}
+    if units:
+        cost = sum(float(u.unit_cost or 0) for u in units) / len(units) or valuation.unit_cost(part)
+    else:
+        cost = valuation.unit_cost(part)
+    await stock_posting.apply_receipt_line(
+        db, org_id=current.org_id, part=part, location_id=loc_id, qty=qty, unit_cost=float(cost),
+        created_by_id=current.id, ref_type="client_return", ref_id=ret.id, movement_type="return",
+        create_batch=True, out=out)
+    batch = out.get("batch")
+    for u in units:
+        u.status, u.location_id, u.warehouse_id, u.order_id = "in_stock", loc_id, None, None
+        u.bin_id = batch.bin_id if batch is not None else None
+        if batch is not None:
+            u.batch_id = batch.id
+        serial_log.record(db, u, "returned", ref_type="client_return", ref_id=ret.id,
+                          label=reason or "Customer return", actor_id=current.id)
 
 
 async def _check_job_holds(db, order, part, qty: float) -> None:
@@ -134,10 +285,10 @@ async def _check_job_holds(db, order, part, qty: float) -> None:
                                  f"(it used {used:g}; the rest is already returned)")
 
 
-async def _returned_units(db, current, part, li, order=None) -> list:
+async def _returned_units(db, current, part, li, order=None, *, sold_ids=None) -> list:
     """QA F2 — the units of a serialized product that came back: one serial per unit, each one this
     shop sold or used on a job (a unit still in stock can't come back). Against a job, a unit of
-    that job."""
+    that job; against a sale (`sold_ids`, INV-06), a unit that sale sold and that isn't back yet."""
     from backend.models import SerializedItem
     from backend.services.serial_intake import matches as _sn_matches
     named = list(dict.fromkeys(x.strip() for x in (li.serials or []) if x and x.strip()))
@@ -146,17 +297,39 @@ async def _returned_units(db, current, part, li, order=None) -> list:
     if abs(li.qty - round(li.qty)) > 1e-9 or len(named) != int(round(li.qty)):
         raise HTTPException(422, f"Scan the IMEI / serial of each “{part.name}” coming back "
                                  f"({len(named)} of {li.qty:g} entered)")
+    # Re-review N1: with no job, only a unit this shop SOLD can come back. A unit allocated to a job
+    # is still held by that job (its stock already left the shelf on the job, and comes back when the
+    # line is removed), so taking it back without the job put a phantom unit on the shelf.
+    statuses = ("sold", "allocated_to_order") if order is not None else ("sold",)
     units = []
     for sn in named:
         u = (await db.execute(select(SerializedItem).where(
             SerializedItem.org_id == current.org_id, SerializedItem.part_id == part.id,
-            SerializedItem.status.in_(("sold", "allocated_to_order")),
+            SerializedItem.status.in_(statuses),
             *([SerializedItem.order_id == order.id] if order is not None else []),
+            *([SerializedItem.id.in_(list(sold_ids) or [""])] if sold_ids is not None else []),
             _sn_matches(SerializedItem.serial_number, sn)).with_for_update())).scalars().first()
         if u is None:
+            if sold_ids is not None:
+                raise HTTPException(409, f"{sn} wasn't sold on this sale, or is already back")
+            if order is None:
+                await _refuse_unit_on_a_job(db, current, part, sn)
             raise HTTPException(409, f"{sn} isn't a “{part.name}” this shop sold")
         units.append(u)
     return units
+
+
+async def _refuse_unit_on_a_job(db, current, part, sn: str) -> None:
+    """N1: say why a unit still on a job can't come back without it, and which job to use."""
+    from backend.models import Order, SerializedItem
+    from backend.services.serial_intake import matches as _sn_matches
+    num = (await db.execute(select(Order.order_number).join(SerializedItem, SerializedItem.order_id == Order.id).where(
+        SerializedItem.org_id == current.org_id, SerializedItem.part_id == part.id,
+        SerializedItem.status == "allocated_to_order",
+        _sn_matches(SerializedItem.serial_number, sn)))).scalars().first()
+    if num is not None:
+        raise HTTPException(409, f"{sn} is still on job {num}. Return it against that job, or "
+                                 f"remove it from the job first.")
 
 
 class RefundIn(BaseModel):
@@ -165,14 +338,49 @@ class RefundIn(BaseModel):
     order_id: Optional[str] = None
     return_id: Optional[str] = None
     reason: Optional[str] = None
+    approval_id: Optional[str] = Field(None, max_length=64)   # PR C1: cash back for money taken another way
+
+
+_DOUBLE_CLICK_S = 10   # as cash._refuse_double_click: the same refund again this soon is a double click
+
+
+def _keyed(request) -> bool:
+    return bool(request is not None and (request.headers.get("Idempotency-Key") or "").strip())
+
+
+async def refuse_double_refund(db, org_id: str, order_id: str, account_id: str, amount: float) -> None:
+    """Audit FIN-01: a refund sent without an Idempotency-Key that repeats one just booked (same
+    job, cashbox and amount) is a double click or a network retry, not a second refund. Called
+    under the job's lock, so the second request sees the first one's Refund."""
+    from datetime import timedelta
+
+    from backend.services.money import q2
+    since = now_utc() - timedelta(seconds=_DOUBLE_CLICK_S)
+    hit = (await db.execute(select(Refund.id).where(
+        Refund.org_id == org_id, Refund.order_id == order_id, Refund.account_id == account_id,
+        Refund.voided_at.is_(None), Refund.amount == q2(abs(amount)), Refund.created_at >= since)
+        .limit(1))).scalar_one_or_none()
+    if hit:
+        raise HTTPException(409, f"{q2(abs(amount)):.2f} was just refunded on this job from this cashbox. "
+                                 "If the customer is owed more, refund again in a moment.")
 
 
 @router.post("/refunds", status_code=201)
 async def create_refund(
     data: RefundIn,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_create_returns")),
 ):
+    """Money back on a job. Audit FIN-01: a retry with the same Idempotency-Key gets the first
+    answer back instead of paying out again; without a key, the same refund again within a few
+    seconds is refused as a double click."""
+    from backend.services.idempotency import run_once
+    return await run_once(db, current.org_id, request, "returns.refund", data,
+                          lambda: _create_refund(data, db, current, keyed=_keyed(request)))
+
+
+async def _create_refund(data: RefundIn, db: AsyncSession, current: Employee, *, keyed: bool):
     # Giving money back is a payments action (as closing a job with money owed is, #74): the front
     # desk that takes payments can refund without seeing the shop's finances (QA A-5).
     if not (await has_perm(db, current, "can_make_client_payments") or await has_perm(db, current, "can_view_finance")):
@@ -183,8 +391,9 @@ async def create_refund(
         Account.id == data.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
     if not acct:
         raise HTTPException(404, "Cashbox not found")
-    if (acct.payment_option or "") == "card" and not await has_perm(db, current, "can_refund_card_payments"):
-        raise HTTPException(403, "Your role can't refund card payments. Refund in cash, or ask a manager.")
+    # PR C1 (owner call C6): the right for the payment type the money goes out in
+    from backend.services import refunds
+    await refunds.assert_refund_right(db, current, acct)
     # Every refund belongs to an order (directly or via its goods return) and is capped at what that
     # order actually received net of ALL prior refunds — refunds from this endpoint, archive refunds
     # and overpayment refunds all record a refund Payment, which order_money counts. Previously the
@@ -203,10 +412,15 @@ async def create_refund(
     from backend.services.invoice_money import lock_order
     await lock_order(db, order_id)          # SQLite ignores FOR UPDATE: two refunds queue up here
     await db.refresh(locked, ["total"])
-    from backend.services.order_money import net_paid as _net_paid
-    net_paid = await _net_paid(db, order_id)
-    if data.amount > net_paid + 1e-6:
-        raise HTTPException(400, f"Cannot refund more than was paid ({net_paid:g})")
+    # PR C1 (H4): what was paid less what credit notes already gave back (a credit note and a refund
+    # paid the same money twice); then cash only up to the cash taken, and an open drawer.
+    too_much = await refunds.refund_cap_error(db, locked, data.amount)
+    if too_much:
+        raise HTTPException(400, too_much)
+    await refunds.require_drawer(db, current.org_id, acct, locked.location_id)
+    approval = await refunds.check_order_tender(db, current, locked, acct, data.amount, data.approval_id)
+    if not keyed:
+        await refuse_double_refund(db, current.org_id, order_id, acct.id, data.amount)
     # Money handed back beyond an overpayment is money the customer is no longer charged: the
     # job's total goes down with it, so a goodwill refund or a returned item never shows the
     # customer as owing (QA F1). Handing back an overpayment, or (W3-C) a deposit on a job that
@@ -222,6 +436,11 @@ async def create_refund(
     data.order_id = order_id
     refund = await book_refund(db, current, locked, acct, data.amount, reason=data.reason,
                                return_id=data.return_id, reference=f"Refund: {data.reason or ''}")
+    if approval is not None:
+        from backend.services import till_rights
+        await till_rights.link(db, approval, "refund", refund.id, actor_id=current.id,
+                               action="refund.other_tender_approved",
+                               after={"amount": data.amount, "order_number": locked.order_number})
     if take_off > 0:
         await _take_off_job(db, current, locked, refund, take_off)
     # Refund on an order claws back the refunded share of its commissions
@@ -246,9 +465,10 @@ async def refundable_without_discount(db, order, *, deposits: bool = True) -> fl
     """How much can go back without taking anything off the job's price: an overpayment, or (W3-C)
     on a job that isn't closed, the deposits still held on it (prepayments less what was already
     refunded). Payments taken on the job itself aren't a deposit: refunding them is a discount."""
+    from backend.services.order_money import credited as _credited
     from backend.services.order_money import net_paid as _net_paid
     from backend.services.money import q2
-    net = await _net_paid(db, order.id)
+    net = await _net_paid(db, order.id) - await _credited(db, order.id)   # PR C1: a credit note gave that back
     keep = max(0.0, net - float(order.total or 0))
     if deposits:
         from backend.routers.orders import _is_closed
@@ -278,6 +498,7 @@ async def book_refund(db, current, order, acct, amount: float, *, reason=None, r
     pays = await refund_payments(db, order, amount, method="cash" if _shift else "refund",
                                  account_id=acct.id, received_by_id=current.id,
                                  shift_id=_shift,   # cash handed back from a drawer reduces that drawer's expected cash
+                                 refund_id=refund.id,   # a void finds exactly these rows (DB-11)
                                  reference=(reference or f"Refund: {reason or ''}")[:200])
     refund.payment_id = pays[0].id
     await post_transaction(db, current.org_id, acct.id, "refund", -amount,
@@ -352,7 +573,7 @@ async def _refund_payment(db, refund):
         return (await db.execute(select(Payment).where(Payment.id == refund.payment_id))).scalar_one_or_none()
     cands = (await db.execute(select(Payment).where(
         Payment.order_id == refund.order_id, Payment.kind == "refund", Payment.amount == refund.amount,
-        Payment.account_id == refund.account_id))).scalars().all()
+        Payment.account_id == refund.account_id, Payment.refund_id.is_(None)))).scalars().all()
     if not cands:
         return None
     at = refund.created_at or now_utc()
@@ -367,8 +588,8 @@ async def delete_refund(
     current: Employee = Depends(require_perm("can_view_finance")),
 ):
     """Void a refund that shouldn't have happened. The refund stays on record (struck through)
-    and is undone: its payout leaves the cashbox ledger, its refund Payment goes (so the order
-    counts as paid again), the client's ledger entry is reversed and the commission it clawed
+    and is undone: its payout leaves the cashbox ledger, its refund Payments are voided (kept on
+    record, out of every total, so the order counts as paid again), the client's ledger entry is reversed and the commission it clawed
     back is given back in the same accrual group."""
     await assert_perm(db, current, "can_delete_refunds")
     from backend.models import CashShift, ClientLedgerEntry
@@ -386,19 +607,19 @@ async def delete_refund(
         .options(selectinload(Order.lines)))).scalar_one_or_none() if refund.order_id else None
     if order is not None and order.archived:
         raise HTTPException(409, "This refund was made when the order was archived. Restore the order instead.")
-    pay = await _refund_payment(db, refund)
-    if pay is not None and pay.shift_id:
-        closed = (await db.execute(select(CashShift.closed_at).where(CashShift.id == pay.shift_id))).scalar_one_or_none()
-        if closed:
-            raise HTTPException(409, "The cash for this refund came out of a drawer shift that is already closed.")
+    # DB-11: the refund's own Payment rows (by refund id), which are voided below, not deleted
+    from backend.services.invoice_money import refund_rows, void_refund_payment
+    pays = await refund_rows(db, refund, await _refund_payment(db, refund))
+    pay = pays[0] if pays else None
+    shifts = {p.shift_id for p in pays if p.shift_id}
+    if shifts and (await db.execute(select(CashShift.id).where(
+            CashShift.id.in_(shifts), CashShift.closed_at.isnot(None)).limit(1))).first():
+        raise HTTPException(409, "The cash for this refund came out of a drawer shift that is already closed.")
     reason = (reason or "Deleted").strip()[:300]
 
-    if pay is not None:
-        refund.payment_id = None             # the rows go; the audit entry below keeps the first id
-        await db.flush()
-        from backend.services.invoice_money import refund_siblings, unrefund_payment
-        for p in await refund_siblings(db, pay):
-            await unrefund_payment(db, p)    # its invoice counts the money again
+    # they stay on record, every total leaves them out and their invoices count the money again
+    for p in pays:
+        await void_refund_payment(db, p, current.id)
     from backend.routers.cash import void_document_legs
     await void_document_legs(db, current.org_id, "refund", refund.id, reason, current.id)
     entries = (await db.execute(select(ClientLedgerEntry).where(
@@ -425,8 +646,16 @@ async def delete_refund(
                              "payment_id": pay.id if pay is not None else None})
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "refund", refund.id, f"Refund {float(refund.amount or 0):g} deleted: {reason}")
+    out = {"ok": True, "id": refund.id, "voided_at": refund.voided_at.isoformat()}
+    voided_ids = [p.id for p in pays]
     await db.commit()
-    return {"ok": True, "id": refund.id, "voided_at": refund.voided_at.isoformat()}
+    # a refund Payment already pushed to QuickBooks is voided there too, off the request (logged;
+    # never undoes this void; void_payments never raises, so no retries)
+    if voided_ids:
+        from backend.core.jobs import job_runner
+        from backend.services import qbo
+        job_runner.enqueue(qbo.void_payments_job, current.org_id, voided_ids, retries=0, name="qbo-void")
+    return out
 
 
 # A job line a refund put there: it belongs to the refund (delete the refund to undo it), so the

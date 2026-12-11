@@ -20,6 +20,7 @@ from backend.services.currency import symbol_for as _symbol_for  # sign-up sends
 from backend.services.auth import (account_off_message, assert_org_active, create_access_token,
                                    get_current_employee, hash_password, is_old_default_password,
                                    is_shop_owner, norm_email, verify_password)
+from backend.services.notification_rules import send_account_email
 from backend.services.notifications import send_direct_email
 from backend.services.ratelimit import client_ip as _ip
 from backend.services.ratelimit import aenforce as _rate
@@ -49,10 +50,11 @@ async def _send_verification(db: AsyncSession, employee: "Employee") -> str:
     raw = await _tok.issue(db, employee_id=employee.id, kind="verify")
     await db.commit()
     url = _link(f"/verify-email?token={raw}")
-    await send_direct_email(
-        employee.email, "Verify your Tekly email",
+    await send_account_email(
+        send_direct_email, employee.email, "Verify your Tekly email",
         f"Welcome to Tekly. Confirm this address to secure your account:\n\n{url}\n\n"
-        f"This link expires in 48 hours. If you didn't sign up, ignore this email.")
+        f"This link expires in 48 hours. If you didn't sign up, ignore this email.",
+        what="verification")
     return raw
 
 
@@ -228,11 +230,11 @@ async def register(data: RegisterRequest, request: Request, db: AsyncSession = D
         # Don't confirm that the address has an account: pay the same hashing cost as a real
         # sign-up and tell the address's owner instead (they may simply have forgotten).
         await asyncio.to_thread(hash_password, data.password)
-        _later(send_direct_email(
-            data.email, "Your Tekly account",
+        _later(send_account_email(
+            send_direct_email, data.email, "Your Tekly account",
             "Someone tried to create a new Tekly account with this email address. You already have "
             f"one: sign in at {_link('/login')} or reset your password at {_link('/reset-password')}.\n\n"
-            "If it wasn't you, you can ignore this email."))
+            "If it wasn't you, you can ignore this email.", what="existing-account"))
         raise HTTPException(400, "We couldn't create an account with these details. If you already "
                                  "have one, sign in or reset your password.")
 
@@ -392,7 +394,13 @@ async def login(request: Request, form: OAuth2PasswordRequestForm = Depends(), d
     if not employee or not await asyncio.to_thread(verify_password, form.password, employee.password_hash):
         if employee:   # unknown emails have no org to file the event under
             await _login_failed(db, employee, "password")
+            # PR B: counted with the in-app password re-checks (services/lockout). Sign-in typos
+            # alone never lock sign-in or sign anyone out.
+            from backend.services import lockout
+            await lockout.record_pw_failure(db, employee, signed_in=False)
         raise HTTPException(status_code=401, detail="Incorrect email or password")
+    from backend.services import lockout as _lockout
+    await _lockout.reset_pw(db, employee)
     if not employee.active:
         await _login_failed(db, employee, "disabled")
         raise HTTPException(status_code=403, detail=account_off_message())
@@ -423,42 +431,23 @@ async def login(request: Request, form: OAuth2PasswordRequestForm = Depends(), d
         raise HTTPException(status_code=403, detail="Your access is outside its allowed dates.")
 
     # B1: MFA gate — when enabled, a valid TOTP or recovery code is required.
+    # PR B (finding M1): the account's 2-step lock is checked BEFORE the code is looked at, so a
+    # right code doesn't get in while locked either; every wrong code counts, from any source
+    # (sign-in, step-up, key rotation), and only a right code resets the count (services/lockout).
     if employee.mfa_enabled and employee.mfa_secret:
-        from backend.services.mfa import consume_recovery_code
-        from backend.services.mfa import verify_step as _mfa_step
+        from backend.services import lockout
+        from backend.services.stepup import verify_second_factor
+        lockout.assert_mfa_unlocked(employee)
         code = (getattr(form, "client_secret", None) or "").strip()  # OAuth2 form carries it
-        from backend.services.crypto import decrypt as _decrypt
-        step = _mfa_step(_decrypt(employee.mfa_secret), code) if code else None
-        # Each TOTP code works once: refuse a step at or before the last one accepted.
-        if step is not None and employee.mfa_last_step is not None and step <= employee.mfa_last_step:
-            step = None
-        if step is not None:
-            # Record the step with a conditional UPDATE: two sign-ins racing with the same
-            # intercepted code can't both pass the check above.
-            from sqlalchemy import or_ as _or
-            from sqlalchemy import update as _update
-            res = await db.execute(_update(Employee).where(
-                Employee.id == employee.id,
-                _or(Employee.mfa_last_step.is_(None), Employee.mfa_last_step < step),
-            ).values(mfa_last_step=step).execution_options(synchronize_session=False))
-            if res.rowcount != 1:
-                step = None
-        ok = step is not None
-        if ok:
-            employee.mfa_last_step = step
-            await db.commit()
-        if not ok and code:
-            used, remaining = await asyncio.to_thread(consume_recovery_code, employee.mfa_recovery_codes, code)
-            if used:
-                employee.mfa_recovery_codes = remaining
-                await db.commit()
-                ok = True
-        if not ok:
-            if code:   # a wrong second factor after a correct password: cap guesses per account
-                await _login_failed(db, employee, "mfa_code")
-                await _rate("mfa_fail", employee.id, limit=5, window_sec=900)
+        if not code:       # the normal first step of a 2-step sign-in: it costs nothing
             raise HTTPException(status_code=401, detail="MFA code required or invalid",
                                 headers={"X-MFA-Required": "1"})
+        if not await verify_second_factor(db, employee, code):
+            await _login_failed(db, employee, "mfa_code")
+            msg, locked = await lockout.record_mfa_failure(db, employee)
+            raise HTTPException(status_code=401, detail=msg, headers={"X-MFA-Required": "1"})
+        await lockout.reset_mfa(db, employee)
+        await db.commit()
 
     role_result = await db.execute(select(Role).where(Role.id == employee.role_id))
     role = role_result.scalar_one_or_none()
@@ -577,9 +566,8 @@ async def logout_all_devices(
     """Lost-device / panic logout: invalidate every token issued to this
     employee (including the caller's) by bumping their token version. The
     employee must sign in again everywhere."""
-    from backend.services.sessions import revoke_all
-    await revoke_all(db, current, actor_id=current.id, reason="everywhere")
-    current.token_version = (current.token_version or 0) + 1
+    from backend.services.sessions import sign_out_everywhere
+    await sign_out_everywhere(db, current, actor_id=current.id, reason="everywhere")
     await _audit(db, org_id=current.org_id, actor_id=current.id, action="auth.logout_all",
                  entity_type="employee", entity_id=current.id)
     await db.commit()
@@ -640,8 +628,8 @@ async def pin_set(data: PinSetIn, db: AsyncSession = Depends(get_db),
     why = pin_problem(pin)
     if why:
         raise HTTPException(400, why)
-    if not await asyncio.to_thread(verify_password, data.password or "", current.password_hash):
-        raise HTTPException(403, "Password incorrect")
+    from backend.services.lockout import recheck_password
+    await recheck_password(db, current, data.password)   # PR B: shared, lockout-aware re-check
     had = bool(current.pin_hash)
     current.pin_hash = await asyncio.to_thread(hash_password, _pin_secret(current.id, pin))
     await _audit(db, org_id=current.org_id, actor_id=current.id, action="auth.pin_changed" if had else "auth.pin_set",
@@ -663,13 +651,18 @@ async def pin_verify(data: PinVerifyIn, db: AsyncSession = Depends(get_db),
     pin = (data.pin or "").strip()
     ok = pin.isdigit() and await asyncio.to_thread(verify_password, _pin_secret(current.id, pin), current.pin_hash)
     if ok:
+        # PR B (L1): the server remembers it, so money routes can check it (services/stepup).
+        from backend.services.stepup import mark_pin_fresh
+        await mark_pin_fresh(db)
+        await db.commit()
         return {"ok": True}
     await _audit(db, org_id=current.org_id, actor_id=current.id, action="auth.pin_failed",
                  entity_type="employee", entity_id=current.id)
     try:
         await _rate("pin_fail", current.id, limit=PIN_FAIL_LIMIT - 1, window_sec=PIN_WINDOW_SEC)
     except HTTPException:
-        current.token_version = (current.token_version or 0) + 1
+        from backend.services.sessions import sign_out_everywhere
+        await sign_out_everywhere(db, current, actor_id=current.id, reason="pin_lockout")
         await _audit(db, org_id=current.org_id, actor_id=current.id, action="auth.pin_locked",
                      entity_type="employee", entity_id=current.id)
         await db.commit()
@@ -708,10 +701,11 @@ async def _email_reset_link(db, emp, *, quiet_limit: bool = False, after_reply: 
     raw = await _tok.issue(db, employee_id=emp.id, kind="reset")
     await db.commit()
     url = _link(f"/reset-password?token={raw}")
-    mail = send_direct_email(
-        emp.email, "Reset your Tekly password",
+    mail = send_account_email(
+        send_direct_email, emp.email, "Reset your Tekly password",
         f"Someone asked to reset your password. If it was you, open this link:\n\n{url}\n\n"
-        f"It expires in 1 hour and can be used once. If it wasn't you, ignore this email.")
+        f"It expires in 1 hour and can be used once. If it wasn't you, ignore this email.",
+        what="password reset")
     if after_reply:
         _later(mail)
     else:
@@ -731,8 +725,10 @@ async def password_reset(data: ResetRequest, request: Request, db: AsyncSession 
     if not emp:
         raise HTTPException(400, "This reset link is invalid or has expired")
     emp.password_hash = await asyncio.to_thread(hash_password, data.new_password)
-    emp.token_version = (emp.token_version or 0) + 1   # log out everywhere
+    from backend.services.sessions import sign_out_everywhere
+    await sign_out_everywhere(db, emp, actor_id=emp.id, reason="password_reset")   # devices + pushes too
     emp.email_verified = True                           # proving email access verifies it
+    emp.pw_fail_count, emp.pw_window_start, emp.pw_locked_until = 0, None, None
     emp.must_reset_password = False
     await _audit(db, org_id=emp.org_id, actor_id=emp.id, action="auth.password_reset",
                  entity_type="employee", entity_id=emp.id)
@@ -870,7 +866,18 @@ async def me(current: Employee = Depends(get_current_employee),
         # after their role was saved, so the UI must not hide those controls from them.
         from backend.services.permissions import ALL_CODES
         permissions = {code: True for code in sorted(ALL_CODES)}
+    # PR C1: three-way rights. "permissions" keeps saying what this person may do outright (jobs,
+    # coupons): a role at "Needs approval" gives discounts only at the till, with a manager's PIN.
+    from backend.services.rights import perm_level, perm_value
+    levels = {"sale_discount": await perm_level(db, current, "sale_discount"),
+              "sale_price": await perm_level(db, current, "sale_price")}
+    if not shop_owner and permissions:
+        permissions["can_set_discount"] = levels["sale_discount"] == "allow"
+        permissions["can_edit_sale_price"] = levels["sale_price"] == "allow"
+    cap = await perm_value(db, current, "max_discount_pct")
     return {
+        "levels": levels,
+        "max_discount_pct": float(cap) if cap is not None else None,
         "id": current.id,
         "name": current.name,
         "email": current.email,
@@ -908,7 +915,15 @@ async def me(current: Employee = Depends(get_current_employee),
         # Subscription: plan, trial, read-only state and the Pro features unlocked, so the app
         # hides what the plan lacks (the server enforces the same in services/billing.py).
         "billing": await _billing_summary(db, org),
+        # Owner decision 7: a lapsed term (sub_end passed) keeps a week's grace; the app shows the
+        # owner a "renew" banner until grace_ends_at (services/org_live).
+        "subscription": _lapse_info(org),
     }
+
+
+def _lapse_info(org):
+    from backend.services.org_live import lapse_info
+    return lapse_info(org)
 
 
 async def _billing_summary(db, org):

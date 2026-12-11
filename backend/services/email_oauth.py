@@ -6,7 +6,6 @@ with tokens — exactly like the Square/SumUp/QBO seams. Never live-fired in the
 sandbox; unit-tested against a stubbed transport.
 """
 import base64
-import re
 from datetime import timedelta
 from email.mime.application import MIMEApplication
 from email.mime.multipart import MIMEMultipart
@@ -23,13 +22,12 @@ from backend.services.dates import now_utc
 GMAIL_AUTH = "https://accounts.google.com/o/oauth2/v2/auth"
 GMAIL_TOKEN = "https://oauth2.googleapis.com/token"
 GMAIL_SEND = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"
-GMAIL_LIST = "https://gmail.googleapis.com/gmail/v1/users/me/messages"
 GMAIL_USERINFO = "https://www.googleapis.com/oauth2/v2/userinfo"
-# gmail.readonly is added (build 144ae) so the shop's inbox can be polled into
-# Tekly. Note: a *restricted* scope — production use needs Google verification
-# (CASA). Send-only shops that don't grant it simply can't be polled (handled).
+# Send-only (owner decision 2026-11-16). gmail.readonly is a Google *restricted* scope that
+# needs a yearly paid CASA audit, so inbox reading was removed. The previous code (scope,
+# list_recent, POST /api/integrations/email/poll) is kept at git tag archive/gmail-inbox-read;
+# see docs/archive/gmail-inbox-read.md to restore it.
 GMAIL_SCOPE = ("https://www.googleapis.com/auth/gmail.send "
-               "https://www.googleapis.com/auth/gmail.readonly "
                "https://www.googleapis.com/auth/userinfo.email")
 
 OUTLOOK_AUTH = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize"
@@ -118,13 +116,16 @@ async def _refresh(provider: str, conn) -> None:
 
 
 async def send_via_connection(conn, *, recipient: str, subject: Optional[str], body: str,
-                              attachment: Optional[tuple] = None, html: bool = False) -> dict:
+                              attachment: Optional[tuple] = None, html: bool = False,
+                              message_id: Optional[str] = None) -> dict:
     """Send one message using a connected account. Returns the standard
     {status, error} contract. Guarded: no tokens → 'failed', never raises.
 
     ``attachment`` is an optional (filename, bytes, mimetype) tuple — used to send
     documents like the invoice PDF (build 144dw). ``html`` sends the body as HTML (only for bodies
-    filled from an HTML template, whose values were escaped)."""
+    filled from an HTML template, whose values were escaped). ``message_id`` sets the Message-ID
+    header on Gmail (the outbox passes one per message, so a resend after a timeout is the same
+    message, not a new one; audit NTF-05). Microsoft Graph sets its own and can't take one."""
     if not conn or not conn.connected or not conn.access_token:
         return {"status": "failed", "error": "Email account not connected"}
     if conn.token_expires_at and conn.token_expires_at <= now_utc():
@@ -150,6 +151,8 @@ async def send_via_connection(conn, *, recipient: str, subject: Optional[str], b
             msg["Subject"] = one_line(subject)
             if conn.email_address:
                 msg["From"] = f"{conn.sender_name} <{conn.email_address}>" if conn.sender_name else conn.email_address
+            if message_id:
+                msg["Message-ID"] = message_id
             raw = base64.urlsafe_b64encode(msg.as_bytes()).decode()
             async with httpx.AsyncClient(timeout=20) as c:
                 r = await c.post(GMAIL_SEND, json={"raw": raw},
@@ -175,41 +178,3 @@ async def send_via_connection(conn, *, recipient: str, subject: Optional[str], b
     except Exception as exc:
         return {"status": "failed", "error": f"{conn.provider}: {exc}"}
 
-
-async def list_recent(conn, max_results: int = 12) -> list[dict]:
-    """Poll a connected Gmail account's inbox for recent messages (build 144ae).
-    Returns a normalised list of {message_id, from, from_name, subject, body}.
-    Best-effort: no read scope / not connected / any error → []. Gmail only for now.
-    """
-    if not conn or not conn.connected or not conn.access_token or conn.provider != "gmail":
-        return []
-    if conn.token_expires_at and conn.token_expires_at <= now_utc():
-        try:
-            await _refresh(conn.provider, conn)
-        except Exception:
-            return []
-    out = []
-    try:
-        access = _dec(conn.access_token)   # inside try: a bad/placeholder token → [] not a raise
-        async with httpx.AsyncClient(timeout=15) as c:
-            r = await c.get(GMAIL_LIST, params={"q": "in:inbox newer_than:2d", "maxResults": max_results},
-                            headers={"Authorization": f"Bearer {access}"})
-            if r.status_code != 200:   # 403 = read scope not granted → skip quietly
-                return []
-            ids = [m["id"] for m in (r.json().get("messages") or [])]
-            for mid in ids:
-                g = await c.get(f"{GMAIL_LIST}/{mid}",
-                                params={"format": "metadata", "metadataHeaders": ["From", "Subject"]},
-                                headers={"Authorization": f"Bearer {access}"})
-                if g.status_code != 200:
-                    continue
-                j = g.json()
-                hs = {h["name"].lower(): h["value"] for h in j.get("payload", {}).get("headers", [])}
-                frm = hs.get("from", "")
-                m2 = re.search(r"[\w.\-+]+@[\w.\-]+", frm)
-                out.append({"message_id": mid, "from": (m2.group(0) if m2 else frm),
-                            "from_name": frm, "subject": hs.get("subject", ""),
-                            "body": j.get("snippet", "")})
-    except Exception:
-        return []
-    return out

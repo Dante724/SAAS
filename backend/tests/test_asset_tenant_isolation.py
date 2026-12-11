@@ -65,7 +65,7 @@ async def test_suspended_org_is_blocked_on_existing_token(client, db):
 
     # suspend the org directly (simulates the platform-admin action)
     org = (await db.execute(select(Organisation).where(Organisation.id == org_id))).scalar_one()
-    org.sub_status = "suspended"
+    org.admin_status = "suspended"   # PR F: the admin switch
     await db.commit()
 
     # the SAME token is now rejected per-request (not just at next login)

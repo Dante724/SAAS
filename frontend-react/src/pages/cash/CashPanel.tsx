@@ -7,23 +7,27 @@ import { useMe } from "../../context/Me";
 import NewAccountDrawer, { Account } from "./NewAccountDrawer";
 import CashDrawer from "./CashDrawer";
 import Pager from "../../components/Pager";
-import { currencySymbol, money } from "../orders/types";
+import { accountSymbol, money } from "../orders/types";
 import { promptDialog } from "../../lib/dialog";
 import { todayTotals, txnDirection } from "../../lib/cashStats";
 import { isoDate } from "../../lib/localDate";
 import { useServerPage } from "../../hooks/useServerPage";
 import { fmtServerTime } from "../../lib/serverTime";
+import { fmtShop, shopToday, useShopClock } from "../../lib/shopTime";
 import { btnGhost, btnPrimary } from "../invoices/billing";
 import { loadFailed } from "../../lib/notice";
 import { clickable } from "../../lib/clickable";
 import { Badge } from "../../components/Card";
 import { theadRowClass } from "../../components/Table";
 
+const ROW_TIME: Intl.DateTimeFormatOptions = { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" };
 type TxnSummary = { count: number; income: number; expense: number; today_in?: number; today_out?: number; today_net?: number };
-type Txn = { id: string; txn_type?: string; amount?: number; account?: string; account_id?: string; cash_flow_item?: string; comment?: string; actual_date?: string; status?: string; balance_after?: number; reverses_txn_id?: string; void_reason?: string };
+type Txn = { id: string; txn_type?: string; amount?: number; account?: string; account_id?: string; cash_flow_item?: string; comment?: string; actual_date?: string; status?: string; balance_after?: number; reverses_txn_id?: string; void_reason?: string; ref_type?: string; ref_id?: string;
+  // From the server: a client/supplier cash leg out of step with its contact that nobody has accepted
+  // yet (accept-split), and a supplier payment that can still be reversed.
+  split_pending?: boolean; supplier_payment_reversible?: boolean };
 type FlowItem = { id: string; name?: string; direction?: string };
 
-const CCY: Record<string, string> = { INR: "₹", EUR: "€", USD: "$", GBP: "£", AED: "د.إ" };
 const PAY_LABEL: Record<string, string> = { cash: "Cash", card: "Card", bank: "Bank", online: "Online", upi: "UPI" };
 const payLabel = (p?: string) => (p ? PAY_LABEL[p] || (p.charAt(0).toUpperCase() + p.slice(1).replace(/_/g, " ")) : "");
 const KIND_LABEL: Record<string, string> = { income: "Income", expense: "Expense", transfer: "Transfer" };
@@ -31,6 +35,9 @@ const iconFor = (a: Account) => a.icon || (a.payment_option === "cash" ? "paymen
 
 export default function CashPanel() {
   const { can } = useMe();
+  // The server counts "today" on the shop's clock, so the day asked for and each row's date are
+  // on the shop's clock too (the browser's put a late-evening row on the wrong day).
+  const { tz } = useShopClock();
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [sel, setSel] = useState<Account | null>(null);
   const [flow, setFlow] = useState<FlowItem[]>([]);
@@ -52,7 +59,7 @@ export default function CashPanel() {
   // The ledger pages on the server; its totals come from the same request (SQL over every row),
   // so they stay full-set however many pages there are.
   const tp = useServerPage<Txn, { summary?: TxnSummary }>("/cash/transactions",
-    { account_id: sel?.id, summary: "true", day: isoDate() }, { pageSize: 50, enabled: !!sel });
+    { account_id: sel?.id, summary: "true", day: tz ? shopToday(tz) : isoDate() }, { pageSize: 50, enabled: !!sel });
   const txns = sel ? tp.rows : null;
 
   // One key per entry: a retry of the same entry (failed or timed-out click) reuses it, so the
@@ -74,7 +81,7 @@ export default function CashPanel() {
     } catch (e: any) { flash(`Failed: ${e.message}`); }
   }
 
-  const sym = sel?.currency_code ? (CCY[sel.currency_code] || "") : currencySymbol();
+  const sym = accountSymbol(sel?.currency_code);   // F12: any currency, not a 5-entry map
   // Pagination — 50/page on the server, back to page 1 when the selected account changes.
   const txnTotal = tp.total;
   const pageTxns = txns || [];
@@ -100,6 +107,20 @@ export default function CashPanel() {
     try { await api.del(`/cash/transactions/${t.id}${reason ? `?reason=${encodeURIComponent(reason)}` : ""}`); flash("Transaction voided"); await reloadTxns(); }
     catch (e: any) { flash(`Failed: ${e.message}`); }
   }
+  async function acceptSplit(t: Txn) {
+    const reason = await promptDialog("Accept this transaction as settled on the contact's side? Say how it was settled (required):", { defaultValue: "" });
+    if (reason === null) return;
+    if (!reason.trim()) { flash("A reason is required"); return; }
+    try { await api.post(`/cash/transactions/${t.id}/accept-split`, { reason: reason.trim() }); flash("Accepted as settled"); await reloadTxns(); }
+    catch (e: any) { flash(`Failed: ${e.message}`); }
+  }
+  async function reverseSupplierPayment(t: Txn) {
+    const reason = await promptDialog(`Reverse this supplier payment? ${money(Math.abs(t.amount || 0), sym)} goes back into ${sel?.name || "the cashbox"} and you owe the supplier it again. Reason (required):`, { defaultValue: "" });
+    if (reason === null) return;
+    if (!reason.trim()) { flash("A reason is required"); return; }
+    try { await api.postOnce(`/suppliers/${t.ref_id}/payments/${t.id}/reverse`, { reason: reason.trim() }, idempotencyKey()); flash("Supplier payment reversed"); await reloadTxns(); }
+    catch (e: any) { flash(`Failed: ${e.message}`); }
+  }
   async function restoreTxn(t: Txn) {
     try { await api.post(`/cash/transactions/${t.id}/restore`, {}); flash("Transaction restored"); await reloadTxns(); }
     catch (e: any) { flash(`Failed: ${e.message}`); }
@@ -120,7 +141,7 @@ export default function CashPanel() {
                 <div className="w-9 h-9 rounded-full bg-primary text-white flex items-center justify-center shadow-clay-sm shrink-0"><M n={iconFor(a)} c="text-base" /></div>
                 <div className="min-w-0 flex-1">
                   <div className="text-xs font-bold text-ink-primary truncate">{a.name}</div>
-                  <div className="font-mono text-xs font-bold text-ink-secondary">{money(a.balance, a.currency_code ? (CCY[a.currency_code] || "") : currencySymbol())}</div>
+                  <div className="font-mono text-xs font-bold text-ink-secondary">{money(a.balance, accountSymbol(a.currency_code))}</div>
                 </div>
                 <button aria-label="More options" aria-haspopup="menu" aria-expanded={menu === a.id} onClick={(e) => { e.stopPropagation(); setMenu(menu === a.id ? null : a.id); }} className="text-ink-tertiary hover:text-ink-primary p-1 -m-0.5 rounded-md shrink-0"><M n="more_vert" c="text-base" /></button>
                 {menu === a.id && (
@@ -159,8 +180,8 @@ export default function CashPanel() {
             <div className="text-xs font-bold text-ink-tertiary">{sel?.payment_option === "cash" ? "In the till right now" : "Balance"}</div>
             <div className="tabular-nums text-5xl font-bold text-ink-primary tracking-tight leading-none mt-1">{money(sel?.balance, sym)}</div>
             <div className="grid grid-cols-3 gap-px mt-5 rounded-2xl overflow-hidden border border-slate-200/80 bg-slate-200/60">
-              <div className="bg-white p-3.5"><div className="text-[11px] font-bold text-ink-tertiary ">In today</div><div className="tabular-nums text-lg font-bold text-emerald-600 mt-0.5">{money(tt.in, sym)}</div></div>
-              <div className="bg-white p-3.5"><div className="text-[11px] font-bold text-ink-tertiary ">Out today</div><div className="tabular-nums text-lg font-bold text-rose-600 mt-0.5">{money(tt.out, sym)}</div></div>
+              <div className="bg-white p-3.5"><div className="text-[11px] font-bold text-ink-tertiary ">In today</div><div className={`tabular-nums text-lg font-bold mt-0.5 ${tt.in ? "text-emerald-600" : "text-ink-primary"}`}>{money(tt.in, sym)}</div></div>
+              <div className="bg-white p-3.5"><div className="text-[11px] font-bold text-ink-tertiary ">Out today</div><div className={`tabular-nums text-lg font-bold mt-0.5 ${tt.out ? "text-rose-600" : "text-ink-primary"}`}>{money(tt.out, sym)}</div></div>
               <div className="bg-white p-3.5"><div className="text-[11px] font-bold text-ink-tertiary ">Net today</div><div className={`tabular-nums text-lg font-bold mt-0.5 ${tt.net >= 0 ? "text-ink-primary" : "text-rose-600"}`}>{money(tt.net, sym)}</div></div>
             </div>
           </div>
@@ -175,7 +196,7 @@ export default function CashPanel() {
             <div className="px-4 py-3 border-b border-slate-100 space-y-2.5">
               <div className="flex items-baseline gap-1.5 flex-wrap">
                 <span className="text-sm font-bold text-ink-primary">Activity</span>
-                <span className="text-xs text-ink-tertiary">· {sel?.name || "—"} · {live.length} transactions</span>
+                <span className="text-xs text-ink-tertiary">· {sel?.name || "—"} · {live.length} transaction{live.length === 1 ? "" : "s"}</span>
               </div>
               <div className="flex items-center gap-2 flex-wrap">
                 {can("can_create_incomes") && <button onClick={() => sel && openTxn("income")} disabled={!sel} className={btnGhost}><M n="add" c="text-sm text-emerald-600" />Income</button>}
@@ -197,19 +218,23 @@ export default function CashPanel() {
                   const inc = txnDirection(t) === "in";
                   const del = t.status === "deleted";
                   const corrected = t.status === "corrected";
+                  // a voided row is struck through, but its actions (Restore, Accept) stay readable
+                  const dim = del ? "opacity-50 line-through" : "";
                   return (
-                    <tr key={t.id} className={`hover:bg-blue-50/30 ${del ? "opacity-50 line-through" : ""}`} title={del ? `Deleted${t.void_reason ? `: ${t.void_reason}` : ""}` : corrected ? "Corrected — see the linked adjustment row" : ""}>
-                      <td className="py-2.5 px-4 text-ink-tertiary">{fmtServerTime(t.actual_date, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }) || "—"}</td>
-                      <td className="py-2.5 px-4 text-ink-primary font-semibold">{t.comment || "—"}{corrected && <Badge tone="warning" size="sm" className="ml-2 no-underline">Corrected</Badge>}{t.reverses_txn_id && <Badge tone="info" size="sm" className="ml-2 no-underline">Adjustment</Badge>}</td>
-                      <td className="py-2.5 px-4">{t.cash_flow_item || "—"}</td>
-                      <td className="py-2.5 px-4 text-right tabular-nums font-bold text-emerald-600">{inc ? money(Math.abs(t.amount || 0), sym) : ""}</td>
-                      <td className="py-2.5 px-4 text-right tabular-nums font-bold text-rose-600">{!inc ? money(Math.abs(t.amount || 0), sym) : ""}</td>
-                      <td className="py-2.5 px-4 text-right tabular-nums text-ink-tertiary">{t.balance_after != null ? money(t.balance_after, sym) : "—"}</td>
+                    <tr key={t.id} className="hover:bg-blue-50/30" title={del ? `Deleted${t.void_reason ? `: ${t.void_reason}` : ""}` : corrected ? "Corrected — see the linked adjustment row" : ""}>
+                      <td className={`py-2.5 px-4 text-ink-tertiary whitespace-nowrap ${dim}`}>{(tz ? fmtShop(t.actual_date, tz, ROW_TIME) : fmtServerTime(t.actual_date, ROW_TIME)) || "—"}</td>
+                      <td className={`py-2.5 px-4 text-ink-primary font-semibold ${dim}`}>{t.comment || "—"}{corrected && <Badge tone="warning" size="sm" className="ml-2 no-underline">Corrected</Badge>}{t.reverses_txn_id && <Badge tone="info" size="sm" className="ml-2 no-underline">Adjustment</Badge>}{t.split_pending && <span title="Only the till moved; the contact's balance didn't. Settle it with the contact, then accept it here."><Badge tone="warning" size="sm" className="ml-2 no-underline">Out of step with contact</Badge></span>}</td>
+                      <td className={`py-2.5 px-4 ${dim}`}>{t.cash_flow_item || "—"}</td>
+                      <td className={`py-2.5 px-4 text-right tabular-nums font-bold text-emerald-600 ${dim}`}>{inc ? money(Math.abs(t.amount || 0), sym) : ""}</td>
+                      <td className={`py-2.5 px-4 text-right tabular-nums font-bold text-rose-600 ${dim}`}>{!inc ? money(Math.abs(t.amount || 0), sym) : ""}</td>
+                      <td className={`py-2.5 px-4 text-right tabular-nums text-ink-tertiary ${dim}`}>{t.balance_after != null ? money(t.balance_after, sym) : "—"}</td>
                       <td className="py-2.5 px-4 text-right whitespace-nowrap no-underline">
+                        {t.split_pending && can("can_correct_transactions") && <button onClick={() => acceptSplit(t)} className="text-2xs font-bold text-primary hover:underline mr-3">Accept</button>}
                         {del ? (
                           <button onClick={() => restoreTxn(t)} className="text-[11px] font-bold text-sky-600 hover:underline">Restore</button>
                         ) : (
                           <>
+                            {t.supplier_payment_reversible && t.ref_id && can("can_manage_inventory") && can("can_delete_transactions") && <button onClick={() => reverseSupplierPayment(t)} className="text-2xs font-bold text-primary hover:underline mr-3">Reverse payment</button>}
                             <button onClick={() => correctTxn(t)} className="text-[11px] font-bold text-amber-600 hover:underline mr-3">Correct</button>
                             <button onClick={() => deleteTxn(t)} className="text-[11px] font-bold text-rose-600 hover:underline">Delete</button>
                           </>
@@ -220,7 +245,7 @@ export default function CashPanel() {
                 })}
               </tbody>
               {txns && txns.length > 0 && (
-                <tfoot><tr className="bg-slate-50/70 border-t border-slate-200 text-xs font-bold text-ink-primary"><td className="py-2.5 px-4" colSpan={3}>Total — {live.length}</td><td className="py-2.5 px-4 text-right tabular-nums text-emerald-600">{money(income, sym)}</td><td className="py-2.5 px-4 text-right tabular-nums text-rose-600">{money(expense, sym)}</td><td className="py-2.5 px-4 text-right tabular-nums">{money(sel?.balance, sym)}</td><td className="py-2.5 px-4"></td></tr></tfoot>
+                <tfoot><tr className="bg-slate-50/70 border-t border-slate-200 text-xs font-bold text-ink-primary"><td className="py-2.5 px-4" colSpan={3}>Total ({live.length})</td><td className={`py-2.5 px-4 text-right tabular-nums ${income ? "text-emerald-600" : ""}`}>{money(income, sym)}</td><td className={`py-2.5 px-4 text-right tabular-nums ${expense ? "text-rose-600" : ""}`}>{money(expense, sym)}</td><td className="py-2.5 px-4 text-right tabular-nums">{money(sel?.balance, sym)}</td><td className="py-2.5 px-4"></td></tr></tfoot>
               )}
             </table>
             </div>

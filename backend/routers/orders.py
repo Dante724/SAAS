@@ -1,12 +1,13 @@
 import logging
+import re
 import secrets
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import List, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator, model_validator
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -30,6 +31,7 @@ from backend.services.auth import assert_perm, get_current_employee, has_perm, r
 from backend.services.batching import names_by_id, rows_by
 from backend.services.numbering import next_number
 from backend.services.dates import now_utc, wall_now_for
+from backend.services.money import Pct, Qty  # NUMERIC input bounds (N3)
 
 router = APIRouter(prefix="/api/orders", tags=["orders"],
                    dependencies=[Depends(record_scope)])   # role record scope on {order_id}/{client_id}
@@ -80,19 +82,19 @@ class LineIn(BaseModel):
     line_type: Optional[str] = None
     order_item_id: Optional[str] = None             # several items per job: which item (null = whole job)
     description: str
-    qty: float = 1.0
+    qty: Qty = 1.0
     unit_price: float = 0.0
     cost_price: float = 0.0
     kind: Optional[str] = None  # service|product|custom
     technician_id: Optional[str] = None
-    work_share: float = 1.0
+    work_share: Pct = 1.0
     booked_hours: float = 0.0                       # 144av #2 — flat-rate hrs billed
     co_technicians: Optional[list] = None           # 144av #3 — [{employee_id, share}]
     discount: float = 0.0
     discount_type: str = "pct"  # pct|fixed
     discount_paid_by: str = "client"  # client|company (company-paid keeps commissions whole)
     tax_id: Optional[str] = None
-    tax_rate: float = 0.0
+    tax_rate: Pct = 0.0
     tax_mode: str = "imposed"  # included|imposed
     warranty_days: Optional[int] = None    # None = take the catalog item's warranty (G2)
     ref_id: Optional[str] = None
@@ -341,6 +343,7 @@ def _serialize_order_scalars(o: Order, now_wall: Optional[datetime] = None) -> d
         "order_number": o.order_number,
         "location_id": o.location_id,       # ii144c: which location's bins a product line can come from
         "status": o.status,
+        "updated_at": order_version(o),   # WO-03: echo it back in If-Match on header edits
         "cancel_reason": getattr(o, "cancel_reason", None),
         "written_off": float(getattr(o, "written_off", 0) or 0),
         "continued_from_order_id": getattr(o, "continued_from_order_id", None),
@@ -438,16 +441,25 @@ ORDER_PAGE_MAX = 200
 BOARD_COLUMN_MAX = 200
 
 
+def _created_edge(value: str, field: str, tz, *, end: bool):
+    """RPT-07: a date-only created_from/created_to is a whole shop day, as in every report (it was
+    00:00 UTC, so created_to=2026-11-03 returned nothing from the 3rd). A value with a time is
+    taken as given."""
+    from backend.services.dates import report_edge
+    at = parse_dt(value, field)               # validates (422 on a malformed value)
+    if tz is not None and len(str(value).strip()) == 10:
+        return report_edge(str(value).strip(), tz, end=end)
+    return at
+
+
 def _apply_order_filters(q, org_id: str, *, status=None, location_id=None, search=None,
                          type_id=None, assigned_to_id=None, priority=None, priority_min=None,
                          client_id=None, brand=None, model=None, is_estimate=None,
                          created_from=None, created_to=None, include_archived=False,
-                         scheduled=None):
+                         scheduled=None, tz=None):
     """The work-order list filters, shared by the list, its facet counts and the board, so a
     total always counts exactly the rows the filters select. Device/client filters use
     subqueries (not joins) so rows never duplicate and the count stays a plain count."""
-    from sqlalchemy import or_
-
     from backend.models import Device
     if is_estimate is not None:
         q = q.where(Order.is_estimate == is_estimate)
@@ -485,20 +497,61 @@ def _apply_order_filters(q, org_id: str, *, status=None, location_id=None, searc
             dq = dq.where(Device.model.icontains(model))
         q = q.where(Order.device_id.in_(dq))
     if created_from:
-        q = q.where(Order.created_at >= parse_dt(created_from, "created_from"))
+        q = q.where(Order.created_at >= _created_edge(created_from, "created_from", tz, end=False))
     if created_to:
-        q = q.where(Order.created_at <= parse_dt(created_to, "created_to"))
-    s = (search or "").strip()
+        q = q.where(Order.created_at <= _created_edge(created_to, "created_to", tz, end=True))
+    s = " ".join((search or "").split())
     if s:
-        # order number, client name/phone, or the device (brand, model, serial, IMEI)
-        cq = select(Client.id).where(Client.org_id == org_id, or_(
-            Client.name.icontains(s), Client.phone.contains(s)))
-        dq = select(Device.id).where(Device.org_id == org_id, or_(
-            Device.brand.icontains(s), Device.model.icontains(s),
-            Device.serial.icontains(s), Device.imei.contains(s)))
-        q = q.where(or_(Order.order_number.icontains(s),
-                        Order.client_id.in_(cq), Order.device_id.in_(dq)))
+        q = q.where(_order_search_clause(s, org_id))
     return q
+
+
+def _order_search_clause(s: str, org_id: str):
+    """One search box: the job number (with or without its prefix, separators or zero padding),
+    the client's name (every word, any order, any case — or the company they're billed to),
+    the client's phone however it's typed, or the asset (brand, model, serial, IMEI, VIN, HIN).
+    Every subquery is pinned to the shop, so another shop's clients or assets never match.
+
+    Shape: `orders.id IN (<jobs by number> UNION <jobs of matching clients> UNION <jobs on
+    matching assets>)`, and each client/asset set is itself a UNION of one-condition selects.
+    Each branch then filters a single table on a single expression, which Postgres answers from
+    the srch01 trigram indexes; the equivalent OR of IN-subqueries can't use them, so every
+    search used to filter all of the shop's jobs, clients and assets row by row."""
+    from sqlalchemy import union
+    from sqlalchemy.orm import aliased
+
+    from backend.models import Device
+    from backend.services import search_match as sm
+    # A short bare number ("12", "#3") is a job number: matching it inside serials, VINs or
+    # phones too would bury the job under every asset that happens to contain those digits.
+    num = sm.number_match(Order.order_number, s)
+    if num is not None and re.fullmatch(r"#?\s*\d{1,3}", s.strip()):
+        return num
+    job = aliased(Order)       # the subqueries' own orders: never correlated with the outer query
+    jobs = []
+    if num is not None:
+        jobs.append(select(job.id).where(job.org_id == org_id, sm.number_match(job.order_number, s)))
+
+    named = aliased(Client)
+    name_ids = select(named.id).where(named.org_id == org_id, sm.words_match(named.name, s))
+    clients = [name_ids,
+               # people billed to a matching company
+               select(Client.id).where(Client.org_id == org_id, Client.payer_id.in_(name_ids))]
+    phone = sm.phone_match(Client.phone, s)
+    if phone is not None:
+        clients.append(select(Client.id).where(Client.org_id == org_id, phone))
+    jobs.append(select(job.id).where(job.org_id == org_id, job.client_id.in_(union(*clients))))
+
+    # The asset: brand/model, or any of its identifiers (serial, IMEI, VIN, HIN) with spaces,
+    # dashes and case ignored.
+    conds = [Device.brand.icontains(s, autoescape=True), Device.model.icontains(s, autoescape=True)]
+    for col in (Device.serial, Device.imei, Device.vin, Device.hin):
+        code = sm.code_match(col, s)
+        if code is not None:
+            conds.append(code)
+    devices = union(*[select(Device.id).where(Device.org_id == org_id, c) for c in conds])
+    jobs.append(select(job.id).where(job.org_id == org_id, job.device_id.in_(devices)))
+    return Order.id.in_(union(*jobs))
 
 
 def _device_image_url(device_id: Optional[str], has_image: bool) -> Optional[str]:
@@ -547,8 +600,8 @@ async def list_orders(
     q: Optional[str] = None,                  # alias of search (global search box sends q=)
     type_id: Optional[str] = None,
     assigned_to_id: Optional[str] = None,     # "__none" = unassigned
-    priority: Optional[int] = None,
-    priority_min: Optional[int] = None,       # 1 = urgent or VIP
+    priority: Optional[int] = Query(None, ge=0, le=9),   # X4: a real range, not any 64-bit int
+    priority_min: Optional[int] = Query(None, ge=0, le=9),   # 1 = urgent or VIP
     scheduled: Optional[str] = Query(None, pattern="^(yes|no)$"),
     client_id: Optional[str] = None,
     brand: Optional[str] = None,
@@ -558,6 +611,7 @@ async def list_orders(
     created_to: Optional[str] = None,
     include_archived: bool = False,
     facets: bool = False,                     # also return status counts + assignees for the toolbar
+    open_first: bool = False,                 # open jobs (closed_at unset) before closed, then newest first
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=1000),
     db: AsyncSession = Depends(get_db),
@@ -571,13 +625,18 @@ async def list_orders(
                client_id=client_id, brand=brand, model=model, is_estimate=is_estimate,
                created_from=created_from, created_to=created_to,
                include_archived=include_archived, scheduled=scheduled)
+    if created_from or created_to:
+        from backend.services.dates import shop_tzname
+        flt["tz"] = await shop_tzname(db, current.org_id)
 
     def scoped(base):
         return scoping.scope_orders(base.where(Order.org_id == current.org_id), role, current)
 
     base = _apply_order_filters(scoped(select(Order)), current.org_id, status=status, **flt)
+    # open_first: quick add's job link wants the job on the bench, not the client's closed history
+    first = (case((Order.closed_at.is_(None), 0), else_=1),) if open_first else ()
     orders = (await db.execute(base.options(*_order_list_options())
-                               .order_by(Order.created_at.desc(), Order.id.desc())
+                               .order_by(*first, Order.created_at.desc(), Order.id.desc())
                                .offset(skip).limit(limit))).scalars().all()
     # total = rows matching the same filters + record scope (it used to count the whole org)
     total = (await db.execute(_apply_order_filters(
@@ -650,12 +709,48 @@ async def _order_facets(db, current, role, status, flt) -> dict:
             "open_jobs": open_jobs}
 
 
+BulkAction = Literal["set_status", "assign", "set_priority", "create_invoice", "group_invoice", "archive", "restore"]
+
+
 class BulkActionIn(BaseModel):
-    order_ids: List[str]
-    action: str            # set_status | assign | set_priority | create_invoice | group_invoice | archive | restore
+    order_ids: List[str] = Field(max_length=500)    # F5: the bulk cap (services/bulk_log.MAX_IDS)
+    action: BulkAction     # F5: anything else is refused (422) before a job is touched
     value: Optional[str] = None
     reason: Optional[str] = None   # 144-G: archive reason; also the cancellation reason for set_status
     refund: bool = True            # 144-G: refund payments when bulk-archiving
+
+
+def _http_reason(e: HTTPException) -> str:
+    return e.detail.get("message") if isinstance(e.detail, dict) else e.detail
+
+
+async def _bulk_one(db, current, oid: str, skipped: list, fn, *, own_commit: bool) -> bool:
+    """F5: one job of a bulk run, saved on its own, so one failure neither stops nor undoes the rest.
+
+    own_commit: the single-job helpers behind status change, archive and restore commit inside
+    themselves (which would end a savepoint), so the job is committed here and a failure rolls back
+    just that job and re-loads the signed-in employee. Otherwise (invoices, assign, priority) the
+    job runs in a savepoint and the run commits once, so the locks it took up front hold to the end.
+    Returns whether the job was saved; a failure goes to ``skipped`` with its reason."""
+    try:
+        if own_commit:
+            await fn()
+            await db.commit()
+        else:
+            async with db.begin_nested():
+                await fn()
+        return True
+    except Exception as e:  # noqa: BLE001 — one job's failure must not stop the run
+        if isinstance(e, HTTPException):
+            reason = _http_reason(e)
+        else:
+            logging.getLogger("tekly").exception("bulk action: order %s failed", oid)
+            reason = "Couldn't be saved, so nothing changed on this job"
+        if own_commit:
+            await db.rollback()
+            await db.refresh(current)
+        skipped.append({"id": oid, "reason": reason})
+        return False
 
 
 @router.post("/bulk")
@@ -666,59 +761,56 @@ async def bulk_action(
 ):
     if not data.order_ids:
         raise HTTPException(400, "No orders selected")
+    ids = list(dict.fromkeys(data.order_ids))     # the same job twice is one job
     # Bulk actions need the same permission as doing it to one order.
     _bulk_perm = {"assign": "can_assign_staff", "create_invoice": "can_create_invoices",
                   "group_invoice": "can_create_invoices"}.get(data.action)
     if _bulk_perm:
         await assert_perm(db, current, _bulk_perm)
 
-    # 144-G: archive / restore are destructive — gate them (default-allow, like require_perm)
-    # and run each through the single-order helper so refunds, commission reversal and audit
-    # all happen exactly as they do for a one-off archive. One bad order is skipped, not fatal.
+    label = None
     if data.action in ("archive", "restore"):
-        # No role isn't the owner (launch B10): has_perm gives a roleless invitee nothing.
-        if not await has_perm(db, current, "can_delete_orders"):
-            raise HTTPException(403, "Your role does not allow deleting orders")
+        # F2: the same right as archiving or restoring one job. The hand-rolled role check here
+        # skipped anyone with no role, so a role-less invitee could bring deleted jobs back.
+        await assert_perm(db, current, "can_delete_orders")
         if data.action == "archive":
             await assert_perm(db, current, "can_delete_tickets")
-        reason = (data.reason or "Bulk delete").strip()
-        done, skipped = 0, []
-        for oid in data.order_ids:
-            try:
-                if data.action == "archive":
-                    await _archive_order(db, current, oid, reason, data.refund)
-                else:
-                    await _restore_order(db, current, oid)
-                done += 1
-            except HTTPException as e:
-                skipped.append({"id": oid, "reason": e.detail.get("message") if isinstance(e.detail, dict) else e.detail})
-        msg = f"{'Archived' if data.action == 'archive' else 'Restored'} {done} order{'s' if done != 1 else ''}"
-        if skipped:
-            msg += f", skipped {len(skipped)}"
-        return {"ok": True, "updated": done, "skipped": skipped, "message": msg}
-
-    # 144-P5 security: bulk set_status must NOT bypass the single-order gates. The old
-    # path assigned ``o.status = data.value`` directly, skipping transition RBAC, the
-    # completion + pending-stock-write-off gates, status_entered_at, audit, ledger,
-    # commissions and notifications. Route each selected order through the SAME helper the
-    # single-order endpoint uses. Best-effort per order: a blocked transition (or a
-    # notification failure, already swallowed inside the helper) is recorded and skipped,
-    # never fatal to the batch.
-    if data.action == "set_status":
+    elif data.action == "set_status":
         if not data.value:
             raise HTTPException(400, "set_status requires a target status")
         # Reject arbitrary strings: the target must be a real, active status for THIS org
         # (or one of the built-in terminal keys the single path also accepts).
         from backend.models import OrderStatus as _OS
-        _valid = set((await db.execute(select(_OS.key).where(
+        _valid = dict((await db.execute(select(_OS.key, _OS.name).where(
             _OS.org_id == current.org_id, _OS.active == True,  # noqa: E712
-            _OS.record_type.in_(("work_order", "estimate"))))).scalars().all())
-        _valid |= {"new", "done", "closed", "delivered"}
-        if data.value not in _valid:
+            _OS.record_type.in_(("work_order", "estimate"))))).all())
+        if data.value not in _valid and data.value not in ("new", "done", "closed", "delivered"):
             raise HTTPException(400, f"Unknown status '{data.value}'")
-        done, skipped = 0, []
-        for oid in data.order_ids:
-            try:
+        label = _valid.get(data.value) or data.value
+    # F3: the single-job rules, checked once up front
+    elif data.action == "set_priority":
+        await assert_perm(db, current, "can_create_tickets")
+        if data.value not in ("0", "1", "2"):
+            raise HTTPException(422, "Priority must be 0 (normal), 1 (high) or 2 (urgent, same day)")
+        label = PRIORITY_NAMES[int(data.value)]
+    elif data.action == "assign":
+        await _assert_listed(db, current.org_id, data.value, "display_in_assignees", "Assignee")
+        label = (await db.execute(select(Employee.name).where(Employee.id == data.value))).scalar() \
+            if data.value else None
+
+    done, skipped = [], []
+    if data.action in ("archive", "restore", "set_status"):
+        # 144-G / 144-P5: each job goes through the single-order helper, so refunds, commission
+        # reversal, transition rights, completion gates, audit and notifications all happen exactly
+        # as they do for one job. Those helpers commit, so each job is its own transaction.
+        reason = (data.reason or "Bulk delete").strip()
+
+        async def one(oid):
+            if data.action == "archive":
+                await _archive_order(db, current, oid, reason, data.refund)
+            elif data.action == "restore":
+                await _restore_order(db, current, oid)
+            else:
                 o = (await db.execute(
                     select(Order).where(Order.id == oid, Order.org_id == current.org_id)
                     .options(selectinload(Order.client), selectinload(Order.device),
@@ -726,81 +818,119 @@ async def bulk_action(
                              selectinload(Order.lines))
                 )).scalar_one_or_none()
                 if not o:
-                    skipped.append({"id": oid, "reason": "Order not found"})
-                    continue
-                await _apply_status_change(db, current, o, data.value, note="Bulk update",
-                                           reason=getattr(data, "reason", None))
-                done += 1
-            except HTTPException as e:
-                await db.rollback()
-                skipped.append({"id": oid, "reason": e.detail.get("message") if isinstance(e.detail, dict) else e.detail})
-        msg = f"Updated {done} order{'s' if done != 1 else ''}"
+                    raise HTTPException(404, "Order not found")
+                await _apply_status_change(db, current, o, data.value, note="Bulk update", reason=data.reason)
+        for oid in ids:
+            if await _bulk_one(db, current, oid, skipped, lambda oid=oid: one(oid), own_commit=True):
+                done.append(oid)
+        n = len(done)
+        if data.action == "set_status":
+            msg = f"Updated {n} order{'s' if n != 1 else ''}"
+        else:
+            msg = f"{'Archived' if data.action == 'archive' else 'Restored'} {n} order{'s' if n != 1 else ''}"
         if skipped:
             msg += f", skipped {len(skipped)}"
-        return {"ok": True, "updated": done, "skipped": skipped, "message": msg}
+        out = {"ok": True, "updated": n, "skipped": skipped, "message": msg}
+    else:
+        out = await _bulk_in_one_transaction(db, current, data, ids, done, skipped)
 
-    result = await db.execute(
-        select(Order).where(Order.id.in_(data.order_ids), Order.org_id == current.org_id)
-        .options(selectinload(Order.client), selectinload(Order.assigned_to))
-    )
-    orders = result.scalars().all()
-    # M3: a role limited to its own jobs can't reach colleagues' jobs through a bulk action
-    # (each single-order route already enforces this via _guard_order_access).
-    from backend.services import scoping as _scoping
-    orders = [o for o in orders if await _scoping.can_view_order(db, current, o)]
-    from backend.routers.feed import log_system_event
-    n = 0
-    for o in orders:
-        if data.action == "group_invoice":
-            continue                       # handled in a batch after the loop
-        if data.action == "assign":
-            try:
-                await _guard_editable(db, o, current)    # same rule as assigning one closed job
-            except HTTPException:
-                continue
-            o.assigned_to_id = data.value or None
-        elif data.action == "set_priority":
-            try:
-                o.priority = int(data.value or 0)
-            except (TypeError, ValueError):
-                raise HTTPException(400, "priority must be a number")
-        elif data.action == "create_invoice":
-            from backend.services.invoice_money import invoices_for_order, new_invoice
-            # skip if order already has a live invoice (a cancelled one doesn't count)
-            if await invoices_for_order(db, o.id):
-                continue
-            inv = await new_invoice(db, org_id=current.org_id, orders=[o])
-            await log_system_event(db, current.org_id, "order", o.id,
-                                   f"Invoice {inv.invoice_number} created (bulk)")
-        else:
-            raise HTTPException(400, "Unknown action")
-        n += 1
-
-    if data.action == "group_invoice":
-        # One invoice per client, combining all their selected orders — the "one bill for
-        # several jobs" case. Orders must share a client; we group by client_id.
-        from collections import defaultdict
-
-        from backend.services.invoice_money import new_invoice
-        by_client: dict = defaultdict(list)
-        for o in orders:
-            if o.client_id:
-                by_client[o.client_id].append(o)
-        made = 0
-        for client_id, grp in by_client.items():
-            # Links every job (so a payment credits each and the invoice lists all their lines)
-            # and applies their deposits.
-            inv = await new_invoice(db, org_id=current.org_id, orders=grp, client_id=client_id)
-            for o in grp:
-                await log_system_event(db, current.org_id, "order", o.id,
-                                       f"Added to group invoice {inv.invoice_number}")
-            made += 1
-        await db.commit()
-        return {"ok": True, "updated": made,
-                "message": f"Created {made} group invoice{'s' if made != 1 else ''}"}
-
+    # F1/F5: exactly one summary line per run, in its own transaction after the jobs, so it is
+    # written even when some of them failed.
+    from backend.services.bulk_log import record_bulk
+    await record_bulk(db, org_id=current.org_id, actor_id=current.id, action=data.action, done=done,
+                      skipped=skipped, value=data.value, label=label,
+                      reason=(data.reason or "Bulk delete").strip() if data.action == "archive" else data.reason)
     await db.commit()
-    return {"ok": True, "updated": n}
+    return out
+
+
+async def _bulk_in_one_transaction(db, current, data, ids, done: list, skipped: list) -> dict:
+    """Assign, priority and invoices: each job in a savepoint, one commit for the run."""
+    loaded = {o.id: o for o in (await db.execute(
+        select(Order).where(Order.id.in_(ids), Order.org_id == current.org_id)
+        .options(selectinload(Order.client), selectinload(Order.assigned_to)))).scalars().all()}
+    # M3: a role limited to its own jobs can't reach colleagues' jobs through a bulk action (each
+    # single-order route enforces this via _guard_order_access). Another shop's job, or one out of
+    # reach, reads as not found.
+    from backend.services import scoping as _scoping
+    orders = []
+    for oid in ids:
+        o = loaded.get(oid)
+        if o is None or not await _scoping.can_view_order(db, current, o):
+            skipped.append({"id": oid, "reason": "Order not found"})
+        else:
+            orders.append(o)
+    from backend.routers.feed import log_system_event
+
+    if data.action in ("create_invoice", "group_invoice"):
+        # F4: lock every selected job up front, in id order (two runs over the same jobs queue
+        # instead of deadlocking), then decide what can be billed under those locks. A job that is
+        # already billed (whole or any line), an estimate, archived or dropped is skipped with the
+        # reason. new_invoice re-checks under its own lock, the last word against double billing.
+        from backend.services.invoice_money import lock_order, new_invoice, not_invoiceable
+        for o in sorted(orders, key=lambda o: o.id):
+            await lock_order(db, o.id)
+        billable = []
+        for o in orders:
+            why = await not_invoiceable(db, o)
+            if why:
+                skipped.append({"id": o.id, "reason": why})
+            elif data.action == "group_invoice" and not o.client_id:
+                skipped.append({"id": o.id, "reason": "No customer on this job to group by"})
+            else:
+                billable.append(o)
+        if data.action == "group_invoice":
+            # One invoice per client, combining all their selected orders: the "one bill for several
+            # jobs" case. It links every job (a payment credits each, the invoice lists all their
+            # lines) and applies their deposits.
+            from collections import defaultdict
+            by_client: dict = defaultdict(list)
+            for o in billable:
+                by_client[o.client_id].append(o)
+            made = 0
+            for client_id, grp in by_client.items():
+                async def group(grp=grp, client_id=client_id):
+                    inv = await new_invoice(db, org_id=current.org_id, orders=grp, client_id=client_id)
+                    for o in grp:
+                        await log_system_event(db, current.org_id, "order", o.id,
+                                               f"Added to group invoice {inv.invoice_number}")
+                failed = []
+                if await _bulk_one(db, current, grp[0].id, failed, group, own_commit=False):
+                    done.extend(o.id for o in grp)
+                    made += 1
+                else:
+                    skipped.extend({"id": o.id, "reason": failed[0]["reason"]} for o in grp)
+            await db.commit()
+            msg = f"Created {made} group invoice{'s' if made != 1 else ''}"
+            if skipped:
+                msg += f", skipped {len(skipped)}"
+            return {"ok": True, "updated": made, "skipped": skipped, "message": msg}
+        orders = billable
+
+    changed = set()
+
+    async def one(o):
+        if data.action in ("assign", "set_priority"):
+            await _guard_editable(db, o, current)    # a closed job changes as it would on its own
+        if data.action == "assign":
+            new = data.value or None
+            if new != o.assigned_to_id:
+                await _audit_assignment(db, current, o, "assigned_to_id", o.assigned_to_id, new)
+                o.assigned_to_id = new
+                changed.add(o.id)
+        elif data.action == "set_priority":
+            await _change_priority(db, current, o, int(data.value))
+        else:   # create_invoice
+            inv = await new_invoice(db, org_id=current.org_id, orders=[o])
+            await log_system_event(db, current.org_id, "order", o.id, f"Invoice {inv.invoice_number} created (bulk)")
+    for o in orders:
+        if await _bulk_one(db, current, o.id, skipped, lambda o=o: one(o), own_commit=False):
+            done.append(o.id)
+    await db.commit()
+    assigned = [o for o in orders if o.id in changed and o.id in done]
+    if assigned and data.value and data.value != current.id:
+        await _alert_assignee_of(db, current, assigned, data.value)
+    return {"ok": True, "updated": len(done), "skipped": skipped}
 
 
 async def _order_side_effect(db: AsyncSession, order: Order, label: str, fn, *reload) -> None:
@@ -831,13 +961,17 @@ class SystemActor:
         self.name = name
 
 
-async def _new_job_steps(db, current, order, creator_id=None):
+async def _new_job_steps(db, current, order, creator_id=None, pushes=None, *, notify_assignee=None,
+                         webhook_extra=None):
     """What happens once a job exists: checklists for its first status, the order.created
-    webhook, the creator's commission, the assignee's alert, the "created" notification rules
-    and automations. Shared by create_order and estimate conversion (flow check E3), so a job
+    webhook, the creator's commission, the assignee's alert, the "created" messages' staff pushes
+    (the messages themselves were queued before the job's commit) and automations. Shared by create_order and estimate conversion (flow check E3), so a job
     made from an approved estimate gets the same treatment as one typed in at the counter.
     Each step is best-effort and commits on its own; a failure is logged and rolled back so the
-    steps after it still work (R1). `current` may be a SystemActor (customer approved online)."""
+    steps after it still work (R1). `current` may be a SystemActor (customer approved online, or
+    the public API: pass notify_assignee=True there, nobody else has told the assignee).
+    WO-05: every way of making a job ends here (create, estimate conversion, duplicate, inquiry and
+    self check-in conversion, booking conversion, API v1/v2)."""
     reload = (current,) if isinstance(current, Employee) else ()
 
     async def checklists():
@@ -851,7 +985,7 @@ async def _new_job_steps(db, current, order, creator_id=None):
         from backend.services.webhooks import emit_event
         await emit_event(db, current.org_id, "order.created", {
             "id": order.id, "order_number": order.order_number,
-            "status": order.status, "total": order.total})
+            "status": order.status, "total": order.total, **(webhook_extra or {})})
 
     # Payroll: order_created commissions to the creator (idempotent per job and rule). For a
     # converted estimate that's whoever wrote the estimate, not whoever converted it.
@@ -867,24 +1001,6 @@ async def _new_job_steps(db, current, order, creator_id=None):
                      kind="job.assigned", title=f"New job {order.order_number}",
                      body=(order.complaint or "")[:140], deep_link=f"/tech#/order/{order.id}")
 
-    created_matched = 0
-
-    async def notification_rules():
-        # Phase 1: fire "order created" notifications (real work orders only).
-        # 144jc: run the rules engine first (client + staff), fall back to the legacy
-        # template dispatch only when no rule matched — same convergence as status change.
-        nonlocal created_matched
-        from backend.services import notification_rules as _nr
-        _cres = await _nr.evaluate(db, org_id=current.org_id, order_id=order.id, event="created")
-        created_matched = (_cres or {}).get("matched", 0)
-        await _nr.notify_staff_order(db, org_id=current.org_id, order_id=order.id,
-                                     event="created", actor_id=current.id)
-
-    async def legacy_notifications():
-        from backend.services.notifications import dispatch_order_notifications
-        await dispatch_order_notifications(
-            db, org_id=current.org_id, order_id=order.id, trigger_event="order_created")
-
     async def automations():
         # Build 144w: workflow automations for order-created.
         from backend.services import automation as _auto
@@ -897,13 +1013,167 @@ async def _new_job_steps(db, current, order, creator_id=None):
         await _order_side_effect(db, order, "creation commissions", commissions, *reload)
     # Notify the assigned technician (in-app + push) on a fresh assignment. Not when the customer
     # approved online: the assignee already got that alert (customer_messages.notify_staff_about_customer).
-    if current.id and order.assigned_to_id and order.assigned_to_id != current.id:
+    if notify_assignee is None:
+        notify_assignee = bool(current.id)
+    if notify_assignee and order.assigned_to_id and order.assigned_to_id != current.id:
         await _order_side_effect(db, order, "technician notification", notify_technician, *reload)
-    if not order.is_estimate:
-        await _order_side_effect(db, order, "notification rules", notification_rules, *reload)
-        if created_matched == 0:
-            await _order_side_effect(db, order, "order notifications", legacy_notifications, *reload)
+    # The "created" customer/staff messages were queued in the job's own transaction
+    # (_queue_created_messages, audit WO-08); their staff pushes go out now it is committed.
+    if pushes:
+        from backend.services.push import dispatch_deferred
+        await dispatch_deferred(db, pushes)
     await _order_side_effect(db, order, "automations", automations, *reload)
+
+
+# ── One pipeline for every new job (WO-05, WO-06 / Orderry Q25, Q27, CLI-02) ──
+async def _default_job_status(db, org_id: str, record_type: str) -> str:
+    """The shop's starting status for a new record of this type. Work orders: the status marked
+    default, else the first New-group one. Estimates: the first New-group one, preferring the
+    default (as create always did). Never seeds (seeding commits, and callers are mid-transaction):
+    a shop with no pipeline yet gets the key the seed will create."""
+    is_new = OrderStatus.status_group == "new"
+    order_by = ((OrderStatus.is_default.desc(), is_new.desc()) if record_type == "work_order"
+                else (is_new.desc(), OrderStatus.is_default.desc()))
+    found = (await db.execute(select(OrderStatus.key).where(
+        OrderStatus.org_id == org_id, OrderStatus.record_type == record_type,
+        OrderStatus.active == True)  # noqa: E712
+        .order_by(*order_by, OrderStatus.sort_order, OrderStatus.id).limit(1))).scalars().first()
+    return found or ("est_draft" if record_type == "estimate" else "new")
+
+
+async def is_job_status(db, org_id: str, record_type: str, key: Optional[str]) -> bool:
+    """Is `key` one of this shop's active statuses in this record type's pipeline?"""
+    if not key:
+        return False
+    return (await db.execute(select(OrderStatus.id).where(
+        OrderStatus.org_id == org_id, OrderStatus.key == key, OrderStatus.active == True,  # noqa: E712
+        OrderStatus.record_type == record_type).limit(1))).first() is not None
+
+
+async def initial_job_status(db, org_id: str, *, is_estimate: bool = False, type_id: Optional[str] = None,
+                             preferred: Optional[str] = None) -> str:
+    """WO-06 / Q25: the status a new job (or estimate) starts in, always one of the shop's own
+    active statuses for its pipeline. `preferred`, else the job type's starting status (work
+    orders only), is used when it is a real status; otherwise the shop's default."""
+    from backend.models import WorkOrderType
+    rt = "estimate" if is_estimate else "work_order"
+    wanted = preferred
+    if wanted is None and type_id and not is_estimate:
+        wanted = (await db.execute(select(WorkOrderType.initial_status).where(
+            WorkOrderType.id == type_id, WorkOrderType.org_id == org_id))).scalar_one_or_none()
+    if wanted and await is_job_status(db, org_id, rt, wanted):
+        return wanted
+    return await _default_job_status(db, org_id, rt)
+
+
+async def assert_asset_free(db, org_id: str, device_id: Optional[str], *,
+                            exclude_order_id: Optional[str] = None) -> None:
+    """Q27: with "one open ticket per asset" on, refuse (409) a job for an asset that is already on
+    an open (non-terminal, not archived) work order. Estimates don't count: they aren't tickets."""
+    if not device_id:
+        return
+    on = (await db.execute(select(Organisation.asset_one_open_ticket).where(
+        Organisation.id == org_id))).scalar_one_or_none()
+    if not on:
+        return
+    q = (select(Order.id).join(
+            OrderStatus,
+            (OrderStatus.key == Order.status) & (OrderStatus.org_id == Order.org_id)
+            & (OrderStatus.record_type == "work_order"),
+            isouter=True)
+         .where(Order.org_id == org_id, Order.device_id == device_id,
+                Order.is_estimate == False, Order.archived_at.is_(None),  # noqa: E712
+                ((OrderStatus.is_terminal == False) | (OrderStatus.id.is_(None)))))  # noqa: E712
+    if exclude_order_id:
+        q = q.where(Order.id != exclude_order_id)
+    if (await db.execute(q.limit(1))).first():
+        raise HTTPException(409, "This asset is already used in an open ticket")
+
+
+async def active_employee_id(db, org_id: str, employee_id: Optional[str]) -> Optional[str]:
+    """CLI-02: `employee_id` if that person still works here (active), else None. Used for
+    defaults (the client's manager, an inquiry's owner, a booking's employee, a copied job's
+    assignee) so a new job never lands on someone who has left."""
+    if not employee_id:
+        return None
+    ok = (await db.execute(select(Employee.id).where(
+        Employee.id == employee_id, Employee.org_id == org_id, Employee.active == True))).first()  # noqa: E712
+    return employee_id if ok else None
+
+
+async def stamp_new_job(db, order: Order) -> None:
+    """The ids every job has from birth: a globally unique scannable code and track link."""
+    if not order.barcode:
+        order.barcode = await unique_order_code(db)
+    if not order.public_token:
+        order.public_token = await unique_public_token(db)
+
+
+async def record_job_created(db, org_id: str, actor_id: Optional[str], order: Order, **diff) -> None:
+    """The `order.create` audit row, in the creating transaction (before its commit)."""
+    from backend.services.audit import record as _audit
+    await _audit(db, org_id=org_id, actor_id=actor_id, action="order.create", entity_type="order",
+                 entity_id=order.id, diff={"order_number": order.order_number,
+                                           "location_id": order.location_id, **diff})
+
+
+# ── WO-03: optimistic concurrency on header edits ────────────────────────────
+def order_version(order: Order) -> Optional[str]:
+    """The version a client echoes back in If-Match: orders.updated_at (no version column yet)."""
+    return order.updated_at.isoformat() if order.updated_at else None
+
+
+def _parse_version(raw: str) -> datetime:
+    v = raw.strip()
+    if v.startswith("W/"):
+        v = v[2:]
+    v = v.strip('"').strip()
+    if v.endswith("Z"):
+        v = v[:-1]
+    try:
+        d = datetime.fromisoformat(v)
+    except ValueError:
+        raise HTTPException(400, "If-Match must be the order's updated_at as read")
+    return d if d.tzinfo is None else d.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+async def _order_for_header_edit(db, current, order_id: str, if_match: Optional[str]) -> Order:
+    """Load a job for a header edit (notes, schedule, assignee, fields, priority, deposit, type,
+    currency) under the job's write lock, and when the client sent If-Match with the version it
+    read, refuse (409 stale_order) if someone saved the job since. Without If-Match nothing is
+    checked (older clients), but the lock still serialises the read-modify-write."""
+    from backend.services.invoice_money import lock_order
+    await lock_order(db, order_id)
+    order = (await db.execute(select(Order).where(Order.id == order_id, Order.org_id == current.org_id)
+                              .execution_options(populate_existing=True))).scalar_one_or_none()
+    if not order:
+        raise HTTPException(404, "Order not found")
+    if if_match and if_match.strip() != "*":
+        if order.updated_at is None or _parse_version(if_match) != order.updated_at:
+            raise _gate("stale_order", "Someone else saved this job since you opened it. "
+                                       "Reload it and make your change again.",
+                        updated_at=order_version(order))
+    return order
+
+
+async def _saved_version(db, order: Order) -> Optional[str]:
+    """The job's version after a commit (expired by it), for the client's next If-Match."""
+    await db.refresh(order, ["updated_at"])
+    return order_version(order)
+
+
+async def _queue_created_messages(db, current, order) -> list:
+    """Queue the "order created" messages (rules for the customer and staff, else the shop's
+    templates: the only path on plans without rules) in the transaction that saves the job, so
+    the job and its messages commit together (audit WO-08, NTF-02). Call before that commit;
+    returns the staff pushes to send after it (pass them to _new_job_steps). Estimates send none."""
+    pushes: list = []
+    if not order.is_estimate:
+        from backend.services import notification_rules as _nr
+        await _nr.queue_order_event(db, org_id=current.org_id, order_id=order.id, event="created",
+                                    actor_id=current.id, legacy_trigger="order_created",
+                                    push_later=pushes)
+    return pushes
 
 
 @router.post("", status_code=201)
@@ -1017,39 +1287,22 @@ async def _create_order(data: OrderIn, db: AsyncSession, current: Employee):
         else:  # fee and any other line types count toward labour-side total
             labour_total += total
 
-    # Resolve the work order type's initial status and default asset type
-    initial_status = "draft" if data.is_estimate else "new"
+    # The starting status: the job type's own (E3) when it is one of the shop's active statuses,
+    # else the shop's default (WO-06 / Q25: a free-text type status no longer becomes the job's).
     type_asset_type = None
-    if data.is_estimate:
-        # estimates use the estimate status set; default to its New-group status
-        from backend.models import OrderStatus as _OS
-        # A shop may have several New-group estimate statuses: take the default, then the first.
-        edflt = (await db.execute(select(_OS).where(
-            _OS.org_id == current.org_id, _OS.is_estimate == True, _OS.status_group == "new", _OS.active == True)  # noqa: E712
-            .order_by(_OS.is_default.desc(), _OS.sort_order, _OS.id).limit(1))).scalars().first()
-        if edflt:
-            initial_status = edflt.key
     if data.type_id and not data.is_estimate:
         from backend.models import WorkOrderType
         wot = (await db.execute(select(WorkOrderType).where(WorkOrderType.id == data.type_id, WorkOrderType.org_id == current.org_id))).scalar_one_or_none()
         if wot:
-            initial_status = wot.initial_status or "new"
             type_asset_type = wot.default_asset_type
-    # fall back to the org's default status for the matching document type
-    if initial_status == "new":
-        from backend.models import OrderStatus as _OS
-        dflt = (await db.execute(select(_OS).where(
-            _OS.org_id == current.org_id, _OS.is_default == True, _OS.active == True,  # noqa: E712
-            _OS.record_type == ("estimate" if data.is_estimate else "work_order")))).scalars().first()
-        if dflt:
-            initial_status = dflt.key
-        elif data.is_estimate:
-            initial_status = "est_draft"
+    initial_status = await initial_job_status(db, current.org_id, is_estimate=bool(data.is_estimate),
+                                              type_id=data.type_id)
 
     # Auto-create an asset (device) if asset details given and no device_id
     device_id = data.device_id
     if not device_id and (data.asset_serial or data.asset_imei or data.asset_vin or data.asset_hin or data.asset_brand or data.asset_model or data.asset_image or data.asset_color or data.asset_condition) and data.client_id:
         from backend.models import Device
+        from backend.services import media as _media_svc
         new_asset = Device(
             org_id=current.org_id,
             client_id=data.client_id, owner_type="client",
@@ -1060,7 +1313,7 @@ async def _create_order(data: OrderIn, db: AsyncSession, current: Employee):
             color=data.asset_color, condition=data.asset_condition,
             template_key=order_template_key, asset_group_id=data.asset_group_id,
             custom_data=data.asset_custom_data or {},
-            image_data=data.asset_image,
+            image_data=await _media_svc.inline_photo(data.asset_image),   # PERF-22: 10 MB, shrunk
         )
         from backend.routers.assets import absorb_custom_passcode
         from backend.services import asset_catalog as _cat
@@ -1082,32 +1335,22 @@ async def _create_order(data: OrderIn, db: AsyncSession, current: Employee):
         if _dev:
             store_passcode(_dev, data.device_passcode)
 
-    # Item 1: optionally forbid an asset being on more than one open ticket.
-    if device_id and not data.is_estimate:
-        from backend.models import Organisation as _Org
-        _org = (await db.execute(select(_Org).where(_Org.id == current.org_id))).scalar_one_or_none()
-        if _org and _org.asset_one_open_ticket:
-            _open = (await db.execute(
-                select(Order.id).join(
-                    OrderStatus,
-                    (OrderStatus.key == Order.status) & (OrderStatus.org_id == Order.org_id),
-                    isouter=True)
-                .where(Order.org_id == current.org_id, Order.device_id == device_id,
-                       ((OrderStatus.is_terminal == False) | (OrderStatus.id.is_(None))))  # noqa: E712
-            )).first()
-            if _open:
-                raise HTTPException(409, "This asset is already used in an open ticket")
+    # Item 1 / Q27: optionally forbid an asset being on more than one open ticket.
+    if not data.is_estimate:
+        await assert_asset_free(db, current.org_id, device_id)
     # order has no one assigned yet.
     assigned_to_id = data.assigned_to_id
     manager_id = data.manager_id
     if (not assigned_to_id or not manager_id) and data.client_id:
         from backend.models import Client as _Client
         cl = (await db.execute(select(_Client).where(_Client.id == data.client_id, _Client.org_id == current.org_id))).scalar_one_or_none()
-        if cl and cl.manager_id:
+        # CLI-02: not if that manager has left (deactivated): the job would land on them.
+        cl_manager = await active_employee_id(db, current.org_id, cl.manager_id) if cl else None
+        if cl_manager:
             if not assigned_to_id:
-                assigned_to_id = cl.manager_id
+                assigned_to_id = cl_manager
             if not manager_id:          # 144cp: default the WO manager to the client's account manager
-                manager_id = cl.manager_id
+                manager_id = cl_manager
 
     # Build 122: resolve the document's display currency (override → client pref → base)
     # and snapshot the rate so later rate changes never alter this document.
@@ -1143,7 +1386,8 @@ async def _create_order(data: OrderIn, db: AsyncSession, current: Employee):
         is_estimate=data.is_estimate,
         labour_total=labour_total,
         parts_total=parts_total,
-        total=labour_total + parts_total,
+        # BE-4: rounded from birth, as every recalculation does (it was 99.98, then 100.00)
+        total=await rounded_total(db, current.org_id, labour_total + parts_total),
         tax=order_tax(lines),
         currency_code=_cinfo["code"],
         fx_rate=_cinfo["rate"],
@@ -1151,14 +1395,12 @@ async def _create_order(data: OrderIn, db: AsyncSession, current: Employee):
     )
     db.add(order)
     await db.flush()
-    from backend.services.audit import record as _audit
-    await _audit(db, org_id=current.org_id, actor_id=current.id, action="order.create",
-                 entity_type="order", entity_id=order.id,
-                 diff={"order_number": order.order_number, "location_id": data.location_id})   # assigns order.id before we reference it
+    await record_job_created(db, current.org_id, current.id, order)
     log = OrderStatusLog(order_id=order.id, from_status=None, to_status=initial_status, changed_by_id=current.id)
     db.add(log)
     from backend.services import pilot as _pilot
     _pilot.record_photos(db, current, order.id, len(_intake or []), "create")
+    await _media_bind(db, current.org_id, _intake, order_id=order.id)   # PR E: photos remember their job
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "order", order.id, "Work order created")
 
@@ -1181,6 +1423,7 @@ async def _create_order(data: OrderIn, db: AsyncSession, current: Employee):
             await log_system_event(db, current.org_id, "order", order.id,
                                    f"Added without deduction: {shortfall:g} unit(s) pending stock")
 
+    _pushes = await _queue_created_messages(db, current, order)   # WO-08: saved with the job
     await db.commit()
     await db.refresh(order)
 
@@ -1193,7 +1436,7 @@ async def _create_order(data: OrderIn, db: AsyncSession, current: Employee):
         await sync_order_field_upsells(db, current.org_id, order, current)
 
     await _order_side_effect(db, order, "upsell drafting", upsells, current)
-    await _new_job_steps(db, current, order)
+    await _new_job_steps(db, current, order, pushes=_pushes)
 
     result = await db.execute(
         select(Order)
@@ -1211,7 +1454,7 @@ async def board(
     location_id: Optional[str] = None,        # build 138: scope the board to a branch
     search: Optional[str] = None,
     assigned_to_id: Optional[str] = None,     # "__none" = unassigned
-    priority_min: Optional[int] = None,
+    priority_min: Optional[int] = Query(None, ge=0, le=9),
     scheduled: Optional[str] = Query(None, pattern="^(yes|no)$"),
     per_column: int = Query(50, ge=1, le=1000),
     db: AsyncSession = Depends(get_db),
@@ -1325,22 +1568,35 @@ async def board(
 
 @router.get("/archived")
 async def list_archived_orders(
+    skip: int = _paging.skip_query(),
     limit: int = _paging.limit_query(100),
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_delete_orders")),
 ):
-    """Archived (soft-deleted) work orders for the owner, with who archived them,
-    when, and why. These never appear in the normal work-order lists."""
+    """Archived (soft-deleted) work orders, with who archived them, when, and why. These never
+    appear in the normal work-order lists.
+
+    QA-8: gated like archive/restore (can_delete_orders) and scoped like the live list (own jobs,
+    selected locations, hidden statuses); `total` is the real count and `skip` pages past it."""
+    from backend.services import scoping
+    role = await scoping.role_for(db, current)
+    limit = _paging.clamp(limit)
+
+    def scoped(base):
+        return scoping.scope_orders(
+            base.where(Order.org_id == current.org_id, Order.archived == True), role, current)  # noqa: E712
+
+    total = (await db.execute(scoped(select(func.count(Order.id))))).scalar() or 0
     rows = (await db.execute(
-        select(Order).where(Order.org_id == current.org_id, Order.archived == True)  # noqa: E712
+        scoped(select(Order))
         .options(selectinload(Order.client), selectinload(Order.assigned_to))
-        .order_by(Order.archived_at.desc()).limit(_paging.clamp(limit)))).scalars().all()
+        .order_by(Order.archived_at.desc(), Order.id.desc()).offset(skip).limit(limit))).scalars().all()
     emp_names = {}
     ids = [o.archived_by_id for o in rows if o.archived_by_id]
     if ids:
         for e in (await db.execute(select(Employee).where(Employee.id.in_(ids)))).scalars().all():
             emp_names[e.id] = e.name
-    return {"total": len(rows), "items": [{
+    return {"total": total, "skip": skip, "limit": limit, "items": [{
         "id": o.id, "order_number": o.order_number, "status": o.status,
         "client": o.client.name if o.client else None,
         "total": o.total,
@@ -1452,9 +1708,12 @@ async def timing_flags(
 ):
     """Batch stall flags for open (non-terminal) orders — one shared dwell-stats
     pass, so the WO list can show a stalled badge without an N+1."""
-    from backend.services.cycle_time import compute_dwell_stats, get_order_timing
+    from backend.services.cycle_time import compute_dwell_stats, get_order_timing, load_statuses
     from backend.services import scoping  # 144ay fix: was referenced below but never imported here
+    # QA-6: stats (aggregated in SQL over a trailing window) and statuses are read once per
+    # request, not per order, so the query count is flat in the page size.
     stats = await compute_dwell_stats(db, current.org_id, is_estimate=False)
+    statuses = await load_statuses(db, current.org_id, is_estimate=False)
     terminal_keys = {s.key for s in (await db.execute(select(OrderStatus).where(
         OrderStatus.org_id == current.org_id, OrderStatus.is_terminal == True))).scalars().all()}  # noqa: E712
     _fq = select(Order).where(
@@ -1463,10 +1722,12 @@ async def timing_flags(
     _fq = scoping.scope_orders(_fq, await scoping.role_for(db, current), current)  # flags only for orders I can see
     if ids:
         _fq = _fq.where(Order.id.in_([i for i in ids.split(",") if i][:ORDER_PAGE_MAX]))
+    else:   # QA-6: bounded like a page — the newest open orders, never the whole shop
+        _fq = _fq.order_by(Order.created_at.desc()).limit(ORDER_PAGE_MAX)
     orders = (await db.execute(_fq)).scalars().all()
     flags = {}
     for o in orders:
-        t = await get_order_timing(db, o, stats)
+        t = await get_order_timing(db, o, stats, statuses)
         if t["stalled"] or t["predicted_ready_at"]:
             flags[o.id] = {"stalled": t["stalled"], "predicted_ready_at": t["predicted_ready_at"],
                            "over_by_min": t["over_by_min"]}
@@ -1498,7 +1759,17 @@ async def change_status(
     data: StatusChange,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
+    request: Request = None,
 ):
+    """Move a job to another status. A replay with the same Idempotency-Key (the tech app's
+    offline queue, re-review N1) gets the first answer instead of running again."""
+    from backend.services.idempotency import run_once
+    return await run_once(db, current.org_id, request, "orders.status",
+                          {"order_id": order_id, "change": data.model_dump(mode="json")},
+                          lambda: _change_status(order_id, data, db, current))
+
+
+async def _change_status(order_id: str, data: StatusChange, db: AsyncSession, current: Employee):
     result = await db.execute(
         select(Order)
         .where(Order.id == order_id, Order.org_id == current.org_id)
@@ -1648,10 +1919,11 @@ def _gate(code: str, message: str, status_code: int = 409, **extra) -> HTTPExcep
 class ApiActor:
     """A public API key changing an order (API v2), in place of the signed-in employee.
 
-    It has no employee id and no role: the key's own scope (orders:write) is its permission for
-    the whole shop, so the employee-only checks (record scope, "Edit the closed ticket") don't
-    apply, and status transfer rules apply as for a role with no rules of its own (only the
-    shop's all-roles rules). Every other gate and side effect is the app's, unchanged."""
+    PR B (owner decision 2): the key acts as its creator. ``id`` and ``role_id`` are the creator's,
+    so permission checks (has_perm) and status transfer rules are the creator's role's, and a
+    comment is written as them. Record scope doesn't apply: a key's creator always sees the whole
+    shop (SEC-09, services/apikeys.creator_key_block). Every other gate and side effect is the
+    app's, unchanged."""
     org_id: str
     api_key_id: str
     id: Optional[str] = None
@@ -1669,6 +1941,9 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
     arguments so both callers share one code path."""
     data = StatusChange(status=new_status, note=note, reason=reason, comment=comment, allow_unpaid=allow_unpaid)
     via_api = isinstance(current, ApiActor)
+    # A key acts as its creator for rights and transfer rules (PR B), but its rows name the key, not
+    # a person (PR L: db/actors.py would otherwise stamp the creator as having done it).
+    _me_id = None if via_api else current.id
     if not via_api:
         await _guard_order_access(db, current, order)
     # Resolve the target status from the configurable status table, scoped to this
@@ -1681,12 +1956,46 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
     from backend.services.invoice_money import lock_order
     await lock_order(db, order.id)
     await db.refresh(order, ["status", "closed_at", "total"])
+    if data.status == order.status:
+        # WO-01: the job is already there (a double tap, a phone retry, the tech app's offline
+        # replay, a board drop on its own column). Nothing moves, so nothing else may happen: no
+        # second customer message, webhook or feedback request, and closed_at, the SLA clock
+        # (status_entered_at) and the warranty keep their values. Read under lock_order, so the
+        # second of two racing requests lands here. The commit only saves what the caller already
+        # did in this request (e.g. /finish's payment on an already-finished job) and ends the lock.
+        # Re-review N5: a comment or note sent with it is still the user's text: it is saved (the
+        # comment on the job, the note in its history), with no status side effects.
+        if check_only:
+            return {"ok": True, "status": order.status, "unchanged": True, "triggers_payment": False,
+                    "is_closing": False, "is_dropped": False, "converted_order_id": None}
+        saved_note = False
+        if (data.comment or "").strip():
+            from backend.models import OrderComment as _SameOC   # (OrderComment is local further down)
+            from backend.routers.feed import default_visibility
+            _vis = await default_visibility(db, current.org_id, "comment") == "client"
+            db.add(_SameOC(order_id=order.id, author_id=_me_id, body=data.comment.strip(),
+                           visible_to_client=_vis))
+            saved_note = True
+        if (data.note or "").strip():
+            from backend.routers.feed import log_system_event
+            await log_system_event(db, current.org_id, "order", order.id,
+                                   f"Note (status unchanged): {data.note.strip()}")
+            saved_note = True
+        await db.commit()
+        return {"ok": True, "status": order.status, "unchanged": True, "triggers_payment": False,
+                "is_closing": False, "is_dropped": False, "converted_order_id": None,
+                "saved_note": saved_note, "updated_at": await _saved_version(db, order)}
     if target is None and data.status != order.status and data.status not in _LEGACY_CLOSE_KEYS:
         # QA F1: any text (or an invoice / PO / estimate key such as inv_paid) used to be saved and
         # could lock the job closed. Only the record's own, switched-on pipeline is accepted.
         kind = "an estimate" if order.is_estimate else "a job"
         raise HTTPException(422, f"'{data.status}' isn't a status for {kind}. "
                                  "Pick one from the list (Settings > Statuses).")
+    # Q27: an estimate that becomes a job on entering this status brings its asset onto a job, so
+    # the one-open-ticket rule is a gate here, before anything is saved.
+    if order.is_estimate and target and getattr(target, "converts_to_order", False) \
+            and not order.converted_order_id:
+        await assert_asset_free(db, current.org_id, order.device_id, exclude_order_id=order.id)
     is_closing = target.is_terminal if target else (data.status in ("done", "closed", "delivered"))
     # Reopening a closed job counts as editing it. Moving it on between closed statuses
     # (done -> delivered) doesn't: the desk hands the device over without "Edit the closed ticket".
@@ -1830,7 +2139,7 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
         from backend.models import OrderComment as _OC
         from backend.routers.feed import default_visibility
         _vis = await default_visibility(db, current.org_id, "comment") == "client"
-        db.add(_OC(order_id=order.id, author_id=current.id, body=data.comment.strip(), visible_to_client=_vis))
+        db.add(_OC(order_id=order.id, author_id=_me_id, body=data.comment.strip(), visible_to_client=_vis))
     prev = order.status
     prev_terminal = (await db.execute(select(OrderStatus.is_terminal).where(
         OrderStatus.org_id == current.org_id, OrderStatus.key == prev,
@@ -1855,7 +2164,7 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
             raise HTTPException(403, f"The customer still owes {fmt(order.written_off)} on this job. Dropping it "
                                      "writes that off, so a manager with finance access has to do it.")
     if q2(float(order.written_off or 0)) != _was_written_off:
-        await _audit_wo(db, org_id=current.org_id, actor_id=current.id, action="order.write_off",
+        await _audit_wo(db, org_id=current.org_id, actor_id=_me_id, action="order.write_off",
                         entity_type="order", entity_id=order.id,
                         diff={"amount": q2(float(order.written_off or 0)), "previous": _was_written_off,
                               "reason": order.cancel_reason if is_dropping else None})
@@ -1864,7 +2173,7 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
         await cancel_open_pay_links(db, order)
     order.status_entered_at = now_utc()
     from backend.services.audit import record as _audit_sc
-    await _audit_sc(db, org_id=current.org_id, actor_id=current.id, action="order.status_change",
+    await _audit_sc(db, org_id=current.org_id, actor_id=_me_id, action="order.status_change",
                     entity_type="order", entity_id=order.id,
                     diff={"status": [_prev_status, data.status],
                           **({"via_api_key": current.api_key_id} if via_api else {})})   # for status time-limit tracking
@@ -1891,25 +2200,22 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
                 async with db.begin_nested():     # a failure undoes only the half-made invoice
                     await auto_draft_on_close(db, order)
             except Exception:  # noqa: BLE001
-                import logging
                 logging.getLogger("tekly").exception("auto-draft invoice failed for order %s", order.id)
         # Phase E groundwork: activate warranty on close from the longest line warranty.
         # Not for estimates: closing one (approved → converted, or declined) repairs nothing.
-        try:
-            wdays = max([(getattr(l, "warranty_days", 0) or 0) for l in order.lines] or [0])
-            if wdays and not order.is_estimate and not is_dropping:
-                from datetime import timedelta as _td
-                # Item 4: warranty start honors org policy (closure date vs order creation date)
-                _org = (await db.execute(select(Organisation).where(
-                    Organisation.id == current.org_id))).scalar_one_or_none()
-                _from = order.closed_at
-                if _org and getattr(_org, "warranty_count_from", "closure") == "created" and order.created_at:
-                    _from = order.created_at
-                order.warranty_until = (_from + _td(days=wdays)).date()
-        except Exception:
-            pass
+        wdays = max([(getattr(l, "warranty_days", 0) or 0) for l in order.lines] or [0])
+        if wdays and not order.is_estimate and not is_dropping:
+            # Item 4: warranty start honors org policy (closure date vs order creation date).
+            # Part of the close itself (WO-07: a failure here was swallowed and the job closed
+            # with no warranty and no trace).
+            _org = (await db.execute(select(Organisation).where(
+                Organisation.id == current.org_id))).scalar_one_or_none()
+            _from = order.closed_at
+            if _org and getattr(_org, "warranty_count_from", "closure") == "created" and order.created_at:
+                _from = order.created_at
+            order.warranty_until = (_from + timedelta(days=wdays)).date()
     log = OrderStatusLog(order_id=order.id, from_status=prev, to_status=data.status,
-                         changed_by_id=current.id, note=data.note)
+                         changed_by_id=_me_id, note=data.note)
     db.add(log)
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "order", order.id,
@@ -1918,7 +2224,7 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
     # entering it; the next require_checklist / close gate waits for them).
     if prev != data.status:
         from backend.routers.checklists import auto_attach_for_status
-        for _title in await auto_attach_for_status(db, order, data.status, author_id=current.id):
+        for _title in await auto_attach_for_status(db, order, data.status, author_id=_me_id):
             await log_system_event(db, current.org_id, "order", order.id, f"Checklist attached: {_title}")
 
     # Phase B.7: asset auto-movement between zones driven by the status
@@ -1939,13 +2245,14 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
             _inv = await new_invoice(db, org_id=current.org_id, orders=[order])
             await log_system_event(db, current.org_id, "order", order.id, "Invoice auto-created on status change")
             # Build 144z: mirror the new invoice (and its customer) to QuickBooks if connected.
+            await db.flush()
             try:
-                await db.flush()
                 from backend.services import qbo as _qbo
-                await _qbo.autosync(db, current.org_id,
-                                    [("contact", order.client_id), ("invoice", _inv.id)])
-            except Exception:
-                pass
+                async with db.begin_nested():   # a failure undoes only the sync's own writes
+                    await _qbo.autosync(db, current.org_id,
+                                        [("contact", order.client_id), ("invoice", _inv.id)])
+            except Exception:  # noqa: BLE001 — the books catch up on the next sync
+                logging.getLogger("tekly").exception("QuickBooks autosync failed for order %s", order.id)
 
     # Customer status messages come only from the notification rules engine (run after
     # commit, below). OrderStatus.triggers_notification is retired: see
@@ -1954,16 +2261,17 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
     # tag / webhook). Order.status is already the new value here.
     try:
         from backend.services import automation as _auto
-        await _auto.run(db, current.org_id, "status_changed", order=order)
-    except Exception:
-        pass
+        async with db.begin_nested():   # a failure undoes only the automations' own writes
+            await _auto.run(db, current.org_id, "status_changed", order=order)
+    except Exception:  # noqa: BLE001 — never fails the status change, but never silent either
+        logging.getLogger("tekly.automation").exception("status_changed automations failed (order %s)", order.id)
     # Build 90: the asset follows the job — check-in → "Pending repair", assignment →
     # the technician's warehouse, ready → "Ready for pickup", close → back to the client.
     try:
         from backend.services import warehouses as _wh
-        await _wh.on_order_status(db, current.org_id, order, data.status, is_closing=is_closing)
+        async with db.begin_nested():
+            await _wh.on_order_status(db, current.org_id, order, data.status, is_closing=is_closing)
     except Exception:  # noqa: BLE001
-        import logging
         logging.getLogger("tekly").exception("asset auto-move failed for order %s", order.id)
 
     # Build 124: unified contact ledger — the receivable tracks the order's closed state.
@@ -1992,9 +2300,58 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
                 _note = f"Order {order.order_number} reopened"
             await post_contact_ledger(
                 db, current.org_id, order.client_id, "charge", _delta,
-                note=_note, ref_type="order", ref_id=order.id, created_by_id=current.id)
+                note=_note, ref_type="order", ref_id=order.id, created_by_id=_me_id)
 
     # (Preview: the dropped-job write-off above, from workstream B, is the one in charge.)
+
+    # Customer/staff messages are queued (outbox) in THIS transaction, before the commissions
+    # below commit it, so the status change and its messages are saved together or not at all
+    # (audit WO-08). A rule error rolls back only the messages (savepoint) and is logged. Nothing
+    # here calls Twilio/SMTP; staff web pushes go out after the commit.
+    from backend.services import notification_rules as _nr
+    from backend.services import push as _push
+    _ev = "closed" if is_closing else "status_changed"
+    _pushes: list = []
+    await _nr.queue_order_event(db, org_id=current.org_id, order_id=order.id, event=_ev,
+                                status_key=data.status, actor_id=_me_id, push_later=_pushes)
+
+    # Re-review N7: the status webhooks (outbox rows, POSTed after the commit) and the feedback
+    # request are saved in THIS transaction too, so a crash right after the commit can't keep the
+    # status and lose them. Each runs in a savepoint: a failure undoes only its own rows, is logged,
+    # and never fails the status change.
+    async def webhooks():
+        from backend.services.webhooks import emit_event
+        await emit_event(db, current.org_id, "order.status_changed", {
+            "id": order.id, "order_number": order.order_number,
+            "from": prev, "to": data.status})
+        if is_closing and not prev_terminal and not order.is_estimate:
+            await emit_event(db, current.org_id, "order.closed", {
+                "id": order.id, "order_number": order.order_number, "status": data.status,
+                "total": order.total,
+                "closed_at": order.closed_at.replace(microsecond=0).isoformat() + "Z" if order.closed_at else None})
+
+    # Phase E: if this status is the configured feedback trigger, create a
+    # pending Feedback row and fire a notification with the rating link.
+    async def feedback():
+        from backend.models import Feedback, FeedbackSettings
+        fs = (await db.execute(select(FeedbackSettings).where(
+            FeedbackSettings.org_id == current.org_id, FeedbackSettings.active == True,  # noqa: E712
+            FeedbackSettings.trigger_status_id == target.id))).scalar_one_or_none()
+        if fs:
+            db.add(Feedback(org_id=current.org_id, order_id=order.id, client_id=order.client_id, system=fs.system))
+            from backend.routers.feed import log_system_event
+            await log_system_event(db, current.org_id, "order", order.id, "Feedback request sent to customer")
+
+    async def _saved_with_it(label, fn):
+        try:
+            async with db.begin_nested():
+                await fn()
+        except Exception:  # noqa: BLE001 — never fails the status change, but never silent either
+            logging.getLogger("tekly").exception("order %s status change kept, but %s failed", order.id, label)
+
+    await _saved_with_it("status webhooks", webhooks)
+    if target:
+        await _saved_with_it("feedback request", feedback)
 
     # Mandate 1: payroll commissions. Accrue when the order enters a terminal
     # (closed) state; claw back when it leaves one (reopen) or is an estimate.
@@ -2016,63 +2373,28 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
             await db.refresh(order, ["lines"])
             await eng.accrue_on_status(order, order.status)
 
-    await db.commit()
-
-    # Customer/staff messages go out only AFTER the status change is committed — sending them
-    # inside the transaction meant a failed commit still texted the customer about a change
-    # that never happened.
     try:
-        from backend.services import notification_rules as _nr
-        _ev = "closed" if is_closing else "status_changed"
-        await _nr.evaluate(db, org_id=current.org_id, order_id=order.id,
-                           event=_ev, status_key=data.status)
-        # 144jb: Internal › Workflows — notify the assignee + manager (staff-scoped rules).
-        await _nr.notify_staff_order(db, org_id=current.org_id, order_id=order.id,
-                                     event=_ev, status_key=data.status, actor_id=current.id)
-    except Exception:  # noqa: BLE001
-        pass
-    # No legacy fallback: the old "templates when no rule matched and the status has
-    # triggers_notification" path is gone so one setting (Settings › Notifications) decides
-    # what the customer gets. Flagged statuses were converted to equivalent per-status rules.
-    await db.commit()   # persist the notification log rows written above
-
-    # Notify the assigned technician their job's status moved (unless they did it).
-    if order.assigned_to_id and order.assigned_to_id != current.id:
-        try:
-            from backend.services.push import notify
-            await notify(db, org_id=current.org_id, employee_id=order.assigned_to_id,
-                         kind="schedule.changed", title=f"{order.order_number} → {data.status}",
-                         body="Status updated", deep_link=f"/tech#/order/{order.id}")
-        except Exception:
-            pass
-
-    try:
-        from backend.services.webhooks import emit_event
-        await emit_event(db, current.org_id, "order.status_changed", {
-            "id": order.id, "order_number": order.order_number,
-            "from": prev, "to": data.status})
-        if is_closing and not prev_terminal and not order.is_estimate:
-            await emit_event(db, current.org_id, "order.closed", {
-                "id": order.id, "order_number": order.order_number, "status": data.status,
-                "total": order.total,
-                "closed_at": order.closed_at.replace(microsecond=0).isoformat() + "Z" if order.closed_at else None})
         await db.commit()
     except Exception:
-        pass
+        logging.getLogger("tekly.notifications").exception(
+            "status change failed for org %s order %s (%s to %s)", current.org_id, order.id, _ev, data.status)
+        raise
+    await _push.dispatch_deferred(db, _pushes)
 
-    # Phase E: if this status is the configured feedback trigger, create a
-    # pending Feedback row and fire a notification with the rating link.
-    if target:
-        from backend.models import Feedback, FeedbackSettings
-        fs = (await db.execute(select(FeedbackSettings).where(
-            FeedbackSettings.org_id == current.org_id, FeedbackSettings.active == True,  # noqa: E712
-            FeedbackSettings.trigger_status_id == target.id))).scalar_one_or_none()
-        if fs:
-            fb = Feedback(org_id=current.org_id, order_id=order.id, client_id=order.client_id, system=fs.system)
-            db.add(fb)
-            from backend.routers.feed import log_system_event
-            await log_system_event(db, current.org_id, "order", order.id, "Feedback request sent to customer")
-            await db.commit()
+    # After the commit, each side effect runs on its own and commits on its own; a failure is
+    # logged and rolled back so the next one starts clean (WO-07: these were `except: pass`, and a
+    # failed webhook commit left the session broken, so the feedback step 500'd a saved change).
+    reload = (current,) if isinstance(current, Employee) else ()
+
+    # Notify the assigned technician their job's status moved (unless they did it).
+    async def tech_push():
+        from backend.services.push import notify
+        await notify(db, org_id=current.org_id, employee_id=order.assigned_to_id,
+                     kind="schedule.changed", title=f"{order.order_number} \u2192 {data.status}",
+                     body="Status updated", deep_link=f"/tech#/order/{order.id}")
+
+    if order.assigned_to_id and order.assigned_to_id != _me_id:
+        await _order_side_effect(db, order, "status push to the technician", tech_push, *reload)
 
     # Estimate auto-conversion: entering a status flagged converts_to_order
     # turns the estimate into a work order (Orderry "Order created" status).
@@ -2083,7 +2405,9 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
     # tell the frontend whether to open the payment window (per-status trigger)
     wants_payment = bool(target.triggers_payment) if target else is_closing
     return {"ok": True, "status": data.status, "triggers_payment": wants_payment,
-            "is_closing": is_closing, "is_dropped": is_dropping, "converted_order_id": converted_id}
+            "is_closing": is_closing, "is_dropped": is_dropping, "converted_order_id": converted_id,
+            # WO-03 / re-review N6: the job's new version, for the drawer's next If-Match
+            "updated_at": await _saved_version(db, order)}
 
 
 async def _convert_estimate(db, current, estimate):
@@ -2094,7 +2418,9 @@ async def _convert_estimate(db, current, estimate):
     conditional UPDATE, so only one caller wins and stock / the WO number move once."""
     from sqlalchemy import update as _update
 
-    from backend.models import OrderLine, OrderStatus, WorkOrderType
+    from backend.models import OrderLine
+    # Q27: the new job takes the asset; refuse before anything changes.
+    await assert_asset_free(db, current.org_id, estimate.device_id, exclude_order_id=estimate.id)
     won = await db.execute(_update(Order).where(
         Order.id == estimate.id, Order.is_estimate == True)  # noqa: E712
         .values(is_estimate=False).execution_options(synchronize_session=False))
@@ -2102,20 +2428,9 @@ async def _convert_estimate(db, current, estimate):
         await db.refresh(estimate)
         return None
     old_number = estimate.order_number
-    # initial work-order status: the job type's own starting status (E3), else the org default, else "new"
-    init = "new"
-    dflt = (await db.execute(select(OrderStatus).where(
-        OrderStatus.org_id == current.org_id, OrderStatus.is_default == True,
-        OrderStatus.active == True, OrderStatus.record_type == "work_order"))).scalars().first()  # noqa: E712
-    if dflt:
-        init = dflt.key
-    if estimate.type_id:
-        _type_start = (await db.execute(select(WorkOrderType.initial_status).where(
-            WorkOrderType.id == estimate.type_id, WorkOrderType.org_id == current.org_id))).scalar_one_or_none()
-        if _type_start and (await db.execute(select(OrderStatus.id).where(
-                OrderStatus.org_id == current.org_id, OrderStatus.key == _type_start,
-                OrderStatus.active == True, OrderStatus.record_type == "work_order"))).first():  # noqa: E712
-            init = _type_start
+    # initial work-order status: the job type's own starting status (E3) when it is a real one,
+    # else the org default (WO-06)
+    init = await initial_job_status(db, current.org_id, type_id=estimate.type_id)
     # renumber E -> WO and flip type on the SAME record
     estimate.order_number = await next_number(db, current.org_id, "order")
     estimate.is_estimate = False
@@ -2137,12 +2452,13 @@ async def _convert_estimate(db, current, estimate):
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "order", estimate.id,
                            f"Converted from estimate {old_number} to work order {estimate.order_number}")
+    _pushes = await _queue_created_messages(db, current, estimate)   # WO-08: saved with the job
     await db.commit()
     from backend.models import AuditLog
     creator = (await db.execute(select(AuditLog.actor_id).where(
         AuditLog.org_id == current.org_id, AuditLog.action == "order.create",
         AuditLog.entity_id == estimate.id).limit(1))).scalar_one_or_none()
-    await _new_job_steps(db, current, estimate, creator_id=creator)
+    await _new_job_steps(db, current, estimate, creator_id=creator, pushes=_pushes)
     return estimate.id
 
 
@@ -2188,20 +2504,20 @@ async def change_order_currency(
     data: OrderCurrencyIn,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
+    if_match: Optional[str] = Header(None, alias="If-Match"),   # WO-03: the updated_at the client read
 ):
     """Change a document's display currency and re-snapshot the rate. Stored money stays in
     base; only the display currency + rate change."""
-    order = (await db.execute(select(Order).where(
-        Order.id == order_id, Order.org_id == current.org_id))).scalar_one_or_none()
-    if not order:
-        raise HTTPException(404, "Order not found")
+    order = await _order_for_header_edit(db, current, order_id, if_match)
+    await _guard_order_access(db, current, order)
     await _guard_editable(db, order, current)   # a closed job changes only with "Edit the closed ticket"
     from backend.services import currency as _cur
     info = await _cur.resolve_for_client(db, current.org_id, order.client_id, data.currency_code)
     order.currency_code = info["code"]
     order.fx_rate = info["rate"]
     await db.commit()
-    return {"ok": True, "currency_code": info["code"], "fx_rate": info["rate"], "symbol": info["symbol"]}
+    return {"ok": True, "currency_code": info["code"], "fx_rate": info["rate"], "symbol": info["symbol"],
+            "updated_at": await _saved_version(db, order)}
 
 
 async def _guard_order_access(db, current, order):
@@ -2215,7 +2531,12 @@ async def _guard_order_access(db, current, order):
 
 class DepositIn(BaseModel):
     amount: Optional[float] = None   # absolute deposit in base currency
-    percent: Optional[float] = None  # or a % of the current total
+    percent: Optional[Pct] = None  # or a % of the current total
+
+
+async def _media_bind(db, org_id: str, ids, *, order_id: str) -> None:
+    from backend.services.media import bind
+    await bind(db, org_id, ids, order_id=order_id)
 
 
 async def _clean_intake_photos(db, org_id: str, ids) -> list:
@@ -2259,6 +2580,7 @@ async def set_intake_photos(
     await _guard_order_access(db, current, order)
     before = set(order.intake_photos or [])
     order.intake_photos = await _clean_intake_photos(db, current.org_id, data.photos)
+    await _media_bind(db, current.org_id, order.intake_photos, order_id=order.id)   # PR E: photos remember their job
     from backend.services import pilot
     pilot.record_photos(db, current, order.id, len([b for b in order.intake_photos if b not in before]), "intake")
     # 144dg — drop markups whose original photo is no longer on the order
@@ -2288,6 +2610,7 @@ async def add_intake_photos(
     if len(current_ids) >= 40 and any(i not in current_ids for i in data.photos):
         raise HTTPException(409, "This job already has 40 photos, the most it can hold.")
     order.intake_photos = await _clean_intake_photos(db, current.org_id, current_ids + list(data.photos))
+    await _media_bind(db, current.org_id, order.intake_photos, order_id=order.id)   # PR E: photos remember their job
     from backend.services import pilot
     pilot.record_photos(db, current, order.id, len([b for b in order.intake_photos if b not in current_ids]), "intake")
     if data.label:
@@ -2348,6 +2671,7 @@ async def set_intake_markup(
         raise HTTPException(400, "That photo isn't on this order")
     if not await _clean_intake_photos(db, current.org_id, [data.marked_id]):
         raise HTTPException(400, "Marked image not found")
+    await _media_bind(db, current.org_id, [data.marked_id], order_id=order.id)
     mk = dict(order.intake_markups or {})
     mk[data.original_id] = data.marked_id
     order.intake_markups = mk
@@ -2361,13 +2685,11 @@ async def set_deposit(
     data: DepositIn,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
+    if_match: Optional[str] = Header(None, alias="If-Match"),   # WO-03: the updated_at the client read
 ):
     """Set the requested deposit on an order/estimate. Pass amount OR percent (of total).
     The client pays it through the normal pay-link (POST /api/payments/checkout with this amount)."""
-    order = (await db.execute(select(Order).where(
-        Order.id == order_id, Order.org_id == current.org_id))).scalar_one_or_none()
-    if not order:
-        raise HTTPException(404, "Order not found")
+    order = await _order_for_header_edit(db, current, order_id, if_match)
     await _guard_order_access(db, current, order)
     await _guard_editable(db, order, current)   # a closed job changes only with "Edit the closed ticket"
     if data.percent is not None:
@@ -2386,7 +2708,7 @@ async def set_deposit(
         raise HTTPException(422, f"The deposit can't be more than the job total ({fmt(order.total)}).")
     order.deposit_amount = amount
     await db.commit()
-    return {"ok": True, "deposit_amount": amount}
+    return {"ok": True, "deposit_amount": amount, "updated_at": await _saved_version(db, order)}
 
 
 @router.patch("/{order_id}/type")
@@ -2395,13 +2717,12 @@ async def switch_type(
     data: SwitchTypeIn,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
+    if_match: Optional[str] = Header(None, alias="If-Match"),   # WO-03: the updated_at the client read
 ):
     """Switch a work order's type anytime. If the current status isn't valid for
     the new type's status set, the order is moved to that type's initial status."""
-    from backend.models import OrderStatus, WorkOrderType
-    order = (await db.execute(select(Order).where(Order.id == order_id, Order.org_id == current.org_id))).scalar_one_or_none()
-    if not order:
-        raise HTTPException(404, "Order not found")
+    from backend.models import WorkOrderType
+    order = await _order_for_header_edit(db, current, order_id, if_match)
     await _guard_order_access(db, current, order)
     await _guard_editable(db, order, current)   # a closed job changes only with "Edit the closed ticket"
     wot = (await db.execute(select(WorkOrderType).where(WorkOrderType.id == data.type_id, WorkOrderType.org_id == current.org_id))).scalar_one_or_none()
@@ -2411,8 +2732,12 @@ async def switch_type(
     remapped = None
     # if the type defines an initial status and the order is still in a 'new' group, align it
     # (not on an estimate: its starting status applies when it becomes a work order)
-    if wot.initial_status and not order.is_estimate:
-        cur = (await db.execute(select(OrderStatus).where(OrderStatus.org_id == current.org_id, OrderStatus.key == order.status))).scalars().first()
+    # WO-06: only to one of the shop's active work-order statuses (a stale type status is ignored)
+    if wot.initial_status and not order.is_estimate \
+            and await is_job_status(db, current.org_id, "work_order", wot.initial_status):
+        cur = (await db.execute(select(OrderStatus).where(
+            OrderStatus.org_id == current.org_id, OrderStatus.key == order.status,
+            OrderStatus.record_type == "work_order"))).scalars().first()
         if cur and cur.status_group == "new" and order.status != wot.initial_status:
             order.status = wot.initial_status
             order.status_entered_at = now_utc()
@@ -2422,11 +2747,26 @@ async def switch_type(
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "order", order.id, f"Type switched to {wot.name}")
     await db.commit()
-    return {"ok": True, "type_id": data.type_id, "status": order.status, "remapped_to": remapped}
+    return {"ok": True, "type_id": data.type_id, "status": order.status, "remapped_to": remapped,
+            "updated_at": await _saved_version(db, order)}
 
 
 class PriorityIn(BaseModel):
     priority: int = Field(ge=0, le=2)    # 0 normal · 1 high · 2 urgent, same day
+
+
+PRIORITY_NAMES = {0: "Normal", 1: "High", 2: "Urgent, same day"}
+
+
+async def _change_priority(db, current, order, priority: int) -> None:
+    """Set a job's priority and write the feed line (single route and bulk)."""
+    if order.priority != priority:
+        prev = order.priority
+        order.priority = priority
+        from backend.routers.feed import log_system_event
+        names = PRIORITY_NAMES
+        await log_system_event(db, current.org_id, "order", order.id,
+                               f"Priority changed: {names.get(prev, prev)} \u2192 {names[priority]}")
 
 
 @router.patch("/{order_id}/priority")
@@ -2434,23 +2774,17 @@ async def set_priority(
     order_id: str,
     data: PriorityIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    # D8 (F3): priority drives the queue order, so it takes "Create tickets", single and bulk
+    current: Employee = Depends(require_perm("can_create_tickets")),
+    if_match: Optional[str] = Header(None, alias="If-Match"),   # WO-03: the updated_at the client read
 ):
     """J6 — change a job's priority from the job itself (Normal / High / Urgent, same day)."""
-    order = (await db.execute(select(Order).where(Order.id == order_id, Order.org_id == current.org_id))).scalar_one_or_none()
-    if not order:
-        raise HTTPException(404, "Order not found")
+    order = await _order_for_header_edit(db, current, order_id, if_match)
     await _guard_order_access(db, current, order)
     await _guard_editable(db, order, current)       # a closed job keeps its priority
-    if order.priority != data.priority:
-        prev = order.priority
-        order.priority = data.priority
-        from backend.routers.feed import log_system_event
-        names = {0: "Normal", 1: "High", 2: "Urgent, same day"}
-        await log_system_event(db, current.org_id, "order", order.id,
-                               f"Priority changed: {names.get(prev, prev)} \u2192 {names[data.priority]}")
-        await db.commit()
-    return {"ok": True, "priority": order.priority}
+    await _change_priority(db, current, order, data.priority)
+    await db.commit()   # also ends the job's write lock when nothing changed
+    return {"ok": True, "priority": order.priority, "updated_at": await _saved_version(db, order)}
 
 
 class EstimateTermsIn(BaseModel):
@@ -2576,9 +2910,19 @@ async def list_estimate_revisions(
 async def add_comment(
     order_id: str,
     data: CommentIn,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
+    """Post a comment on the job (client-visible ones notify the customer). A retry with the same
+    Idempotency-Key gets the first answer instead of a second comment and message (CLI-03)."""
+    from backend.services.idempotency import run_once
+    return await run_once(db, current.org_id, request, "orders.comment",
+                          {"order_id": order_id, "comment": data.model_dump(mode="json")},
+                          lambda: _add_comment(order_id, data, db, current))
+
+
+async def _add_comment(order_id: str, data: CommentIn, db: AsyncSession, current: Employee):
     _co = (await db.execute(select(Order).where(Order.id == order_id, Order.org_id == current.org_id))).scalar_one_or_none()
     if not _co:
         raise HTTPException(404, "Order not found")
@@ -2589,9 +2933,13 @@ async def add_comment(
     comment = OrderComment(order_id=order_id, author_id=current.id,
                            body=data.body, visible_to_client=data.visible_to_client)
     db.add(comment)
+    _pushes: list = []
+    if data.visible_to_client:   # WO-08: the messages commit with the comment
+        await notify_comment_added(db, current.org_id, order_id, actor_id=current.id, push_later=_pushes)
     await db.commit()
-    if data.visible_to_client:
-        await notify_comment_added(db, current.org_id, order_id, actor_id=current.id)
+    if _pushes:
+        from backend.services.push import dispatch_deferred
+        await dispatch_deferred(db, _pushes)
     return {"ok": True}
 
 
@@ -2608,21 +2956,24 @@ def _check_signature(v: Optional[str]) -> Optional[str]:
     return v
 
 
-async def notify_comment_added(db: AsyncSession, org_id: str, order_id: str, actor_id: Optional[str]) -> None:
-    """comment_added notifications for a client-visible comment (shared by the app and the API).
-    144jc: rules engine first (client + staff), legacy template fallback."""
-    c_matched = 0
+async def _clean_staff_signature(v: str) -> str:
+    """PR A: decoded under the image limits and stored as a plain PNG (a JPEG from an API client
+    is converted, not refused; a bomb is refused from its header)."""
+    from backend.services import images
     try:
-        from backend.services import notification_rules as _nr
-        _cr = await _nr.evaluate(db, org_id=org_id, order_id=order_id, event="comment_added")
-        c_matched = (_cr or {}).get("matched", 0)
-        await _nr.notify_staff_order(db, org_id=org_id, order_id=order_id,
-                                     event="comment_added", actor_id=actor_id)
-    except Exception:  # noqa: BLE001
-        pass
-    if c_matched == 0:
-        from backend.services.notifications import dispatch_order_notifications
-        await dispatch_order_notifications(db, org_id=org_id, order_id=order_id, trigger_event="comment_added")
+        return await images.clean_signature(v, staff=True)
+    except images.BadSignature:
+        raise HTTPException(422, images.SIGNATURE_ERROR)
+
+
+async def notify_comment_added(db: AsyncSession, org_id: str, order_id: str, actor_id: Optional[str],
+                               push_later: Optional[list] = None) -> None:
+    """comment_added notifications for a client-visible comment (shared by the app and the API).
+    144jc: rules engine first (client + staff), legacy template fallback. Queued in the caller's
+    transaction: call it before committing the comment (audit WO-08), then send `push_later`."""
+    from backend.services import notification_rules as _nr
+    await _nr.queue_order_event(db, org_id=org_id, order_id=order_id, event="comment_added",
+                                actor_id=actor_id, legacy_trigger="comment_added", push_later=push_later)
 
 
 class SignatureIn(BaseModel):
@@ -2641,11 +2992,20 @@ async def capture_signature(
     data: SignatureIn,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
+    request: Request = None,
 ):
     """Capture a customer signature in-shop (e.g. on device pickup/handover).
 
-    Stores it on the order and writes a signature item to the activity timeline.
+    Stores it on the order and writes a signature item to the activity timeline. The tech app's
+    offline queue replays this: the same Idempotency-Key gets the first answer, not a second item.
     """
+    from backend.services.idempotency import run_once
+    return await run_once(db, current.org_id, request, "orders.signature",
+                          {"order_id": order_id, "signature": data.model_dump(mode="json")},
+                          lambda: _capture_signature(order_id, data, db, current))
+
+
+async def _capture_signature(order_id: str, data: SignatureIn, db: AsyncSession, current: Employee):
     order = (await db.execute(
         select(Order).where(Order.id == order_id, Order.org_id == current.org_id)
     )).scalar_one_or_none()
@@ -2654,11 +3014,12 @@ async def capture_signature(
     await _guard_order_access(db, current, order)
     if not data.signature:
         raise HTTPException(422, "signature is required")
-    order.signature = data.signature
+    signature = await _clean_staff_signature(data.signature)
+    order.signature = signature
     from backend.models import EventFeedItem
     db.add(EventFeedItem(
         org_id=current.org_id, entity_type="order", entity_id=order.id,
-        item_type="signature", media_data=data.signature, media_name="signature.png",
+        item_type="signature", media_data=signature, media_name="signature.png",
         body=data.note or "Customer signature captured", author_name=current.name,
     ))
     await db.commit()
@@ -2850,6 +3211,8 @@ async def payment_link(
     this order, return it instead of minting a new URL. Pass regenerate=true to
     revoke the old one and issue a fresh link."""
     await assert_perm(db, current, "can_create_payment_links")
+    from backend.services.stepup import assert_payment_pin
+    await assert_payment_pin(db, current)   # PR B (L1): Tekly Go's PIN, checked by the server
     from backend.config import settings
     from backend.models import PaymentIntent
     from backend.services import payments as pay
@@ -2912,20 +3275,31 @@ async def complete_order(
     data: CompleteIn,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
+    request: Request = None,
 ):
     """One-call completion for the mobile app: optionally capture a signature,
     then move to a terminal status. The completion gate (required checklist +
-    signature) is enforced inside change_status, so this can return 409."""
+    signature) is enforced inside change_status, so this can return 409.
+    The tech app's offline queue replays this: the same Idempotency-Key gets the first answer
+    (not "unchanged", and no second signature item)."""
+    from backend.services.idempotency import run_once
+    return await run_once(db, current.org_id, request, "orders.complete",
+                          {"order_id": order_id, "complete": data.model_dump(mode="json")},
+                          lambda: _complete_order(order_id, data, db, current))
+
+
+async def _complete_order(order_id: str, data: CompleteIn, db: AsyncSession, current: Employee):
     order = (await db.execute(select(Order).where(
         Order.id == order_id, Order.org_id == current.org_id))).scalar_one_or_none()
     if not order:
         raise HTTPException(404, "Order not found")
     await _guard_order_access(db, current, order)
     if data.signature:
-        order.signature = data.signature
+        signature = await _clean_staff_signature(data.signature)
+        order.signature = signature
         from backend.models import EventFeedItem
         db.add(EventFeedItem(org_id=current.org_id, entity_type="order", entity_id=order.id,
-                             item_type="signature", media_data=data.signature,
+                             item_type="signature", media_data=signature,
                              media_name="signature.png", body="Signature captured at completion",
                              author_name=current.name))
         await db.commit()
@@ -2937,7 +3311,7 @@ async def complete_order(
         if not term:
             raise HTTPException(409, "No terminal status configured to complete into.")
         target = term.key
-    return await change_status(order_id, StatusChange(status=target), db, current)
+    return await _change_status(order_id, StatusChange(status=target), db, current)
 
 
 class FinishPaymentIn(BaseModel):
@@ -2962,6 +3336,9 @@ async def finish_order(
     """B11: take the payment and finish the job in one step (Tekly Go's "Finish & take").
     Every close gate runs before any money moves, and the payment and the close save in one
     commit: if the job can't close, no money is taken; if the payment fails, the job stays open."""
+    if data.payment:
+        from backend.services.stepup import assert_payment_pin
+        await assert_payment_pin(db, current)   # PR B (L1): Tekly Go's PIN, before the key is claimed
     from backend.services.idempotency import idem_begin
     claim = await idem_begin(db, current.org_id, request, "orders.finish")
     if claim.replay is not None:
@@ -3028,18 +3405,19 @@ async def _finish_order(order_id: str, data: FinishIn, db: AsyncSession, current
                                f"Payment {q2(p.amount)} via {p.method} to {acc.name}")
         await db.flush()
         paid = {"amount": q2(p.amount), "method": p.method, "fee": fee, "account": acc.name}
+    # The payment's receipt (customer + staff) is queued in this transaction, before the close
+    # commits it (WO-08: it ran after the commit, so a crash in between kept the money and lost the
+    # receipt). A refused close rolls the receipt back with the payment.
+    pushes: list = []
+    if paid:
+        from backend.services.notification_rules import queue_payment_received
+        await queue_payment_received(db, current.org_id, [order.id], current.id, push_later=pushes)
     # The close commits the payment with it (a part payment that leaves money owed is refused here,
     # and rolls the payment back).
     res = await _apply_status_change(db, current, order, target)
-    if paid:
-        try:
-            from backend.services import notification_rules as _nr
-            await _nr.evaluate(db, org_id=current.org_id, order_id=order.id, event="payment_received")
-            await _nr.notify_staff_order(db, org_id=current.org_id, order_id=order.id,
-                                         event="payment_received", actor_id=current.id)
-            await db.commit()
-        except Exception:  # noqa: BLE001
-            pass
+    if pushes:
+        from backend.services.push import dispatch_deferred
+        await dispatch_deferred(db, pushes)
     return {"ok": True, "status": target, "payment": paid,
             "order": res if isinstance(res, dict) else None}
 
@@ -3053,43 +3431,76 @@ class NotifyIn(BaseModel):
 @router.post("/{order_id}/notify")
 async def notify_order_customer(
     order_id: str, data: NotifyIn,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_send_sms")),
 ):
-    """Message button: email/SMS the customer about this order. Delivery goes
-    through the configured channel adapter (a real gateway is required to
-    actually send; the simulated adapter records the attempt)."""
+    """Message button: email/SMS the customer about this order.
+
+    Goes through the notification outbox (audit NTF-03): the message is saved on the job's history
+    (trigger_event "manual"), the customer's consent and STOP are honoured, a first text carries
+    the opt-out line, and it is sent straight away with the same claim, retry and record as every
+    other message. The answer says what really happened: ``status`` is sent | retrying (the
+    provider failed; the outbox tries again) | dead | skipped (no contact, no consent) | waiting.
+
+    A retry with the same Idempotency-Key gets the first answer instead of a second message
+    (CLI-03)."""
+    from backend.services.idempotency import run_once
+    return await run_once(db, current.org_id, request, "orders.notify",
+                          {"order_id": order_id, "message": data.model_dump(mode="json")},
+                          lambda: _notify_order_customer(order_id, data, db, current))
+
+
+async def _notify_order_customer(order_id: str, data: NotifyIn, db: AsyncSession, current: Employee):
+    from backend.models import NotificationLog
+    from backend.services import notification_rules as _nr
+    from backend.services.notifications import channel_consented
     o = (await db.execute(select(Order).where(
         Order.id == order_id, Order.org_id == current.org_id))).scalar_one_or_none()
     if not o:
         raise HTTPException(404, "Order not found")
+    if data.channel not in ("email", "sms", "whatsapp"):
+        raise HTTPException(422, "channel must be email or sms")
     client = None
     if o.client_id:
-        client = (await db.execute(select(Client).where(Client.id == o.client_id))).scalar_one_or_none()
+        client = (await db.execute(select(Client).where(
+            Client.id == o.client_id, Client.org_id == current.org_id))).scalar_one_or_none()
     recipient = None
     if client:
         recipient = client.email if data.channel == "email" else client.phone
     if not recipient:
         raise HTTPException(422, f"No {data.channel} on file for this customer")
-    delivery = "simulated"
-    try:
+    body = await _nr.with_opt_out(db, current.org_id, o.client_id, data.channel, data.body)
+    log = NotificationLog(org_id=current.org_id, scope="client", channel=data.channel, trigger_event="manual",
+                          order_id=o.id, client_id=o.client_id, recipient=recipient,
+                          subject=data.subject, body=body, send_at=now_utc())
+    if channel_consented(client, data.channel):
+        log.status = "scheduled"
+    else:
+        log.status, log.error = "skipped", f"No client consent for {data.channel}"
+    db.add(log)
+    from backend.routers.feed import log_system_event
+    await log_system_event(db, current.org_id, "order", o.id, f"{data.channel.upper()} message to customer")
+    await db.commit()
+    status = log.status if log.status == "skipped" else await _nr.deliver_now(db, org_id=current.org_id,
+                                                                               log_id=log.id)
+    delivery = "outbox"
+    if data.channel == "email":
         from backend.config import settings as _settings
-        from backend.services.notifications import _adapter_for, notif_creds, try_oauth_email
-        result = None
-        if data.channel == "email":
-            # Prefer the shop's connected Gmail/Outlook account; fall back to SMTP.
-            result = await try_oauth_email(db, current.org_id,
-                                           recipient=recipient, subject=data.subject, body=data.body)
-            if result is not None:
-                delivery = "oauth"
-        if result is None:
-            _creds = await notif_creds(db, current.org_id, data.channel, transactional=True)   # about this job
-            result = await _adapter_for(data.channel, _creds).send(
-                recipient=recipient, subject=data.subject, body=data.body)
-            delivery = "smtp" if (data.channel == "email" and _settings.SMTP_HOST) else "simulated"
-    except Exception:
-        pass   # seam: simulated/absent gateway
-    return {"ok": True, "channel": data.channel, "recipient": recipient, "delivery": delivery}
+        from backend.models import EmailConnection
+        if (await db.execute(select(EmailConnection.id).where(
+                EmailConnection.org_id == current.org_id, EmailConnection.connected == True)  # noqa: E712
+                .limit(1))).first():
+            delivery = "oauth"
+        else:
+            delivery = "smtp" if _settings.SMTP_HOST else "simulated"
+    elif data.channel in ("sms", "whatsapp"):
+        delivery = "twilio"
+    err = (await db.execute(select(NotificationLog.error, NotificationLog.last_error).where(
+        NotificationLog.id == log.id))).first()
+    return {"ok": status == "sent", "status": status, "channel": data.channel, "recipient": recipient,
+            "delivery": delivery, "message_id": log.id,
+            "error": (err.error or err.last_error) if err and status != "sent" else None}
 
 
 class SendDocIn(BaseModel):
@@ -3136,8 +3547,9 @@ async def send_estimate(
         raise HTTPException(409, "The customer already answered this estimate, so the link can't be used again.")
     if data.channel and data.channel not in ("auto", "email", "sms"):
         raise HTTPException(422, "channel must be auto, email or sms")
-    if not o.public_token:
-        o.public_token = await unique_public_token(db)
+    from backend.services import track_links
+    if await track_links.ensure_link(db, o) is None:     # PR F: staff turned the link off
+        raise HTTPException(409, track_links.TURNED_OFF_MESSAGE)
     client = (await db.execute(select(Client).where(
         Client.id == o.client_id, Client.org_id == current.org_id))).scalar_one_or_none() if o.client_id else None
     org = (await db.execute(select(Organisation).where(Organisation.id == current.org_id))).scalar_one_or_none()
@@ -3169,17 +3581,30 @@ class DuplicateOrderIn(BaseModel):
 @router.post("/{order_id}/duplicate", status_code=201)
 async def duplicate_order(
     order_id: str,
+    request: Request,
     data: DuplicateOrderIn = DuplicateOrderIn(),
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
-    """Clone a work order into a new editable draft: same client, asset (device),
+    """Clone a work order into a new editable job: same client, asset (device),
     location, priority, complaint, type, industry template and all service/product
     lines. Payments, invoices, signature and status history are NOT copied — the
     copy starts fresh so it can be re-scheduled and worked. Scheduling is optional:
     pass ``scheduled_for`` / ``scheduled_to`` to book the copy straight onto the
     calendar, or omit them for an unscheduled draft. Stock is not deducted here
-    (that happens when the copy is actually worked)."""
+    (that happens when the copy is actually worked).
+
+    The copy is a new job like any other (WO-05): it starts in the shop's starting status for its
+    type (WO-06), respects one-open-ticket-per-asset (Q27), and gets the create audit row,
+    notifications, commissions, automations and checklists. A double tap with the same
+    Idempotency-Key returns the first copy (CLI-03)."""
+    from backend.services.idempotency import run_once
+    return await run_once(db, current.org_id, request, "orders.duplicate",
+                          {"order_id": order_id, "data": data.model_dump(mode="json")},
+                          lambda: _duplicate_order(order_id, data, db, current))
+
+
+async def _duplicate_order(order_id: str, data: DuplicateOrderIn, db: AsyncSession, current: Employee):
     sched_for = await parse_wall_dt(db, current.org_id, None, data.scheduled_for, "scheduled_for") if data.scheduled_for else None
     sched_to = await parse_wall_dt(db, current.org_id, None, data.scheduled_to, "scheduled_to") if data.scheduled_to else None
     if sched_for and sched_to and sched_to < sched_for:
@@ -3200,9 +3625,15 @@ async def duplicate_order(
     labour = parts = 0.0
     import uuid as _uuid
     _groups: dict = {}   # each kit on the copy gets its own group id
+    from backend.routers.engage import redemption_kind
     for l in src.lines:
         if l.kind == "refund":
             continue            # money given back on the old job isn't a discount on the copy
+        if redemption_kind(l):
+            # a gift card / coupon / points the customer spent on the old job: the copy took none
+            # of it, so it gets no discount, and deleting such a line there would hand back value
+            # it never took
+            continue
         _gid = (_groups.setdefault(l.bundle_group_id, str(_uuid.uuid4())) if l.bundle_group_id else None)
         nl = OrderLine(
             bundle_group_id=_gid, bundle_name=l.bundle_name, bundle_print_mode=l.bundle_print_mode,
@@ -3226,30 +3657,39 @@ async def duplicate_order(
         else:
             labour += l.total
 
-    initial_status = "draft" if src.is_estimate else "new"
+    initial_status = await initial_job_status(db, current.org_id, is_estimate=bool(src.is_estimate),
+                                              type_id=src.type_id)
+    if not src.is_estimate:
+        await assert_asset_free(db, current.org_id, src.device_id)
     dup = Order(
         order_number=number, org_id=current.org_id,
         public_token=await unique_public_token(db),   # 144cu — fresh unique track link, never reuse the source's
         client_id=src.client_id, device_id=src.device_id, location_id=src.location_id,
         priority=src.priority, complaint=src.complaint, diagnosis=src.diagnosis,
-        assigned_to_id=src.assigned_to_id, type_id=src.type_id,
+        assigned_to_id=await active_employee_id(db, current.org_id, src.assigned_to_id),   # CLI-02
+        type_id=src.type_id,
         template_key=src.template_key, custom_data=dict(src.custom_data or {}),
         status=initial_status, is_estimate=src.is_estimate,
         scheduled_for=sched_for, scheduled_to=sched_to,
         labour_total=labour, parts_total=parts, total=labour + parts,
         lines=new_lines,
     )
+    await stamp_new_job(db, dup)
     db.add(dup)
     await db.flush()
     db.add(OrderStatusLog(order_id=dup.id, from_status=None, to_status=initial_status, changed_by_id=current.id))
     from backend.routers.feed import log_system_event
     from backend.services.audit import record as _audit
+    await record_job_created(db, current.org_id, current.id, dup, source="duplicate", from_order=src.order_number)
     await _audit(db, org_id=current.org_id, actor_id=current.id, action="order.duplicate",
                  entity_type="order", entity_id=dup.id,
                  diff={"from": src.order_number, "to": dup.order_number})
     await log_system_event(db, current.org_id, "order", dup.id,
                            f"Duplicated from {src.order_number}")
+    _pushes = await _queue_created_messages(db, current, dup)   # WO-08: saved with the job
     await db.commit()
+    await db.refresh(dup)
+    await _new_job_steps(db, current, dup, pushes=_pushes)
     return {"ok": True, "id": dup.id, "order_number": dup.order_number,
             "from_order_number": src.order_number, "line_count": len(new_lines),
             "scheduled_for": dup.scheduled_for.isoformat() if dup.scheduled_for else None,
@@ -3272,10 +3712,21 @@ async def ensure_public_link(
     )).scalar_one_or_none()
     if not order:
         raise HTTPException(404, "Order not found")
+    await _guard_order_access(db, current, order)   # SEC-06: a job the caller may act on
     if not order.public_token:
-        order.public_token = await unique_public_token(db)   # 144cu — collision-checked
+        was_revoked = order.public_token_revoked_at is not None
+        order.public_token = await unique_public_token(db)   # 144cu — collision-checked; clears a revoke
+        await _link_note(db, current, order, "order.track_link_created", was_revoked)
         await db.commit()
     return {"token": order.public_token, "path": f"/track/{order.public_token}"}
+
+
+async def _link_note(db, current: Employee, order: Order, action: str, was_revoked: bool) -> None:
+    """Activity log (PR L/F): the job's tracking link was created, rotated or turned off."""
+    from backend.services.audit import record
+    await record(db, org_id=current.org_id, actor_id=current.id, action=action, entity_type="order",
+                 entity_id=order.id, diff={"has_link": [None, bool(order.public_token_hash)],
+                                           "revoked": [was_revoked, order.public_token_revoked_at is not None]})
 
 
 @router.post("/{order_id}/public-link/rotate")
@@ -3290,7 +3741,10 @@ async def rotate_public_link(
         select(Order).where(Order.id == order_id, Order.org_id == current.org_id))).scalar_one_or_none()
     if not order:
         raise HTTPException(404, "Order not found")
-    order.public_token = await unique_public_token(db)   # 144cu — collision-checked
+    await _guard_order_access(db, current, order)   # SEC-06: a job the caller may act on
+    was_revoked = order.public_token_revoked_at is not None
+    order.public_token = await unique_public_token(db)   # 144cu — collision-checked; clears a revoke
+    await _link_note(db, current, order, "order.track_link_rotated", was_revoked)
     await db.commit()
     return {"token": order.public_token, "path": f"/track/{order.public_token}", "rotated": True}
 
@@ -3301,12 +3755,17 @@ async def revoke_public_link(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
-    """C: kill the public link entirely — the track page 404s until a new link is minted."""
+    """C: kill the public link entirely — the track page 404s until staff mint a new link. The
+    revocation is remembered (PR F), so the public lookup and automatic sends never bring it back."""
     order = (await db.execute(
         select(Order).where(Order.id == order_id, Order.org_id == current.org_id))).scalar_one_or_none()
     if not order:
         raise HTTPException(404, "Order not found")
-    order.public_token = None
+    await _guard_order_access(db, current, order)   # SEC-06: a job the caller may act on
+    from backend.services import track_links
+    was_revoked = track_links.is_revoked(order)
+    track_links.revoke(order)
+    await _link_note(db, current, order, "order.track_link_revoked", was_revoked)
     await db.commit()
     return {"ok": True, "revoked": True}
 
@@ -3442,6 +3901,7 @@ async def reserve_stock_for_order(
     if not order:
         raise HTTPException(404, "Order not found")
     await _guard_order_access(db, current, order)
+    await _guard_editable(db, order, current)   # Q20: a closed or locked job takes no new holds
     hold_days = max(1, min(int(data.hold_days or 7), 180))
 
     # how much is already actively held for this order, per part (don't double-reserve)
@@ -3480,7 +3940,7 @@ async def reserve_stock_for_order(
         if take <= 0:
             short.append({"part": part_names.get(part_id, part_id), "needed": want, "free": max(free, 0)})
             continue
-        await stock_rows.reserve(db, part_id, order.location_id, take)
+        await stock_rows.reserve(db, part_id, order.location_id, take, ref_type="order", ref_id=order.id)
         db.add(StockReservation(org_id=current.org_id, part_id=part_id, location_id=order.location_id,
                                 order_id=order_id, qty=take,
                                 expires_at=now + timedelta(days=hold_days)))
@@ -3565,11 +4025,13 @@ async def _archive_order(db, current, order_id, reason, do_refund):
     # Only real cash/card payments are refundable here — payments settled on the client's own
     # balance (method="balance") never put cash in the till, so refunding them as cash would hand
     # the customer money they never paid. (Those settle by reversing the ledger, handled elsewhere.)
+    # FIN-09: gift-card money isn't refunded as cash either: it goes back to the card (below).
     _pays = (await db.execute(select(Payment).where(
         Payment.order_id == order_id, Payment.kind.in_(["payment", "prepayment"]),
-        Payment.method != "balance"))).scalars().all()
+        Payment.method.notin_(("balance", "gift_card"))))).scalars().all()
     _refunded_already = (await db.execute(select(func.coalesce(func.sum(Payment.amount), 0.0)).where(
-        Payment.order_id == order_id, Payment.kind == "refund"))).scalar() or 0.0
+        Payment.order_id == order_id, Payment.kind == "refund",
+        func.coalesce(Payment.method, "") != "gift_card"))).scalar() or 0.0
     _net = q2(sum(p.amount for p in _pays) - abs(_refunded_already))
     if _net > 0 and not do_refund:
         raise HTTPException(409, "This order has payments on it. Delete with refund, "
@@ -3622,15 +4084,25 @@ async def _archive_order(db, current, order_id, reason, do_refund):
                 raise HTTPException(409, f"{amt:.2f} has to go back to the customer from the “{acct.name}” drawer, "
                                          f"but it holds only {float(acct.balance or 0):.2f}. Put the cash back in "
                                          "the drawer (or move it there), then delete the job.")
+        from backend.routers.cash import system_posting
         from backend.routers.returns import book_refund
         for acc_id, amt in plan.items():
             acct = accts.get(acc_id)
             if acct is None or amt <= 0:
                 continue
-            await book_refund(db, current, order, acct, amt, reason=reason,
-                              reference=f"Archive refund: {reason}")
+            # Each cashbox gives back what it took for this job: the system picks the account, not
+            # the cashier, so a till-only role can still delete a job paid by card (re-review N4).
+            with system_posting(db):
+                await book_refund(db, current, order, acct, amt, reason=reason,
+                                  reference=f"Archive refund: {reason}")
             refunds_by_account.append({"account_id": acct.id, "account": acct.name, "amount": amt})
             refunded = q2(refunded + amt)
+
+    # FIN-09: what gift cards paid on the job goes back to the cards, before the invoice clean-up
+    # below (an invoice whose money is all given back can then be cancelled).
+    if not order.is_estimate:
+        from backend.routers.engage import return_all_gift_cards
+        await return_all_gift_cards(db, current.org_id, order, current.id, "job deleted")
 
     order.archived = True
     order.archive_reason = reason
@@ -3660,8 +4132,43 @@ async def _archive_order(db, current, order_id, reason, do_refund):
             else:
                 try:
                     await detach_order(db, _inv, order.id)
-                except HTTPException:
-                    pass          # this job's money is on it: it stays, as the refund left it
+                except HTTPException as kept:
+                    # this job's money is on it: it stays, as the refund left it
+                    logging.getLogger("tekly").info("order %s archived; invoice %s kept: %s",
+                                                    order.id, _inv.id, kept.detail)
+    # Re-review money N2 (FIN-03 bypass): a deleted job gives back the gift card value, coupon use
+    # and points its redemption lines spent, exactly as deleting each line does (row-locked, capped
+    # by what this job redeemed), and the lines go so a restore can't keep the discount for free.
+    # Runs after the refund and the invoice clean-up above, so an invoice cancelled there no longer
+    # holds the line. A line a sent or paid invoice still bills stays (as on line delete), but what it
+    # spent goes back all the same (#226); restore spends it again (_restore_order).
+    _kept_returned: list = []
+    _kept_seen: set = set()
+    if not order.is_estimate:
+        from backend.models import OrderLine as _OL
+        from backend.routers.engage import give_back_kept_line, give_back_redemption, redemption_kind
+        from backend.services.invoice_money import locking_invoice, release_line
+        _gone: set = set()
+        _prev_total = float(order.total or 0)
+        for _ln in (await db.execute(select(_OL).where(_OL.order_id == order_id)
+                                     .order_by(_OL.id))).scalars().all():
+            if _ln.id in _gone or not redemption_kind(_ln):
+                continue
+            if await locking_invoice(db, _ln.id):
+                _kept_returned += await give_back_kept_line(db, current.org_id, order, _ln, _kept_seen)
+                continue
+            for _other in await give_back_redemption(db, current.org_id, order, _ln, current.id):
+                if _other.id in _gone:
+                    continue
+                _gone.add(_other.id)
+                await release_line(db, _other.id)
+                await _audit_line(db, current, order_id, _other, "order.line_delete")
+                await db.delete(_other)
+        if _gone:
+            await db.flush()
+            await _recalc_order(db, order)
+            await _log_amount_change(db, current.org_id, order, _prev_total)
+
     # Stock lock order: Order → StockLevel sorted by (part_id, location_id) → holds. Every stock row
     # this archive touches — what its lines drew and what it holds — is locked here, sorted, before
     # the lines are put back and the holds released below; putting a drawn Y back and then
@@ -3707,7 +4214,8 @@ async def _archive_order(db, current, order_id, reason, do_refund):
     for _h in _holds:
         if _h.released:
             continue
-        await stock_rows.reserve(db, _h.part_id, _h.location_id, -float(_h.qty or 0))
+        await stock_rows.reserve(db, _h.part_id, _h.location_id, -float(_h.qty or 0),
+                                 ref_type="reservation", ref_id=_h.id)
         _h.released = True
     if not order.is_estimate:
         from backend.services.payroll import CommissionEngine
@@ -3716,7 +4224,9 @@ async def _archive_order(db, current, order_id, reason, do_refund):
     from backend.services.audit import record as _audit
     await _audit(db, org_id=current.org_id, actor_id=current.id, action="order.archive",
                  entity_type="order", entity_id=order.id,
-                 diff={"reason": reason, "refunded": refunded})
+                 diff={"reason": reason, "refunded": refunded,
+                       # #226: what kept redemption lines gave back; restore spends exactly this again
+                       **({"redemptions_returned": _kept_returned} if _kept_returned else {})})
     await log_system_event(db, current.org_id, "order", order.id,
                            f"Order archived: {reason}" + (f" (refunded {refunded})" if refunded else ""))
     await db.commit()
@@ -3752,12 +4262,24 @@ async def _restore_order(db, current, order_id):
     order to re-earn it); un-deleting should never silently double-pay.
     ponytail: restore un-hides only, re-close to re-accrue commission."""
     order = (await db.execute(
-        select(Order).where(Order.id == order_id, Order.org_id == current.org_id))).scalar_one_or_none()
+        select(Order).where(Order.id == order_id, Order.org_id == current.org_id)
+        .with_for_update())).scalar_one_or_none()
     if not order:
         raise HTTPException(404, "Order not found")
     await _guard_order_access(db, current, order)
     if not order.archived:
         raise HTTPException(400, "Order is not archived")
+    # #226: a redemption line a sent invoice kept on the deleted job gave its gift card value, coupon
+    # use or points back then; the restored job keeps that discount, so it is spent again (row-locked),
+    # or the restore is refused when it can't be (the card, coupon or points are gone meanwhile).
+    from backend.models import AuditLog
+    _arch = (await db.execute(select(AuditLog.diff).where(
+        AuditLog.org_id == current.org_id, AuditLog.entity_type == "order", AuditLog.entity_id == order.id,
+        AuditLog.action == "order.archive").order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+        .limit(1))).scalar_one_or_none() or {}
+    if _arch.get("redemptions_returned"):
+        from backend.routers.engage import respend_kept_redemptions
+        await respend_kept_redemptions(db, current.org_id, order, _arch["redemptions_returned"])
     order.archived = False
     order.archive_reason = None
     order.archived_at = None
@@ -3830,6 +4352,10 @@ async def transfer_order(
         Location.id == data.location_id, Location.org_id == current.org_id))).scalar_one_or_none()
     if not loc:
         raise HTTPException(404, "Target location not found")
+    # SEC-03: a location-scoped role may move a job only between locations it may act on.
+    await _guard_order_access(db, current, order)
+    from backend.services.auth import check_location_access
+    await check_location_access(db, current, data.location_id)
     prev = order.location_id
     if prev == data.location_id:
         return {"ok": True, "location_id": data.location_id, "unchanged": True}
@@ -4082,6 +4608,8 @@ async def set_order_code(
         Order.id == order_id, Order.org_id == current.org_id))).scalar_one_or_none()
     if not order:
         raise HTTPException(404, "Order not found")
+    await _guard_order_access(db, current, order)   # SEC-06: a job the caller may act on,
+    await _guard_editable(db, order, current)          # and one still open to edits
     want = (data.barcode or "").strip()[:100]
     if not want:
         order.barcode = await unique_order_code(db)   # never leave a WO codeless
@@ -4107,14 +4635,13 @@ async def save_custom_data(
     data: CustomDataIn,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
+    if_match: Optional[str] = Header(None, alias="If-Match"),   # WO-03: the updated_at the client read
 ):
     """Edit the work order's own form fields (Passcode, Accessories…) after intake — the job
     card is where "Before closing" fields get filled. Only this type's fields are kept; fields
-    locked after create keep their first value."""
-    order = (await db.execute(select(Order).where(
-        Order.id == order_id, Order.org_id == current.org_id))).scalar_one_or_none()
-    if not order:
-        raise HTTPException(404, "Order not found")
+    locked after create keep their first value. The merge reads the saved fields under the job's
+    write lock (WO-03), so two people saving different fields at once both keep theirs."""
+    order = await _order_for_header_edit(db, current, order_id, if_match)
     await _guard_order_access(db, current, order)
     await _guard_editable(db, order, current)   # a closed job changes only with "Edit the closed ticket"
     from backend.models import CustomField
@@ -4132,7 +4659,7 @@ async def save_custom_data(
     from backend.routers.forms import sync_order_field_upsells
     await sync_order_field_upsells(db, current.org_id, order, actor=current)
     await db.commit()
-    return {"ok": True, "custom_data": cur}
+    return {"ok": True, "custom_data": cur, "updated_at": await _saved_version(db, order)}
 
 
 class NotesIn(BaseModel):
@@ -4146,16 +4673,25 @@ async def save_notes(
     data: NotesIn,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
+    if_match: Optional[str] = Header(None, alias="If-Match"),   # WO-03: the updated_at the client read
 ):
-    """144bj — technician's working notes + conclusion / client recommendations."""
-    order = (await db.execute(select(Order).where(
-        Order.id == order_id, Order.org_id == current.org_id))).scalar_one_or_none()
-    if not order:
-        raise HTTPException(404, "Order not found")
+    """144bj — technician's working notes + conclusion / client recommendations. A closed job's
+    conclusion changes only with "Edit the closed ticket" and never in a locking status (WO-04 /
+    Q20), and every change is audited."""
+    order = await _order_for_header_edit(db, current, order_id, if_match)
+    await _guard_order_access(db, current, order)
+    await _guard_editable(db, order, current)
+    changes = {}
     for k, v in data.model_dump(exclude_unset=True).items():
-        setattr(order, k, v)
+        if getattr(order, k) != v:
+            changes[k] = {"from": (getattr(order, k) or "")[:500], "to": (v or "")[:500]}
+            setattr(order, k, v)
+    if changes:
+        from backend.services.audit import record as _audit
+        await _audit(db, org_id=current.org_id, actor_id=current.id, action="order.notes",
+                     entity_type="order", entity_id=order.id, diff=changes)
     await db.commit()
-    return {"ok": True}
+    return {"ok": True, "updated_at": await _saved_version(db, order)}
 
 
 @router.patch("/{order_id}/schedule")
@@ -4164,11 +4700,20 @@ async def reschedule(
     data: RescheduleIn,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
+    if_match: Optional[str] = Header(None, alias="If-Match"),   # WO-03: the updated_at the client read
 ):
-    result = await db.execute(select(Order).where(Order.id == order_id, Order.org_id == current.org_id))
-    order = result.scalar_one_or_none()
-    if not order:
-        raise HTTPException(404, "Order not found")
+    """Move a job on the scheduler (time, length, resource) and, from the board's drag and drop,
+    hand it to someone else. Handing it over takes the same rights as the Assign picker
+    (can_assign_staff, the Assignee list), is audited and alerts the new assignee (WO-04); a
+    closed or locked job doesn't move (Q20)."""
+    order = await _order_for_header_edit(db, current, order_id, if_match)
+    await _guard_order_access(db, current, order)
+    await _guard_editable(db, order, current)
+    new_assignee = (data.assigned_to_id or None) if data.assigned_to_id is not None else order.assigned_to_id
+    reassigned = new_assignee != order.assigned_to_id
+    if reassigned:
+        await assert_perm(db, current, "can_assign_staff")
+        await _assert_listed(db, current.org_id, new_assignee, "display_in_assignees", "Assignee")
     # Build 144ai: distinguish "field omitted" from "field explicitly null" so the
     # reschedule dialog can clear a schedule by sending scheduled_for: null.
     sent = data.model_fields_set
@@ -4184,12 +4729,16 @@ async def reschedule(
         order.scheduled_to = await parse_wall_dt(db, current.org_id, order.location_id, data.scheduled_to, "scheduled_to")
     if data.duration_min is not None:
         order.duration_min = data.duration_min
-    if data.assigned_to_id is not None:
-        order.assigned_to_id = data.assigned_to_id or None
+    prev_assignee = order.assigned_to_id
+    if reassigned:
+        order.assigned_to_id = new_assignee
+        await _audit_assignment(db, current, order, "assigned_to_id", prev_assignee, new_assignee)
     if data.resource_id is not None:
         order.resource_id = data.resource_id or None
     await db.commit()
-    return {"ok": True}
+    if reassigned and new_assignee and new_assignee != current.id:
+        await _alert_new_assignee(db, current, order, new_assignee)
+    return {"ok": True, "updated_at": await _saved_version(db, order)}
 
 
 class AssignIn(BaseModel):
@@ -4203,13 +4752,12 @@ async def assign_people(
     data: AssignIn,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_assign_staff")),
+    if_match: Optional[str] = Header(None, alias="If-Match"),   # WO-03: the updated_at the client read
 ):
     """144cp — set the WO manager and/or assigned specialist. Only the fields
     present in the request are changed; empty string clears the field."""
-    result = await db.execute(select(Order).where(Order.id == order_id, Order.org_id == current.org_id))
-    order = result.scalar_one_or_none()
-    if not order:
-        raise HTTPException(404, "Order not found")
+    order = await _order_for_header_edit(db, current, order_id, if_match)
+    await _guard_order_access(db, current, order)
     await _guard_editable(db, order, current)   # a closed job changes only with "Edit the closed ticket"
     sent = data.model_fields_set
     if "manager_id" in sent:
@@ -4219,22 +4767,49 @@ async def assign_people(
     notify_id = None
     if "assigned_to_id" in sent:
         new_assignee = data.assigned_to_id or None
-        if new_assignee and new_assignee != order.assigned_to_id:
+        if new_assignee != order.assigned_to_id:
             notify_id = new_assignee
+            await _audit_assignment(db, current, order, "assigned_to_id", order.assigned_to_id, new_assignee)
         order.assigned_to_id = new_assignee
     if "manager_id" in sent:
-        order.manager_id = data.manager_id or None
+        new_manager = data.manager_id or None
+        if new_manager != order.manager_id:
+            await _audit_assignment(db, current, order, "manager_id", order.manager_id, new_manager)
+        order.manager_id = new_manager
     await db.commit()
     if notify_id and notify_id != current.id:
-        try:
-            from backend.services.push import notify   # was never imported: assignees got no alert
-            await notify(db, org_id=current.org_id, employee_id=notify_id,
-                         kind="job.assigned", title=f"New job {order.order_number}",
-                         body=f"You were assigned to {order.order_number}",
-                         deep_link=f"/tech#/order/{order.id}")
-        except Exception:
-            pass
-    return {"ok": True}
+        await _alert_new_assignee(db, current, order, notify_id)
+    return {"ok": True, "updated_at": await _saved_version(db, order)}
+
+
+async def _audit_assignment(db, current, order, field: str, before, after) -> None:
+    from backend.services.audit import record as _audit
+    await _audit(db, org_id=current.org_id, actor_id=current.id, action="order.assign",
+                 entity_type="order", entity_id=order.id, diff={field: {"from": before, "to": after}})
+
+
+async def _alert_assignee_of(db, current, orders: list, employee_id: str) -> None:
+    """Bulk assign: one alert for the whole handover, not one per job."""
+    if len(orders) == 1:
+        return await _alert_new_assignee(db, current, orders[0], employee_id)
+    numbers = ", ".join(o.order_number or "" for o in orders[:10]) + (" …" if len(orders) > 10 else "")
+
+    async def alert():
+        from backend.services.push import notify
+        await notify(db, org_id=current.org_id, employee_id=employee_id, kind="job.assigned",
+                     title=f"{len(orders)} new jobs", body=f"You were assigned {numbers}", deep_link="/tech")
+    await _order_side_effect(db, orders[0], "assignee alert", alert, current)
+
+
+async def _alert_new_assignee(db, current, order, employee_id: str) -> None:
+    """Tell the person a job was just handed to (bell + push). Best effort, after the commit."""
+    async def alert():
+        from backend.services.push import notify   # was never imported: assignees got no alert
+        await notify(db, org_id=current.org_id, employee_id=employee_id,
+                     kind="job.assigned", title=f"New job {order.order_number}",
+                     body=f"You were assigned to {order.order_number}",
+                     deep_link=f"/tech#/order/{order.id}")
+    await _order_side_effect(db, order, "assignee alert", alert, current)
 
 
 @router.post("/{order_id}/lines/{line_id}/receive-stock")
@@ -4299,12 +4874,16 @@ async def _stop_job_timers(db, order, bill: bool = True) -> None:
     """Stop every timer still running on this job, the same way the Stop button does (and bill it
     as labour where the shop bills tracked time, unless `bill` is off — a cancelled job)."""
     from backend.models import TimeEntry
-    from backend.routers.timeclock import _apply_labour_billing, _maybe_emit_stop, _stop
+    from backend.routers.timeclock import _apply_labour_billing, _maybe_emit_stop, stop_clipped
     running = (await db.execute(select(TimeEntry).where(
         TimeEntry.org_id == order.org_id, TimeEntry.order_id == order.id,
         TimeEntry.state == "running", TimeEntry.ended_at.is_(None)))).scalars().all()
-    for e in running:
-        _stop(e)
+    # N-10, as the Stop button does: stop_clipped takes the person's lock, then stops the timer where
+    # their next logged entry begins if one was entered inside the time it ran (not "now": both
+    # were paid), flagged for review. One person at a time, in id order, so two closes can't
+    # deadlock. It doesn't emit or bill: that stays here.
+    for e in sorted(running, key=lambda x: (x.employee_id, x.id)):
+        await stop_clipped(db, e)
         e.note = ((e.note + " · ") if e.note else "") + "Stopped when the job closed"
         await _maybe_emit_stop(db, e)
         if bill:
@@ -4314,6 +4893,17 @@ async def _stop_job_timers(db, order, bill: bool = True) -> None:
         from backend.routers.feed import log_system_event
         await log_system_event(db, order.org_id, "order", order.id,
                                f"{len(running)} running timer{'s' if len(running) != 1 else ''} stopped (job closed)")
+
+
+ROUNDING_STEP = 0.05
+
+
+async def rounded_total(db, org_id: str, total):
+    """Item 3: optional whole-document rounding (nearest ROUNDING_STEP). Off by default. The one
+    rule for a job's total: creation, every recalculation and the gift-card cap (BE-4) use it."""
+    on = (await db.execute(select(Organisation.rounding_enabled).where(
+        Organisation.id == org_id))).scalar_one_or_none()
+    return round_to_step(total, ROUNDING_STEP) if on else total
 
 
 async def _recalc_order(db, order):
@@ -4330,10 +4920,7 @@ async def _recalc_order(db, order):
         # Discounts left behind after the work they paid for was removed: the job is worth 0, and
         # labour + parts still add up to it (discount lines sit in labour_total).
         order.labour_total = msum([labour, fees, -total])
-    # Item 3: optional whole-document rounding (nearest 0.05). Off by default.
-    _org = (await db.execute(select(Organisation).where(Organisation.id == order.org_id))).scalar_one_or_none()
-    if _org and getattr(_org, "rounding_enabled", False):
-        total = round_to_step(total, 0.05)
+    total = await rounded_total(db, order.org_id, total)
     # Never below zero: discount lines (gift card, coupon, loyalty) left behind after the lines
     # they paid for were removed made the total negative, which then read as an "overpayment" and
     # could be refunded in cash (audit 2026-10-29, H5).
@@ -4402,7 +4989,8 @@ async def _guard_editable(db, order, current):
     """Block edits if the order's current status locks edits (e.g. closed). A closed order
     that doesn't lock edits can still only be changed by roles with "Edit the closed ticket"."""
     st = (await db.execute(select(OrderStatus).where(
-        OrderStatus.org_id == current.org_id, OrderStatus.key == order.status))).scalars().first()
+        OrderStatus.org_id == current.org_id, OrderStatus.key == order.status,
+        OrderStatus.record_type == ("estimate" if order.is_estimate else "work_order")))).scalars().first()
     if st and st.locks_edits:
         raise HTTPException(409, "This order is closed/locked and can't be edited. Reopen it to make changes.")
     if await _is_closed(db, current.org_id, order):
@@ -4425,9 +5013,16 @@ async def _assert_listed(db, org_id, employee_id, code, list_name) -> None:
         return
     emp = (await db.execute(select(Employee).where(
         Employee.id == employee_id, Employee.org_id == org_id))).scalar_one_or_none()
+    if emp is None:
+        # F3: another shop's person (or a made-up id) is never pickable. Refused up front with the
+        # tenancy guard's own 404 (db/tenancy.py), so ids can't be probed.
+        raise HTTPException(404, "Referenced record not found")
+    # CLI-02: someone who has left (deactivated) can't be given jobs.
+    if not emp.active:
+        raise HTTPException(422, f"{emp.name} is no longer active and can't be picked.")
     # Being listed is a display setting, not access: someone with no role is listed, as in the
     # Team screen's pickers (staff._picker_lists), even though they have no permissions.
-    if emp and emp.role_id and not await has_perm(db, emp, code):
+    if emp.role_id and not await has_perm(db, emp, code):
         raise HTTPException(422, f"{emp.name} isn't in the {list_name} list.")
 
 
@@ -4568,8 +5163,8 @@ async def _add_line(order_id: str, data: LineIn, db: AsyncSession, current: Empl
         raise HTTPException(404, "Order not found")
     await _lock_for_lines(db, order)
     await _guard_editable(db, order, current)
-    if (data.discount or 0) > 0:
-        await assert_perm(db, current, "can_set_discount")
+    if (data.discount or 0) > 0:      # PR C1: "Yes"; "Needs approval" is for the till's PIN only
+        await assert_perm(db, current, "can_discount_no_approval")
     await _assert_line_rights(db, current, data)
     await _assert_line_ref(db, current.org_id, data)
     await _validate_line_assignment(db, current.org_id, technician_id=data.technician_id, co_technicians=data.co_technicians)
@@ -4647,13 +5242,16 @@ async def _add_line(order_id: str, data: LineIn, db: AsyncSession, current: Empl
         from backend.models import Bundle, BundleComponent, Part
         from backend.models import Service as _Svc
         bundle = (await db.execute(select(Bundle).where(
-            Bundle.id == data.ref_id, Bundle.org_id == current.org_id))).scalar_one_or_none()
+            Bundle.id == data.ref_id, Bundle.org_id == current.org_id,
+            Bundle.active == True))).scalar_one_or_none()  # noqa: E712  (INV-09: not an archived kit)
         if not bundle:
             raise HTTPException(404, "Bundle not found")
         comps = (await db.execute(select(BundleComponent).where(
             BundleComponent.bundle_id == bundle.id))).scalars().all()
         if not comps:
             raise HTTPException(400, "This bundle has no components")
+        if any(not (c.qty or 0) > 0 for c in comps):     # INV-09: saved before quantities were checked
+            raise HTTPException(409, f"Kit “{bundle.name}” has a component with no quantity — fix the kit first")
         # 144db — resolve device-variant product slots against the WO's device (once)
         _kit_device = None
         if order.device_id:
@@ -4755,7 +5353,8 @@ async def _add_line(order_id: str, data: LineIn, db: AsyncSession, current: Empl
             await _audit_line(db, current, order_id, existing, "order.line_update", before=_before)
             await _recalc_order(db, order)
             await db.commit()
-            return {"ok": True, "line_id": existing.id, "merged": True}
+            return {"ok": True, "line_id": existing.id, "merged": True,
+                    "updated_at": await _saved_version(db, order)}   # N6: the drawer's next If-Match
 
     await _apply_client_discount(db, current.org_id, order.client_id, data)
     await _auto_apply_tax(db, current.org_id, data, order.location_id)
@@ -4815,7 +5414,8 @@ async def _add_line(order_id: str, data: LineIn, db: AsyncSession, current: Empl
     await log_system_event(db, current.org_id, "order", order.id, f"Added {data.kind or data.line_type}: {data.description}")
     await _log_amount_change(db, current.org_id, order, _prev_total)
     await db.commit()
-    resp = {"ok": True, "line_id": line.id}
+    resp = {"ok": True, "line_id": line.id,
+            "updated_at": await _saved_version(db, order)}   # N6: the drawer's next If-Match
     if _mg["below_floor"] and _mg["guard"] == "warn":   # 144gy warn: allow but flag
         resp["margin_warning"] = f"Low margin: {_mg['margin_pct']}% (floor {_mg['floor']}%)."
     return resp
@@ -4867,10 +5467,15 @@ async def _reverse_fulfillment(db, order, part_id, qty, *, ref_type="order", ref
         StorageBin.active == True))).scalars().all()) if any(b for _l, b, _q in plan) else set()
     for loc_id, back_bin, q in plan:
         back_bin = back_bin if back_bin in live else None
-        await stock_rows.add(db, part_id, loc_id, q, bin_id=back_bin)
+        try:
+            await stock_rows.add(db, part_id, loc_id, q, bin_id=back_bin)
+        except HTTPException as e:
+            if e.status_code != 403:
+                raise
+            raise await _unwind_out_of_reach(db, order, part_id, loc_id) from e
         db.add(StockMovement(part_id=part_id, location_id=loc_id, bin_id=back_bin,
                              movement_type="return", qty=q, ref_type=ref_type, ref_id=ref_id or order.id))
-    from backend.models import SerializedItem, StockItemBatch
+    from backend.models import SerializedItem
     # Release serialized units (the ones named, else newest allocated first)
     serials = units if units is not None else (await db.execute(select(SerializedItem).where(
         SerializedItem.org_id == order.org_id, SerializedItem.part_id == part_id,
@@ -4885,23 +5490,26 @@ async def _reverse_fulfillment(db, order, part_id, qty, *, ref_type="order", ref
         else:
             serial_log.record(db, s, "returned", ref_type="order", ref_id=order.id,
                               label=f"Taken off {order.order_number}")
-    # Restore cost layers (approximate without a per-line consumption journal:
-    # newest layer first, never exceeding what that layer originally received)
-    from decimal import Decimal as _D
-    remaining = _D(str(qty))
-    layers = (await db.execute(select(StockItemBatch).where(
-        StockItemBatch.org_id == order.org_id, StockItemBatch.part_id == part_id)
-        .order_by(StockItemBatch.received_at.desc()))).scalars().all()
-    for layer in layers:
-        if remaining <= 0:
-            break
-        consumed = _D(str(layer.qty_received or 0)) - _D(str(layer.qty_remaining or 0))
-        if consumed <= 0:
-            continue
-        back = min(remaining, consumed)
-        layer.qty_remaining = _D(str(layer.qty_remaining or 0)) + back
-        remaining -= back
+    # Restore cost layers at the location each unit goes back to (audit INV-02: per location and
+    # locked, like sales and write-offs — newest layer first, never above what a layer received).
+    from backend.services import stock_consume
+    for loc_id, _b, q in plan:
+        await stock_consume.restore_layers(db, order.org_id, part_id, loc_id, q, order_id=order.id)
     return float(qty)
+
+
+async def _unwind_out_of_reach(db, order, part_id, location_id) -> HTTPException:
+    """The 403 when a job's part goes back to a shelf the person can't reach, saying which job,
+    which part and which branch (E1 follow-up: the generic stock-reach 403 named only the branch,
+    so it read as unrelated to the line being removed)."""
+    from backend.models import Location, Part
+    part = (await db.execute(select(Part.name).where(Part.id == part_id))).scalar_one_or_none() or "This part"
+    where = (await db.execute(select(Location.name).where(Location.id == location_id))).scalar_one_or_none() \
+        if location_id else None
+    where = where or "the branch it came from"
+    return HTTPException(403, f"{part} on {order.order_number} goes back to {where}, where it was taken "
+                              f"from, and you don't have access to stock there. Ask a manager, or someone "
+                              f"who works at {where}, to do this.")
 
 
 def _can_override_reservation(perms, current) -> bool:
@@ -5024,7 +5632,8 @@ async def _consume_from_bins(db, order, line, qty, current, *, bin_id=None, seri
                              movement_type="use", qty=-t_qty, ref_type="order", ref_id=order.id,
                              created_by_id=current.id))
     # FIFO cost layers for the drawn units; the line's other units keep their cost.
-    layered, layer_cost = await stock_consume._consume_layers(db, order.org_id, part_id, taken)
+    layered, layer_cost = await stock_consume._consume_layers(db, order.org_id, part_id, taken, order.location_id,
+                                                              journal=line)
     if layered > 1e-9:
         old_cost = float(line.cost_price or 0)
         new_unit = (layer_cost + (taken - layered) * old_cost) / taken
@@ -5224,14 +5833,14 @@ async def update_kit(
 
 class LineUpdate(BaseModel):
     order_item_id: Optional[str] = None              # several items per job ("" / null = whole job)
-    qty: Optional[float] = None
+    qty: Optional[Qty] = None
     unit_price: Optional[float] = None
     cost_price: Optional[float] = None
     discount: Optional[float] = None
     discount_type: Optional[str] = None
     description: Optional[str] = None
     technician_id: Optional[str] = None
-    work_share: Optional[float] = None               # 144av #3
+    work_share: Optional[Pct] = None               # 144av #3
     booked_hours: Optional[float] = None             # 144av #2
     co_technicians: Optional[list] = None            # 144av #3
 
@@ -5288,6 +5897,8 @@ async def update_line(
     if line.kind == "membership":
         # The plan's own price: removing it would make the plan free. Cancel the membership instead.
         raise HTTPException(409, "This is a membership plan. Cancel it from the customer's membership instead.")
+    from backend.routers.engage import refuse_redemption_edit
+    refuse_redemption_edit(line)   # audit FIN-03: a gift card/coupon/points line matches its ledger
     payload = data.model_dump(exclude_unset=True)
     # A qty change can cut the bill as surely as deleting the line, so it needs the same right.
     if "qty" in payload and float(payload["qty"] or 0) != float(line.qty or 0):
@@ -5307,11 +5918,11 @@ async def update_line(
         await assert_perm(db, current, "can_set_discount_type")
     # Changing what the customer pays needs the matching right (a technician can't zero a job).
     if "discount" in payload and (payload["discount"] or 0) != (line.discount or 0):
-        await assert_perm(db, current, "can_set_discount")
+        await assert_perm(db, current, "can_discount_no_approval")   # PR C1: the "Yes" level
     if "unit_price" in payload and payload["unit_price"] is not None and float(payload["unit_price"]) != float(line.unit_price or 0):
         if line.bundle_group_id and line.bundle_price_locked is not None:
             raise HTTPException(409, "This line is part of a fixed-price kit. Change the kit's price instead.")
-        await assert_perm(db, current, "can_edit_sale_price")
+        await assert_perm(db, current, "can_edit_sale_price_no_approval")   # PR C1: the "Yes" level
     if "order_item_id" in payload:
         payload["order_item_id"] = payload["order_item_id"] or None
         if payload["order_item_id"]:
@@ -5375,9 +5986,12 @@ async def update_line(
                   else f"{line.description} edited")
         await _respread_kit(db, order_id, line.bundle_group_id, actor=current, change=change)
     await _audit_line(db, current, order_id, line, "order.line_update", before=_before)
+    from backend.routers.engage import recap_redemptions
+    await recap_redemptions(db, current.org_id, order, current.id)   # FIN-03: no redemption the job doesn't need
     await _recalc_order(db, order)
     await db.commit()
-    resp = {"ok": True, "total": line.total, "order_total": order.total}
+    resp = {"ok": True, "total": line.total, "order_total": order.total,
+            "updated_at": await _saved_version(db, order)}   # N6: the drawer's next If-Match
     if _mg["below_floor"] and _mg["guard"] == "warn":
         resp["margin_warning"] = f"Low margin: {_mg['margin_pct']}% (floor {_mg['floor']}%)."
     return resp
@@ -5421,11 +6035,27 @@ async def delete_line(
     _kit = line.bundle_group_id
     from backend.services.invoice_money import release_line
     await release_line(db, line.id)   # refused on a sent/paid invoice; off any draft that lists it
+    # Audit FIN-03: a gift card / coupon / points line gives back what it spent (row-locked); a
+    # coupon split over tax groups goes as a whole.
+    from backend.routers.engage import give_back_redemption
+    for other in await give_back_redemption(db, current.org_id, order, line, current.id):
+        if other.id != line.id:
+            await release_line(db, other.id)
+            await db.delete(other)
     await _audit_line(db, current, order_id, line, "order.line_delete")
+    # H2: time billed onto (or attributed to) this line points at it (TimeEntry.order_line_id, a FK
+    # with no ON DELETE): clear it first, so the delete works and the time can be billed again.
+    from sqlalchemy import update as _update
+
+    from backend.models import TimeEntry as _TE
+    await db.execute(_update(_TE).where(_TE.order_line_id == line.id).values(order_line_id=None)
+                     .execution_options(synchronize_session=False))
     await db.delete(line)
     await db.flush()
     if _kit:
         await _respread_kit(db, order_id, _kit, actor=current, change=f"Removed {line.description}")
+    from backend.routers.engage import recap_redemptions
+    await recap_redemptions(db, current.org_id, order, current.id)   # FIN-03: no redemption the job doesn't need
     await _recalc_order(db, order)
     await _log_amount_change(db, current.org_id, order, _prev_total)
     await db.commit()
@@ -5444,9 +6074,13 @@ async def delete_kit(
     order = (await db.execute(select(Order).where(Order.id == order_id, Order.org_id == current.org_id))).scalar_one_or_none()
     if not order:
         raise HTTPException(404, "Order not found")
+    # Audit INV-10: the job's lock and a fresh read, as delete_line — two removals of one kit queue
+    # up and the second finds nothing, instead of both giving the stock back.
+    await _lock_for_lines(db, order)
     await _guard_editable(db, order, current)
     lines = (await db.execute(select(OrderLine).where(
-        OrderLine.order_id == order_id, OrderLine.bundle_group_id == group_id))).scalars().all()
+        OrderLine.order_id == order_id, OrderLine.bundle_group_id == group_id)
+        .execution_options(populate_existing=True))).scalars().all()
     if not lines:
         raise HTTPException(404, "Kit not found on this job")
     perms = await _order_perms(db, current)
@@ -5461,8 +6095,18 @@ async def delete_kit(
             deducted = (line.qty or 0) - (line.pending_stock or 0)
             if deducted > 0:
                 await _reverse_fulfillment(db, order, line.ref_id, deducted)
+        await _audit_line(db, current, order_id, line, "order.line_delete")     # INV-10
+    # H2: as delete_line, free the time billed onto these lines before they go.
+    from sqlalchemy import update as _update
+
+    from backend.models import TimeEntry as _TE
+    await db.execute(_update(_TE).where(_TE.order_line_id.in_([line.id for line in lines]))
+                     .values(order_line_id=None).execution_options(synchronize_session=False))
+    for line in lines:
         await db.delete(line)
     await db.flush()
+    from backend.routers.engage import recap_redemptions
+    await recap_redemptions(db, current.org_id, order, current.id)   # FIN-03: no redemption the job doesn't need
     await _recalc_order(db, order)
     await _log_amount_change(db, current.org_id, order, _prev_total)
     await db.commit()
@@ -5561,7 +6205,7 @@ async def order_certificate(
 ):
     """Download the signed-approval certificate PDF (latest signature, or a specific one)."""
     from fastapi import Response
-    from backend.services.signcert import build_certificate
+    from backend.services import signcert
     order = (await db.execute(select(Order).where(
         Order.id == order_id, Order.org_id == current.org_id))).scalar_one_or_none()
     if not order:
@@ -5573,7 +6217,7 @@ async def order_certificate(
     if not sig:
         raise HTTPException(404, "No signed document for this order")
     org = (await db.execute(select(Organisation).where(Organisation.id == current.org_id))).scalar_one_or_none()
-    pdf = build_certificate(sig, order, org)
+    pdf = await signcert.certificate_pdf(sig, order, org)   # PR A: off the event loop, built once
     fname = f"approval-{order.order_number or order_id[:8]}.pdf"
     return Response(content=pdf, media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="{fname}"'})
@@ -5693,15 +6337,26 @@ async def post_customer_message(db, current, order_id: str, body: str, channel: 
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "order", order.id,
                            f"Message to customer: {delivery['message']}")
-    await db.commit()
-    # Internal workflows on "comment added" (assignee / manager), as for any customer-visible comment.
+    # Internal workflows on "comment added" (assignee / manager), as for any customer-visible
+    # comment. Saved in THIS transaction (wave 4, after WO-08): they ran after the commit, so a
+    # crash in between kept the message and lost the alerts. They run in a savepoint: a rule error
+    # undoes only the alerts and is logged, never the message, which may already be on its way to
+    # the customer (send_to_customer above can't be taken back, so failing the request would only
+    # invite a second send). Staff web pushes go out after the commit.
+    from backend.services import notification_rules as _nr
+    pushes: list = []
     try:
-        from backend.services import notification_rules as _nr
-        await _nr.notify_staff_order(db, org_id=current.org_id, order_id=order.id,
-                                     event="comment_added", actor_id=current.id)
-    except Exception:  # noqa: BLE001
-        import logging
+        async with db.begin_nested():
+            await _nr.notify_staff_order(db, org_id=current.org_id, order_id=order.id,
+                                         event="comment_added", actor_id=current.id, commit=False,
+                                         push_later=pushes)
+    except Exception:  # noqa: BLE001 — staff alerts never undo the message to the customer
+        pushes.clear()
         logging.getLogger("tekly").exception("comment_added staff rules failed for order %s", order.id)
+    await db.commit()
+    if pushes:
+        from backend.services.push import dispatch_deferred
+        await dispatch_deferred(db, pushes)
     return {"id": c.id, "from": "staff", "who": current.name, "body": c.body,
             "at": c.created_at.isoformat(), "delivery": delivery}
 

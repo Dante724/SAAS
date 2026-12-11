@@ -183,9 +183,13 @@ function downloadName(disposition: string | null): string {
   return /filename="([^"]+)"/i.exec(disposition || "")?.[1] || "download";
 }
 
-// Fetch a file with the session and save it (templates, exports) — never opened inline.
-export async function downloadAuthed(path: string): Promise<void> {
-  const res = await send(BASE + path, { credentials: "include", headers: { ...authHeader() } }, 0);
+// Fetch a file with the session and save it (templates, exports) — never opened inline. With a
+// body it is POSTed as JSON (an export of the selected rows sends their ids).
+export async function downloadAuthed(path: string, body?: unknown): Promise<void> {
+  const init: RequestInit = body === undefined
+    ? { credentials: "include", headers: { ...authHeader() } }
+    : { method: "POST", credentials: "include", headers: { "Content-Type": "application/json", ...authHeader(), ...clientHeader() }, body: JSON.stringify(body) };
+  const res = await send(BASE + path, init, 0);
   if (!res.ok) throw new ApiError(res.status, (await res.text().catch(() => "")) || res.statusText);
   const url = URL.createObjectURL(new Blob([await res.blob()], { type: "application/octet-stream" }));
   const a = document.createElement("a");
@@ -217,7 +221,8 @@ export const api = {
   // request per Idempotency-Key and answers a repeat with the first result (backend/services/idempotency.py).
   postOnce: <T>(p: string, b: unknown, key: string) => request<T>("POST", p, b, { "Idempotency-Key": key }),
   postForm,
-  patch: <T>(p: string, b?: unknown) => request<T>("PATCH", p, b),
+  // `headers`: e.g. If-Match on a job header edit (pages/orders/orderVersion.ts).
+  patch: <T>(p: string, b?: unknown, headers?: Record<string, string>) => request<T>("PATCH", p, b, headers),
   put: <T>(p: string, b?: unknown) => request<T>("PUT", p, b),
   del: <T>(p: string) => request<T>("DELETE", p),
 };

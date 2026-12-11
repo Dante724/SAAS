@@ -4,14 +4,21 @@ from typing import Optional
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import case, select, func
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import defer, selectinload
 from backend.db.database import get_db
 from backend.models import Order, Client, Invoice, Part, StockLevel, Task, Employee
 from backend.services.auth import get_current_employee, require_perm
-from backend.services.dates import day_end_utc, day_start_utc, now_utc, shop_today, shop_tzname, today_in, utc_to_wall
+from backend.services.dates import (
+    day_start_utc, now_utc, range_edge, report_edge, shop_today, shop_tzname, today_in, utc_to_wall,
+)
 # The money figures and low stock are defined once, in services/revenue (read its docstring).
 from backend.services import revenue as money_rules, stock_rows
-from backend.services.revenue import low_stock_count_query, low_stock_query, line_net
+from backend.services.revenue import low_stock_query, line_net
+from backend.services.task_visibility import assigned_sql, visibility_conds
+
+# Product photos (parts.image_data, up to 400 KB each) are never needed to print a report row
+# (PERF-03): every report that reads Part rows defers the column.
+_NO_PHOTO = defer(Part.image_data)
 
 router = APIRouter(prefix="/api/reports", tags=["reports"])
 
@@ -25,7 +32,7 @@ _DASH_TTL_S = 30
 _dash_cache: dict = {}   # org_id -> (expires_at, payload)
 
 
-async def _dash_get(oid: str):
+async def _dash_get(oid: str, *, key=None, redis_key=None):
     import json
     import time
 
@@ -33,15 +40,15 @@ async def _dash_get(oid: str):
     r = await ratelimit.get_aredis()
     if r is not None:
         try:
-            raw = await r.get(f"dash:{oid}")
+            raw = await r.get(redis_key or f"dash:{oid}")
             return json.loads(raw) if raw else None
         except Exception:   # noqa: BLE001 — Redis down or bad entry: fall back in-process
             ratelimit.aredis_failed()
-    hit = _dash_cache.get(oid)
+    hit = _dash_cache.get(key or oid)
     return hit[1] if hit and hit[0] > time.monotonic() else None
 
 
-async def _dash_put(oid: str, out: dict) -> None:
+async def _dash_put(oid: str, out: dict, *, key=None, redis_key=None, ttl: int = _DASH_TTL_S) -> None:
     import time
 
     from backend.services import ratelimit
@@ -49,13 +56,72 @@ async def _dash_put(oid: str, out: dict) -> None:
     r = await ratelimit.get_aredis()
     if r is not None:
         try:
-            await r.set(f"dash:{oid}", json_dumps(out), ex=_DASH_TTL_S)
+            await r.set(redis_key or f"dash:{oid}", json_dumps(out), ex=ttl)
             return
         except Exception:   # noqa: BLE001 — fall back in-process
             ratelimit.aredis_failed()
     if len(_dash_cache) > 5000:
         _dash_cache.clear()
-    _dash_cache[oid] = (time.monotonic() + _DASH_TTL_S, out)
+    _dash_cache[key or oid] = (time.monotonic() + ttl, out)
+
+
+# ── SEC-04: what part of the shop a caller's numbers may cover ─────────────────────────────────
+# A role limited to some locations (location_scope="selected") or some warehouses (warehouse_scope)
+# sees only those places' figures on every dashboard and report. "Selected" with no location
+# ticked means no location at all, never "all of them" (the role editor refuses to save one).
+NO_LOCATIONS = "Your role has no locations. Ask the owner to give it at least one."
+
+
+async def _caller_role(db, current):
+    """The caller's role when it can limit them (None for the owner or a person with no role)."""
+    from backend.models import Role
+    from backend.services.auth import is_shop_owner
+    if not current.role_id or await is_shop_owner(db, current):
+        return None
+    return (await db.execute(select(Role).where(Role.id == current.role_id))).scalar_one_or_none()
+
+
+async def _allowed_for(db, current) -> Optional[set]:
+    """The locations the caller's figures may cover: None = every location, else the set (an
+    empty set = none)."""
+    return _allowed_location_ids(await _caller_role(db, current))
+
+
+def _require_some(allow: Optional[set]) -> None:
+    from fastapi import HTTPException
+    if allow is not None and not allow:
+        raise HTTPException(403, NO_LOCATIONS)
+
+
+def _in_allowed(col, allow: Optional[set]) -> list:
+    """[col IN allow] for a limited caller, [] for everyone else."""
+    return [] if allow is None else [col.in_(sorted(allow) or [""])]
+
+
+def _stock_conds(model, location_ids: Optional[set] = None, reach=None) -> list:
+    """Conditions keeping stock rows / movements / batches (`model`) to the given locations and to
+    the warehouses the caller reaches (services/warehouses.reach)."""
+    from backend.services import warehouses
+    conds = _in_allowed(model.location_id, location_ids)
+    c = warehouses.reach_clause(reach, model)
+    if c is not None:
+        conds.append(c)
+    return conds
+
+
+def _low_stock(oid: str, conds: list):
+    """services/revenue.low_stock_query counted over the caller's stock rows only (`conds` on
+    StockLevel); a part with none of its stock in reach counts as having none."""
+    if not conds:
+        return low_stock_query(oid)
+    on_hand = (select(StockLevel.part_id, func.sum(StockLevel.qty_available).label("qty"))
+               .join(Part, Part.id == StockLevel.part_id).where(Part.org_id == oid, *conds)
+               .group_by(StockLevel.part_id).subquery())
+    qty = func.coalesce(on_hand.c.qty, 0)
+    return (select(Part.id, Part.name, Part.min_stock, qty.label("qty"))
+            .outerjoin(on_hand, on_hand.c.part_id == Part.id)
+            .where(Part.org_id == oid, Part.active == True,  # noqa: E712
+                   func.coalesce(Part.min_stock, 0) > 0, qty <= Part.min_stock))
 
 
 @router.get("/dashboard")
@@ -63,41 +129,69 @@ async def dashboard(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_view_reports")),
 ):
-    hit = await _dash_get(current.org_id)
-    if hit is not None:
-        return hit
-    out = await _dashboard(db, current.org_id)
-    await _dash_put(current.org_id, out)
+    from backend.services import warehouses
+    allow = await _allowed_for(db, current)
+    _require_some(allow)
+    reach = await warehouses.reach(db, current)
+    if allow is None and reach is None:
+        out = await _dash_get(current.org_id)
+        if out is None:
+            out = await _dashboard(db, current.org_id)
+            await _dash_put(current.org_id, out)
+    else:
+        # SEC-04: a limited caller's tiles cover their own places (cached per person)
+        key, rkey = ("dash", current.org_id, current.id), f"dash:{current.org_id}:{current.id}"
+        out = await _dash_get(current.org_id, key=key, redis_key=rkey)
+        if out is None:
+            out = await _dashboard(db, current.org_id, allow=allow, reach=reach)
+            await _dash_put(current.org_id, out, key=key, redis_key=rkey)
+    # tk02: the cached tile counts the whole shop's tasks; someone who only sees their own tasks
+    # gets their own count (computed per request, never cached).
+    vis = await visibility_conds(db, current)
+    if vis:
+        mine = (await db.execute(select(func.count()).select_from(Task).where(
+            Task.org_id == current.org_id, Task.status.notin_(("done", "cancelled")),
+            Task.archived_at.is_(None), *vis))).scalar() or 0
+        out = {**out, "stats": {**out["stats"], "pending_tasks": mine}}
     return out
 
 
-async def _dashboard(db, oid: str) -> dict:
+async def _dashboard(db, oid: str, *, allow: Optional[set] = None, reach=None) -> dict:
+    """The Reports tiles for the whole shop, or (allow / reach) for the caller's places only."""
+    in_scope = [Order.org_id == oid, *_in_allowed(Order.location_id, allow)]
 
     total_orders = (await db.execute(
-        select(func.count()).select_from(Order).where(Order.org_id == oid)
+        select(func.count()).select_from(Order).where(*in_scope)
     )).scalar() or 0
 
     open_orders = (await db.execute(
         select(func.count()).select_from(Order)
-        .where(Order.org_id == oid, Order.closed_at == None)
+        .where(*in_scope, Order.closed_at == None)  # noqa: E711
     )).scalar() or 0
 
     total_clients = (await db.execute(
         select(func.count()).select_from(Client).where(Client.org_id == oid)
     )).scalar() or 0
 
-    # net sales to date and what customers still owe (services/revenue)
-    revenue = (await money_rules.net_sales(db, oid))["revenue"]
-    outstanding = await money_rules.receivables(db, oid)
+    # net sales to date and what customers still owe (services/revenue), per allowed branch
+    if allow is None:
+        revenue = (await money_rules.net_sales(db, oid))["revenue"]
+        outstanding = await money_rules.receivables(db, oid)
+    else:
+        dropped = await money_rules.dropped_keys(db, oid)
+        revenue = outstanding = 0.0
+        for loc in sorted(allow):
+            revenue += (await money_rules.net_sales(db, oid, None, None, loc, dropped=dropped))["revenue"]
+            outstanding += await money_rules.receivables(db, oid, loc, dropped=dropped)
 
     pending_tasks = (await db.execute(
         select(func.count()).select_from(Task)
-        .where(Task.org_id == oid, Task.status != "done")
+        .where(Task.org_id == oid, Task.status.notin_(("done", "cancelled")), Task.archived_at.is_(None))
     )).scalar() or 0
 
     # Recent orders
     recent_result = await db.execute(
-        select(Order).where(Order.org_id == oid)
+        select(Order).where(*in_scope)
         .order_by(Order.created_at.desc()).limit(10)
     )
     recent_orders = recent_result.scalars().all()
@@ -105,12 +199,13 @@ async def _dashboard(db, oid: str) -> dict:
     # Orders by status
     status_result = await db.execute(
         select(Order.status, func.count())
-        .where(Order.org_id == oid)
+        .where(*in_scope)
         .group_by(Order.status)
     )
     by_status = {row[0]: row[1] for row in status_result.all()}
 
-    low_stock_count = (await db.execute(low_stock_count_query(oid))).scalar() or 0
+    low_q = _low_stock(oid, _stock_conds(StockLevel, allow, reach))
+    low_stock_count = (await db.execute(select(func.count()).select_from(low_q.subquery()))).scalar() or 0
 
     return {
         "stats": {
@@ -141,9 +236,11 @@ async def orders_by_status(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
+    allow = await _allowed_for(db, current)
+    _require_some(allow)
     result = await db.execute(
         select(Order.status, func.count())
-        .where(Order.org_id == current.org_id)
+        .where(Order.org_id == current.org_id, *_in_allowed(Order.location_id, allow))
         .group_by(Order.status)
     )
     return {row[0]: row[1] for row in result.all()}
@@ -153,8 +250,13 @@ async def low_stock_report(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
-    # The same rule the dashboard and home feed count: active items with a minimum, at or under it.
-    rows = (await db.execute(low_stock_query(current.org_id).order_by(Part.name))).all()
+    # The same rule the dashboard and home feed count: active items with a minimum, at or under it,
+    # over the stock the caller may see (SEC-04).
+    from backend.services import warehouses
+    allow = await _allowed_for(db, current)
+    _require_some(allow)
+    conds = _stock_conds(StockLevel, allow, await warehouses.reach(db, current))
+    rows = (await db.execute(_low_stock(current.org_id, conds).order_by(Part.name))).all()
     low = [{"id": pid, "name": name, "qty": qty, "min_stock": min_stock}
            for pid, name, min_stock, qty in rows]
     return {"count": len(low), "items": low}
@@ -167,7 +269,7 @@ async def low_stock_report(
 # Gross profit = Price - Discount - Cost ; Markup % = GrossProfit / Cost * 100
 # Sold/Provided reports count only Ready + Closed status groups.
 # ════════════════════════════════════════════════════
-from datetime import datetime, timedelta
+from datetime import timedelta
 from fastapi import Query
 from fastapi.responses import StreamingResponse
 import io
@@ -179,26 +281,45 @@ from backend.services.money import q2
 from backend.core.spreadsheet import safe_row
 
 
-def _range_edge(value: str, tz, *, end: bool) -> datetime:
-    """One end of a report window as naive UTC. A date-only value (YYYY-MM-DD, what the Reports
-    page sends) is a whole day on the shop's clock, the same rule as the dashboard's "today"
-    (council M12: a Kiritimati shop asking for its own today got rows=[]). A value with a time
-    is taken as given."""
-    parsed = datetime.fromisoformat(value)
-    if parsed.time() != datetime.min.time():
-        return parsed
-    if end:
-        # A date-only "To" parses to 00:00:00 — that would silently drop everything that
-        # happened *on* the end date (e.g. today's activity). Extend it to the end of that
-        # day so the range is inclusive, as users expect.
-        return day_end_utc(parsed.date(), tz) - timedelta(seconds=1)
-    return day_start_utc(parsed.date(), tz)
+# One end of a report window: services/dates.range_edge, shared with the P&L, the accountant
+# export and custom reports so they all read a date-only range as the shop's day (council M12: a
+# Kiritimati shop asking for its own today got rows=[]).
+_range_edge = range_edge
 
 
 def _parse_range(date_from, date_to, tz: str | None = None):
-    df = _range_edge(date_from, tz, end=False) if date_from else now_utc() - timedelta(days=30)
-    dt = _range_edge(date_to, tz, end=True) if date_to else now_utc() + timedelta(days=1)
+    df = report_edge(date_from, tz, end=False) if date_from else now_utc() - timedelta(days=30)
+    dt = report_edge(date_to, tz, end=True) if date_to else now_utc() + timedelta(days=1)
     return df, dt
+
+
+# PERF-12: a report reads, builds and exports every row of its window in one request; the window
+# is capped like total-profit's, so one run can't pull a shop's whole history into a worker.
+MAX_REPORT_DAYS = 731
+
+
+def _report_window(date_from, date_to, tz: str | None):
+    """The window of a built-in report: date-only values are whole shop days, and a date-only
+    "To" now runs to the very end of that day (RPT-06: it stopped a second early, so a row stamped
+    in the last second of the day was in neither that day nor the next)."""
+    from fastapi import HTTPException
+    try:
+        df, dt = _parse_range(date_from, date_to, tz)
+    except ValueError:
+        raise HTTPException(422, "Use dates like 2026-10-24")
+    # the span is history read: an open "To" far in the future (…&date_to=2100-01-01) reads no
+    # more than up to now, so it is measured to tomorrow; the window itself is left as asked
+    if min(dt, now_utc() + timedelta(days=1)) - df > timedelta(days=MAX_REPORT_DAYS):
+        raise HTTPException(422, "Pick a period of two years or less")
+    return df, dt
+
+
+def _local(ts, kw, fmt: str = "%Y-%m-%d %H:%M") -> str:
+    """A stored instant (naive UTC) printed on the shop's clock (RPT-05: report cells printed UTC
+    as if it were local)."""
+    if ts is None:
+        return "—"
+    return utc_to_wall(ts, kw.get("tz")).strftime(fmt)
 
 
 async def _closed_ready_keys(db, org_id):
@@ -224,7 +345,7 @@ async def _rep_work_orders_created(db, org, df, dt, **kw):
         .options(selectinload(Order.client), selectinload(Order.assigned_to))
         .order_by(Order.created_at.desc()))).scalars().all()
     cols = ["Order #", "Created", "Client", "Status", "Technician", "Total"]
-    data = [[o.order_number, o.created_at.strftime("%Y-%m-%d %H:%M"),
+    data = [[o.order_number, _local(o.created_at, kw),
              o.client.name if o.client else "—", o.status,
              o.assigned_to.name if o.assigned_to else "—", q2(o.total or 0)] for o in rows]
     return cols, data
@@ -239,7 +360,7 @@ async def _rep_work_orders_closed(db, org, df, dt, **kw):
         .options(selectinload(Order.client), selectinload(Order.assigned_to))
         .order_by(Order.closed_at.desc()))).scalars().all()
     cols = ["Order #", "Closed", "Client", "Technician", "Total"]
-    data = [[o.order_number, o.closed_at.strftime("%Y-%m-%d %H:%M"),
+    data = [[o.order_number, _local(o.closed_at, kw),
              o.client.name if o.client else "—",
              o.assigned_to.name if o.assigned_to else "—", q2(o.total or 0)] for o in rows]
     return cols, data
@@ -262,7 +383,9 @@ async def _rep_lead_source_revenue(db, org, df, dt, **kw):
     pq = (select(src, func.coalesce(func.sum(case((is_refund, -func.abs(Payment.amount)), else_=Payment.amount)), 0))
           .select_from(Payment).outerjoin(Order, Order.id == Payment.order_id)
           .join(Client, Client.id == func.coalesce(Payment.client_id, Order.client_id))
-          .where(Client.org_id == org, Payment.paid_at >= df, Payment.paid_at <= dt).group_by(src))
+          # BE-7: new money only — a gift card or the client's balance was counted when it came in
+          .where(Client.org_id == org, Payment.paid_at >= df, Payment.paid_at <= dt,
+                 money_rules.money_in_payment()).group_by(src))
     paid = dict((await db.execute(pq)).all())
     keys = sorted(set(new_clients) | set(orders) | set(paid), key=lambda k: -float(paid.get(k, 0) or 0))
     cols = ["Lead source", "New clients", "Work orders", "Order value", "Paid", "Avg paid / new client"]
@@ -321,7 +444,7 @@ async def _rep_dropped_jobs(db, org, df, dt, **kw):
     data = []
     for o in orders:
         f = figs[o.id]
-        data.append([o.order_number, o.closed_at.strftime("%Y-%m-%d"), o.client.name if o.client else "—",
+        data.append([o.order_number, _local(o.closed_at, kw, "%Y-%m-%d"), o.client.name if o.client else "—",
                      o.assigned_to.name if o.assigned_to else "—", tname.get(o.type_id, "—"),
                      sname.get(o.status, o.status), o.cancel_reason or "No reason given", f["total"],
                      f["charged"], f["written_off"], f["tax"], f["cogs"], f["labour_cost"],
@@ -354,42 +477,82 @@ async def _rep_wo_profit(db, org, df, dt, **kw):
 
 
 async def _rep_technicians(db, org, df, dt, **kw):
-    """Per-technician: orders closed, revenue, line-level profit."""
-    # a dropped job earned only the money it kept (services/revenue), not its lines
-    dropped = await money_rules.dropped_keys(db, org)
-    lines = (await db.execute(
-        select(OrderLine, Order).join(Order, OrderLine.order_id == Order.id)
-        .where(Order.org_id == org, Order.created_at >= df, Order.created_at <= dt,
-               Order.is_estimate == False, Order.archived == False,     # noqa: E712
-               *([Order.status.notin_(dropped)] if dropped else [])))).all()
-    emp = {e.id: e.name for e in (await db.execute(select(Employee).where(Employee.org_id == org))).scalars().all()}
-    # 144aw — attribute revenue/cost by the SAME split rule payroll uses (co_technicians →
-    # single tech → order assignee), so this report reconciles with the commission ledger.
+    """Per-technician: orders worked, revenue (ex tax) and line-level profit, credited by the SAME
+    split rule payroll uses (144aw: co_technicians → the line's technician × work_share → the
+    order's assignee), so this report reconciles with the commission ledger.
+
+    PERF-12: the lines with no co_technicians split (nearly all of them) are added up in the
+    database, grouped by technician; only lines that carry a split are read, and split in Python
+    by payroll's own `_line_splits`. A dropped job earned only the money it kept
+    (services/revenue), not its lines."""
+    from sqlalchemy import String, cast, distinct, not_, or_
     from backend.services.payroll import _line_splits
-    agg = {}
-    for line, order in lines:
-        for tid, share in _line_splits(line, fallback=order.assigned_to_id):
-            a = agg.setdefault(tid, {"rev": 0, "cost": 0, "n": set()})
-            a["rev"] += line_net(line.total, line.tax_rate) * share   # ex tax
-            a["cost"] += (line.cost_price or 0) * (line.qty or 0) * share
-            a["n"].add(order.id)
+    dropped = await money_rules.dropped_keys(db, org)
+    conds = [Order.org_id == org, Order.created_at >= df, Order.created_at <= dt,
+             Order.is_estimate == False, Order.archived == False,     # noqa: E712
+             *([Order.status.notin_(dropped)] if dropped else []),
+             *([Order.location_id == kw["location_id"]] if kw.get("location_id") else [])]
+    # "no split": NULL, JSON null or an empty list (anything else goes through _line_splits)
+    plain = or_(OrderLine.co_technicians.is_(None),
+                cast(OrderLine.co_technicians, String).in_(("[]", "null")))
+    tech = func.coalesce(func.nullif(OrderLine.technician_id, ""), Order.assigned_to_id)
+    share = func.coalesce(func.nullif(OrderLine.work_share, 0), 1.0)
+    rate = func.coalesce(OrderLine.tax_rate, 0)
+    total = func.coalesce(OrderLine.total, 0)
+    net = case((rate != 0, total / (1 + rate / 100.0)), else_=total)        # revenue.line_net
+
+    def joined(*cols):
+        return select(*cols).select_from(OrderLine).join(Order, OrderLine.order_id == Order.id)
+    agg: dict = {}
+    for tid, rev, cost, n in (await db.execute(joined(
+            tech, func.sum(net * share), func.sum(func.coalesce(OrderLine.cost_price, 0)
+                                                  * func.coalesce(OrderLine.qty, 0) * share),
+            func.count(distinct(Order.id)))
+            .where(*conds, plain, tech.isnot(None)).group_by(tech))).all():
+        agg[tid] = {"rev": float(rev or 0), "cost": float(cost or 0), "n": int(n or 0), "seen": set()}
+
+    split = not_(plain)
+    pairs: dict = {}
+    for line in (await db.execute(joined(
+            OrderLine.order_id, OrderLine.co_technicians, OrderLine.technician_id, OrderLine.work_share,
+            OrderLine.total, OrderLine.tax_rate, OrderLine.cost_price, OrderLine.qty,
+            Order.assigned_to_id).where(*conds, split))).all():
+        for tid, sh in _line_splits(line, fallback=line.assigned_to_id):
+            a = agg.setdefault(tid, {"rev": 0.0, "cost": 0.0, "n": 0, "seen": set()})
+            a["rev"] += line_net(line.total, line.tax_rate) * sh
+            a["cost"] += float(line.cost_price or 0) * float(line.qty or 0) * sh
+            pairs.setdefault(tid, set()).add(line.order_id)
+    if pairs:
+        # an order already counted for a technician through its plain lines isn't counted twice
+        split_orders = joined(OrderLine.order_id).where(*conds, split)
+        for tid, oid in (await db.execute(joined(tech, Order.id).distinct().where(
+                *conds, plain, tech.isnot(None), Order.id.in_(split_orders)))).all():
+            if tid in pairs:
+                agg[tid]["seen"].add(oid)
+        for tid, oids in pairs.items():
+            agg[tid]["n"] += len(oids - agg[tid]["seen"])
+    emp = dict((await db.execute(select(Employee.id, Employee.name).where(Employee.org_id == org))).all())
     cols = ["Technician", "Orders", "Revenue", "Profit"]
-    data = [[emp.get(tid, "—"), len(v["n"]), q2(v["rev"]), q2(v["rev"] - v["cost"])] for tid, v in agg.items()]
+    data = [[emp.get(tid, "—"), v["n"], q2(v["rev"]), q2(v["rev"] - v["cost"])] for tid, v in agg.items()]
+    data.sort(key=lambda r: (-r[2], str(r[0])))
     return cols, data
 
 
-async def _line_sales(db, org, df, dt, kind: str) -> dict:
+async def _line_sales(db, org, df, dt, kind: str, location_id: Optional[str] = None) -> dict:
     """Per item: qty, revenue (ex tax) and cost of the `kind` lines on Ready+Closed jobs created
     in the period, less goods returned to the shelf, plus the same items sold at the counter: ex
     tax, each sale's whole-sale discount shared over its lines, less what came back to the till
-    (deleted sales left out). A till line with no name is its own row, never merged with another."""
+    (deleted sales left out). A till line with no name is its own row, never merged with another.
+    `location_id`: one branch's jobs and counter sales only."""
     from backend.models import ClientReturn, ClientReturnLine, Sale, SaleLine
     keys = await _closed_ready_keys(db, org)
+    at_loc = [Order.location_id == location_id] if location_id else []
+    sale_loc = [Sale.location_id == location_id] if location_id else []
     rows = (await db.execute(
         select(OrderLine, Order).join(Order, OrderLine.order_id == Order.id)
         .where(Order.org_id == org, Order.created_at >= df, Order.created_at <= dt,
                Order.is_estimate == False, Order.archived == False,  # noqa: E712
-               OrderLine.kind == kind))).all()
+               OrderLine.kind == kind, *at_loc))).all()
     agg = {}
     by_part = {}
     for line, order in rows:
@@ -405,7 +568,9 @@ async def _line_sales(db, org, df, dt, kind: str) -> dict:
         back = (await db.execute(
             select(ClientReturn.order_id, ClientReturnLine.part_id, func.sum(ClientReturnLine.qty))
             .join(ClientReturnLine, ClientReturnLine.return_id == ClientReturn.id)
-            .where(ClientReturn.order_id.in_({k[0] for k in by_part}), ClientReturnLine.restock == True)  # noqa: E712
+            .where(ClientReturn.order_id.in_(select(Order.id).where(
+                       Order.org_id == org, Order.created_at >= df, Order.created_at <= dt, *at_loc)),
+                   ClientReturnLine.restock == True)  # noqa: E712
             .group_by(ClientReturn.order_id, ClientReturnLine.part_id))).all()
         for oid, part_id, qty in back:
             hit = by_part.get((oid, part_id))
@@ -417,9 +582,13 @@ async def _line_sales(db, org, df, dt, kind: str) -> dict:
             a["rev"] -= line_net(line.total, line.tax_rate) / line.qty * n
             a["cost"] -= (line.cost_price or 0) * n
     sales = (await db.execute(select(Sale).where(
-        Sale.org_id == org, Sale.voided_at.is_(None), Sale.created_at >= df, Sale.created_at <= dt))).scalars().all()
+        Sale.org_id == org, Sale.voided_at.is_(None), Sale.created_at >= df, Sale.created_at <= dt,
+        *sale_loc))).scalars().all()
     if sales:
-        slines = (await db.execute(select(SaleLine).where(SaleLine.sale_id.in_([x.id for x in sales])))).scalars().all()
+        # the period's sales as a SELECT, not a Python list (PERF-15: asyncpg takes ≤ 32,767 binds)
+        slines = (await db.execute(select(SaleLine).where(SaleLine.sale_id.in_(select(Sale.id).where(
+            Sale.org_id == org, Sale.voided_at.is_(None), Sale.created_at >= df, Sale.created_at <= dt,
+            *sale_loc))))).scalars().all()
         gross = {}
         for sl in slines:
             gross[sl.sale_id] = gross.get(sl.sale_id, 0) + float(sl.total or 0)
@@ -454,28 +623,37 @@ def _profit_rows(agg):
 async def _rep_provided_services(db, org, df, dt, **kw):
     """Services on Ready+Closed orders and at the counter. Ex tax. Gross profit + markup."""
     cols = ["Service", "Qty", "Revenue", "Cost", "Gross profit", "Markup %"]
-    return cols, _profit_rows(await _line_sales(db, org, df, dt, "service"))
+    return cols, _profit_rows(await _line_sales(db, org, df, dt, "service", kw.get("location_id")))
 
 
 async def _rep_sold_products(db, org, df, dt, **kw):
     """Products on Ready+Closed orders (less returns) and at the counter. Ex tax."""
     cols = ["Product", "Qty sold", "Revenue", "Cost", "Gross profit", "Markup %"]
-    return cols, _profit_rows(await _line_sales(db, org, df, dt, "product"))
+    return cols, _profit_rows(await _line_sales(db, org, df, dt, "product", kw.get("location_id")))
 
 
 async def _rep_cash_flow(db, org, df, dt, **kw):
     """Cash flow statement — income vs expense by cash-flow item. A deleted transaction (a voided
-    sale's takings, a deleted refund's payout) is struck through and left out, as in the account."""
-    txns = (await db.execute(select(Transaction).where(
-        Transaction.org_id == org, func.coalesce(Transaction.status, "active") != "deleted",
-        Transaction.actual_date >= df, Transaction.actual_date <= dt))).scalars().all()
-    items = {c.id: c.name for c in (await db.execute(select(CashFlowItem).where(CashFlowItem.org_id == org))).scalars().all()}
+    sale's takings, a deleted refund's payout) is struck through and left out, as in the account.
+    PERF-12: summed in the database per (item, type, reference kind), a few dozen groups at most,
+    and named here; money handed back to a customer is a refund, even where it was posted as an
+    expense."""
+    from backend.services.scoping import scope_accounts
+    # SEC-02 (re-review N3): a cashbox-restricted role sees only its own cashboxes' movements
+    groups = (await db.execute(scope_accounts(
+        select(Transaction.cash_flow_item_id, Transaction.txn_type, Transaction.ref_type,
+               func.sum(Transaction.amount)).where(
+            Transaction.org_id == org, func.coalesce(Transaction.status, "active") != "deleted",
+            Transaction.actual_date >= df, Transaction.actual_date <= dt)
+        .group_by(Transaction.cash_flow_item_id, Transaction.txn_type, Transaction.ref_type),
+        db, Transaction.account_id))).all()
+    items = dict((await db.execute(select(CashFlowItem.id, CashFlowItem.name).where(
+        CashFlowItem.org_id == org))).all())
     agg = {}
-    for t in txns:
-        # money handed back to a customer is a refund, even where it was posted as an expense
-        kind = "refund" if t.txn_type == "expense" and t.ref_type in money_rules.CUSTOMER_REF_TYPES else t.txn_type
-        name = items.get(t.cash_flow_item_id, kind)
-        agg[name] = agg.get(name, 0) + t.amount
+    for item_id, txn_type, ref_type, amount in groups:
+        kind = "refund" if txn_type == "expense" and ref_type in money_rules.CUSTOMER_REF_TYPES else txn_type
+        name = items.get(item_id, kind)
+        agg[name] = agg.get(name, 0) + float(amount or 0)
     cols = ["Cash flow item", "Net amount"]
     data = [[k, q2(v)] for k, v in sorted(agg.items(), key=lambda x: -x[1])]
     return cols, data
@@ -483,7 +661,9 @@ async def _rep_cash_flow(db, org, df, dt, **kw):
 
 async def _rep_total_money(db, org, df, dt, **kw):
     """Account balances snapshot."""
-    accts = (await db.execute(select(Account).where(Account.org_id == org, Account.active == True))).scalars().all()  # noqa: E712
+    from backend.services.scoping import scope_accounts
+    accts = (await db.execute(scope_accounts(select(Account).where(
+        Account.org_id == org, Account.active == True), db, Account.id))).scalars().all()  # noqa: E712
     cols = ["Account", "Type", "Balance"]
     data = [[a.name, a.payment_option, q2(a.balance)] for a in accts]
     return cols, data
@@ -495,7 +675,24 @@ _USE_UNDONE_BY = ("order", "sale_void", "client_return")
 
 def _unit_cost(p) -> float:
     """The one cost basis for stock value (moving average, else list cost), as on the product card."""
-    return float(p.avg_cost or p.cost_price or 0)
+    from backend.services.valuation import unit_cost
+    return unit_cost(p)
+
+
+def _kw_stock(model, kw) -> list:
+    """SEC-04: an inventory report covers the report's branch (?location_id=, or the only branch of
+    a location-limited role) and the warehouses the caller reaches."""
+    lid = kw.get("location_id")
+    return _stock_conds(model, {lid} if lid else None, kw.get("reach"))
+
+
+async def _levels(db, org, kw) -> dict:
+    """{part id: [its stock rows]} for active parts, only the rows the report may show (_kw_stock)."""
+    out: dict = {}
+    for sl in (await db.execute(select(StockLevel).join(Part, StockLevel.part_id == Part.id).where(
+            Part.org_id == org, Part.active == True, *_kw_stock(StockLevel, kw)))).scalars().all():  # noqa: E712
+        out.setdefault(sl.part_id, []).append(sl)
+    return out
 
 
 async def _rep_product_turnover(db, org, df, dt, **kw):
@@ -505,9 +702,10 @@ async def _rep_product_turnover(db, org, df, dt, **kw):
     it; "all" both."""
     movement = kw.get("movement") or "with"
     rows = (await db.execute(
-        select(StockMovement, Part).join(Part, StockMovement.part_id == Part.id)
+        select(StockMovement, Part).options(_NO_PHOTO).join(Part, StockMovement.part_id == Part.id)
         .where(Part.org_id == org, StockMovement.movement_type.in_(("use", "return")),
-               StockMovement.created_at >= df, StockMovement.created_at <= dt))).all()
+               StockMovement.created_at >= df, StockMovement.created_at <= dt,
+               *_kw_stock(StockMovement, kw)))).all()
     agg: dict = {}
     for mv, part in rows:
         if mv.movement_type == "return" and mv.ref_type not in _USE_UNDONE_BY:
@@ -528,93 +726,124 @@ async def _rep_product_turnover(db, org, df, dt, **kw):
 async def _rep_inventory_writeoffs(db, org, df, dt, **kw):
     """Manual write-offs (movement_type=writeoff) — separate report from turnover."""
     rows = (await db.execute(
-        select(StockMovement, Part).join(Part, StockMovement.part_id == Part.id)
+        select(StockMovement, Part).options(_NO_PHOTO).join(Part, StockMovement.part_id == Part.id)
         .where(Part.org_id == org, StockMovement.movement_type == "writeoff",
-               StockMovement.created_at >= df, StockMovement.created_at <= dt))).all()
+               StockMovement.created_at >= df, StockMovement.created_at <= dt,
+               *_kw_stock(StockMovement, kw)))).all()
     cols = ["Product", "Qty", "Date"]
-    data = [[part.name, abs(mv.qty), mv.created_at.strftime("%Y-%m-%d")] for mv, part in rows]
+    data = [[part.name, abs(mv.qty), _local(mv.created_at, kw, "%Y-%m-%d")] for mv, part in rows]
     return cols, data
 
 
 async def _rep_stock_levels(db, org, df, dt, **kw):
     parts = (await db.execute(select(Part).where(Part.org_id == org, Part.active == True)  # noqa: E712
-        .options(selectinload(Part.stock_levels)))).scalars().all()
+        .options(_NO_PHOTO))).scalars().all()
+    levels = await _levels(db, org, kw)
     cols = ["Product", "SKU", "Available", "Reserved", "Min", "Value (cost)"]
     data = []
     for p in parts:
-        avail = sum(s.qty_available for s in p.stock_levels)
-        res = sum(s.qty_reserved for s in p.stock_levels)
+        sls = levels.get(p.id, [])
+        avail = sum(s.qty_available for s in sls)
+        res = sum(s.qty_reserved for s in sls)
         # valued like stock_valuation / assortment: what is on hand, at the one cost basis
-        value = sum(max(s.qty_available or 0, 0) for s in p.stock_levels) * _unit_cost(p)
+        value = sum(max(s.qty_available or 0, 0) for s in sls) * _unit_cost(p)
         data.append([p.name, p.sku or "—", q2(avail), q2(res), p.min_stock, q2(value)])
     return cols, data
 
 
 async def _rep_activity_log(db, org, df, dt, **kw):
-    rows = (await db.execute(select(EventFeedItem).where(
+    # Text only: the row's photo or file never leaves the database for this report (PERF-05).
+    rows = (await db.execute(select(
+        EventFeedItem.created_at, EventFeedItem.entity_type, EventFeedItem.body).where(
         EventFeedItem.org_id == org, EventFeedItem.created_at >= df, EventFeedItem.created_at <= dt)
-        .order_by(EventFeedItem.created_at.desc()).limit(500))).scalars().all()
+        .order_by(EventFeedItem.created_at.desc()).limit(500))).all()
     cols = ["When", "Entity", "Event"]
-    data = [[r.created_at.strftime("%Y-%m-%d %H:%M"), getattr(r, "entity_type", "—") or "—",
-             (getattr(r, "body", "") or getattr(r, "message", "") or "")] for r in rows]
+    data = [[_local(r.created_at, kw), r.entity_type or "—", r.body or ""] for r in rows]
     return cols, data
 
 
-async def _rep_labor_utilization(db, org, df, dt, **kw):
-    """Per-technician clocked vs billable hours and utilization in the window."""
+def _te_at_branch(org, kw) -> list:
+    """(?location_id=) time clocked at that branch; an entry with no branch of its own counts at its
+    job's branch."""
+    from sqlalchemy import and_, or_
+
     from backend.models import TimeEntry
-    rows = (await db.execute(select(TimeEntry).where(
-        TimeEntry.org_id == org, TimeEntry.state != "void",
-        TimeEntry.started_at >= df, TimeEntry.started_at < dt))).scalars().all()
+    lid = kw.get("location_id")
+    if not lid:
+        return []
+    return [or_(TimeEntry.location_id == lid, and_(
+        TimeEntry.location_id.is_(None),
+        TimeEntry.order_id.in_(select(Order.id).where(Order.org_id == org, Order.location_id == lid))))]
+
+
+def _te_conds(org, df, dt, kw, *extra) -> list:
+    """The time entries a labour report reads: not void, started in [df, dt), at the branch."""
+    from backend.models import TimeEntry
+    return [TimeEntry.org_id == org, TimeEntry.state != "void",
+            TimeEntry.started_at >= df, TimeEntry.started_at < dt, *extra, *_te_at_branch(org, kw)]
+
+
+def _in_scope(emp_id, kw) -> bool:
     scope = kw.get("payroll_ids")          # E3: labour cost reveals pay rates
-    if scope is not None:
-        rows = [e for e in rows if e.employee_id in scope]
-    emps = {e.id: e.name for e in (await db.execute(
-        select(Employee).where(Employee.org_id == org))).scalars().all()}
-    agg = {}
-    for e in rows:
-        a = agg.setdefault(e.employee_id, {"clocked": 0, "billable": 0, "job": 0, "cost": 0.0})
-        a["clocked"] += e.duration_sec
-        if e.billable:
-            a["billable"] += e.duration_sec
-        if e.order_id:
-            a["job"] += e.duration_sec
-        a["cost"] += e.duration_sec / 3600 * (e.cost_rate or 0)
+    return scope is None or emp_id in scope
+
+
+def _te_sums():
+    """(seconds, billable seconds, job seconds, seconds × cost rate, billable seconds × bill rate)."""
+    from backend.models import TimeEntry
+    sec = func.coalesce(TimeEntry.duration_sec, 0)
+    billable = TimeEntry.billable == True  # noqa: E712
+    return (func.sum(sec), func.sum(case((billable, sec), else_=0)),
+            func.sum(case((TimeEntry.order_id.isnot(None), sec), else_=0)),
+            func.sum(sec * func.coalesce(TimeEntry.cost_rate, 0)),
+            func.sum(case((billable, sec * func.coalesce(TimeEntry.billable_rate, 0)), else_=0)))
+
+
+async def _rep_labor_utilization(db, org, df, dt, **kw):
+    """Per-technician clocked vs billable hours and utilization in the window (PERF-12: summed in
+    the database per person; the payroll scope then keeps the people the caller may see)."""
+    from backend.models import TimeEntry
+    rows = (await db.execute(select(TimeEntry.employee_id, *_te_sums()).where(
+        *_te_conds(org, df, dt, kw)).group_by(TimeEntry.employee_id))).all()
+    emps = dict((await db.execute(select(Employee.id, Employee.name).where(Employee.org_id == org))).all())
     cols = ["Technician", "Clocked h", "Billable h", "Job h", "Utilization %", "Labor cost"]
     out = []
-    for eid, a in agg.items():
-        util = round(a["billable"] / a["clocked"] * 100, 1) if a["clocked"] else 0
-        out.append([emps.get(eid, eid), q2(a["clocked"] / 3600), q2(a["billable"] / 3600),
-                    q2(a["job"] / 3600), util, q2(a["cost"])])
+    for eid, clocked, billable, job, cost_sec, _bill in rows:
+        if not _in_scope(eid, kw):
+            continue
+        clocked, billable, job = int(clocked or 0), int(billable or 0), int(job or 0)
+        util = round(billable / clocked * 100, 1) if clocked else 0
+        out.append([emps.get(eid, eid), q2(clocked / 3600), q2(billable / 3600),
+                    q2(job / 3600), util, q2(float(cost_sec or 0) / 3600)])
     out.sort(key=lambda r: -r[1])
     return cols, out
 
 
 async def _rep_labor_by_job(db, org, df, dt, **kw):
-    """Tracked labor per work order: scheduled vs tracked vs billed."""
+    """Tracked labor per work order: scheduled vs tracked vs billed (PERF-12: summed in the
+    database per order and person; the payroll scope keeps the people the caller may see)."""
     from backend.models import TimeEntry
-    rows = (await db.execute(select(TimeEntry).where(
-        TimeEntry.org_id == org, TimeEntry.state != "void", TimeEntry.order_id.is_not(None),
-        TimeEntry.started_at >= df, TimeEntry.started_at < dt))).scalars().all()
-    scope = kw.get("payroll_ids")          # E3: labour cost reveals pay rates
-    if scope is not None:
-        rows = [e for e in rows if e.employee_id in scope]
+    rows = (await db.execute(select(TimeEntry.order_id, TimeEntry.employee_id, *_te_sums()).where(
+        *_te_conds(org, df, dt, kw, TimeEntry.order_id.is_not(None)))
+        .group_by(TimeEntry.order_id, TimeEntry.employee_id))).all()
     by_order = {}
-    for e in rows:
-        a = by_order.setdefault(e.order_id, {"sec": 0, "cost": 0.0, "bill": 0.0})
-        a["sec"] += e.duration_sec
-        a["cost"] += e.duration_sec / 3600 * (e.cost_rate or 0)
-        if e.billable:
-            a["bill"] += e.duration_sec / 3600 * (e.billable_rate or 0)
-    order_rows = (await db.execute(select(Order).where(
-        Order.id.in_(list(by_order.keys()))))).scalars().all() if by_order else []
+    for oid, eid, sec, _billable, _job, cost_sec, bill_sec in rows:
+        if not _in_scope(eid, kw):
+            continue
+        a = by_order.setdefault(oid, {"sec": 0, "cost": 0.0, "bill": 0.0})
+        a["sec"] += int(sec or 0)
+        a["cost"] += float(cost_sec or 0)
+        a["bill"] += float(bill_sec or 0)
+    order_rows = [o for part in money_rules.chunks(by_order) for o in (await db.execute(
+        select(Order.id, Order.order_number, Order.duration_min, Order.labour_total).where(
+            Order.org_id == org, Order.id.in_(part)))).all()]      # PERF-15: chunked
     onum = {o.id: (o.order_number, o.duration_min or 0, o.labour_total or 0) for o in order_rows}
     cols = ["Order", "Scheduled min", "Tracked h", "Labor cost", "Billable value", "Billed labor"]
     out = []
     for oid, a in by_order.items():
         num, sched, billed = onum.get(oid, (oid, 0, 0))
-        out.append([num, sched, q2(a["sec"] / 3600), q2(a["cost"]),
-                    q2(a["bill"]), q2(billed)])
+        out.append([num, sched, q2(a["sec"] / 3600), q2(a["cost"] / 3600),
+                    q2(a["bill"] / 3600), q2(billed)])
     out.sort(key=lambda r: -r[2])
     return cols, out
 
@@ -630,9 +859,9 @@ async def _rep_labor_efficiency(db, org, df, dt, **kw):
     emps = {e.id: e.name for e in (await db.execute(
         select(Employee).where(Employee.org_id == org))).scalars().all()}
     # Booked hours credited per technician (co_technicians → single tech → order assignee).
-    lines = (await db.execute(
+    lines = (await db.execute(_loc_filter(
         select(OrderLine, Order).join(Order, OrderLine.order_id == Order.id)
-        .where(Order.org_id == org, Order.created_at >= df, Order.created_at < dt))).all()
+        .where(Order.org_id == org, Order.created_at >= df, Order.created_at < dt), kw))).all()
     booked: dict = {}
     for line, order in lines:
         bh = float(getattr(line, "booked_hours", 0) or 0)
@@ -642,7 +871,8 @@ async def _rep_labor_efficiency(db, org, df, dt, **kw):
             booked[tid] = booked.get(tid, 0.0) + bh * share
     # Actual measured hours per technician (who actually clocked the job time).
     te = (await db.execute(select(TimeEntry).where(
-        TimeEntry.org_id == org, TimeEntry.started_at >= df, TimeEntry.started_at < dt))).scalars().all()
+        TimeEntry.org_id == org, TimeEntry.started_at >= df, TimeEntry.started_at < dt,
+        *_te_at_branch(org, kw)))).scalars().all()
     actual: dict = {}
     for e in te:
         if is_job_actual(e):
@@ -658,23 +888,35 @@ async def _rep_labor_efficiency(db, org, df, dt, **kw):
 
 
 async def _rep_labor_cost(db, org, df, dt, **kw):
-    """Org-level labor totals + overtime in the window."""
+    """Org-level labor totals + overtime in the window. PERF-12: the totals are summed in the
+    database per person; overtime (per person per shop day) reads four columns of each entry."""
     from backend.models import TimeEntry
-    rows = (await db.execute(select(TimeEntry).where(
-        TimeEntry.org_id == org, TimeEntry.state != "void",
-        TimeEntry.started_at >= df, TimeEntry.started_at < dt))).scalars().all()
-    scope = kw.get("payroll_ids")          # E3: only the people the caller's payroll scope covers
-    if scope is not None:
-        rows = [e for e in rows if e.employee_id in scope]
-    total = sum(e.duration_sec for e in rows)
-    billable = sum(e.duration_sec for e in rows if e.billable)
-    cost = sum(e.duration_sec / 3600 * (e.cost_rate or 0) for e in rows)
-    bill = sum(e.duration_sec / 3600 * (e.billable_rate or 0) for e in rows if e.billable)
-    by_day = {}
-    for e in rows:
-        if e.duration_sec:
-            by_day[e.started_at.date()] = by_day.get(e.started_at.date(), 0) + e.duration_sec / 3600
-    ot = sum(max(0.0, h - 8) for h in by_day.values())
+    total = billable = 0
+    cost = bill = 0.0
+    for eid, sec, bsec, _job, cost_sec, bill_sec in (await db.execute(
+            select(TimeEntry.employee_id, *_te_sums()).where(*_te_conds(org, df, dt, kw))
+            .group_by(TimeEntry.employee_id))).all():
+        if not _in_scope(eid, kw):          # E3: only the people the caller's payroll scope covers
+            continue
+        total += int(sec or 0)
+        billable += int(bsec or 0)
+        cost += float(cost_sec or 0) / 3600
+        bill += float(bill_sec or 0) / 3600
+    # Overtime is per person per shop day (RPT-01), the same rule the timesheet pays by, on the same
+    # clock payroll counts each person's days on: their branch's zone, else the shop's (N-11; this
+    # used the report location's zone for everyone).
+    from backend.routers.timeclock import _overtime_split
+    per_emp: dict = {}
+    for e in (await db.execute(select(TimeEntry.employee_id, TimeEntry.started_at, TimeEntry.duration_sec,
+                                      TimeEntry.state).where(*_te_conds(org, df, dt, kw)))).all():
+        if _in_scope(e.employee_id, kw):
+            per_emp.setdefault(e.employee_id, []).append(e)
+    homes = dict((await db.execute(select(Employee.id, Employee.location_id).where(
+        Employee.org_id == org, Employee.id.in_(list(per_emp))))).all()) if per_emp else {}
+    zones: dict = {}
+    for loc in set(homes.values()) | {None}:
+        zones[loc] = await shop_tzname(db, org, loc)
+    ot = sum(_overtime_split(es, zones[homes.get(emp_id)])[1] for emp_id, es in per_emp.items())
     cols = ["Metric", "Value"]
     out = [["Total hours", q2(total / 3600)], ["Billable hours", q2(billable / 3600)],
            ["Overtime hours (>8h/day)", q2(ot)], ["Labor cost", q2(cost)],
@@ -694,9 +936,9 @@ async def _rep_assortment(db, org, df, dt, **kw):
     whs = {w.id: w for w in (await db.execute(select(Warehouse).where(
         Warehouse.org_id == org, Warehouse.kind == "product",
         Warehouse.deleted_at.is_(None)))).scalars().all()}
-    rows = (await db.execute(select(StockLevel, Part)
+    rows = (await db.execute(select(StockLevel, Part).options(_NO_PHOTO)
         .join(Part, StockLevel.part_id == Part.id)
-        .where(Part.org_id == org, Part.active == True))).all()  # noqa: E712
+        .where(Part.org_id == org, Part.active == True, *_kw_stock(StockLevel, kw)))).all()  # noqa: E712
 
     cols = ["Warehouse", "Product", "SKU", "Category", "Available", "Reserved",
             "Unit cost", "Value"]
@@ -714,36 +956,43 @@ async def _rep_assortment(db, org, df, dt, **kw):
     return cols, data
 
 
+async def _on_order(db, org, location_id: Optional[str] = None) -> dict:
+    """{part id: units still to arrive} over the shop's open purchase orders, in one grouped
+    query (PERF-11: it used to be one query per open PO). Only lines with something still
+    outstanding count, as before. `location_id`: orders delivering to that branch only."""
+    from backend.models import POLine, PurchaseOrder
+    out = func.coalesce(POLine.qty_ordered, 0) - func.coalesce(POLine.qty_received, 0)
+    open_pos = (select(PurchaseOrder.id)
+                .join(Supplier, PurchaseOrder.supplier_id == Supplier.id)
+                .where(Supplier.org_id == org,
+                       PurchaseOrder.status.notin_(["received", "canceled", "cancelled"]),
+                       *([PurchaseOrder.location_id == location_id] if location_id else [])))
+    return {pid: float(q or 0) for pid, q in (await db.execute(
+        select(POLine.part_id, func.sum(out))
+        .where(POLine.po_id.in_(open_pos), out > 0)
+        .group_by(POLine.part_id))).all()}
+
+
 async def _rep_purchase_list(db, org, df, dt, **kw):
     """What to buy. A product is short when what's on the shelf, minus what's already
     promised to a customer, falls below its minimum — reserved stock isn't really yours
     to sell. Anything already on order is netted off, so the same part isn't ordered
     twice while the first delivery is still in transit."""
-    from backend.models import POLine, PurchaseOrder
 
     parts = (await db.execute(select(Part).where(
         Part.org_id == org, Part.active == True)  # noqa: E712
-        .options(selectinload(Part.stock_levels)))).scalars().all()
+        .options(_NO_PHOTO))).scalars().all()
+    levels = await _levels(db, org, kw)
 
     # what's already coming
-    incoming: dict = {}
-    open_pos = (await db.execute(select(PurchaseOrder)
-        .join(Supplier, PurchaseOrder.supplier_id == Supplier.id)
-        .where(Supplier.org_id == org,
-               PurchaseOrder.status.notin_(["received", "canceled", "cancelled"])))).scalars().all()
-    for po in open_pos:
-        for ln in (await db.execute(select(POLine).where(
-                POLine.po_id == po.id))).scalars().all():
-            outstanding = (ln.qty_ordered or 0) - (ln.qty_received or 0)
-            if outstanding > 0:
-                incoming[ln.part_id] = incoming.get(ln.part_id, 0) + outstanding
+    incoming = await _on_order(db, org, kw.get("location_id"))
 
     cols = ["Product", "SKU", "Available", "Reserved", "Free", "Min", "On order",
             "Suggest order", "Est. cost"]
     data = []
     for p in parts:
-        avail = sum(s.qty_available or 0 for s in p.stock_levels)
-        res = sum(s.qty_reserved or 0 for s in p.stock_levels)
+        avail = sum(s.qty_available or 0 for s in levels.get(p.id, []))
+        res = sum(s.qty_reserved or 0 for s in levels.get(p.id, []))
         free = avail - res
         min_stock = p.min_stock or 0
         on_order = incoming.get(p.id, 0)
@@ -765,11 +1014,11 @@ async def _rep_expiration(db, org, df, dt, **kw):
     from backend.models import StockItemBatch, Warehouse
     whs = {w.id: w.name for w in (await db.execute(select(Warehouse).where(
         Warehouse.org_id == org))).scalars().all()}
-    rows = (await db.execute(select(StockItemBatch, Part)
+    rows = (await db.execute(select(StockItemBatch, Part).options(_NO_PHOTO)
         .join(Part, StockItemBatch.part_id == Part.id)
         .where(StockItemBatch.org_id == org,
                StockItemBatch.expiry_date.isnot(None),
-               StockItemBatch.qty_remaining > 0))).all()
+               StockItemBatch.qty_remaining > 0, *_kw_stock(StockItemBatch, kw)))).all()
 
     today = await shop_today(db, org)
     cols = ["Product", "SKU", "Warehouse", "Qty left", "Expires", "Days left", "Status",
@@ -845,9 +1094,9 @@ async def _rep_stock_valuation(db, org, df, dt, **kw):
     whs = {w.id: w.name for w in (await db.execute(select(Warehouse).where(
         Warehouse.org_id == org, Warehouse.kind == "product",
         Warehouse.deleted_at.is_(None)))).scalars().all()}
-    rows = (await db.execute(select(StockLevel, Part)
+    rows = (await db.execute(select(StockLevel, Part).options(_NO_PHOTO)
         .join(Part, StockLevel.part_id == Part.id)
-        .where(Part.org_id == org, Part.active == True))).all()  # noqa: E712
+        .where(Part.org_id == org, Part.active == True, *_kw_stock(StockLevel, kw)))).all()  # noqa: E712
     agg = {}
     for sl, p in rows:
         avail = sl.qty_available or 0
@@ -872,12 +1121,13 @@ async def _rep_dead_stock(db, org, df, dt, **kw):
     the tied-up cash you could free by clearing them. The inverse of the reorder list."""
     parts = (await db.execute(select(Part).where(
         Part.org_id == org, Part.active == True)  # noqa: E712
-        .options(selectinload(Part.stock_levels)))).scalars().all()
+        .options(_NO_PHOTO))).scalars().all()
+    levels = await _levels(db, org, kw)
     last = {}
     mv_rows = (await db.execute(
         select(StockMovement.part_id, func.max(StockMovement.created_at))
         .join(Part, StockMovement.part_id == Part.id)
-        .where(Part.org_id == org, StockMovement.movement_type == "use")
+        .where(Part.org_id == org, StockMovement.movement_type == "use", *_kw_stock(StockMovement, kw))
         .group_by(StockMovement.part_id))).all()
     for pid, ts in mv_rows:
         last[pid] = ts
@@ -885,7 +1135,7 @@ async def _rep_dead_stock(db, org, df, dt, **kw):
     cols = ["Product", "SKU", "On hand", "Unit cost", "Tied-up cash", "Last sold", "Days idle"]
     data = []
     for p in parts:
-        avail = sum(s.qty_available or 0 for s in p.stock_levels)
+        avail = sum(s.qty_available or 0 for s in levels.get(p.id, []))
         if avail <= 0:
             continue
         ts = last.get(p.id)
@@ -893,7 +1143,7 @@ async def _rep_dead_stock(db, org, df, dt, **kw):
         if days is not None and days < 90:
             continue
         cost = _unit_cost(p)
-        data.append([p.name, p.sku or "—", q2(avail), q2(cost), q2(avail * cost), ts.strftime("%Y-%m-%d") if ts else "never",
+        data.append([p.name, p.sku or "—", q2(avail), q2(cost), q2(avail * cost), _local(ts, kw, "%Y-%m-%d") if ts else "never",
                      days if days is not None else "—"])
     data.sort(key=lambda r: -r[4])
     return cols, data
@@ -904,30 +1154,21 @@ async def _rep_reorder_forecast(db, org, df, dt, **kw):
     days-of-cover and stockout date, then suggests an order quantity that covers the
     supplier's lead time plus a 14-day buffer — netting off what's already on order.
     Unlike the min-stock purchase list, this reacts to how fast things actually move."""
-    from backend.models import POLine, PurchaseOrder
     WINDOW, COVER = 28, 14
     since = now_utc() - timedelta(days=WINDOW)
     vel = {pid: float(q or 0) for pid, q in (await db.execute(
         select(StockMovement.part_id, func.sum(func.abs(StockMovement.qty)))
         .join(Part, StockMovement.part_id == Part.id)
         .where(Part.org_id == org, StockMovement.movement_type == "use",
-               StockMovement.created_at >= since)
+               StockMovement.created_at >= since, *_kw_stock(StockMovement, kw))
         .group_by(StockMovement.part_id))).all()}
-    incoming = {}
-    open_pos = (await db.execute(select(PurchaseOrder)
-        .join(Supplier, PurchaseOrder.supplier_id == Supplier.id)
-        .where(Supplier.org_id == org,
-               PurchaseOrder.status.notin_(["received", "canceled", "cancelled"])))).scalars().all()
-    for po in open_pos:
-        for ln in (await db.execute(select(POLine).where(POLine.po_id == po.id))).scalars().all():
-            out = (ln.qty_ordered or 0) - (ln.qty_received or 0)
-            if out > 0:
-                incoming[ln.part_id] = incoming.get(ln.part_id, 0) + out
+    incoming = await _on_order(db, org, kw.get("location_id"))
     lead = {s.id: (s.lead_days or 0) for s in (await db.execute(
         select(Supplier).where(Supplier.org_id == org))).scalars().all()}
     parts = (await db.execute(select(Part).where(
         Part.org_id == org, Part.active == True)  # noqa: E712
-        .options(selectinload(Part.stock_levels)))).scalars().all()
+        .options(_NO_PHOTO))).scalars().all()
+    levels = await _levels(db, org, kw)
     cols = ["Product", "SKU", "Free", "Daily use", "Days left", "Stockout ~", "Lead days",
             "On order", "Suggest order", "Est. cost"]
     data = []
@@ -935,8 +1176,8 @@ async def _rep_reorder_forecast(db, org, df, dt, **kw):
         daily = vel.get(p.id, 0) / WINDOW
         if daily <= 0:
             continue
-        avail = sum(s.qty_available or 0 for s in p.stock_levels)
-        res = sum(s.qty_reserved or 0 for s in p.stock_levels)
+        avail = sum(s.qty_available or 0 for s in levels.get(p.id, []))
+        res = sum(s.qty_reserved or 0 for s in levels.get(p.id, []))
         free = avail - res
         ld = lead.get(p.default_supplier_id, 0)
         days_left = free / daily
@@ -984,6 +1225,65 @@ async def _assert_report_access(db, current, report_key: str, export: bool = Fal
 PAYROLL_REPORTS = {"payroll", "labor_cost", "labor_utilization", "labor_by_job"}
 
 
+# Final review SEC-04: report rows are plain lists, so the cost-redaction middleware (which strips
+# fields by name) never sees them and the XLSX/CSV exports skip it altogether. Instead each report
+# names its cost- and profit-bearing columns here, and _redact_columns drops the ones the viewer may
+# not see before the screen, the XLSX or the CSV is built: one rule for all three.
+_COST = ("can_view_purchase_price",)
+_PROFIT = ("can_see_profit",)
+_MARKUP = ("can_see_profit", "can_view_purchase_price")      # profit ÷ cost: reveals the cost
+COLUMN_PERMS: dict[str, dict[str, tuple]] = {
+    "technicians":       {"Profit": _PROFIT},
+    "provided_services": {"Cost": _COST, "Gross profit": _PROFIT, "Markup %": _MARKUP},
+    "sold_products":     {"Cost": _COST, "Gross profit": _PROFIT, "Markup %": _MARKUP},
+    "stock_levels":      {"Value (cost)": _COST},
+    "assortment":        {"Unit cost": _COST, "Value": _COST},
+    "purchase_list":     {"Est. cost": _COST},
+    "reorder_forecast":  {"Est. cost": _COST},
+    "dead_stock":        {"Unit cost": _COST, "Tied-up cash": _COST},
+    "expiration":        {"Value at risk": _COST},
+    # gated as a whole by REPORT_PERMS, listed so a later loosening can't leak them
+    "wo_profit":         {"Cost": _COST, "Gross profit": _PROFIT, "Markup %": _MARKUP},
+    "dropped_jobs":      {"Parts cost": _COST, "Labour cost": _COST, "Commission": _COST, "Profit": _PROFIT},
+    "stock_valuation":   {"Stock value (cost)": _COST},
+}
+
+
+async def _redact_columns(db, current, report_key: str, cols: list, rows: list) -> tuple[list, list]:
+    """Drop the columns of `report_key` that need a permission the caller lacks."""
+    need = COLUMN_PERMS.get(report_key)
+    if not need:
+        return cols, rows
+    from backend.services.auth import has_perm
+    held: dict[str, bool] = {}
+    drop = set()
+    for i, col in enumerate(cols):
+        for perm in need.get(col, ()):
+            if perm not in held:
+                held[perm] = await has_perm(db, current, perm)
+            if not held[perm]:
+                drop.add(i)
+    if not drop:
+        return cols, rows
+    keep = [i for i in range(len(cols)) if i not in drop]
+    return ([cols[i] for i in keep],
+            [[r[i] for i in keep if i < len(r)] if isinstance(r, (list, tuple)) else r for r in rows])
+
+
+async def _build_report(db, current, report_key: str, location_id, role_id, employee_id,
+                        filters, date_from, date_to):
+    """Run a report for the screen or an export: scope, shop day, builder, column redaction."""
+    _tab, _title, builder = REPORTS[report_key]
+    location_id = await _scoped_location(db, current, location_id)
+    tz = await shop_tzname(db, current.org_id, location_id)
+    df, dt = _report_window(date_from, date_to, tz)
+    df = await _report_from(db, current, report_key, df)
+    cols, rows = await builder(db, current.org_id, df, dt, tz=tz,
+                               **await _builder_kw(db, current, report_key, location_id, role_id, employee_id, filters))
+    cols, rows = await _redact_columns(db, current, report_key, cols, rows)
+    return df, dt, cols, rows
+
+
 class ReportFilters:
     """Optional report filters; each builder reads only the ones it understands, unknown values
     are dropped. movement: product turnover (with | without | all); hide_zero: closed jobs;
@@ -1001,7 +1301,10 @@ async def _builder_kw(db, current, report_key: str, location_id, role_id, employ
                       filters: Optional[ReportFilters] = None) -> dict:
     """Extra builder arguments: the branch, plus (payroll reports) the role/employee filters and
     the caller's payroll scope, so the screen, the run and every export show the same rows."""
-    kw = {"location_id": location_id, **(filters.kw if filters else {})}
+    from backend.services import warehouses
+    # SEC-04: inventory reports cover only the warehouses the caller reaches
+    kw = {"location_id": location_id, "reach": await warehouses.reach(db, current),
+          **(filters.kw if filters else {})}
     if report_key in PAYROLL_REPORTS:
         from backend.services.payroll_views import assert_payroll_scope, payroll_scope_ids
         if employee_id:
@@ -1075,13 +1378,9 @@ async def run_report(
     if report_key not in REPORTS:
         from fastapi import HTTPException
         raise HTTPException(404, "Unknown report")
-    tab, title, builder = REPORTS[report_key]
-    location_id = await _scoped_location(db, current, location_id)
-    df, dt = _parse_range(date_from, date_to, await shop_tzname(db, current.org_id, location_id))
-    df = await _report_from(db, current, report_key, df)
-    cols, rows = await builder(db, current.org_id, df, dt,
-                               **await _builder_kw(db, current, report_key, location_id, role_id, employee_id, filters))
-    # totals row for numeric columns
+    tab, title, _builder = REPORTS[report_key]
+    _df, _dt, cols, rows = await _build_report(db, current, report_key, location_id, role_id, employee_id,
+                                               filters, date_from, date_to)
     return {"key": report_key, "title": title, "tab": tab,
             "columns": cols, "rows": rows, "row_count": len(rows)}
 
@@ -1105,39 +1404,72 @@ async def export_report(
         raise HTTPException(404, "Unknown report")
     import openpyxl
     from openpyxl.styles import Font, PatternFill, Alignment
-    tab, title, builder = REPORTS[report_key]
-    location_id = await _scoped_location(db, current, location_id)
-    df, dt = _parse_range(date_from, date_to, await shop_tzname(db, current.org_id, location_id))
-    df = await _report_from(db, current, report_key, df)
-    cols, rows = await builder(db, current.org_id, df, dt,
-                               **await _builder_kw(db, current, report_key, location_id, role_id, employee_id, filters))
+    tab, title, _builder = REPORTS[report_key]
+    df, dt, cols, rows = await _build_report(db, current, report_key, location_id, role_id, employee_id,
+                                             filters, date_from, date_to)
 
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    ws.title = title[:31]
-    head_fill = PatternFill("solid", fgColor="4F8EF7")
-    head_font = Font(bold=True, color="FFFFFF")
-    ws.append([title])
-    ws["A1"].font = Font(bold=True, size=14)
-    ws.append([f"{df.strftime('%Y-%m-%d')} → {dt.strftime('%Y-%m-%d')}"])
-    ws.append([])
-    ws.append(cols)
-    for c in range(1, len(cols) + 1):
-        cell = ws.cell(row=4, column=c)
-        cell.fill = head_fill
-        cell.font = head_font
-        cell.alignment = Alignment(horizontal="center")
-    for r in rows:
-        ws.append(safe_row(r))
-    for i, col in enumerate(cols, 1):
-        ws.column_dimensions[openpyxl.utils.get_column_letter(i)].width = max(14, len(str(col)) + 4)
-    buf = io.BytesIO()
-    await asyncio.to_thread(wb.save, buf)
-    buf.seek(0)
+    def _write():
+        """PERF-12: a write-only workbook streams each row to disk as it is appended (a normal one
+        keeps a cell object per value), and the file is a spooled temp file, not a BytesIO."""
+        import tempfile
+
+        from openpyxl.cell import WriteOnlyCell
+        wb = openpyxl.Workbook(write_only=True)
+        ws = wb.create_sheet(title[:31])
+        for i, col in enumerate(cols, 1):
+            ws.column_dimensions[openpyxl.utils.get_column_letter(i)].width = max(14, len(str(col)) + 4)
+        head_fill = PatternFill("solid", fgColor="4F8EF7")
+        head_font = Font(bold=True, color="FFFFFF")
+        top = WriteOnlyCell(ws, value=title)
+        top.font = Font(bold=True, size=14)
+        ws.append([top])
+        ws.append([f"{df.strftime('%Y-%m-%d')} → {dt.strftime('%Y-%m-%d')}"])
+        ws.append([])
+        head = []
+        for col in cols:
+            cell = WriteOnlyCell(ws, value=col)
+            cell.fill, cell.font, cell.alignment = head_fill, head_font, Alignment(horizontal="center")
+            head.append(cell)
+        ws.append(head)
+        for r in rows:
+            ws.append(safe_row(r))
+        out = tempfile.SpooledTemporaryFile(max_size=4 * 1024 * 1024)
+        wb.save(out)
+        out.seek(0)
+        return out
+
+    out = await asyncio.to_thread(_write)
     fname = f"{report_key}_{df.strftime('%Y%m%d')}_{dt.strftime('%Y%m%d')}.xlsx"
     return StreamingResponse(
-        buf, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        _file_chunks(out), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+
+
+def _file_chunks(f, size: int = 64 * 1024):
+    """Hand a file to the client in pieces, closing (and so deleting) it at the end."""
+    try:
+        while True:
+            chunk = f.read(size)
+            if not chunk:
+                break
+            yield chunk
+    finally:
+        f.close()
+
+
+def _csv_chunks(cols, rows, every: int = 500):
+    """CSV text in pieces of `every` rows (PERF-12: never the whole file as one string)."""
+    import csv
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(cols)
+    for i, r in enumerate(rows, 1):
+        w.writerow(safe_row(r))
+        if i % every == 0:
+            yield buf.getvalue()
+            buf.seek(0)
+            buf.truncate()
+    yield buf.getvalue()
 
 
 @router.get("/export-csv/{report_key}")
@@ -1157,21 +1489,10 @@ async def export_report_csv(
     if report_key not in REPORTS:
         from fastapi import HTTPException
         raise HTTPException(404, "Unknown report")
-    import csv
-    _tab, _title, builder = REPORTS[report_key]
-    location_id = await _scoped_location(db, current, location_id)
-    df, dt = _parse_range(date_from, date_to, await shop_tzname(db, current.org_id, location_id))
-    df = await _report_from(db, current, report_key, df)
-    cols, rows = await builder(db, current.org_id, df, dt,
-                               **await _builder_kw(db, current, report_key, location_id, role_id, employee_id, filters))
-    buf = io.StringIO()
-    w = csv.writer(buf)
-    w.writerow(cols)
-    for r in rows:
-        w.writerow(safe_row(r))
-    buf.seek(0)
+    df, dt, cols, rows = await _build_report(db, current, report_key, location_id, role_id, employee_id,
+                                             filters, date_from, date_to)
     fname = f"{report_key}_{df.strftime('%Y%m%d')}_{dt.strftime('%Y%m%d')}.csv"
-    return StreamingResponse(iter([buf.getvalue()]), media_type="text/csv",
+    return StreamingResponse(_csv_chunks(cols, rows), media_type="text/csv",
                              headers={"Content-Disposition": f'attachment; filename="{fname}"'})
 
 
@@ -1183,16 +1504,45 @@ async def company_dashboard(
 ):
     """Rich 'My company' dashboard matching Orderry: today metrics, status mix,
     orders-by-assignee, account balances, and monthly KPIs. Optionally scoped to a
-    single location via ?location_id=."""
-    from backend.models import Account, OrderStatus
+    single location via ?location_id=.
+
+    PERF-07: the figures are the same for everyone who opens Home in this shop (and branch), so
+    they are kept for HOME_DASHBOARD_CACHE_S seconds (Redis when set, so every worker shares
+    them); what money a caller may see is decided per request, after the cache."""
+    from backend.config import settings
     oid = current.org_id
     location_id = await _scoped_location(db, current, location_id)
+    ttl = int(getattr(settings, "HOME_DASHBOARD_CACHE_S", 0) or 0)
+    ckey, rkey = ("home", oid, location_id or ""), f"home:{oid}:{location_id or ''}"
+    out = await _dash_get(oid, key=ckey, redis_key=rkey) if ttl > 0 else None
+    if out is None:
+        out = await _company_figures(db, oid, location_id)
+        if ttl > 0:
+            await _dash_put(oid, out, key=ckey, redis_key=rkey, ttl=ttl)
+
+    # Money on Home follows the role: balances need "see balance", takings and amounts owed
+    # need finance access. Counts stay visible to everyone.
+    from backend.services.auth import has_perm
+    see_bal = await has_perm(db, current, "can_view_balance")
+    see_fin = await has_perm(db, current, "can_view_finance")
+    hide = {"today": ("revenue", "paid", "refunds", "cash_collected", "net_sales") if not see_fin else (),
+            "kpis": (("receivables", "outstanding", "ar", "ap") if not see_fin else ())
+                    + (("total_money", "cash", "cashless") if not see_bal else ()),
+            "monthly": ("revenue", "paid", "cash_collected", "net_sales", "avg_work_order") if not see_fin else ()}
+    return {k: ({f: (None if f in hide.get(k, ()) else v) for f, v in val.items()} if isinstance(val, dict) else val)
+            for k, val in out.items()}
+
+
+async def _company_figures(db, oid: str, location_id: Optional[str]) -> dict:
+    """Home's figures for the whole shop (or one branch), before any role hides money."""
+    from backend.models import Account, OrderStatus
     now = now_utc()
     tz = await shop_tzname(db, oid)   # today/this month start on the shop's clock, not UTC's
     today = today_in(tz)
     today0 = day_start_utc(today, tz)
     month0 = day_start_utc(today.replace(day=1), tz)
-    wall_now = utc_to_wall(now, await shop_tzname(db, oid, location_id))   # due_at is shop wall-clock
+    # due_at is shop wall-clock; a branch can keep its own clock (no second lookup for the whole shop)
+    wall_now = utc_to_wall(now, await shop_tzname(db, oid, location_id) if location_id else tz)
 
     # Everything below is aggregated in the database, per status (a shop has a handful): Home
     # used to load every work order the shop ever had, and ten opens on a 30k-order shop took
@@ -1204,6 +1554,8 @@ async def company_dashboard(
     statuses = (await db.execute(select(OrderStatus).where(OrderStatus.org_id == oid, OrderStatus.record_type == "work_order"))).scalars().all()
     grp = {s.key: s.status_group for s in statuses}
     closed_groups = {"closed", "dropped"}
+    # the shop's dropped keys (revenue.dropped_keys), read once here for every figure below
+    dropped = {k for k, g in grp.items() if g == "dropped"}
 
     def is_open(status): return grp.get(status) not in closed_groups
 
@@ -1223,27 +1575,33 @@ async def company_dashboard(
     # Two different measures, both labelled (services/revenue): "revenue" is net sales (ex tax,
     # after returns — the same figure as the dashboard, finance summary and P&L); "paid" is the
     # money that came in ("Paid today"), with refunds and cash_collected beside it.
-    cash_today = await money_rules.cash_collected(db, oid, today0, None, location_id)
-    sales_today = (await money_rules.net_sales(db, oid, today0, None, location_id))["revenue"]
+    cash_today, cash_month = await money_rules.cash_collected_windows(
+        db, oid, [(today0, None), (month0, None)], location_id)
+    sales_today = (await money_rules.net_sales(db, oid, today0, None, location_id, dropped=dropped))["revenue"]
 
     new_count = sum(r[1] for r in per_status if grp.get(r[0]) == "new")
     urgent = sum(r[3] for r in open_rows)
     overdue = sum(r[4] for r in open_rows)
-    receivables = await money_rules.receivables(db, oid, location_id)
+    receivables = await money_rules.receivables(db, oid, location_id, dropped=dropped)
 
-    # accounts (cash vs cashless)
-    accounts = (await db.execute(select(Account).where(Account.org_id == oid, Account.active == True))).scalars().all()  # noqa: E712
-    cash_bal = sum(a.balance for a in accounts if a.payment_option == "cash")
-    cashless_bal = sum(a.balance for a in accounts if a.payment_option != "cash")
-
-    # Build 124: true A/R and A/P from the unified ledger's running balances.
-    #   ar = what clients owe us  (sum of positive contact balances)
-    #   ap = what we owe suppliers (sum of positive supplier balances)
+    # accounts (cash vs cashless), and Build 124's true A/R and A/P from the unified ledger's
+    # running balances (ar = what clients owe us, the positive contact balances; ap = what we owe
+    # suppliers), summed in the database in one statement
     from backend.models import Client, Supplier
-    ar = (await db.execute(select(func.coalesce(func.sum(Client.balance), 0))
-        .where(Client.org_id == oid, Client.balance > 0))).scalar() or 0
-    ap = (await db.execute(select(func.coalesce(func.sum(Supplier.balance), 0))
-        .where(Supplier.org_id == oid, Supplier.balance > 0))).scalar() or 0
+    acct = [Account.org_id == oid, Account.active == True]  # noqa: E712
+    from backend.services.scoping import session_allowed_accounts
+    _allowed = session_allowed_accounts(db)   # SEC-02 (re-review N3): only this role's cashboxes
+    if _allowed is not None:
+        acct.append(Account.id.in_(sorted(_allowed)))
+    cash_bal, cashless_bal, ar, ap = (float(x or 0) for x in (await db.execute(select(
+        select(func.coalesce(func.sum(Account.balance), 0)).where(
+            *acct, Account.payment_option == "cash").scalar_subquery(),
+        select(func.coalesce(func.sum(Account.balance), 0)).where(
+            *acct, func.coalesce(Account.payment_option, "") != "cash").scalar_subquery(),
+        select(func.coalesce(func.sum(Client.balance), 0)).where(
+            Client.org_id == oid, Client.balance > 0).scalar_subquery(),
+        select(func.coalesce(func.sum(Supplier.balance), 0)).where(
+            Supplier.org_id == oid, Supplier.balance > 0).scalar_subquery()))).one())
 
     # status mix (open orders only, by group)
     mix = {}
@@ -1268,50 +1626,45 @@ async def company_dashboard(
     # monthly KPIs
     wo_month = sum(r[5] for r in per_status)
     won_month = sum(r[5] for r in closed_rows)
-    cash_month = await money_rules.cash_collected(db, oid, month0, None, location_id)
-    sales_month = (await money_rules.net_sales(db, oid, month0, None, location_id))["revenue"]
-    # average finished job, ex tax after refunds and credit notes (services/revenue)
-    closed_q = select(Order.id).where(Order.org_id == oid, Order.is_estimate == False,  # noqa: E712
-                                      Order.status.in_([k for k, g in grp.items() if g == "closed"] or [""]))
-    if location_id:
-        closed_q = closed_q.where(Order.location_id == location_id)
-    avg_wo = q2(await money_rules.average_job_revenue(db, oid, closed_q))
+    month_jobs: dict = {}
+    sales_month = (await money_rules.net_sales(db, oid, month0, None, location_id, dropped=dropped,
+                                               jobs=month_jobs))["revenue"]
+    # RPT-08: the average job finished THIS MONTH (it averaged every closed job ever): the jobs
+    # earned this month, ex tax after refunds and credit notes, dropped jobs left out — the same
+    # jobs and figures as this month's revenue above (services/revenue)
+    finished = [f["revenue"] for f in month_jobs.values() if not f["dropped"]]
+    avg_wo = q2(sum(finished) / len(finished)) if finished else 0
     conversion = round(won_month / wo_month * 100, 0) if wo_month else 0
 
-    # Money on Home follows the role: balances need "see balance", takings and amounts owed
-    # need finance access. Counts stay visible to everyone.
-    from backend.services.auth import has_perm
-    see_bal = await has_perm(db, current, "can_view_balance")
-    see_fin = await has_perm(db, current, "can_view_finance")
     return {
         "today": {
             "work_orders": wo_today,
-            "revenue": sales_today if see_fin else None,                # net sales, ex tax
-            "paid": cash_today["in"] if see_fin else None,              # money in ("Paid today")
-            "refunds": cash_today["refunds"] if see_fin else None,
-            "cash_collected": cash_today["net"] if see_fin else None,   # in − refunds
-            "net_sales": sales_today if see_fin else None,              # revenue, ex tax
+            "revenue": sales_today,                     # net sales, ex tax
+            "paid": cash_today["in"],                   # money in ("Paid today")
+            "refunds": cash_today["refunds"],
+            "cash_collected": cash_today["net"],        # in − refunds
+            "net_sales": sales_today,                   # revenue, ex tax
         },
         "kpis": {
             "new": new_count, "urgent": urgent, "overdue": overdue,
-            "receivables": receivables if see_fin else None,
-            "outstanding": receivables if see_fin else None,           # same figure as Reports/Finance
+            "receivables": receivables,
+            "outstanding": receivables,                 # same figure as Reports/Finance
             # client balances from the contact ledger — a different measure from receivables
-            "ar": q2(float(ar)) if see_fin else None, "ap": q2(float(ap)) if see_fin else None,
-            "total_money": q2(cash_bal + cashless_bal) if see_bal else None,
-            "cash": q2(cash_bal) if see_bal else None, "cashless": q2(cashless_bal) if see_bal else None,
+            "ar": q2(float(ar)), "ap": q2(float(ap)),
+            "total_money": q2(cash_bal + cashless_bal),
+            "cash": q2(cash_bal), "cashless": q2(cashless_bal),
         },
         "status_mix": [{"group": g, "count": c} for g, c in mix.items()],
         "by_assignee": assignee_rows,
         "monthly": {
             "work_orders_created": wo_month,
             "work_orders_won": won_month,
-            "revenue": sales_month if see_fin else None,                # net sales, ex tax
-            "paid": cash_month["in"] if see_fin else None,              # money in ("Paid")
-            "cash_collected": cash_month["net"] if see_fin else None,
-            "net_sales": sales_month if see_fin else None,
+            "revenue": sales_month,                     # net sales, ex tax
+            "paid": cash_month["in"],                   # money in ("Paid")
+            "cash_collected": cash_month["net"],
+            "net_sales": sales_month,
             "conversion": conversion,
-            "avg_work_order": avg_wo if see_fin else None,
+            "avg_work_order": avg_wo,
         },
     }
 
@@ -1330,17 +1683,15 @@ async def _scoped_location(db, current, location_id):
     told to pick one) instead of the whole shop's figures."""
     from fastapi import HTTPException
 
-    from backend.models import Role
-    from backend.services.auth import check_location_access, is_shop_owner
-    if await is_shop_owner(db, current):
+    from backend.services.auth import check_location_access
+    role = await _caller_role(db, current)
+    if role is None:
         return location_id
-    if not current.role_id:      # no role isn't the owner (launch B10): no shop-wide figures
-        raise HTTPException(403, "Your account has no role yet. Ask the owner to give you one")
+    allow = _allowed_location_ids(role)
+    _require_some(allow)            # "selected" with none ticked: no location, never all of them
     if location_id:
         await check_location_access(db, current, location_id)
         return location_id
-    role = (await db.execute(select(Role).where(Role.id == current.role_id))).scalar_one_or_none()
-    allow = _allowed_location_ids(role)
     if allow is None:
         return None
     if len(allow) == 1:
@@ -1349,14 +1700,16 @@ async def _scoped_location(db, current, location_id):
 
 
 def _allowed_location_ids(role):
-    """Return the location-id allowlist for a scoped role, or None = all."""
-    if not role or getattr(role, "location_scope", "all") != "selected":
+    """The location-id allowlist of a scoped role, or None = all. "Selected" with none ticked (or
+    an unreadable list) is an EMPTY set: no location, never "all" (callers use _require_some)."""
+    if not role or (getattr(role, "location_scope", None) or "all") != "selected":
         return None
     import json as _j
     try:
-        return set(_j.loads(role.location_ids or "[]"))
+        ids = _j.loads(role.location_ids or "[]")
     except Exception:
         return set()
+    return {i for i in ids if isinstance(i, str) and i} if isinstance(ids, list) else set()
 
 
 @router.get("/job-profitability")
@@ -1384,6 +1737,10 @@ async def job_profitability(
     if current.role_id:
         role = (await db.execute(select(Role).where(Role.id == current.role_id))).scalar_one_or_none()
     allow = _allowed_location_ids(role)
+    _require_some(allow)
+    if location_id:
+        from backend.services.auth import check_location_access
+        await check_location_access(db, current, location_id)
 
     # jobs earned in the window — closed, or first billed on an invoice staff sent: the date rule
     # net sales uses (services/revenue). Dropped jobs are left out here (see Total profit).
@@ -1560,12 +1917,17 @@ async def home_feed(
     role = await role_for(db, current)   # a roleless invitee gets the narrowest scope (launch B10)
     own = bool(role and role.order_scope == "own")
     sources = set(role.home_feed_sources) if role and role.home_feed_sources else None
+    # SEC-04: a location-limited role counts only its own branches' jobs, invoices and stock (an
+    # empty "selected" list = no branch, so no job counts at all)
+    from backend.services import warehouses
+    allow = await _allowed_for(db, current)
+    at = _in_allowed(Order.location_id, allow)
 
     statuses = (await db.execute(select(OrderStatus).where(OrderStatus.org_id == oid))).scalars().all()
     closed_keys = {s.key for s in statuses if (s.status_group or "") in ("closed", "dropped")}
     ready_keys = {s.key for s in statuses if (s.status_group or "") == "ready"}
 
-    open_conds = [Order.org_id == oid, Order.closed_at == None]  # noqa: E711
+    open_conds = [Order.org_id == oid, Order.closed_at == None, *at]  # noqa: E711
     if closed_keys:
         open_conds.append(Order.status.notin_(closed_keys))
     if own:
@@ -1574,7 +1936,7 @@ async def home_feed(
     async def count(*conds) -> int:
         return (await db.execute(select(func.count()).select_from(Order).where(*conds))).scalar() or 0
 
-    mine = [Order.assigned_to_id == current.id] if own else []
+    mine = ([Order.assigned_to_id == current.id] if own else []) + at
     # due_at is shop wall-clock time, so "overdue" is measured on the shop's clock, not UTC
     wall_now = utc_to_wall(now, await shop_tzname(db, oid, getattr(current, "location_id", None)))
     overdue = await count(*open_conds, Order.due_at != None, Order.due_at < wall_now)  # noqa: E711
@@ -1587,17 +1949,23 @@ async def home_feed(
     unpaid_n = (await db.execute(select(func.count()).select_from(Invoice).where(
         Invoice.org_id == oid, Invoice.status.in_(["draft", "partial", "issued"]),
         (Invoice.total - Invoice.amount_paid - Invoice.credited) > 0,
-        Invoice.order_id.is_(None) | ~Invoice.order_id.in_(dropped_jobs)))).scalar() or 0
+        Invoice.order_id.is_(None) | ~Invoice.order_id.in_(dropped_jobs),
+        *([Invoice.order_id.in_(select(Order.id).where(Order.org_id == oid, *at))] if at else [])))).scalar() or 0
 
     # the same rule as the dashboard tile and the low-stock report (services/revenue)
-    low = (await db.execute(low_stock_count_query(oid))).scalar() or 0
+    low_q = _low_stock(oid, _stock_conds(StockLevel, allow, await warehouses.reach(db, current)))
+    low = (await db.execute(select(func.count()).select_from(low_q.subquery()))).scalar() or 0
 
-    task_conds = [Task.org_id == oid, Task.status != "done"]
+    task_conds = [Task.org_id == oid, Task.status.notin_(("done", "cancelled")), Task.archived_at.is_(None)]
     if own:
-        task_conds.append(Task.assigned_to_id == current.id)
+        task_conds.append(assigned_sql(current.id))
+    else:   # tk02: staff who don't assign work count only the tasks they can see
+        task_conds += await visibility_conds(db, current)
     open_tasks = (await db.execute(select(func.count()).select_from(Task).where(*task_conds))).scalar() or 0
     inquiries = (await db.execute(select(func.count()).select_from(Lead).where(
-        Lead.org_id == oid, Lead.status.in_(["new", "in_progress"]))) ).scalar() or 0
+        Lead.org_id == oid, Lead.status.in_(["new", "in_progress"]),
+        *([Lead.location_id.is_(None) | Lead.location_id.in_(sorted(allow) or [""])] if allow is not None else [])))
+    ).scalar() or 0
 
     items = []
 

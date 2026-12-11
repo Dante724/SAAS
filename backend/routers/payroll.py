@@ -4,8 +4,9 @@ from decimal import Decimal
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, field_validator, model_validator
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.db.database import get_db
@@ -25,7 +26,10 @@ from backend.services.payroll_views import (
     commission_breakdown,
     expected_base,
     in_scope,
+    is_reversal,
+    live_adjustments,
     payroll_scope_ids,
+    reversal_key,
 )
 from backend.services.money import q2
 from backend.services.commission_input import check_commission_basis, check_commission_calc_type
@@ -61,12 +65,78 @@ def _ser_rule(r: CommissionRule) -> dict:
 
 
 
+async def _flagged_in_period(db, org_id: str, employee_id: str, ps, pe) -> list:
+    """Decision 6: this person's time entries and shifts flagged for review on the shop's days
+    ps..pe (the days an accrual's ledger sums cover, _shop_days). Any of them holds the accrual up."""
+    from backend.services.dates import day_end_utc, day_start_utc, shop_tzname
+    from backend.services.time_review import flagged_time
+    tz = await shop_tzname(db, org_id)
+    return await flagged_time(db, org_id, [employee_id], day_start_utc(ps, tz), day_end_utc(pe, tz), tz)
+
+
+async def _assert_period_reviewed(db, org_id: str, employee_id: str, ps, pe) -> None:
+    from backend.services.time_review import blocked_detail
+    flagged = await _flagged_in_period(db, org_id, employee_id, ps, pe)
+    if flagged:
+        raise HTTPException(409, blocked_detail(flagged))
+
+
 async def _shop_days(db, org_id: str, ps, pe) -> tuple:
     """Ledger entries made on the shop's days ps..pe (created_at is naive UTC, periods are shop days)."""
     from backend.services.dates import day_end_utc, day_start_utc, shop_tzname
     tz = await shop_tzname(db, org_id)
     return (EmployeeBalanceLedger.created_at >= day_start_utc(ps, tz),
             EmployeeBalanceLedger.created_at < day_end_utc(pe, tz))
+
+
+# ── tk02: shop-wide payroll settings ─────────────────────────────────────────
+class PayrollSettingsIn(BaseModel):
+    task_commission_mode: Optional[str] = None   # split | each_full | first_only
+
+
+async def _payroll_settings(db, org_id: str) -> dict:
+    from backend.services.payroll import TASK_COMMISSION_MODES
+    return {"task_commission_mode": await CommissionEngine(db, org_id).task_commission_mode(),
+            "task_commission_modes": list(TASK_COMMISSION_MODES)}
+
+
+@router.get("/settings")
+async def get_payroll_settings(
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_manage_payroll")),
+):
+    """Shop-wide payroll settings, next to the commission rules (Settings > Payroll).
+
+    task_commission_mode  how a "task closed" commission is paid when a task has several assignees:
+                          split (default: shared equally, to the cent), each_full (everyone earns
+                          the full amount), first_only (only the primary owner).
+    task_commission_modes the accepted values, for the picker."""
+    return await _payroll_settings(db, current.org_id)
+
+
+@router.put("/settings")
+async def update_payroll_settings(
+    data: PayrollSettingsIn,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_manage_payroll")),
+):
+    """Change shop-wide payroll settings; send only the fields to change. Applies to tasks
+    closed from now on (what was already paid stays as it is)."""
+    from backend.models import Organisation
+    from backend.services.payroll import TASK_COMMISSION_MODES
+    payload = data.model_dump(exclude_unset=True)
+    mode = payload.get("task_commission_mode")
+    if "task_commission_mode" in payload:
+        if mode not in TASK_COMMISSION_MODES:
+            raise HTTPException(422, f"task_commission_mode must be one of {list(TASK_COMMISSION_MODES)}")
+        org = (await db.execute(select(Organisation).where(Organisation.id == current.org_id))).scalar_one()
+        old = await CommissionEngine(db, current.org_id).task_commission_mode()
+        org.task_commission_mode = mode
+        if old != mode:
+            await _audit(db, current, "payroll.settings_update", "organisation", current.org_id,
+                         {"task_commission_mode": [old, mode]})
+        await db.commit()
+    return await _payroll_settings(db, current.org_id)
 
 
 @router.get("/rules")
@@ -79,6 +149,28 @@ async def list_rules(
     ids = await payroll_scope_ids(db, current)
     return {"items": [_ser_rule(r) for r in rows if r.employee_id is None or in_scope(ids, r.employee_id)],
             "events": EVENTS}
+
+
+async def _refuse(db, current, detail: str, diff: dict, status: int = 403):
+    """PR C1: a separation-of-duties refusal, logged (committed: nothing else is written yet) before
+    it is raised."""
+    await _audit(db, current, "payroll.refused", "employee", current.id, {"why": detail, **diff})
+    await db.commit()
+    raise HTTPException(status, detail)
+
+
+async def _assert_rule_not_self(db, current, employee_id: Optional[str]) -> None:
+    """PR C1 (logic F7): nobody changes a rule that pays them; rules covering everyone (them too)
+    are the owner's. The owner answers to no one in their own shop."""
+    from backend.services.auth import is_shop_owner
+    if await is_shop_owner(db, current):
+        return
+    if employee_id is None:
+        await _refuse(db, current, "Only the owner can change rules that cover everyone, including you.",
+                      {"rule": "shop-wide"})
+    if employee_id == current.id:
+        await _refuse(db, current, "You can't change a commission rule that pays you. Ask the owner or another manager.",
+                      {"rule": "own"})
 
 
 async def _assert_rule_scope(db, current, employee_id: Optional[str]) -> None:
@@ -118,6 +210,18 @@ class RuleIn(BaseModel):
     def _basis(cls, v):
         return check_commission_basis(v)
 
+    # PR C1 (logic F7): a 5000% rule with a coefficient of 100 was accepted.
+    @model_validator(mode="after")
+    def _bounded(self):
+        from backend.services.money import check_money
+        if self.calc_type == "percent" and not 0 <= self.amount <= 100:
+            raise ValueError("A percentage rule pays between 0 and 100%")
+        if self.calc_type != "percent":
+            check_money(self.amount)
+        if not 0 <= self.coefficient <= 10:
+            raise ValueError("The coefficient must be between 0 and 10")
+        return self
+
 
 def _apply_rule(r: CommissionRule, data: RuleIn) -> None:
     r.employee_id = data.employee_id
@@ -149,6 +253,7 @@ async def create_rule(
     if data.calc_timing == "on_status" and not data.trigger_status_key:
         raise HTTPException(400, "on_status timing requires trigger_status_key")
     await _assert_rule_scope(db, current, data.employee_id)
+    await _assert_rule_not_self(db, current, data.employee_id)
     r = CommissionRule(org_id=current.org_id)
     _apply_rule(r, data)
     db.add(r)
@@ -171,6 +276,8 @@ async def update_rule(
         raise HTTPException(404, "Rule not found")
     await _assert_rule_scope(db, current, r.employee_id)
     await _assert_rule_scope(db, current, data.employee_id)
+    await _assert_rule_not_self(db, current, r.employee_id)
+    await _assert_rule_not_self(db, current, data.employee_id)
     before = _ser_rule(r)
     _apply_rule(r, data)
     after = _ser_rule(r)
@@ -191,6 +298,7 @@ async def delete_rule(
         CommissionRule.id == rule_id, CommissionRule.org_id == current.org_id))).scalar_one_or_none()
     if r:
         await _assert_rule_scope(db, current, r.employee_id)
+        await _assert_rule_not_self(db, current, r.employee_id)
         r.active = False
         await _audit(db, current, "payroll.rule_delete", "commission_rule", r.id, {"name": r.name})
         await db.commit()
@@ -342,6 +450,7 @@ async def create_payroll_run(
             PayrollRun.period_start <= pe, PayrollRun.period_end >= ps))).scalars().first()   # any overlap
         if dupe:
             raise HTTPException(409, "An accrual already covers part of this period for this employee")
+        await _assert_period_reviewed(db, current.org_id, data.employee_id, ps, pe)
     # sum commissions already accrued in the window
     commissions = (await db.execute(select(func.coalesce(func.sum(EmployeeBalanceLedger.amount), 0)).where(
         EmployeeBalanceLedger.org_id == current.org_id,
@@ -469,6 +578,15 @@ async def create_payroll_runs_bulk(
             if dupe:
                 skipped += 1
                 results.append({"employee_id": emp.id, "status": "skipped", "reason": "already accrued for part of this period"})
+                continue
+            # decision 6: flagged time holds this person's accrual up; the rest of the team goes on
+            flagged = await _flagged_in_period(db, current.org_id, emp.id, ps, pe)
+            if flagged:
+                from backend.services.time_review import blocked_detail
+                d = blocked_detail(flagged)
+                skipped += 1
+                results.append({"employee_id": emp.id, "status": "skipped", "reason": d["message"],
+                                "flagged": d["flagged"]})
                 continue
         try:
             # base salary applies only to fixed-wage staff, matching /calculation
@@ -753,14 +871,7 @@ async def add_adjustment(
     amt = _money(data.amount)
     signed = amt if data.kind == "bonus" else -amt
     # date the entry inside the chosen month so it lands in that period's calculation
-    when = now_utc()
-    if data.month:
-        try:
-            ps, pe = _month_bounds(data.month)
-            if not (ps <= when.date() <= pe):
-                when = datetime(ps.year, ps.month, 15, 12, 0, 0)
-        except (ValueError, IndexError):
-            pass
+    when = await _adjustment_day(db, emp, data.month) if data.month else now_utc()
     entry = EmployeeBalanceLedger(
         org_id=current.org_id, employee_id=data.employee_id, entry_type=data.kind,
         amount=signed, ref_type="manual", ref_id=f"manual:{current.id}",
@@ -773,6 +884,35 @@ async def add_adjustment(
     await db.refresh(entry)
     return {"id": entry.id, "entry_type": entry.entry_type, "amount": float(entry.amount),
             "note": entry.note, "created_at": entry.created_at.isoformat()}
+
+
+ADJUSTMENT_LOOKBACK_MONTHS = 12
+
+
+async def _adjustment_day(db, emp: Employee, month: str) -> datetime:
+    """PR C1 (logic F9): when a bonus or penalty for `month` is dated. Not a future month, not before
+    a year ago, not a month an accrued or paid run already covers (it would never be paid,
+    or would change a closed month); the owner is held to it too. A month that can't be read is
+    refused (it used to fall back to today silently)."""
+    from backend.models import PayrollRun
+    try:
+        ps, pe = _month_bounds(month)
+    except (ValueError, IndexError, TypeError):
+        raise HTTPException(422, "Pick a month like 2026-11.")
+    now = now_utc()
+    if (ps.year, ps.month) > (now.year, now.month):
+        raise HTTPException(422, "You can't add a bonus or penalty for a future month.")
+    # Not further back than a year: a person is often added to Tekly after they started, so their
+    # record's date isn't a floor; a year covers every open month a run could still pick up.
+    if (now.year * 12 + now.month) - (ps.year * 12 + ps.month) > ADJUSTMENT_LOOKBACK_MONTHS:
+        raise HTTPException(422, f"Pick this month, or an open month in the last year for {emp.name}.")
+    covered = (await db.execute(select(PayrollRun.id).where(
+        PayrollRun.org_id == emp.org_id, PayrollRun.employee_id == emp.id,
+        PayrollRun.status.notin_(("draft", "void")),
+        PayrollRun.period_start <= pe, PayrollRun.period_end >= ps).limit(1))).first()
+    if covered:
+        raise HTTPException(409, "That month's payroll is already accrued. Add it to this month instead.")
+    return now if ps <= now.date() <= pe else datetime(ps.year, ps.month, 15, 12, 0, 0)
 
 
 @router.delete("/adjustment/{entry_id}")
@@ -788,10 +928,33 @@ async def remove_adjustment(
         raise HTTPException(404, "Adjustment not found")
     if e.ref_type != "manual" or e.entry_type not in ("penalty", "bonus"):
         raise HTTPException(400, "Only manual penalties/bonuses can be removed here")
+    if is_reversal(e):
+        raise HTTPException(409, "This entry reverses a removed adjustment and can't be removed")
     await assert_payroll_scope(db, current, e.employee_id)
+    # PR C1 (logic F8): removing your own penalty is a bonus to yourself
+    if e.employee_id == current.id:
+        try:
+            await assert_not_self(db, current, e.employee_id, "remove your own bonus or penalty")
+        except HTTPException as refused:
+            await _refuse(db, current, refused.detail, {"entry_id": e.id})
+    # Audit DB-11: the ledger is append-only. The entry stays; a counter-entry of the same kind,
+    # dated the same day (so it nets out in the same period), cancels it. Its idempotency key
+    # (one per original) makes a second removal, or two at once, a 409 instead of a double reversal.
+    key = reversal_key(e.id)
+    if (await db.execute(select(EmployeeBalanceLedger.id).where(
+            EmployeeBalanceLedger.org_id == e.org_id, EmployeeBalanceLedger.idempotency_key == key))).first():
+        raise HTTPException(409, "This adjustment was already removed")
+    db.add(EmployeeBalanceLedger(
+        org_id=e.org_id, employee_id=e.employee_id, entry_type=e.entry_type,
+        amount=-(e.amount or 0), ref_type="manual", ref_id=e.id, idempotency_key=key,
+        note=f"Removed: {e.note or e.entry_type}"[:500], created_at=e.created_at))
+    try:
+        await db.flush()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(409, "This adjustment was already removed")
     await _audit(db, current, f"payroll.{e.entry_type}_remove", "employee", e.employee_id,
                  {"entry_id": e.id, "amount": float(e.amount or 0), "note": e.note})
-    await db.delete(e)
     await db.commit()
     return {"ok": True}
 
@@ -825,8 +988,9 @@ async def calculation_detail(
                 "note": e.note or "", "ref_type": e.ref_type, "ref_id": e.ref_id}
 
     commissions = [_row(e) for e in rows if e.entry_type in ("commission", "clawback")]
-    penalties = [_row(e) for e in rows if e.entry_type == "penalty" and e.ref_type == "manual"]
-    bonuses = [_row(e) for e in rows if e.entry_type == "bonus" and e.ref_type == "manual"]
+    manual = live_adjustments([e for e in rows if e.ref_type == "manual"])   # removed ones net out
+    penalties = [_row(e) for e in manual if e.entry_type == "penalty"]
+    bonuses = [_row(e) for e in manual if e.entry_type == "bonus"]
     bonuses_total, penalties_total = await _manual_adjust_totals(db, current.org_id, employee_id, ps, pe)
     hourly = await _hourly_for_period(db, current.org_id, employee_id, ps, pe)
     base = _money(emp.wage_value) if emp.wage_type == "fixed" else _money(0)
@@ -878,6 +1042,7 @@ async def accrue_calculation(
         PayrollRun.period_start <= pe, PayrollRun.period_end >= ps))).scalars().first()   # any overlap
     if dupe:
         raise HTTPException(409, "An accrual already covers part of this period for this employee")
+    await _assert_period_reviewed(db, current.org_id, data.employee_id, ps, pe)
 
     commissions = (await db.execute(select(func.coalesce(func.sum(EmployeeBalanceLedger.amount), 0)).where(
         EmployeeBalanceLedger.org_id == current.org_id, EmployeeBalanceLedger.employee_id == data.employee_id,
@@ -925,9 +1090,14 @@ async def post_attendance_wages(
     """Post hourly wages from the **shop-attendance** clock (clock-in/out shifts)
     for a period, as opposed to the **labour-hours** clock (time on work orders,
     posted by timesheet approval). Both post an `hourly_wage` ledger entry that the
-    payroll calculation sums. Idempotent per employee + window."""
+    payroll calculation sums.
+
+    Paid per shift (LAB-02): each shift's wage has its own key (`attendance:<shift>`), so windows
+    that overlap (1-15, then 1-31) never pay a shift twice. The window is the shop's days (RPT-04),
+    and each shift's wage is dated to the shop day it started on."""
     await assert_perm(db, current, "can_accrue_payroll")
     from backend.models import Shift
+    from backend.services.dates import day_end_utc, day_start_utc, shop_timezone, utc_to_wall
     start = parse_date(data.date_from, "date_from")
     end = parse_date(data.date_to, "date_to")
     emp = (await db.execute(select(Employee).where(
@@ -941,32 +1111,74 @@ async def post_attendance_wages(
         raise HTTPException(409, f"{emp.name} is paid from labour hours (timesheet approval). "
                                  "Switch their hourly pay to shop attendance to pay from shifts.")
     await assert_not_self(db, current, emp.id, "post your own attendance wages")
+    # Two postings for one person queue up here, so both can't see a shift as unpaid.
+    await db.execute(select(Employee.id).where(Employee.id == emp.id).with_for_update(key_share=True))
+    tz = await shop_timezone(db, emp)
+    # Decision 6: a flagged shift in the window holds up the whole window until a manager corrects it.
+    from backend.services.time_review import assert_nothing_flagged
+    await assert_nothing_flagged(db, current.org_id, [emp.id], day_start_utc(start, tz), day_end_utc(end, tz), tz,
+                                 entries=False)
     shifts = (await db.execute(select(Shift).where(
         Shift.employee_id == data.employee_id, Shift.ended_at.isnot(None),
-        func.date(Shift.started_at) >= start,
-        func.date(Shift.started_at) <= end))).scalars().all()
-    hours = q2(sum(s.hours_worked or 0 for s in shifts))
+        Shift.started_at >= day_start_utc(start, tz),
+        Shift.started_at < day_end_utc(end, tz)).order_by(Shift.started_at))).scalars().all()
+    L = EmployeeBalanceLedger
+    keys = {s.id: L.normalize_key(f"attendance:{s.id}") for s in shifts}
+    paid = set((await db.execute(select(L.accrual_key).where(
+        L.org_id == current.org_id, L.accrual_key.in_(list(keys.values()))))).scalars().all()) if keys else set()
+    # Windows posted before wages were kept per shift (one row per window, no accrual key, the
+    # window in UTC days) paid the shifts that had started in the window AND ended by the time it
+    # was posted; a shift that ended later is still unpaid. The posting time is the audit entry
+    # written with the row (payroll.attendance_wages, same window). Rows older than that audit have
+    # only their created_at, which the old code set to noon on the window's last day: a shift that
+    # ended before then counts as paid, so an unprovable case errs towards not paying twice.
+    posted_at: dict = {}
+    from backend.models import AuditLog
+    for when_, diff in (await db.execute(select(AuditLog.created_at, AuditLog.diff).where(
+            AuditLog.org_id == current.org_id, AuditLog.action == "payroll.attendance_wages",
+            AuditLog.entity_id == emp.id))).all():
+        win = (diff or {}).get("window") if isinstance(diff, dict) else None
+        if isinstance(win, list) and len(win) == 2:
+            key = (str(win[0])[:10], str(win[1])[:10])
+            posted_at[key] = min(when_, posted_at.get(key, when_))
+    legacy = []
+    for ref, created in (await db.execute(select(L.ref_id, L.created_at).where(
+            L.org_id == current.org_id, L.employee_id == emp.id, L.entry_type == "hourly_wage",
+            L.ref_type == "attendance", L.accrual_key.is_(None)))).all():
+        try:
+            a, b = ref.split(":")[-2], ref.split(":")[-1]
+            legacy.append((date.fromisoformat(a), date.fromisoformat(b), posted_at.get((a, b), created)))
+        except (AttributeError, IndexError, ValueError):
+            continue
     rate = emp.hourly_cost_rate or (emp.wage_value if emp.wage_type == "hourly" else 0.0) or 0.0
-    wage = _money(q2(hours * rate))
-    idem = f"attendance:{data.employee_id}:{data.date_from}:{data.date_to}"
-    already = (await db.execute(select(EmployeeBalanceLedger).where(
-        EmployeeBalanceLedger.idempotency_key == EmployeeBalanceLedger.normalize_key(idem)))).scalar_one_or_none()
-    posted = False
-    if wage > 0 and not already:
-        # attribute the wage to the period worked (end of the window), not "now",
-        # so it lands in that month's payroll calculation.
-        when = datetime(end.year, end.month, end.day, 12, 0, 0)
-        db.add(EmployeeBalanceLedger(
-            org_id=current.org_id, employee_id=data.employee_id, entry_type="hourly_wage",
-            amount=wage, ref_type="attendance", ref_id=f"{data.employee_id}:{data.date_from}:{data.date_to}",
-            idempotency_key=idem, created_at=when,
-            note=f"Shop attendance wages {data.date_from}–{data.date_to} ({hours}h)"))
-        posted = True
+    hours, wage, posted = 0.0, Decimal("0"), 0
+    from backend.services.dates import today_in
+    from backend.services.payroll import open_wage_day
+    today = today_in(tz)
+    for s in shifts:
+        if keys[s.id] in paid or any(a <= s.started_at.date() <= b and s.ended_at <= at for a, b, at in legacy):
+            continue
+        amount = _money(q2((s.hours_worked or 0) * rate))
+        if amount <= 0:
+            continue
+        day = utc_to_wall(s.started_at, tz).date()
+        # attribute the wage to the shop day worked, not "now", so it lands in that month's payroll;
+        # unless that month was already accrued: then today, so the next run picks it up (N-4)
+        on = await open_wage_day(db, current.org_id, emp.id, day, today)
+        db.add(L(org_id=current.org_id, employee_id=emp.id, entry_type="hourly_wage", amount=amount,
+                 ref_type="attendance", ref_id=f"{s.id}:{on}:{on}", idempotency_key=keys[s.id],
+                 accrual_key=keys[s.id], created_at=datetime(on.year, on.month, on.day, 12, 0, 0),
+                 note=f"Shop attendance wages {day} ({q2(s.hours_worked or 0)}h)"))
+        hours += float(s.hours_worked or 0)
+        wage += amount
+        posted += 1
+    if posted:
         await _audit(db, current, "payroll.attendance_wages", "employee", emp.id,
-                     {"window": [data.date_from, data.date_to], "hours": float(hours), "amount": float(wage)})
+                     {"window": [data.date_from, data.date_to], "shifts": posted,
+                      "hours": float(q2(hours)), "amount": float(wage)})
     await db.commit()
-    return {"ok": True, "hours": hours, "rate": float(rate),
-            "wage_posted": float(wage), "ledger_posted": posted}
+    return {"ok": True, "hours": q2(hours), "rate": float(rate), "shifts_paid": posted,
+            "wage_posted": float(wage), "ledger_posted": posted > 0}
 
 
 @router.get("/runs")
@@ -1118,6 +1330,24 @@ async def void_run(
     if run.status == "draft":
         raise HTTPException(400, "A draft posts nothing, so there is nothing to void")
     await assert_not_self(db, current, run.employee_id, "void your own pay run")
+    # SEC-02 (re-review): voiding puts the payout back into its cashbox. Check, before anything is
+    # posted or moved, that the caller may use that cashbox, with the one check every cash move uses
+    # (scoping.assert_account_allowed: the role's list bound to this request's session, and no limit
+    # for the shop owner), as cash.void_document_legs does.
+    t = acc = None
+    if run.cash_txn_id:
+        from backend.services import scoping
+        t = (await db.execute(select(Transaction).where(
+            Transaction.id == run.cash_txn_id, Transaction.org_id == current.org_id))).scalar_one_or_none()
+        if t and t.status != "deleted":
+            acc = (await db.execute(select(Account).where(
+                Account.id == t.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
+            try:
+                scoping.assert_account_allowed(db, t.account_id)
+            except HTTPException:
+                name = acc.name if acc else "the cashbox it was paid from"
+                raise HTTPException(403, f"Your role can't use the cashbox \"{name}\" this run was paid from, "
+                                         "so it can't void it.")
     posted = (await db.execute(select(EmployeeBalanceLedger).where(
         EmployeeBalanceLedger.org_id == current.org_id,
         EmployeeBalanceLedger.ref_type == "payroll_run",
@@ -1127,12 +1357,8 @@ async def void_run(
         await eng._post(employee_id=e.employee_id, entry_type=e.entry_type, amount=-_money(e.amount),
                         event=None, rule_id=None, ref_type="payroll_run_void", ref_id=run.id,
                         idempotency_key=f"void:{e.id}", note=f"Void of {e.note or e.entry_type}: {reason}"[:500])
-    if run.cash_txn_id:
-        t = (await db.execute(select(Transaction).where(
-            Transaction.id == run.cash_txn_id, Transaction.org_id == current.org_id))).scalar_one_or_none()
-        if t and t.status != "deleted":
-            acc = (await db.execute(select(Account).where(
-                Account.id == t.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
+    if t is not None:
+        if t.status != "deleted":
             if acc:
                 await add_to_column(db, acc, "balance", -t.amount)   # the money is back in the cashbox
             t.status = "deleted"

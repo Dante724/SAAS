@@ -16,10 +16,11 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 from fastapi import Depends, HTTPException, Request
-from sqlalchemy import or_, select
+from sqlalchemy import and_, or_, select
 
 from backend.db.database import get_db
 from backend.models import AdminRole, Organisation, PlatformAdmin
+from backend.services.dates import platform_today
 from backend.services.platform_auth import get_current_platform_admin
 
 # code -> label, grouped for the role editor.
@@ -52,7 +53,10 @@ PERMISSIONS = {
         ("approve_requests", "Approve requests"),
     ],
 }
-ALL_PERMS = [c for group in PERMISSIONS.values() for c, _ in group]
+# Owner decision 9: permanently deleting an offboarded shop. Held by the owner role only: it is not
+# in PERMISSIONS (so the role editor never offers it) and _clean_role drops it from any custom role.
+OWNER_ONLY_PERMS = ("purge_shops",)
+ALL_PERMS = [c for group in PERMISSIONS.values() for c, _ in group] + list(OWNER_ONLY_PERMS)
 
 # field group -> the keys it covers in shop responses
 FIELD_GROUPS = {
@@ -65,7 +69,10 @@ FIELD_GROUPS = {
     "revenue": ["mrr"],          # company-wide numbers on the stats screen
 }
 LEVELS = ("hidden", "own", "shown")
-STAGES = {"trial": ["trial"], "paying": ["active"], "lost": ["trial_lost", "churned"], "suspended": ["suspended"]}
+# Stage -> billing statuses (sub_status). "suspended" is the admin's own switch since PR F
+# (admin_status), so it has no billing statuses: _stage_clause() reads admin_status for it, and a
+# suspended shop is in no other stage (as before, when suspension replaced the billing value).
+STAGES = {"trial": ["trial"], "paying": ["active"], "lost": ["trial_lost", "churned"], "suspended": []}
 # The subscription plans (services/billing.py); a trial is a status (sub_status), not a plan.
 PLANS = ("solo", "shop", "pro")
 
@@ -164,7 +171,15 @@ def ctx_from(admin: PlatformAdmin, role: AdminRole | None, request: Request | No
     if role is None:   # legacy admin without a role = owner
         spec = BUILTIN_ROLES["owner"]
         return AdminCtx(admin, "owner", dict(spec["permissions"]), dict(spec["field_levels"]), {}, {}, ip, sid)
-    return AdminCtx(admin, role.builtin, dict(role.permissions or {}), dict(role.field_levels or {}),
+    perms = dict(role.permissions or {})
+    if role.builtin == "owner":
+        # The owner role can't be edited and holds everything, including permissions added after
+        # its row was written (its stored list is a snapshot from when it was created).
+        perms = {**perms, **BUILTIN_ROLES["owner"]["permissions"]}
+    else:
+        for code in OWNER_ONLY_PERMS:
+            perms.pop(code, None)
+    return AdminCtx(admin, role.builtin, perms, dict(role.field_levels or {}),
                     dict(role.scope or {}), dict(role.limits or {}), ip, sid)
 
 
@@ -202,22 +217,32 @@ def scope_shops(q, ctx: AdminCtx):
         q = q.where(Organisation.assigned_admin_id == ctx.admin.id)
     if sc.get("own_book_otherwise"):
         # Shops in `open_stages` for everyone in this role; any other shop only if it's theirs.
-        open_statuses = [s for st in sc.get("open_stages", []) for s in STAGES.get(st, [])]
         conds = [Organisation.assigned_admin_id == ctx.admin.id]
-        if open_statuses:
-            conds.append(Organisation.sub_status.in_(open_statuses))
-        if "trial" in open_statuses:
-            conds.append(Organisation.sub_status.is_(None))
+        open_stage = _stage_clause(sc.get("open_stages", []))
+        if open_stage is not None:
+            conds.append(open_stage)
         q = q.where(or_(*conds))
     if "stages" in sc and sc["stages"] is not None:
-        statuses = [s for st in sc["stages"] for s in STAGES.get(st, [])]
-        if not statuses:
+        clause = _stage_clause(sc["stages"])
+        if clause is None:
             return q.where(Organisation.id.is_(None))   # nothing
-        conds = [Organisation.sub_status.in_(statuses)]
-        if "trial" in statuses:
-            conds.append(Organisation.sub_status.is_(None))
-        q = q.where(or_(*conds))
+        q = q.where(clause)
     return q
+
+
+def _stage_clause(stages):
+    """SQL for "the shop is in one of these stages", or None when the list names none."""
+    from backend.services.org_live import suspended_clause
+    statuses = [s for st in stages for s in STAGES.get(st, [])]
+    conds = []
+    if statuses:
+        billing = [Organisation.sub_status.in_(statuses)]
+        if "trial" in statuses:
+            billing.append(Organisation.sub_status.is_(None))
+        conds.append(and_(or_(*billing), ~suspended_clause()))
+    if "suspended" in stages:
+        conds.append(suspended_clause())
+    return or_(*conds) if conds else None
 
 
 async def get_shop(db, ctx: AdminCtx, org_id: str) -> Organisation:
@@ -296,7 +321,7 @@ def over_discount_limit(ctx: AdminCtx, pct: float, until: date | None) -> str | 
     if months is not None:
         if until is None:
             return "Your discounts need an end date"
-        if until > date.today() + timedelta(days=31 * int(months)):
+        if until > platform_today() + timedelta(days=31 * int(months)):
             return f"Longer than your {months}-month limit"
     return None
 
@@ -313,7 +338,7 @@ def over_trial_limit(ctx: AdminCtx, days: int) -> str | None:
 def effective_discount(org: Organisation, today: date | None = None) -> float:
     """The discount in force today: 0 once its end date has passed."""
     pct = float(org.discount_pct or 0)
-    if org.discount_until and org.discount_until < (today or date.today()):
+    if org.discount_until and org.discount_until < (today or platform_today()):
         return 0.0
     return pct
 

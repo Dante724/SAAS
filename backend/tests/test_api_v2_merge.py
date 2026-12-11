@@ -25,6 +25,8 @@ async def _key(client, H, scopes=None, **kw):
     body = {"name": "k", **kw}
     if scopes is not None:
         body["scopes"] = scopes
+        if "write" in (scopes.split(",") if isinstance(scopes, str) else scopes) or "*" in scopes:
+            body.setdefault("password", "pw-test-12345")   # PR B: the owner confirms a full-access key
     r = await client.post("/api/api-keys", json=body, headers=H)
     assert r.status_code == 201, r.text
     return r.json()
@@ -300,7 +302,7 @@ async def test_expiry_rotation_and_cap_apply_to_resource_keys(client, db):
     made = await _key(client, H, ["tags:read"], expires_in_days=1)
     A = _auth(made)
     assert (await client.get("/api/v2/tags", headers=A)).status_code == 200
-    rotated = (await client.post(f"/api/api-keys/{made['id']}/rotate", headers=H)).json()
+    rotated = (await client.post(f"/api/api-keys/{made['id']}/rotate", json={"password": "pw-test-12345"}, headers=H)).json()
     assert rotated["scopes"] == "tags:read"
     assert (await client.get("/api/v2/tags", headers=A)).status_code == 200            # 24h overlap
     assert (await client.get("/api/v2/tags", headers=_auth(rotated))).status_code == 200

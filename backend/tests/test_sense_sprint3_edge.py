@@ -36,15 +36,24 @@ def _kinds(res, kind):
     return {f["employee_id"]: f for f in res["flags"] if f["kind"] == kind}
 
 
-async def _line(db, org_id, *, by, qty=1, price=100, disc=30, dtype="pct", days=1, archived=False, estimate=False):
+async def _line(db, org_id, *, by, qty=1, price=100, disc=30, dtype="pct", days=1, archived=False, estimate=False,
+                legacy=False):
+    """``legacy``: write the line with a Core INSERT, as data from before the flush guard: an order
+    line carries its shop (DB-02), so the ORM refuses one naming another shop's employee."""
+    from sqlalchemy import insert
+
     from backend.models import Order, OrderLine
     o = Order(org_id=org_id, order_number=f"Q-{uuid.uuid4().hex[:6]}", location_id=await _loc(db, org_id),
               complaint="x", status="new", created_at=datetime.utcnow() - timedelta(days=days),
               archived=archived, is_estimate=estimate)
     db.add(o)
     await db.flush()
-    db.add(OrderLine(order_id=o.id, line_type="labour", kind="service", description="L", qty=qty,
-                     unit_price=price, discount=disc, discount_type=dtype, discount_by_id=by, total=0))
+    values = dict(order_id=o.id, line_type="labour", kind="service", description="L", qty=qty,
+                  unit_price=price, discount=disc, discount_type=dtype, discount_by_id=by, total=0)
+    if legacy:
+        await db.execute(insert(OrderLine.__table__).values(id=str(uuid.uuid4()), org_id=org_id, **values))
+    else:
+        db.add(OrderLine(**values))
     return o
 
 
@@ -256,13 +265,19 @@ async def test_tenant_isolation_with_shared_employee_ids_in_events(client, db):
     ana, ben = await _team(client, H, n=2)
     for _ in range(4):
         await _line(db, org_a, by=ana, disc=30)
+    await db.commit()
+    # junk the audit feared (ben's id on another shop's line): the database refuses it now (DB-03)
+    from sqlalchemy.exc import IntegrityError
+    with pytest.raises(IntegrityError):
+        async with db.begin_nested():
+            await _line(db, org_b, by=ben, disc=30, legacy=True)
+    b_owner = (await client.get("/api/auth/me", headers=HB)).json()["id"]
     for _ in range(4):
-        await _line(db, org_b, by=ben, disc=30)          # junk row: ben's id under another shop
+        await _line(db, org_b, by=b_owner, disc=30, legacy=True)   # shop B's own big discounts
     await db.commit()
     res = await _wd(db, org_a)
     f = _kinds(res, "big_discounts")
     assert ana in f and f[ana]["others_median"] == 0 and ben not in f
-    b_owner = (await client.get("/api/auth/me", headers=HB)).json()["id"]
     assert b_owner not in {r["employee_id"] for r in res["scorecard"]}     # no other shop's people
 
 

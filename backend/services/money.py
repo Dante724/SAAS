@@ -16,6 +16,11 @@ Rollout (see SPEC_money_decimal.md): Phase 1 ships this module + the highest-val
 and, finally, carry Decimal through the hot compute paths unconverted.
 """
 from decimal import Decimal, ROUND_HALF_UP
+from typing import Annotated
+
+from pydantic import AfterValidator
+
+from backend.db.exact import Exact  # noqa: F401  (re-exported: the type every money column reads as)
 
 _CENT = Decimal("0.01")
 _TT = Decimal("0.0001")
@@ -23,10 +28,13 @@ _TT = Decimal("0.0001")
 
 def d2(x) -> Decimal:
     """Quantize to 2dp as an exact Decimal, round-half-up. Accepts float/int/str/Decimal/None (0).
-    NaN/Infinity pass through unchanged (Infinity can't be quantized): inputs refuse them, and one
-    stored before B9 goes out as null, so reading it must not fail (core/finite_numbers.py)."""
+
+    Always a plain ``Decimal``, also for an ``Exact`` input (whose own ``quantize`` stays Exact):
+    documents print it with its two places ("10.50"). Lift it with ``dec``/``Exact`` before mixing
+    it with floats. NaN/Infinity pass through unchanged (Infinity can't be quantized): inputs refuse
+    them, and one stored before B9 goes out as null, so reading it must not fail (core/finite_numbers.py)."""
     d = dec(x)
-    return d.quantize(_CENT, rounding=ROUND_HALF_UP) if d.is_finite() else d
+    return Decimal.quantize(d, _CENT, rounding=ROUND_HALF_UP) if d.is_finite() else d
 
 
 def q2(x) -> float:
@@ -54,7 +62,8 @@ def q4(x) -> float:
 
 
 def msum(values) -> float:
-    """Exact sum of money values (each coerced through Decimal), quantized to 2dp."""
+    """Exact sum of money values (each coerced through Decimal), quantized to 2dp. Same fast path
+    as ``dsum``."""
     return float(dsum(values))
 
 
@@ -72,11 +81,21 @@ def dec(x) -> Decimal:
 
 
 def dsum(values) -> Decimal:
-    """Exact sum of money values as a Decimal quantized to 2dp (round-half-up)."""
-    total = Decimal("0")
+    """Exact sum of money values as a plain Decimal quantized to 2dp (round-half-up).
+
+    Fast path (re-review N8): ``total + Exact`` would dispatch to ``Exact.__radd__`` and re-wrap
+    every partial sum (about 10x slower than Decimal). Calling ``Decimal.__add__`` directly adds an
+    Exact as the Decimal it is, with no wrapper; floats and ints are lifted once each."""
+    add = Decimal.__add__
+    total = Decimal(0)
     for v in values:
-        total += dec(v)
-    return total.quantize(_CENT, rounding=ROUND_HALF_UP)
+        if isinstance(v, Decimal):
+            total = add(total, v)
+        elif type(v) is int:
+            total = add(total, Decimal(v))
+        else:
+            total = add(total, dec(v))
+    return Decimal.quantize(total, _CENT, rounding=ROUND_HALF_UP)
 
 
 def round_to_step(x, step) -> float:
@@ -134,9 +153,10 @@ async def add_to_column(db, obj, attr: str, delta, *, round_to=q2) -> float:
         return getattr(obj, attr)
     model = type(obj)
     col = getattr(model, attr)
+    # skip_activity: a running balance; what moved it (a payment, a transaction) is recorded.
     await db.execute(update(model).where(model.id == obj.id)
                      .values({attr: func.coalesce(col, 0) + rnd(delta)})
-                     .execution_options(synchronize_session=False))
+                     .execution_options(synchronize_session=False, skip_activity=True))
     await db.refresh(obj, attribute_names=[attr])
     return getattr(obj, attr)
 
@@ -165,6 +185,47 @@ async def claim_status(db, obj, expected, new, *, attr: str = "status", where=()
 
 
 MAX_MONEY = 1e9      # a single price/amount above this is a typo, not a repair-shop price
+
+# ── Input bounds for the exact NUMERIC columns (re-review N3) ────────────────
+# NUMERIC(p, s) holds magnitudes below 10**(p - s); Postgres refuses more with "numeric field
+# overflow" (the old double-precision columns took anything). Request models type these fields
+# with the aliases below so a typo (a 13-digit EAN scanned into a qty box) is a 422 that names the
+# field with a sentence ("Quantity is out of range ..."), not pydantic's "Input should be less than
+# or equal to 1000000000". The bound only fires past the column's limit, so a field's own
+# validators ("Quantity must be greater than zero") still speak for every value inside it. Anything still reaching the database out of range is mapped to a 422 by
+# backend.core.db_errors.data_error_handler.
+MAX_QTY = 1_000_000_000            # NUMERIC(14,4) quantities: < 1e10
+MAX_PCT = 99_999                   # NUMERIC(9,4) percentages and tax rates: < 1e5
+MAX_RATE = 1_000_000_000           # NUMERIC(18,8) currency / FX rates: < 1e10
+MAX_POINTS = 100_000_000_000       # NUMERIC(14,2) loyalty points: < 1e12
+
+
+
+def _bounded(label: str, limit: int, hint: str = "") -> AfterValidator:
+    def check(v):
+        if v is not None and abs(v) > limit:
+            raise ValueError(f"{label} is out of range: it can be at most {limit:,} either way.{hint}")
+        return v
+    return AfterValidator(check)
+
+
+def _qty_scale(v):
+    """Schema P2-2: NUMERIC(14,4) rounds a quantity to 4 places *before* any CHECK runs, so
+    0.00001 passed `gt=0` and was stored as 0, tripping `qty <> 0` (a 500). Round here the way the
+    column will (half-up), and refuse a non-zero quantity that rounds to nothing."""
+    if v is None:
+        return v
+    r = float(Decimal(str(v)).quantize(_TT, rounding=ROUND_HALF_UP))
+    if r == 0 and v != 0:
+        raise ValueError("Quantity is too small: the smallest amount is 0.0001.")
+    return r
+
+
+Qty = Annotated[float, _bounded("Quantity", MAX_QTY, " Is that a barcode or serial number?"),
+                AfterValidator(_qty_scale)]
+Pct = Annotated[float, _bounded("Percentage", MAX_PCT)]
+Rate = Annotated[float, _bounded("Rate", MAX_RATE)]
+Points = Annotated[float, _bounded("Points value", MAX_POINTS)]
 
 
 def check_money(v, *, allow_negative: bool = False):

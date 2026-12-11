@@ -13,7 +13,7 @@ CRUD, plus the two things a shop actually does with a supplier:
 """
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
 from sqlalchemy import update as sa_update
@@ -53,8 +53,12 @@ async def list_suppliers(
     current: Employee = Depends(get_current_employee),
 ):
     q = select(Supplier).where(Supplier.org_id == current.org_id)
+    search = " ".join((search or "").split())
     if search:
-        q = q.where(or_(Supplier.name.icontains(search), Supplier.email.icontains(search)))
+        # One box: name or contact person (every word, any order), phone however it's typed, email.
+        from backend.services import search_match as sm
+        q = q.where(sm.contact_match([Supplier.name, Supplier.contact_name], Supplier.phone,
+                                     Supplier.email, search))
     rows = (await db.execute(q.order_by(Supplier.name))).scalars().all()
     return {"items": [_ser(s) for s in rows]}
 
@@ -108,9 +112,20 @@ class SupplierPayIn(BaseModel):
 async def pay_supplier(
     supplier_id: str,
     data: SupplierPayIn,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_manage_inventory")),
 ):
+    """Re-review N9 (FIN-01 pattern): a retry with the same Idempotency-Key gets the first answer
+    back; without a key, the same payment again within a few seconds is refused as a double click."""
+    from backend.routers.cash import _keyed
+    from backend.services.idempotency import run_once
+    return await run_once(db, current.org_id, request, "suppliers.pay", {"supplier_id": supplier_id, "body": data},
+                          lambda: _pay_supplier(supplier_id, data, db, current, keyed=_keyed(request)))
+
+
+async def _pay_supplier(supplier_id: str, data: SupplierPayIn, db: AsyncSession, current: Employee, *,
+                        keyed: bool):
     """144bf — settle what we owe a supplier. Three linked, audited movements in one
     transaction: money leaves a cashbox (expense), the supplier's AP balance drops, and
     the unified contact ledger records the settlement. All reversible via the cash
@@ -135,6 +150,23 @@ async def pay_supplier(
     new_balance = q2(float(s.balance or 0) - amount)
     await db.execute(sa_update(Supplier).where(
         Supplier.id == s.id, Supplier.org_id == current.org_id).values(balance=Supplier.balance - amount))
+    if not keyed:
+        # The supplier row is locked by the UPDATE above, so a second identical request waits here
+        # and then sees the first one's cash leg.
+        from datetime import timedelta
+
+        from backend.models import Transaction
+        from backend.routers.cash import _DOUBLE_CLICK_S
+        from backend.services.dates import now_utc
+        hit = (await db.execute(select(Transaction.id).where(
+            Transaction.org_id == current.org_id, Transaction.ref_type == "supplier_payment",
+            Transaction.ref_id == s.id, Transaction.account_id == acc.id, Transaction.amount == -amount,
+            Transaction.status != "deleted",
+            Transaction.created_at >= now_utc() - timedelta(seconds=_DOUBLE_CLICK_S)).limit(1))).first()
+        if hit:
+            await db.rollback()
+            raise HTTPException(409, f"{amount:.2f} was just paid to this supplier from this cashbox. "
+                                     "If it's owed twice, pay again in a moment.")
 
     note = (data.note or f"Payment to {s.name}").strip()
     from backend.routers.cash import post_transaction
@@ -149,6 +181,100 @@ async def pay_supplier(
                                   created_by_id=current.id)
     await db.commit()
     return {"ok": True, "supplier_id": s.id, "paid": amount, "balance": new_balance}
+
+
+class ReversePaymentIn(BaseModel):
+    reason: str
+
+
+@router.post("/{supplier_id}/payments/{txn_id}/reverse")
+async def reverse_supplier_payment(
+    supplier_id: str,
+    txn_id: str,
+    data: ReversePaymentIn,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_manage_inventory")),
+):
+    """Re-review N9: undo a supplier payment made by mistake (wrong supplier, paid twice). Cash refuses
+    to void the payment's till row on its own (FIN-02), so this is the one way back, and it undoes all
+    three sides together: the till gets the money back with an opposite row (the payment stays on
+    record, marked corrected), the supplier owes it again, and the contact ledger takes the opposite
+    entry. Needs the right to pay suppliers and to void cash, and the payment's cashbox. A retry
+    (same Idempotency-Key, or a second click) gets the first reversal back; nothing moves twice."""
+    from backend.services.idempotency import run_once
+    return await run_once(db, current.org_id, request, "suppliers.reverse_payment",
+                          {"supplier_id": supplier_id, "txn_id": txn_id, "body": data},
+                          lambda: _reverse_supplier_payment(supplier_id, txn_id, data, db, current))
+
+
+async def _existing_reversal(db, org_id: str, txn_id: str):
+    from backend.models import Transaction
+    from backend.routers.cash import SUPPLIER_PAYMENT_REVERSAL
+    return (await db.execute(select(Transaction).where(
+        Transaction.org_id == org_id, Transaction.reverses_txn_id == txn_id,
+        Transaction.ref_type == SUPPLIER_PAYMENT_REVERSAL).limit(1))).scalar_one_or_none()
+
+
+async def _reverse_supplier_payment(supplier_id: str, txn_id: str, data: ReversePaymentIn, db: AsyncSession,
+                                    current: Employee):
+    from backend.models import Transaction
+    from backend.routers.cash import _CHANGED, SUPPLIER_PAYMENT_REVERSAL, post_transaction
+    from backend.services import audit, scoping
+    from backend.services.auth import assert_perm
+    from backend.services.money import claim_status
+    await assert_perm(db, current, "can_delete_transactions")   # it voids a cash movement
+    s = await _load(db, current, supplier_id)
+    t = (await db.execute(select(Transaction).where(
+        Transaction.id == txn_id, Transaction.org_id == current.org_id,
+        Transaction.ref_type == "supplier_payment", Transaction.ref_id == s.id))).scalar_one_or_none()
+    if not t:
+        raise HTTPException(404, "Payment not found for this supplier")
+    scoping.assert_account_allowed(db, t.account_id)   # before anything moves
+    reason = (data.reason or "").strip()
+    if not reason:
+        raise HTTPException(400, "Give a reason for reversing this payment")
+    if t.reverses_txn_id or float(t.amount or 0) >= 0:
+        raise HTTPException(409, "This row is an adjustment to a payment, not a payment.")
+
+    sid, paid = s.id, q2(-float(t.amount))   # plain values: a rollback below expires the rows
+
+    def answer(rev):
+        return {"ok": True, "supplier_id": sid, "reversed": True, "payment_id": txn_id,
+                "reversal_id": rev.id, "amount": paid}
+
+    done = await _existing_reversal(db, current.org_id, t.id)
+    if done:
+        return answer(done)
+    if t.status != "active":
+        raise HTTPException(409, "This payment was changed in Cash, so it can't be reversed here.")
+    # Claim the payment first: a second click that read it as active finds it taken and moves nothing.
+    if not await claim_status(db, t, "active", "corrected"):
+        await db.rollback()
+        done = await _existing_reversal(db, current.org_id, txn_id)
+        if done:
+            return answer(done)
+        raise HTTPException(409, _CHANGED)
+    amount = paid                            # what was paid, positive
+    await db.execute(sa_update(Supplier).where(
+        Supplier.id == s.id, Supplier.org_id == current.org_id).values(balance=Supplier.balance + amount))
+    note = f"Reversed payment to {s.name}: {reason}"[:300]
+    rev = await post_transaction(db, current.org_id, t.account_id, t.txn_type or "expense", amount,
+                                 cash_flow_item_id=t.cash_flow_item_id, comment=note,
+                                 ref_type=SUPPLIER_PAYMENT_REVERSAL, ref_id=s.id, employee_id=current.id,
+                                 native_amount=True)   # the exact amount the till paid out
+    rev.reverses_txn_id = t.id
+    if s.client_id:
+        from backend.services.ledger import post_contact_ledger
+        await post_contact_ledger(db, current.org_id, s.client_id, "payout_void", -amount,
+                                  note=note, ref_type="supplier_payment", ref_id=s.id,
+                                  created_by_id=current.id)
+    await audit.record(db, org_id=current.org_id, actor_id=current.id, action="supplier.payment_reverse",
+                       entity_type="transaction", entity_id=t.id,
+                       diff={"supplier_id": s.id, "amount": float(amount), "account_id": t.account_id,
+                             "reversal_id": rev.id, "reason": reason[:300]})
+    await db.commit()
+    return answer(rev)
 
 
 @router.get("/{supplier_id}/performance")
@@ -241,6 +367,9 @@ async def create_supplier(
         await db.flush()
     elif not contact.is_supplier:
         contact.is_supplier = True
+    if not fields.get("currency"):
+        from backend.services.currency import org_symbol
+        fields["currency"] = await org_symbol(db, current.org_id)
     s = Supplier(org_id=current.org_id, balance=0, client_id=contact.id, **fields)
     db.add(s)
     await db.commit()

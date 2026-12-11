@@ -142,7 +142,7 @@ async def by_code(code: str, db: AsyncSession = Depends(get_db),
 
 @router.post("/{cid}/call")
 async def call_next(cid: str, db: AsyncSession = Depends(get_db),
-                    current: Employee = Depends(get_current_employee)):
+                    current: Employee = Depends(require_perm("can_create_tickets"))):
     """Text the customer that it's their turn and move them to Being served. Never creates a
     job: staff convert after talking to them."""
     c = await _own(db, current, cid)
@@ -164,7 +164,7 @@ async def call_next(cid: str, db: AsyncSession = Depends(get_db),
 
 @router.post("/{cid}/no-show")
 async def no_show(cid: str, db: AsyncSession = Depends(get_db),
-                  current: Employee = Depends(get_current_employee)):
+                  current: Employee = Depends(require_perm("can_create_tickets"))):
     c = await _own(db, current, cid)
     # Only someone still in the queue can fail to turn up. Conditional, so it can't overwrite a
     # convert or a customer's cancel that lands at the same moment.
@@ -279,12 +279,24 @@ async def update_point(pid: str, data: PointIn, db: AsyncSession = Depends(get_d
                        current: Employee = Depends(require_perm("can_manage_settings"))):
     p = await _own_point(db, current, pid)
     await _check_point(db, current.org_id, data)
+    if p.kiosk and not data.kiosk:
+        await _revoke_devices(db, p)      # PR F: no longer a kiosk, its paired tablets go
     p.name, p.mode, p.kiosk = data.name.strip(), data.mode, data.kiosk
     p.job_type_ids, p.welcome_text, p.terms_template_id = data.job_type_ids, data.welcome_text or None, data.terms_template_id
     p.require_photo, p.show_wait, p.active = data.require_photo, data.show_wait, data.active
     await db.commit()
     name = (await db.execute(select(Location.name).where(Location.id == p.location_id))).scalar_one()
     return _point_out(p, name)
+
+
+async def _revoke_devices(db: AsyncSession, p) -> None:
+    """Revoke the kiosk tablets paired with this point (security wave PR F). Each is an ORM change,
+    so the activity log records it."""
+    from backend.models import CheckinDevice
+    for dev in (await db.execute(select(CheckinDevice).where(
+            CheckinDevice.point_id == p.id, CheckinDevice.org_id == p.org_id,
+            CheckinDevice.revoked_at.is_(None)))).scalars().all():
+        dev.revoked_at = datetime.utcnow()
 
 
 @router.post("/points/{pid}/rotate")
@@ -294,6 +306,7 @@ async def rotate_point(pid: str, db: AsyncSession = Depends(get_db),
     already in the queue keep their status links."""
     p = await _own_point(db, current, pid)
     p.token, p.rotated_at = svc.new_token(), datetime.utcnow()
+    await _revoke_devices(db, p)          # PR F: a new code means pairing the tablet again
     await db.commit()
     name = (await db.execute(select(Location.name).where(Location.id == p.location_id))).scalar_one()
     return _point_out(p, name)

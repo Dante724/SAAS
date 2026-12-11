@@ -2,6 +2,10 @@ import { useEffect, useState } from "react";
 import TeklySelect from "./TeklySelect";
 import { api } from "../api/client";
 import { M } from "./Shell";
+import { useMe } from "../context/Me";
+import LockNote from "./LockNote";
+import { buttonClass } from "./Button";
+import { needsPermission } from "./permissionText";
 import { fmtServerTime, serverDate } from "../lib/serverTime";
 
 /** Additional (non-base) currencies — Orderry-style.
@@ -12,7 +16,11 @@ type Cur = { id: string; code: string; symbol: string; position: string; rate: n
 type Base = { code: string; symbol: string; position: string };
 
 const lbl = "block text-sm font-medium text-ink-primary mb-1.5";
-const field = "glass-input w-full rounded-xl px-3 py-2 text-sm text-ink-primary";
+// Greyed like the app's other disabled fields (fieldClass, Team settings): muted grey fill,
+// faded text, not-allowed cursor, so a locked field never looks editable. Greyed buttons and icons
+// in this card are neutral grey like the shared button's, never pale blue or pink.
+const field = "glass-input w-full rounded-xl px-3 py-2 text-sm text-ink-primary disabled:opacity-50 disabled:bg-slate-50 disabled:cursor-not-allowed";
+const CURRENCY_PERM = "Manage currencies and rates";
 
 export default function CurrencyManager() {
   const [base, setBase] = useState<Base | null>(null);
@@ -22,6 +30,10 @@ export default function CurrencyManager() {
   const [form, setForm] = useState({ code: "", symbol: "", position: "before", rate: "" });
   const [looking, setLooking] = useState(false);
   const [histFor, setHistFor] = useState<Cur | null>(null);
+  // F10: changing currencies and rates needs "Manage currencies and rates". Without it the
+  // controls stay visible but greyed (owner rule: grey, don't hide); history stays open.
+  const mayEdit = useMe().can("can_manage_currencies");
+  const noRight = mayEdit ? undefined : needsPermission(CURRENCY_PERM);
 
   const load = () => api.get<{ base: Base; items: Cur[] }>("/finance/currencies")
     .then((r) => { setBase(r.base); setItems(r.items || []); })
@@ -63,12 +75,13 @@ export default function CurrencyManager() {
       <div>
         <h3 className="text-sm font-semibold text-ink-primary">Additional currencies</h3>
         <p className="text-xs text-ink-tertiary">
-          Work in more than your base currency ({base ? `${base.code} ${base.symbol}` : "—"}).
-          The rate is <span className="font-semibold">1 unit = rate {base?.code || "base"}</span>; every change is kept in a history trail.
+          {/* One text run, so a screen reader reads it as one sentence (an inline <span> split it). */}
+          {`Work in more than your home currency${base ? ` (${base.code} ${base.symbol})` : ""}. The rate is what 1 unit is worth in ${base?.code || "your home currency"}. Every change is kept in a history trail.`}
         </p>
-        {!adding && <button onClick={() => setAdding(true)} className="mt-3 inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:opacity-90"><M n="add" c="text-sm" />Add currency</button>}
+        {!adding && <button onClick={() => setAdding(true)} disabled={!mayEdit} title={noRight} className={buttonClass("primary", "sm", "mt-3")}><M n="add" c="text-sm" />Add currency</button>}
       </div>
 
+      {!mayEdit && <LockNote>{needsPermission(CURRENCY_PERM, "Changing currencies and rates")} You can still see each rate&rsquo;s history.</LockNote>}
       {err && <div className="text-xs text-rose-600 bg-rose-50 rounded-xl px-3 py-2">{err}</div>}
 
       {adding && (
@@ -81,12 +94,12 @@ export default function CurrencyManager() {
             </TeklySelect></div>
           <div className="col-span-3"><label className={lbl}>Rate → 1 = ? {base?.code}</label>
             <div className="flex gap-1">
-              <input type="number" step="0.000001" value={form.rate} onChange={(e) => setForm({ ...form, rate: e.target.value })} placeholder="1.0" className={`${field} font-mono`} />
-              <button aria-label="Auto-fetch today's rate" type="button" onClick={() => autoRate(form.code, (r) => setForm((f) => ({ ...f, rate: r }))) } disabled={looking || !form.code} title="Auto-fetch today's rate" className="px-2.5 rounded-xl border border-slate-200 text-primary hover:bg-primary/5 disabled:opacity-50"><M n={looking ? "hourglass_empty" : "auto_awesome"} c="text-sm" /></button>
+              <input type="number" step="any" value={form.rate} onChange={(e) => setForm({ ...form, rate: e.target.value })} placeholder="1.0" className={`${field} font-mono`} />
+              <button aria-label="Auto-fetch today's rate" type="button" onClick={() => autoRate(form.code, (r) => setForm((f) => ({ ...f, rate: r }))) } disabled={looking || !form.code} title="Auto-fetch today's rate" className="px-2.5 rounded-xl border border-slate-200 text-primary hover:bg-primary/5 disabled:bg-slate-50 disabled:text-ink-disabled disabled:cursor-not-allowed"><M n={looking ? "hourglass_empty" : "auto_awesome"} c="text-sm" /></button>
             </div></div>
           <div className="col-span-2 flex gap-1">
-            <button onClick={add} className="flex-1 h-9 px-3 rounded-xl bg-primary text-white text-xs font-semibold hover:opacity-90">Add</button>
-            <button onClick={() => { setAdding(false); setErr(null); }} className="h-9 px-3 rounded-xl border border-slate-200 text-xs font-semibold text-ink-secondary">Cancel</button>
+            <button onClick={add} className={buttonClass("primary", "md", "flex-1")}>Add</button>
+            <button onClick={() => { setAdding(false); setErr(null); }} className={buttonClass("secondary", "md")}>Cancel</button>
           </div>
         </div>
       )}
@@ -101,18 +114,18 @@ export default function CurrencyManager() {
           {items.map((c) => (
             <div key={c.id} className="grid grid-cols-12 gap-2 items-center py-2">
               <div className="col-span-2 font-mono text-xs font-bold text-ink-primary flex items-center gap-1">{c.code}{c.in_use && <span className="text-[11px] px-1 py-0.5 rounded bg-emerald-50 text-emerald-700 font-bold">in use</span>}</div>
-              <div className="col-span-2"><input defaultValue={c.symbol} onBlur={(e) => { if (e.target.value !== c.symbol) saveField(c, { symbol: e.target.value }); }} className={field} /></div>
+              <div className="col-span-2"><input defaultValue={c.symbol} disabled={!mayEdit} title={noRight} onBlur={(e) => { if (e.target.value !== c.symbol) saveField(c, { symbol: e.target.value }); }} className={field} /></div>
               <div className="col-span-2">
-                <TeklySelect value={c.position} onChange={(e) => saveField(c, { position: e.target.value })} className={field}>
+                <TeklySelect value={c.position} disabled={!mayEdit} onChange={(e) => saveField(c, { position: e.target.value })} className={field}>
                   <option value="before">Before</option><option value="after">After</option>
                 </TeklySelect></div>
               <div className="col-span-3">
-                <input type="number" step="0.000001" defaultValue={c.rate} onBlur={(e) => { const v = parseFloat(e.target.value); if (v && v !== c.rate) saveRate(c, v); }} className={`${field} font-mono`} />
+                <input type="number" step="any" defaultValue={c.rate} disabled={!mayEdit} title={noRight} onBlur={(e) => { const v = parseFloat(e.target.value); if (v && v !== c.rate) saveRate(c, v); }} className={`${field} font-mono`} />
                 {c.updated_at && <div className="text-2xs text-ink-tertiary mt-0.5">as of {serverDate(c.updated_at)?.toLocaleDateString()}</div>}
               </div>
               <div className="col-span-3 flex items-center justify-end gap-1">
                 <button aria-label="Rate history" onClick={() => setHistFor(c)} title="Rate history" className="w-7 h-7 rounded-lg grid place-items-center text-ink-tertiary hover:bg-slate-100"><M n="history" c="text-base" /></button>
-                <button aria-label="Delete" onClick={() => remove(c)} title={c.in_use ? "In use — can't remove" : "Remove"} className="w-7 h-7 rounded-lg grid place-items-center text-rose-600 hover:bg-rose-50"><M n="delete" c="text-base" /></button>
+                <button aria-label="Delete" onClick={() => remove(c)} disabled={!mayEdit} title={noRight || (c.in_use ? "In use, so it can't be removed" : "Remove")} className="w-7 h-7 rounded-lg grid place-items-center text-rose-600 hover:bg-rose-50 disabled:text-ink-disabled disabled:cursor-not-allowed disabled:hover:bg-transparent"><M n="delete" c="text-base" /></button>
               </div>
             </div>
           ))}

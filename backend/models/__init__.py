@@ -11,11 +11,14 @@ from typing import Optional
 from sqlalchemy import (
     DDL,
     JSON,
+    BigInteger,
     Boolean,
+    CheckConstraint,
     Date,
     DateTime,
     Float,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     Numeric,
@@ -23,12 +26,15 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     event,
+    false,
     text,
 )
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, Session, mapped_column, relationship, validates
 
 from backend.core.client_source import current_client
 from backend.db.database import Base
+from backend.db.exact import Money   # DB-08: NUMERIC that reads back as an exact Decimal
 from backend.db.tenancy import OrgScoped  # read-side shop isolation
 from backend.db.secret_json import SecretFieldsJSON   # passcode-like custom fields, encrypted
 from backend.services.dates import now_utc
@@ -44,6 +50,44 @@ def _now() -> datetime:
 TRIAL_DAYS = 14
 
 
+# ── srch01: the work-order search box's trigram indexes (Postgres only) ───────────────────────
+# Each is the exact expression services/search_match emits for that column, so the planner can
+# use it (test_order_search_indexes compares them). gin_trgm_ops needs pg_trgm, which srch01
+# creates on migrated databases and the before_create hook below on create_all ones.
+_SEARCH_NUM_STRIP = (" ", "-", "#", "/", ".", "_")      # search_match.NUM_STRIP
+_SEARCH_PHONE_STRIP = (" ", "-", "(", ")", ".", "/", "+")   # search_match.PHONE_STRIP
+
+
+# Audit DB-07: CHECKs on values that are summed in SQL allow float dust (0.3 − 0.1 − 0.2 is
+# −2.8e-17 on SQLite's REAL): a stock quantity may not go below −STOCK_DUST, money below −MONEY_DUST
+# (half a cent; Numeric(12,2) rounds that to zero on Postgres).
+STOCK_DUST = "0.000001"
+MONEY_DUST = "0.005"
+
+
+def _one_of(col: str, values) -> str:
+    return f"{col} IN ({', '.join(repr(v) for v in values)})"
+
+
+def _search_stripped(expr: str, chars) -> str:
+    for ch in chars:
+        expr = f"replace({expr}, '{ch}', '')"
+    return expr
+
+
+def _search_flat(col: str) -> str:
+    """number_match / code_match: lower-cased, NUM_STRIP removed."""
+    return _search_stripped(f"lower({col})", _SEARCH_NUM_STRIP)
+
+
+def _trgm_index(name: str, expr: str) -> Index:
+    return Index(name, text(f"({expr}) gin_trgm_ops"), postgresql_using="gin").ddl_if(dialect="postgresql")
+
+
+event.listen(Base.metadata, "before_create",
+             DDL("CREATE EXTENSION IF NOT EXISTS pg_trgm").execute_if(dialect="postgresql"))
+
+
 def _trial_end() -> date:
     from datetime import timedelta
 
@@ -56,6 +100,7 @@ def _trial_end() -> date:
 
 class Organisation(Base):
     __tablename__ = "organisations"
+    __table_args__ = (CheckConstraint("admin_status IN ('active','suspended')", name="admin_status_valid"),)
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     name: Mapped[str] = mapped_column(String(200))
     # Billing: the plan the shop is on (or will be on after its trial) — "solo" | "shop" | "pro".
@@ -100,12 +145,14 @@ class Organisation(Base):
     company_note: Mapped[Optional[str]] = mapped_column(Text)
     website: Mapped[Optional[str]] = mapped_column(String(150))
     logo_data: Mapped[Optional[str]] = mapped_column(Text)  # data-URI logo
-    currency: Mapped[str] = mapped_column(String(8), default="₹")
-    currency_code: Mapped[str] = mapped_column(String(8), default="INR")
+    # F8: neutral defaults (REGION_DEFAULTS["other"]); sign-up sets the country's own currency.
+    # Python-side only (no server_default), so changing them needs no migration.
+    currency: Mapped[str] = mapped_column(String(8), default="$")
+    currency_code: Mapped[str] = mapped_column(String(8), default="USD")
     # Build 121: document language + multi-currency support
     document_language: Mapped[Optional[str]] = mapped_column(String(8), default="en")
     currencies_json: Mapped[Optional[dict]] = mapped_column(JSON)   # [{code,symbol,rate,primary}]
-    timezone: Mapped[str] = mapped_column(String(60), default="Asia/Kolkata")
+    timezone: Mapped[str] = mapped_column(String(60), default="UTC")   # F9: neutral; sign-up sets the country's
     industry_template: Mapped[str] = mapped_column(String(30), default="generic")  # renames the asset entity app-wide (Orderry-style)
     # Build 144al: customizable purchase-order charge types (labels the buyer can add to a PO)
     po_charge_types: Mapped[Optional[list]] = mapped_column(JSON)  # e.g. ["Shipping","In-transit","Customs"]
@@ -114,19 +161,22 @@ class Organisation(Base):
     retention_days: Mapped[Optional[dict]] = mapped_column(JSON)
     # Build 144ah — POs whose total exceeds this need a manager (role with can_manage_settings)
     # to send. 0/None disables the gate.
-    po_approval_threshold: Mapped[Optional[float]] = mapped_column(Numeric(12, 2, asdecimal=False))
+    po_approval_threshold: Mapped[Optional[float]] = mapped_column(Money(12, 2))
+    # tk02: how a task_closed commission is paid when a task has several assignees:
+    # split (default; null reads as split) | each_full | first_only (the primary owner, the old way).
+    task_commission_mode: Mapped[Optional[str]] = mapped_column(String(12))
     payment_provider: Mapped[str] = mapped_column(String(20), default="auto")  # auto|stripe|square|sumup|simulated
-    loyalty_earn_rate: Mapped[float] = mapped_column(Float, default=0.0)   # points per 1.00 paid; 0 = program off
-    loyalty_point_value: Mapped[float] = mapped_column(Numeric(12, 4, asdecimal=False), default=0.0)  # currency value of 1 point at redemption
+    loyalty_earn_rate: Mapped[float] = mapped_column(Money(12, 4), default=0.0)   # points per 1.00 paid; 0 = program off
+    loyalty_point_value: Mapped[float] = mapped_column(Money(12, 4), default=0.0)  # currency value of 1 point at redemption
     price_type_tickets_id: Mapped[Optional[str]] = mapped_column(String)   # default price list per doc type
     price_type_sales_id: Mapped[Optional[str]] = mapped_column(String)
     price_type_invoices_id: Mapped[Optional[str]] = mapped_column(String)
     price_decimals: Mapped[int] = mapped_column(Integer, default=2)
     # 144gy — margin-floor guardrail: warn/block a line whose margin falls below this.
-    min_margin_pct: Mapped[float] = mapped_column(Float, default=0.0)
+    min_margin_pct: Mapped[float] = mapped_column(Money(9, 4), default=0.0)
     margin_guard: Mapped[str] = mapped_column(String, default="off")   # off | warn | block
     # 144hd — line discounts above this % need can_approve_discount (or manager). 0 = off.
-    discount_approval_pct: Mapped[float] = mapped_column(Float, default=0.0)
+    discount_approval_pct: Mapped[float] = mapped_column(Money(9, 4), default=0.0)
     contact_consent_phone_default: Mapped[bool] = mapped_column(Boolean, default=True)
     contact_consent_email_default: Mapped[bool] = mapped_column(Boolean, default=True)
     prohibit_dup_phone: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -150,13 +200,21 @@ class Organisation(Base):
     require_mfa: Mapped[bool] = mapped_column(Boolean, default=False)   # opt-in: owners enable it
     max_sessions_per_login: Mapped[Optional[int]] = mapped_column(Integer)  # devices one login may use at once; null = no limit
     # Build 144ce: subscription lifecycle, controlled from the separate /admin portal.
-    # sub_status drives the portal's segments: trial | active | trial_lost | churned | suspended
-    # ("new" is derived = trial started within 14 days; "paid" = active; "lost paid" = churned).
+    # sub_status is the BILLING switch (security wave PR F): trial | active | past_due | unpaid |
+    # trial_lost | churned, written by the Stripe webhooks for Stripe-billed shops and by the admin
+    # for custom / no-subscription shops ("new" is derived = trial started within 14 days;
+    # "paid" = active; "lost paid" = churned). It no longer holds "suspended".
     sub_status: Mapped[str] = mapped_column(String(20), default="trial")
+    # PR F: the platform admin's kill switch, written ONLY by routers/admin suspend / unsuspend
+    # (with a reason). A shop is live when both switches allow it (services/org_live); a Stripe
+    # event can never lift a suspension.
+    admin_status: Mapped[str] = mapped_column(String(12), default="active", server_default="active", nullable=False)
+    admin_status_reason: Mapped[Optional[str]] = mapped_column(String(500))
+    admin_status_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     sub_start: Mapped[Optional[date]] = mapped_column(Date)
     sub_end: Mapped[Optional[date]] = mapped_column(Date)     # term end; past this the tenant is locked
-    discount_pct: Mapped[float] = mapped_column(Numeric(5, 2, asdecimal=False), default=0.0)   # per-account discount %
-    # Subscription billing (Tekly's own Stripe account, not the shop's). sub_status also takes
+    discount_pct: Mapped[float] = mapped_column(Money(5, 2), default=0.0)   # per-account discount %
+    # Subscription billing (Tekly's own Stripe account, not the shop's). sub_status takes
     # past_due (card failed, Stripe still retrying) and unpaid (retries gave up) from Stripe.
     billing_period: Mapped[str] = mapped_column(String(10), default="month")   # month | year
     trial_ends_at: Mapped[Optional[date]] = mapped_column(Date, default=lambda: _trial_end())
@@ -185,7 +243,7 @@ class Organisation(Base):
     discount_until: Mapped[Optional[date]] = mapped_column(Date)       # discount ends after this day
     discount_reason: Mapped[Optional[str]] = mapped_column(String(300))
     suspend_message: Mapped[Optional[str]] = mapped_column(String(500))  # shown to the shop while suspended
-    assigned_admin_id: Mapped[Optional[str]] = mapped_column(String, index=True)  # whose book this shop is in
+    assigned_admin_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("platform_admins.id", ondelete="SET NULL"), index=True)  # whose book this shop is in
     last_contacted_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     # ── Time clocks (build 144x): org master switches. Effective clock for an
     # employee = org switch ON *and* their per-employee track_* flag ON. ──
@@ -258,10 +316,13 @@ class Organisation(Base):
     membership_lapse_days: Mapped[int] = mapped_column(Integer, default=30)
     membership_renewal_notice_days: Mapped[int] = mapped_column(Integer, default=30)
     membership_checkout_prompt: Mapped[bool] = mapped_column(Boolean, default=True)
-    membership_prompt_threshold_pct: Mapped[float] = mapped_column(Float, default=25.0)
+    membership_prompt_threshold_pct: Mapped[float] = mapped_column(Money(9, 4), default=25.0)
     membership_prompt_snooze_days: Mapped[int] = mapped_column(Integer, default=90)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Audit DB-12: when the shop left Tekly (services/offboarding: exported, then switched off).
+    # Its rows stay: money records are never deleted (no hard purge exists).
+    offboarded_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     locations: Mapped[list["Location"]] = relationship(back_populates="org")
     employees: Mapped[list["Employee"]] = relationship(back_populates="org")
 
@@ -275,7 +336,7 @@ class Location(OrgScoped, Base):
     timezone: Mapped[str] = mapped_column(String(100), default="UTC")
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     receipt_header: Mapped[Optional[str]] = mapped_column(Text)
-    price_type_id: Mapped[Optional[str]] = mapped_column(String)
+    price_type_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("price_types.id", ondelete="SET NULL"))   # DB-13
     legal_entity_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("legal_entities.id"))  # overrides org default at this location
     working_hours: Mapped[Optional[dict]] = mapped_column(JSON)  # build 136: {mon:{open,close,closed}, ...}
     # Build 144cm: stable creation order so listings are deterministic (the primary
@@ -283,9 +344,9 @@ class Location(OrgScoped, Base):
     # bug where /locations returned rows in random UUID order.
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     org: Mapped["Organisation"] = relationship(back_populates="locations")
-    orders: Mapped[list["Order"]] = relationship(back_populates="location")
+    orders: Mapped[list["Order"]] = relationship(back_populates="location", foreign_keys="Order.location_id")
     employees: Mapped[list["Employee"]] = relationship(back_populates="location")
-    stock_levels: Mapped[list["StockLevel"]] = relationship(back_populates="location")
+    stock_levels: Mapped[list["StockLevel"]] = relationship(back_populates="location", foreign_keys="StockLevel.location_id")
     order_statuses: Mapped[list["OrderStatus"]] = relationship(back_populates="location")
 
 # ─────────────────────────────────────────────
@@ -294,8 +355,10 @@ class Location(OrgScoped, Base):
 
 class Role(OrgScoped, Base):
     __tablename__ = "roles"
+    __table_args__ = (CheckConstraint("max_discount_pct IS NULL OR (max_discount_pct >= 0 AND max_discount_pct <= 100)",
+                                      name="max_discount_pct_range"),)   # al1a1
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
     name: Mapped[str] = mapped_column(String(100))
     location_scope: Mapped[str] = mapped_column(String(10), default="all")  # all|selected
     location_ids: Mapped[Optional[str]] = mapped_column(Text)  # JSON list when scope=selected
@@ -309,7 +372,10 @@ class Role(OrgScoped, Base):
     # E3: whose payroll this role may see and manage (own | all | selected); selected = payroll_employee_ids
     payroll_scope: Mapped[str] = mapped_column(String(10), default="all", server_default="all")
     payroll_employee_ids: Mapped[Optional[list]] = mapped_column(JSON)
-    refund_ceiling: Mapped[Optional[Numeric]] = mapped_column(Numeric(12, 2))  # Build 108: above this needs approval
+    refund_ceiling: Mapped[Optional[Numeric]] = mapped_column(Money(12, 2))  # Build 108: above this needs approval
+    # al1a1: the largest discount this role may give without approval (NULL = no cap). Enforced by
+    # services/rights.discount_decision (PR C); stored and validated now.
+    max_discount_pct: Mapped[Optional[Numeric]] = mapped_column(Numeric(5, 2))
     # A5: per-status VIEW ACL — order/estimate status keys this role may NOT see
     # (deny-wins, default-allow). Complements the existing transition (set) ACL.
     hidden_status_keys: Mapped[Optional[dict]] = mapped_column(JSON)  # list of OrderStatus.key
@@ -347,7 +413,9 @@ class EmployeeGroup(OrgScoped, Base):
 class Employee(OrgScoped, Base):
     __tablename__ = "employees"
     # Sign-in emails are case-insensitive (migration ls144r3); the app stores them lowercase.
-    __table_args__ = (Index("uq_employees_email_lower", text("lower(email)"), unique=True),)
+    __table_args__ = (Index("uq_employees_email_lower", text("lower(email)"), unique=True),
+                      CheckConstraint("mfa_fail_count >= 0", name="mfa_fail_count_nonneg"),     # sb01a
+                      CheckConstraint("pw_fail_count >= 0", name="pw_fail_count_nonneg"))       # sb01a
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
     location_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("locations.id"))
@@ -358,11 +426,11 @@ class Employee(OrgScoped, Base):
     pin_hash: Mapped[Optional[str]] = mapped_column(String(255))
     phone: Mapped[Optional[str]] = mapped_column(String(50))
     wage_type: Mapped[str] = mapped_column(String(20), default="fixed")  # fixed|hourly|commission
-    wage_value: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
-    hourly_cost_rate: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)   # labor cost per hour (time clock)
-    billable_rate: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)      # charge-out rate per hour
-    commission_labour: Mapped[float] = mapped_column(Float, default=0.0)
-    commission_parts: Mapped[float] = mapped_column(Float, default=0.0)
+    wage_value: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
+    hourly_cost_rate: Mapped[float] = mapped_column(Money(12, 2), default=0.0)   # labor cost per hour (time clock)
+    billable_rate: Mapped[float] = mapped_column(Money(12, 2), default=0.0)      # charge-out rate per hour
+    commission_labour: Mapped[float] = mapped_column(Money(9, 4), default=0.0)
+    commission_parts: Mapped[float] = mapped_column(Money(9, 4), default=0.0)
     weekly_hours: Mapped[Optional[float]] = mapped_column(Float)   # build 144: expected working hours/week
     # build 144i: which clock drives hourly pay — labour hours (time on work
     # orders) or shop attendance (clock-in/out shifts). null = labour (default).
@@ -391,6 +459,15 @@ class Employee(OrgScoped, Base):
     # user can't authenticate (both null = always allowed).
     access_start: Mapped[Optional[date]] = mapped_column(Date)
     access_end: Mapped[Optional[date]] = mapped_column(Date)
+    # sb01a (security fix wave PR B, services/lockout): wrong 2-step codes and wrong password
+    # re-checks, counted on the account (not in the rate limiter) so the lock is checked BEFORE a
+    # code or password is, survives a cache flush, and only a success resets it.
+    mfa_fail_count: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"), nullable=False)
+    mfa_last_fail_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    mfa_locked_until: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    pw_fail_count: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"), nullable=False)
+    pw_window_start: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    pw_locked_until: Mapped[Optional[datetime]] = mapped_column(DateTime)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     org: Mapped["Organisation"] = relationship(back_populates="employees")
     location: Mapped[Optional["Location"]] = relationship(back_populates="employees")
@@ -399,27 +476,34 @@ class Employee(OrgScoped, Base):
     tasks: Mapped[list["Task"]] = relationship(back_populates="assigned_employee", foreign_keys="Task.assigned_to_id")
     shifts: Mapped[list["Shift"]] = relationship(back_populates="employee")
 
-class Shift(Base):
+class Shift(OrgScoped, Base):
     __tablename__ = "shifts"
+    # w4s01: at most one open attendance shift per employee (clock-in's employee lock is app-only)
+    __table_args__ = (Index("uq_shifts_open_employee", "employee_id", unique=True,
+                            sqlite_where=text("ended_at IS NULL"), postgresql_where=text("ended_at IS NULL")),)
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    employee_id: Mapped[str] = mapped_column(String, ForeignKey("employees.id"))
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)   # DB-02: its own shop, filled from the parent (tenancy.ORG_PARENTS)
+    employee_id: Mapped[str] = mapped_column(String, ForeignKey("employees.id"), index=True)
     location_id: Mapped[str] = mapped_column(String, ForeignKey("locations.id"))
     started_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     ended_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     hours_worked: Mapped[float] = mapped_column(Float, default=0.0)
+    # w4s01: closed by the 16 h cap (or as a duplicate open shift) and not yet corrected by a manager
+    needs_review: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     employee: Mapped["Employee"] = relationship(back_populates="shifts")
 
-class WageRecord(Base):
+class WageRecord(OrgScoped, Base):
     __tablename__ = "wage_records"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)   # DB-02: its own shop, filled from the parent (tenancy.ORG_PARENTS)
     employee_id: Mapped[str] = mapped_column(String, ForeignKey("employees.id"))
     period_start: Mapped[date] = mapped_column(Date)
     period_end: Mapped[date] = mapped_column(Date)
-    base_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"))
-    commission_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"))
-    bonus: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"))
-    deductions: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"))
-    net_payable: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"))
+    base_amount: Mapped[Decimal] = mapped_column(Money(12, 2), default=Decimal("0"))
+    commission_amount: Mapped[Decimal] = mapped_column(Money(12, 2), default=Decimal("0"))
+    bonus: Mapped[Decimal] = mapped_column(Money(12, 2), default=Decimal("0"))
+    deductions: Mapped[Decimal] = mapped_column(Money(12, 2), default=Decimal("0"))
+    net_payable: Mapped[Decimal] = mapped_column(Money(12, 2), default=Decimal("0"))
 
 # ─────────────────────────────────────────────
 # CLIENTS & DEVICES
@@ -428,7 +512,13 @@ class WageRecord(Base):
 class Client(OrgScoped, Base):
     __tablename__ = "clients"
     # Clients list: filter org_id, sort by name (clients had no org index before).
-    __table_args__ = (Index("ix_clients_org_name", "org_id", "name"),)
+    __table_args__ = (
+        Index("ix_clients_org_name", "org_id", "name"),
+        # srch01: the work-order search box (name words, phone however typed, billed-to company)
+        _trgm_index("ix_clients_name_trgm", "name"),
+        _trgm_index("ix_clients_phone_trgm", _search_stripped("phone", _SEARCH_PHONE_STRIP)),
+        Index("ix_clients_payer_id", "payer_id"),
+    )
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
     name: Mapped[str] = mapped_column(String(200))
@@ -436,7 +526,7 @@ class Client(OrgScoped, Base):
     membership_offer_snoozed_until: Mapped[Optional[date]] = mapped_column(Date)
     client_type: Mapped[str] = mapped_column(String(20), default="person")  # person|organization
     is_supplier: Mapped[bool] = mapped_column(Boolean, default=False)
-    manager_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
+    manager_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"), index=True)
     payer_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("clients.id"))
     discount_card: Mapped[Optional[str]] = mapped_column(String(60), index=True)
     # 144hl — B2B billing details for documents (Orderry client print variables)
@@ -463,7 +553,7 @@ class Client(OrgScoped, Base):
     # WhatsApp is its own consent (agreeing to texts isn't agreeing to WhatsApp).
     # None = not asked yet; staff record the customer's answer from the phone app.
     consent_whatsapp: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
-    balance: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
+    balance: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
     blacklisted: Mapped[bool] = mapped_column(Boolean, default=False)
     # Build 122: preferred billing currency for this contact (None → org base). Documents
     # default to it, and it drives converted price/balance display.
@@ -474,13 +564,13 @@ class Client(OrgScoped, Base):
     # Discount matrix (Orderry "Managing contact discounts") — orders & invoices.
     # mode: none | percent | price_type. Sales-page discounts arrive with the Sales module.
     disc_services_mode: Mapped[str] = mapped_column(String(12), default="none")
-    disc_services_value: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
+    disc_services_value: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
     disc_services_price_type_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("price_types.id"))
     disc_materials_mode: Mapped[str] = mapped_column(String(12), default="none")
-    disc_materials_value: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
+    disc_materials_value: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
     disc_materials_price_type_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("price_types.id"))
     devices: Mapped[list["Device"]] = relationship(back_populates="client")
-    orders: Mapped[list["Order"]] = relationship(back_populates="client")
+    orders: Mapped[list["Order"]] = relationship(back_populates="client", foreign_keys="Order.client_id")
     invoices: Mapped[list["Invoice"]] = relationship(back_populates="client", foreign_keys="Invoice.client_id")
     custom_data: Mapped[Optional[dict]] = mapped_column(SecretFieldsJSON, default=dict)  # values for org custom client fields
 
@@ -506,20 +596,24 @@ class Device(OrgScoped, Base):
         Index("ix_devices_org_imei", "org_id", "imei"),
         Index("ix_devices_org_vin", "org_id", "vin"),
         Index("ix_devices_org_hin", "org_id", "hin"),
+        # srch01: the work-order search box (brand/model substrings, identifiers however typed)
+        _trgm_index("ix_devices_brand_trgm", "brand"),
+        _trgm_index("ix_devices_model_trgm", "model"),
+        *(_trgm_index(f"ix_devices_{c}_trgm", _search_flat(c)) for c in ("serial", "imei", "vin", "hin")),
     )
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     # Build 144do (security): devices are now tenant-anchored directly. Previously
     # tenancy was inferred via client_id -> Client.org_id, which left company-owned
     # assets (client_id NULL) unscoped — a cross-tenant IDOR. Every asset query now
-    # filters on org_id. Nullable only to allow the backfill migration.
-    org_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    # filters on org_id. NOT NULL since dbi01 (audit DB-14); ix_devices_org_serial & co lead with it.
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), nullable=False)
     client_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("clients.id"), index=True)
     owner_type: Mapped[str] = mapped_column(String(20), default="client")  # client|company
-    location_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("locations.id"))  # warehouse the asset sits in
+    location_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("locations.id"), index=True)  # warehouse the asset sits in
     warehouse_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("warehouses.id"), index=True)  # Build 90: asset warehouse
     asset_status: Mapped[str] = mapped_column(String(20), default="in_use")  # in_use|in_stock|for_sale|sold|written_off
-    purchase_price: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
-    sale_price: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
+    purchase_price: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
+    sale_price: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
     converted_to_part_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("parts.id"))  # if turned into sellable product
     asset_type: Mapped[Optional[str]] = mapped_column(String(50))  # Device|Vehicle|Tool|Appliance
     brand: Mapped[Optional[str]] = mapped_column(String(100))
@@ -542,7 +636,7 @@ class Device(OrgScoped, Base):
     purchase_date: Mapped[Optional[date]] = mapped_column(Date)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     client: Mapped["Client"] = relationship(back_populates="devices")
-    orders: Mapped[list["Order"]] = relationship(back_populates="device")
+    orders: Mapped[list["Order"]] = relationship(back_populates="device", foreign_keys="Order.device_id")
 
 # ─────────────────────────────────────────────
 # ORDERS
@@ -577,6 +671,12 @@ class AuthSession(OrgScoped, Base):
     revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     revoked_by: Mapped[Optional[str]] = mapped_column(String)
     revoke_reason: Mapped[Optional[str]] = mapped_column(String(20))  # self | other | admin | limit | everywhere
+    # sb01a (PR B): which app signed in ("go" = Tekly Go, from X-Tekly-Client), when this sign-in
+    # last passed a 2-step code (a step-up counts for 10 minutes), and until when the Go payment PIN
+    # is fresh (slides forward with use, like the app's 5-minute idle rule; services/stepup).
+    client: Mapped[Optional[str]] = mapped_column(String(10))
+    mfa_verified_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    pin_fresh_until: Mapped[Optional[datetime]] = mapped_column(DateTime)
 
 
 class OrderStatus(Base):
@@ -588,8 +688,7 @@ class OrderStatus(Base):
     # the defaults several times over (migration ls144r1 removes the old copies).
     __table_args__ = (
         UniqueConstraint("org_id", "record_type", "key", name="uq_order_statuses_org_rt_key"),
-        Index("ix_order_statuses_org_id", "org_id"),
-    )
+    )   # DB-17: ix_order_statuses_org_id dropped (dbi01): the unique key above leads with org_id
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     org_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("organisations.id"))
     location_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("locations.id"))
@@ -634,14 +733,20 @@ class Order(OrgScoped, Base):
         Index("ix_orders_org_created", "org_id", "created_at"),
         # Status tabs: filter org_id + status.
         Index("ix_orders_org_status", "org_id", "status"),
-        # 144ei — barcode is globally unique across ALL tenants. Declared exactly as the migrations
-        # build it (a lookup index + a separate unique index, see y5a7c9e1g3i5) so models and the
-        # migrated production schema match. Uniqueness is unchanged.
+        # 144ei — barcode is globally unique across ALL tenants (this unique index is also the
+        # lookup path: dbi01 dropped the duplicate plain ix_orders_barcode, audit DB-17).
         Index("uq_orders_barcode", "barcode", unique=True),
+        # SEC-12: tracking links are looked up by the token's SHA-256 (dbi02)
+        Index("uq_orders_public_token_hash", "public_token_hash", unique=True),
+        # srch01: the search box's job number, anywhere in it, and as "WO12" = "WO-00012"
+        _trgm_index("ix_orders_number_trgm", _search_flat("order_number")),
+        Index("ix_orders_number_digits", "org_id",
+              text(f"ltrim({_search_flat('order_number')}, 'abcdefghijklmnopqrstuvwxyz0')"))
+        .ddl_if(dialect="postgresql"),
     )
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     order_number: Mapped[str] = mapped_column(String(50))
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
     client_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("clients.id"), index=True)
     device_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("devices.id"), index=True)
     location_id: Mapped[str] = mapped_column(String, ForeignKey("locations.id"), index=True)
@@ -649,8 +754,8 @@ class Order(OrgScoped, Base):
     manager_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"), index=True)  # 144cp: the WO owner/manager (Orderry parity), distinct from the assigned specialist
     status: Mapped[str] = mapped_column(String(50), default="new")
     is_estimate: Mapped[bool] = mapped_column(Boolean, default=False)  # estimate vs work order
-    converted_order_id: Mapped[Optional[str]] = mapped_column(String)  # set on the estimate after it becomes an order
-    converted_from_id: Mapped[Optional[str]] = mapped_column(String)   # set on the order created from an estimate
+    converted_order_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("orders.id", ondelete="SET NULL"))  # set on the estimate after it becomes an order
+    converted_from_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("orders.id", ondelete="SET NULL"))   # set on the order created from an estimate
     signature: Mapped[Optional[str]] = mapped_column(Text)
     estimate_approved_at: Mapped[Optional[datetime]] = mapped_column(DateTime)  # Build 75: public estimate approval
     # E5 — estimate extras. After valid_until the customer can't approve online. revision counts the
@@ -668,21 +773,21 @@ class Order(OrgScoped, Base):
     cancel_reason: Mapped[Optional[str]] = mapped_column(String(120))
     # What the customer still owed when the job was dropped, written off so it isn't left as a
     # debt (balance due and the contact ledger both net it out). Back to 0 when reopened.
-    written_off: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0, server_default="0")
+    written_off: Mapped[float] = mapped_column(Money(12, 2), default=0.0, server_default="0")
     tech_notes: Mapped[Optional[str]] = mapped_column(Text)   # 144bj: technician's working notes
     conclusion: Mapped[Optional[str]] = mapped_column(Text)   # 144bj: conclusion / client recommendations
-    labour_total: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
-    parts_total: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
+    labour_total: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
+    parts_total: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
     # Build 122: stored money is always in the org base currency. currency_code + fx_rate
     # (units of this currency per 1 base) tell the UI/print layer how to *display* converted
     # amounts; the rate is snapshotted at creation so later rate changes don't alter old docs.
     currency_code: Mapped[Optional[str]] = mapped_column(String(8))
-    fx_rate: Mapped[Optional[float]] = mapped_column(Float)
-    discount: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
-    tax: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
-    total: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
-    prepayment_total: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
-    deposit_amount: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)  # requested deposit (e.g. on an estimate) the client can pay via pay-link
+    fx_rate: Mapped[Optional[float]] = mapped_column(Money(18, 8))
+    discount: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
+    tax: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
+    total: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
+    prepayment_total: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
+    deposit_amount: Mapped[float] = mapped_column(Money(12, 2), default=0.0)  # requested deposit (e.g. on an estimate) the client can pay via pay-link
     warranty_until: Mapped[Optional[date]] = mapped_column(Date)
     due_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     status_entered_at: Mapped[Optional[datetime]] = mapped_column(DateTime, default=_now)
@@ -700,10 +805,40 @@ class Order(OrgScoped, Base):
     # gc144g3 — {blob_id: "intake"|"before"|"after"|"damage"}: what a job photo shows, so a
     # before/after pair or a damage shot can be found again (unlabelled photos are just "photos").
     intake_photo_labels: Mapped[Optional[dict]] = mapped_column(JSON, default=dict)
-    public_token: Mapped[Optional[str]] = mapped_column(String(40), unique=True, index=True, default=lambda: secrets.token_urlsafe(16))  # 144cu — unique track link, never repeated
+    # SEC-12 (audit 2026-11-12): the customer tracking link's token is never stored in clear.
+    # Lookups compare its SHA-256 (public_token_hash); the token itself is kept only encrypted
+    # (public_token_enc, services/crypto) because documents and messages re-print the link. The
+    # link stops working N days after the job closes (services/track_links). `public_token` below
+    # is the token in clear, as before, for reading, setting (rotate) and comparing in queries.
+    # `legacy_public_token` is the old plaintext column, kept for the previous image until the
+    # contract release: new code never writes it (always NULL) and only finds links the previous
+    # image issued through it (during a deploy or after a rollback).
+    legacy_public_token: Mapped[Optional[str]] = mapped_column("public_token", String(40), unique=True, index=True)
+    public_token_hash: Mapped[Optional[str]] = mapped_column(String(64))
+    public_token_enc: Mapped[Optional[str]] = mapped_column(Text)
+    public_token_issued_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    # PR F (audit public.md F4): staff turned this job's link off. Lookup and the automatic sends
+    # never mint a new one while it is set; only staff "New link" / "Rotate" clears it.
+    public_token_revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+
+    @hybrid_property
+    def public_token(self) -> Optional[str]:
+        from backend.services.track_links import reveal
+        return reveal(self)
+
+    @public_token.inplace.setter
+    def _public_token_setter(self, value: Optional[str]) -> None:
+        from backend.services.track_links import assign
+        assign(self, value)
+
+    @public_token.inplace.comparator
+    @classmethod
+    def _public_token_comparator(cls):
+        from backend.services.track_links import TokenComparator
+        return TokenComparator(cls)
     client_msg_unread: Mapped[int] = mapped_column(Integer, default=0)  # 144ba: unread customer messages
     rec_unread: Mapped[int] = mapped_column(Integer, default=0)  # 144bd: unread recommendation decisions (approve/decline)
-    barcode: Mapped[Optional[str]] = mapped_column(String(40), index=True, default=lambda: _uuid().replace("-", "")[:12].upper())  # Phase F scanner search; 144ei: globally unique via uq_orders_barcode (__table_args__)
+    barcode: Mapped[Optional[str]] = mapped_column(String(40), default=lambda: _uuid().replace("-", "")[:12].upper())  # Phase F scanner search; 144ei: globally unique via uq_orders_barcode (__table_args__)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=_now, onupdate=_now)
     closed_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
@@ -715,50 +850,59 @@ class Order(OrgScoped, Base):
     split_from_order_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("orders.id"), index=True)
     # "Continue as a linked job": the job this one carries on from (any job, open or closed).
     continued_from_order_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("orders.id", ondelete="SET NULL"), index=True)
-    client: Mapped[Optional["Client"]] = relationship(back_populates="orders")
-    device: Mapped[Optional["Device"]] = relationship(back_populates="orders")
-    location: Mapped["Location"] = relationship(back_populates="orders")
+    client: Mapped[Optional["Client"]] = relationship(back_populates="orders", foreign_keys=[client_id])
+    device: Mapped[Optional["Device"]] = relationship(back_populates="orders", foreign_keys=[device_id])
+    location: Mapped["Location"] = relationship(back_populates="orders", foreign_keys=[location_id])
     assigned_to: Mapped[Optional["Employee"]] = relationship(back_populates="assigned_orders", foreign_keys=[assigned_to_id])
     manager: Mapped[Optional["Employee"]] = relationship(foreign_keys=[manager_id])  # 144cp
-    lines: Mapped[list["OrderLine"]] = relationship(back_populates="order", cascade="all, delete-orphan")
-    status_logs: Mapped[list["OrderStatusLog"]] = relationship(back_populates="order", cascade="all, delete-orphan")
-    comments: Mapped[list["OrderComment"]] = relationship(back_populates="order", cascade="all, delete-orphan")
+    # Audit DB-12: a job's lines, status history and comments never go with it. There is no
+    # delete-orphan: code that removes a line deletes it explicitly (orders.delete_line), and
+    # passive_deletes="all" makes a delete of the job itself fail on the FK instead of
+    # silently nulling or removing its money rows.
+    lines: Mapped[list["OrderLine"]] = relationship(back_populates="order", foreign_keys="OrderLine.order_id",
+                                                    cascade="save-update, merge", passive_deletes="all",
+                                                    order_by="(OrderLine.created_at, OrderLine.id)")
+    status_logs: Mapped[list["OrderStatusLog"]] = relationship(back_populates="order", cascade="save-update, merge", passive_deletes="all")
+    comments: Mapped[list["OrderComment"]] = relationship(back_populates="order", cascade="save-update, merge", passive_deletes="all")
     tasks: Mapped[list["Task"]] = relationship(back_populates="order")
-    invoices: Mapped[list["Invoice"]] = relationship(back_populates="order")
+    invoices: Mapped[list["Invoice"]] = relationship(back_populates="order", foreign_keys="Invoice.order_id")
 
-class OrderLine(Base):
+class OrderLine(OrgScoped, Base):
     __tablename__ = "order_lines"
+    __table_args__ = (CheckConstraint(_one_of("line_role", ("item", "giftcard", "coupon", "loyalty")),
+                                      name="line_role_valid"),)   # FIN-03 (w4s01)
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))   # DB-02: its own shop, filled from the parent (tenancy.ORG_PARENTS)
     order_id: Mapped[str] = mapped_column(String, ForeignKey("orders.id"), index=True)
     line_type: Mapped[str] = mapped_column(String(20))  # labour|part|fee
     ref_id: Mapped[Optional[str]] = mapped_column(String)
     description: Mapped[str] = mapped_column(String(500))
-    qty: Mapped[float] = mapped_column(Float, default=1.0)
-    unit_price: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
-    cost_price: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
+    qty: Mapped[float] = mapped_column(Money(14, 4), default=1.0)
+    unit_price: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
+    cost_price: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
     kind: Mapped[Optional[str]] = mapped_column(String(20))  # service|product|custom|membership
     technician_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"), index=True)
     # Memberships: set by the server only, when a plan covers or discounts this line (the
     # selling line of a plan carries it too). Never accepted from the client.
-    membership_id: Mapped[Optional[str]] = mapped_column(String, index=True)
-    work_share: Mapped[float] = mapped_column(Float, default=1.0)  # for split lines (0.5/0.5)
+    membership_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("memberships.id", ondelete="SET NULL"), index=True)
+    work_share: Mapped[float] = mapped_column(Money(9, 4), default=1.0)  # for split lines (0.5/0.5)
     # 144av #2 — flat-rate/estimated labour hours we bill, to compare against actual clocked time.
     booked_hours: Mapped[float] = mapped_column(Float, default=0.0)
     # 144av #3 — split one service across techs: [{"employee_id": "...", "share": 0.5}, ...].
     # When set it overrides technician_id/work_share for payroll + time attribution.
     co_technicians: Mapped[Optional[list]] = mapped_column(JSON, default=list)
-    pending_stock: Mapped[float] = mapped_column(Float, default=0.0)  # qty added without deduction
+    pending_stock: Mapped[float] = mapped_column(Money(14, 4), default=0.0)  # qty added without deduction
     warranty_days: Mapped[int] = mapped_column(Integer, default=0)  # per-line client warranty (Phase E)
-    discount: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
+    discount: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
     discount_type: Mapped[str] = mapped_column(String(10), default="pct")  # pct|fixed
     discount_paid_by: Mapped[str] = mapped_column(String(10), default="client")  # client|company
     # Who set the discount (stamped by backend/db/actors.py on every path); feeds Tekly Sense Watchdog.
     discount_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"), index=True)
     tax_id: Mapped[Optional[str]] = mapped_column(String)
-    tax_rate: Mapped[float] = mapped_column(Float, default=0.0)
+    tax_rate: Mapped[float] = mapped_column(Money(9, 4), default=0.0)
     tax_mode: Mapped[str] = mapped_column(String(10), default="imposed")  # included|imposed
-    total: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
-    order: Mapped["Order"] = relationship(back_populates="lines")
+    total: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
+    order: Mapped["Order"] = relationship(back_populates="lines", foreign_keys=[order_id])
     # Several items per job: which of the job's items this line is for (null = the whole job).
     order_item_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("order_items.id"), index=True)
     # Kits print as one line (kit1p01). A kit still explodes into these real lines (money, stock,
@@ -767,9 +911,47 @@ class OrderLine(Base):
     bundle_group_id: Mapped[Optional[str]] = mapped_column(String(36), index=True)
     bundle_name: Mapped[Optional[str]] = mapped_column(String(200))
     bundle_print_mode: Mapped[Optional[str]] = mapped_column(String(20))  # itemized|one_line|one_line_includes
-    bundle_price_locked: Mapped[Optional[float]] = mapped_column(Numeric(12, 2, asdecimal=False))
-    bundle_qty: Mapped[Optional[float]] = mapped_column(Float)
-    bundle_std_price: Mapped[Optional[float]] = mapped_column(Numeric(12, 2, asdecimal=False))
+    bundle_price_locked: Mapped[Optional[float]] = mapped_column(Money(12, 2))
+    bundle_qty: Mapped[Optional[float]] = mapped_column(Money(14, 4))
+    bundle_std_price: Mapped[Optional[float]] = mapped_column(Money(12, 2))
+    # dbi03: when the line was added. A job's lines are read in this order (Order.lines), with id as
+    # the tiebreak; before, they came back in whatever order the database chose. The server default
+    # stamps lines inserted by code that doesn't know the column (the previous image).
+    created_at: Mapped[Optional[datetime]] = mapped_column(DateTime, default=_now,
+                                                           server_default=text("CURRENT_TIMESTAMP"))
+    # w4i01 (INV-02): the cost layers this line drew and still holds, {"layers": [{"batch_id",
+    # "location_id", "qty"}, ...]} in draw order, so giving units back refills exactly those layers
+    # (services/stock_consume). Null on lines drawn before it existed (they restore newest-first).
+    stock_draws: Mapped[Optional[dict]] = mapped_column(JSON)
+    # FIN-03 (w4s01): what the line is. 'item' = work, parts, fees, discounts; 'giftcard' / 'coupon' /
+    # 'loyalty' = a redemption (a negative line plus a ledger row or a coupon use), which only the
+    # redeem endpoints write, so a hand-typed "Coupon X" line is never mistaken for one. Nullable
+    # until the contract release: on Postgres a line the previous image inserts (NULL) gets its role
+    # from the old description rule (trigger fill_line_role); the app treats NULL as 'item'.
+    line_role: Mapped[Optional[str]] = mapped_column(String(10), default="item")
+
+
+ORDER_LINE_ROLES = ("item", "giftcard", "coupon", "loyalty")
+REDEMPTION_ROLES = ("giftcard", "coupon", "loyalty")
+# w4s01's bridge for the previous image (Postgres only; dropped in the contract release). c1a3: the
+# card is matched by its code hash (services/giftcards.code_hash), the same sha256 in SQL.
+ORDER_LINE_PG_TRIGGERS = [
+    "CREATE OR REPLACE FUNCTION fill_line_role() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.line_role IS "
+    "NULL THEN NEW.line_role := CASE WHEN NEW.line_type = 'fee' AND coalesce(NEW.kind, 'custom') = 'custom' AND "
+    "(coalesce(NEW.total, 0) < 0 OR coalesce(NEW.unit_price, 0) < 0) AND substr(NEW.description, 1, 10) = "
+    "'Gift card ' THEN 'giftcard' WHEN NEW.line_type = 'fee' AND coalesce(NEW.kind, 'custom') = 'custom' AND "
+    "(coalesce(NEW.total, 0) < 0 OR coalesce(NEW.unit_price, 0) < 0) AND substr(NEW.description, 1, 7) = "
+    "'Coupon ' THEN 'coupon' WHEN NEW.line_type = 'fee' AND coalesce(NEW.kind, 'custom') = 'custom' AND "
+    "(coalesce(NEW.total, 0) < 0 OR coalesce(NEW.unit_price, 0) < 0) AND substr(NEW.description, 1, 16) = "
+    "'Loyalty points (' THEN 'loyalty' ELSE 'item' END; IF NEW.line_role = 'giftcard' AND NEW.ref_id IS NULL "
+    "THEN NEW.ref_id := (SELECT g.id FROM gift_cards g WHERE g.org_id = NEW.org_id AND g.code_hash = "
+    "encode(sha256(convert_to(NEW.org_id || ':' || regexp_replace(upper(substr(NEW.description, 11)), "
+    "'[[:space:]-]', '', 'g'), 'UTF8')), 'hex')); END IF; END IF; RETURN NEW; END $$",
+    "DROP TRIGGER IF EXISTS fill_line_role ON order_lines",
+    "CREATE TRIGGER fill_line_role BEFORE INSERT ON order_lines FOR EACH ROW EXECUTE FUNCTION fill_line_role()",
+]
+for _sql in ORDER_LINE_PG_TRIGGERS:
+    event.listen(OrderLine.__table__, "after_create", DDL(_sql).execute_if(dialect="postgresql"))
 
 
 class OrderItem(OrgScoped, Base):
@@ -784,8 +966,8 @@ class OrderItem(OrgScoped, Base):
     __tablename__ = "order_items"
     __table_args__ = (UniqueConstraint("order_id", "asset_id", name="uq_order_items_order_asset"),)
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
-    order_id: Mapped[str] = mapped_column(String, ForeignKey("orders.id"), index=True)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
+    order_id: Mapped[str] = mapped_column(String, ForeignKey("orders.id"))
     asset_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("devices.id"), index=True)
     label: Mapped[Optional[str]] = mapped_column(String(200))     # for items with no asset record
     complaint: Mapped[Optional[str]] = mapped_column(Text)
@@ -797,9 +979,10 @@ class OrderItem(OrgScoped, Base):
 # 144df — the legacy JSON JobKit model was retired; the Bundle engine (relabelled "Job Kit" in the UI)
 # is now the single job-kit concept. Its table is dropped by migration jk144df01.
 
-class OrderStatusLog(Base):
+class OrderStatusLog(OrgScoped, Base):
     __tablename__ = "order_status_logs"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)   # DB-02: its own shop, filled from the parent (tenancy.ORG_PARENTS)
     order_id: Mapped[str] = mapped_column(String, ForeignKey("orders.id"), index=True)
     from_status: Mapped[Optional[str]] = mapped_column(String(50))
     to_status: Mapped[str] = mapped_column(String(50))
@@ -810,9 +993,10 @@ class OrderStatusLog(Base):
     client: Mapped[Optional[str]] = mapped_column(String(32), default=current_client)
     order: Mapped["Order"] = relationship(back_populates="status_logs")
 
-class OrderComment(Base):
+class OrderComment(OrgScoped, Base):
     __tablename__ = "order_comments"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)   # DB-02: its own shop, filled from the parent (tenancy.ORG_PARENTS)
     order_id: Mapped[str] = mapped_column(String, ForeignKey("orders.id"), index=True)
     author_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
     body: Mapped[str] = mapped_column(Text)
@@ -830,10 +1014,10 @@ class Bundle(OrgScoped, Base):
     on the order, auto-deducting component stock (Orderry Bundles)."""
     __tablename__ = "bundles"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
     name: Mapped[str] = mapped_column(String(200))
     price_mode: Mapped[str] = mapped_column(String(10), default="sum")  # sum|fixed
-    price: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)            # used when fixed
+    price: Mapped[float] = mapped_column(Money(12, 2), default=0.0)            # used when fixed
     category_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("categories.id"), index=True)  # 144ax
     # How the kit prints for the customer: itemized (default) | one_line | one_line_includes.
     print_mode: Mapped[Optional[str]] = mapped_column(String(20), default="itemized", server_default="itemized")
@@ -841,13 +1025,14 @@ class Bundle(OrgScoped, Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
 
 
-class BundleComponent(Base):
+class BundleComponent(OrgScoped, Base):
     __tablename__ = "bundle_components"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)   # DB-02: its own shop, filled from the parent (tenancy.ORG_PARENTS)
     bundle_id: Mapped[str] = mapped_column(String, ForeignKey("bundles.id"), index=True)
     ref_type: Mapped[str] = mapped_column(String(10))  # service|product
     ref_id: Mapped[str] = mapped_column(String)
-    qty: Mapped[float] = mapped_column(Float, default=1.0)
+    qty: Mapped[float] = mapped_column(Money(14, 4), default=1.0)
     # 144db — device-aware kit: when True, this product slot resolves at apply-time to the in-category
     # part that fits the work order's device (the configured ref_id is the fallback / default).
     device_variant: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -860,7 +1045,7 @@ class Appointment(OrgScoped, Base):
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
     location_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("locations.id"))
-    client_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("clients.id"))
+    client_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("clients.id"), index=True)
     client_name: Mapped[Optional[str]] = mapped_column(String(200))
     service_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("services.id"))
     # 144dr — appointments without an assignee: take the request first, assign the tech
@@ -894,7 +1079,7 @@ class ChatThread(OrgScoped, Base):
     channel: Mapped[str] = mapped_column(String(20), default="whatsapp")  # whatsapp|sms|email
     contact_phone: Mapped[Optional[str]] = mapped_column(String(160), index=True)  # C4: phone, email or social id
     contact_name: Mapped[Optional[str]] = mapped_column(String(200))
-    client_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("clients.id"))
+    client_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("clients.id"), index=True)
     lead_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("leads.id"))
     order_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("orders.id"), index=True)  # Build 81: chat → work order
     last_message_at: Mapped[Optional[datetime]] = mapped_column(DateTime, index=True)
@@ -909,10 +1094,11 @@ class ChatThread(OrgScoped, Base):
     __table_args__ = (Index("ix_chat_threads_org_status", "org_id", "is_spam", "status"),)
 
 
-class ChatMessage(Base):
+class ChatMessage(OrgScoped, Base):
     __tablename__ = "chat_messages"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    thread_id: Mapped[str] = mapped_column(String, ForeignKey("chat_threads.id"), index=True)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)   # DB-02: its own shop, filled from the parent (tenancy.ORG_PARENTS)
+    thread_id: Mapped[str] = mapped_column(String, ForeignKey("chat_threads.id"))
     direction: Mapped[str] = mapped_column(String(5))  # in|out
     body: Mapped[str] = mapped_column(Text)
     author_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
@@ -944,17 +1130,17 @@ class Part(OrgScoped, Base):
     description: Mapped[Optional[str]] = mapped_column(Text)  # 144av: product description (form)
     default_supplier_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("suppliers.id", ondelete="SET NULL"))  # 144av; 144ep: supplier mirror can be removed -> clear the preference
     category: Mapped[Optional[str]] = mapped_column(String(100))
-    cost_price: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
-    avg_cost: Mapped[float] = mapped_column(Numeric(12, 4, asdecimal=False), default=0.0)  # weighted moving-average cost
-    sell_price: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)   # store / counter price
-    repair_price: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)  # 144bk: price when used on a work order (0 = fall back to sell_price)
+    cost_price: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
+    avg_cost: Mapped[float] = mapped_column(Money(12, 4), default=0.0)  # weighted moving-average cost
+    sell_price: Mapped[float] = mapped_column(Money(12, 2), default=0.0)   # store / counter price
+    repair_price: Mapped[float] = mapped_column(Money(12, 2), default=0.0)  # 144bk: price when used on a work order (0 = fall back to sell_price)
     uom: Mapped[str] = mapped_column(String(10), default="pcs")  # pcs|m|kg|l|hr|set
     barcode: Mapped[Optional[str]] = mapped_column(String(100))
     warranty_days: Mapped[int] = mapped_column(Integer, default=0)  # client warranty (Phase E)
     supplier_warranty_days: Mapped[int] = mapped_column(Integer, default=0)
     min_stock: Mapped[int] = mapped_column(Integer, default=0)
     # build 144aa: default quantity to reorder when raising a PO for this product
-    min_order_qty: Mapped[float] = mapped_column(Float, default=0)
+    min_order_qty: Mapped[float] = mapped_column(Money(14, 4), default=0)
     # build 144bo: one-shot low-stock alert dedupe — set True when a low-stock alert fires,
     # reset False when a receipt lifts on-hand back above min_stock ("once until restocked").
     low_stock_alerted: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -974,7 +1160,7 @@ class Part(OrgScoped, Base):
     weight: Mapped[Optional[float]] = mapped_column(Float)              # kg
     dimensions: Mapped[Optional[str]] = mapped_column(String(60))       # "LxWxH" cm
     image_data: Mapped[Optional[str]] = mapped_column(Text)
-    image_blob_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("media_blobs.id"))            # data URL / base64 thumbnail
+    image_blob_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("media_blobs.id"), index=True)  # N1: the file guard looks photos up by it
     # ── variants (sizes/colors/configs): a variant is a Part whose parent_id points to the base product ──
     parent_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("parts.id"), index=True)
     variant_attrs: Mapped[Optional[dict]] = mapped_column(JSON)         # {"Size":"L","Color":"Red"}
@@ -982,8 +1168,8 @@ class Part(OrgScoped, Base):
     custom_data: Mapped[Optional[dict]] = mapped_column(JSON, default=dict)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
-    stock_levels: Mapped[list["StockLevel"]] = relationship(back_populates="part")
-    movements: Mapped[list["StockMovement"]] = relationship(back_populates="part")
+    stock_levels: Mapped[list["StockLevel"]] = relationship(back_populates="part", foreign_keys="StockLevel.part_id")
+    movements: Mapped[list["StockMovement"]] = relationship(back_populates="part", foreign_keys="StockMovement.part_id")
 
 
 class Service(OrgScoped, Base):
@@ -991,15 +1177,15 @@ class Service(OrgScoped, Base):
     Unlike Parts, services carry no stock; they are pure labor revenue."""
     __tablename__ = "services"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
     name: Mapped[str] = mapped_column(String(300))
     description: Mapped[str] = mapped_column(String(2000), default="")     # 144ee
     category: Mapped[Optional[str]] = mapped_column(String(100))  # legacy free-text label
     category_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("categories.id"), index=True)  # 144bu: shared category tree
     is_labor: Mapped[bool] = mapped_column(Boolean, default=False)         # 144ee: Labor vs Service (Orderry type)
     unit: Mapped[str] = mapped_column(String(24), default="pc")            # 144ee: unit of measurement
-    price: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
-    cost_price: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
+    price: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
+    cost_price: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
     duration_min: Mapped[int] = mapped_column(Integer, default=60)  # drives appointment slot length
     # 144ax G3 — flat-rate labour: bill the booked (standard) hours × this price-as-hourly-rate
     # rather than a flat qty×price. When on, adding the service sets the line qty = booked hours.
@@ -1017,7 +1203,7 @@ class SavedFilter(OrgScoped, Base):
     """A saved work-order filter combination. Private unless shared with all staff."""
     __tablename__ = "saved_filters"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
     employee_id: Mapped[str] = mapped_column(String, ForeignKey("employees.id"))
     name: Mapped[str] = mapped_column(String(150))
     params: Mapped[dict] = mapped_column(JSON, default=dict)
@@ -1030,8 +1216,8 @@ class UserPref(OrgScoped, Base):
     (e.g. list column layout + saved views). One row per (employee, key)."""
     __tablename__ = "user_prefs"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
-    employee_id: Mapped[str] = mapped_column(String, ForeignKey("employees.id"), index=True)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    employee_id: Mapped[str] = mapped_column(String, ForeignKey("employees.id"))
     pref_key: Mapped[str] = mapped_column(String(120))
     value: Mapped[dict] = mapped_column(JSON, default=dict)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
@@ -1087,7 +1273,7 @@ class PlatformAdmin(Base):
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     # Admin panel sprint 1
-    role_id: Mapped[Optional[str]] = mapped_column(String, index=True)       # admin_roles.id; none = owner (legacy)
+    role_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("admin_roles.id"), index=True)       # admin_roles.id; none = owner (legacy)
     token_version: Mapped[int] = mapped_column(Integer, default=0)           # bump = every session ends
     mfa_secret: Mapped[Optional[str]] = mapped_column(Text)                  # encrypted at rest (crypto.encrypt)
     mfa_recovery: Mapped[Optional[str]] = mapped_column(Text)                # JSON of hashed single-use codes
@@ -1153,11 +1339,11 @@ class AdminActionLog(Base):
     __tablename__ = "admin_action_log"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     at: Mapped[datetime] = mapped_column(DateTime, default=_now, index=True)
-    admin_id: Mapped[Optional[str]] = mapped_column(String, index=True)
+    admin_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("platform_admins.id", ondelete="SET NULL"), index=True)
     admin_email: Mapped[Optional[str]] = mapped_column(String(200))
     action: Mapped[str] = mapped_column(String(60), index=True)
     outcome: Mapped[str] = mapped_column(String(20), default="allowed")    # allowed|refused|requested
-    org_id: Mapped[Optional[str]] = mapped_column(String, index=True)
+    org_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("organisations.id", ondelete="SET NULL"), index=True)
     target: Mapped[Optional[str]] = mapped_column(String(120))
     before: Mapped[Optional[dict]] = mapped_column(JSON)
     after: Mapped[Optional[dict]] = mapped_column(JSON)
@@ -1192,8 +1378,8 @@ class AdminApprovalRequest(OrgScoped, Base):
     """An action over someone's limit, waiting for the owner (e.g. a 30% discount)."""
     __tablename__ = "admin_approval_requests"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    requester_id: Mapped[str] = mapped_column(String, index=True)
-    org_id: Mapped[str] = mapped_column(String, index=True)
+    requester_id: Mapped[str] = mapped_column(String, ForeignKey("platform_admins.id"), index=True)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
     action: Mapped[str] = mapped_column(String(40))
     payload: Mapped[Optional[dict]] = mapped_column(JSON)
     reason: Mapped[Optional[str]] = mapped_column(String(500))
@@ -1208,8 +1394,8 @@ class AdminShopNote(OrgScoped, Base):
     """A note on a shop's admin timeline (call notes, emails sent, contact)."""
     __tablename__ = "admin_shop_notes"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, index=True)
-    admin_id: Mapped[Optional[str]] = mapped_column(String)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    admin_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("platform_admins.id", ondelete="SET NULL"))
     kind: Mapped[str] = mapped_column(String(20), default="note")       # note|call|email
     body: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
@@ -1219,10 +1405,10 @@ class AdminAssignmentLog(OrgScoped, Base):
     """Who a shop was handed from and to (sales → account manager, someone leaving)."""
     __tablename__ = "admin_assignment_log"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, index=True)
-    from_admin_id: Mapped[Optional[str]] = mapped_column(String)
-    to_admin_id: Mapped[Optional[str]] = mapped_column(String)
-    by_admin_id: Mapped[Optional[str]] = mapped_column(String)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    from_admin_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("platform_admins.id", ondelete="SET NULL"))
+    to_admin_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("platform_admins.id", ondelete="SET NULL"))
+    by_admin_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("platform_admins.id", ondelete="SET NULL"))
     reason: Mapped[Optional[str]] = mapped_column(String(300))
     at: Mapped[datetime] = mapped_column(DateTime, default=_now)
 
@@ -1233,7 +1419,7 @@ class PlatformCoupon(Base):
     __tablename__ = "platform_coupons"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     code: Mapped[str] = mapped_column(String(40), unique=True, index=True)
-    percent: Mapped[float] = mapped_column(Float, default=0.0)
+    percent: Mapped[float] = mapped_column(Money(9, 4), default=0.0)
     plan: Mapped[Optional[str]] = mapped_column(String(50))    # null = any plan
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     expires_at: Mapped[Optional[date]] = mapped_column(Date)
@@ -1256,9 +1442,9 @@ class Tax(OrgScoped, Base):
     extracted for reporting) or imposed (added on top, shown to customer)."""
     __tablename__ = "taxes"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
     name: Mapped[str] = mapped_column(String(100))
-    rate: Mapped[float] = mapped_column(Float, default=0.0)   # percent
+    rate: Mapped[float] = mapped_column(Money(9, 4), default=0.0)   # percent
     mode: Mapped[str] = mapped_column(String(10), default="imposed")  # included|imposed (aka inclusive|exclusive)
     code: Mapped[Optional[str]] = mapped_column(String(40))               # tax code (e.g. VAT reg)
     name_for_document: Mapped[Optional[str]] = mapped_column(String(100)) # print label if different from name
@@ -1289,7 +1475,7 @@ class ProductBarcode(OrgScoped, Base):
     part: Mapped["Part"] = relationship()     # many-to-one only: orders the insert after a new product
 
 
-class StockLevel(Base):
+class StockLevel(OrgScoped, Base):
     """On-hand for one product in one place. ii144a: a row is keyed (product, location, bin) — one row
     per bin, plus one unbinned row per (location, warehouse tag). Read and write it only through
     services/stock_rows.py, which sums and draws across a location's rows."""
@@ -1299,33 +1485,41 @@ class StockLevel(Base):
                             sqlite_where=text("bin_id IS NOT NULL"), postgresql_where=text("bin_id IS NOT NULL")),
                       Index("uq_stock_levels_part_loc_unbinned", "part_id", "location_id",
                             text("coalesce(warehouse_id, '')"), unique=True,
-                            sqlite_where=text("bin_id IS NULL"), postgresql_where=text("bin_id IS NULL")))
+                            sqlite_where=text("bin_id IS NULL"), postgresql_where=text("bin_id IS NULL")),
+                      # Audit DB-07: on-hand and held can't go below zero (draw() is guarded; this is
+                      # the backstop for any other writer).
+                      CheckConstraint(f"qty_available >= -{STOCK_DUST}", name="qty_available_nonneg"),
+                      CheckConstraint(f"qty_reserved >= -{STOCK_DUST}", name="qty_reserved_nonneg"))
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)   # DB-02: its own shop, filled from the parent (tenancy.ORG_PARENTS)
     part_id: Mapped[str] = mapped_column(String, ForeignKey("parts.id"))
-    location_id: Mapped[str] = mapped_column(String, ForeignKey("locations.id"))
+    location_id: Mapped[str] = mapped_column(String, ForeignKey("locations.id"), index=True)
     warehouse_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("warehouses.id"), index=True)  # Build 84
     bin_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("storage_bins.id"), index=True)  # micro-location
-    qty_available: Mapped[float] = mapped_column(Float, default=0.0)
-    qty_reserved: Mapped[float] = mapped_column(Float, default=0.0)
-    part: Mapped["Part"] = relationship(back_populates="stock_levels")
-    location: Mapped["Location"] = relationship(back_populates="stock_levels")
+    qty_available: Mapped[float] = mapped_column(Money(14, 4), default=0.0)
+    qty_reserved: Mapped[float] = mapped_column(Money(14, 4), default=0.0)
+    part: Mapped["Part"] = relationship(back_populates="stock_levels", foreign_keys=[part_id])
+    location: Mapped["Location"] = relationship(back_populates="stock_levels", foreign_keys=[location_id])
 
-class StockMovement(Base):
+class StockMovement(OrgScoped, Base):
     __tablename__ = "stock_movements"
-    __table_args__ = (Index("ix_stock_movements_part_created", "part_id", "created_at"),)   # phase 4 perf: hot lookup path
+    __table_args__ = (Index("ix_stock_movements_part_created", "part_id", "created_at"),   # phase 4 perf: hot lookup path
+                      # PERF-09: a shop's movement feed, newest first
+                      Index("ix_stock_movements_org_id_created_at", "org_id", "created_at"))
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))   # DB-02: its own shop, filled from the parent (tenancy.ORG_PARENTS)
     part_id: Mapped[str] = mapped_column(String, ForeignKey("parts.id"))
     location_id: Mapped[str] = mapped_column(String, ForeignKey("locations.id"), index=True)
     warehouse_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("warehouses.id"), index=True)  # Build 84
     bin_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("storage_bins.id"), index=True)  # source/target bin
     movement_type: Mapped[str] = mapped_column(String(30))  # receive|use|return|writeoff|transfer
-    qty: Mapped[float] = mapped_column(Float)
-    unit_cost: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)  # batch cost price for this movement
+    qty: Mapped[float] = mapped_column(Money(14, 4))
+    unit_cost: Mapped[float] = mapped_column(Money(12, 2), default=0.0)  # batch cost price for this movement
     ref_id: Mapped[Optional[str]] = mapped_column(String)
     ref_type: Mapped[Optional[str]] = mapped_column(String(50))
-    created_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
+    created_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
-    part: Mapped["Part"] = relationship(back_populates="movements")
+    part: Mapped["Part"] = relationship(back_populates="movements", foreign_keys=[part_id])
 
 class TelephonyConfig(OrgScoped, Base):
     """B7: per-org telephony/VoIP settings. Provider-agnostic; a simulated
@@ -1360,7 +1554,7 @@ class Taggable(OrgScoped, Base):
     __tablename__ = "taggables"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
-    tag_id: Mapped[str] = mapped_column(String, ForeignKey("tags.id"), index=True)
+    tag_id: Mapped[str] = mapped_column(String, ForeignKey("tags.id"))
     entity_type: Mapped[str] = mapped_column(String(20), index=True)  # contact|order|chat
     entity_id: Mapped[str] = mapped_column(String, index=True)
     __table_args__ = (UniqueConstraint("tag_id", "entity_type", "entity_id", name="uq_taggable"),)
@@ -1369,13 +1563,13 @@ class Taggable(OrgScoped, Base):
 class Supplier(OrgScoped, Base):
     __tablename__ = "suppliers"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
     name: Mapped[str] = mapped_column(String(200))
     contact_name: Mapped[Optional[str]] = mapped_column(String(200))
     phone: Mapped[Optional[str]] = mapped_column(String(50))
     email: Mapped[Optional[str]] = mapped_column(String(200))
     lead_days: Mapped[int] = mapped_column(Integer, default=3)
-    balance: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)  # what we owe the supplier (credit)
+    balance: Mapped[float] = mapped_column(Money(12, 2), default=0.0)  # what we owe the supplier (credit)
     currency: Mapped[str] = mapped_column(String(8), default="₹")
     # Build 114: link back to the unified Contact (Client) this supplier mirrors, so a
     # contact marked "supplier" and a PO-facing Supplier row stay in sync.
@@ -1388,7 +1582,8 @@ class PurchaseOrder(OrgScoped, Base):
     # second shop's first PO-00001 a 500.
     __table_args__ = (UniqueConstraint("org_id", "po_number", name="uq_purchase_orders_org_number"),)
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    # NOT NULL since dbi01 (audit DB-14); uq_purchase_orders_org_number leads with it.
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), nullable=False)
     supplier_id: Mapped[str] = mapped_column(String, ForeignKey("suppliers.id"))
     location_id: Mapped[str] = mapped_column(String, ForeignKey("locations.id"))
     po_number: Mapped[str] = mapped_column(String(50))
@@ -1399,16 +1594,16 @@ class PurchaseOrder(OrgScoped, Base):
     workflow_status: Mapped[Optional[str]] = mapped_column(String(50))
     # 144ap — landed cost: how much freight/charges has already been capitalised into the
     # cost of received units, so a later freight bill only applies the *delta* (recost).
-    freight_capitalised: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
+    freight_capitalised: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
     # 144ar — how PO charges are spread across lines when capitalised into landed cost:
     # value (default, cost-weighted) | qty (per unit) | weight (per kg, uses Part.weight).
     alloc_basis: Mapped[str] = mapped_column(String(10), default="value")
     # 144ar — per-shipment freight already capitalised at receive time (freight billed WITH a
     # partial delivery), tracked separately from PO-level charge recost above.
-    shipment_freight: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
-    total: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
+    shipment_freight: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
+    total: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
     on_credit: Mapped[bool] = mapped_column(Boolean, default=False)  # buy on credit → adds to supplier balance
-    received_cost: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)  # cost of goods actually received
+    received_cost: Mapped[float] = mapped_column(Money(12, 2), default=0.0)  # cost of goods actually received
     expected_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     ordered_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     received_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
@@ -1417,10 +1612,10 @@ class PurchaseOrder(OrgScoped, Base):
     supplier_invoice_date: Mapped[Optional[date]] = mapped_column(Date)
     # Build 144aac — three-way match: the amount the supplier actually billed us, matched
     # against what we ordered and what we received.
-    supplier_invoice_total: Mapped[Optional[float]] = mapped_column(Numeric(12, 2, asdecimal=False))
+    supplier_invoice_total: Mapped[Optional[float]] = mapped_column(Money(12, 2))
     # Build 144aj — the supplier's invoice PDF/image, stored as a media blob (evidence for
     # the three-way match).
-    supplier_invoice_blob_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("media_blobs.id"))
+    supplier_invoice_blob_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("media_blobs.id"), index=True)
     supplier_invoice_name: Mapped[Optional[str]] = mapped_column(String(200))
     notes: Mapped[Optional[str]] = mapped_column(Text)
     # optional, customizable charges: [{"label": "Shipping", "amount": 12.5}, ...]
@@ -1429,48 +1624,51 @@ class PurchaseOrder(OrgScoped, Base):
     charges_to_cost: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     supplier: Mapped["Supplier"] = relationship(back_populates="purchase_orders")
-    lines: Mapped[list["POLine"]] = relationship(back_populates="po", cascade="all, delete-orphan")
+    lines: Mapped[list["POLine"]] = relationship(back_populates="po", cascade="save-update, merge", passive_deletes="all")   # DB-12
 
-class POLine(Base):
+class POLine(OrgScoped, Base):
     __tablename__ = "po_lines"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)   # DB-02: its own shop, filled from the parent (tenancy.ORG_PARENTS)
     po_id: Mapped[str] = mapped_column(String, ForeignKey("purchase_orders.id"), index=True)
     part_id: Mapped[str] = mapped_column(String, ForeignKey("parts.id"), index=True)
-    qty_ordered: Mapped[float] = mapped_column(Float, default=1.0)
-    qty_received: Mapped[float] = mapped_column(Float, default=0.0)
-    unit_cost: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
+    qty_ordered: Mapped[float] = mapped_column(Money(14, 4), default=1.0)
+    qty_received: Mapped[float] = mapped_column(Money(14, 4), default=0.0)
+    unit_cost: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
     po: Mapped["PurchaseOrder"] = relationship(back_populates="lines")
 
 # ─────────────────────────────────────────────
 # FINANCE
 # ─────────────────────────────────────────────
-    reserved_order_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("orders.id"))  # Build 94
+    reserved_order_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("orders.id"), index=True)  # Build 94
 
 class Invoice(OrgScoped, Base):
     __tablename__ = "invoices"
     # Invoices list: filter org_id, sort created_at DESC. One invoice number per shop (migration
     # ls144r4; scripts/find_duplicate_invoice_numbers.py finds legacy clashes).
     __table_args__ = (Index("ix_invoices_org_created", "org_id", "created_at"),
-                      UniqueConstraint("org_id", "invoice_number", name="uq_invoices_org_number"))
+                      UniqueConstraint("org_id", "invoice_number", name="uq_invoices_org_number"),
+                      CheckConstraint(f"amount_paid > -{MONEY_DUST}", name="amount_paid_nonneg"),   # DB-07
+                      CheckConstraint(f"credited > -{MONEY_DUST}", name="credited_nonneg"))
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     invoice_number: Mapped[str] = mapped_column(String(50))
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
     order_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("orders.id"), index=True)
     client_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("clients.id"), index=True)
     # 144dr — invoice loop. payer_client_id lets the bill go to a different party
     # (B2B / insurance / fleet); display_mode controls line grouping on the doc.
-    payer_client_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("clients.id"))
+    payer_client_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("clients.id"), index=True)
     display_mode: Mapped[str] = mapped_column(String(12), default="detailed")  # detailed|simplified|one_line
     comment: Mapped[str] = mapped_column(String(1000), default="")              # 144ed: free-text note (Orderry parity)
     auto_drafted: Mapped[bool] = mapped_column(Boolean, default=False)          # created by the on-close automation
     status: Mapped[str] = mapped_column(String(30), default="draft")
-    subtotal: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
-    discount: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
-    tax: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
-    total: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
-    amount_paid: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
+    subtotal: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
+    discount: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
+    tax: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
+    total: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
+    amount_paid: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
     # opb — sum of ISSUED credit notes linked to this invoice; balance due = total − paid − credited.
-    credited: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0, server_default="0")
+    credited: Mapped[float] = mapped_column(Money(12, 2), default=0.0, server_default="0")
     legal_entity_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("legal_entities.id"))
     issued_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     due_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
@@ -1484,13 +1682,14 @@ class Invoice(OrgScoped, Base):
     einvoice_issued_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     einvoice_xml: Mapped[Optional[str]] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
-    order: Mapped[Optional["Order"]] = relationship(back_populates="invoices")
+    order: Mapped[Optional["Order"]] = relationship(back_populates="invoices", foreign_keys=[order_id])
     client: Mapped[Optional["Client"]] = relationship(back_populates="invoices", foreign_keys=[client_id])
-    payments: Mapped[list["Payment"]] = relationship(back_populates="invoice")
+    payments: Mapped[list["Payment"]] = relationship(back_populates="invoice", foreign_keys="Payment.invoice_id")
+    # Audit DB-12: no delete cascade onto money rows (see Order.lines); lines are removed explicitly.
     order_links: Mapped[list["InvoiceOrder"]] = relationship(
-        back_populates="invoice", cascade="all, delete-orphan")
+        back_populates="invoice", cascade="save-update, merge", passive_deletes="all")
     lines: Mapped[list["InvoiceLine"]] = relationship(
-        cascade="all, delete-orphan")  # 144ed: free-form invoice lines
+        foreign_keys="InvoiceLine.invoice_id", cascade="save-update, merge", passive_deletes="all")  # 144ed: free-form invoice lines
 
 class DocumentSignature(OrgScoped, Base):
     """144ig — tamper-evident client e-signature on a document (estimate OR work order).
@@ -1510,7 +1709,7 @@ class DocumentSignature(OrgScoped, Base):
     signer_name: Mapped[Optional[str]] = mapped_column(String(200))
     signature_png: Mapped[Optional[str]] = mapped_column(Text)              # drawn signature data URL
     doc_hash: Mapped[Optional[str]] = mapped_column(String(64))             # sha256 of doc snapshot
-    doc_total: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
+    doc_total: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
     currency_code: Mapped[Optional[str]] = mapped_column(String(3))
     signer_ip: Mapped[Optional[str]] = mapped_column(String(64))
     user_agent: Mapped[Optional[str]] = mapped_column(String(300))
@@ -1529,9 +1728,9 @@ class EstimateRevision(OrgScoped, Base):
     order_id: Mapped[str] = mapped_column(String, ForeignKey("orders.id"), index=True)
     revision: Mapped[int] = mapped_column(Integer, default=1)
     lines: Mapped[Optional[list]] = mapped_column(JSON, default=list)
-    total: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
+    total: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
     valid_until: Mapped[Optional[date]] = mapped_column(Date)
-    deposit_amount: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
+    deposit_amount: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
     decision: Mapped[Optional[str]] = mapped_column(String(20))       # approved | declined | None (not answered)
     decline_reason: Mapped[Optional[str]] = mapped_column(Text)
     skipped: Mapped[Optional[list]] = mapped_column(JSON, default=list)   # lines the customer left out
@@ -1541,44 +1740,64 @@ class EstimateRevision(OrgScoped, Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
 
 
-class InvoiceOrder(Base):
+class InvoiceOrder(OrgScoped, Base):
     """Build 144du — an invoice can bill several work orders (Orderry parity).
     order_id on Invoice stays the primary/first order for back-compat; this link
     table carries every order the invoice covers, including the primary."""
     __tablename__ = "invoice_orders"
     __table_args__ = (UniqueConstraint("invoice_id", "order_id", name="uq_invoice_order"),)
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    invoice_id: Mapped[str] = mapped_column(String, ForeignKey("invoices.id"), index=True)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)   # DB-02: its own shop, filled from the parent (tenancy.ORG_PARENTS)
+    invoice_id: Mapped[str] = mapped_column(String, ForeignKey("invoices.id"))
     order_id: Mapped[str] = mapped_column(String, ForeignKey("orders.id"), index=True)
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
     invoice: Mapped["Invoice"] = relationship(back_populates="order_links")
 
-class Payment(Base):
+class Payment(OrgScoped, Base):
     __tablename__ = "payments"
-    __table_args__ = (Index("ix_payments_paid_at", "paid_at"),)   # phase 4 perf: hot lookup path
+    __table_args__ = (Index("ix_payments_paid_at", "paid_at"),   # phase 4 perf: hot lookup path
+                      # PERF-09: a shop's money reports range its own payments by date
+                      Index("ix_payments_org_id_paid_at", "org_id", "paid_at"),
+                      # DB-07 (w4s01): money back is a refund row with a positive amount, never a negative payment
+                      CheckConstraint("amount >= 0", name="amount_nonneg"),
+                      CheckConstraint(_one_of("kind", ("payment", "prepayment", "refund")), name="kind_valid"))
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))   # DB-02: its own shop, filled from the parent (tenancy.ORG_PARENTS)
     invoice_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("invoices.id"), index=True)
     client_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("clients.id"), index=True)
-    method: Mapped[str] = mapped_column(String(50))  # cash|card|transfer|balance|online
+    # cash|card|transfer|balance|online|gift_card (FIN-09: a job paid from a gift card; no cashbox,
+    # no new money — the card was paid for when it was sold; refunds of it go back to the card)
+    method: Mapped[str] = mapped_column(String(50))
     kind: Mapped[str] = mapped_column(String(20), default="payment")  # prepayment|payment|refund
     order_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("orders.id"), index=True)
     account_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("accounts.id"), index=True)
-    amount: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False))
-    received_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
-    shift_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("cash_shifts.id"))
+    amount: Mapped[float] = mapped_column(Money(12, 2))
+    received_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"), index=True)
+    shift_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("cash_shifts.id"), index=True)
     reference: Mapped[Optional[str]] = mapped_column(String(200))
     provider_ref: Mapped[Optional[str]] = mapped_column(String(120))   # F2: card-reader charge id (pi_… / Square checkout)
     paid_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
-    invoice: Mapped["Invoice"] = relationship(back_populates="payments")
+    # Audit DB-11: money rows are voided, never deleted. The refund a kind='refund' row was written
+    # for (so a void finds exactly its own rows), and when/who voided it. A voided row stays on
+    # record; reads leave it out unless they ask for it (db/soft_void.py). refund_id has no FK:
+    # refunds.payment_id already points here, and a cycle can't be created on SQLite.
+    refund_id: Mapped[Optional[str]] = mapped_column(String, index=True)
+    voided_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    voided_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"), index=True)
+    invoice: Mapped["Invoice"] = relationship(back_populates="payments", foreign_keys=[invoice_id])
 
-class CashShift(Base):
+class CashShift(OrgScoped, Base):
     __tablename__ = "cash_shifts"
+    # Audit DB-04: one open drawer per location (open_shift's lock is app-only, a no-op on SQLite).
+    __table_args__ = (Index("uq_cash_shifts_open_location", "location_id", unique=True,
+                            sqlite_where=text("closed_at IS NULL"), postgresql_where=text("closed_at IS NULL")),)
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))   # DB-02: its own shop, filled from the parent (tenancy.ORG_PARENTS)
     location_id: Mapped[str] = mapped_column(String, ForeignKey("locations.id"))
     opened_by_id: Mapped[str] = mapped_column(String, ForeignKey("employees.id"))
-    opening_float: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"))
-    closing_float: Mapped[Optional[Decimal]] = mapped_column(Numeric(12, 2))
-    expected_cash: Mapped[Optional[Decimal]] = mapped_column(Numeric(12, 2))
+    opening_float: Mapped[Decimal] = mapped_column(Money(12, 2), default=Decimal("0"))
+    closing_float: Mapped[Optional[Decimal]] = mapped_column(Money(12, 2))
+    expected_cash: Mapped[Optional[Decimal]] = mapped_column(Money(12, 2))
     opened_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     closed_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     closed_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"), index=True)  # who closed (counted) the drawer
@@ -1597,7 +1816,7 @@ class CashDrawerMovement(OrgScoped, Base):
     org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
     shift_id: Mapped[str] = mapped_column(String, ForeignKey("cash_shifts.id"), index=True)
     direction: Mapped[str] = mapped_column(String(4))        # in | out
-    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    amount: Mapped[Decimal] = mapped_column(Money(12, 2))
     note: Mapped[str] = mapped_column(String(300))
     created_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
@@ -1613,9 +1832,9 @@ class ProcessorPayout(OrgScoped, Base):
     org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
     provider: Mapped[str] = mapped_column(String(20), default="manual")   # stripe|square|sumup|manual
     payout_date: Mapped[date] = mapped_column(Date, default=date.today)
-    gross_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"))
-    fee_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"))
-    net_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"))
+    gross_amount: Mapped[Decimal] = mapped_column(Money(12, 2), default=Decimal("0"))
+    fee_amount: Mapped[Decimal] = mapped_column(Money(12, 2), default=Decimal("0"))
+    net_amount: Mapped[Decimal] = mapped_column(Money(12, 2), default=Decimal("0"))
     reference: Mapped[Optional[str]] = mapped_column(String(120))
     note: Mapped[Optional[str]] = mapped_column(String(300))
     created_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
@@ -1629,7 +1848,7 @@ class Expense(OrgScoped, Base):
     category: Mapped[Optional[str]] = mapped_column(String(100))
     recorded_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
     description: Mapped[str] = mapped_column(String(500))
-    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    amount: Mapped[Decimal] = mapped_column(Money(12, 2))
     receipt_url: Mapped[Optional[str]] = mapped_column(String(500))
     expense_date: Mapped[date] = mapped_column(Date, default=date.today)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
@@ -1647,12 +1866,12 @@ class Account(OrgScoped, Base):
     payment_option: Mapped[str] = mapped_column(String(20), default="cash")  # cash|cashless|card
     is_company: Mapped[bool] = mapped_column(Boolean, default=False)
     is_virtual: Mapped[bool] = mapped_column(Boolean, default=False)
-    balance: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
+    balance: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
     # Build 144cr: an account is denominated in one currency. Null = org base
     # currency. Set at creation and locked afterwards; the balance stays native.
     currency_code: Mapped[Optional[str]] = mapped_column(String(8))
-    fee_pct: Mapped[float] = mapped_column(Float, default=0.0)      # transaction fee %
-    fee_fixed: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)    # transaction fee fixed
+    fee_pct: Mapped[float] = mapped_column(Money(9, 4), default=0.0)      # transaction fee %
+    fee_fixed: Mapped[float] = mapped_column(Money(12, 2), default=0.0)    # transaction fee fixed
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
 
@@ -1682,7 +1901,7 @@ class Currency(OrgScoped, Base):
     code: Mapped[str] = mapped_column(String(8))
     symbol: Mapped[str] = mapped_column(String(8), default="")
     position: Mapped[str] = mapped_column(String(10), default="before")  # before|after
-    rate: Mapped[float] = mapped_column(Float, default=1.0)
+    rate: Mapped[float] = mapped_column(Money(18, 8), default=1.0)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
@@ -1693,8 +1912,8 @@ class CurrencyRateHistory(OrgScoped, Base):
     __tablename__ = "currency_rate_history"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     currency_id: Mapped[str] = mapped_column(String, ForeignKey("currencies.id"), index=True)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
-    rate: Mapped[float] = mapped_column(Float)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    rate: Mapped[float] = mapped_column(Money(18, 8))
     changed_by: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
     changed_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
 
@@ -1715,13 +1934,15 @@ class Transaction(OrgScoped, Base):
     transfer (paired), invoice_payment, fee. The ledger that feeds all reports."""
     __tablename__ = "transactions"
     # Finance P&L / fee aggregates: filter org_id + txn_type.
-    __table_args__ = (Index("ix_transactions_org_type", "org_id", "txn_type"),)
+    __table_args__ = (Index("ix_transactions_org_type", "org_id", "txn_type"),
+                      CheckConstraint(_one_of("status", ("active", "corrected", "deleted")),
+                                      name="status_valid"))   # DB-07 (w4s01)
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
     account_id: Mapped[str] = mapped_column(String, ForeignKey("accounts.id"), index=True)
     txn_type: Mapped[str] = mapped_column(String(20))  # income|expense|transfer|invoice_payment|fee
-    amount: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False))        # signed: + in, - out
-    cash_flow_item_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("cash_flow_items.id"))
+    amount: Mapped[float] = mapped_column(Money(12, 2))        # signed: + in, - out
+    cash_flow_item_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("cash_flow_items.id"), index=True)
     comment: Mapped[Optional[str]] = mapped_column(String(500))
     ref_type: Mapped[Optional[str]] = mapped_column(String(30))  # order|invoice|sale|manual
     ref_id: Mapped[Optional[str]] = mapped_column(String)
@@ -1730,7 +1951,7 @@ class Transaction(OrgScoped, Base):
     # 144bh: manual cash income/expense on a till during an open shift links here so the drawer's
     # expected cash includes it (sales go through Payment.shift_id; this covers manual till money).
     shift_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("cash_shifts.id"), index=True)
-    fx_rate: Mapped[Optional[float]] = mapped_column(Float)  # Build 144cr: rate snapshotted on a cross-currency transfer
+    fx_rate: Mapped[Optional[float]] = mapped_column(Money(18, 8))  # Build 144cr: rate snapshotted on a cross-currency transfer
     is_retroactive: Mapped[bool] = mapped_column(Boolean, default=False)
     actual_date: Mapped[datetime] = mapped_column(DateTime, default=_now)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
@@ -1740,8 +1961,8 @@ class Transaction(OrgScoped, Base):
     # account balance at post time — frozen forever, never recomputed after a
     # later delete/correction (matches Orderry's strikethrough ledger).
     status: Mapped[str] = mapped_column(String(12), default="active", server_default="active")  # active|corrected|deleted
-    balance_after: Mapped[Optional[float]] = mapped_column(Numeric(12, 2, asdecimal=False))  # frozen snapshot at post time
-    reverses_txn_id: Mapped[Optional[str]] = mapped_column(String)  # set on a correction delta row
+    balance_after: Mapped[Optional[float]] = mapped_column(Money(12, 2))  # frozen snapshot at post time
+    reverses_txn_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("transactions.id"), index=True)  # set on a correction delta row
     void_reason: Mapped[Optional[str]] = mapped_column(String(300))
     voided_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
 
@@ -1749,39 +1970,112 @@ class Transaction(OrgScoped, Base):
 # TASKS & COMMS
 # ─────────────────────────────────────────────
 
+# Tasks phase 0: the only statuses a task may hold. "open" (written by automations until now) is
+# not one of them; tk01 converted those rows to "todo".
+TASK_STATUSES = ("todo", "in_progress", "done", "cancelled")
+TASK_CLOSED = ("done", "cancelled")
+# Priority is an integer: 0 normal, 1 high, 2 urgent, 3 reserved for a future "critical".
+# The legacy words are still accepted on the way in.
+TASK_PRIORITY_WORDS = {"low": 0, "normal": 0, "": 0, "high": 1, "urgent": 2, "critical": 3}
+TASK_PRIORITY_MAX = 3
+# Where a task came from. Automatic sources carry a source_ref so they can't duplicate.
+TASK_SOURCES = ("manual", "automation", "inquiry", "missed_call", "go_part_request")
+
+
+def normalise_task_priority(value) -> int:
+    """0-3 from an int, a digit string or a legacy word. ValueError for anything else."""
+    if value is None:
+        return 0
+    if isinstance(value, bool):
+        raise ValueError("priority must be 0-3")
+    if isinstance(value, (int, float)) and float(value).is_integer():
+        n = int(value)
+    else:
+        txt = str(value).strip().lower()
+        if txt in TASK_PRIORITY_WORDS:
+            return TASK_PRIORITY_WORDS[txt]
+        if not txt.lstrip("-").isdigit():
+            raise ValueError("priority must be 0-3 or normal/high/urgent")
+        n = int(txt)
+    if not 0 <= n <= TASK_PRIORITY_MAX:
+        raise ValueError("priority must be 0-3")
+    return n
+
+
+TASK_OVERDUE_PENDING_WHERE = ("archived_at IS NULL AND overdue_alerted_at IS NULL AND due_at IS NOT NULL "
+                              "AND status NOT IN ('done', 'cancelled')")
+
+
 class Task(OrgScoped, Base):
     __tablename__ = "tasks"
+    __table_args__ = (
+        # One OPEN automatic task per source_ref per shop: repeated status entries, hourly sweeps and
+        # concurrent requests can never create a second one (ensure_task inserts behind this).
+        Index("uq_tasks_open_source_ref", "org_id", "source_ref", unique=True,
+              sqlite_where=text("source_ref IS NOT NULL AND archived_at IS NULL "
+                                "AND status NOT IN ('done', 'cancelled')"),
+              postgresql_where=text("source_ref IS NOT NULL AND archived_at IS NULL "
+                                    "AND status NOT IN ('done', 'cancelled')")),
+        # tk02: the list, My day and the counts all filter a shop's live tasks by status and due date.
+        Index("ix_tasks_org_live_due", "org_id", "archived_at", "status", "due_at"),
+        # tk02: My day's "done today".
+        Index("ix_tasks_org_completed", "org_id", "completed_at"),
+        # tk02: the overdue sweep reads only open tasks not yet alerted, across shops, by due time.
+        Index("ix_tasks_overdue_pending", "due_at",
+              sqlite_where=text(TASK_OVERDUE_PENDING_WHERE),
+              postgresql_where=text(TASK_OVERDUE_PENDING_WHERE)),
+        # tk02: "assigned to me / made by me" (My day, staff visibility). The three arms of that OR
+        # each have an index, so Postgres can BitmapOr them instead of filtering the whole shop.
+        Index("ix_tasks_org_assignee", "org_id", "assigned_to_id"),
+        Index("ix_tasks_org_creator", "org_id", "created_by_id"),
+        # assignee_ids is JSON: containment (@>) on its jsonb cast. Postgres only; SQLite matches
+        # the quoted id in the JSON text (services/task_visibility.list_has).
+        Index("ix_tasks_assignee_ids_gin", text("(assignee_ids::jsonb) jsonb_path_ops"),
+              postgresql_using="gin").ddl_if(dialect="postgresql"),
+    )
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
     title: Mapped[str] = mapped_column(String(500))
     description: Mapped[Optional[str]] = mapped_column(Text)
-    assigned_to_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
+    assigned_to_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"), index=True)
     assignee_ids: Mapped[Optional[list]] = mapped_column(JSON, default=list)  # 144ex: multiple technicians (primary owner stays assigned_to_id)
-    created_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
+    created_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"), index=True)
     order_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("orders.id"), index=True)
     client_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("clients.id"), index=True)   # Build 86
     lead_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("leads.id"), index=True)       # Build 86
-    location_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("locations.id"))           # Build 86
-    parent_task_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("tasks.id"))            # Build 86: subtasks
+    location_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("locations.id"), index=True)           # Build 86
+    parent_task_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("tasks.id"), index=True)            # Build 86: subtasks
     completed_on_time: Mapped[Optional[bool]] = mapped_column(Boolean)  # Build 86: on-time analysis
-    status: Mapped[str] = mapped_column(String(30), default="todo")
-    priority: Mapped[str] = mapped_column(String(20), default="normal")
+    status: Mapped[str] = mapped_column(String(30), default="todo")       # TASK_STATUSES
+    priority: Mapped[int] = mapped_column(Integer, default=0, server_default="0")   # tk01: 0 normal, 1 high, 2 urgent, 3 reserved
+    source: Mapped[str] = mapped_column(String(30), default="manual", server_default="manual")   # TASK_SOURCES
+    source_ref: Mapped[Optional[str]] = mapped_column(String(200))   # e.g. order:<id>:status:<key>:rule:<id>, lead:<id>
 
     @validates("priority")
-    def _priority_text(self, _key, value):
-        # The tasks API sends numbers (0, 1, 2); the column is text. SQLite coerced silently,
-        # Postgres/asyncpg rejected the int — creating any task 500'd in production.
-        return None if value is None else str(value)
+    def _priority_int(self, _key, value):
+        # Every writer goes through here: automation, inquiries, the legacy missed-call setting
+        # ("normal"/"high" in their JSON config) and the API all end up as 0-3.
+        return normalise_task_priority(value)
+
+    @validates("status")
+    def _status_canonical(self, _key, value):
+        if value not in TASK_STATUSES:
+            raise ValueError(f"task status must be one of {TASK_STATUSES}, got {value!r}")
+        return value
     due_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+    updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime, default=_now, onupdate=_now)
+    archived_at: Mapped[Optional[datetime]] = mapped_column(DateTime)   # tk01: soft delete (restore clears it)
+    # tk02: when the assignees were told the task is overdue (once); cleared when due_at moves later.
+    overdue_alerted_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     assigned_employee: Mapped[Optional["Employee"]] = relationship(back_populates="tasks", foreign_keys=[assigned_to_id])
     order: Mapped[Optional["Order"]] = relationship(back_populates="tasks")
 
 class NotificationTemplate(OrgScoped, Base):
     __tablename__ = "notification_templates"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
     channel: Mapped[str] = mapped_column(String(30))  # sms|email|whatsapp
     trigger_event: Mapped[str] = mapped_column(String(100))  # status_change|order_created
     trigger_status: Mapped[Optional[str]] = mapped_column(String(50))  # which status fires it
@@ -1865,7 +2159,7 @@ class CustomField(OrgScoped, Base):
     or to a generic entity (client/device) when type_id is null."""
     __tablename__ = "custom_fields"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
     type_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("work_order_types.id"))
     entity_type: Mapped[str] = mapped_column(String(50))  # order|client|device
     field_key: Mapped[str] = mapped_column(String(100))
@@ -1906,7 +2200,7 @@ class CustomField(OrgScoped, Base):
     # same shared surface as checklist items. One rule per field.
     upsell_ref_id: Mapped[Optional[str]] = mapped_column(String)
     upsell_kind: Mapped[Optional[str]] = mapped_column(String(20))         # service|product|custom
-    upsell_price: Mapped[Optional[float]] = mapped_column(Numeric(12, 2, asdecimal=False))
+    upsell_price: Mapped[Optional[float]] = mapped_column(Money(12, 2))
     upsell_comparator: Mapped[Optional[str]] = mapped_column(String(6))    # is|is_not|lt|gt
     upsell_value: Mapped[Optional[str]] = mapped_column(String(200))       # match value (is/is_not)
     upsell_threshold: Mapped[Optional[float]] = mapped_column(Float)       # numeric (lt/gt)
@@ -1918,23 +2212,93 @@ class FormLayout(OrgScoped, Base):
     __tablename__ = "form_layouts"
     __table_args__ = (UniqueConstraint("org_id", "entity", "type_id", name="uq_form_layout"),)
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
     entity: Mapped[str] = mapped_column(String(32))
     type_id: Mapped[Optional[str]] = mapped_column(String)  # work-order type (nullable); '' for none
     data: Mapped[Optional[list]] = mapped_column(JSON, default=list)
 
 class AuditLog(OrgScoped, Base):
+    """The shop's activity log: one row per change, whatever made it (backend/db/activity.py
+    records every ORM change centrally; services/audit.record adds the curated business rows).
+    Append-only: a database trigger refuses UPDATE (and on Postgres DELETE and TRUNCATE, except
+    retention and the shop purge, see AUDIT_LOG_PG_TRIGGERS)."""
     __tablename__ = "audit_log"
-    __table_args__ = (Index("ix_audit_log_org_created", "org_id", "created_at"),)   # phase 4 perf: hot lookup path
+    __table_args__ = (
+        Index("ix_audit_log_org_created", "org_id", "created_at"),   # phase 4 perf: hot lookup path
+        Index("ix_audit_log_org_loc_created", "org_id", "location_id", "created_at"),
+        Index("ix_audit_log_org_entity", "org_id", "entity_type", "entity_id", "created_at"),
+        Index("ix_audit_log_org_actor_created", "org_id", "actor_id", "created_at"),
+        Index("ix_audit_log_api_key", "api_key_id"),
+        Index("ix_audit_log_request_id", "request_id"),   # F1: one bulk run's rows (p1b01)
+        CheckConstraint("actor_type IN ('staff','api_key','webhook','system','admin','customer')",
+                        name="actor_type_valid"),
+        CheckConstraint("source IN ('staff','api','webhook','system','admin','public')",
+                        name="source_valid"),
+    )
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
-    actor_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
+    actor_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"), index=True)
     action: Mapped[str] = mapped_column(String(100))
     entity_type: Mapped[str] = mapped_column(String(50))
     entity_id: Mapped[Optional[str]] = mapped_column(String)
     diff: Mapped[Optional[dict]] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     client: Mapped[Optional[str]] = mapped_column(String(32), default=current_client)   # which app (core/client_source)
+    # al1a1: who and where (db/activity.context_columns). No FK on api_key_id / location_id: a key
+    # or location can be deleted, and ON DELETE SET NULL would UPDATE an append-only row.
+    actor_type: Mapped[str] = mapped_column(String(16), default="staff", server_default="staff")
+    api_key_id: Mapped[Optional[str]] = mapped_column(String)
+    source: Mapped[str] = mapped_column(String(16), default="staff", server_default="staff")
+    source_detail: Mapped[Optional[str]] = mapped_column(String(60))     # provider or job name
+    location_id: Mapped[Optional[str]] = mapped_column(String)           # NULL = shop-wide
+    subject: Mapped[Optional[str]] = mapped_column(String(120))          # "#1234", snapshotted
+    before: Mapped[Optional[dict]] = mapped_column(JSON)
+    after: Mapped[Optional[dict]] = mapped_column(JSON)
+    reason: Mapped[Optional[str]] = mapped_column(String(500))
+    approver_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
+    ip: Mapped[Optional[str]] = mapped_column(String(64))
+    user_agent: Mapped[Optional[str]] = mapped_column(String(300))
+    request_id: Mapped[Optional[str]] = mapped_column(String(64))
+    pay_keys: Mapped[Optional[list]] = mapped_column(JSON)              # keys holding pay; ["*"] = all
+
+
+# Append-only (al1a1). Dev and tests build tables with create_all, so the triggers ride on the
+# table's after_create; the Alembic migration installs the same. SQLite can't see a per-transaction
+# flag, so there only UPDATE is refused; Postgres also refuses DELETE and TRUNCATE, except a DELETE
+# by retention (rows older than its 30-day minimum) or by the shop purge (an offboarded shop), each
+# of which sets the transaction-local flag tekly.audit_purge first.
+AUDIT_LOG_SQLITE_TRIGGERS = [
+    "CREATE TRIGGER IF NOT EXISTS audit_log_no_update BEFORE UPDATE ON audit_log "
+    "BEGIN SELECT RAISE(ABORT, 'audit_log is append-only'); END",
+]
+AUDIT_LOG_PG_TRIGGERS = [
+    "CREATE OR REPLACE FUNCTION audit_log_append_only() RETURNS trigger AS $$ "
+    "BEGIN "
+    "IF TG_OP = 'DELETE' THEN "
+    "IF current_setting('tekly.audit_purge', true) = 'retention' "
+    "AND OLD.created_at < (now() AT TIME ZONE 'utc') - interval '30 days' THEN RETURN OLD; END IF; "
+    "IF current_setting('tekly.audit_purge', true) = 'shop' AND EXISTS ("
+    "SELECT 1 FROM organisations o WHERE o.id = OLD.org_id AND o.offboarded_at IS NOT NULL) "
+    "THEN RETURN OLD; END IF; "
+    "END IF; "
+    "RAISE EXCEPTION 'audit_log is append-only'; "
+    "END; $$ LANGUAGE plpgsql",
+    "DROP TRIGGER IF EXISTS audit_log_no_change ON audit_log",
+    "CREATE TRIGGER audit_log_no_change BEFORE UPDATE OR DELETE ON audit_log "
+    "FOR EACH ROW EXECUTE FUNCTION audit_log_append_only()",
+    "CREATE OR REPLACE FUNCTION audit_log_no_truncate() RETURNS trigger AS $$ "
+    "BEGIN RAISE EXCEPTION 'audit_log is append-only'; END; $$ LANGUAGE plpgsql",
+    "DROP TRIGGER IF EXISTS audit_log_no_truncate ON audit_log",
+    "CREATE TRIGGER audit_log_no_truncate BEFORE TRUNCATE ON audit_log "
+    "FOR EACH STATEMENT EXECUTE FUNCTION audit_log_no_truncate()",
+]
+for _sql in AUDIT_LOG_SQLITE_TRIGGERS:
+    event.listen(AuditLog.__table__, "after_create", DDL(_sql).execute_if(dialect="sqlite"))
+for _sql in AUDIT_LOG_PG_TRIGGERS:
+    event.listen(AuditLog.__table__, "after_create", DDL(_sql).execute_if(dialect="postgresql"))
+from backend.db.activity import fill_audit_context as _fill_audit_context  # noqa: E402
+
+event.listen(AuditLog, "before_insert", _fill_audit_context)
 
 
 class EventFeedItem(OrgScoped, Base):
@@ -1952,7 +2316,7 @@ class EventFeedItem(OrgScoped, Base):
     body: Mapped[Optional[str]] = mapped_column(Text)       # comment text / system message
     # For photo/signature/file: data URL or base64 payload kept inline for the demo
     media_data: Mapped[Optional[str]] = mapped_column(Text)
-    media_blob_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("media_blobs.id"))
+    media_blob_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("media_blobs.id"), index=True)
     media_name: Mapped[Optional[str]] = mapped_column(String(300))
     media_mime: Mapped[Optional[str]] = mapped_column(String(100))
     visibility: Mapped[str] = mapped_column(String(20), default="private")
@@ -1975,17 +2339,17 @@ class Recommendation(OrgScoped, Base):
     __tablename__ = "recommendations"
     __table_args__ = (Index("ix_recommendations_org_remind_after", "org_id", "remind_after"),)
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
     order_id: Mapped[str] = mapped_column(String, ForeignKey("orders.id"), index=True)
     title: Mapped[str] = mapped_column(String(300))
     note: Mapped[Optional[str]] = mapped_column(Text)          # "why we recommend this"
     kind: Mapped[str] = mapped_column(String(20), default="custom")   # service|product|custom
     ref_id: Mapped[Optional[str]] = mapped_column(String)      # linked service/product id
-    qty: Mapped[float] = mapped_column(Float, default=1.0)
-    unit_price: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
+    qty: Mapped[float] = mapped_column(Money(14, 4), default=1.0)
+    unit_price: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
     media_data: Mapped[Optional[str]] = mapped_column(Text)    # inline photo proof (data URL)
     status: Mapped[str] = mapped_column(String(20), default="draft", index=True)
-    order_line_id: Mapped[Optional[str]] = mapped_column(String)  # set once approved
+    order_line_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("order_lines.id", ondelete="SET NULL"), index=True)  # set once approved
     # Several items per job: which of the job's items this is for (null = the whole job).
     order_item_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("order_items.id"), index=True)
     urgency: Mapped[Optional[str]] = mapped_column(String(10))          # now | soon | None (plain words on the page)
@@ -2001,7 +2365,7 @@ class Recommendation(OrgScoped, Base):
     decided_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
 
 
-class InvoiceLine(Base):
+class InvoiceLine(OrgScoped, Base):
     """Lets one invoice bill a SUBSET of an order's lines (multi-invoice per order),
     OR carry a free-form catalog/manual line (Build 144ed — Orderry-style "Add
     labors, services, products" on the invoice itself). When ``order_line_id`` is
@@ -2010,22 +2374,23 @@ class InvoiceLine(Base):
     from (null for a hand-typed line)."""
     __tablename__ = "invoice_lines"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)   # DB-02: its own shop, filled from the parent (tenancy.ORG_PARENTS)
     invoice_id: Mapped[str] = mapped_column(String, ForeignKey("invoices.id"), index=True)
-    order_line_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("order_lines.id"))
+    order_line_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("order_lines.id"), index=True)
     kind: Mapped[str] = mapped_column(String(16), default="custom")            # 144ed
     source_id: Mapped[Optional[str]] = mapped_column(String)                    # 144ed: catalog ref
     sort_order: Mapped[int] = mapped_column(Integer, default=0)                 # 144ed
     description: Mapped[str] = mapped_column(String(500), default="")
-    qty: Mapped[float] = mapped_column(Float, default=1.0)
-    unit_price: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
-    total: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
+    qty: Mapped[float] = mapped_column(Money(14, 4), default=1.0)
+    unit_price: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
+    total: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
 
 
 class StatusTransition(OrgScoped, Base):
     """Allowed status moves (from -> to), optionally restricted to a role."""
     __tablename__ = "status_transitions"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
     from_status_id: Mapped[str] = mapped_column(String, ForeignKey("order_statuses.id"))
     to_status_id: Mapped[str] = mapped_column(String, ForeignKey("order_statuses.id"))
     role_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("roles.id"))  # null = all roles
@@ -2041,8 +2406,8 @@ class AssetMovement(OrgScoped, Base):
     """
     __tablename__ = "asset_movements"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
-    asset_id: Mapped[str] = mapped_column(String, ForeignKey("devices.id"))
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    asset_id: Mapped[str] = mapped_column(String, ForeignKey("devices.id"), index=True)
     from_zone: Mapped[Optional[str]] = mapped_column(String(60))
     to_zone: Mapped[Optional[str]] = mapped_column(String(60))
     order_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("orders.id"), index=True)
@@ -2058,12 +2423,12 @@ class StockReservation(OrgScoped, Base):
     """Reserves stock for an order. Reserved qty is excluded from available."""
     __tablename__ = "stock_reservations"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
     part_id: Mapped[str] = mapped_column(String, ForeignKey("parts.id"), index=True)
     location_id: Mapped[str] = mapped_column(String, ForeignKey("locations.id"))
     warehouse_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("warehouses.id"), index=True)  # Build 84
     order_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("orders.id"), index=True)
-    qty: Mapped[float] = mapped_column(Float, default=0.0)
+    qty: Mapped[float] = mapped_column(Money(14, 4), default=0.0)
     expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     released: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
@@ -2088,7 +2453,7 @@ class Warehouse(OrgScoped, Base):
     """
     __tablename__ = "warehouses"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
     name: Mapped[str] = mapped_column(String(120))
     kind: Mapped[str] = mapped_column(String(10), default="product")   # product|asset
     scope: Mapped[str] = mapped_column(String(10), default="location")  # location|company
@@ -2133,7 +2498,10 @@ class StorageBin(OrgScoped, Base):
                             sqlite_where=text("active = 1"), postgresql_where=text("active")),
                       Index("uq_storage_bins_barcode", "org_id", "barcode", unique=True,
                             sqlite_where=text("active = 1 AND barcode IS NOT NULL"),
-                            postgresql_where=text("active AND barcode IS NOT NULL")))
+                            postgresql_where=text("active AND barcode IS NOT NULL")),
+                      # DB-16 release 1 (w4s01): one default bin per warehouse
+                      Index("uq_storage_bins_default_warehouse", "warehouse_id", unique=True,
+                            sqlite_where=text("is_default"), postgresql_where=text("is_default")))
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
     location_id: Mapped[str] = mapped_column(String, ForeignKey("locations.id"))  # the warehouse
@@ -2147,6 +2515,43 @@ class StorageBin(OrgScoped, Base):
     max_weight_capacity: Mapped[float] = mapped_column(Float, default=0.0)  # kg, 0 = unlimited
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+    # DB-16 release 1 (w4s01): this bin is its warehouse's default. Kept equal to
+    # warehouses.default_bin_id by the triggers below (the app still writes default_bin_id); release 2
+    # moves the app onto this flag and drops the FK that makes the warehouses <-> bins cycle.
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+
+
+_BIN_CLEAR = ("UPDATE storage_bins SET is_default = {f} WHERE warehouse_id = NEW.id AND is_default "
+              "AND id {ne} NEW.default_bin_id")
+_BIN_PUT = ("UPDATE storage_bins SET is_default = {t} WHERE id = NEW.default_bin_id AND warehouse_id = NEW.id "
+            "AND NOT is_default")
+_BIN_MOVED = ("UPDATE storage_bins SET is_default = EXISTS (SELECT 1 FROM warehouses w WHERE w.id = "
+              "NEW.warehouse_id AND w.default_bin_id = NEW.id) WHERE id = NEW.id")
+STORAGE_BIN_TRIGGERS = {
+    "sqlite": [
+        "CREATE TRIGGER IF NOT EXISTS warehouses_sync_default_bin AFTER UPDATE OF default_bin_id ON warehouses "
+        f"BEGIN {_BIN_CLEAR.format(f='0', ne='IS NOT')}; {_BIN_PUT.format(t='1')}; END",
+        "CREATE TRIGGER IF NOT EXISTS warehouses_sync_default_bin_ins AFTER INSERT ON warehouses "
+        f"BEGIN {_BIN_CLEAR.format(f='0', ne='IS NOT')}; {_BIN_PUT.format(t='1')}; END",
+        "CREATE TRIGGER IF NOT EXISTS storage_bins_sync_default AFTER UPDATE OF warehouse_id ON storage_bins "
+        f"BEGIN {_BIN_MOVED}; END",
+    ],
+    "postgresql": [
+        "CREATE OR REPLACE FUNCTION warehouses_sync_default_bin() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN "
+        f"{_BIN_CLEAR.format(f='false', ne='IS DISTINCT FROM')}; {_BIN_PUT.format(t='true')}; RETURN NEW; END $$",
+        "DROP TRIGGER IF EXISTS warehouses_sync_default_bin ON warehouses",
+        "CREATE TRIGGER warehouses_sync_default_bin AFTER INSERT OR UPDATE OF default_bin_id ON warehouses "
+        "FOR EACH ROW EXECUTE FUNCTION warehouses_sync_default_bin()",
+        "CREATE OR REPLACE FUNCTION storage_bins_sync_default() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN "
+        f"IF NEW.warehouse_id IS DISTINCT FROM OLD.warehouse_id THEN {_BIN_MOVED}; END IF; RETURN NEW; END $$",
+        "DROP TRIGGER IF EXISTS storage_bins_sync_default ON storage_bins",
+        "CREATE TRIGGER storage_bins_sync_default AFTER UPDATE OF warehouse_id ON storage_bins "
+        "FOR EACH ROW EXECUTE FUNCTION storage_bins_sync_default()",
+    ],
+}
+for _dialect, _stmts in STORAGE_BIN_TRIGGERS.items():
+    for _sql in _stmts:
+        event.listen(StorageBin.__table__, "after_create", DDL(_sql).execute_if(dialect=_dialect))
 
 
 # ════════ Payroll & Commissions (Mandate 1) ════════
@@ -2158,14 +2563,14 @@ class CommissionRule(OrgScoped, Base):
     coefficient multiply the result."""
     __tablename__ = "commission_rules"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
     employee_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))  # None = applies to all
     name: Mapped[str] = mapped_column(String(120), default="Commission")
     event: Mapped[str] = mapped_column(String(30))  # order_created|order_closed|labor_performed|product_sold
     calc_type: Mapped[str] = mapped_column(String(10), default="percent")  # percent|flat
     percent_basis: Mapped[str] = mapped_column(String(10), default="total")  # total|margin
-    amount: Mapped[Numeric] = mapped_column(Numeric(12, 4), default=0)  # % (0-100) or flat money
-    coefficient: Mapped[Numeric] = mapped_column(Numeric(8, 4), default=1)  # seniority multiplier
+    amount: Mapped[Numeric] = mapped_column(Money(12, 4), default=0)  # % (0-100) or flat money
+    coefficient: Mapped[Numeric] = mapped_column(Money(8, 4), default=1)  # seniority multiplier
     category: Mapped[Optional[str]] = mapped_column(String(120))  # optional product/labor category override
     # ── Build 70: rule conditions & timing ────────────────────────────────
     wo_type_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("work_order_types.id"))
@@ -2187,12 +2592,12 @@ class EmployeeCoefficient(OrgScoped, Base):
     can apply in the work-order vs the sales context (Orderry)."""
     __tablename__ = "employee_coefficients"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
     employee_id: Mapped[str] = mapped_column(String, ForeignKey("employees.id"), index=True)
     scope_type: Mapped[str] = mapped_column(String(20))   # product|service|product_category|service_category
     scope_ref: Mapped[str] = mapped_column(String(160))   # part id or category name
     context: Mapped[str] = mapped_column(String(10), default="order")  # order|sales
-    coefficient: Mapped[Numeric] = mapped_column(Numeric(8, 4), default=1)
+    coefficient: Mapped[Numeric] = mapped_column(Money(8, 4), default=1)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
 
 
@@ -2218,16 +2623,19 @@ class EmployeeBalanceLedger(OrgScoped, Base):
     Positive = accrual (commission/bonus/base), negative = claw-back/penalty/payout.
     `idempotency_key` blocks the same accrual from posting twice (no double-dipping)."""
     __tablename__ = "employee_balance_ledger"
+    # Audit DB-15: the idempotency key is unique per shop (it was global). dbi01 builds it.
+    __table_args__ = (Index("uq_employee_balance_ledger_org_idempotency_key", "org_id", "idempotency_key",
+                            unique=True),)
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
     employee_id: Mapped[str] = mapped_column(String, ForeignKey("employees.id"), index=True)
     entry_type: Mapped[str] = mapped_column(String(20))  # commission|base|bonus|penalty|clawback|payout
-    amount: Mapped[Numeric] = mapped_column(Numeric(12, 4), default=0)  # signed
+    amount: Mapped[Numeric] = mapped_column(Money(12, 4), default=0)  # signed
     event: Mapped[Optional[str]] = mapped_column(String(30))
     rule_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("commission_rules.id"))
     ref_type: Mapped[Optional[str]] = mapped_column(String(40))  # order|order_line|refund|payroll_run
     ref_id: Mapped[Optional[str]] = mapped_column(String, index=True)
-    idempotency_key: Mapped[Optional[str]] = mapped_column(String(120), unique=True, index=True)
+    idempotency_key: Mapped[Optional[str]] = mapped_column(String(120))
     # Groups a commission with its reversals across close/reopen cycles: every accrual of the
     # same (event, line/order, rule, employee) and every claw-back of it share this key, so the
     # engine can see what is still open (the group's net) instead of trusting one fixed key.
@@ -2258,22 +2666,22 @@ class PayrollRun(OrgScoped, Base):
     sum of ledger commissions/bonuses/penalties, ending in a payout entry."""
     __tablename__ = "payroll_runs"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
     employee_id: Mapped[str] = mapped_column(String, ForeignKey("employees.id"), index=True)
     period_start: Mapped[date] = mapped_column(Date)
     period_end: Mapped[date] = mapped_column(Date)
-    base_salary: Mapped[Numeric] = mapped_column(Numeric(12, 4), default=0)
-    commissions_total: Mapped[Numeric] = mapped_column(Numeric(12, 4), default=0)
-    hourly_total: Mapped[Numeric] = mapped_column(Numeric(12, 4), default=0)
-    bonuses_total: Mapped[Numeric] = mapped_column(Numeric(12, 4), default=0)
-    penalties_total: Mapped[Numeric] = mapped_column(Numeric(12, 4), default=0)
-    gross_total: Mapped[Numeric] = mapped_column(Numeric(12, 4), default=0)
+    base_salary: Mapped[Numeric] = mapped_column(Money(12, 4), default=0)
+    commissions_total: Mapped[Numeric] = mapped_column(Money(12, 4), default=0)
+    hourly_total: Mapped[Numeric] = mapped_column(Money(12, 4), default=0)
+    bonuses_total: Mapped[Numeric] = mapped_column(Money(12, 4), default=0)
+    penalties_total: Mapped[Numeric] = mapped_column(Money(12, 4), default=0)
+    gross_total: Mapped[Numeric] = mapped_column(Money(12, 4), default=0)
     status: Mapped[str] = mapped_column(String(20), default="draft")  # draft|accrued|paid|void
     accrued_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     paid_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     # The cashbox the pay came out of and the expense transaction posted there (P&L opex).
     account_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("accounts.id"))
-    cash_txn_id: Mapped[Optional[str]] = mapped_column(String)
+    cash_txn_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("transactions.id"), index=True)
     voided_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     voided_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
     void_reason: Mapped[Optional[str]] = mapped_column(String(300))
@@ -2287,15 +2695,15 @@ class StockItemBatch(OrgScoped, Base):
     a given unit cost. FIFO/LIFO consume from these layers oldest/newest first."""
     __tablename__ = "stock_item_batches"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
     part_id: Mapped[str] = mapped_column(String, ForeignKey("parts.id"), index=True)
     location_id: Mapped[str] = mapped_column(String, ForeignKey("locations.id"))
     warehouse_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("warehouses.id"), index=True)  # Build 84
     bin_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("storage_bins.id"), index=True)
     po_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("purchase_orders.id"))
-    unit_cost: Mapped[Numeric] = mapped_column(Numeric(12, 4), default=0)  # this layer's cost
-    qty_received: Mapped[Numeric] = mapped_column(Numeric(14, 3), default=0)
-    qty_remaining: Mapped[Numeric] = mapped_column(Numeric(14, 3), default=0)  # consumed FIFO/LIFO
+    unit_cost: Mapped[Numeric] = mapped_column(Money(12, 4), default=0)  # this layer's cost
+    qty_received: Mapped[Numeric] = mapped_column(Money(14, 3), default=0)
+    qty_remaining: Mapped[Numeric] = mapped_column(Money(14, 3), default=0)  # consumed FIFO/LIFO
     expiry_date: Mapped[Optional[date]] = mapped_column(Date, index=True)  # FEFO when set
     lot_number: Mapped[Optional[str]] = mapped_column(String(40))          # ii144b: GS1 (10) batch/lot from the label
     received_at: Mapped[datetime] = mapped_column(DateTime, default=_now, index=True)
@@ -2318,9 +2726,9 @@ class SerializedItem(OrgScoped, Base):
     bin_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("storage_bins.id"), index=True)
     location_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("locations.id"))
     warehouse_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("warehouses.id"), index=True)  # Build 84
-    batch_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("stock_item_batches.id"))
-    po_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("purchase_orders.id"))
-    unit_cost: Mapped[Numeric] = mapped_column(Numeric(12, 4), default=0)
+    batch_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("stock_item_batches.id"), index=True)
+    po_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("purchase_orders.id"), index=True)
+    unit_cost: Mapped[Numeric] = mapped_column(Money(12, 4), default=0)
     status: Mapped[str] = mapped_column(String(20), default="in_stock")  # in_stock|allocated_to_order|sold|written_off|converted_to_asset|in_transit
     order_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("orders.id"), index=True)
     converted_asset_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("devices.id"))  # Build 76
@@ -2338,7 +2746,7 @@ class SerialEvent(OrgScoped, Base):
     __table_args__ = (Index("ix_serial_events_item_created", "item_id", "created_at"),)
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
-    item_id: Mapped[str] = mapped_column(String, ForeignKey("serialized_items.id", ondelete="CASCADE"))
+    item_id: Mapped[str] = mapped_column(String, ForeignKey("serialized_items.id"))   # DB-12: the passport outlives nothing it describes (no CASCADE, dbi01)
     kind: Mapped[str] = mapped_column(String(20))   # received|moved|used|returned|sold|written_off|restored|converted|counted
     ref_type: Mapped[Optional[str]] = mapped_column(String(30))
     ref_id: Mapped[Optional[str]] = mapped_column(String)
@@ -2372,7 +2780,8 @@ class AssetProductConversion(OrgScoped, Base):
     asset_group_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("asset_groups.id"))
     serial_identifier: Mapped[Optional[str]] = mapped_column(String(120), index=True)
     status: Mapped[str] = mapped_column(String(20), default="completed")  # completed|reversed
-    reversed_by_id: Mapped[Optional[str]] = mapped_column(String)   # the opposite conversion's id
+    reversed_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("asset_product_conversions.id", ondelete="SET NULL",
+                                                                     name="fk_asset_product_conversions_reversed_by_id"))   # the opposite conversion's id
     created_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now, index=True)
     metadata_json: Mapped[Optional[dict]] = mapped_column(JSON, default=dict)
@@ -2382,27 +2791,47 @@ class NotificationLog(OrgScoped, Base):
     """Every notification the system rendered + attempted to deliver. This is the
     communication history shown on the order and the client profile."""
     __tablename__ = "notification_logs"
-    __table_args__ = (Index("ix_notification_logs_org_created", "org_id", "created_at"),)   # phase 4 perf: hot lookup path
+    __table_args__ = (Index("ix_notification_logs_org_created", "org_id", "created_at"),   # phase 4 perf: hot lookup path
+                      # the outbox sweep: due "scheduled" rows and stuck "sending" rows
+                      Index("ix_notification_logs_status_send_at", "status", "send_at"))
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
     scope: Mapped[str] = mapped_column(String(12), default="client")  # client|employee
     channel: Mapped[str] = mapped_column(String(20))  # sms|email|whatsapp
     trigger_event: Mapped[Optional[str]] = mapped_column(String(60))
-    template_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("notification_templates.id"))
+    template_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("notification_templates.id"), index=True)
     order_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("orders.id"), index=True)
     client_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("clients.id"), index=True)
-    employee_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
+    employee_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"), index=True)
     recipient: Mapped[Optional[str]] = mapped_column(String(200))  # phone or email actually targeted
     subject: Mapped[Optional[str]] = mapped_column(String(300))
     body: Mapped[str] = mapped_column(Text, default="")  # rendered message
     # Whether the body is HTML, fixed from the template when the message is rendered (a later
     # edit to the template mustn't change how an already-filled message is sent).
     is_html: Mapped[Optional[bool]] = mapped_column(Boolean)
-    status: Mapped[str] = mapped_column(String(20), default="queued")  # queued|scheduled|sent|failed|skipped
-    rule_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("notification_rules.id", ondelete="SET NULL"))  # Build 80; SET NULL so deleting a rule that already fired keeps its log history
+    # queued|scheduled|sending|sent|skipped|dead|draft. "dead" = the outbox gave up (permanent error
+    # or out of attempts); "failed" only on rows written before the outbox, and is still read as such.
+    status: Mapped[str] = mapped_column(String(20), default="queued")
+    rule_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("notification_rules.id", ondelete="SET NULL"), index=True)  # Build 80; SET NULL so deleting a rule that already fired keeps its log history
     send_at: Mapped[Optional[datetime]] = mapped_column(DateTime, index=True)  # due time for delayed/reminder sends
+    # tk01: a delayed status message is only still true while the job is in this status; run_due
+    # skips the send when the job has moved on (customer already collected, job cancelled ...).
+    expect_status: Mapped[Optional[str]] = mapped_column(String(60))
     error: Mapped[Optional[str]] = mapped_column(Text)
+    # Outbox delivery (services/notification_rules.run_due): tries so far, when the next retry is
+    # due (None = send_at decides), the last provider error (short), and when a sweep claimed the
+    # row for sending (a row "sending" for too long is reclaimed).
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    next_attempt_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    last_error: Mapped[Optional[str]] = mapped_column(String(255))
+    claimed_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now, index=True)
+
+
+# PR D: why a time entry is flagged. manual / self_edit / api are "Requests" (the person's own
+# time, or the API's); the rest are automatic checks.
+TIME_REVIEW_REASONS = ("manual", "self_edit", "api", "too_long", "auto_stop", "clipped", "empty")
+TIME_REQUEST_REASONS = ("manual", "self_edit", "api")
 
 
 class TimeEntry(OrgScoped, Base):
@@ -2410,8 +2839,22 @@ class TimeEntry(OrgScoped, Base):
     order_id is null). Rates are snapshotted at start so later raises don't
     rewrite history. At most one 'running' entry per employee at a time."""
     __tablename__ = "time_entries"
+    __table_args__ = (
+        # Audit DB-04 / LAB-05: one running timer per person, whatever the writer.
+        Index("uq_time_entries_running_employee", "employee_id", unique=True,
+              sqlite_where=text("state = 'running' AND ended_at IS NULL"),
+              postgresql_where=text("state = 'running' AND ended_at IS NULL")),
+        CheckConstraint(_one_of("state", ("running", "stopped", "approved", "void")), name="state_valid"),
+        CheckConstraint(_one_of("category", ("job", "task", "break", "admin", "other")), name="category_valid"),
+        CheckConstraint(_one_of("source", ("timer", "manual")), name="source_valid"),
+        CheckConstraint("duration_sec >= 0", name="duration_nonneg"),
+        CheckConstraint(_one_of("review_reason", TIME_REVIEW_REASONS), name="review_reason_valid"),
+        # PR D: the flagged-time window query (services/time_review.flagged_time)
+        Index("ix_time_entries_review", "org_id", "needs_review", "started_at"),
+    )
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    # no index of its own: ix_time_entries_review (org_id, needs_review, started_at) leads with it (DB-17)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
     employee_id: Mapped[str] = mapped_column(String, ForeignKey("employees.id"), index=True)
     order_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("orders.id"), index=True)
     # 144v: attribute a tech's time to a specific labour/service line on the order,
@@ -2425,8 +2868,8 @@ class TimeEntry(OrgScoped, Base):
     ended_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     duration_sec: Mapped[int] = mapped_column(Integer, default=0)
     billable: Mapped[bool] = mapped_column(Boolean, default=True)
-    cost_rate: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)      # per hour, snapshot
-    billable_rate: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)  # per hour, snapshot
+    cost_rate: Mapped[float] = mapped_column(Money(12, 2), default=0.0)      # per hour, snapshot
+    billable_rate: Mapped[float] = mapped_column(Money(12, 2), default=0.0)  # per hour, snapshot
     note: Mapped[Optional[str]] = mapped_column(Text)
     gps_lat: Mapped[Optional[float]] = mapped_column(Float)  # capture at clock-in if permission granted
     gps_lng: Mapped[Optional[float]] = mapped_column(Float)
@@ -2437,6 +2880,17 @@ class TimeEntry(OrgScoped, Base):
     disputed: Mapped[bool] = mapped_column(Boolean, default=False)
     dispute_note: Mapped[Optional[str]] = mapped_column(Text)
     approved_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
+    # PR D (audit H5): a "Request" is time someone logged or changed for themself, or that came in
+    # through the API. review_reason says why the entry is flagged (NULL on older rows and on
+    # normal punches); request_reason is what the person wrote; original_* keep the clock's first
+    # punch before any hand edit; created_by / reviewed_by say who made it and who confirmed it.
+    review_reason: Mapped[Optional[str]] = mapped_column(String(16))
+    request_reason: Mapped[Optional[str]] = mapped_column(String(500))
+    original_started_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    original_ended_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    created_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"), index=True)
+    reviewed_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"), index=True)
+    reviewed_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=_now, onupdate=_now)
 
@@ -2481,7 +2935,7 @@ class WebhookEndpoint(OrgScoped, Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     description: Mapped[Optional[str]] = mapped_column(String(200))
     kind: Mapped[str] = mapped_column(String(20), default="endpoint", server_default="endpoint")  # endpoint|automation
-    source_id: Mapped[Optional[str]] = mapped_column(String, index=True)   # automation rule id
+    source_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("automation_rules.id", ondelete="SET NULL"), index=True)   # automation rule id
     previous_secret: Mapped[Optional[str]] = mapped_column(String(500))
     previous_secret_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     failing_since: Mapped[Optional[datetime]] = mapped_column(DateTime)
@@ -2528,10 +2982,10 @@ class Lead(OrgScoped, Base):
     source: Mapped[str] = mapped_column(String(30), default="phone")  # phone|walk_in|whatsapp|instagram|web|other
     inquiry: Mapped[Optional[str]] = mapped_column(Text)        # what they asked for
     status: Mapped[str] = mapped_column(String(20), default="new", index=True)  # new|in_progress|won|lost
-    client_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("clients.id"))
+    client_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("clients.id"), index=True)
     manager_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
     sla_due_at: Mapped[Optional[datetime]] = mapped_column(DateTime)  # respond-by deadline
-    converted_order_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("orders.id"))
+    converted_order_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("orders.id"), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     # WS-C: richer inquiries — type, the device, custom fields, missed-call merging, and an
     # idempotency key so Tekly Go can create offline and retry without duplicates.
@@ -2572,6 +3026,33 @@ class CheckinPoint(OrgScoped, Base):
     submits: Mapped[int] = mapped_column(Integer, default=0)
     rotated_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+
+
+class CheckinDevice(OrgScoped, Base):
+    """A kiosk tablet paired with a check-in point (security wave PR F, owner call F1).
+
+    A kiosk point is one shared device, so it skips the per-IP caps. That freedom now belongs to
+    a PAIRED device only: the tablet pairs itself the first time staff open the kiosk page on it
+    while signed in to Tekly (routers/checkin_public.pair), and sends the secret it gets back on
+    each check-in. An unpaired kiosk still works, with a per-IP ceiling. Only the secret's SHA-256
+    is stored. Rotating the point's QR or switching kiosk off revokes its devices."""
+    __tablename__ = "checkin_devices"
+    __table_args__ = (
+        Index("uq_checkin_devices_secret_hash", "secret_hash", unique=True),
+        Index("ix_checkin_devices_point_id", "point_id"),
+        Index("ix_checkin_devices_org_id", "org_id"),
+        Index("ix_checkin_devices_paired_by_id", "paired_by_id"),
+        CheckConstraint("via IN ('session','code')", name="via_valid"),
+    )
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), nullable=False)
+    point_id: Mapped[str] = mapped_column(String, ForeignKey("checkin_points.id", ondelete="CASCADE"), nullable=False)
+    secret_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    paired_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id", ondelete="SET NULL"))
+    via: Mapped[str] = mapped_column(String(8), nullable=False, default="session")
+    paired_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_now)
+    last_seen_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
 
 
 class Checkin(OrgScoped, Base):
@@ -2634,9 +3115,9 @@ class PriceType(OrgScoped, Base):
     lines and assignable to a client as their personal price level."""
     __tablename__ = "price_types"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
     name: Mapped[str] = mapped_column(String(120))
-    markup_pct: Mapped[float] = mapped_column(Float, default=0.0)
+    markup_pct: Mapped[float] = mapped_column(Money(9, 4), default=0.0)
     location_scope: Mapped[str] = mapped_column(String(10), default="all")  # all|selected
     location_ids: Mapped[Optional[str]] = mapped_column(Text)  # JSON list when scope=selected
     is_default: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -2652,42 +3133,46 @@ class Sale(OrgScoped, Base):
     """Over-the-counter sale (Orderry Sales page): services + products sold
     without a work order. One warehouse per sale; estimated profit = total − cost."""
     __tablename__ = "sales"
+    # Audit DB-05 / FIN-17: one sale number per shop.
+    __table_args__ = (Index("uq_sales_org_number", "org_id", "sale_number", unique=True),)
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
     location_id: Mapped[str] = mapped_column(String, ForeignKey("locations.id"))
     sale_number: Mapped[str] = mapped_column(String(20))
     client_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("clients.id"), index=True)
-    seller_id: Mapped[str] = mapped_column(String, ForeignKey("employees.id"))
-    account_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("accounts.id"))
-    total: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
-    total_cost: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
-    discount: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)  # whole-sale discount amount
+    seller_id: Mapped[str] = mapped_column(String, ForeignKey("employees.id"), index=True)
+    account_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("accounts.id"), index=True)
+    total: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
+    total_cost: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
+    discount: Mapped[float] = mapped_column(Money(12, 2), default=0.0)  # whole-sale discount amount
     # Launch B4: the tax inside `total` (imposed tax added on top + VAT contained in the price).
-    tax: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0, server_default="0")
+    tax: Mapped[float] = mapped_column(Money(12, 2), default=0.0, server_default="0")
     paid: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
-    coupon_id: Mapped[Optional[str]] = mapped_column(String)          # the coupon used, so a void can give the use back
+    coupon_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("coupons.id", ondelete="SET NULL"))          # the coupon used, so a void can give the use back
     voided_at: Mapped[Optional[datetime]] = mapped_column(DateTime)   # deleted ("Delete sales"): kept, but reversed
     voided_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
     void_reason: Mapped[Optional[str]] = mapped_column(String(300))
 
 
-class SaleLine(Base):
+class SaleLine(OrgScoped, Base):
     __tablename__ = "sale_lines"
+    __table_args__ = (CheckConstraint("qty <> 0", name="qty_nonzero"),)   # DB-07 (w4s01): a document line moves something
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)   # DB-02: its own shop, filled from the parent (tenancy.ORG_PARENTS)
     sale_id: Mapped[str] = mapped_column(String, ForeignKey("sales.id"), index=True)
     kind: Mapped[str] = mapped_column(String(10))  # product|service
     ref_id: Mapped[Optional[str]] = mapped_column(String)
     description: Mapped[str] = mapped_column(String(300), default="")
-    qty: Mapped[float] = mapped_column(Float, default=1.0)
-    unit_price: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
-    cost_price: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)  # exact FIFO COGS for products
-    discount: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)    # pct
-    total: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
+    qty: Mapped[float] = mapped_column(Money(14, 4), default=1.0)
+    unit_price: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
+    cost_price: Mapped[float] = mapped_column(Money(12, 2), default=0.0)  # exact FIFO COGS for products
+    discount: Mapped[float] = mapped_column(Money(12, 2), default=0.0)    # pct
+    total: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
     # Launch B4: the tax the line carried (services/tax.pos_line_tax). total includes imposed tax.
-    tax_rate: Mapped[float] = mapped_column(Float, default=0.0, server_default="0")
+    tax_rate: Mapped[float] = mapped_column(Money(9, 4), default=0.0, server_default="0")
     tax_mode: Mapped[str] = mapped_column(String(10), default="imposed", server_default="imposed")
-    tax: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0, server_default="0")
+    tax: Mapped[float] = mapped_column(Money(12, 2), default=0.0, server_default="0")
     # What the line drew, so a void puts it back exactly: {"layers": [{batch_id, qty}],
     # "holds": [{hold_id, qty}]} — FIFO cost layers and other jobs' reservations (override).
     stock_draws: Mapped[Optional[dict]] = mapped_column(JSON)
@@ -2697,7 +3182,7 @@ class Stocktake(OrgScoped, Base):
     """Guided count: snapshot system qty → enter counted → post one adjustment."""
     __tablename__ = "stocktakes"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
     location_id: Mapped[str] = mapped_column(String, ForeignKey("locations.id"))
     warehouse_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("warehouses.id"), index=True)  # Build 84
     bin_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("storage_bins.id"), index=True)
@@ -2713,14 +3198,15 @@ class Stocktake(OrgScoped, Base):
     posted_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
 
 
-class StocktakeLine(Base):
+class StocktakeLine(OrgScoped, Base):
     __tablename__ = "stocktake_lines"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)   # DB-02: its own shop, filled from the parent (tenancy.ORG_PARENTS)
     stocktake_id: Mapped[str] = mapped_column(String, ForeignKey("stocktakes.id"), index=True)
     part_id: Mapped[str] = mapped_column(String, ForeignKey("parts.id"), index=True)
-    system_qty: Mapped[float] = mapped_column(Float, default=0.0)
-    counted_qty: Mapped[Optional[float]] = mapped_column(Float)
-    variance: Mapped[float] = mapped_column(Float, default=0.0)
+    system_qty: Mapped[float] = mapped_column(Money(14, 4), default=0.0)
+    counted_qty: Mapped[Optional[float]] = mapped_column(Money(14, 4))
+    variance: Mapped[float] = mapped_column(Money(14, 4), default=0.0)
     # ── Build 91 ─────────────────────────────────────────────────────────────
     bin_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("storage_bins.id"), index=True)
     serialized_item_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("serialized_items.id"))
@@ -2729,12 +3215,13 @@ class StocktakeLine(Base):
     note: Mapped[Optional[str]] = mapped_column(Text)
 
 
-class StocktakeSerial(Base):
+class StocktakeSerial(OrgScoped, Base):
     """ii144c — a serial counted in a stocktake, so the same unit scanned (or imported) twice
     counts once. `serial_key` is the normalised form serial_intake compares."""
     __tablename__ = "stocktake_serials"
     __table_args__ = (Index("uq_stocktake_serials_key", "stocktake_id", "serial_key", unique=True),)
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)   # DB-02: its own shop, filled from the parent (tenancy.ORG_PARENTS)
     stocktake_id: Mapped[str] = mapped_column(String, ForeignKey("stocktakes.id", ondelete="CASCADE"))
     line_id: Mapped[str] = mapped_column(String, ForeignKey("stocktake_lines.id", ondelete="CASCADE"))
     serial_key: Mapped[str] = mapped_column(String(120))
@@ -2747,7 +3234,7 @@ class ClientReturn(OrgScoped, Base):
     # Lists page newest-first inside one shop (audit 29 Oct 2026).
     __table_args__ = (Index("ix_client_returns_org_id_created_at", "org_id", "created_at"),)
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
     order_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("orders.id"), index=True)
     client_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("clients.id"), index=True)
     location_id: Mapped[str] = mapped_column(String, ForeignKey("locations.id"))
@@ -2757,17 +3244,19 @@ class ClientReturn(OrgScoped, Base):
     # A till return (POST /sales/{id}/returns): its sale and what came back, for net sales (ret01).
     # amount = the items' worth to the customer, tax included (cash refund + gift-card part).
     sale_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("sales.id"), index=True)
-    amount: Mapped[Optional[float]] = mapped_column(Numeric(12, 2, asdecimal=False))
-    tax: Mapped[Optional[float]] = mapped_column(Numeric(12, 2, asdecimal=False))
-    cost: Mapped[Optional[float]] = mapped_column(Numeric(12, 2, asdecimal=False))
+    amount: Mapped[Optional[float]] = mapped_column(Money(12, 2))
+    tax: Mapped[Optional[float]] = mapped_column(Money(12, 2))
+    cost: Mapped[Optional[float]] = mapped_column(Money(12, 2))
 
 
-class ClientReturnLine(Base):
+class ClientReturnLine(OrgScoped, Base):
     __tablename__ = "client_return_lines"
+    __table_args__ = (CheckConstraint("qty <> 0", name="qty_nonzero"),)   # DB-07 (w4s01): a document line moves something
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)   # DB-02: its own shop, filled from the parent (tenancy.ORG_PARENTS)
     return_id: Mapped[str] = mapped_column(String, ForeignKey("client_returns.id"), index=True)
     part_id: Mapped[str] = mapped_column(String, ForeignKey("parts.id"), index=True)
-    qty: Mapped[float] = mapped_column(Float, default=1.0)
+    qty: Mapped[float] = mapped_column(Money(14, 4), default=1.0)
     restock: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
@@ -2779,12 +3268,12 @@ class Refund(OrgScoped, Base):
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
     order_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("orders.id"), index=True)
-    return_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("client_returns.id"))
-    account_id: Mapped[str] = mapped_column(String, ForeignKey("accounts.id"))
-    amount: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
+    return_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("client_returns.id"), index=True)
+    account_id: Mapped[str] = mapped_column(String, ForeignKey("accounts.id"), index=True)
+    amount: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
     reason: Mapped[Optional[str]] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
-    payment_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("payments.id"))  # the refund Payment
+    payment_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("payments.id"), index=True)  # the refund Payment
     voided_at: Mapped[Optional[datetime]] = mapped_column(DateTime)   # deleted ("Delete refunds"): kept, but reversed
     voided_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
     created_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"), index=True)  # who made the refund
@@ -2798,6 +3287,11 @@ class StockTransfer(OrgScoped, Base):
     Cancel before shipping returns the reservation; after shipping you choose
     the warehouse that takes the goods back."""
     __tablename__ = "stock_transfers"
+    __table_args__ = (
+        Index("uq_stock_transfers_org_number", "org_id", "transfer_number", unique=True),   # DB-05
+        CheckConstraint(_one_of("status", ("draft", "ready", "in_transit", "received", "completed", "canceled")),
+                        name="status_valid"),
+    )
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
     transfer_number: Mapped[str] = mapped_column(String(20))
@@ -2814,16 +3308,18 @@ class StockTransfer(OrgScoped, Base):
     received_at: Mapped[Optional[datetime]] = mapped_column(DateTime)    # Build 93: confirmed at destination
 
 
-class StockTransferLine(Base):
+class StockTransferLine(OrgScoped, Base):
     __tablename__ = "stock_transfer_lines"
+    __table_args__ = (CheckConstraint("qty <> 0", name="qty_nonzero"),)   # DB-07 (w4s01): a document line moves something
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)   # DB-02: its own shop, filled from the parent (tenancy.ORG_PARENTS)
     transfer_id: Mapped[str] = mapped_column(String, ForeignKey("stock_transfers.id"), index=True)
     part_id: Mapped[str] = mapped_column(String, ForeignKey("parts.id"), index=True)
-    qty: Mapped[float] = mapped_column(Float, default=1.0)
+    qty: Mapped[float] = mapped_column(Money(14, 4), default=1.0)
 
 
 # ════════ Phase E — Customer Feedback ════════
-    qty_received: Mapped[Optional[float]] = mapped_column(Float)  # Build 93: what actually turned up
+    qty_received: Mapped[Optional[float]] = mapped_column(Money(14, 4))  # Build 93: what actually turned up
     # QA F2: the serialized units in the box (SerializedItem ids) — they travel with the transfer
     serial_ids: Mapped[Optional[list]] = mapped_column(JSON)
     received_serial_ids: Mapped[Optional[list]] = mapped_column(JSON)   # the ones that arrived (short delivery)
@@ -2833,7 +3329,7 @@ class FeedbackSettings(OrgScoped, Base):
     bands is a JSON list like [{"min":1,"max":3,"message":"..."}]."""
     __tablename__ = "feedback_settings"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
     system: Mapped[str] = mapped_column(String(20), default="five_point")  # five_point|like|nps
     trigger_status_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("order_statuses.id"))
     heading: Mapped[str] = mapped_column(String(200), default="How did we do?")
@@ -2842,8 +3338,9 @@ class FeedbackSettings(OrgScoped, Base):
     clarify_question: Mapped[Optional[str]] = mapped_column(String(300), default="Tell us more")
     bands: Mapped[dict] = mapped_column(JSON, default=dict)  # {"low":"..","mid":"..","high":".."}
     active: Mapped[bool] = mapped_column(Boolean, default=False)
-    # 144ix — public review CTA: happy customers get a one-tap link to the shop's
-    # Google (or any) review page. Shown to high raters only; everyone still rates.
+    # 144ix — public review CTA: a one-tap link to the shop's Google (or any) review page.
+    # F22: shown to EVERY rater, whatever the score. Offering it only to high raters ("review
+    # gating") breaks Google's review policy and the FTC rule on reviews; test_f22 pins this.
     google_review_url: Mapped[Optional[str]] = mapped_column(String(400))
 
 
@@ -2853,7 +3350,7 @@ class Feedback(OrgScoped, Base):
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
     order_id: Mapped[str] = mapped_column(String, ForeignKey("orders.id"), index=True)
-    client_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("clients.id"))
+    client_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("clients.id"), index=True)
     token: Mapped[str] = mapped_column(String(40), index=True, default=lambda: _uuid().replace("-", "")[:16])
     system: Mapped[str] = mapped_column(String(20), default="five_point")
     rating: Mapped[Optional[int]] = mapped_column(Integer)  # 1-5, 0/1 for like, 0-10 for nps
@@ -2868,7 +3365,7 @@ class DocumentTemplate(OrgScoped, Base):
     """A print/PDF template with {variables}. doc_type groups it (Orderry families)."""
     __tablename__ = "document_templates"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
     name: Mapped[str] = mapped_column(String(200))
     doc_type: Mapped[str] = mapped_column(String(30), default="work_order")  # work_order|estimate|invoice|receipt|act|label
     body_html: Mapped[str] = mapped_column(Text, default="")  # with {variables}
@@ -2893,7 +3390,7 @@ class GeneratedDocument(OrgScoped, Base):
     """A rendered document instance attached to an order."""
     __tablename__ = "generated_documents"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
     order_id: Mapped[str] = mapped_column(String, ForeignKey("orders.id"), index=True)
     template_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("document_templates.id"))
     name: Mapped[str] = mapped_column(String(200), default="Document")
@@ -2907,7 +3404,7 @@ class Resource(OrgScoped, Base):
     """A schedulable location resource (bay, room, machine) — Orderry 'By resource'."""
     __tablename__ = "resources"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
     location_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("locations.id"))
     name: Mapped[str] = mapped_column(String(120))
     kind: Mapped[str] = mapped_column(String(30), default="bay")  # bay|room|equipment|other
@@ -2938,6 +3435,8 @@ class ApiKey(OrgScoped, Base):
     previous_key_hash: Mapped[Optional[str]] = mapped_column(String(64), index=True)
     previous_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     rotated_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    # sb01a (PR B): who rotated it last. created_by_id never changes: the key acts as its creator.
+    rotated_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
 
 
 class PaymentIntent(OrgScoped, Base):
@@ -2951,7 +3450,7 @@ class PaymentIntent(OrgScoped, Base):
     account_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("accounts.id"))  # target cashbox
     provider: Mapped[str] = mapped_column(String(20), default="simulated")  # stripe|simulated
     provider_ref: Mapped[Optional[str]] = mapped_column(String(120), index=True)  # session/intent id
-    amount: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
+    amount: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
     currency: Mapped[str] = mapped_column(String(8), default="usd")
     status: Mapped[str] = mapped_column(String(16), default="created")  # created|pending|succeeded|failed|canceled
     checkout_url: Mapped[Optional[str]] = mapped_column(String(600))
@@ -3116,7 +3615,7 @@ class ChecklistTemplateItem(OrgScoped, Base):
     # recommendation for the linked catalog item.
     upsell_ref_id: Mapped[Optional[str]] = mapped_column(String)            # linked service/product id
     upsell_kind: Mapped[Optional[str]] = mapped_column(String(20))         # service | product | custom
-    upsell_price: Mapped[Optional[float]] = mapped_column(Numeric(12, 2, asdecimal=False))           # snapshot price for the draft line
+    upsell_price: Mapped[Optional[float]] = mapped_column(Money(12, 2))           # snapshot price for the draft line
     upsell_threshold: Mapped[Optional[float]] = mapped_column(Float)       # numeric trigger threshold
     upsell_comparator: Mapped[Optional[str]] = mapped_column(String(4))    # lt | gt | fail
 
@@ -3165,7 +3664,7 @@ class OrderChecklistItem(OrgScoped, Base):
     # 144go — snapshotted upsell config (see ChecklistTemplateItem)
     upsell_ref_id: Mapped[Optional[str]] = mapped_column(String)
     upsell_kind: Mapped[Optional[str]] = mapped_column(String(20))
-    upsell_price: Mapped[Optional[float]] = mapped_column(Numeric(12, 2, asdecimal=False))
+    upsell_price: Mapped[Optional[float]] = mapped_column(Money(12, 2))
     upsell_threshold: Mapped[Optional[float]] = mapped_column(Float)
     upsell_comparator: Mapped[Optional[str]] = mapped_column(String(4))
 
@@ -3183,13 +3682,25 @@ class NotificationPreference(OrgScoped, Base):
 
 
 class GiftCard(OrgScoped, Base):
+    """PR C1 (c1a3): the code a customer holds is never stored in plain. `code_hash` is the keyed
+    hash a till looks it up by (services/giftcards: one indexed lookup, as fast as before), staff see
+    "GC-…" + `code_last4`, and `code_enc` is the encrypted copy for the owner's export. `code` is
+    only ever set in memory: the before_insert/update hook below turns it into those three."""
     __tablename__ = "gift_cards"
+    __table_args__ = (
+        Index("uq_gift_cards_org_code_hash", "org_id", "code_hash", unique=True),   # DB-06, by hash (c1a3)
+        CheckConstraint(f"balance > -{MONEY_DUST}", name="balance_nonneg"),     # DB-07
+        CheckConstraint("initial_value >= 0", name="initial_value_nonneg"),
+    )
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
-    code: Mapped[str] = mapped_column(String(40), index=True)          # e.g. GC-8F3K2P
-    initial_value: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"))
-    balance: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"))
-    client_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("clients.id"))
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
+    code: Mapped[Optional[str]] = mapped_column(String(40))            # always NULL once saved (c1a3)
+    code_hash: Mapped[Optional[str]] = mapped_column(String(64))
+    code_last4: Mapped[Optional[str]] = mapped_column(String(4))
+    code_enc: Mapped[Optional[str]] = mapped_column(Text)
+    initial_value: Mapped[Decimal] = mapped_column(Money(12, 2), default=Decimal("0"))
+    balance: Mapped[Decimal] = mapped_column(Money(12, 2), default=Decimal("0"))
+    client_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("clients.id"), index=True)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
@@ -3201,24 +3712,71 @@ class GiftCardLedger(OrgScoped, Base):
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
     gift_card_id: Mapped[str] = mapped_column(String, ForeignKey("gift_cards.id"), index=True)
-    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))                        # + load / − redeem
+    amount: Mapped[Decimal] = mapped_column(Money(12, 2))                        # + load / − redeem
     ref_type: Mapped[Optional[str]] = mapped_column(String(20))         # order|sale|manual
     ref_id: Mapped[Optional[str]] = mapped_column(String)
     note: Mapped[Optional[str]] = mapped_column(String(200))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
 
 
+@event.listens_for(GiftCard, "before_insert")
+@event.listens_for(GiftCard, "before_update")
+def _hash_gift_card_code(mapper, connection, target) -> None:
+    """A plain code set on a card (issuing, or a fixture) is stored as hash + last 4 + encrypted
+    copy, never as itself (PR C1)."""
+    if target.code:
+        from backend.services.giftcards import seal
+        seal(target, target.code)
+
+
+class ManagerApproval(OrgScoped, Base):
+    """PR C1: a manager's one-time OK, given with their own PIN, for one exact cart (or refund) that
+    went over the requester's limit. Single use (used_at), five minutes (expires_at), bound to the
+    request by its fingerprint. The approver is never the requester, except the shop owner
+    confirming their own refund to another payment type (owner call C5 holds the owner to it)."""
+    __tablename__ = "manager_approvals"
+    __table_args__ = (
+        CheckConstraint("action IN ('sale.discount','sale.price','refund.other_tender')", name="action_valid"),
+        Index("ix_manager_approvals_requester", "requester_id", "used_at"),
+        Index("uq_manager_approvals_used_ref", "org_id", "used_ref_type", "used_ref_id", unique=True,
+              sqlite_where=text("used_at IS NOT NULL"), postgresql_where=text("used_at IS NOT NULL")),
+    )
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), nullable=False)
+    location_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("locations.id"))
+    action: Mapped[str] = mapped_column(String(32), nullable=False)
+    requester_id: Mapped[str] = mapped_column(String, ForeignKey("employees.id"), nullable=False)
+    approver_id: Mapped[str] = mapped_column(String, ForeignKey("employees.id"), nullable=False)
+    reason: Mapped[str] = mapped_column(String(300), nullable=False)
+    fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    requested_pct: Mapped[Optional[Decimal]] = mapped_column(Numeric(7, 4))
+    amount: Mapped[Optional[Decimal]] = mapped_column(Money(12, 2))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    used_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    used_ref_type: Mapped[Optional[str]] = mapped_column(String(20))
+    used_ref_id: Mapped[Optional[str]] = mapped_column(String)
+
+
 class Coupon(OrgScoped, Base):
     __tablename__ = "coupons"
+    __table_args__ = (
+        Index("uq_coupons_org_code", "org_id", "code", unique=True),        # DB-06
+        CheckConstraint(_one_of("kind", ("pct", "fixed")), name="kind_valid"),   # DB-07
+        CheckConstraint("value >= 0", name="value_nonneg"),
+        CheckConstraint("min_total >= 0", name="min_total_nonneg"),
+        CheckConstraint("uses >= 0 AND max_uses >= 0 AND (max_uses = 0 OR uses <= max_uses)",
+                        name="uses_in_range"),
+    )
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
     # 144bi: a coupon issued to a specific returning client (null = public code).
     client_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("clients.id"), index=True)
     code: Mapped[str] = mapped_column(String(40), index=True)
     name: Mapped[str] = mapped_column(String(120), default="")
     kind: Mapped[str] = mapped_column(String(10), default="pct")        # pct|fixed
-    value: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
-    min_total: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
+    value: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
+    min_total: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
     starts_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     ends_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     max_uses: Mapped[int] = mapped_column(Integer, default=0)           # 0 = unlimited
@@ -3233,7 +3791,7 @@ class LoyaltyLedger(OrgScoped, Base):
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
     client_id: Mapped[str] = mapped_column(String, ForeignKey("clients.id"), index=True)
-    points: Mapped[float] = mapped_column(Float)                        # + earn / − burn
+    points: Mapped[float] = mapped_column(Money(14, 2))                        # + earn / − burn
     ref_type: Mapped[Optional[str]] = mapped_column(String(20))         # payment|order|manual
     ref_id: Mapped[Optional[str]] = mapped_column(String)
     note: Mapped[Optional[str]] = mapped_column(String(200))
@@ -3247,7 +3805,7 @@ class NumberSequence(OrgScoped, Base):
     __tablename__ = "number_sequences"
     __table_args__ = (UniqueConstraint("org_id", "doc_type", "scope_key", name="uq_numseq_scope"),)
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
     doc_type: Mapped[str] = mapped_column(String(20))     # order|invoice|inquiry|sale|po|transfer
     scope_key: Mapped[str] = mapped_column(String(60), default="org")
     template: Mapped[str] = mapped_column(String(60))
@@ -3331,10 +3889,10 @@ class PriceTypeItem(OrgScoped, Base):
     __table_args__ = (UniqueConstraint("price_type_id", "item_type", "item_id", name="uq_ptitem"),)
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
-    price_type_id: Mapped[str] = mapped_column(String, ForeignKey("price_types.id"), index=True)
+    price_type_id: Mapped[str] = mapped_column(String, ForeignKey("price_types.id"))
     item_type: Mapped[str] = mapped_column(String(10))   # product|service
     item_id: Mapped[str] = mapped_column(String)
-    price: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
+    price: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
 
 
 class PriceTypeTier(OrgScoped, Base):
@@ -3344,8 +3902,8 @@ class PriceTypeTier(OrgScoped, Base):
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
     price_type_id: Mapped[str] = mapped_column(String, ForeignKey("price_types.id"), index=True)
-    min_qty: Mapped[float] = mapped_column(Float, default=1.0)
-    markup_pct: Mapped[float] = mapped_column(Float, default=0.0)
+    min_qty: Mapped[float] = mapped_column(Money(14, 4), default=1.0)
+    markup_pct: Mapped[float] = mapped_column(Money(9, 4), default=0.0)
 
 
 
@@ -3356,7 +3914,7 @@ class Directory(OrgScoped, Base):
     __tablename__ = "directories"
     __table_args__ = (UniqueConstraint("org_id", "key", name="uq_directory_key"),)
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
     key: Mapped[str] = mapped_column(String(40))          # asset_type|manufacturer|cancel_reason|lead_source|...
     name: Mapped[str] = mapped_column(String(80))
     is_system: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -3369,7 +3927,7 @@ class DirectoryItem(OrgScoped, Base):
     org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
     directory_id: Mapped[str] = mapped_column(String, ForeignKey("directories.id"), index=True)
     value: Mapped[str] = mapped_column(String(120))
-    parent_id: Mapped[Optional[str]] = mapped_column(String)   # for hierarchical lists (mfr -> model)
+    parent_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("directory_items.id", ondelete="SET NULL"))   # for hierarchical lists (mfr -> model)
     # 144hi — per-location visibility (Orderry): null = visible at every location
     location_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("locations.id"), index=True)
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
@@ -3393,7 +3951,7 @@ class AssetGroup(OrgScoped, Base):
     __tablename__ = "asset_groups"
     __table_args__ = (UniqueConstraint("org_id", "template_key", "key", name="uq_asset_group_key"),)
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
     template_key: Mapped[str] = mapped_column(String(30), index=True)   # mobile_phone|computer|auto|...
     key: Mapped[str] = mapped_column(String(50))          # stable slug, e.g. "phone"
     label: Mapped[str] = mapped_column(String(80))        # display, e.g. "Phone"
@@ -3417,7 +3975,7 @@ class AssetBrand(OrgScoped, Base):
               postgresql_where=text("asset_group_id IS NULL")),
     )
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
     template_key: Mapped[str] = mapped_column(String(30), index=True)
     asset_group_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("asset_groups.id"), index=True)
     name: Mapped[str] = mapped_column(String(120))
@@ -3433,7 +3991,7 @@ class AssetModel(OrgScoped, Base):
     __table_args__ = (UniqueConstraint("org_id", "template_key", "brand_id", "name",
                                        name="uq_asset_model_name"),)
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
     template_key: Mapped[str] = mapped_column(String(30), index=True)
     brand_id: Mapped[str] = mapped_column(String, ForeignKey("asset_brands.id"), index=True)
     asset_group_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("asset_groups.id"), index=True)
@@ -3455,7 +4013,7 @@ class AssetIdentifierRule(OrgScoped, Base):
     __table_args__ = (UniqueConstraint("org_id", "template_key", "asset_group_id",
                                        name="uq_asset_ident_rule"),)
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
     template_key: Mapped[str] = mapped_column(String(30), index=True)
     asset_group_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("asset_groups.id"), index=True)
     primary_kind: Mapped[str] = mapped_column(String(16))          # imei|vin|hin|serial|asset_tag|barcode|engine_serial
@@ -3493,6 +4051,30 @@ class MediaBlob(OrgScoped, Base):
     name: Mapped[Optional[str]] = mapped_column(String(300))
     size_bytes: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+    # PR E (isolation L1): the job or customer the file belongs to, so /api/media/{id} applies that
+    # record's scope. Set once, by the first attach (services.media.bind); none = shop-wide, as before
+    # (product images, logos, PO files, unattached uploads).
+    # use_alter: orders.signature_blob_id points back here, so the pair is a cycle
+    order_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey(
+        "orders.id", ondelete="SET NULL", use_alter=True, name="fk_media_blobs_order_id"), index=True)
+    client_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey(
+        "clients.id", ondelete="SET NULL", use_alter=True, name="fk_media_blobs_client_id"), index=True)
+
+
+class MediaUsageAlert(OrgScoped, Base):
+    """PERF-22: a shop's stored media went past MEDIA_ALERT_BYTES. Platform admins only (shown in
+    /admin and /metrics); shops never see it and nothing is blocked. One open row per shop
+    (cleared_at IS NULL): the sweep opens it on the crossing and closes it when the shop drops back
+    below, so the next crossing alerts again and a shop that stays over alerts once."""
+    __tablename__ = "media_usage_alerts"
+    __table_args__ = (Index("uq_media_usage_alerts_open", "org_id", unique=True,
+                            sqlite_where=text("cleared_at IS NULL"), postgresql_where=text("cleared_at IS NULL")),)
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    bytes: Mapped[int] = mapped_column(BigInteger, default=0)            # stored media at the last sweep
+    threshold_bytes: Mapped[int] = mapped_column(BigInteger, default=0)  # MEDIA_ALERT_BYTES when it crossed
+    crossed_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+    cleared_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
 
 
 
@@ -3525,12 +4107,12 @@ class Call(OrgScoped, Base):
     __table_args__ = (Index("uq_calls_org_provider_sid", "org_id", "provider_sid", unique=True),
                       Index("uq_calls_org_provider_external", "org_id", "provider", "external_id", unique=True))
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
     provider: Mapped[str] = mapped_column(String(20), default="manual")   # aircall|twilio|zadarma|manual
     direction: Mapped[str] = mapped_column(String(10), default="inbound") # inbound|outbound
     from_number: Mapped[Optional[str]] = mapped_column(String(40))
     to_number: Mapped[Optional[str]] = mapped_column(String(40))
-    client_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("clients.id"))
+    client_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("clients.id"), index=True)
     employee_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
     status: Mapped[str] = mapped_column(String(20), default="completed")  # ringing|completed|missed|voicemail
     duration_s: Mapped[int] = mapped_column(Integer, default=0)
@@ -3574,6 +4156,10 @@ class SsoConnection(OrgScoped, Base):
     client_secret: Mapped[Optional[str]] = mapped_column(String(300))
     metadata_url: Mapped[Optional[str]] = mapped_column(String(400))
     email_domain: Mapped[Optional[str]] = mapped_column(String(120))     # auto-route logins from this domain
+    # Audit SEC-07: the domain routes logins only once the shop proves it owns it, by publishing
+    # "tekly-sso-verification=<domain_token>" as a DNS TXT record (routers/sso.verify_domain).
+    domain_token: Mapped[Optional[str]] = mapped_column(String(64))
+    domain_verified_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
 
@@ -3603,6 +4189,38 @@ class AutomationRule(OrgScoped, Base):
     last_fired_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     fire_count: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+    # tk01: when the rule last went live (created, switched on, or its event changed). The scheduled
+    # sweep only fires time-based rules for things that became due AFTER this, so switching a rule
+    # on never fires it at the shop's whole historical backlog.
+    activated_at: Mapped[Optional[datetime]] = mapped_column(DateTime, default=_now)
+
+
+class AutomationFire(OrgScoped, Base):
+    """tk01: a time-based rule fired for one subject in one episode (order X overdue since T, part
+    Y low on stock). The hourly sweep checks it first, so repeated runs never re-fire a webhook,
+    task or tag for the same thing."""
+    __tablename__ = "automation_fires"
+    __table_args__ = (UniqueConstraint("rule_id", "subject_ref", name="uq_automation_fires_rule_subject"),)
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    rule_id: Mapped[str] = mapped_column(String, ForeignKey("automation_rules.id", ondelete="CASCADE"))
+    subject_ref: Mapped[str] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+
+
+class TaskOverdueAlert(OrgScoped, Base):
+    """tk02: one assignee was told a task is overdue, for its current due time. The unique pair is
+    the database guard that makes the overdue sweep send at most one alert per person per overdue
+    spell (a second worker or a retried tick inserts nothing and sends nothing). Rows are deleted
+    when the due time moves later, which re-arms the alert; someone added later has no row yet and
+    gets their own alert."""
+    __tablename__ = "task_overdue_alerts"
+    __table_args__ = (UniqueConstraint("task_id", "employee_id", name="uq_task_overdue_alerts_task_employee"),)
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    task_id: Mapped[str] = mapped_column(String, ForeignKey("tasks.id", ondelete="CASCADE"))
+    employee_id: Mapped[str] = mapped_column(String, ForeignKey("employees.id", ondelete="CASCADE"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
 
 
 all_models = [
@@ -3630,7 +4248,7 @@ all_models = [
     EmailConnection,
     PriceTypeItem,
     NotificationPreference,
-    AutomationRule,
+    AutomationRule, AutomationFire, TaskOverdueAlert,
 ]
 
 
@@ -3643,6 +4261,12 @@ class PurchaseReturn(OrgScoped, Base):
     a return that has been paid out can't be deleted until its payment is removed.
     """
     __tablename__ = "purchase_returns"
+    __table_args__ = (
+        Index("uq_purchase_returns_org_number", "org_id", "number", unique=True,     # DB-05
+              sqlite_where=text("number IS NOT NULL"), postgresql_where=text("number IS NOT NULL")),
+        CheckConstraint(_one_of("status", ("posted", "deleted")), name="status_valid"),     # DB-07
+        CheckConstraint(_one_of("settlement", ("balance", "cash")), name="settlement_valid"),
+    )
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
     number: Mapped[Optional[str]] = mapped_column(String(40))
@@ -3650,7 +4274,7 @@ class PurchaseReturn(OrgScoped, Base):
     supplier_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("suppliers.id"), index=True)
     settlement: Mapped[str] = mapped_column(String(16), default="balance")  # balance|cash
     account_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("accounts.id"))
-    total: Mapped[Numeric] = mapped_column(Numeric(12, 2), default=0)
+    total: Mapped[Numeric] = mapped_column(Money(12, 2), default=0)
     status: Mapped[str] = mapped_column(String(16), default="posted")  # posted|deleted
     note: Mapped[Optional[str]] = mapped_column(Text)
     paid: Mapped[bool] = mapped_column(Boolean, default=False)  # a paid return can't be deleted
@@ -3658,15 +4282,17 @@ class PurchaseReturn(OrgScoped, Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now, index=True)
 
 
-class PurchaseReturnLine(Base):
+class PurchaseReturnLine(OrgScoped, Base):
     __tablename__ = "purchase_return_lines"
+    __table_args__ = (CheckConstraint("qty <> 0", name="qty_nonzero"),)   # DB-07 (w4s01): a document line moves something
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)   # DB-02: its own shop, filled from the parent (tenancy.ORG_PARENTS)
     return_id: Mapped[str] = mapped_column(String, ForeignKey("purchase_returns.id"), index=True)
     part_id: Mapped[str] = mapped_column(String, ForeignKey("parts.id"), index=True)
     serialized_item_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("serialized_items.id"))
-    qty: Mapped[float] = mapped_column(Float, default=1)
-    unit_cost: Mapped[Numeric] = mapped_column(Numeric(12, 2), default=0)
-    total: Mapped[Numeric] = mapped_column(Numeric(12, 2), default=0)
+    qty: Mapped[float] = mapped_column(Money(14, 4), default=1)
+    unit_cost: Mapped[Numeric] = mapped_column(Money(12, 2), default=0)
+    total: Mapped[Numeric] = mapped_column(Money(12, 2), default=0)
 
 
 class WriteOff(OrgScoped, Base):
@@ -3678,29 +4304,34 @@ class WriteOff(OrgScoped, Base):
     """
     __tablename__ = "write_offs"
     # Lists page newest-first inside one shop (audit 29 Oct 2026).
-    __table_args__ = (Index("ix_write_offs_org_id_created_at", "org_id", "created_at"),)
+    __table_args__ = (Index("ix_write_offs_org_id_created_at", "org_id", "created_at"),
+                      Index("uq_write_offs_org_number", "org_id", "number", unique=True,     # DB-05
+                            sqlite_where=text("number IS NOT NULL"), postgresql_where=text("number IS NOT NULL")),
+                      CheckConstraint(_one_of("status", ("posted", "reverted")), name="status_valid"))
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
     number: Mapped[Optional[str]] = mapped_column(String(40))
     warehouse_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("warehouses.id"), index=True)
     reason: Mapped[Optional[str]] = mapped_column(String(120))
     status: Mapped[str] = mapped_column(String(16), default="posted")  # posted|reverted
     note: Mapped[Optional[str]] = mapped_column(Text)
-    total_cost: Mapped[Numeric] = mapped_column(Numeric(12, 2), default=0)
+    total_cost: Mapped[Numeric] = mapped_column(Money(12, 2), default=0)
     created_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now, index=True)
     reverted_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
 
 
-class WriteOffLine(Base):
+class WriteOffLine(OrgScoped, Base):
     __tablename__ = "write_off_lines"
+    __table_args__ = (CheckConstraint("qty <> 0", name="qty_nonzero"),)   # DB-07 (w4s01): a document line moves something
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)   # DB-02: its own shop, filled from the parent (tenancy.ORG_PARENTS)
     write_off_id: Mapped[str] = mapped_column(String, ForeignKey("write_offs.id"), index=True)
     part_id: Mapped[str] = mapped_column(String, ForeignKey("parts.id"), index=True)
     serialized_item_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("serialized_items.id"))
     bin_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("storage_bins.id"), index=True)
-    qty: Mapped[float] = mapped_column(Float, default=1)
-    unit_cost: Mapped[Numeric] = mapped_column(Numeric(12, 2), default=0)
+    qty: Mapped[float] = mapped_column(Money(14, 4), default=1)
+    unit_cost: Mapped[Numeric] = mapped_column(Money(12, 2), default=0)
     comment: Mapped[Optional[str]] = mapped_column(Text)          # internal by default
     comment_public: Mapped[bool] = mapped_column(Boolean, default=False)
 
@@ -3715,16 +4346,20 @@ class Posting(OrgScoped, Base):
     """
     __tablename__ = "postings"
     # Lists page newest-first inside one shop (audit 29 Oct 2026).
-    __table_args__ = (Index("ix_postings_org_id_created_at", "org_id", "created_at"),)
+    __table_args__ = (Index("ix_postings_org_id_created_at", "org_id", "created_at"),
+                      Index("uq_postings_org_number", "org_id", "number", unique=True,     # DB-05
+                            sqlite_where=text("number IS NOT NULL"), postgresql_where=text("number IS NOT NULL")),
+                      CheckConstraint(_one_of("status", ("posted", "deleted")), name="status_valid"),
+                      CheckConstraint(_one_of("settlement", ("balance", "cash")), name="settlement_valid"))
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
     number: Mapped[Optional[str]] = mapped_column(String(40))
     warehouse_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("warehouses.id"), index=True)
     supplier_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("suppliers.id"), index=True)
     settlement: Mapped[str] = mapped_column(String(16), default="balance")  # balance|cash
     account_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("accounts.id"))
     reference: Mapped[Optional[str]] = mapped_column(String(120))   # supplier invoice no.
-    total: Mapped[Numeric] = mapped_column(Numeric(12, 2), default=0)
+    total: Mapped[Numeric] = mapped_column(Money(12, 2), default=0)
     status: Mapped[str] = mapped_column(String(16), default="posted")  # posted|deleted
     paid: Mapped[bool] = mapped_column(Boolean, default=False)
     note: Mapped[Optional[str]] = mapped_column(Text)
@@ -3732,16 +4367,18 @@ class Posting(OrgScoped, Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now, index=True)
 
 
-class PostingLine(Base):
+class PostingLine(OrgScoped, Base):
     __tablename__ = "posting_lines"
+    __table_args__ = (CheckConstraint("qty <> 0", name="qty_nonzero"),)   # DB-07 (w4s01): a document line moves something
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)   # DB-02: its own shop, filled from the parent (tenancy.ORG_PARENTS)
     posting_id: Mapped[str] = mapped_column(String, ForeignKey("postings.id"), index=True)
     part_id: Mapped[str] = mapped_column(String, ForeignKey("parts.id"), index=True)
-    qty: Mapped[float] = mapped_column(Float, default=1)
-    unit_cost: Mapped[Numeric] = mapped_column(Numeric(12, 2), default=0)
-    markup_pct: Mapped[Optional[float]] = mapped_column(Float)
+    qty: Mapped[float] = mapped_column(Money(14, 4), default=1)
+    unit_cost: Mapped[Numeric] = mapped_column(Money(12, 2), default=0)
+    markup_pct: Mapped[Optional[float]] = mapped_column(Money(9, 4))
     price_type_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("price_types.id"))
-    total: Mapped[Numeric] = mapped_column(Numeric(12, 2), default=0)
+    total: Mapped[Numeric] = mapped_column(Money(12, 2), default=0)
 
 
 class LabelTemplate(OrgScoped, Base):
@@ -3880,7 +4517,7 @@ class ApprovalRequest(OrgScoped, Base):
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
     kind: Mapped[str] = mapped_column(String(24))                 # refund|discount|retro_edit
-    amount: Mapped[Optional[Numeric]] = mapped_column(Numeric(12, 2))
+    amount: Mapped[Optional[Numeric]] = mapped_column(Money(12, 2))
     ref_type: Mapped[Optional[str]] = mapped_column(String(40))
     ref_id: Mapped[Optional[str]] = mapped_column(String)
     requested_by_id: Mapped[str] = mapped_column(String, ForeignKey("employees.id"))
@@ -3904,7 +4541,7 @@ class ClientLedgerEntry(OrgScoped, Base):
     org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
     client_id: Mapped[str] = mapped_column(String, ForeignKey("clients.id"), index=True)
     entry_type: Mapped[str] = mapped_column(String(16))   # advance|payout|charge|adjustment
-    amount: Mapped[Numeric] = mapped_column(Numeric(12, 2))  # signed: + owed to us, - we owe
+    amount: Mapped[Numeric] = mapped_column(Money(12, 2))  # signed: + owed to us, - we owe
     note: Mapped[Optional[str]] = mapped_column(Text)
     ref_type: Mapped[Optional[str]] = mapped_column(String(32))
     ref_id: Mapped[Optional[str]] = mapped_column(String)
@@ -3955,7 +4592,7 @@ class OrgIntegrationCredential(OrgScoped, Base):
     """
     __tablename__ = "org_integration_credentials"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
     provider: Mapped[str] = mapped_column(String(20))     # stripe|square|sumup|twilio|smtp|meta
     data_enc: Mapped[Optional[str]] = mapped_column(Text)  # Fernet-encrypted JSON of the fields
     active: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -3990,15 +4627,15 @@ class CreditNote(OrgScoped, Base):
     __table_args__ = (Index("ix_credit_notes_org_created", "org_id", "created_at"),
                       UniqueConstraint("org_id", "number", name="uq_credit_notes_org_number"))
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
     number: Mapped[Optional[str]] = mapped_column(String(50))          # set on issue
     client_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("clients.id"), index=True)
     invoice_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("invoices.id"), index=True)
     status: Mapped[str] = mapped_column(String(12), default="draft")   # draft|issued|canceled
     reason: Mapped[str] = mapped_column(String(500), default="")
-    subtotal: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
-    tax_total: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
-    total: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
+    subtotal: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
+    tax_total: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
+    total: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
     created_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
     issued_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
     canceled_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
@@ -4006,24 +4643,27 @@ class CreditNote(OrgScoped, Base):
     canceled_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=_now, onupdate=_now)
+    # Audit DB-12: no delete cascade (a draft's lines are deleted explicitly: services/credit_notes).
     lines: Mapped[list["CreditNoteLine"]] = relationship(
-        cascade="all, delete-orphan", order_by="CreditNoteLine.sort_order")
+        cascade="save-update, merge", passive_deletes="all", order_by="CreditNoteLine.sort_order")
 
 
-class CreditNoteLine(Base):
+class CreditNoteLine(OrgScoped, Base):
     """opb — one credited line: qty × unit price, plus tax at tax_rate percent."""
     __tablename__ = "credit_note_lines"
+    __table_args__ = (CheckConstraint("qty <> 0", name="qty_nonzero"),)   # DB-07 (w4s01): a document line moves something
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)   # DB-02: its own shop, filled from the parent (tenancy.ORG_PARENTS)
     credit_note_id: Mapped[str] = mapped_column(
-        String, ForeignKey("credit_notes.id", ondelete="CASCADE"), index=True)
+        String, ForeignKey("credit_notes.id"), index=True)     # DB-12: no ON DELETE CASCADE (dbi01)
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
     description: Mapped[str] = mapped_column(String(500), default="")
-    qty: Mapped[float] = mapped_column(Numeric(12, 3, asdecimal=False), default=1.0)
-    unit_price: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
-    tax_rate: Mapped[float] = mapped_column(Numeric(7, 3, asdecimal=False), default=0.0)   # percent
-    net: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
-    tax: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
-    total: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
+    qty: Mapped[float] = mapped_column(Money(12, 3), default=1.0)
+    unit_price: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
+    tax_rate: Mapped[float] = mapped_column(Money(7, 3), default=0.0)   # percent
+    net: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
+    tax: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
+    total: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
 
 
 class PaymentTerminal(OrgScoped, Base):
@@ -4036,7 +4676,7 @@ class PaymentTerminal(OrgScoped, Base):
                       Index("uq_payment_terminal_live_reader", "provider", "reader_id", unique=True,
                             sqlite_where=text("test_mode = 0"), postgresql_where=text("NOT test_mode")))
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
     provider: Mapped[str] = mapped_column(String(20))
     reader_id: Mapped[str] = mapped_column(String(120))
     label: Mapped[str] = mapped_column(String(120))
@@ -4061,12 +4701,12 @@ class TerminalCharge(OrgScoped, Base):
     order_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("orders.id"), index=True)
     sale_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("sales.id"), index=True)
     account_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("accounts.id"))
-    amount: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
+    amount: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
     currency: Mapped[str] = mapped_column(String(8), default="usd")
     status: Mapped[str] = mapped_column(String(16), default="pending")   # pending|processing|succeeded|declined|canceled|failed
     error: Mapped[Optional[str]] = mapped_column(Text)
     payment_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("payments.id"), unique=True)
-    refunded_amount: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
+    refunded_amount: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
     created_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now, index=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=_now, onupdate=_now)
@@ -4134,7 +4774,7 @@ class IdempotencyRecord(OrgScoped, Base):
     Rows older than 48h are swept by services/idempotency.sweep()."""
     __tablename__ = "idempotency_records"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
     key: Mapped[str] = mapped_column(String(80))
     endpoint: Mapped[str] = mapped_column(String(80))
     # sha256 of what was asked (path ids + body), when the endpoint passes it: the same key sent
@@ -4179,7 +4819,7 @@ class ApiIdempotencyKey(OrgScoped, Base):
     __tablename__ = "api_idempotency_keys"
     __table_args__ = (UniqueConstraint("org_id", "key_id", "idem_key", name="uq_api_idempotency_key"),)
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
     key_id: Mapped[str] = mapped_column(String, ForeignKey("api_keys.id"), index=True)
     idem_key: Mapped[str] = mapped_column(String(255))
     route: Mapped[str] = mapped_column(String(80))
@@ -4200,8 +4840,8 @@ class MembershipPlan(OrgScoped, Base):
     description: Mapped[str] = mapped_column(Text, default="")
     template_key: Mapped[Optional[str]] = mapped_column(String(30))       # null = any asset
     asset_group_ids: Mapped[Optional[list]] = mapped_column(JSON)          # empty = any group
-    price_monthly: Mapped[Optional[float]] = mapped_column(Numeric(12, 2, asdecimal=False))
-    price_yearly: Mapped[Optional[float]] = mapped_column(Numeric(12, 2, asdecimal=False))
+    price_monthly: Mapped[Optional[float]] = mapped_column(Money(12, 2))
+    price_yearly: Mapped[Optional[float]] = mapped_column(Money(12, 2))
     term: Mapped[str] = mapped_column(String(10), default="rolling")      # rolling|season
     season_start: Mapped[Optional[str]] = mapped_column(String(5))        # "MM-DD"
     season_end: Mapped[Optional[str]] = mapped_column(String(5))
@@ -4223,7 +4863,7 @@ class MembershipPlanItem(OrgScoped, Base):
     service_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("services.id"))
     label: Mapped[str] = mapped_column(String(200), default="")
     qty: Mapped[int] = mapped_column(Integer, default=1)
-    pct: Mapped[float] = mapped_column(Float, default=0.0)
+    pct: Mapped[float] = mapped_column(Money(9, 4), default=0.0)
     applies_to: Mapped[str] = mapped_column(String(10), default="labour")  # labour|parts|both
     window_start: Mapped[Optional[str]] = mapped_column(String(5))        # "MM-DD", seasonal items
     window_end: Mapped[Optional[str]] = mapped_column(String(5))
@@ -4234,14 +4874,25 @@ class MembershipPlanItem(OrgScoped, Base):
 class Membership(OrgScoped, Base):
     """One plan on one asset, paid by one client."""
     __tablename__ = "memberships"
-    __table_args__ = (Index("ix_memberships_org_status_end", "org_id", "status", "period_end"),)
+    __table_args__ = (
+        Index("ix_memberships_org_status_end", "org_id", "status", "period_end"),
+        # Audit DB-04: one live membership per plan per asset (sell's check-then-insert had no lock).
+        Index("uq_memberships_live_device_plan", "device_id", "plan_id", unique=True,
+              sqlite_where=text(f"{_one_of('status', ('scheduled', 'active', 'paused'))} AND device_id IS NOT NULL"),
+              postgresql_where=text(f"{_one_of('status', ('scheduled', 'active', 'paused'))} "
+                                    "AND device_id IS NOT NULL")),
+        CheckConstraint(_one_of("status", ("scheduled", "active", "paused", "lapsed", "cancelled")),
+                        name="status_valid"),     # DB-07
+        CheckConstraint(_one_of("billing", ("monthly", "yearly")), name="billing_valid"),
+        CheckConstraint("price >= 0", name="price_nonneg"),
+    )
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
     plan_id: Mapped[str] = mapped_column(String, ForeignKey("membership_plans.id"), index=True)
     client_id: Mapped[str] = mapped_column(String, ForeignKey("clients.id"), index=True)
     device_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("devices.id"), index=True)
     billing: Mapped[str] = mapped_column(String(10), default="yearly")    # monthly|yearly
-    price: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
+    price: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
     # scheduled (pre-sold) | active | paused (unpaid, in grace) | lapsed | cancelled
     status: Mapped[str] = mapped_column(String(12), default="active")
     term_start: Mapped[date] = mapped_column(Date)                         # plan year / season
@@ -4252,7 +4903,7 @@ class Membership(OrgScoped, Base):
     manager_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
     sold_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
     ended_on: Mapped[Optional[date]] = mapped_column(Date)
-    ended_reason: Mapped[Optional[str]] = mapped_column(String(20))       # cancelled|unpaid|transferred
+    ended_reason: Mapped[Optional[str]] = mapped_column(String(20))       # cancelled|unpaid|transferred|duplicate (w2b01)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=_now, onupdate=_now)
 
@@ -4260,11 +4911,53 @@ class Membership(OrgScoped, Base):
 class MembershipAsset(OrgScoped, Base):
     """The assets a membership covers. Phase 1 writes one row; fleet plans will write several."""
     __tablename__ = "membership_assets"
-    __table_args__ = (UniqueConstraint("membership_id", "device_id", name="uq_membership_asset"),)
+    __table_args__ = (UniqueConstraint("membership_id", "device_id", name="uq_membership_asset"),
+                      # Audit DB-04 (w4s01): one live membership of a plan per asset, over every asset a
+                      # membership covers (w2b01's index sees only memberships.device_id)
+                      Index("uq_membership_assets_live_device_plan", "device_id", "plan_id", unique=True,
+                            sqlite_where=text("live"), postgresql_where=text("live")))
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
-    membership_id: Mapped[str] = mapped_column(String, ForeignKey("memberships.id"), index=True)
+    membership_id: Mapped[str] = mapped_column(String, ForeignKey("memberships.id"))
     device_id: Mapped[str] = mapped_column(String, ForeignKey("devices.id"), index=True)
+    # Copies of the membership's plan and "is it live" (scheduled/active/paused), written only by the
+    # database triggers below, whichever code changes the membership. Never set them in the app.
+    plan_id: Mapped[Optional[str]] = mapped_column(String)
+    live: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+
+
+_LIVE_SQL = "('scheduled', 'active', 'paused')"
+_MS_PICK = ("plan_id = (SELECT m.plan_id FROM memberships m WHERE m.id = NEW.membership_id), live = "
+            f"coalesce((SELECT m.status IN {_LIVE_SQL} FROM memberships m WHERE m.id = NEW.membership_id), 0)")
+MEMBERSHIP_ASSET_TRIGGERS = {
+    "sqlite": [
+        "CREATE TRIGGER IF NOT EXISTS membership_assets_fill AFTER INSERT ON membership_assets "
+        f"BEGIN UPDATE membership_assets SET {_MS_PICK} WHERE id = NEW.id; END",
+        "CREATE TRIGGER IF NOT EXISTS membership_assets_refill AFTER UPDATE OF membership_id ON membership_assets "
+        f"BEGIN UPDATE membership_assets SET {_MS_PICK} WHERE id = NEW.id; END",
+        "CREATE TRIGGER IF NOT EXISTS memberships_sync_assets AFTER UPDATE OF status, plan_id ON memberships "
+        f"BEGIN UPDATE membership_assets SET plan_id = NEW.plan_id, live = (NEW.status IN {_LIVE_SQL}) "
+        "WHERE membership_id = NEW.id; END",
+    ],
+    "postgresql": [
+        "CREATE OR REPLACE FUNCTION membership_assets_fill() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN "
+        f"SELECT m.plan_id, (m.status IN {_LIVE_SQL}) INTO NEW.plan_id, NEW.live FROM memberships m "
+        "WHERE m.id = NEW.membership_id; NEW.live := coalesce(NEW.live, false); RETURN NEW; END $$",
+        "DROP TRIGGER IF EXISTS membership_assets_fill ON membership_assets",
+        "CREATE TRIGGER membership_assets_fill BEFORE INSERT OR UPDATE OF membership_id ON membership_assets "
+        "FOR EACH ROW EXECUTE FUNCTION membership_assets_fill()",
+        "CREATE OR REPLACE FUNCTION memberships_sync_assets() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN "
+        f"UPDATE membership_assets SET plan_id = NEW.plan_id, live = (NEW.status IN {_LIVE_SQL}) "
+        "WHERE membership_id = NEW.id AND (plan_id IS DISTINCT FROM NEW.plan_id OR live IS DISTINCT FROM "
+        f"(NEW.status IN {_LIVE_SQL})); RETURN NEW; END $$",
+        "DROP TRIGGER IF EXISTS memberships_sync_assets ON memberships",
+        "CREATE TRIGGER memberships_sync_assets AFTER UPDATE OF status, plan_id ON memberships "
+        "FOR EACH ROW EXECUTE FUNCTION memberships_sync_assets()",
+    ],
+}
+for _dialect, _stmts in MEMBERSHIP_ASSET_TRIGGERS.items():
+    for _sql in _stmts:
+        event.listen(MembershipAsset.__table__, "after_create", DDL(_sql).execute_if(dialect=_dialect))
 
 
 class MembershipPeriod(OrgScoped, Base):
@@ -4275,7 +4968,7 @@ class MembershipPeriod(OrgScoped, Base):
     membership_id: Mapped[str] = mapped_column(String, ForeignKey("memberships.id"), index=True)
     period_start: Mapped[date] = mapped_column(Date)
     period_end: Mapped[date] = mapped_column(Date)
-    amount: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
+    amount: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
     invoice_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("invoices.id"), index=True)
     order_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("orders.id"), index=True)
     due_on: Mapped[date] = mapped_column(Date)
@@ -4294,11 +4987,50 @@ class MembershipUsage(OrgScoped, Base):
     plan_item_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("membership_plan_items.id"))
     device_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("devices.id"))
     order_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("orders.id"), index=True)
-    order_line_id: Mapped[Optional[str]] = mapped_column(String)
-    qty: Mapped[float] = mapped_column(Float, default=1.0)
-    value: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0.0)
+    order_line_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("order_lines.id", ondelete="SET NULL"))
+    qty: Mapped[float] = mapped_column(Money(14, 4), default=1.0)
+    value: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
     term_start: Mapped[date] = mapped_column(Date)                         # which plan year it counts in
     used_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+
+
+class PublicTextUsage(OrgScoped, Base):
+    """Texts a shop's PUBLIC pages triggered today (check-in confirmations), whichever account sent
+    them (security wave PR F): a flood of public check-ins can't run up the shop's texting bill.
+    One row per shop per shop-local day; notifications.reserve_public_text() bumps it atomically."""
+    __tablename__ = "public_text_usage"
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), primary_key=True)
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    sent: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+
+
+class OAuthState(OrgScoped, Base):
+    """One "Connect" press for an OAuth integration (Gmail, Outlook, QuickBooks), security wave PR F.
+
+    The provider redirects the browser back with ``state``; the callback accepts it only once,
+    within OAUTH_STATE_TTL_MIN, from the browser that pressed Connect (a cookie whose hash is kept
+    here), while the person who pressed it is still signed in on that session and still allowed to
+    manage settings. Only hashes of the state and the cookie are stored."""
+    __tablename__ = "oauth_states"
+    __table_args__ = (
+        Index("uq_oauth_states_state_hash", "state_hash", unique=True),
+        Index("ix_oauth_states_org_id", "org_id"),
+        Index("ix_oauth_states_employee_id", "employee_id"),
+        Index("ix_oauth_states_expires_at", "expires_at"),
+        CheckConstraint("provider IN ('gmail','outlook','qbo')", name="provider_valid"),
+    )
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    state_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    provider: Mapped[str] = mapped_column(String(16), nullable=False)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), nullable=False)
+    employee_id: Mapped[str] = mapped_column(String, ForeignKey("employees.id", ondelete="CASCADE"), nullable=False)
+    session_sid: Mapped[str] = mapped_column(String(64), nullable=False)
+    browser_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    # the email_connections / qbo_connections row being connected (by provider)
+    target_id: Mapped[Optional[str]] = mapped_column(String)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_now)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    used_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
 
 
 class OperatorTextUsage(OrgScoped, Base):
@@ -4309,3 +5041,64 @@ class OperatorTextUsage(OrgScoped, Base):
     org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), primary_key=True)
     day: Mapped[date] = mapped_column(Date, primary_key=True)
     sent: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+
+# Audit 2026-11-12 DB-10: composite indexes for filters the reports actually run (migration corg01).
+Index("ix_sales_org_id_location_id_created_at", Sale.org_id, Sale.location_id, Sale.created_at)
+Index("ix_appointments_org_id_employee_id", Appointment.org_id, Appointment.employee_id)
+
+
+# ── Audit 2026-11-12 DB-03: the database refuses cross-shop references (migration dbi01) ──────────
+# A money or stock row names its parent by (org_id, id), not by id alone, so a payment, job line,
+# stock movement or level that points at another shop's job, client, product, employee… is
+# rejected by the database itself, whatever writes it (ORM, Core insert, bulk update, raw SQL).
+# The ORM flush guard (backend/db/tenancy.py) still runs first and answers with a friendly 404.
+# Each parent gets UNIQUE (org_id, id) for the keys to reference. The plain FK on the id column
+# stays (its name and ON DELETE are unchanged), so relationships between these tables name their
+# foreign_keys explicitly. dbi01 builds the same lists (a test compares them).
+TENANT_PARENTS = ("accounts", "cash_flow_items", "cash_shifts", "clients", "devices", "employees",
+                  "invoices", "locations", "order_items", "order_lines", "orders", "parts", "sales",
+                  "storage_bins", "warehouses")
+TENANT_FKS = (
+    ("payments", "order_id", "orders"), ("payments", "invoice_id", "invoices"),
+    ("payments", "account_id", "accounts"), ("payments", "client_id", "clients"),
+    ("payments", "shift_id", "cash_shifts"), ("payments", "received_by_id", "employees"),
+    ("payments", "voided_by_id", "employees"),
+    ("transactions", "account_id", "accounts"), ("transactions", "shift_id", "cash_shifts"),
+    ("transactions", "cash_flow_item_id", "cash_flow_items"), ("transactions", "employee_id", "employees"),
+    ("transactions", "voided_by_id", "employees"),
+    ("order_lines", "order_id", "orders"), ("order_lines", "order_item_id", "order_items"),
+    ("order_lines", "technician_id", "employees"), ("order_lines", "discount_by_id", "employees"),
+    ("invoice_lines", "invoice_id", "invoices"), ("invoice_lines", "order_line_id", "order_lines"),
+    ("sale_lines", "sale_id", "sales"),
+    ("stock_movements", "part_id", "parts"), ("stock_movements", "location_id", "locations"),
+    ("stock_movements", "warehouse_id", "warehouses"), ("stock_movements", "bin_id", "storage_bins"),
+    ("stock_movements", "created_by_id", "employees"),
+    ("stock_levels", "part_id", "parts"), ("stock_levels", "location_id", "locations"),
+    ("stock_levels", "warehouse_id", "warehouses"), ("stock_levels", "bin_id", "storage_bins"),
+    ("orders", "client_id", "clients"), ("orders", "device_id", "devices"), ("orders", "location_id", "locations"),
+    ("invoices", "order_id", "orders"), ("invoices", "client_id", "clients"),
+    ("stock_reservations", "part_id", "parts"),
+)
+
+
+def tenant_fk_name(child: str, col: str) -> str:
+    return f"fk_{child}_{col}_org"
+
+
+for _parent in TENANT_PARENTS:
+    _pt = Base.metadata.tables[_parent]
+    Index(f"uq_{_parent}_org_id_id", _pt.c.org_id, _pt.c.id, unique=True)
+for _child, _col, _parent in TENANT_FKS:
+    Base.metadata.tables[_child].append_constraint(ForeignKeyConstraint(
+        ["org_id", _col], [f"{_parent}.org_id", f"{_parent}.id"], name=tenant_fk_name(_child, _col)))
+del _parent, _pt, _child, _col
+
+
+@event.listens_for(Order, "before_insert")
+def _order_gets_a_track_link(_mapper, _conn, order) -> None:
+    """Every new job has a tracking link from birth (it was a column default before SEC-12 split
+    the token into a hash and a ciphertext, which one default can't fill together)."""
+    if order.public_token_hash is None and order.legacy_public_token is None:
+        from backend.services.track_links import new_token
+        order.public_token = new_token()

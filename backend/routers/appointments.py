@@ -2,14 +2,14 @@
 cannot hold two overlapping appointments (the schedule-gate intersection test)."""
 from datetime import datetime, timedelta
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
-from sqlalchemy import select, and_
+from sqlalchemy import func, select, and_
 from sqlalchemy.ext.asyncio import AsyncSession
 from backend.db.database import get_db
 from backend.services.dates import parse_dt, parse_wall_dt
 from backend.models import Appointment, Client, Service, Employee
-from backend.services.auth import get_current_employee
+from backend.services.auth import get_current_employee, require_perm
 
 router = APIRouter(prefix="/api/appointments", tags=["appointments"])
 
@@ -40,6 +40,9 @@ async def _names(db, org_id):
 async def list_appointments(
     date_str: Optional[str] = None,
     unassigned: bool = False,          # 144dr: only appointments with no assignee
+    # PERF-12: an optional page (no limit = every match, as before); `total` counts every match
+    limit: Optional[int] = Query(None, ge=1, le=1000),
+    skip: int = Query(0, ge=0),
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
@@ -50,9 +53,14 @@ async def list_appointments(
         day = parse_dt(date_str, "date_str")
         q = q.where(Appointment.scheduled_for >= day,
                     Appointment.scheduled_for < day + timedelta(days=1))
-    rows = (await db.execute(q.order_by(Appointment.scheduled_for))).scalars().all()
+    paged = limit is not None or skip
+    page = q.order_by(Appointment.scheduled_for, Appointment.id)
+    if paged:
+        page = page.offset(skip).limit(limit)
+    rows = (await db.execute(page)).scalars().all()
+    total = (await db.execute(select(func.count()).select_from(q.subquery()))).scalar() or 0         if paged else len(rows)
     names = await _names(db, current.org_id)
-    return {"items": [_ser(b, names) for b in rows]}
+    return {"items": [_ser(b, names) for b in rows], "total": total}
 
 
 class AppointmentIn(BaseModel):
@@ -69,7 +77,7 @@ class AppointmentIn(BaseModel):
 async def create_appointment(
     data: AppointmentIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_create_tickets")),
 ):
     start = await parse_wall_dt(db, current.org_id, current.location_id, data.scheduled_for, "scheduled_for")
     dur = data.duration_min
@@ -127,7 +135,7 @@ class AppointmentStatusIn(BaseModel):
 async def update_appointment(
     bid: str, data: AppointmentStatusIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_create_tickets")),
 ):
     b = (await db.execute(select(Appointment).where(
         Appointment.id == bid, Appointment.org_id == current.org_id))).scalar_one_or_none()
@@ -285,19 +293,48 @@ async def appointment_to_order(
     record: str = "work_order",   # work_order | estimate — what the appointment becomes
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
+    request: Request = None,
 ):
     """Turn an appointment into a work order or estimate — the client, the time and
-    the service all carry across, and the appointment is marked done and linked to the job."""
-    from backend.models import Order, OrderStatus
+    the service all carry across, and the appointment is marked done and linked to the job.
+    WO-05: the job gets the same treatment as one made at the counter (valid starting status,
+    order.create audit row, then notifications, commissions, automations, checklists, webhook).
+    Re-review N8: a double tap makes one job. The appointment is locked while it converts (the
+    second request then sees it linked: 409), and a retry with the same Idempotency-Key gets the
+    first answer back."""
+    from backend.services.idempotency import run_once
+    return await run_once(db, current.org_id, request, "appointments.to_order",
+                          {"appointment_id": bid, "record": record},
+                          lambda: _appointment_to_order(bid, record, db, current))
+
+
+async def _lock_appointment(db: AsyncSession, bid: str) -> None:
+    """Serialise conversions of one appointment. Postgres: a row lock. SQLite ignores FOR UPDATE,
+    so a no-op UPDATE takes the write lock now (as invoice_money.lock_order does)."""
+    from sqlalchemy import update
+    if db.get_bind().dialect.name == "sqlite":
+        await db.execute(update(Appointment).where(Appointment.id == bid)
+                         .values(order_id=Appointment.order_id).execution_options(synchronize_session=False))
+    else:
+        await db.execute(select(Appointment.id).where(Appointment.id == bid).with_for_update())
+
+
+async def _appointment_to_order(bid: str, record: str, db: AsyncSession, current: Employee):
+    from backend.models import Order
+    from backend.routers.orders import (
+        _new_job_steps, _queue_created_messages, active_employee_id, initial_job_status, record_job_created, stamp_new_job)
+    from backend.services.auth import assert_perm
     from backend.services.numbering import next_number
+    await assert_perm(db, current, "can_create_estimates" if record == "estimate" else "can_create_tickets")
     is_estimate = record == "estimate"
-    rec_type = "estimate" if is_estimate else "work_order"
     if not is_estimate:
         from backend.services.billing import assert_can_add_job
         await assert_can_add_job(db, current.org_id)
 
+    await _lock_appointment(db, bid)
     b = (await db.execute(select(Appointment).where(
-        Appointment.id == bid, Appointment.org_id == current.org_id))).scalar_one_or_none()
+        Appointment.id == bid, Appointment.org_id == current.org_id)
+        .execution_options(populate_existing=True))).scalar_one_or_none()
     if not b:
         raise HTTPException(404, "Appointment not found")
     if b.order_id:
@@ -320,23 +357,29 @@ async def appointment_to_order(
             client_id = c.id
         b.client_id = client_id
 
-    initial = (await db.execute(select(OrderStatus).where(
-        OrderStatus.org_id == current.org_id, OrderStatus.record_type == rec_type,
-        OrderStatus.is_default == True, OrderStatus.active == True))).scalars().first()  # noqa: E712
-
     order = Order(
         org_id=current.org_id, location_id=b.location_id or current.location_id,
         order_number=await next_number(db, current.org_id, "order"),
-        client_id=client_id, assigned_to_id=b.employee_id or current.id,
-        status=initial.key if initial else ("est_draft" if is_estimate else "new"),
+        client_id=client_id,
+        assigned_to_id=await active_employee_id(db, current.org_id, b.employee_id) or current.id,   # CLI-02
+        status=await initial_job_status(db, current.org_id, is_estimate=is_estimate),
         is_estimate=is_estimate,
         complaint=b.note or "Booked appointment",
         scheduled_for=b.scheduled_for,
         scheduled_to=b.scheduled_for + timedelta(minutes=b.duration_min or 60),
     )
+    await stamp_new_job(db, order)
     db.add(order)
     await db.flush()
+    from backend.models import OrderStatusLog
+    db.add(OrderStatusLog(order_id=order.id, from_status=None, to_status=order.status,
+                          changed_by_id=current.id, note="Created from appointment"))
+    await record_job_created(db, current.org_id, current.id, order, source="appointment")
     b.order_id = order.id
     b.status = "done"
+    _pushes = await _queue_created_messages(db, current, order)   # WO-08: saved with the job
     await db.commit()
-    return {"order_id": order.id, "order_number": order.order_number, "client_id": client_id, "is_estimate": is_estimate}
+    result = {"order_id": order.id, "order_number": order.order_number, "client_id": client_id,
+              "is_estimate": is_estimate}
+    await _new_job_steps(db, current, order, pushes=_pushes)
+    return result

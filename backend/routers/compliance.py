@@ -1,4 +1,5 @@
 """B2 — audit trail read API + GDPR data export & erasure."""
+from datetime import datetime
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -8,7 +9,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.db.database import get_db
 from backend.models import (
-    AuditLog,
     Client,
     ConsentLog,
     Device,
@@ -17,7 +17,8 @@ from backend.models import (
     Organisation,
 )
 from backend.services.audit import record as audit_record
-from backend.services.auth import require_perm, record_scope
+from backend.services import whole_export
+from backend.services.auth import get_current_employee, require_perm, record_scope
 from backend.services.dates import now_utc
 
 router = APIRouter(prefix="/api/compliance", tags=["compliance"],
@@ -31,29 +32,22 @@ async def list_audit(
     entity_id: Optional[str] = None,
     action: Optional[str] = None,
     actor_id: Optional[str] = None,
+    source: Optional[str] = None,
+    location_id: Optional[str] = None,
+    since: Optional[datetime] = None,
+    until: Optional[datetime] = None,
+    q: Optional[str] = Query(None, max_length=60),
+    cursor: Optional[str] = Query(None, max_length=200),
     limit: int = Query(100, ge=1, le=500),
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_manage_settings")),
 ):
-    q = select(AuditLog).where(AuditLog.org_id == current.org_id)
-    if entity_type:
-        q = q.where(AuditLog.entity_type == entity_type)
-    if entity_id:
-        q = q.where(AuditLog.entity_id == entity_id)
-    if action:
-        q = q.where(AuditLog.action == action)
-    if actor_id:
-        q = q.where(AuditLog.actor_id == actor_id)
-    rows = (await db.execute(q.order_by(AuditLog.created_at.desc()).limit(limit))).scalars().all()
-    # resolve actor names
-    names = {e.id: e.name for e in (await db.execute(select(Employee).where(
-        Employee.org_id == current.org_id))).scalars().all()}
-    return {"items": [{
-        "id": r.id, "action": r.action, "entity_type": r.entity_type,
-        "entity_id": r.entity_id, "actor_id": r.actor_id,
-        "actor": names.get(r.actor_id, "—") if r.actor_id else "system",
-        "diff": r.diff, "created_at": r.created_at.isoformat() if r.created_at else None,
-    } for r in rows]}
+    """The activity log, newest first (services/activity_view): rows of the viewer's locations
+    only, pay values hidden without can_view_pay_in_activity_log, each with a plain sentence."""
+    from backend.services.activity_view import list_activity
+    return await list_activity(db, current, entity_type=entity_type, entity_id=entity_id, action=action,
+                               actor_id=actor_id, source=source, location_id=location_id, since=since,
+                               until=until, q=q, cursor=cursor, limit=limit)
 
 
 # ── GDPR: subject data export ────────────────────────────────────────────────
@@ -76,7 +70,8 @@ async def gdpr_export(
         Order.org_id == current.org_id, Order.client_id == client_id))).scalars().all()
 
     async def rows(model, *conds, order=None):
-        q = select(model).where(*conds)
+        # an export is every row held about them: voided payments included (DB-11, flagged below)
+        q = select(model).where(*conds).execution_options(include_voided=True)
         return (await db.execute(q.order_by(order) if order is not None else q)).scalars().all()
 
     def iso(v):
@@ -122,7 +117,8 @@ async def gdpr_export(
                           "consent_phone": cl.consent_phone},
         "invoices": [{"number": i.invoice_number, "status": i.status, "total": i.total,
                       "amount_paid": i.amount_paid, "issued_at": iso(i.issued_at)} for i in invoices],
-        "payments": [{"amount": p.amount, "method": p.method, "kind": p.kind, "paid_at": iso(p.paid_at)}
+        "payments": [{"amount": p.amount, "method": p.method, "kind": p.kind, "paid_at": iso(p.paid_at),
+                      "voided_at": iso(p.voided_at)}
                      for p in payments],
         "messages_sent": [{"channel": m.channel, "recipient": m.recipient, "subject": m.subject,
                            "body": m.body, "status": m.status, "created_at": iso(m.created_at)} for m in messages],
@@ -261,6 +257,11 @@ async def _erase_media(db, org_id: str, client_id: str) -> None:
         await db.execute(update(DocumentSignature).where(
             DocumentSignature.org_id == org_id, DocumentSignature.order_id.in_(order_ids))
             .values(signature_png=None, signer_name=None, signer_ip=None, user_agent=None))
+        # PERF-06: a recommendation photo is a "media:<id>" reference to a stored blob
+        refs = (await db.execute(select(Recommendation.media_data).where(
+            Recommendation.org_id == org_id, Recommendation.order_id.in_(order_ids),
+            Recommendation.media_data.startswith(media_svc.REF_PREFIX)))).scalars().all()
+        blob_ids.update(b for b in (media_svc.ref_id(v) for v in refs) if b)
         await db.execute(update(Recommendation).where(
             Recommendation.org_id == org_id, Recommendation.order_id.in_(order_ids))
             .values(media_data=None))
@@ -319,21 +320,32 @@ async def consent_history(
 
 
 # ── GDPR: full-tenant data export (controller portability) ───────────────────
-@router.get("/gdpr/export-org")
+@router.get("/gdpr/export-org", dependencies=whole_export.gate())
 async def export_org(
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_manage_settings")),
+    current: Employee = Depends(get_current_employee),
 ):
     """A portable JSON bundle of the tenant's own records — clients, assets and
-    orders. Owner/settings-manager only. Audited."""
+    orders. Audited. PR E (isolation M4): "Export all shop data" plus one "confirm it's you"
+    (X-Step-Up); the exporter's branches and contacts only; the owner is told."""
+    from backend.services import scoping
     org = (await db.execute(select(Organisation).where(
         Organisation.id == current.org_id))).scalar_one_or_none()
-    clients = (await db.execute(select(Client).where(Client.org_id == current.org_id))).scalars().all()
-    devices = (await db.execute(select(Device).where(Device.org_id == current.org_id))).scalars().all()
-    orders = (await db.execute(select(Order).where(Order.org_id == current.org_id))).scalars().all()
+    scope = await scoping.scope_for(db, current)
+    oid = current.org_id
+    clients = (await db.execute(select(Client).where(
+        Client.org_id == oid, *whole_export.client_filter(scope, oid)))).scalars().all()
+    devices = (await db.execute(select(Device).where(
+        Device.org_id == oid, *whole_export.device_filter(scope, oid)))).scalars().all()
+    orders = (await db.execute(select(Order).where(
+        Order.org_id == oid, *scoping.order_conds(scope)))).scalars().all()
     await audit_record(db, org_id=current.org_id, actor_id=current.id,
                        action="gdpr.export_org", entity_type="organisation", entity_id=current.org_id)
+    counts = {"clients": len(clients), "assets": len(devices), "orders": len(orders)}
+    await whole_export.after_export(db, current, what="gdpr.export_org", counts=counts,
+                                    entity_type="organisation", entity_id=current.org_id)
     await db.commit()
+    await whole_export.notify_owner_by_email(db, current, counts)
     return {
         "exported_at": now_utc().isoformat(),
         "organisation": {"id": current.org_id, "name": getattr(org, "name", None),

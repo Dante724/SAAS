@@ -77,7 +77,8 @@ async def _alert_recipients(db: AsyncSession, org_id: str) -> list[Employee]:
         if not e.role_id and e.id != owner_id:
             continue          # no role isn't the owner (launch B10)
         role = roles.get(e.role_id)
-        if role_allows(role, BASE_PERM) and role_allows(role, ALERT_PERM):
+        # SEC-11: role_allows(None) is False now; the shop owner is named, not inferred from "no role"
+        if (e.id == owner_id and role is None) or (role_allows(role, BASE_PERM) and role_allows(role, ALERT_PERM)):
             out.append(e)
     return out
 

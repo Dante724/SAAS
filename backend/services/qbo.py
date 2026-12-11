@@ -6,9 +6,6 @@ so they never raise into the request; every sync attempt is recorded in
 IntegrationSyncLog and successful pushes create an IntegrationMapping. Without
 credentials the connection is unavailable and sync attempts are logged 'skipped'.
 """
-import hashlib
-import hmac
-import secrets
 from datetime import timedelta
 from typing import Optional
 from urllib.parse import urlencode
@@ -22,33 +19,12 @@ from backend.models import (
 )
 from backend.services.crypto import decrypt as _dec
 from backend.services.crypto import encrypt as _enc
-from backend.services.money import q2
+from backend.services.money import json_dumps, q2
 from backend.services.dates import now_utc
 
 AUTH_BASE = "https://appcenter.intuit.com/connect/oauth2"
 TOKEN_URL = "https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer"
 SCOPE = "com.intuit.quickbooks.accounting"
-
-
-def _sign_state(conn_id: str, nonce: str) -> str:
-    """Signed OAuth state so the (Bearer-less) callback can recover org context
-    and reject tampering: ``{conn_id}:{nonce}:{hmac(SECRET_KEY)}``."""
-    body = f"{conn_id}:{nonce}"
-    sig = hmac.new(settings.SECRET_KEY.encode(), body.encode(), hashlib.sha256).hexdigest()[:32]
-    return f"{body}:{sig}"
-
-
-def _parse_state(state: str):
-    """Return (conn_id, nonce) if the signature verifies, else (None, None)."""
-    try:
-        conn_id, nonce, sig = state.split(":", 2)
-    except ValueError:
-        return None, None
-    body = f"{conn_id}:{nonce}"
-    expect = hmac.new(settings.SECRET_KEY.encode(), body.encode(), hashlib.sha256).hexdigest()[:32]
-    if not hmac.compare_digest(sig, expect):
-        return None, None
-    return conn_id, nonce
 
 
 def is_configured() -> bool:
@@ -60,34 +36,39 @@ async def get_connection(db: AsyncSession, org_id: str) -> Optional[QboConnectio
         QboConnection.org_id == org_id))).scalar_one_or_none()
 
 
-async def begin_connect(db: AsyncSession, org_id: str) -> dict:
+async def begin_connect(db: AsyncSession, request, response, current) -> dict:
+    """Start Connect for the signed-in person's shop. PR F: the state is bound to this person,
+    session and browser (services/oauth_state)."""
     if not is_configured():
         from fastapi import HTTPException
         raise HTTPException(400, "QuickBooks is not configured (set QBO_CLIENT_ID/SECRET)")
-    conn = await get_connection(db, org_id)
+    from backend.services import oauth_state
+    conn = await get_connection(db, current.org_id)
     if not conn:
-        conn = QboConnection(org_id=org_id, environment=settings.QBO_ENVIRONMENT)
+        conn = QboConnection(org_id=current.org_id, environment=settings.QBO_ENVIRONMENT)
         db.add(conn)
-    conn.state_nonce = secrets.token_urlsafe(16)
+        await db.flush()
+    conn.state_nonce = None
+    state = await oauth_state.begin(db, request, response, current, "qbo", conn.id)
     await db.commit()
-    state = _sign_state(conn.id, conn.state_nonce)
     params = {"client_id": settings.QBO_CLIENT_ID, "response_type": "code", "scope": SCOPE,
               "redirect_uri": settings.QBO_REDIRECT_URI, "state": state}
     return {"auth_url": f"{AUTH_BASE}?{urlencode(params)}", "state": state}
 
 
-async def complete_connect(db: AsyncSession, code: str, realm_id: str, state: str) -> QboConnection:
-    """Finish OAuth from the provider redirect. No Bearer token is present on this
-    request — org/user context is recovered from the signed ``state`` and matched
-    against the stored per-connection nonce (CSRF)."""
+async def complete_connect(db: AsyncSession, request, code: str, realm_id: str, state: str) -> QboConnection:
+    """Finish OAuth from the provider redirect. No Bearer token is present on this request: the
+    one-time state names the person and shop, and only the browser that pressed Connect, still
+    signed in on the same session, may use it (PR F, services/oauth_state)."""
     from fastapi import HTTPException
-    conn_id, nonce = _parse_state(state)
-    if not conn_id:
-        raise HTTPException(400, "Invalid OAuth state signature")
+
+    from backend.services import oauth_state
+    st = await oauth_state.consume(db, request, state, "qbo")
     conn = (await db.execute(select(QboConnection).where(
-        QboConnection.id == conn_id))).scalar_one_or_none()
-    if not conn or not conn.state_nonce or conn.state_nonce != nonce:
-        raise HTTPException(400, "Invalid or expired OAuth state")
+        QboConnection.id == st.target_id, QboConnection.org_id == st.org_id))).scalar_one_or_none()
+    if not conn:
+        await db.commit()
+        raise HTTPException(400, oauth_state.OAUTH_MESSAGE)
     tok = await _exchange_code(code)
     conn.realm_id = realm_id
     conn.access_token = _enc(tok.get("access_token"))
@@ -286,8 +267,9 @@ async def _build_payload(db, org_id, entity_type, local_id) -> Optional[dict]:
         return payload
 
     if entity_type == "payment":
-        p = (await db.execute(select(Payment).where(Payment.id == local_id))).scalar_one_or_none()
-        # payments carry no org_id: only push one whose invoice, order or client is this org's
+        p = (await db.execute(select(Payment).where(
+            Payment.id == local_id, Payment.org_id == org_id))).scalar_one_or_none()
+        # only push this org's payment
         if not p or not await _payment_in_org(db, org_id, p):
             return None
         payload = {"TotalAmt": p.amount, "PaymentRefNum": p.reference or p.id[:8]}
@@ -343,11 +325,8 @@ async def _invoice_rows(db: AsyncSession, inv: Invoice) -> list[tuple]:
 
 
 async def _payment_in_org(db: AsyncSession, org_id: str, p: Payment) -> bool:
-    from backend.models import Order
-    for model, ref in ((Invoice, p.invoice_id), (Order, p.order_id), (Client, p.client_id)):
-        if ref:
-            return (await db.execute(select(model.org_id).where(model.id == ref))).scalar_one_or_none() == org_id
-    return False
+    """Every payment carries its own shop (audit DB-01); no guessing from its links."""
+    return p.org_id == org_id
 
 
 async def _push(conn: QboConnection, entity_type: str, payload: dict, remote_id: Optional[str]) -> str:
@@ -357,7 +336,9 @@ async def _push(conn: QboConnection, entity_type: str, payload: dict, remote_id:
             else "https://quickbooks.api.intuit.com")
     url = f"{host}/v3/company/{conn.realm_id}/{entity}"
     async with httpx.AsyncClient(timeout=15.0) as client:
-        resp = await client.post(url, json=payload, headers={
+        # Money columns read back as Exact (Decimal): encode with the money JSON hook, not httpx's
+        # plain json.dumps, which raises on Decimal (re-review decimal N1).
+        resp = await client.post(url, content=json_dumps(payload), headers={
             "Authorization": f"Bearer {_dec(conn.access_token)}",
             "Accept": "application/json", "Content-Type": "application/json"})
     if resp.status_code not in (200, 201):
@@ -365,6 +346,69 @@ async def _push(conn: QboConnection, entity_type: str, payload: dict, remote_id:
     body = resp.json()
     obj = body.get(entity.capitalize()) or body.get(entity) or {}
     return str(obj.get("Id") or "unknown")
+
+
+async def _void_remote_payment(conn: QboConnection, remote_id: str) -> None:
+    """Void a QBO Payment: a sparse update with include=void (QBO keeps the record, zeroes its
+    amounts and notes it "Voided"). The current SyncToken is read first: QBO refuses a stale one."""
+    import httpx
+    host = ("https://sandbox-quickbooks.api.intuit.com" if conn.environment == "sandbox"
+            else "https://quickbooks.api.intuit.com")
+    base = f"{host}/v3/company/{conn.realm_id}/payment"
+    headers = {"Authorization": f"Bearer {_dec(conn.access_token)}",
+               "Accept": "application/json", "Content-Type": "application/json"}
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        got = await client.get(f"{base}/{remote_id}", headers=headers)
+        if got.status_code != 200:
+            raise RuntimeError(f"QBO payment read {got.status_code}: {got.text[:160]}")
+        token = (got.json().get("Payment") or {}).get("SyncToken")
+        resp = await client.post(base, params={"operation": "update", "include": "void"},
+                                 content=json_dumps({"Id": remote_id, "SyncToken": token, "sparse": True}),
+                                 headers=headers)
+    if resp.status_code not in (200, 201):
+        raise RuntimeError(f"QBO payment void {resp.status_code}: {resp.text[:160]}")
+
+
+async def void_payments(db: AsyncSession, org_id: str, payment_ids) -> None:
+    """Audit DB-11: a payment voided in Tekly that was already pushed to QBO is voided there too,
+    so the books don't keep money Tekly no longer counts. Each attempt is logged; when QBO isn't
+    reachable (not connected, token or network failure) a 'failed' log names the QBO payment to void
+    by hand. The mapping is kept: it still says which QBO record this was. Best effort, called after
+    the void is committed; commits its own log rows and never raises."""
+    for pid in dict.fromkeys(i for i in payment_ids if i):
+        try:
+            m = await _existing_mapping(db, org_id, "payment", pid)
+            if m is None or not m.remote_id:
+                continue
+            conn = await get_connection(db, org_id)
+            if not is_configured() or not conn or not conn.connected:
+                await _log(db, org_id, "payment", pid, "failed", remote_id=m.remote_id,
+                           error=f"Voided in Tekly; QuickBooks is not connected, so void payment "
+                                 f"{m.remote_id} there by hand")
+            else:
+                try:
+                    await _ensure_fresh(db, conn)
+                    await _void_remote_payment(conn, m.remote_id)
+                    await _log(db, org_id, "payment", pid, "voided", remote_id=m.remote_id)
+                except Exception as exc:  # noqa: BLE001 — recorded for a person, never raised
+                    await _log(db, org_id, "payment", pid, "failed", remote_id=m.remote_id,
+                               error=f"Voided in Tekly; voiding QuickBooks payment {m.remote_id} "
+                                     f"failed: {str(exc)[:200]}")
+            await db.commit()
+        except Exception:  # noqa: BLE001 — the local void already stands
+            await db.rollback()
+            import logging
+            logging.getLogger("tekly.qbo").exception("could not void QBO payment for %s", pid)
+
+
+async def void_payments_job(org_id: str, payment_ids: list) -> None:
+    """void_payments in its own session, for the job runner: the refund void answers at once and
+    QuickBooks (two calls per payment, possibly a token refresh) is reached after."""
+    from backend.db.database import AsyncSessionLocal
+    from backend.db.tenancy import set_tenant
+    async with AsyncSessionLocal() as db:
+        set_tenant(db, org_id)
+        await void_payments(db, org_id, payment_ids)
 
 
 async def _query(conn: QboConnection, sql: str) -> list[dict]:

@@ -52,7 +52,7 @@ async def _order(client, tenant, price=80):
 async def _log_hour(client, h, oid):
     r = await client.post("/api/timeclock/entries", json={
         "order_id": oid, "category": "job", "billable": True,
-        "started_at": "2026-08-01T09:00:00", "duration_min": 60}, headers=h)
+        "started_at": "2026-08-01T09:00:00", "duration_min": 60, "reason": "Forgot to start the timer"}, headers=h)
     assert r.status_code == 201, r.text
     return r.json()["id"]
 
@@ -73,18 +73,16 @@ async def test_viewer_cannot_bill_tracked_time_onto_a_job(client, tenant, db):
 
 @pytest.mark.asyncio
 async def test_billing_tracked_time_takes_the_line_rights(client, tenant, db):
-    # can add services, can't change prices: bills at the tracked rate, not one of their own
-    th = await _staff(client, tenant, db, "Tech", {"can_add_services": True, "can_edit_sale_price": False})
+    # Merged with parity (WO-02): billing takes the custom-service right, and the price is always
+    # each entry's snapshotted rate. A rate sent by the caller (even -500) is ignored.
+    th = await _staff(client, tenant, db, "Tech", {"can_add_services": True, "can_add_custom_service": True,
+                                                   "can_edit_sale_price": False})
     oid = await _order(client, tenant)
     await _log_hour(client, th, oid)
 
     r = await client.post(f"/api/timeclock/order/{oid}/bill", json={"rate": -500}, headers=th)
-    assert r.status_code == 422, r.text            # never a negative rate, whoever asks
-    r = await client.post(f"/api/timeclock/order/{oid}/bill", json={"rate": 5}, headers=th)
-    assert r.status_code == 403, r.text            # a rate of your own is a price edit
-    r = await client.post(f"/api/timeclock/order/{oid}/bill", json={}, headers=th)
     assert r.status_code == 200, r.text
-    assert r.json()["amount"] == 100
+    assert r.json()["amount"] == 100               # the tracked rate, never one of the caller's
     o = (await client.get(f"/api/orders/{oid}", headers=tenant)).json()
     assert o["total"] == 180                       # totals come from the lines
     assert sum(ln["total"] for ln in o["lines"]) == 180
@@ -112,7 +110,7 @@ async def test_teammate_with_no_role_is_not_the_owner_for_time_and_pay(client, t
 
     r = await client.post("/api/timeclock/entries", json={
         "employee_id": owner["id"], "category": "admin",
-        "started_at": "2026-08-03T09:00:00", "duration_min": 600}, headers=nh)
+        "started_at": "2026-08-03T09:00:00", "duration_min": 600, "reason": "Forgot to start the timer"}, headers=nh)
     assert r.status_code == 403, r.text
     assert (await client.patch(f"/api/timeclock/entries/{owner_eid}", json={"note": "x"},
                                headers=nh)).status_code == 403
@@ -124,7 +122,8 @@ async def test_teammate_with_no_role_is_not_the_owner_for_time_and_pay(client, t
 
     # their own time still works, and the owner keeps full access
     r = await client.post("/api/timeclock/entries", json={
-        "category": "admin", "started_at": "2026-08-04T09:00:00", "duration_min": 30}, headers=nh)
+        "category": "admin", "started_at": "2026-08-04T09:00:00", "duration_min": 30,
+        "reason": "Forgot to start the timer"}, headers=nh)
     assert r.status_code == 201, r.text
     assert (await client.get("/api/timeclock/roster", headers=tenant)).status_code == 200
     assert (await client.patch(f"/api/timeclock/entries/{owner_eid}", json={"note": "ok"},
@@ -170,12 +169,19 @@ async def test_finish_and_take_sees_the_running_timer(client, tenant, db):
     assert o["status"] == "new" and o["total"] == 178          # nothing taken, nothing billed
     assert (await client.get(f"/api/cash/orders/{oid}/payment-context", headers=tenant)).json()["remaining"] == 178
 
-    # taking what's really owed closes it, with the timer billed once
-    r = await client.post(f"/api/orders/{oid}/finish", json={
-        "payment": {"method": "cash", "account_id": aid, "amount": 278}}, headers=tenant)
+    # taking what's really owed closes it, with the timer billed once. The timer keeps running
+    # while the test does, so a slow runner can owe a few cents past 278: pay what the server says.
+    owed = 278
+    for _ in range(3):
+        r = await client.post(f"/api/orders/{oid}/finish", json={
+            "payment": {"method": "cash", "account_id": aid, "amount": owed}}, headers=tenant)
+        if r.status_code != 409:
+            break
+        owed = r.json()["detail"]["owed"]
     assert r.status_code == 200, r.text
+    assert 278 <= owed < 279
     o = (await client.get(f"/api/orders/{oid}", headers=tenant)).json()
-    assert o["status"] == "done" and o["total"] == 278
+    assert o["status"] == "done" and o["total"] == pytest.approx(owed)
     assert (await client.get(f"/api/cash/orders/{oid}/payment-context", headers=tenant)).json()["remaining"] == 0
 
 

@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from backend.models import Employee, Organisation, Role
 from backend.services.auth import hash_password
-from backend.services.permissions import ALL_CODES, TEMPLATES, permission_errors, role_allows
+from backend.services.permissions import ALL_CODES, OWNER_ONLY, TEMPLATES, permission_errors, role_allows
 
 _MIG = (pathlib.Path(__file__).resolve().parents[1]
         / "migrations" / "versions" / "lr144p4_legacy_role_permissions.py")
@@ -82,7 +82,7 @@ def test_conversion_only_ever_restricts():
         new = mig.convert(perms)
         before = SimpleNamespace(permissions=perms)
         after = SimpleNamespace(permissions=perms if new is None else new)
-        for code in ALL_CODES:
+        for code in ALL_CODES - OWNER_ONLY:   # owner-only rights (PR L/C1) were born after this migration
             if not role_allows(before, code):
                 assert not role_allows(after, code), (perms, code)
 

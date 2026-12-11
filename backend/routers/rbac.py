@@ -7,7 +7,7 @@ import json
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,9 +17,12 @@ from backend.services import audit
 from backend.services.auth import get_current_employee, has_perm, require_perm
 from backend.services.owned import require_unique_name
 from backend.services.permissions import (
-    ALL_CODES,
     CATALOG,
+    LEVEL_LABELS,
+    LEVELS,
+    LIMITS,
     ROLE_READERS,
+    STORED_CODES,
     TEMPLATES,
     make_explicit,
     new_role_permissions,
@@ -36,7 +39,11 @@ async def permission_catalog(current: Employee = Depends(get_current_employee)):
     return {"catalog": {group: [{"code": code, "label": label}
                                 for code, label in perms]
                         for group, perms in CATALOG.items()},
-            "templates": list(TEMPLATES.keys())}
+            "templates": list(TEMPLATES.keys()),
+            # al1a1: three-way rights and numeric limits, for the role editor's later controls
+            "levels": {k: {"codes": list(v), "group": LEVEL_LABELS[k][0], "label": LEVEL_LABELS[k][1]}
+                       for k, v in LEVELS.items()},
+            "limits": LIMITS}
 
 
 def _ser_role(r: Role) -> dict:
@@ -55,7 +62,9 @@ def _ser_role(r: Role) -> dict:
             "payroll_employee_ids": getattr(r, "payroll_employee_ids", None) or [],
             "hidden_status_keys": getattr(r, "hidden_status_keys", None) or [],
             "home_feed_sources": getattr(r, "home_feed_sources", None) or [],
-            "home_route": getattr(r, "home_route", None) or ""}
+            "home_route": getattr(r, "home_route", None) or "",
+            "max_discount_pct": (float(r.max_discount_pct) if getattr(r, "max_discount_pct", None) is not None
+                                 else None)}
 
 
 @router.get("/roles")
@@ -91,11 +100,13 @@ class RoleIn(BaseModel):
     hidden_status_keys: list[str] = []   # A5: order/estimate status keys this role can't view
     home_feed_sources: list[str] = []    # Home-feed signals this role sees ([] = all)
     home_route: Optional[str] = None      # landing page for this role ("" / None = Home)
+    max_discount_pct: Optional[float] = Field(None, ge=0, le=100)  # al1a1: None = the shop's approval limit
 
 
 _SCOPE_FIELDS = ("location_scope", "location_ids", "contact_scope", "order_scope", "warehouse_scope",
                  "warehouse_ids", "account_ids", "payroll_visibility_days", "hidden_status_keys",
-                 "home_feed_sources", "home_route", "payroll_scope", "payroll_employee_ids")
+                 "home_feed_sources", "home_route", "payroll_scope", "payroll_employee_ids",
+                 "max_discount_pct")
 
 
 def _apply_scope(r: Role, data: "RoleIn") -> None:
@@ -116,6 +127,28 @@ def _apply_scope(r: Role, data: "RoleIn") -> None:
     r.hidden_status_keys = data.hidden_status_keys or None
     r.home_feed_sources = data.home_feed_sources or None
     r.home_route = (data.home_route or "").strip() or None
+    cap = data.max_discount_pct
+    if cap is not None and not (0 <= cap <= 100):
+        raise HTTPException(422, "Max discount must be between 0 and 100%")
+    r.max_discount_pct = cap
+
+
+async def _check_locations(db: AsyncSession, org_id: str, data: "RoleIn") -> "RoleIn":
+    """A role limited to "selected" locations must name at least one, all of them this shop's
+    (F1: an empty list was read as "every location" by some screens and "none" by others)."""
+    if data.location_scope not in ("all", "selected"):
+        raise HTTPException(422, "location_scope must be all|selected")
+    if data.location_scope != "selected":
+        return data
+    ids = list(dict.fromkeys(i for i in (data.location_ids or []) if i))
+    if not ids:
+        raise HTTPException(422, "Pick at least one location for a role limited to selected locations")
+    from backend.models import Location
+    found = (await db.execute(select(func.count()).select_from(Location).where(
+        Location.org_id == org_id, Location.id.in_(ids)))).scalar() or 0
+    if found != len(ids):
+        raise HTTPException(422, "One of the selected locations doesn't exist")
+    return data.model_copy(update={"location_ids": ids})
 
 
 def _validate(perms: dict):
@@ -153,7 +186,7 @@ def _assert_scope_not_wider(editor: Role, data: "RoleIn", *, grants_payroll: boo
     if grants_payroll:
         fields.append("payroll_scope")
     for field in fields:
-        if getattr(editor, field, "all") in _NARROW and getattr(data, field, "all") not in _NARROW:
+        if (getattr(editor, field, None) or "all") in _NARROW and (getattr(data, field, None) or "all") not in _NARROW:
             raise HTTPException(403, f"You can't give a role wider access than your own ({field.replace('_', ' ')})")
     mine = getattr(editor, "payroll_scope", "all") if grants_payroll else "all"
     if mine == "own" and getattr(data, "payroll_scope", "all") != "own":
@@ -164,9 +197,39 @@ def _assert_scope_not_wider(editor: Role, data: "RoleIn", *, grants_payroll: boo
         if not set(data.payroll_employee_ids or []) <= set(editor.payroll_employee_ids or []):
             raise HTTPException(403, "You can't give a role payroll access to people outside your own")
     if getattr(editor, "location_scope", "all") == "selected":
-        mine = set(json.loads(editor.location_ids or "[]"))
+        mine = set(_id_list(editor.location_ids))
         if not set(data.location_ids or []) <= mine:
             raise HTTPException(403, "You can't give a role locations you don't have")
+    # SEC-03 (final review): the kind of scope isn't enough, the actual lists count too.
+    # Cashboxes: an empty list means every till, so a till-limited editor must name a subset.
+    my_accounts = set(_id_list(getattr(editor, "account_ids", None)))
+    if my_accounts:
+        theirs = set(_id_list(getattr(data, "account_ids", None)))
+        if not theirs or not theirs <= my_accounts:
+            raise HTTPException(403, "You can't give a role cashboxes you don't have")
+    # Warehouses: a limited editor (any scope but "all", see scoping.allowed_warehouses) can only
+    # hand out warehouses on their own list.
+    if (getattr(editor, "warehouse_scope", None) or "all") != "all":
+        if not set(_id_list(getattr(data, "warehouse_ids", None))) <= set(_id_list(editor.warehouse_ids)):
+            raise HTTPException(403, "You can't give a role warehouses you don't have")
+    # Hidden statuses: whatever the editor can't see stays hidden for the role they give out.
+    missing = set(_id_list(getattr(editor, "hidden_status_keys", None))) - set(
+        _id_list(getattr(data, "hidden_status_keys", None)))
+    if missing:
+        raise HTTPException(403, "You can't give a role access to statuses hidden from you: "
+                                 + ", ".join(sorted(missing)))
+
+
+def _id_list(v) -> list:
+    """A role's id list, whether stored as JSON text (location_ids) or a JSON column."""
+    if not v:
+        return []
+    if isinstance(v, str):
+        try:
+            v = json.loads(v)
+        except ValueError:
+            return []
+    return [i for i in v if i] if isinstance(v, (list, tuple, set)) else []
 
 
 async def guard_role_change(db: AsyncSession, current: Employee, role: Optional[Role],
@@ -177,19 +240,34 @@ async def guard_role_change(db: AsyncSession, current: Employee, role: Optional[
         return new_perms
     if role is not None and role.id == editor.id:
         raise HTTPException(403, "You can't change your own role. Ask the owner or another manager.")
-    held = {c for c in ALL_CODES if role_allows(editor, c)}
+    held = {c for c in STORED_CODES if role_allows(editor, c)}
     if role is None:
         # A new role: anything the editor doesn't have is simply left off.
         new_perms = {c: (v and c in held) for c, v in new_perms.items()}
     else:
-        before = {c for c in ALL_CODES if role_allows(role, c)}
+        before = {c for c in STORED_CODES if role_allows(role, c)}
         added = {c for c, v in new_perms.items() if v and c not in before}
         beyond = sorted(added - held)
         if beyond:
             raise HTTPException(403, f"You can't grant permissions you don't have: {', '.join(beyond)}")
     if data is not None:
         _assert_scope_not_wider(editor, data, grants_payroll=any(new_perms.get(c) for c in PAYROLL_ACCESS))
+        _assert_cap_not_wider(editor, data, role)
     return new_perms
+
+
+def _assert_cap_not_wider(editor: Role, data: "RoleIn", role: Optional[Role]) -> None:
+    """al1a1: an editor with a discount cap can't hand out a higher one, or none at all (a cap
+    the role already has and that isn't being changed is left alone)."""
+    mine = getattr(editor, "max_discount_pct", None)
+    theirs = getattr(data, "max_discount_pct", None)
+    if mine is None:
+        return
+    current = getattr(role, "max_discount_pct", None) if role is not None else None
+    if role is not None and (None if current is None else float(current)) == (None if theirs is None else float(theirs)):
+        return
+    if theirs is None or float(theirs) > float(mine):
+        raise HTTPException(403, f"You can't give a role a bigger discount limit than your own ({float(mine):g}%)")
 
 
 @router.post("/roles", status_code=201)
@@ -199,6 +277,7 @@ async def create_role(data: RoleIn, db: AsyncSession = Depends(get_db),
     if data.template and data.template not in TEMPLATES:
         raise HTTPException(422, f"Unknown template. Valid: {list(TEMPLATES)}")
     await require_unique_name(db, Role, current.org_id, data.name, "role")
+    data = await _check_locations(db, current.org_id, data)
     perms = new_role_permissions(data.template, data.permissions)
     perms = await guard_role_change(db, current, None, perms, data)
     r = Role(org_id=current.org_id, name=data.name, permissions=perms, perms_explicit=True,
@@ -229,8 +308,7 @@ async def update_role(role_id: str, data: RoleIn, db: AsyncSession = Depends(get
     missing = {k: current_vals[k] for k in _SCOPE_FIELDS if k not in data.model_fields_set}
     if missing:
         data = RoleIn(**{**data.model_dump(), **missing})
-    if data.location_scope not in ("all", "selected"):
-        raise HTTPException(422, "location_scope must be all|selected")
+    data = await _check_locations(db, current.org_id, data)
     # Codes the editor didn't send keep their current value (the role is an explicit allow-list).
     make_explicit(r)
     merged = {**(r.permissions or {}), **{k: bool(v) for k, v in data.permissions.items()}}

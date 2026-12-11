@@ -5,7 +5,7 @@ import { KeyRound } from "lucide-react";
 import { M } from "../../components/Shell";
 import { api } from "../../api/client";
 import { useMe } from "../../context/Me";
-import { confirmDialog } from "../../lib/dialog";
+import { confirmDialog, promptDialog } from "../../lib/dialog";
 import Switch from "../../components/Switch";
 import { Drawer, ErrorNote, MoreMenu, btnGhost, btnPrimary, inputCls, labelCls } from "../invoices/billing";
 import { Badge } from "../../components/Card";
@@ -15,12 +15,16 @@ import { serverDate } from "../../lib/serverTime";
 // default) — everything, or only some things (WS-C resource scopes, API v2) — an expiry, its own
 // requests-a-minute limit, and optionally cost prices; the key is shown once. Rotate issues a new
 // secret while the old one keeps working for 24 hours; Revoke stops it at once.
+// A key acts as the person who made it (security fix wave PR B): it can do what they can do now.
+// Rotating, and the owner making a key that can do everything, ask for the 2-step code (or the
+// password for someone without 2-step).
 
 export type ApiKey = {
   id: string; name: string; prefix: string; scopes: string; scope_list?: string[];
   status?: "active" | "expired" | "revoked"; active: boolean;
   expires_at?: string | null; previous_expires_at?: string | null; last_used_at?: string | null;
   created_at?: string | null; created_by_name?: string | null; creator_inactive?: boolean;
+  creator_status?: string; rotated_by_name?: string | null;
   rate_limit_per_min?: number | null; effective_rate_limit_per_min?: number;
 };
 
@@ -45,6 +49,20 @@ export function scopesFrom(access: Access, pick: ScopePick, costs = false): stri
   return out;
 }
 type Fresh = { name: string; key: string; rotated: boolean };
+type Me = { mfa_enabled?: boolean } | null | undefined;
+
+/** The proof the server asks for: the 2-step code, or the password without 2-step. */
+export function proofBody(me: Me, value: string): Record<string, string> {
+  return me?.mfa_enabled ? { mfa_code: value.replace(/\s+/g, "") } : { password: value };
+}
+
+/** Ask for the 6-digit code (or the password) before a rotation. Null when they back out. */
+async function askProof(me: Me): Promise<Record<string, string> | null> {
+  const v = me?.mfa_enabled
+    ? await promptDialog("Enter the 6-digit code from your authenticator app.", { title: "Confirm it's you", placeholder: "123456", confirmLabel: "Rotate" })
+    : await promptDialog("Enter your password to rotate this key.", { title: "Confirm it's you", type: "password", confirmLabel: "Rotate" });
+  return v && v.trim() ? proofBody(me, v) : null;
+}
 
 // The API sends UTC without an offset.
 const utc = (iso: string) => serverDate(iso) ?? new Date(NaN);
@@ -84,7 +102,7 @@ function StatusPill({ k }: { k: ApiKey }) {
 }
 
 export default function ApiKeysCard() {
-  const { can } = useMe();
+  const { can, me } = useMe();
   const canManage = can("can_manage_settings");
   const [keys, setKeys] = useState<ApiKey[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -102,7 +120,9 @@ export default function ApiKeysCard() {
 
   async function rotate(k: ApiKey) {
     if (!(await confirmDialog(`Rotate "${k.name}"? You get a new key now, and the current one keeps working for 24 hours so you can swap it in.`, { confirmLabel: "Rotate" }))) return;
-    try { const r = await api.post<{ key: string }>(`/api-keys/${k.id}/rotate`, {}); setFresh({ name: k.name, key: r.key, rotated: true }); load(); }
+    const proof = await askProof(me);
+    if (!proof) return;
+    try { const r = await api.post<{ key: string }>(`/api-keys/${k.id}/rotate`, proof); setFresh({ name: k.name, key: r.key, rotated: true }); load(); }
     catch (e: any) { flash(e.message || "Couldn't rotate the key"); }
   }
   async function revoke(k: ApiKey) {
@@ -171,6 +191,7 @@ function KeyList({ keys, onRotate, onRevoke }: { keys: ApiKey[]; onRotate?: (k: 
                 {accessText(k)} · {limitText(k)} · {lastUsedText(k.last_used_at)}
                 {active && (k.expires_at ? ` · Expires ${day(k.expires_at)}` : " · Never expires")}
               </div>
+              {k.created_by_name && <div className="text-xs text-ink-tertiary">This key can do what {k.created_by_name} can do.</div>}
               {k.previous_expires_at && active && <div className="text-xs text-ink-secondary">The previous key still works until {utc(k.previous_expires_at).toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}.</div>}
               {k.creator_inactive && active && <div className="text-xs text-amber-800">Made by {k.created_by_name || "someone"}, who no longer works here. Check it is still needed.</div>}
             </div>
@@ -190,7 +211,7 @@ function KeyList({ keys, onRotate, onRevoke }: { keys: ApiKey[]; onRotate?: (k: 
 const EXPIRY: [string, number | null][] = [["30 days", 30], ["90 days", 90], ["1 year", 365], ["Never", null]];
 
 function CreateKeyDrawer({ onClose, onCreated }: { onClose: () => void; onCreated: (f: Fresh) => void }) {
-  const { can } = useMe();
+  const { can, me } = useMe();
   const canCosts = can("can_view_purchase_price");
   const [name, setName] = useState("");
   const [access, setAccess] = useState<Access>("read");
@@ -198,7 +219,10 @@ function CreateKeyDrawer({ onClose, onCreated }: { onClose: () => void; onCreate
   const [costs, setCosts] = useState(false);
   const [expiry, setExpiry] = useState("1 year");
   const [rate, setRate] = useState("");
+  const [proof, setProof] = useState("");
   const [busy, setBusy] = useState(false);
+  // Only the owner makes a key that can do everything, and confirms it's them (the server checks both).
+  const needsProof = access === "write" && !!(me?.is_shop_owner || me?.is_owner);
   const [err, setErr] = useState<string | null>(null);
 
   async function create() {
@@ -207,11 +231,13 @@ function CreateKeyDrawer({ onClose, onCreated }: { onClose: () => void; onCreate
     if (!scopes.length) { setErr("Pick at least one thing this key can use."); return; }
     const perMin = rate.trim() ? Number(rate) : null;
     if (perMin !== null && (!Number.isInteger(perMin) || perMin < 1 || perMin > 6000)) { setErr("Requests a minute must be a whole number from 1 to 6,000."); return; }
+    if (needsProof && !proof.trim()) { setErr(me?.mfa_enabled ? "Enter the 6-digit code from your authenticator app." : "Enter your password."); return; }
     setBusy(true); setErr(null);
     const ttl = EXPIRY.find(([l]) => l === expiry);
     const days = ttl ? ttl[1] : 365;   // null = never expires
     const body: Record<string, unknown> = { name: name.trim(), scopes, expires_in_days: days };
     if (perMin !== null) body.rate_limit_per_min = perMin;
+    if (needsProof) Object.assign(body, proofBody(me, proof));
     try {
       const r = await api.post<{ key: string }>("/api-keys", body);
       onCreated({ name: name.trim(), key: r.key, rotated: false });
@@ -251,6 +277,14 @@ function CreateKeyDrawer({ onClose, onCreated }: { onClose: () => void; onCreate
             </div>
           ))}
         </div>
+      )}
+      {needsProof && (
+        <div><label htmlFor="ak-proof" className={labelCls}>{me?.mfa_enabled ? "6-digit code from your authenticator app" : "Your password"}</label>
+          <input id="ak-proof" value={proof} onChange={(e) => setProof(e.target.value)}
+            type={me?.mfa_enabled ? "text" : "password"} inputMode={me?.mfa_enabled ? "numeric" : undefined}
+            autoComplete={me?.mfa_enabled ? "one-time-code" : "current-password"} maxLength={me?.mfa_enabled ? 12 : 200}
+            className={inputCls} />
+          <p className="text-xs text-ink-tertiary mt-1">A key that can do everything needs this, to check it's you.</p></div>
       )}
       {canCosts && (
         <div className="flex items-start gap-3 text-sm text-ink-primary">

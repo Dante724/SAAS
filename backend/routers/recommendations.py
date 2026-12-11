@@ -10,19 +10,21 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import select, update
+from sqlalchemy import inspect, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
 from backend.db.database import get_db
 from backend.models import Employee, Order, OrderLine, Organisation, Recommendation
 from backend.services.auth import get_current_employee, require_perm, record_scope
+from backend.services import media as _media
 from backend.services.money import q2
 from backend.services.dates import now_utc
+from backend.services.money import Qty  # NUMERIC input bounds (N3)
 
 router = APIRouter(prefix="/api/orders", tags=["recommendations"],
                    dependencies=[Depends(record_scope)])   # role record scope on {order_id}/{client_id}
 
-MAX_MEDIA_CHARS = 8_000_000
 VALID_KIND = {"service", "product", "custom"}
 VALID_URGENCY = {"now", "soon"}     # None = no urgency label
 URGENCY_ALIASES = {"later": "soon"}  # "later" reads the same as "can wait until next visit"
@@ -34,7 +36,7 @@ class RecIn(BaseModel):
     note: Optional[str] = None
     kind: str = "custom"
     ref_id: Optional[str] = None
-    qty: float = 1.0
+    qty: Qty = 1.0
     unit_price: float = 0.0
     media_data: Optional[str] = None
     order_item_id: Optional[str] = None     # several items per job: which item (null = whole job)
@@ -46,7 +48,7 @@ class RecPatch(BaseModel):
     note: Optional[str] = None
     kind: Optional[str] = None
     ref_id: Optional[str] = None
-    qty: Optional[float] = None
+    qty: Optional[Qty] = None
     unit_price: Optional[float] = None
     media_data: Optional[str] = None
     order_item_id: Optional[str] = None     # "" / null = whole job
@@ -63,7 +65,14 @@ async def _check_item(db: AsyncSession, org_id: str, order_id: str, item_id: Opt
     return item_id
 
 
-def serialize_rec(r: Recommendation) -> dict:
+def _media_url(r: Recommendation, has_media: Optional[bool]) -> Optional[str]:
+    """PERF-05: the photo is loaded from this URL with the staff session, never sent inline."""
+    if has_media is None:          # read only what is loaded (the list defers the column)
+        has_media = bool(inspect(r).dict.get("media_data"))
+    return f"/api/orders/{r.order_id}/recommendations/{r.id}/media" if has_media else None
+
+
+def serialize_rec(r: Recommendation, has_media: Optional[bool] = None) -> dict:
     return {
         "id": r.id,
         "order_id": r.order_id,
@@ -74,7 +83,8 @@ def serialize_rec(r: Recommendation) -> dict:
         "qty": r.qty,
         "unit_price": r.unit_price,
         "line_total": q2((r.qty or 0) * (r.unit_price or 0)),
-        "media_data": r.media_data,
+        "media_data": None,
+        "media_url": _media_url(r, has_media),
         "status": r.status,
         "urgency": r.urgency,
         "decline_reason": r.decline_reason,
@@ -114,10 +124,49 @@ async def list_recommendations(
     current: Employee = Depends(get_current_employee),
 ):
     await _order(db, current.org_id, order_id)
-    rows = (await db.execute(select(Recommendation).where(
-        Recommendation.order_id == order_id, Recommendation.org_id == current.org_id)
-        .order_by(Recommendation.created_at))).scalars().all()
-    return {"items": [serialize_rec(r) for r in rows]}
+    has_media = Recommendation.media_data.is_not(None)
+    rows = (await db.execute(select(Recommendation, has_media).options(defer(Recommendation.media_data))
+                             .where(Recommendation.order_id == order_id,
+                                    Recommendation.org_id == current.org_id)
+                             .order_by(Recommendation.created_at))).all()
+    return {"items": [serialize_rec(r, bool(m)) for r, m in rows]}
+
+
+@router.get("/{order_id}/recommendations/{rec_id}/media")
+async def recommendation_media(
+    order_id: str,
+    rec_id: str,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    """A recommendation's photo for the staff app (PERF-05). Stored in the media store, or for a
+    row from before PERF-06 (until the backfill moves it) inline."""
+    from fastapi import Response
+
+    from backend.routers.media import MEDIA_CACHE, safe_media_response
+    await _order(db, current.org_id, order_id)
+    r = await _rec(db, current.org_id, order_id, rec_id)
+    got = await _media.load_value(db, current.org_id, r.media_data)
+    if not got:
+        raise HTTPException(404, "Media not found")
+    raw, mime = got
+    kw = safe_media_response(raw, mime or "application/octet-stream", None)
+    kw["headers"]["Cache-Control"] = MEDIA_CACHE
+    return Response(content=raw, **kw)
+
+
+async def _stored_photo(db: AsyncSession, org_id: str, payload: Optional[str], *,
+                        order_id: Optional[str] = None) -> Optional[str]:
+    """PERF-06: a new photo goes through the media store; the column keeps "media:<id>". PR E: the
+    photo remembers its job."""
+    if not payload:
+        return None
+    try:
+        ref = await _media.store_ref(db, org_id, payload)
+    except ValueError:
+        raise HTTPException(413, "Photo too large")
+    await _media.bind(db, org_id, [_media.ref_id(ref)], order_id=order_id)
+    return ref
 
 
 @router.post("/{order_id}/recommendations", status_code=201)
@@ -132,7 +181,7 @@ async def add_recommendation(
         raise HTTPException(400, "Title is required")
     if data.kind not in VALID_KIND:
         raise HTTPException(422, "kind must be service|product|custom")
-    if data.media_data and len(data.media_data) > MAX_MEDIA_CHARS:
+    if data.media_data and _media.too_large(data.media_data):
         raise HTTPException(413, "Photo too large")
     data.urgency = URGENCY_ALIASES.get(data.urgency, data.urgency)
     if data.urgency and data.urgency not in VALID_URGENCY:
@@ -141,7 +190,7 @@ async def add_recommendation(
         org_id=current.org_id, order_id=order_id, title=data.title.strip(),
         note=data.note, kind=data.kind, ref_id=data.ref_id,
         qty=data.qty or 1.0, unit_price=data.unit_price or 0.0,
-        media_data=data.media_data, status="draft", urgency=data.urgency or None,
+        media_data=await _stored_photo(db, current.org_id, data.media_data, order_id=order_id), status="draft", urgency=data.urgency or None,
         order_item_id=await _check_item(db, current.org_id, order_id, data.order_item_id),
         author_id=current.id, author_name=current.name)
     db.add(r)
@@ -164,7 +213,7 @@ async def update_recommendation(
     fields = data.model_dump(exclude_unset=True)
     if "kind" in fields and fields["kind"] not in VALID_KIND:
         raise HTTPException(422, "kind must be service|product|custom")
-    if fields.get("media_data") and len(fields["media_data"]) > MAX_MEDIA_CHARS:
+    if fields.get("media_data") and _media.too_large(fields["media_data"]):
         raise HTTPException(413, "Photo too large")
     if "urgency" in fields:
         fields["urgency"] = URGENCY_ALIASES.get(fields["urgency"], fields["urgency"]) or None
@@ -172,6 +221,10 @@ async def update_recommendation(
             raise HTTPException(422, _URGENCY_MSG)
     if "order_item_id" in fields:
         fields["order_item_id"] = await _check_item(db, current.org_id, order_id, fields["order_item_id"])
+    if "media_data" in fields:
+        old = r.media_data
+        fields["media_data"] = await _stored_photo(db, current.org_id, fields["media_data"], order_id=order_id)
+        await _media.erase_refs(db, current.org_id, [old])      # the replaced photo's bytes go
     for k, v in fields.items():
         setattr(r, k, v)
     await db.commit()
@@ -203,9 +256,9 @@ async def _tell_customer(db, current, order_id: str, n: int) -> dict:
     from backend.models import Client
     from backend.services.customer_messages import send_to_customer, track_link
     o = await _order(db, current.org_id, order_id)
-    if not o.public_token:
-        from backend.routers.orders import unique_public_token
-        o.public_token = await unique_public_token(db)
+    from backend.services import track_links
+    if await track_links.ensure_link(db, o) is None:     # PR F: staff turned the link off
+        raise HTTPException(409, track_links.TURNED_OFF_MESSAGE)
     client = (await db.execute(select(Client).where(
         Client.id == o.client_id, Client.org_id == current.org_id))).scalar_one_or_none() if o.client_id else None
     org = (await db.execute(select(Organisation).where(Organisation.id == current.org_id))).scalar_one_or_none()
@@ -265,6 +318,7 @@ async def delete_recommendation(
         # The approved work is already on the job (and maybe invoiced); deleting the
         # recommendation would leave that line with no record of who agreed to it.
         raise HTTPException(409, "The customer already approved this. Remove the line from the job instead.")
+    await _media.erase_refs(db, current.org_id, [r.media_data])
     await db.delete(r)
     await db.commit()
 

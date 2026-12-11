@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -127,6 +128,8 @@ async def lifespan(app: FastAPI):
         raise RuntimeError(f"React build missing ({_react_index}). Build frontend-react before starting "
                            "in production/staging (the Dockerfile does this).")
     await init_db()
+    from backend.services.media import warn_if_unconfigured
+    warn_if_unconfigured()   # PERF-22: a deployed server with no object storage refuses uploads
     # Build 144ce: ensure a bootstrap platform admin exists for the /admin portal.
     try:
         from backend.db.database import AsyncSessionLocal
@@ -149,6 +152,12 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         await job_runner.stop()
+        # Web pushes for work committed just before shutdown are still sending (re-review N4).
+        try:
+            from backend.services import push as _push
+            await asyncio.wait_for(_push.wait_pending(), timeout=15)
+        except Exception:  # noqa: BLE001 — a push is best-effort; never block a deploy on one
+            log.warning("pushes still pending at shutdown were not all sent")
         log.info("Tekly shut down cleanly")
 
 
@@ -184,11 +193,54 @@ async def _unreadable_creds(_request, exc: CredentialsUnreadable):
     return JSONResponse(status_code=409, content={"detail": str(exc)})
 
 
+from backend.services.track_links import TrackLinkExpired  # noqa: E402
+
+
+@app.exception_handler(TrackLinkExpired)
+async def _track_link_expired(_request, exc: TrackLinkExpired):
+    # Owner decision 8: an expired tracking link (any route keyed by it) gets one recognisable
+    # answer the track page renders as "this link has expired, contact the shop".
+    return JSONResponse(status_code=410, headers=exc.headers,
+                        content={"detail": exc.detail, "expired": True, "shop": exc.shop})
+
+
+from backend.services import images as _images  # noqa: E402,F401 — installs the Pillow decode cap (PR A)
+from backend.services.org_live import PublicOff  # noqa: E402
+
+
+@app.exception_handler(PublicOff)
+async def _public_off(_request, exc: PublicOff):
+    # Owner call F5 (PR F): an admin-suspended shop's track page and portal get one recognisable
+    # answer the pages render as "this shop isn't taking requests online, contact them".
+    return JSONResponse(status_code=403, headers=exc.headers,
+                        content={"detail": exc.detail, "off": True, "shop": exc.shop})
+
+
+from backend.services.media import MediaStoreUnavailable, MediaTooLarge  # noqa: E402
+
+
+@app.exception_handler(MediaTooLarge)
+async def _media_too_large(_request, exc: MediaTooLarge):
+    # PERF-22: every upload path, however it reaches media.store(), answers an over-limit file alike.
+    return JSONResponse(status_code=413, content={"detail": str(exc)})
+
+
+@app.exception_handler(MediaStoreUnavailable)
+async def _media_store_unavailable(_request, exc: MediaStoreUnavailable):
+    # PERF-22: deployed with no object storage. Fail closed; never keep the bytes in the database.
+    return JSONResponse(status_code=503, content={"detail": str(exc)})
+
+
 app.add_middleware(CostRedactionMiddleware)
 # Which app (Tekly Go or the web) made the request; write sites read it via column defaults.
 from backend.core.client_source import ClientSourceMiddleware  # noqa: E402
 
 app.add_middleware(ClientSourceMiddleware)
+# Where a change came from (staff, API key, webhook, public link, console), its IP and user agent:
+# the activity log (backend/db/activity.py) reads it for every row it writes.
+from backend.core.activity_context import ActivityContextMiddleware  # noqa: E402
+
+app.add_middleware(ActivityContextMiddleware)
 app.add_middleware(RequestContextMiddleware)
 from backend.core.observability import (  # noqa: E402
     MetricsMiddleware,
@@ -204,6 +256,10 @@ from decimal import InvalidOperation  # noqa: E402
 
 # Inside the size cap: a JSON body with a bare NaN / Infinity token is refused (B9).
 app.add_middleware(NonFiniteJsonMiddleware)
+from backend.core.bad_input import NulByteMiddleware  # noqa: E402
+
+# QA-2: a NUL character in the query, path or a JSON string is a 422, not a Postgres 500.
+app.add_middleware(NulByteMiddleware)
 app.add_exception_handler(InvalidOperation, too_large_number_handler)   # 1e307 can't round to cents
 from backend.core.body_limit import BodySizeLimitMiddleware
 
@@ -234,11 +290,11 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-from sqlalchemy.exc import IntegrityError  # noqa: E402
+from backend.core.db_errors import install_db_error_handlers  # noqa: E402
 
-from backend.core.db_errors import integrity_error_handler  # noqa: E402
-
-app.add_exception_handler(IntegrityError, integrity_error_handler)   # ii144a: unique clash → plain 409
+# ii144a: unique clash → 409. N3 / QA-1: a value a column can't hold → 422, decided by SQLSTATE on
+# any DBAPIError (asyncpg doesn't raise DataError). P2-2: CHECK violation → 422. QA-3: OverflowError → 422.
+install_db_error_handlers(app)
 
 for r in ROUTERS:
     app.include_router(r.router)
@@ -250,6 +306,12 @@ app.include_router(credit_notes.router)
 from backend.routers import devices  # noqa: E402 — signed-in devices and the per-login device limit
 
 app.include_router(devices.router)
+from backend.routers import approvals  # noqa: E402 — PR C1: a manager's PIN approval at the till
+
+app.include_router(approvals.router)
+from backend.routers import stepup  # noqa: E402 — PR E: "confirm it's you" before whole-shop exports
+
+app.include_router(stepup.router)
 
 
 @app.get("/health", include_in_schema=False)

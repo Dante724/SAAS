@@ -19,9 +19,10 @@ the rule above:
 
 - a new or changed row that carries an ``org_id`` must belong to that shop (loading another
   shop's Part by id and editing its cost or stock is refused);
-- rows with **no** ``org_id`` of their own (order/PO/transfer/return/write-off lines, stock
-  levels, stock movements) are checked through their foreign keys: every org-owned row they
-  point at must belong to the signed-in shop;
+- a row with **no** ``org_id`` column is checked through its foreign keys: every org-owned row
+  it points at must belong to the signed-in shop. Since audit 2026-11-12 (DB-01/DB-02) every
+  tenant table has its own org_id (payments, lines, shifts, stock levels and movements included),
+  filled from its parent before flush (``ORG_PARENTS``), so this path is only a fallback;
 - the plain-string catalog references on job and sale lines (``ref_id``) are checked the same
   way against products, services and bundles.
 
@@ -35,9 +36,10 @@ every ORM bulk ``update(Model)`` / ``delete(Model)``, gets ``WHERE <model>.org_i
 each OrgScoped entity in it (joins and aliases included). So ``db.get(Part, other_shops_id)`` is
 None, ``update(Client).where(Client.id == other_shops_id)`` changes 0 rows, and a query that
 forgets its ``org_id`` filter returns only this shop's rows. The hand-written filters stay: this
-is the safety net under them, not a replacement. A row whose org_id is NULL (devices and POs
-still allow it, from an old backfill: migration trg01 fills what it can) is visible to no shop,
-so a new device or PO saved without one takes its shop from its links before flush.
+is the safety net under them, not a replacement. Every OrgScoped table's org_id is NOT NULL
+(devices and purchase orders too, since dbi01, DB-14), so no shop's row is hidden from it this way;
+a new row saved without one, devices and POs included, takes its shop from its links before flush
+(``ORG_PARENTS``).
 
 - Not filtered: sessions with no tenant; refreshes of rows already loaded; and statements that
   opt out with ``.execution_options(skip_tenant_filter=True)``. Each such call site says why
@@ -61,6 +63,7 @@ Known gaps (the guard only sees ORM entities, through SQL it actually runs):
 """
 import logging
 from functools import cache
+from types import SimpleNamespace
 
 from fastapi import HTTPException
 from sqlalchemy import column as sa_column
@@ -88,7 +91,8 @@ class OrgScoped:
 # Tables that carry an org_id but are not tenant-filtered, and why. A test fails when a new model
 # with an org_id is neither marked nor listed here.
 UNSCOPED_ORG_TABLES = {
-    "order_statuses": "org_id NULL = the platform's default status set, read by every shop",
+    "order_statuses": "org_id NULL = the platform's default status set, read by every shop "
+                      "(filtered to this shop's rows + the shared ones by _shared_criteria, SEC-13)",
     "admin_action_log": "platform console audit trail; org_id is the shop acted on, nullable",
     "billing_events": "Stripe Billing webhook ledger (platform), org_id nullable",
     "role_permission_backups": "written and read by migrations only",
@@ -133,7 +137,21 @@ def _scope_to_tenant(state: ORMExecuteState) -> None:
     if state.execution_options.get("skip_tenant_filter"):
         return
     state.statement = state.statement.options(
-        with_loader_criteria(OrgScoped, lambda cls: cls.org_id == tenant, include_aliases=True))
+        with_loader_criteria(OrgScoped, lambda cls: cls.org_id == tenant, include_aliases=True),
+        *_shared_criteria(tenant, select_=state.is_select))
+
+
+def _shared_criteria(tenant, *, select_: bool) -> tuple:
+    """Audit SEC-13: tables a shop shares with the platform's defaults (``order_statuses``: org_id
+    NULL = the default status set). A read sees this shop's rows and the shared ones, never another
+    shop's; a bulk UPDATE / DELETE touches this shop's rows only."""
+    from sqlalchemy import or_
+
+    from backend.models import OrderStatus
+    if select_:
+        return (with_loader_criteria(OrderStatus, lambda cls: or_(cls.org_id == tenant, cls.org_id.is_(None)),
+                                     include_aliases=True),)
+    return (with_loader_criteria(OrderStatus, lambda cls: cls.org_id == tenant, include_aliases=True),)
 
 
 @event.listens_for(Mapper, "load")
@@ -201,33 +219,176 @@ def _soft_targets(obj, attr: str = "ref_id") -> tuple:
     return (t["part"], t["service"], t["bundle"])
 
 
-# Tables whose org_id is still nullable (old backfill): a new row written without one takes its
-# shop from these links, in this order (the same rules as migration trg01), so no new row is ever
-# org-less, and so invisible to every shop. Falls back to the request's shop.
-_ORG_FROM_LINKS = {
+# Where a new row's shop comes from when it is written without one: its parent links, tried in
+# this order (audit 2026-11-12 DB-01/DB-02). The child tables (payments, lines, shifts, stock
+# levels and movements, …) carry their own org_id, NOT NULL, so every one of them is OrgScoped;
+# nothing in the routers has to set it, this fills it centrally before every flush. Migration corg01
+# backfilled existing rows from the same links; dbi01 did the same for devices and POs and made
+# their org_id NOT NULL as well (DB-14). A row none of whose links name a shop takes the request's
+# shop; with no request shop either, the NOT NULL column refuses it (a payment linked to nothing
+# belongs to no one).
+ORG_PARENTS: dict[str, tuple[str, ...]] = {
     "devices": ("client_id", "location_id", "warehouse_id"),
     "purchase_orders": ("location_id", "supplier_id"),
+    # money: a payment is its job's, else its invoice's, cash box's, client's, drawer shift's
+    "payments": ("order_id", "invoice_id", "account_id", "client_id", "shift_id"),
+    "cash_shifts": ("location_id", "opened_by_id"),
+    "invoice_lines": ("invoice_id",),
+    "invoice_orders": ("invoice_id", "order_id"),
+    "credit_note_lines": ("credit_note_id",),
+    "sale_lines": ("sale_id",),
+    # jobs
+    "order_lines": ("order_id",),
+    "order_comments": ("order_id",),
+    "order_status_logs": ("order_id",),
+    # people and messaging
+    "shifts": ("employee_id", "location_id"),
+    "wage_records": ("employee_id",),
+    "chat_messages": ("thread_id",),
+    # stock
+    "stock_levels": ("location_id", "part_id"),
+    "stock_movements": ("location_id", "part_id"),
+    "stock_transfer_lines": ("transfer_id", "part_id"),
+    "stocktake_lines": ("stocktake_id", "part_id"),
+    "stocktake_serials": ("stocktake_id",),
+    "po_lines": ("po_id", "part_id"),
+    "posting_lines": ("posting_id", "part_id"),
+    "purchase_return_lines": ("return_id", "part_id"),
+    "write_off_lines": ("write_off_id", "part_id"),
+    "client_return_lines": ("return_id", "part_id"),
+    "bundle_components": ("bundle_id",),
 }
 
 
-def _fill_missing_org(session: Session, tenant) -> None:
-    for obj in session.new:
-        links = _ORG_FROM_LINKS.get(getattr(getattr(obj, "__table__", None), "name", None))
-        if not links or getattr(obj, "org_id", None):
-            continue
+def _table_of(obj):
+    return getattr(getattr(obj, "__table__", None), "name", None)
+
+
+@cache
+def _link_relationship(mapper: Mapper, attr: str):
+    """The many-to-one relationship that sets ``attr`` (``OrderLine.order`` for ``order_id``), if
+    the model has one: a parent attached that way has no id yet at before_flush."""
+    for rel in mapper.relationships:
+        if rel.direction.name == "MANYTOONE" and [c.key for c in rel.local_columns] == [attr]:
+            return rel.key
+    return None
+
+
+@cache
+def _child_collections(mapper: Mapper) -> tuple:
+    """One-to-many collections of this model whose rows take their shop from it (``Invoice.lines``,
+    ``CashShift.payments``): some have no backref, so the child can't name its parent itself."""
+    return tuple(rel.key for rel in mapper.relationships
+                 if rel.direction.name == "ONETOMANY" and rel.mapper.local_table.name in ORG_PARENTS)
+
+
+@cache
+def _class_for_table(table: str):
+    from backend.db.database import Base
+    for m in Base.registry.mappers:
+        if m.local_table is not None and m.local_table.name == table and not m.inherits:
+            return m.class_
+    return None
+
+
+def _loaded(session: Session, table: str, oid):
+    """The row of `table` with this id if this session already holds it (an identity-map lookup,
+    no SQL and no walk over the map)."""
+    cls = _class_for_table(table)
+    if cls is None:
+        return None
+    from sqlalchemy.orm import util as orm_util
+    try:
+        return session.identity_map.get(orm_util.identity_key(cls, oid))
+    except Exception:       # noqa: BLE001 — composite / odd keys: fall back to the query
+        return None
+
+
+def org_for_new_row(session: Session, table: str, values: dict, tenant=None):
+    """The shop a new ``table`` row with these column values belongs to: the first parent link
+    that names one (``ORG_PARENTS``), else ``tenant``. For Core inserts (``insert_ignore``)."""
+    row = SimpleNamespace(**values)
+    return _org_from_links(session, row, table, {}, tenant)
+
+
+def _org_from_links(session: Session, obj, table: str, owners: dict, tenant, depth: int = 0):
+    parents = _parent_tables(table)
+    mapper = getattr(inspect(obj, raiseerr=False), "mapper", None)
+    for attr in ORG_PARENTS[table]:
+        val = obj.__dict__.get(attr)
         org = None
-        for attr in links:
-            val = getattr(obj, attr, None)
-            if not val:
-                continue
-            col = obj.__table__.c[attr]
-            target = next(iter(col.foreign_keys)).column.table
-            # Plain table columns, explicit opt-out: only the linked row's shop id is read.
-            with session.no_autoflush:
-                org = session.execute(select(target.c.org_id).where(target.c.id == val)
-                                      .execution_options(skip_tenant_filter=True)).scalar()
-            if org:
-                break
+        if val:
+            target = parents[attr]
+            key = (target.name, val)
+            if key not in owners:
+                parent = owners.get(("obj", target.name, val))
+                if parent is None:
+                    parent = _loaded(session, target.name, val)
+                if parent is not None and not parent.__dict__.get("org_id") and target.name in ORG_PARENTS \
+                        and depth < 3:
+                    owners[key] = _org_from_links(session, parent, target.name, owners, None, depth + 1)
+                elif parent is not None and parent.__dict__.get("org_id"):
+                    owners[key] = parent.__dict__["org_id"]
+                else:
+                    # Plain table columns, explicit opt-out: only the linked row's shop id is read.
+                    with session.no_autoflush:
+                        owners[key] = session.execute(
+                            select(target.c.org_id).where(target.c.id == val)
+                            .execution_options(skip_tenant_filter=True)).scalar()
+            org = owners[key]
+        elif mapper is not None and (rel := _link_relationship(mapper, attr)):
+            parent = obj.__dict__.get(rel)
+            if parent is not None:
+                org = parent.__dict__.get("org_id")
+                ptable = _table_of(parent)
+                if not org and ptable in ORG_PARENTS and depth < 3:
+                    org = _org_from_links(session, parent, ptable, owners, None, depth + 1)
+                    if org:
+                        parent.org_id = org
+        if org:
+            return org
+    return tenant
+
+
+@cache
+def _parent_tables(table: str) -> dict:
+    """{link column: parent Table} for ORG_PARENTS[table]."""
+    from backend.db.database import Base
+    t = Base.metadata.tables[table]
+    return {attr: next(iter(t.c[attr].foreign_keys)).column.table for attr in ORG_PARENTS[table]}
+
+
+def _fill_missing_org(session: Session, tenant) -> None:
+    todo = [o for o in session.new if _table_of(o) in ORG_PARENTS and not o.__dict__.get("org_id")]
+    if not todo:
+        return
+    # Re-review N8: this runs on every flush, and a bulk import autoflushes once per row in a
+    # session holding thousands of loaded rows. So it looks only at what changed: new rows by id
+    # here (a loaded parent is found by its identity key in `_org_from_links`), and parents among
+    # the new and modified rows below (appending to a loaded parent's collection marks it modified).
+    owners: dict = {}
+    for o in session.new:
+        oid = o.__dict__.get("id")
+        if oid:
+            owners[("obj", _table_of(o), oid)] = o
+    # Children reachable only from a parent's collection (no backref): they take the parent's shop.
+    from_collection: dict = {}
+    for o in list(session.new) + list(session.dirty):
+        mapper = getattr(inspect(o, raiseerr=False), "mapper", None)
+        if mapper is None:
+            continue
+        for key in _child_collections(mapper):
+            for child in o.__dict__.get(key) or ():
+                from_collection.setdefault(id(child), o)
+    for obj in todo:
+        if obj.__dict__.get("org_id"):
+            continue      # filled while resolving a child of it
+        table = _table_of(obj)
+        org = _org_from_links(session, obj, table, owners, None)
+        if not org and (parent := from_collection.get(id(obj))) is not None:
+            org = parent.__dict__.get("org_id")
+            if not org and _table_of(parent) in ORG_PARENTS:
+                org = _org_from_links(session, parent, _table_of(parent), owners, None)
         obj.org_id = org or tenant
 
 
@@ -271,17 +432,27 @@ def _guard_cross_tenant_references(session: Session, flush_context, instances) -
             wanted.setdefault((target, pk), {}).setdefault(val, set()).add((org, f"{state.mapper.local_table.name}.{colname}"))
     if not wanted:
         return
-    # Owners already known this request: rows loaded in the session, and ids checked earlier
-    # (every autoflush runs this guard, so a 50-line sale would otherwise re-query the same rows).
+    # Owners already known this request: ids checked earlier (every autoflush runs this guard, so
+    # a 50-line sale would otherwise re-query the same rows), and the referenced rows this session
+    # holds. Those are found by identity key and among the new/modified rows of the referenced
+    # tables only: walking the whole identity map on every flush made a bulk import, which
+    # autoflushes once per row in a session of thousands of rows, quadratic (re-review follow-up).
     known: dict = session.info.setdefault("tenant_known", {})
-    for o in session.identity_map.values():
-        st = inspect(o)
-        loaded = st.dict             # loaded values only: never trigger a lazy load mid-flush
-        oid, oorg = loaded.get("id"), loaded.get("org_id")
-        if oid and oorg:
-            known[(st.mapper.local_table.name, oid)] = oorg
+    targets = {target.name for target, _pk in wanted}
+    for o in list(session.new) + list(session.dirty):
+        table = _table_of(o)
+        if table in targets:
+            loaded = o.__dict__          # loaded values only: never trigger a lazy load mid-flush
+            oid, oorg = loaded.get("id"), loaded.get("org_id")
+            if oid and oorg:
+                known[(table, oid)] = oorg
     with session.no_autoflush:
         for (target, pk), refs in wanted.items():
+            for i in refs:
+                held = _loaded(session, target.name, i)
+                oorg = held.__dict__.get("org_id") if held is not None else None
+                if oorg:
+                    known[(target.name, i)] = oorg
             owners = {i: known[(target.name, i)] for i in refs if (target.name, i) in known}
             missing = [i for i in refs if i not in owners]
             if missing:

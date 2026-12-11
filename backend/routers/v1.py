@@ -53,7 +53,16 @@ router = APIRouter(prefix="/api/v1", tags=["public-api-v1"],
 
 # v1 needs a broad scope: a key narrowed to one resource ("inquiries:read") is a v2 key.
 READ = Depends(require_scope("read"))
-WRITE = Depends(require_scope("write"))
+
+
+# PR B: a v1 route needs a broad scope, and the key's creator's role must allow what the route does
+# for its resource (services/apikeys.ROUTE_PERMS).
+def V1R(resource: str):
+    return Depends(require_scope("read", perm_of=resource))
+
+
+def V1W(resource: str):
+    return Depends(require_scope("write", perm_of=resource))
 
 API_VERSION = "1.0"
 MAX_PAGE = 10_000
@@ -500,19 +509,21 @@ class TimeEntryIn(_In):
     duration_min: float = Field(..., gt=0, le=1440, description="Minutes, more than 0 and at most 1440 (one day).")
     billable: Optional[bool] = None
     note: Optional[str] = Field(None, max_length=5000)
+    reason: Optional[str] = Field(None, max_length=500, description=(
+        "Why the time is logged. API time waits for a manager to confirm it before it is paid."))
 
 
 # ── contacts ─────────────────────────────────────────────────────────────────
 @router.get("/contacts", summary="List contacts", responses=_doc(_many("ContactList", ContactOut), _ERRORS),
             description="Newest first.")
 async def list_contacts(page: int = _page_q(), page_size: int = _size_q(),
-                        db: AsyncSession = Depends(get_db), principal: ApiPrincipal = READ):
+                        db: AsyncSession = Depends(get_db), principal: ApiPrincipal = V1R("contacts")):
     return await _list(db, Client, principal.org_id, _contact, page, page_size)
 
 
 @router.get("/contacts/{cid}", summary="Get a contact",
             responses=_doc(_one("ContactResponse", ContactOut), {**_ERRORS, **_NOT_FOUND}))
-async def get_contact(cid: str, db: AsyncSession = Depends(get_db), principal: ApiPrincipal = READ):
+async def get_contact(cid: str, db: AsyncSession = Depends(get_db), principal: ApiPrincipal = V1R("contacts")):
     c = (await db.execute(select(Client).where(Client.id == cid, Client.org_id == principal.org_id))).scalar_one_or_none()
     if not c:
         raise HTTPException(404, "Contact not found")
@@ -522,7 +533,7 @@ async def get_contact(cid: str, db: AsyncSession = Depends(get_db), principal: A
 @router.post("/contacts", status_code=201, summary="Create a contact",
              responses=_doc(_one("ContactCreated", ContactOut), _WRITE_ERRORS, 201),
              description="Needs the write scope. Send an Idempotency-Key to make retries safe.")
-async def create_contact(data: ContactIn, db: AsyncSession = Depends(get_db), principal: ApiPrincipal = WRITE,
+async def create_contact(data: ContactIn, db: AsyncSession = Depends(get_db), principal: ApiPrincipal = V1W("contacts"),
                          idempotency_key: Optional[str] = _idem_h()):
     async def run():
         c = Client(org_id=principal.org_id, name=data.name, phone=data.phone, email=data.email,
@@ -545,7 +556,7 @@ async def list_orders(status: Optional[str] = Query(None, max_length=40, descrip
                           description="Only orders changed at or after this time. ISO 8601; an offset is "
                                       "converted to UTC, without one it is taken as UTC."),
                       page: int = _page_q(), page_size: int = _size_q(),
-                      db: AsyncSession = Depends(get_db), principal: ApiPrincipal = READ):
+                      db: AsyncSession = Depends(get_db), principal: ApiPrincipal = V1R("orders")):
     extra = (Order.is_estimate == False)  # noqa: E712
     if status:
         extra = extra & (Order.status == status)
@@ -562,7 +573,7 @@ async def list_orders(status: Optional[str] = Query(None, max_length=40, descrip
 
 @router.get("/orders/{oid}", summary="Get a work order",
             responses=_doc(_one("OrderResponse", OrderOut), {**_ERRORS, **_NOT_FOUND}))
-async def get_order(oid: str, db: AsyncSession = Depends(get_db), principal: ApiPrincipal = READ):
+async def get_order(oid: str, db: AsyncSession = Depends(get_db), principal: ApiPrincipal = V1R("orders")):
     o = (await db.execute(select(Order).where(Order.id == oid, Order.org_id == principal.org_id))).scalar_one_or_none()
     if not o:
         raise HTTPException(404, "Order not found")
@@ -571,18 +582,15 @@ async def get_order(oid: str, db: AsyncSession = Depends(get_db), principal: Api
 
 async def _initial_status(db: AsyncSession, org_id: str) -> str:
     """The shop's default work-order status, the same rule the app's own create uses."""
-    from backend.models import OrderStatus
-    dflt = (await db.execute(select(OrderStatus).where(
-        OrderStatus.org_id == org_id, OrderStatus.is_default == True, OrderStatus.active == True,  # noqa: E712
-        OrderStatus.record_type == "work_order"))).scalars().first()
-    return dflt.key if dflt else "new"
+    from backend.routers.orders import initial_job_status
+    return await initial_job_status(db, org_id)
 
 
 @router.post("/orders", status_code=201, summary="Create a work order",
              responses=_doc(_one("OrderCreated", OrderOut), _WRITE_ERRORS, 201),
              description="Needs the write scope. Starts in the shop's default status. Every id must "
                          "belong to this shop (else 404). Fires the order.created webhook.")
-async def create_order(data: OrderIn, db: AsyncSession = Depends(get_db), principal: ApiPrincipal = WRITE,
+async def create_order(data: OrderIn, db: AsyncSession = Depends(get_db), principal: ApiPrincipal = V1W("orders"),
                        idempotency_key: Optional[str] = _idem_h()):
     async def run():
         from backend.models import OrderStatusLog
@@ -594,6 +602,9 @@ async def create_order(data: OrderIn, db: AsyncSession = Depends(get_db), princi
         await _must_exist(db, Location, org, data.location_id, "Location")
         await _must_exist(db, Client, org, data.client_id, "Contact")
         await _must_exist(db, Employee, org, data.assigned_to_id, "Employee")
+        from backend.routers.orders import active_employee_id
+        if data.assigned_to_id and not await active_employee_id(db, org, data.assigned_to_id):
+            raise HTTPException(422, "That employee is no longer active")   # CLI-02
         status = await _initial_status(db, org)
         cinfo = await _cur.resolve_for_client(db, org, data.client_id, None)
         o = Order(org_id=org, order_number=await next_number(db, org, "order"),
@@ -607,23 +618,17 @@ async def create_order(data: OrderIn, db: AsyncSession = Depends(get_db), princi
         await _audit(db, principal, "order.create", "order", o.id, order_number=o.order_number)
         from backend.routers.feed import log_system_event
         await log_system_event(db, org, "order", o.id, "Work order created through the API")
+        # WO-05 / WO-08: the app's own create steps. The "created" messages are queued with the
+        # job; then checklists, the order.created webhook, automations and the assignee's alert,
+        # each best-effort and logged. Same webhook payload as an order made in the app;
+        # "number" kept for existing receivers.
+        from backend.routers.orders import SystemActor, _new_job_steps, _queue_created_messages
+        api_actor = SystemActor(org, name="API")
+        pushes = await _queue_created_messages(db, api_actor, o)
         await _commit(db)
         await db.refresh(o)
-        try:
-            from backend.routers.checklists import auto_attach_for_status
-            await auto_attach_for_status(db, o, o.status, author_id=None)
-            await db.commit()
-        except Exception:  # noqa: BLE001 — never block creation on a checklist
-            await db.rollback()
-        try:
-            from backend.services.webhooks import emit_event
-            # Same payload as an order made in the app; "number" kept for existing receivers.
-            await emit_event(db, org, "order.created", {"id": o.id, "number": o.order_number,
-                                                        "order_number": o.order_number,
-                                                        "status": o.status, "total": o.total})
-            await db.commit()   # the delivery row is written after the record's own commit
-        except Exception:  # noqa: BLE001
-            pass
+        await _new_job_steps(db, api_actor, o, pushes=pushes, notify_assignee=True,
+                             webhook_extra={"number": o.order_number})
         await db.refresh(o)
         return {"data": _order(o)}
     return await _idempotent(db, principal, idempotency_key, "POST /orders", data, run)
@@ -631,14 +636,14 @@ async def create_order(data: OrderIn, db: AsyncSession = Depends(get_db), princi
 
 @router.get("/estimates", summary="List estimates", responses=_doc(_many("EstimateList", OrderOut), _ERRORS))
 async def list_estimates(page: int = _page_q(), page_size: int = _size_q(),
-                         db: AsyncSession = Depends(get_db), principal: ApiPrincipal = READ):
+                         db: AsyncSession = Depends(get_db), principal: ApiPrincipal = V1R("estimates")):
     return await _list(db, Order, principal.org_id, _order, page, page_size,
                        extra=(Order.is_estimate == True))  # noqa: E712
 
 
 @router.get("/estimates/{eid}", summary="Get an estimate",
             responses=_doc(_one("EstimateResponse", OrderOut), {**_ERRORS, **_NOT_FOUND}))
-async def get_estimate(eid: str, db: AsyncSession = Depends(get_db), principal: ApiPrincipal = READ):
+async def get_estimate(eid: str, db: AsyncSession = Depends(get_db), principal: ApiPrincipal = V1R("estimates")):
     o = (await db.execute(select(Order).where(
         Order.id == eid, Order.org_id == principal.org_id, Order.is_estimate == True))).scalar_one_or_none()  # noqa: E712
     if not o:
@@ -650,14 +655,14 @@ async def get_estimate(eid: str, db: AsyncSession = Depends(get_db), principal: 
 @router.get("/products", summary="List products", responses=_doc(_many("ProductList", ProductOut), _ERRORS),
             description="cost_price is included only for keys with the costs:read scope.")
 async def list_products(page: int = _page_q(), page_size: int = _size_q(),
-                        db: AsyncSession = Depends(get_db), principal: ApiPrincipal = READ):
+                        db: AsyncSession = Depends(get_db), principal: ApiPrincipal = V1R("products")):
     costs = principal.can_see_costs
     return await _list(db, Part, principal.org_id, lambda p: _product(p, costs), page, page_size)
 
 
 @router.get("/products/{pid}", summary="Get a product",
             responses=_doc(_one("ProductResponse", ProductOut), {**_ERRORS, **_NOT_FOUND}))
-async def get_product(pid: str, db: AsyncSession = Depends(get_db), principal: ApiPrincipal = READ):
+async def get_product(pid: str, db: AsyncSession = Depends(get_db), principal: ApiPrincipal = V1R("products")):
     p = (await db.execute(select(Part).where(Part.id == pid, Part.org_id == principal.org_id))).scalar_one_or_none()
     if not p:
         raise HTTPException(404, "Product not found")
@@ -670,7 +675,7 @@ async def get_product(pid: str, db: AsyncSession = Depends(get_db), principal: A
             description="Latest scheduled first.")
 @router.get("/bookings", include_in_schema=False)   # old name the v1 docs used to promise
 async def list_appointments(page: int = _page_q(), page_size: int = _size_q(),
-                            db: AsyncSession = Depends(get_db), principal: ApiPrincipal = READ):
+                            db: AsyncSession = Depends(get_db), principal: ApiPrincipal = V1R("appointments")):
     return await _list(db, Appointment, principal.org_id, _appointment, page, page_size,
                        order_col=Appointment.scheduled_for)
 
@@ -683,7 +688,7 @@ _BUSY = ("booked", "confirmed")
              description="Needs the write scope. A time with an offset is converted to the location's "
                          "clock. An employee can't be double-booked (409). Fires appointment.created.")
 @router.post("/bookings", status_code=201, include_in_schema=False)   # old name, kept as an alias
-async def create_appointment(data: AppointmentIn, db: AsyncSession = Depends(get_db), principal: ApiPrincipal = WRITE,
+async def create_appointment(data: AppointmentIn, db: AsyncSession = Depends(get_db), principal: ApiPrincipal = V1W("appointments"),
                              idempotency_key: Optional[str] = _idem_h()):
     async def run():
         org = principal.org_id
@@ -731,13 +736,13 @@ async def create_appointment(data: AppointmentIn, db: AsyncSession = Depends(get
 # ── invoices (read) ──────────────────────────────────────────────────────────
 @router.get("/invoices", summary="List invoices", responses=_doc(_many("InvoiceList", InvoiceOut), _ERRORS))
 async def list_invoices(page: int = _page_q(), page_size: int = _size_q(),
-                        db: AsyncSession = Depends(get_db), principal: ApiPrincipal = READ):
+                        db: AsyncSession = Depends(get_db), principal: ApiPrincipal = V1R("invoices")):
     return await _list(db, Invoice, principal.org_id, _invoice, page, page_size)
 
 
 @router.get("/invoices/{iid}", summary="Get an invoice",
             responses=_doc(_one("InvoiceResponse", InvoiceOut), {**_ERRORS, **_NOT_FOUND}))
-async def get_invoice(iid: str, db: AsyncSession = Depends(get_db), principal: ApiPrincipal = READ):
+async def get_invoice(iid: str, db: AsyncSession = Depends(get_db), principal: ApiPrincipal = V1R("invoices")):
     i = (await db.execute(select(Invoice).where(Invoice.id == iid, Invoice.org_id == principal.org_id))).scalar_one_or_none()
     if not i:
         raise HTTPException(404, "Invoice not found")
@@ -748,7 +753,7 @@ async def get_invoice(iid: str, db: AsyncSession = Depends(get_db), principal: A
 @router.get("/credit-notes", summary="List credit notes",
             responses=_doc(_many("CreditNoteList", CreditNoteOut), _ERRORS))
 async def list_credit_notes(page: int = _page_q(), page_size: int = _size_q(),
-                            db: AsyncSession = Depends(get_db), principal: ApiPrincipal = READ):
+                            db: AsyncSession = Depends(get_db), principal: ApiPrincipal = V1R("credit_notes")):
     from sqlalchemy.orm import selectinload
 
     from backend.models import CreditNote
@@ -763,7 +768,7 @@ async def list_credit_notes(page: int = _page_q(), page_size: int = _size_q(),
 
 @router.get("/credit-notes/{cn_id}", summary="Get a credit note",
             responses=_doc(_one("CreditNoteResponse", CreditNoteOut), {**_ERRORS, **_NOT_FOUND}))
-async def get_credit_note(cn_id: str, db: AsyncSession = Depends(get_db), principal: ApiPrincipal = READ):
+async def get_credit_note(cn_id: str, db: AsyncSession = Depends(get_db), principal: ApiPrincipal = V1R("credit_notes")):
     from sqlalchemy.orm import selectinload
 
     from backend.models import CreditNote
@@ -782,7 +787,7 @@ async def get_credit_note(cn_id: str, db: AsyncSession = Depends(get_db), princi
 async def list_time_entries(order_id: Optional[str] = Query(None, max_length=64),
                             employee_id: Optional[str] = Query(None, max_length=64),
                             page: int = _page_q(), page_size: int = _size_q(),
-                            db: AsyncSession = Depends(get_db), principal: ApiPrincipal = READ):
+                            db: AsyncSession = Depends(get_db), principal: ApiPrincipal = V1R("time_entries")):
     extra = (TimeEntry.state != "void")
     if order_id:
         extra = extra & (TimeEntry.order_id == order_id)
@@ -795,8 +800,10 @@ async def list_time_entries(order_id: Optional[str] = Query(None, max_length=64)
 
 @router.post("/time-entries", status_code=201, summary="Log a time entry",
              responses=_doc(_one("TimeEntryCreated", TimeEntryOut), _WRITE_ERRORS, 201),
-             description="Needs the write scope. duration_min must be more than 0 and at most 1440.")
-async def create_time_entry(data: TimeEntryIn, db: AsyncSession = Depends(get_db), principal: ApiPrincipal = WRITE,
+             description="Needs the write scope. duration_min must be more than 0 and at most 1440, and the "
+                         "time can't end in the future. The entry waits for a manager to confirm it "
+                         "before its hours are paid.")
+async def create_time_entry(data: TimeEntryIn, db: AsyncSession = Depends(get_db), principal: ApiPrincipal = V1W("time_entries"),
                             idempotency_key: Optional[str] = _idem_h()):
     async def run():
         org = principal.org_id
@@ -810,13 +817,24 @@ async def create_time_entry(data: TimeEntryIn, db: AsyncSession = Depends(get_db
             from datetime import timezone
             start = start.astimezone(timezone.utc).replace(tzinfo=None)
         end = start + timedelta(minutes=data.duration_min)
+        from backend.routers.timeclock import _assert_no_overlap
+        from backend.services.time_review import assert_plausible_span
+        assert_plausible_span(start, end)                       # PR D, owner call D2
+        await _assert_no_overlap(db, org, emp.id, start, end)   # overlapping hours are paid twice (LAB-04)
+        from backend.models import ApiKey
+        creator = (await db.execute(select(ApiKey.created_by_id).where(
+            ApiKey.id == principal.key_id, ApiKey.org_id == org))).scalar_one_or_none()
         cost = emp.hourly_cost_rate or (emp.wage_value if emp.wage_type == "hourly" else 0.0) or 0.0
         e = TimeEntry(org_id=org, employee_id=emp.id, order_id=data.order_id,
                       location_id=emp.location_id, category="job" if data.order_id else "other",
                       started_at=start, ended_at=end, duration_sec=int((end - start).total_seconds()),
                       billable=(data.billable if data.billable is not None else bool(data.order_id)),
                       cost_rate=float(cost), billable_rate=float(emp.billable_rate or cost),
-                      note=data.note, source="manual", state="stopped")
+                      note=data.note, source="manual", state="stopped",
+                      # PR D: API time is a Request: it waits for a manager before it is paid.
+                      needs_review=True, review_reason="api",
+                      request_reason=((data.reason or data.note or "").strip()[:500] or "Logged through the API"),
+                      created_by_id=creator, original_started_at=start, original_ended_at=end)
         db.add(e)
         await db.flush()
         await _audit(db, principal, "time_entry.create", "time_entry", e.id,

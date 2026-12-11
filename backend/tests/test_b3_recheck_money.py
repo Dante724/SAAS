@@ -89,7 +89,7 @@ async def test_cash_for_a_standalone_invoice_is_not_credit(client, tenant):
 
 # ── R6a / R6b: a reader-paid counter sale, a till return and a reader refund ─
 async def _reader_paid_sale(client, h, price=100):
-    till = await _till(client, h)
+    await _till(client, h)          # the shop still has a cash till; card money goes back to the card
     acc = await _card_account(client, h)
     t = await _reader(client, h, provider="simulated")
     r = await client.post("/api/sales", json={"lines": [
@@ -100,7 +100,9 @@ async def _reader_paid_sale(client, h, price=100):
     r = await client.post(f"/api/payments/terminal/charges/{ch['id']}/simulate", json={"outcome": "approve"}, headers=h)
     assert r.json()["status"] == "succeeded", r.text
     line = (await client.get(f"/api/sales/{sid}", headers=h)).json()["lines"][0]["id"]
-    return till, sid, ch["id"], line
+    # A card sale's money goes back to the card account (PR C1: cash back for a card sale needs a
+    # manager's PIN), so the returns below refund the same way it was paid.
+    return acc, sid, ch["id"], line
 
 
 @pytest.mark.asyncio
@@ -111,7 +113,7 @@ async def test_till_return_then_reader_refund_is_capped(client, tenant, card_rea
     assert r.status_code == 201 and r.json()["refunded"] == pytest.approx(100), r.text
     r = await client.post(f"/api/payments/terminal/charges/{chid}/refund", json={}, headers=tenant)
     assert r.status_code == 422, r.text
-    assert await _balance(client, tenant, till) == pytest.approx(-100)
+    assert await _balance(client, tenant, till) == pytest.approx(0)     # 100 in, 100 back: no more
 
 
 @pytest.mark.asyncio
@@ -122,7 +124,7 @@ async def test_reader_refund_then_till_return_gives_no_more_money(client, tenant
     r = await client.post(f"/api/sales/{sid}/returns", json={"account_id": till, "lines": [{"line_id": line, "qty": 1}]},
                           headers=tenant)
     assert r.status_code == 201 and r.json()["refunded"] == pytest.approx(40), r.text   # 60 already on the card
-    assert await _balance(client, tenant, till) == pytest.approx(-40)
+    assert await _balance(client, tenant, till) == pytest.approx(0)      # 100 in, 60 + 40 back
     r = await client.post(f"/api/payments/terminal/charges/{chid}/refund", json={"amount": 1}, headers=tenant)
     assert r.status_code == 422, r.text
 

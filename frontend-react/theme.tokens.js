@@ -41,6 +41,9 @@ export const NEUTRALS = {
   // slate-100. Dark tertiary is 5.3:1+ on every surface up to slate-200.
   "ink-tertiary": ["#5e6b88", "#99a4bc"],
   "ink-placeholder": ["#63708c", "#8a95ae"],
+  // Greyed (disabled) controls: clearly lighter than enabled text so "can't use this" reads at a
+  // glance. Contrast rules exempt disabled controls; the written reason next to one stays tertiary.
+  "ink-disabled": ["#a6b0c4", "#5f6a82"],
   "text-slate-400": ["#63708c", "#8a95ae"],   // legacy grey text: same as the placeholder grey
   "text-slate-500": [colors.slate[500], "#99a4bc"],
   "text-slate-600": [colors.slate[600], "#aab4c9"],
@@ -110,7 +113,7 @@ export function themeColors() {
     slate: { 50: v("slate-50"), 100: v("slate-100"), 200: v("slate-200"), 300: v("slate-300") } };
   const border = { slate: { 100: v("line-100"), 200: v("line-200"), 300: v("line-300") }, primary: v("primary-text") };
   const text = { "ink-primary": v("ink-primary"), "ink-secondary": v("ink-secondary"), "ink-tertiary": v("ink-tertiary"),
-    "ink-placeholder": v("ink-placeholder"), primary: v("primary-text"),
+    "ink-placeholder": v("ink-placeholder"), "ink-disabled": v("ink-disabled"), primary: v("primary-text"),
     slate: { 400: v("text-slate-400"), 500: v("text-slate-500"), 600: v("text-slate-600"), 700: v("text-slate-700"), 800: v("text-slate-800") } };
   const ring = { white: v("card"), slate: { 100: v("line-100"), 200: v("line-200"), 300: v("line-300") }, primary: v("primary-text") };
   for (const fam of Object.keys(DARK_TINTS)) {

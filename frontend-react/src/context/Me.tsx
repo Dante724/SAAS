@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { api } from "../api/client";
-import { setCurrencySymbol } from "../pages/orders/types";
+import { setCurrencySymbol, symbolFor } from "../pages/orders/types";
 import { getLocale } from "../i18n";
 import { setLaborSpelling } from "../lib/labor";
 
@@ -23,6 +23,9 @@ export type Me = {
   support?: { email?: string; url?: string };
   card_readers?: boolean;   // card readers switched on for this server (off by default)
   billing?: Billing | null;
+  // Owner decision 7: the term ended (sub_end passed) and the shop is in its week of grace
+  // (backend services/org_live.lapse_info). The owner sees a "renew" banner until grace_ends_at.
+  subscription?: { lapsed: boolean; sub_end?: string | null; grace_ends_at?: string | null } | null;
 };
 
 // Tekly subscription (backend services/billing.py summary). `features` lists the plan features
@@ -102,6 +105,12 @@ export function Gate({ perm, children }: { perm?: string; children: ReactNode })
   return can(perm) ? <>{children}</> : null;
 }
 
+// F12: always replace the cached symbol with this shop's, derived from the code when /me sends
+// none, so a symbol left from another shop never survives the boot.
+export function applyMeCurrency(m: Pick<Me, "currency" | "currency_code">) {
+  setCurrencySymbol(m.currency || symbolFor(m.currency_code) || undefined);
+}
+
 export function MeProvider({ children }: { children: ReactNode }) {
   const [me, setMe] = useState<Me | null>(null);
   const [loading, setLoading] = useState(true);
@@ -110,7 +119,7 @@ export function MeProvider({ children }: { children: ReactNode }) {
     try {
       const m = await api.get<Me>("/auth/me");
       setMe(m);
-      if (m.currency) setCurrencySymbol(m.currency); // wire money() to the org currency
+      applyMeCurrency(m); // wire money() to the org currency
       setLaborSpelling(m.country, m.currency_code);  // "Labor" for US shops, "Labour" elsewhere
     } catch { /* keep prior me; unauthenticated flows are handled elsewhere */ }
     finally { setLoading(false); }
@@ -119,7 +128,7 @@ export function MeProvider({ children }: { children: ReactNode }) {
 
   // deny-wins, default-allow — identical rule to legacy App.can and the API's require_perm
   const can = (code?: string) => canPerm(me, code);
-  const fmt = (n?: number) => `${me?.currency || "$"}${(n ?? 0).toLocaleString(getLocale(), { maximumFractionDigits: 0 })}`;
+  const fmt = (n?: number) => `${me?.currency || symbolFor(me?.currency_code)}${(n ?? 0).toLocaleString(getLocale(), { maximumFractionDigits: 0 })}`;
 
   return <MeContext.Provider value={{ me, loading, can, fmt, refresh }}>{children}</MeContext.Provider>;
 }

@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import defer, selectinload
 
 from backend.routers.assets import public_custom
 from backend.db.database import get_db
@@ -70,6 +70,10 @@ class DeviceIn(BaseModel):
     asset_group_id: Optional[str] = None
     custom_data: Optional[dict] = None
 
+# The columns a contact's asset list never shows: the photo and the encrypted passcode.
+_DEVICE_LIGHT = (defer(Device.image_data), defer(Device.passcode_enc))
+
+
 def _ser_client(c: Client, supplier=None, order_count=None) -> dict:
     return {
         # Build 144am — supplier role facet: the mirrored PO-facing Supplier row (lead
@@ -99,6 +103,16 @@ def _ser_client(c: Client, supplier=None, order_count=None) -> dict:
         "order_count": len(c.orders) if order_count is None else order_count,
     }
 
+def _client_search_clause(search: str):
+    """One box: the name (every word, any order, any case), the phone however it's typed
+    (spaces, dashes, brackets, country code, trunk 0), the email or the discount card.
+    The caller's query is already pinned to the shop."""
+    from backend.services import search_match as sm
+    search = " ".join(search.split())
+    return or_(sm.contact_match([Client.name], Client.phone, Client.email, search),
+               Client.discount_card.icontains(search, autoescape=True))
+
+
 @router.get("")
 async def list_clients(
     search: Optional[str] = None,
@@ -126,7 +140,9 @@ async def list_clients(
 
     q = (select(Client)
          .where(Client.org_id == current.org_id)
-         .options(selectinload(Client.devices))   # order counts come from one grouped query below
+         # order counts come from one grouped query below; the asset's photo and passcode are
+         # never printed in a list (PERF-04)
+         .options(selectinload(Client.devices).options(*_DEVICE_LIGHT))
          .order_by(Client.created_at.desc() if sort == "recent" else Client.name, Client.id))
     q = scoping.scope_clients(q, scope_role, current)
     if role == "supplier":
@@ -134,8 +150,7 @@ async def list_clients(
     elif role == "client":
         q = q.where(Client.is_supplier == False)  # noqa: E712
     if search:
-        q = q.where(or_(Client.name.icontains(search), Client.phone.icontains(search),
-                         Client.email.icontains(search), Client.discount_card.icontains(search)))
+        q = q.where(_client_search_clause(search))
     if tagged is not None:
         q = q.where(Client.id.in_(tagged))
     result = await db.execute(q.offset(skip).limit(limit))
@@ -147,8 +162,7 @@ async def list_clients(
     elif role == "client":
         count_q = count_q.where(Client.is_supplier == False)  # noqa: E712
     if search:   # the total counts the searched rows, not the whole shop
-        count_q = count_q.where(or_(Client.name.icontains(search), Client.phone.icontains(search),
-                                    Client.email.icontains(search), Client.discount_card.icontains(search)))
+        count_q = count_q.where(_client_search_clause(search))
     if tagged is not None:
         count_q = count_q.where(Client.id.in_(tagged))
     total = (await db.execute(count_q)).scalar()
@@ -299,7 +313,7 @@ async def get_client(
 ):
     result = await db.execute(
         select(Client).where(Client.id == client_id, Client.org_id == current.org_id)
-        .options(selectinload(Client.devices), selectinload(Client.orders))
+        .options(selectinload(Client.devices).options(*_DEVICE_LIGHT))
     )
     client = result.scalar_one_or_none()
     if not client:
@@ -310,7 +324,11 @@ async def get_client(
     from backend.models import Supplier
     mirror = (await db.execute(select(Supplier).where(
         Supplier.org_id == current.org_id, Supplier.client_id == client.id))).scalars().first()
-    return _ser_client(client, supplier=mirror)
+    from backend.models import Order
+    # counted, not every order the client ever had loaded as full rows (PERF-04)
+    n_orders = (await db.execute(select(func.count()).select_from(Order).where(
+        Order.client_id == client.id, Order.org_id == current.org_id))).scalar_one()
+    return _ser_client(client, supplier=mirror, order_count=n_orders)
 
 @router.post("/{client_id}/portal-link")
 async def issue_portal_link(
@@ -369,14 +387,14 @@ async def _guard_standing_discount(db, current: Employee, client: Optional[Clien
     def now(k):
         return getattr(client, k) if client is not None else ClientIn.model_fields[k].default
     if any(k in sent and sent[k] != now(k) for k in _DISCOUNT_FIELDS):
-        await assert_perm(db, current, "can_set_discount")
+        await assert_perm(db, current, "can_discount_no_approval")   # PR C1: the "Yes" level
 
 
 @router.put("/{client_id}")
 async def update_client(
     client_id: str, data: ClientIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_create_clients")),
 ):
     result = await db.execute(select(Client).where(Client.id == client_id, Client.org_id == current.org_id))
     client = result.scalar_one_or_none()
@@ -442,7 +460,7 @@ class ClientPatch(BaseModel):
 async def patch_client(
     client_id: str, data: ClientPatch,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_create_clients")),
 ):
     """Partial update — unlike PUT, only the fields sent are touched. Powers the
     client drawer's inline edits (custom data + the Orderry-style discount matrix)."""
@@ -490,13 +508,19 @@ async def _sync_supplier(db: AsyncSession, org_id: str, client: Client) -> None:
             existing.phone = client.phone
             existing.email = client.email
         else:
+            from backend.services.currency import org_symbol
             db.add(Supplier(org_id=org_id, client_id=client.id, name=client.name,
-                            phone=client.phone, email=client.email, balance=0))
+                            phone=client.phone, email=client.email, balance=0,
+                            currency=await org_symbol(db, org_id)))
     elif existing:
         has_pos = (await db.execute(select(func.count()).select_from(PurchaseOrder).where(
             PurchaseOrder.supplier_id == existing.id))).scalar() or 0
         if not has_pos:
             await db.delete(existing)
+
+HAS_HISTORY = ("This contact has history (orders, invoices, payments or devices) and can't be deleted. "
+               "Merge it into another contact instead to preserve the records.")
+
 
 @router.delete("/{client_id}")
 async def delete_client(
@@ -506,32 +530,93 @@ async def delete_client(
 ):
     result = await db.execute(select(Client).where(Client.id == client_id, Client.org_id == current.org_id))
     client = result.scalar_one_or_none()
-    if not client:
+    # F13: contact scope is checked here too, not only by the router guard: a contact outside the
+    # caller's scope answers exactly as one that doesn't exist.
+    from backend.services import scoping
+    if not client or not scoping.client_visible(await scoping.scope_for(db, current), client):
         raise HTTPException(404, "Client not found")
     # 144aw: a contact with any history (orders, invoices, payments, devices, ledger, …) must not
     # be hard-deleted — doing so would orphan or cascade financial history and, under enforced FKs,
     # crash with an IntegrityError. Discover every table that references clients.id from the mapper
     # so no new table is ever missed, and refuse if anything points here. Merge is the safe path.
+    if await _clients_with_history(db, [client_id]):
+        raise HTTPException(409, HAS_HISTORY)
+    await _delete_one(db, client)
+    await db.commit()
+    return {"ok": True}
+
+
+class BulkDeleteIn(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=500)
+
+
+SKIP_MESSAGES = {
+    "history": HAS_HISTORY,
+    "not_found": "Not found, or outside your access.",
+}
+
+
+@router.post("/bulk-delete")
+async def bulk_delete_clients(
+    data: BulkDeleteIn,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_delete_clients")),
+):
+    """F16: delete the selected contacts in one server action. Each contact is checked on its own
+    (this shop's, within the caller's contact scope, no history); what can go goes, the rest comes
+    back in `skipped` with the reason, and one activity row records the whole run."""
+    from backend.services import scoping
+    from backend.services.audit import record
+    ids = list(dict.fromkeys(data.ids))          # once each, in the order given
+    found = {c.id: c for c in (await db.execute(select(Client).where(
+        Client.id.in_(ids), Client.org_id == current.org_id))).scalars().all()}
+    scope = await scoping.scope_for(db, current)
+    visible = [i for i in ids if i in found and scoping.client_visible(scope, found[i])]
+    with_history = await _clients_with_history(db, visible)
+    deleted, skipped = [], []
+    for cid in ids:
+        if cid not in visible:
+            skipped.append({"id": cid, "name": None, "reason": "not_found"})
+        elif cid in with_history:
+            skipped.append({"id": cid, "name": found[cid].name, "reason": "history"})
+        else:
+            await _delete_one(db, found[cid])
+            deleted.append(cid)
+    await record(db, org_id=current.org_id, actor_id=current.id, action="client.bulk_delete",
+                 entity_type="client", entity_id=None,
+                 diff={"deleted": deleted, "skipped": [{"id": s["id"], "reason": s["reason"]} for s in skipped]})
+    await db.commit()
+    for s in skipped:
+        s["message"] = SKIP_MESSAGES[s["reason"]]
+    return {"deleted": deleted, "skipped": skipped}
+
+
+async def _clients_with_history(db: AsyncSession, ids: list) -> set:
+    """The ids (of `ids`) that any table points at (orders, invoices, devices, …): one GROUP BY
+    query per referencing column, however many ids."""
+    found: set = set()
+    if not ids:
+        return found
     for cls, col in _client_fk_targets():
         if cls is Client and col == "id":
             continue
-        n = (await db.execute(select(func.count()).select_from(cls)
-             .where(getattr(cls, col) == client_id))).scalar() or 0
-        if n:
-            raise HTTPException(409, "This contact has history (orders, invoices, payments or "
-                                     "devices) and can't be deleted. Merge it into another contact "
-                                     "instead to preserve the records.")
+        c = getattr(cls, col)
+        found.update(r[0] for r in (await db.execute(
+            select(c).where(c.in_(list(ids))).group_by(c))).all())
+    return found
+
+
+async def _delete_one(db: AsyncSession, client: Client) -> None:
+    """Delete a contact already checked for scope and history; its portal links stop working."""
     from backend.services import portal_links
     await portal_links.revoke_all(db, client.id)
     await db.delete(client)
-    await db.commit()
-    return {"ok": True}
 
 @router.post("/{client_id}/devices", status_code=201)
 async def add_device(
     client_id: str, data: DeviceIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_create_clients")),
 ):
     result = await db.execute(select(Client).where(Client.id == client_id, Client.org_id == current.org_id))
     if not result.scalar_one_or_none():
@@ -559,9 +644,12 @@ async def client_documents(
 ):
     """All work orders for this client (Orderry's Documents tab in the contact profile)."""
     from backend.models import Order
+    from backend.services import scoping
     await get_owned_or_404(db, Client, client_id, current.org_id, "client")
-    orders = (await db.execute(
-        select(Order).where(Order.client_id == client_id, Order.org_id == current.org_id)
+    # SEC-05: the same record scope as the job list (own jobs, locations, hidden statuses)
+    orders = (await db.execute(scoping.scope_orders(
+        select(Order).where(Order.client_id == client_id, Order.org_id == current.org_id),
+        await scoping.role_for(db, current), current)
         .order_by(Order.created_at.desc())
     )).scalars().all()
     return {"items": [{"id": o.id, "order_number": o.order_number, "status": o.status,
@@ -585,13 +673,15 @@ async def client_purchases(
         raise HTTPException(404, "Client not found")
 
     from backend.models import Order, Sale, SaleLine
+    from backend.services import scoping
+    role = await scoping.role_for(db, current)
 
     items: list[dict] = []
 
-    # ── POS sales ──
-    sales = (await db.execute(
-        select(Sale).where(Sale.client_id == client_id, Sale.org_id == current.org_id, Sale.voided_at.is_(None))
-        .order_by(Sale.created_at.desc()))).scalars().all()
+    # ── POS sales ── (SEC-05/06: only the role's locations, as the sales list)
+    sales = (await db.execute(scoping.scope_sales(
+        select(Sale).where(Sale.client_id == client_id, Sale.org_id == current.org_id, Sale.voided_at.is_(None)),
+        role).order_by(Sale.created_at.desc()))).scalars().all()
     # Fetch every sale's lines in ONE query, then group — avoids an N+1 (a query per sale).
     sale_lines: dict[str, list] = {}
     if sales:
@@ -608,8 +698,9 @@ async def client_purchases(
             })
 
     # ── work-order billing (parts, labour, fees the customer was charged for) ──
-    orders = (await db.execute(
-        select(Order).where(Order.client_id == client_id, Order.org_id == current.org_id)
+    # SEC-05: only the jobs this role may open (a colleague's job showed its line prices here)
+    orders = (await db.execute(scoping.scope_orders(
+        select(Order).where(Order.client_id == client_id, Order.org_id == current.org_id), role, current)
         .options(selectinload(Order.lines)).order_by(Order.created_at.desc())
     )).scalars().all()
     kind_of = {"part": "product", "labour": "service", "fee": "fee"}
@@ -808,7 +899,7 @@ _MOVE_LABELS = {"Device.client_id": "devices", "Order.client_id": "orders",
 async def merge_clients_preview(
     data: MergeClientsIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_delete_clients")),
 ):
     """Dry-run a merge: report exactly what *would* move and which blank target fields would be
     filled, without changing anything. The UI shows this before the irreversible merge runs."""
@@ -975,20 +1066,43 @@ async def undo_merge(
     return {"ok": True, "restored": len(log.source_snapshots or [])}
 
 
+class ClientExportIn(BaseModel):
+    ids: list[str] = Field(default_factory=list, max_length=5000)
+
+
 @router.get("/export/csv")
 async def export_clients(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_export_clients")),
 ):
     """Export the contact book as CSV (respects the caller's contact scope)."""
+    return await _export_rows(db, current, None)
+
+
+@router.post("/export/csv")
+async def export_selected_clients(
+    data: ClientExportIn,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_export_clients")),
+):
+    """F17: the list's "Export selected", built here (ids in the body) so it gets the same right,
+    contact scope, activity row and owner alert as the whole export. Ids of another shop or
+    outside the caller's scope are left out."""
+    return await _export_rows(db, current, data.ids)
+
+
+async def _export_rows(db: AsyncSession, current: Employee, ids: Optional[list]):
     import csv
     import io
 
     from fastapi.responses import StreamingResponse
 
     from backend.services import scoping
+    from backend.services.whole_export import logged_export
     role = await scoping.role_for(db, current)
     q = select(Client).where(Client.org_id == current.org_id).order_by(Client.name)
+    if ids is not None:
+        q = q.where(Client.id.in_(ids))
     q = scoping.scope_clients(q, role, current)
     rows = (await db.execute(q)).scalars().all()
 
@@ -998,7 +1112,10 @@ async def export_clients(
     for c in rows:
         w.writerow(safe_row([c.name, c.phone or "", c.email or "", c.address or "",
                              c.source or "", c.balance or 0, c.notes or ""]))
-    buf.seek(0)
+    # F17: every client export is logged and tells the owner (the selection and the whole list)
+    await logged_export(db, current, action="client.export", entity_type="client",
+                        what="selected clients" if ids is not None else "clients",
+                        counts={"clients": len(rows)})
     return StreamingResponse(
         iter([buf.getvalue()]), media_type="text/csv",
         headers={"Content-Disposition": "attachment; filename=clients.csv"})
@@ -1079,10 +1196,21 @@ class BalanceMoveIn(BaseModel):
 
 @router.post("/{client_id}/balance", status_code=201)
 async def move_balance(
-    client_id: str, data: BalanceMoveIn,
+    client_id: str, data: BalanceMoveIn, request: Request,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_make_client_payments")),
 ):
+    """Post an advance, payout or manual adjustment against a contact's balance. Re-review N9
+    (FIN-01 pattern): a retry with the same Idempotency-Key gets the first answer back; without a
+    key, the same movement again within a few seconds is refused as a double click."""
+    from backend.routers.cash import _keyed
+    from backend.services.idempotency import run_once
+    return await run_once(db, current.org_id, request, "clients.balance", {"client_id": client_id, "body": data},
+                          lambda: _move_balance(client_id, data, db, current, keyed=_keyed(request)))
+
+
+async def _move_balance(client_id: str, data: BalanceMoveIn, db: AsyncSession, current: Employee, *,
+                        keyed: bool):
     """Post an advance, payout or manual adjustment against a contact's balance.
 
     Convention: a positive balance means the client owes us. An *advance* (client pays in)
@@ -1122,6 +1250,22 @@ async def move_balance(
     # balance disagreeing with its own ledger.
     from backend.services.money import add_to_column
     await add_to_column(db, c, "balance", signed)
+    if not keyed:
+        # The contact row is locked now (the atomic UPDATE above, the last lock taken), so a second
+        # identical request waits here and then sees the first one's ledger row.
+        from datetime import timedelta
+
+        from backend.routers.cash import _DOUBLE_CLICK_S
+        from backend.services.dates import now_utc
+        hit = (await db.execute(select(ClientLedgerEntry.id).where(
+            ClientLedgerEntry.org_id == current.org_id, ClientLedgerEntry.client_id == client_id,
+            ClientLedgerEntry.entry_type == data.kind, ClientLedgerEntry.amount == signed,
+            ClientLedgerEntry.id != entry.id, ClientLedgerEntry.ref_type.is_(None),
+            ClientLedgerEntry.created_at >= now_utc() - timedelta(seconds=_DOUBLE_CLICK_S)).limit(1))).first()
+        if hit:
+            await db.rollback()
+            raise HTTPException(409, f"This {data.kind} of {amt:.2f} was just recorded. If it's needed twice, "
+                                     "record it again in a moment.")
     await db.commit()
     return {"id": entry.id, "balance": float(c.balance)}
 
@@ -1140,7 +1284,8 @@ async def client_payments(
         Client.id == client_id, Client.org_id == current.org_id))).scalar_one_or_none()
     if not c:
         raise HTTPException(404, "Contact not found")
-    rows = (await db.execute(select(Payment).where(Payment.client_id == client_id)
+    rows = (await db.execute(select(Payment).where(Payment.client_id == client_id,
+                                                  Payment.org_id == current.org_id)
             .order_by(Payment.paid_at.desc()).limit(200))).scalars().all()
     from backend.services.batching import names_by_id
     onum = await names_by_id(db, Order.id, Order.order_number, [p.order_id for p in rows],
@@ -1156,17 +1301,18 @@ async def client_payments(
 async def client_communication(
     client_id: str,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_view_chats")),
 ):
     """Build 126 — the contact's Communication tab: every message exchanged with them
     across all channels (whatsapp/sms/email/social/call), newest first, plus who sent
-    each outbound message."""
+    each outbound message.
+
+    F14: it is the client's chats, so it needs "See customer chats" and the contact must be in
+    the caller's scope (checked here as well as by the router guard)."""
     from backend.models import Employee as Emp
     from backend.models import InboxMessage, InboxThread
-    c = (await db.execute(select(Client).where(
-        Client.id == client_id, Client.org_id == current.org_id))).scalar_one_or_none()
-    if not c:
-        raise HTTPException(404, "Contact not found")
+    from backend.services import scoping
+    await scoping.require_client(db, current, client_id)
     threads = (await db.execute(select(InboxThread).where(
         InboxThread.org_id == current.org_id, InboxThread.client_id == client_id))).scalars().all()
     tmap = {t.id: t for t in threads}
@@ -1212,7 +1358,7 @@ class MessageIn(BaseModel):
 async def send_client_message(
     client_id: str, data: MessageIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_reply_customer")),
 ):
     """Log an outbound message to the contact, reusing an open thread on that channel or
     opening one. Delivery via the external provider is stubbed at the transport boundary
@@ -1248,7 +1394,7 @@ async def send_client_message(
 async def suggest_client_reply(
     client_id: str,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_reply_customer")),
 ):
     """Build 143 (Phase 8) — AI-drafted reply for the contact. Uses the last inbound
     message as context; degrades to a deterministic stub when no model is configured. The

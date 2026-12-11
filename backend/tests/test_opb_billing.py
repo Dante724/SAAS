@@ -343,7 +343,7 @@ async def test_v1_read_endpoints(client):
     H = await _register(client)
     cid = await _client(client, H)
     cn = await _note(client, H, cid=cid)
-    r = await client.post("/api/api-keys", json={"name": "zap", "scopes": "*"}, headers=H)
+    r = await client.post("/api/api-keys", json={"name": "zap", "scopes": "*", "password": "pw-test-12345"}, headers=H)
     key = r.json().get("key") or r.json().get("token") or r.json().get("plaintext")
     K = {"Authorization": f"Bearer {key}"}
     r = await client.get("/api/v1/credit-notes", headers=K)

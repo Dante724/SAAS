@@ -169,6 +169,13 @@ class Settings(BaseSettings):
     # charges and the provider webhooks stay, so switching it on brings the feature back as it was.
     CARD_READERS_ENABLED: bool = False
 
+    # -- API keys act as their creator (security fix wave PR B, owner call B1) --
+    # Empty (the default): a key request the creator's role doesn't allow is refused (403). An ISO
+    # date ("2026-12-01"): until that day such a request still works, carries a Warning header and
+    # writes an apikey.would_refuse activity row; from that day it is refused. Set it only when
+    # backend/scripts/apikey_role_report.py, run on a production copy, finds affected keys.
+    KEY_ROLE_CAP_ENFORCE_AFTER: str = ""
+
     # -- Live-money guardrail (F4) --
     # Live keys (Stripe sk_live_/rk_live_, Square production) are refused unless this is true AND
     # ENVIRONMENT=production. Everywhere else only test/sandbox credentials can move money.
@@ -192,10 +199,32 @@ class Settings(BaseSettings):
     SUPPORT_EMAIL: str = "hello@tekly.app"
     SUPPORT_URL: str = ""              # help centre / contact page; empty = mailto SUPPORT_EMAIL
 
+    # Owner decision 7: days of normal service after a shop's term end (sub_end) before it is held
+    # like a suspended shop (services/org_live). The owner sees a "renew" banner meanwhile.
+    SUB_LAPSE_GRACE_DAYS: int = 7
+
+    HOME_DASHBOARD_CACHE_S: int = 30   # PERF-07: Home's shop-wide figures, per shop + branch (0 = off)
+
     # ── B3: media storage ─────────────────────────────────────────────────
     MEDIA_BACKEND: str = "db"          # db | local | s3  (db = legacy inline; local/s3 = offloaded)
-    MEDIA_MAX_BYTES: int = 8 * 1024 * 1024   # Build 144cq: hard cap on any single upload (8 MB)
-    # Whole request body cap (base64 of an 8 MB upload is ~11 MB of JSON). 0 disables.
+    # PERF-22 (owner decision 4): one limit per file, on every upload path; the frontend shows the
+    # same number (frontend-react/src/lib/media.ts MEDIA_MAX_MB, a test keeps them equal). There is
+    # no per-shop total cap; MEDIA_ALERT_BYTES only tells the platform admins.
+    MEDIA_MAX_BYTES: int = 10 * 1024 * 1024
+    MEDIA_IMAGE_MAX_EDGE: int = 2000     # photos are shrunk to this long side on upload (0 = off)
+    MEDIA_IMAGE_QUALITY: int = 80        # JPEG/WebP quality of a shrunk photo
+    MEDIA_ALERT_BYTES: int = 25 * 1024 ** 3   # a shop past this much stored media alerts /admin once
+    # Security fix wave PR A (owner decision 4): one decode cap for every untrusted image, and a
+    # small, plain PNG for a customer's drawn signature. Real pads export ~10-90 KB, well under.
+    IMAGE_MAX_PIXELS: int = 25_000_000      # Pillow refuses to decode more (decompression bombs)
+    IMAGE_DECODE_CONCURRENCY: int = 2       # image decodes at once per process (CPU + memory bound)
+    SIGNATURE_MAX_BYTES: int = 200_000      # public pads (track, portal, check-in); PNG only
+    SIGNATURE_MAX_W: int = 4096
+    SIGNATURE_MAX_H: int = 2048
+    SIGNATURE_MAX_PIXELS: int = 4_000_000
+    DOC_RENDER_MAX_BYTES: int = 5_000_000   # a document's {{component: …}} blocks expand to at most this
+    TEMPLATE_BODY_MAX_CHARS: int = 2_000_000
+    # Whole request body cap (base64 of a 10 MB upload is ~13.4 MB of JSON). 0 disables.
     MAX_REQUEST_BYTES: int = 16 * 1024 * 1024
     MEDIA_LOCAL_DIR: str = "/tmp/repairos-media"
     MEDIA_S3_BUCKET: str = ""
@@ -213,6 +242,21 @@ class Settings(BaseSettings):
     # A urlsafe-base64 Fernet key. Unset (dev/tests) → tokens stored as-is;
     # decryption tolerates plaintext so rows survive turning encryption on/off.
     TOKEN_ENCRYPTION_KEY: str = ""
+
+    # Owner decision 8: a customer tracking link (/track/{token}) stops working this many days
+    # after its job is closed (services/track_links). One platform default, no per-shop setting.
+    TRACK_LINK_DAYS: int = 90
+    # Security wave PR F (audit public.md F3/F5; owner calls F1-F3). All defaulted, no new secrets.
+    # Texts a shop's public pages (check-in confirmations) may trigger per shop per day, whichever
+    # account sends them. Over it the check-in still works and shows its link on screen.
+    PUBLIC_SMS_DAILY_CAP: int = 200
+    # An UNPAIRED kiosk tablet: new phone numbers one IP may check in at a point (owner, approving
+    # #262: 30 per 10 minutes, 200 a day). A paired one (staff opened the kiosk page on it while
+    # signed in) has no per-IP cap, as before.
+    KIOSK_UNPAIRED_PHONES_PER_10MIN: int = 30
+    KIOSK_UNPAIRED_PHONES_PER_DAY: int = 200
+    # How long a "Connect" press (Gmail, Outlook, QuickBooks OAuth) stays usable.
+    OAUTH_STATE_TTL_MIN: int = 10
 
     # -- Web Push (VAPID) — absent keys -> notifications stored, push simulated --
     VAPID_PUBLIC_KEY: str = ""
@@ -247,6 +291,10 @@ class Settings(BaseSettings):
     # Signs /admin session tokens. Unset: derived from SECRET_KEY with a separate label, so a
     # shop token can never verify as an admin token (and vice versa). Set its own value in production.
     PLATFORM_SECRET_KEY: str = ""
+    # Owner decision 9: an offboarded shop can be hard-purged from /admin this many days after
+    # offboarding, never sooner. Clamped to 30..90 (below 30 counts as 30, above 90 as 90) by
+    # services/shop_purge.purge_after_days. Nothing purges on a schedule.
+    SHOP_PURGE_AFTER_DAYS: int = 30
 
     # -- Derived helpers --
     @property

@@ -17,8 +17,11 @@ async def _loc(client, h):
 
 
 async def _lines(db, ids, total, tax_rate=0.0, **kw):
-    from backend.models import OrderLine
-    await db.execute(insert(OrderLine), [dict(id=str(uuid.uuid4()), order_id=oid, kind="service",
+    from sqlalchemy import select
+
+    from backend.models import Order, OrderLine
+    org = dict((await db.execute(select(Order.id, Order.org_id).where(Order.id.in_(ids)))).all())
+    await db.execute(insert(OrderLine), [dict(id=str(uuid.uuid4()), order_id=oid, org_id=org[oid], kind="service",
                                               line_type="labour", description="Fix", qty=1, unit_price=total,
                                               total=total, tax_rate=tax_rate, **kw) for oid in ids])
 
@@ -50,7 +53,8 @@ async def test_home_average_job_does_not_load_every_closed_job(client, tenant, d
     with _watch(db) as s:
         r = await client.get("/api/reports/company-dashboard", headers=tenant)
     assert r.status_code == 200, r.text
-    assert r.json()["monthly"]["avg_work_order"] == 25.0
+    # Parity's RPT-08: Home averages the jobs finished THIS month, so 400-day-old jobs count for none
+    assert r.json()["monthly"]["avg_work_order"] == 0
     assert max(sizes, default=0) < N, f"Home worked out figures for {max(sizes)} closed jobs one by one"
     assert s["max_params"] <= MAX_PARAMS
 
@@ -75,9 +79,9 @@ async def test_home_average_job_matches_the_per_job_figures(client, tenant, db):
     db.add(CreditNote(org_id=org, invoice_id=inv.id, status="issued", subtotal=10, total=10))
     db.add_all([Payment(order_id=a, amount=100, method="cash", kind="payment"),
                 Payment(order_id=b, amount=150, method="cash", kind="payment"),    # 30 overpaid
-                Payment(order_id=b, amount=-50, method="cash", kind="refund"),     # 20 of it revenue
+                Payment(order_id=b, amount=50, method="cash", kind="refund"),      # 20 of it revenue
                 Payment(order_id=c, amount=40, method="cash", kind="payment"),
-                Payment(order_id=c, amount=-10, method="cash", kind="refund")])    # kept 30
+                Payment(order_id=c, amount=10, method="cash", kind="refund")])    # kept 30
     await db.commit()
 
     # Home averages the closed group (Done/Delivered); the service follows job_figures for any set
@@ -87,9 +91,7 @@ async def test_home_average_job_matches_the_per_job_figures(client, tenant, db):
         want = sum(f["revenue"] for f in figs.values()) / len(figs)
         assert await revenue.average_job_revenue(db, org, q) == pytest.approx(want)
     assert want == pytest.approx((90 + (100 - 20 / 1.2) + 0) / 3)
-    r = await client.get("/api/reports/company-dashboard", headers=tenant)
-    assert r.status_code == 200, r.text
-    assert r.json()["monthly"]["avg_work_order"] == round(want, 2)
+    # (Home itself now averages this month's finished jobs, parity's RPT-08, tested in its own suite.)
     assert d in figs
 
 

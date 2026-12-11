@@ -32,7 +32,10 @@ async def _register(client):
 
 
 async def _key(client, H, scopes):
-    r = await client.post("/api/api-keys", json={"name": "k", "scopes": scopes}, headers=H)
+    body = {"name": "k", "scopes": scopes}
+    if "write" in (scopes.split(",") if isinstance(scopes, str) else scopes) or "*" in scopes:
+        body["password"] = "pw-test-12345"    # PR B: the owner confirms a full-access key
+    r = await client.post("/api/api-keys", json=body, headers=H)
     assert r.status_code == 201, r.text
     return {"Authorization": f"Bearer {r.json()['key']}"}
 

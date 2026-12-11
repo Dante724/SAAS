@@ -9,11 +9,13 @@ from datetime import date, datetime, timedelta
 from backend.db.database import get_db
 from backend.models import Invoice, Payment, CashShift, CashDrawerMovement, Expense, Order, Employee, Location
 from backend.services.auth import assert_perm, get_current_employee, require_perm, record_scope
+from backend.services import scoping
 from backend.core import paging as _paging
-from backend.services.money import d2, dec, msum, q2, q4  # noqa: F401 — money quantizers used module-wide
+from backend.services.money import MAX_MONEY, check_money, d2, dec, msum, q2, q4  # noqa: F401 — money quantizers used module-wide
 from backend.core.spreadsheet import safe_row
 from backend.services.invoicing import DISPLAY_MODES, balance_due as _balance_due
-from backend.services.dates import day_end_utc, day_start_utc, now_utc, shop_today, shop_tzname, today_in
+from backend.services.dates import day_end_utc, day_start_utc, now_utc, report_edge, shop_today, shop_tzname, today_in
+from backend.services.money import Pct, Qty  # NUMERIC input bounds (N3)
 
 router = APIRouter(prefix="/api/finance", tags=["finance"],
                    dependencies=[Depends(record_scope)])   # role record scope on {order_id}/{client_id}
@@ -22,7 +24,7 @@ class InvoiceLineIn(BaseModel):
     kind: str = "custom"                            # service|product|labor|custom
     source_id: Optional[str] = None                 # catalog ref (null for hand-typed)
     description: str = ""
-    qty: float = 1.0
+    qty: Qty = 1.0
     unit_price: float = 0.0
 
     # B3: a 0 or negative quantity or price made negative invoices.
@@ -50,8 +52,8 @@ class InvoiceIn(BaseModel):
     # Invoices store discount and tax as amounts. A manual invoice sets them as percentages:
     # discount_pct / tax_pct (tax on the discounted subtotal). Older clients send the
     # percentages in discount / tax, which are read the same way when the _pct fields are absent.
-    discount_pct: Optional[float] = None
-    tax_pct: Optional[float] = None
+    discount_pct: Optional[Pct] = None
+    tax_pct: Optional[Pct] = None
     discount: float = 0.0
     tax: float = 0.0
     comment: str = ""                               # 144ed
@@ -74,8 +76,14 @@ class InvoiceIn(BaseModel):
             raise ValueError("The subtotal can't be negative")
         return v
 
+# BE-2: Record payment takes only the methods its screen offers (cash, card, bank transfer, client
+# balance; cashless is the cashbox option of the same name). gift_card, refund and anything else
+# are refused: those values change how the money is counted and refunded.
+_RECORD_METHODS = ("cash", "card", "cashless", "transfer", "balance")
+
+
 class PaymentIn(BaseModel):
-    method: str  # cash|card|transfer|balance|online
+    method: str  # cash|card|cashless|transfer|balance
     amount: float
     reference: Optional[str] = None
     shift_id: Optional[str] = None
@@ -85,10 +93,32 @@ class PaymentIn(BaseModel):
     # Without a choice an amount above the balance is refused, as before.
     overpay: Optional[str] = None      # keep_balance | refund
 
+    @field_validator("amount")
+    @classmethod
+    def _amount(cls, v):   # audit FIN-11: finite and below the cap (> 0 is a clear 400 below)
+        return check_money(v, allow_negative=True)
+
+    @field_validator("method")
+    @classmethod
+    def _method(cls, v):
+        v = (v or "").strip().lower()
+        if v not in _RECORD_METHODS:
+            raise ValueError(f"Payment method must be one of: {', '.join(_RECORD_METHODS)}")
+        return v
+
+
+# Audit FIN-11: a negative opening float or counted cash, or a negative expense (which raised the
+# P&L's profit), was accepted. Money typed into these forms is finite, not negative, 2 dp.
+def _non_negative(v):
+    return None if v is None else q2(check_money(v))
+
+
 class ShiftOpen(BaseModel):
     location_id: str
     opening_float: float = 0.0
     denoms: Optional[dict] = None          # 144bc: optional {"100": 2, "20": 5, ...} count
+
+    _float = field_validator("opening_float")(classmethod(lambda cls, v: _non_negative(v)))
 
 
 class DrawerMoveIn(BaseModel):
@@ -96,10 +126,17 @@ class DrawerMoveIn(BaseModel):
     amount: float
     note: str
 
+    @field_validator("amount")
+    @classmethod
+    def _amount(cls, v):
+        return check_money(v, allow_negative=True)   # sign checked with a clear 422 below
+
 
 class ShiftCloseIn(BaseModel):
     closing_float: Optional[float] = None   # or derive from denoms
     denoms: Optional[dict] = None
+
+    _float = field_validator("closing_float")(classmethod(lambda cls, v: _non_negative(v)))
 
 class ExpenseIn(BaseModel):
     description: str
@@ -107,6 +144,14 @@ class ExpenseIn(BaseModel):
     category: Optional[str] = None
     location_id: Optional[str] = None
     expense_date: Optional[str] = None
+
+    @field_validator("amount")
+    @classmethod
+    def _amount(cls, v):
+        v = _non_negative(v)
+        if not v:
+            raise ValueError("An expense must be more than zero")
+        return v
 
 def _ser_invoice(inv: Invoice) -> dict:
     return {
@@ -175,10 +220,15 @@ async def list_invoices(
          .options(selectinload(Invoice.payments))
          .order_by(Invoice.created_at.desc()))
     cq = select(func.count()).select_from(Invoice).where(Invoice.org_id == current.org_id)
+    # PR E (isolation M1): only invoices for jobs the caller may see (any one of them), and
+    # job-less invoices by contact scope. The search below is ANDed with it.
+    scope_cond = scoping.invoice_conds(await scoping.scope_for(db, current), current.org_id)
+    q, cq = q.where(*scope_cond), cq.where(*scope_cond)
     if status:
         q = q.where(Invoice.status == status)
         cq = cq.where(Invoice.status == status)
     if location_id:
+        await scoping.assert_location(db, current, location_id)
         # build 139: scope invoices by the location of the order they bill
         _oids = select(Order.id).where(Order.org_id == current.org_id, Order.location_id == location_id)
         q = q.where(Invoice.order_id.in_(_oids))
@@ -228,12 +278,7 @@ async def get_invoice(
     """Build 144dt — single invoice with its lines resolved through the
     Order-display mode (detailed / simplified / one_line). Lines are computed
     on the fly so switching the mode never rewrites stored data."""
-    inv = (await db.execute(
-        select(Invoice).where(Invoice.id == invoice_id, Invoice.org_id == current.org_id)
-        .options(selectinload(Invoice.payments))
-    )).scalar_one_or_none()
-    if not inv:
-        raise HTTPException(404, "Invoice not found")
+    inv = await scoping.require_invoice(db, current, invoice_id, options=[selectinload(Invoice.payments)])
     return await _invoice_detail(db, inv)
 
 # ── 144if — e-invoicing (in-house UBL 2.1) ──────────────────────────────────
@@ -252,12 +297,8 @@ def _ser_einvoice(inv: Invoice) -> dict:
     }
 
 
-async def _load_invoice(db, invoice_id, org_id) -> Invoice:
-    inv = (await db.execute(select(Invoice).where(
-        Invoice.id == invoice_id, Invoice.org_id == org_id))).scalar_one_or_none()
-    if not inv:
-        raise HTTPException(404, "Invoice not found")
-    return inv
+async def _load_invoice(db, invoice_id, current, *, write: bool = False) -> Invoice:
+    return await scoping.require_invoice(db, current, invoice_id, write=write)
 
 
 async def _next_einvoice_number(db, org_id: str) -> str:
@@ -276,7 +317,7 @@ async def issue_einvoice(
     """Generate the UBL 2.1 e-invoice, assign a fiscal number, store the XML, mark issued.
     Idempotent-ish: re-issuing regenerates the XML but keeps the existing fiscal number."""
     from backend.services.einvoice import build_ubl
-    inv = await _load_invoice(db, invoice_id, current.org_id)
+    inv = await _load_invoice(db, invoice_id, current, write=True)
     if not inv.einvoice_number:
         inv.einvoice_number = await _next_einvoice_number(db, current.org_id)
     inv.einvoice_issued_at = now_utc()
@@ -302,7 +343,7 @@ async def set_einvoice_status(
     """Record the clearance outcome manually (no live authority connection in-house)."""
     if data.status not in _EINV_STATUSES:
         raise HTTPException(422, "Invalid e-invoice status")
-    inv = await _load_invoice(db, invoice_id, current.org_id)
+    inv = await _load_invoice(db, invoice_id, current, write=True)
     if inv.einvoice_status == "none":
         raise HTTPException(409, "Issue the e-invoice before setting a clearance status")
     inv.einvoice_status = data.status
@@ -319,7 +360,7 @@ async def download_einvoice(
     current: Employee = Depends(require_perm("can_view_invoices")),
 ):
     from fastapi import Response
-    inv = await _load_invoice(db, invoice_id, current.org_id)
+    inv = await _load_invoice(db, invoice_id, current)
     if not inv.einvoice_xml:
         raise HTTPException(404, "No e-invoice issued yet")
     fname = f"einvoice-{inv.einvoice_number or inv.invoice_number or invoice_id[:8]}.xml"
@@ -341,10 +382,7 @@ async def delete_invoice(
 ):
     """Cancel an invoice nothing has been paid on. The row stays (numbering has no gaps, the
     audit trail keeps it) but it no longer counts as owed anywhere."""
-    inv = (await db.execute(select(Invoice).where(
-        Invoice.id == invoice_id, Invoice.org_id == current.org_id))).scalar_one_or_none()
-    if not inv:
-        raise HTTPException(404, "Invoice not found")
+    inv = await scoping.require_invoice(db, current, invoice_id, write=True)
     if inv.status in ("cancelled", "canceled"):
         return {"ok": True, "status": inv.status}
     if float(getattr(inv, "credited", 0) or 0) > 0:
@@ -374,12 +412,8 @@ async def update_invoice(
     """Build 144dt/144dw — change an invoice's Order-display mode and/or its payer
     (bill-to). Lines re-resolve on the next GET; stored line data is never rewritten."""
     from backend.models import Client
-    inv = (await db.execute(
-        select(Invoice).where(Invoice.id == invoice_id, Invoice.org_id == current.org_id)
-        .options(selectinload(Invoice.payments))
-    )).scalar_one_or_none()
-    if not inv:
-        raise HTTPException(404, "Invoice not found")
+    inv = await scoping.require_invoice(db, current, invoice_id, write=True,
+                                        options=[selectinload(Invoice.payments)])
     await _assert_invoice_editable(db, current, inv)
     mode = data.get("display_mode")
     if mode is not None:
@@ -406,7 +440,7 @@ async def create_invoice(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_create_invoices")),
 ):
-    from backend.models import Order, OrderLine
+    from backend.models import OrderLine
 
     # 144ed — the order list: explicit order_ids, with the legacy single order_id
     # folded in first and de-duped while preserving order.
@@ -414,11 +448,10 @@ async def create_invoice(
     for oid in ([data.order_id] if data.order_id else []) + list(data.order_ids or []):
         if oid and oid not in order_ids:
             order_ids.append(oid)
-    # validate they belong to this org
-    if order_ids:
-        valid = set((await db.execute(select(Order.id).where(
-            Order.id.in_(order_ids), Order.org_id == current.org_id))).scalars().all())
-        order_ids = [o for o in order_ids if o in valid]
+    # this shop's jobs only (unknown ids are dropped, as before), and each within the caller's
+    # access: a job id in the body billed another branch's job (PR E, isolation M2)
+    by_id = await scoping.require_orders(db, current, order_ids)
+    order_ids = [o for o in order_ids if o in by_id]
 
     # None when the caller sent no percentage: new_invoice then keeps the tax the jobs already
     # carry instead of treating "no percentage" as "0% tax" (which billed a taxed job with tax 0).
@@ -445,8 +478,6 @@ async def create_invoice(
         if not (await db.execute(select(Client.id).where(
                 Client.id == cid, Client.org_id == current.org_id))).scalar_one_or_none():
             raise HTTPException(404, "Client not found")
-    by_id = {o.id: o for o in (await db.execute(select(Order).where(Order.id.in_(order_ids)))).scalars().all()} \
-        if order_ids else {}
     from backend.services.order_money import refuse_archived
     for o in by_id.values():
         refuse_archived(o)
@@ -475,6 +506,9 @@ async def create_invoice(
                                          f"{inv.invoice_number}. Open that invoice instead.")
     # One way to make an invoice (services/invoice_money): links every job, subtotal from what it
     # bills (an explicit subtotal still wins), discount/tax stored as amounts, deposits applied.
+    # Audit FIN-06: a typed date is held to the "prevent backdating" rule like every other invoice.
+    from backend.routers.cash import _check_backdating
+    await _check_backdating(db, current.org_id, _pdate(data.issued_at))
     from backend.services.invoice_money import new_invoice
     inv = await new_invoice(
         db, org_id=current.org_id, orders=[by_id[o] for o in order_ids], lines=rest,
@@ -495,17 +529,11 @@ async def attach_order(
     current: Employee = Depends(require_perm("can_edit_invoices")),
 ):
     """Build 144du — bill another work order on this invoice (Orderry parity)."""
-    from backend.models import InvoiceOrder, Order
-    inv = (await db.execute(select(Invoice).where(
-        Invoice.id == invoice_id, Invoice.org_id == current.org_id))).scalar_one_or_none()
-    if not inv:
-        raise HTTPException(404, "Invoice not found")
+    from backend.models import InvoiceOrder
+    inv = await scoping.require_invoice(db, current, invoice_id, write=True)
     await _assert_invoice_editable(db, current, inv)
     order_id = data.get("order_id")
-    order = (await db.execute(select(Order).where(
-        Order.id == order_id, Order.org_id == current.org_id))).scalar_one_or_none()
-    if not order:
-        raise HTTPException(404, "Order not found")
+    order = await scoping.require_order(db, current, order_id, label="Order")
     from backend.services.order_money import refuse_archived
     refuse_archived(order)
     from backend.services import invoice_money
@@ -533,10 +561,7 @@ async def detach_order(
     current: Employee = Depends(require_perm("can_edit_invoices")),
 ):
     """Build 144du — stop billing a work order on this invoice."""
-    inv = (await db.execute(select(Invoice).where(
-        Invoice.id == invoice_id, Invoice.org_id == current.org_id))).scalar_one_or_none()
-    if not inv:
-        raise HTTPException(404, "Invoice not found")
+    inv = await scoping.require_invoice(db, current, invoice_id, write=True)
     await _assert_invoice_editable(db, current, inv)
     from backend.services import invoice_money
     if invoice_money.is_locked(inv):
@@ -566,10 +591,7 @@ async def send_invoice_email(
     from backend.services.customer_messages import send_to_customer, track_link
     from backend.services.invoicing import build_invoice_pdf
 
-    inv = (await db.execute(select(Invoice).where(
-        Invoice.id == invoice_id, Invoice.org_id == current.org_id))).scalar_one_or_none()
-    if not inv:
-        raise HTTPException(404, "Invoice not found")
+    inv = await scoping.require_invoice(db, current, invoice_id)   # reading the invoice is enough to send it
     channel = (data.channel or "email").lower()
     if channel not in ("email", "sms"):
         raise HTTPException(422, "channel must be email or sms")
@@ -584,11 +606,12 @@ async def send_invoice_email(
     if bill_to_id:
         client = (await db.execute(select(Client).where(
             Client.id == bill_to_id, Client.org_id == current.org_id))).scalar_one_or_none()
+    link = None
     if order:
-        if not order.public_token:
-            from backend.routers.orders import unique_public_token
-            order.public_token = await unique_public_token(db)
-    link = track_link(order) if order else None
+        from backend.services import track_links
+        # PR F: a link staff turned off isn't brought back; the invoice goes without it.
+        if await track_links.ensure_link(db, order):
+            link = track_link(order)
     org_name = await _org_name(db, current.org_id)
     subject = data.subject or f"Invoice {inv.invoice_number}"
     amount = f"{float(inv.total or 0):.2f}"
@@ -645,13 +668,18 @@ async def send_invoice_email(
 async def record_payment(
     invoice_id: str, data: PaymentIn, request: Request,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_view_finance")),
+    # F10 (PR C1): money in needs "Take payments", like the job's /pay (gc144g1 copied it from finance)
+    current: Employee = Depends(require_perm("can_take_payments")),
 ):
     """Record money received against an invoice. Partial payments are fine. An amount above the
     balance needs ``overpay``: ``keep_balance`` books the excess as client credit (a client
     advance on the contact ledger), ``refund`` records it as handed straight back (needs Create
     returns). Either way the invoice itself is never paid beyond its total. A retry with the
     same Idempotency-Key gets the first answer back instead of posting twice."""
+    # PR C1 (F10): "Take payments" (the route's gate) AND finance, as before: a stricter gate, never
+    # a looser one; both rights are checked before anything about the invoice or the body.
+    await assert_perm(db, current, "can_view_finance")
+    await scoping.require_invoice(db, current, invoice_id)   # PR E: any one billed job in scope
     from backend.services.idempotency import idem_begin
     claim = await idem_begin(db, current.org_id, request, "finance.invoice_pay")
     if claim.replay is not None:
@@ -668,13 +696,25 @@ async def record_payment(
 async def _record_payment(invoice_id: str, data: "PaymentIn", db: AsyncSession, current: Employee):
     from decimal import Decimal
 
-    from backend.models import Account
+    from backend.models import Account, InvoiceOrder
     from backend.services.money import d2
-    # Lock the invoice row so concurrent payments serialize (Postgres) — prevents a double-click /
-    # retry from double-posting. No-op on SQLite, which serializes writes anyway.
+    # Audit FIN-07: lock every job the invoice bills BEFORE the invoice (Order -> Invoice, the order
+    # every money-in path takes). Take payment on the job locks the job and reads its balance from
+    # payments; locking only the invoice here let both see the same 100 owing and both collect it.
+    head = (await db.execute(select(Invoice.order_id).where(
+        Invoice.id == invoice_id, Invoice.org_id == current.org_id))).first()
+    if head is None:
+        raise HTTPException(404, "Invoice not found")
+    job_ids = set((await db.execute(select(InvoiceOrder.order_id).where(
+        InvoiceOrder.invoice_id == invoice_id))).scalars().all()) | ({head[0]} if head[0] else set())
+    from backend.services.invoice_money import lock_order
+    for oid in sorted(job_ids):
+        await lock_order(db, oid)
+    # Then the invoice row, read fresh under the job locks, so concurrent payments serialize.
     result = await db.execute(
         select(Invoice).where(Invoice.id == invoice_id, Invoice.org_id == current.org_id)
         .options(selectinload(Invoice.payments)).with_for_update(of=Invoice)
+        .execution_options(populate_existing=True)
     )
     inv = result.scalar_one_or_none()
     if not inv:
@@ -724,30 +764,36 @@ async def _record_payment(invoice_id: str, data: "PaymentIn", db: AsyncSession, 
     # When the money came in: today by default; an earlier day is a retroactive cash entry.
     paid_at, retro = now_utc(), False
     if data.paid_at:
-        from backend.services.dates import parse_dt
-        day = parse_dt(data.paid_at, "paid_at")
+        # BE-3: a date-only paid_at is that day on the shop's clock, not UTC midnight.
+        from backend.services.dates import parse_money_moment
+        when, day = await parse_money_moment(db, current.org_id, data.paid_at, "paid_at")
         today = await shop_today(db, current.org_id)
-        if day.date() > today:
+        if day > today:
             raise HTTPException(422, "The payment date can't be in the future")
-        if day.date() < today:
+        if day < today:
             await assert_perm(db, current, "can_retroactive_cash")
-            if len(data.paid_at.strip()) == 10:
-                # A picked day, not a time: keep it as noon of that day on the shop's clock (an instant,
-                # sent with a "Z"), so it reads as that day in the shop and falls in that shop day's
-                # cash totals, instead of UTC midnight, which shows as the day before in the Americas.
-                day = day_start_utc(day.date(), await shop_tzname(db, current.org_id)) + timedelta(hours=12)
-            paid_at, retro = day, True
+            paid_at, retro = when, True
     acc = None
+    # Audit FIN-04: money that changes hands lands in a cashbox, as on Take payment. A cash
+    # payment with no account wrote no till leg, so the invoice showed paid while no drawer or cash
+    # report ever saw the money. Only a payment from client balance moves no money.
+    if data.method != "balance" and not data.account_id:
+        raise HTTPException(400, "Select the cashbox/account the money goes into")
     if data.account_id:
         acc = (await db.execute(select(Account).where(
             Account.id == data.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
         if not acc:
             raise HTTPException(404, "Account not found")
+        from backend.services import scoping
+        scoping.assert_account_allowed(db, acc.id)
     # B10: cash taken against an invoice belongs to the open drawer shift, like order payments,
     # or the till close never counts it. A shift sent by the client must be this shop's.
     shift_id = data.shift_id
     if shift_id:
-        await _shift_or_404(db, current.org_id, shift_id)
+        sh = await _shift_or_404(db, current.org_id, shift_id)
+        if sh.closed_at is not None:
+            # FIN-04: its expected cash was frozen at close, so the money would be counted nowhere.
+            raise HTTPException(409, "That drawer shift is closed. Record the payment on the open drawer.")
     elif data.method == "cash" and acc is not None:
         from backend.routers.cash import open_drawer_shift
         shift_id = await open_drawer_shift(db, current.org_id, acc)
@@ -767,7 +813,7 @@ async def _record_payment(invoice_id: str, data: "PaymentIn", db: AsyncSession, 
     received = amount if data.overpay == "refund" and excess > 0 else applied
     # Split across every job the invoice bills (F3), each up to its balance, so every job's paid
     # math sees its share. Money handed straight back is booked in and out on the primary job.
-    from backend.services.invoice_money import apply_payment_to_invoice, notify_payment_received
+    from backend.services.invoice_money import apply_payment_to_invoice
     parts = await apply_payment_to_invoice(
         db, inv, float(applied), method=data.method, shift_id=shift_id, account_id=data.account_id,
         received_by_id=current.id, paid_at=paid_at, reference=data.reference) if applied > 0 else []
@@ -833,8 +879,12 @@ async def _record_payment(invoice_id: str, data: "PaymentIn", db: AsyncSession, 
     for order in (await db.execute(select(Order).where(Order.id.in_(job_ids)))).scalars().all() if job_ids else []:
         await db.flush()
         await cancel_open_pay_links(db, order)
+    from backend.services.notification_rules import queue_payment_received
+    from backend.services.push import dispatch_deferred
+    _pushes: list = []
+    await queue_payment_received(db, current.org_id, job_ids, current.id, push_later=_pushes)   # WO-08
     await db.commit()
-    await notify_payment_received(db, current.org_id, job_ids, current.id)
+    await dispatch_deferred(db, _pushes)
     return {"ok": True, "amount_paid": inv.amount_paid, "status": inv.status,
             "balance_due": _balance_due(inv), "applied": float(applied),
             "kept_as_balance": float(kept), "refunded": float(refunded)}
@@ -1119,6 +1169,12 @@ async def drawer_movement(
 ):
     """Record a manual cash pay-in / pay-out on the open drawer (note required)."""
     shift = await _shift_or_404(db, current.org_id, shift_id)
+    # Audit FIN-12: take the shift row's lock (a write on SQLite) and re-read it, so a close running
+    # now either counts this movement or has already closed the drawer and refuses it here.
+    from sqlalchemy import update as _update
+    await db.execute(_update(CashShift).where(CashShift.id == shift.id)
+                     .values(closed_at=CashShift.closed_at).execution_options(synchronize_session=False))
+    await db.refresh(shift, attribute_names=["closed_at"])
     if shift.closed_at is not None:
         raise HTTPException(409, "This drawer is closed")
     if data.direction not in ("in", "out"):
@@ -1157,12 +1213,20 @@ async def close_shift(
     counted = _denoms_total(denoms) if denoms else (
         (data.closing_float if data and data.closing_float is not None else closing_float) or 0.0)
     counted = q2(counted)
+    if counted < 0 or abs(counted) >= MAX_MONEY:
+        raise HTTPException(422, "The counted cash can't be negative")
 
+    # Audit FIN-12: claim the close first (UPDATE … WHERE closed_at IS NULL). A second close finds
+    # it taken and changes nothing (it used to overwrite the count and the expected snapshot), and
+    # a drawer movement waits on this row, then sees the drawer closed.
+    from backend.services.money import claim_status
+    if not await claim_status(db, shift, None, now_utc(), attr="closed_at"):
+        await db.rollback()
+        raise HTTPException(409, "This drawer is already closed")
     parts = await _expected_cash(db, shift)
     shift.expected_cash = parts["expected_cash"]
     shift.closing_float = counted
     shift.close_denoms = denoms
-    shift.closed_at = now_utc()
     await db.commit()
 
     discrepancy = q2(dec(counted) - dec(shift.expected_cash))
@@ -1238,13 +1302,32 @@ async def finance_summary(
     current: Employee = Depends(require_perm("can_view_finance")),
 ):
     # Revenue, what's owed and expenses as every report defines them (services/revenue)
+    from backend.routers.reports import _allowed_for, _require_some
     from backend.services import revenue as money_rules
-    total_revenue = (await money_rules.net_sales(db, current.org_id))["revenue"]
-    total_outstanding = await money_rules.receivables(db, current.org_id)
-    total_expenses = await money_rules.operating_expenses(db, current.org_id)
-    invoice_count = (await db.execute(
-        select(func.count()).select_from(Invoice).where(Invoice.org_id == current.org_id)
-    )).scalar() or 0
+    oid = current.org_id
+    # SEC-04: a location-limited role sees its own branches' figures only ("selected" with no
+    # branch ticked = none, a 403)
+    allow = await _allowed_for(db, current)
+    _require_some(allow)
+    if allow is None:
+        total_revenue = (await money_rules.net_sales(db, oid))["revenue"]
+        total_outstanding = await money_rules.receivables(db, oid)
+        total_expenses = await money_rules.operating_expenses(db, oid)
+        invoice_count = (await db.execute(
+            select(func.count()).select_from(Invoice).where(Invoice.org_id == oid)
+        )).scalar() or 0
+    else:
+        locs = sorted(allow)
+        dropped = await money_rules.dropped_keys(db, oid)
+        total_revenue = total_outstanding = 0.0
+        for loc in locs:
+            total_revenue += (await money_rules.net_sales(db, oid, None, None, loc, dropped=dropped))["revenue"]
+            total_outstanding += await money_rules.receivables(db, oid, loc, dropped=dropped)
+        total_expenses = await _branch_expenses(db, oid, locs)
+        invoice_count = (await db.execute(select(func.count()).select_from(Invoice).where(
+            Invoice.org_id == oid,
+            Invoice.order_id.in_(select(Order.id).where(Order.org_id == oid, Order.location_id.in_(locs))))
+        )).scalar() or 0
     return {
         "total_revenue": q2(total_revenue),
         "total_outstanding": q2(total_outstanding),
@@ -1252,6 +1335,20 @@ async def finance_summary(
         "gross_profit": q2(dec(total_revenue) - dec(total_expenses)),
         "invoice_count": invoice_count,
     }
+
+
+async def _branch_expenses(db, oid: str, locs: list) -> float:
+    """services/revenue.operating_expenses for some branches only: their expense records, plus
+    expense transactions on their branches' cashboxes (never a refund to a customer)."""
+    from backend.models import Account, Transaction
+    from backend.services.revenue import is_customer_refund
+    txns = (await db.execute(select(func.coalesce(func.sum(func.abs(Transaction.amount)), 0))
+        .join(Account, Account.id == Transaction.account_id).where(
+        Transaction.org_id == oid, Transaction.txn_type == "expense", Transaction.status != "deleted",
+        ~is_customer_refund(), Account.location_id.in_(locs)))).scalar() or 0
+    recs = (await db.execute(select(func.coalesce(func.sum(Expense.amount), 0)).where(
+        Expense.org_id == oid, Expense.location_id.in_(locs)))).scalar() or 0
+    return q2(float(txns) + float(recs))
 
 
 # ── 144bk: accountant export ──────────────────────────────────────────
@@ -1268,23 +1365,24 @@ async def accountant_export(
     from backend.models import Transaction, Account, CashFlowItem
     tz = await shop_tzname(db, current.org_id)
     today = today_in(tz)
-    # Default period: this month on the shop's calendar, as naive-UTC instants for actual_date.
-    df = datetime.fromisoformat(date_from) if date_from else day_start_utc(today.replace(day=1), tz)
-    exp_from = df.date() if date_from else today.replace(day=1)       # expense_date is a shop day
-    if date_to:
-        _dt = datetime.fromisoformat(date_to)
-        dt = _dt.replace(hour=23, minute=59, second=59) if _dt.time() == datetime.min.time() else _dt
-        exp_to = dt.date()
-    else:
-        dt = day_end_utc(today, tz) - timedelta(microseconds=1)
-        exp_to = today
-    rows = (await db.execute(
+    # The period is days on the shop's calendar (default: this month to today), as naive-UTC
+    # instants for actual_date — the same rule as the P&L and every report, so the CPA's file for a
+    # month holds exactly what those screens counted for it. expense_date is already a shop day.
+    try:
+        df = report_edge(date_from, tz, end=False) if date_from else day_start_utc(today.replace(day=1), tz)
+        dt = report_edge(date_to, tz, end=True) if date_to else day_end_utc(today, tz) - timedelta(microseconds=1)
+    except ValueError:
+        raise HTTPException(400, "Invalid date range: expected YYYY-MM-DD")
+    exp_from = date.fromisoformat(date_from[:10]) if date_from else today.replace(day=1)
+    exp_to = date.fromisoformat(date_to[:10]) if date_to else today
+    from backend.services import scoping
+    rows = (await db.execute(scoping.scope_accounts(   # SEC-02 (re-review N3): only usable cashboxes
         select(Transaction, Account.name, CashFlowItem.name)
         .join(Account, Transaction.account_id == Account.id)
         .outerjoin(CashFlowItem, Transaction.cash_flow_item_id == CashFlowItem.id)
         .where(Transaction.org_id == current.org_id, Transaction.status != "deleted",
                Transaction.actual_date >= df, Transaction.actual_date <= dt)
-        .order_by(Transaction.actual_date))).all()
+        .order_by(Transaction.actual_date), db, Transaction.account_id))).all()
     # Combine cashbox transactions with business expenses (Expense model — rent/utilities that never
     # hit a cashbox but belong in the accountant pack), sorted by date.
     lines: list[tuple] = []

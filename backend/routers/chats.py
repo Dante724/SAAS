@@ -41,12 +41,11 @@ def _ser_thread(t: ChatThread, client_name=None, last_body=None) -> dict:
             "last_inbound_at": _iso(t.last_inbound_at), "last_outbound_at": _iso(t.last_outbound_at)}
 
 
-async def _load(db: AsyncSession, org_id: str, tid: str) -> ChatThread:
-    t = (await db.execute(select(ChatThread).where(
-        ChatThread.id == tid, ChatThread.org_id == org_id))).scalar_one_or_none()
-    if not t:
-        raise HTTPException(404, "Thread not found")
-    return t
+async def _load(db: AsyncSession, current: Employee, tid: str) -> ChatThread:
+    """The thread (this shop's), within the caller's access (PR E, isolation ML3): a chat follows
+    its job, else its customer, else its inquiry; unknown numbers stay with branch desks."""
+    from backend.services.scoping import require_thread
+    return await require_thread(db, current, tid)
 
 
 @router.get("/threads")
@@ -54,15 +53,17 @@ async def list_threads(
     status: str = Query("all", description="all | new | reply_needed | replied | completed"),
     folder: str = Query("inbox", description="inbox | spam"),
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_view_chats")),
 ):
     if status != "all" and status not in cs.STATUSES:
         raise HTTPException(422, f"status must be all or one of {list(cs.STATUSES)}")
     if folder not in FOLDERS:
         raise HTTPException(422, "folder must be inbox or spam")
     from backend.models import Client
+    from backend.services import scoping
+    seen = scoping.thread_conds(await scoping.scope_for(db, current), current.org_id)
     q = select(ChatThread).where(ChatThread.org_id == current.org_id,
-                                 ChatThread.is_spam == (folder == "spam"))
+                                 ChatThread.is_spam == (folder == "spam"), *seen)
     if status != "all" and folder == "inbox":
         q = q.where(ChatThread.status == status)
     rows = (await db.execute(q.order_by(ChatThread.last_message_at.desc().nullslast())
@@ -86,13 +87,13 @@ async def list_threads(
     # Tab counts: one grouped query over the whole inbox, plus the spam folder size.
     counts = {s: 0 for s in cs.STATUSES}
     for s, n in (await db.execute(select(ChatThread.status, func.count()).where(
-            ChatThread.org_id == current.org_id, ChatThread.is_spam == False)  # noqa: E712
+            ChatThread.org_id == current.org_id, ChatThread.is_spam == False, *seen)  # noqa: E712
             .group_by(ChatThread.status))).all():
         if s in counts:
             counts[s] = n
     counts["all"] = sum(counts[s] for s in cs.STATUSES)
     counts["spam"] = (await db.execute(select(func.count()).select_from(ChatThread).where(
-        ChatThread.org_id == current.org_id, ChatThread.is_spam == True))).scalar() or 0  # noqa: E712
+        ChatThread.org_id == current.org_id, ChatThread.is_spam == True, *seen))).scalar() or 0  # noqa: E712
     return {"items": out, "counts": counts}
 
 
@@ -100,9 +101,9 @@ async def list_threads(
 async def thread_messages(
     tid: str,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_view_chats")),
 ):
-    await _load(db, current.org_id, tid)
+    await _load(db, current, tid)
     msgs = (await db.execute(select(ChatMessage).where(ChatMessage.thread_id == tid)
         .order_by(ChatMessage.created_at))).scalars().all()
     return {"items": [{"id": m.id, "direction": m.direction, "body": m.body,
@@ -122,7 +123,7 @@ async def update_thread(
     current: Employee = Depends(require_perm("can_manage_chats")),
 ):
     """Set a thread's status by hand, or move it to / out of the Spam folder."""
-    t = await _load(db, current.org_id, tid)
+    t = await _load(db, current, tid)
     if data.status is not None:
         if data.status not in cs.STATUSES:
             raise HTTPException(422, f"status must be one of {list(cs.STATUSES)}")
@@ -145,7 +146,7 @@ class ThreadIn(BaseModel):
 async def create_thread(
     data: ThreadIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_reply_customer")),
 ):
     client = await cs.link_client(db, current.org_id, data.contact_phone)
     t = ChatThread(org_id=current.org_id, channel=data.channel,
@@ -186,9 +187,9 @@ async def _transport(db: AsyncSession, org_id: str, t: ChatThread, body: str) ->
 async def send_message(
     tid: str, data: SendIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_reply_customer")),
 ):
-    t = await _load(db, current.org_id, tid)
+    t = await _load(db, current, tid)
     if not data.body.strip():
         raise HTTPException(400, "Message is empty")
     result, simulated = await _transport(db, current.org_id, t, data.body)
@@ -210,10 +211,10 @@ async def send_message(
 async def receive_inbound(
     tid: str, data: SendIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_reply_customer")),
 ):
     """Log an inbound message by hand (a customer replied on another device, a demo)."""
-    t = await _load(db, current.org_id, tid)
+    t = await _load(db, current, tid)
     db.add(ChatMessage(thread_id=tid, direction="in", body=data.body, status="received"))
     cs.mark_inbound(t)
     await db.commit()
@@ -392,9 +393,15 @@ async def generic_inbound(org_id: str, data: InboundIn, request: Request,
                                           body=data.body or "", name=data.name,
                                           external_id=data.external_message_id)
     if msg is None:
+        # A duplicate is looked up only by a real provider id, normalised as ingest_inbound stores it.
+        # With no id, `external_id == None` matched (IS NULL) any id-less message of the shop and
+        # handed its thread and message ids to the caller (#235 follow-up).
+        ext = (data.external_message_id or "")[:160] or None
+        if not ext:
+            return {"thread_id": None, "message_id": None, "duplicate": False, "stored": False}
         dup = (await db.execute(select(ChatMessage).join(ChatThread, ChatThread.id == ChatMessage.thread_id)
                                 .where(ChatThread.org_id == org_id,
-                                       ChatMessage.external_id == data.external_message_id))).scalars().first()
+                                       ChatMessage.external_id == ext))).scalars().first()
         return {"thread_id": dup.thread_id if dup else None, "message_id": dup.id if dup else None,
                 "duplicate": True}
     await db.commit()
@@ -406,13 +413,10 @@ async def generic_inbound(org_id: str, data: InboundIn, request: Request,
 async def thread_to_lead(
     tid: str,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_create_tickets")),
 ):
     """Convert the conversation into an Inquiry on the leads board (Orderry)."""
-    t = (await db.execute(select(ChatThread).where(
-        ChatThread.id == tid, ChatThread.org_id == current.org_id))).scalar_one_or_none()
-    if not t:
-        raise HTTPException(404, "Thread not found")
+    t = await _load(db, current, tid)
     if t.lead_id:
         raise HTTPException(409, "This chat already has a lead")
     first_in = (await db.execute(select(ChatMessage).where(
@@ -438,22 +442,49 @@ async def thread_to_order(
     is_estimate: bool = False,   # additive: win the chat as an estimate instead of a work order
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
+    request: Request = None,
 ):
     """Build 81 — turn a conversation straight into a work order.
 
     Creates the client from the chat contact if there isn't one yet, seeds the
     complaint from the customer's first inbound message, and links the thread to the
     order so the conversation stays attached to the job.
-    """
-    from backend.models import Client, Order, OrderStatus
-    from backend.services.numbering import next_number
 
-    t = (await db.execute(select(ChatThread).where(
-        ChatThread.id == tid, ChatThread.org_id == current.org_id))).scalar_one_or_none()
-    if not t:
-        raise HTTPException(404, "Thread not found")
+    A double tap makes one job (wave 4, after #228): the thread is locked while it converts, so the
+    second request waits and then sees it linked (409), and a retry with the same Idempotency-Key
+    gets the first answer back.
+    """
+    from backend.services.idempotency import run_once
+    return await run_once(db, current.org_id, request, "chats.to_order",
+                          {"thread_id": tid, "is_estimate": is_estimate},
+                          lambda: _thread_to_order(tid, is_estimate, db, current))
+
+
+async def _lock_thread(db: AsyncSession, org_id: str, tid: str) -> None:
+    """Serialise conversions of one thread. Postgres: a row lock. SQLite ignores FOR UPDATE, so a
+    no-op UPDATE takes the write lock now (as appointments._lock_appointment does)."""
+    from sqlalchemy import update
+    if db.get_bind().dialect.name == "sqlite":
+        await db.execute(update(ChatThread).where(ChatThread.id == tid, ChatThread.org_id == org_id)
+                         .values(order_id=ChatThread.order_id).execution_options(synchronize_session=False))
+    else:
+        await db.execute(select(ChatThread.id).where(ChatThread.id == tid, ChatThread.org_id == org_id)
+                         .with_for_update())
+
+
+async def _thread_to_order(tid: str, is_estimate: bool, db: AsyncSession, current: Employee):
+    from backend.models import Client, Order
+    from backend.routers.orders import initial_job_status, job_number
+    from backend.services import new_job
+
+    await _lock_thread(db, current.org_id, tid)
+    from backend.services.scoping import require_thread
+    t = await require_thread(db, current, tid)   # after the lock: a fresh read (populate_existing)
     if t.order_id:
         raise HTTPException(409, "This chat already has a work order")
+    # Audit SEC-06: the same right as creating that record from the job screen.
+    from backend.services.auth import assert_perm
+    await assert_perm(db, current, "can_create_estimates" if is_estimate else "can_create_tickets")
     if not is_estimate:
         from backend.services.billing import assert_can_add_job
         await assert_can_add_job(db, current.org_id)
@@ -479,20 +510,20 @@ async def thread_to_order(
         ChatMessage.thread_id == tid, ChatMessage.direction == "in")
         .order_by(ChatMessage.created_at).limit(1))).scalars().first()
 
-    initial = (await db.execute(select(OrderStatus).where(
-        OrderStatus.org_id == current.org_id,
-        OrderStatus.record_type == ("estimate" if is_estimate else "work_order"),
-        OrderStatus.is_default == True, OrderStatus.active == True))).scalars().first()  # noqa: E712
-
+    # Re-review N2 (WO-05/06): the shared create pipeline. A starting status from the record's own
+    # pipeline (an estimate no longer gets the work-order key "new"), its own number sequence, the
+    # barcode and track link, the audit row and "created" messages, then the post-create steps.
     order = Order(
         org_id=current.org_id, location_id=current.location_id,
-        order_number=await next_number(db, current.org_id, "order"),
+        order_number=await job_number(db, current.org_id, is_estimate),
         client_id=client_id, assigned_to_id=current.id, is_estimate=is_estimate,
-        status=initial.key if initial else "new",
+        status=await initial_job_status(db, current.org_id, is_estimate=is_estimate),
         complaint=(first_in.body if first_in else None) or f"From {t.channel} chat",
     )
-    db.add(order)
-    await db.flush()
+    await new_job.begin_new_job(db, current, order, note=f"Created from {t.channel} chat")
     t.order_id = order.id
+    pushes = await new_job.seal_new_job(db, current, order, source="chat")
     await db.commit()
-    return {"order_id": order.id, "order_number": order.order_number, "client_id": client_id}
+    result = {"order_id": order.id, "order_number": order.order_number, "client_id": client_id}
+    await new_job.after_new_job(db, current, order, pushes)
+    return result

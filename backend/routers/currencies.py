@@ -20,9 +20,13 @@ from backend.models import (
     Organisation,
 )
 from backend.services.auth import require_perm
+from backend.services.currency import rate_at_scale
 from backend.services.dates import now_utc
+from backend.services.money import Rate  # NUMERIC input bounds (N3)
 
 router = APIRouter(prefix="/api/finance/currencies", tags=["currencies"])
+# F10: reading the list and the rate history needs "view finance"; adding, editing, deleting and
+# looking up a rate need "Manage currencies and rates" (follows "Create, edit and delete accounts").
 
 
 async def _base(db, org_id: str) -> dict:
@@ -37,7 +41,7 @@ async def _base(db, org_id: str) -> dict:
 def _ser(c: Currency, in_use: bool = False) -> dict:
     return {
         "id": c.id, "code": c.code, "symbol": c.symbol, "position": c.position,
-        "rate": round(c.rate, 6), "updated_at": c.updated_at.isoformat() if c.updated_at else None,
+        "rate": c.rate, "updated_at": c.updated_at.isoformat() if c.updated_at else None,
         "in_use": in_use,
     }
 
@@ -46,19 +50,24 @@ class CurrencyIn(BaseModel):
     code: str
     symbol: str = ""
     position: str = "before"       # before|after
-    rate: float = 1.0
+    rate: Rate = 1.0
 
 
 class CurrencyPatch(BaseModel):
     symbol: Optional[str] = None
     position: Optional[str] = None
-    rate: Optional[float] = None
+    rate: Optional[Rate] = None
 
 
-def _validate_rate(rate: float) -> float:
+def _validate_rate(rate: float):
+    """F6: kept to the column's full scale (8 dp), never cut to 6."""
     if rate is None or rate <= 0:
         raise HTTPException(400, "Rate must be greater than 0")
-    return round(float(rate), 6)
+    q = rate_at_scale(rate)
+    if q <= 0:
+        raise HTTPException(400, "That rate is too small to store. Enter it the other way round: "
+                                 "add the larger currency instead.")
+    return q
 
 
 @router.get("")
@@ -74,7 +83,7 @@ async def list_currencies(db: AsyncSession = Depends(get_db),
 
 @router.post("", status_code=201)
 async def add_currency(data: CurrencyIn, db: AsyncSession = Depends(get_db),
-                       current: Employee = Depends(require_perm("can_view_finance"))):
+                       current: Employee = Depends(require_perm("can_manage_currencies"))):
     code = (data.code or "").strip().upper()
     if not code:
         raise HTTPException(400, "Currency code is required")
@@ -101,7 +110,7 @@ async def add_currency(data: CurrencyIn, db: AsyncSession = Depends(get_db),
 
 @router.patch("/{currency_id}")
 async def edit_currency(currency_id: str, data: CurrencyPatch, db: AsyncSession = Depends(get_db),
-                        current: Employee = Depends(require_perm("can_view_finance"))):
+                        current: Employee = Depends(require_perm("can_manage_currencies"))):
     c = (await db.execute(select(Currency).where(
         Currency.id == currency_id, Currency.org_id == current.org_id))).scalar_one_or_none()
     if not c or not c.active:
@@ -112,7 +121,7 @@ async def edit_currency(currency_id: str, data: CurrencyPatch, db: AsyncSession 
         c.position = data.position
     if data.rate is not None:
         new_rate = _validate_rate(data.rate)
-        if new_rate != round(c.rate, 6):   # only history a real change
+        if new_rate != rate_at_scale(c.rate):   # only history a real change
             c.rate = new_rate
             c.updated_at = now_utc()
             db.add(CurrencyRateHistory(currency_id=c.id, org_id=current.org_id,
@@ -124,7 +133,7 @@ async def edit_currency(currency_id: str, data: CurrencyPatch, db: AsyncSession 
 
 @router.delete("/{currency_id}")
 async def delete_currency(currency_id: str, db: AsyncSession = Depends(get_db),
-                          current: Employee = Depends(require_perm("can_view_finance"))):
+                          current: Employee = Depends(require_perm("can_manage_currencies"))):
     c = (await db.execute(select(Currency).where(
         Currency.id == currency_id, Currency.org_id == current.org_id))).scalar_one_or_none()
     if not c:
@@ -148,13 +157,13 @@ async def rate_history(currency_id: str, db: AsyncSession = Depends(get_db),
     rows = (await db.execute(select(CurrencyRateHistory).where(
         CurrencyRateHistory.currency_id == currency_id).order_by(
         CurrencyRateHistory.changed_at.desc()))).scalars().all()
-    return {"items": [{"rate": round(r.rate, 6), "changed_by": r.changed_by,
+    return {"items": [{"rate": r.rate, "changed_by": r.changed_by,
                        "changed_at": r.changed_at.isoformat() if r.changed_at else None} for r in rows]}
 
 
 @router.get("/lookup-rate")
 async def lookup_rate(code: str, db: AsyncSession = Depends(get_db),
-                      current: Employee = Depends(require_perm("can_view_finance"))):
+                      current: Employee = Depends(require_perm("can_manage_currencies"))):
     """Best-effort auto-rate from the Frankfurter API. Returns {rate|None}.
     Never raises on network failure — the operator can always type the rate."""
     base = await _base(db, current.org_id)
@@ -171,6 +180,6 @@ async def lookup_rate(code: str, db: AsyncSession = Depends(get_db),
             r = await client.get(url)
             data = r.json()
         rate = (data.get("rates") or {}).get(base["code"])
-        return {"rate": round(float(rate), 6) if rate else None}
+        return {"rate": rate_at_scale(rate) if rate else None}
     except Exception:
         return {"rate": None}

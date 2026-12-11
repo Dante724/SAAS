@@ -5,6 +5,7 @@ import ScanButton from "../components/ScanButton";
 import Button, { buttonClass } from "../components/Button";
 import EmptyState from "../components/EmptyState";
 import PublicLayout, { Field as Float, PublicTitle, accentFill, inputCls, onColor, publicCard, selectCls, shopAccent, textareaCls } from "./PublicLayout";
+import { fileForUpload } from "../lib/media";
 
 // Self check-in (docs/SPEC_self_checkin.md). /c/<token> is a check-in point's QR: the form comes
 // from the server (the shop's industry template, the job types this point offers and the fields
@@ -24,7 +25,7 @@ export type Form = {
 };
 type Page = {
   shop: { name: string; logo?: string | null; color?: string | null };
-  location: { name: string; phone?: string | null }; point: { name: string; kiosk: boolean; closed?: boolean };
+  location: { name: string; phone?: string | null }; point: { name: string; kiosk: boolean; paired?: boolean; closed?: boolean };
   mode: "walk_in" | "key_drop"; form: Form; waiting: number; wait_min: number | null;
 };
 type Done = { status_token: string; queue_no: number; kind: string; ahead: number; wait_min: number | null; texted: boolean };
@@ -52,8 +53,27 @@ export function visible(f: Field, values: Record<string, unknown>): boolean {
 
 const readable = (hex: string) => onColor(hex);
 
-async function post<T>(url: string, body: unknown): Promise<T> {
-  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+// A kiosk tablet pairs itself with its check-in point the first time staff open the page on it while
+// signed in to Tekly, and sends the secret it gets back with each check-in (unpaired kiosks have a
+// per-tablet limit). Silent: nothing on screen changes.
+const deviceKey = (token: string) => "tekly.kiosk." + token;
+function kioskDevice(token: string): Record<string, string> {
+  try { const s = localStorage.getItem(deviceKey(token)); return s ? { "X-Kiosk-Device": s } : {}; } catch { return {}; }
+}
+async function pairKiosk(token: string): Promise<void> {
+  let staff: string | null = null;
+  try { staff = localStorage.getItem("ros_tok"); } catch { return; }
+  if (!staff) return;
+  try {
+    const r = await fetch(`/api/public/checkin/${token}/pair`, { method: "POST", headers: { Authorization: `Bearer ${staff}` } });
+    if (!r.ok) return;
+    const j = await r.json();
+    if (j?.device_secret) localStorage.setItem(deviceKey(token), j.device_secret);
+  } catch { /* best effort: the kiosk works unpaired too */ }
+}
+
+async function post<T>(url: string, body: unknown, extra: Record<string, string> = {}): Promise<T> {
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", ...extra }, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(typeof j?.detail === "string" ? j.detail : r.status === 429 ? "Too many tries. Wait a moment and try again." : "Couldn't check you in. Please ask at the counter.");
   return j as T;
@@ -145,14 +165,9 @@ function SignaturePad({ onChange }: { onChange: (png: string | null) => void }) 
   );
 }
 
-function readPhoto(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const fr = new FileReader();
-    fr.onload = () => resolve(String(fr.result));
-    fr.onerror = () => reject(new Error("Couldn't read that photo"));
-    fr.readAsDataURL(file);
-  });
-}
+// Shrunk on the phone and held to the shared per-file limit (lib/media.ts, PERF-22): a few raw
+// camera photos used to make the check-in too big to send.
+const readPhoto = fileForUpload;
 
 // The template's identity fields: asked up front only when there's no decoded code to fill them.
 const CORE = new Set(["make", "brand", "model", "year"]);
@@ -189,10 +204,11 @@ export default function PublicCheckin({ token }: { token: string }) {
   const [done, setDone] = useState<Done | null>(null);
 
   function load() {
-    fetch(`/api/public/checkin/${token}`).then(async (r) => {
+    fetch(`/api/public/checkin/${token}`, { headers: kioskDevice(token) }).then(async (r) => {
       const j = await r.json().catch(() => ({}));
       if (!r.ok) { setGone(typeof j?.detail === "string" ? j.detail : "This code isn't used any more. Please ask at the counter."); return; }
       setPage(j);
+      if (j.point.kiosk && !j.point.paired) void pairKiosk(token);
       if (j.form.job_types.length === 1) setJobType(j.form.job_types[0].id);
       if (j.form.groups.length === 1) setGroup(j.form.groups[0].key);
       // A returning customer on their own phone: fill their details (never on a shared counter tablet).
@@ -280,7 +296,7 @@ export default function PublicCheckin({ token }: { token: string }) {
         // Signing is agreeing: the line above the pad says so, and the server keeps both.
         reading: reading.trim() ? Number(reading) : null, issue, answers, signature: sig, agree: true,
         photos, key_tag: keyTag || null,
-      });
+      }, kioskDevice(token));
       if (page?.point.kiosk) { setDone(r); return; }
       try { localStorage.setItem(ME_KEY, JSON.stringify({ name, phone, email })); } catch { /* ignore */ }
       window.location.assign(`/c/s/${r.status_token}`);
