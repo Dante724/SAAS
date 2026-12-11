@@ -115,21 +115,35 @@ async def thread_messages(
     if t.client_id:
         links.append(_customer_notes(current.org_id, t.client_id))
     if links:
+        # the newest TIMELINE_NOTES only: a customer with many jobs can't load thousands
         notes = (await db.execute(select(ChatMessage).where(
             ChatMessage.org_id == current.org_id, ChatMessage.kind == cs.NOTE, or_(*links),
-            *(await _note_scope(db, current))))).scalars().all()
+            *(await _note_scope(db, current))).order_by(ChatMessage.created_at.desc())
+            .limit(TIMELINE_NOTES))).scalars().all()
         if notes:   # merged by time; the messages keep their own order (sort is stable)
             msgs = sorted([*msgs, *notes], key=lambda m: m.created_at)
     names = await _author_names(db, current, msgs)
     return {"items": [_ser_message(m, names) for m in msgs]}
 
 
-def _ser_message(m: ChatMessage, names: dict) -> dict:
+TIMELINE_NOTES = 100
+
+
+def _ser_message(m: ChatMessage, names: dict, can_delete: Optional[bool] = None) -> dict:
     note = m.kind == cs.NOTE
-    return {"id": m.id, "kind": cs.NOTE if note else cs.MESSAGE, "internal": note,
-            "direction": m.direction, "body": m.body, "status": m.status,
-            "author": names.get(m.author_id), "order_id": m.order_id if note else None,
-            "created_at": _iso(m.created_at)}
+    out = {"id": m.id, "kind": cs.NOTE if note else cs.MESSAGE, "internal": note,
+           "direction": m.direction, "body": m.body, "status": m.status,
+           "author": names.get(m.author_id), "order_id": m.order_id if note else None,
+           "created_at": _iso(m.created_at)}
+    if can_delete is not None:          # the note box only (the timeline has no delete control)
+        out["can_delete"] = can_delete
+    return out
+
+
+async def _may_delete_any_note(db: AsyncSession, current: Employee) -> bool:
+    """Removing someone else's note: the same right as removing someone else's job post."""
+    from backend.services.auth import has_perm
+    return await has_perm(db, current, "can_delete_orders")
 
 
 async def _author_names(db: AsyncSession, current: Employee, msgs) -> dict:
@@ -201,8 +215,37 @@ async def add_team_note(
                     status="note", body=body, author_id=current.id,
                     order_id=order.id if order else None, client_id=client_id)
     db.add(m)
+    await db.flush()
+    from backend.services import audit
+    await audit.record(db, org_id=current.org_id, actor_id=current.id, action="team_note.add",
+                       entity_type="order" if order else "client", entity_id=order.id if order else client_id,
+                       diff={"note_id": m.id})
     await db.commit()
-    return _ser_message(m, {current.id: current.name})
+    return _ser_message(m, {current.id: current.name}, can_delete=True)
+
+
+@router.delete("/notes/{note_id}")
+async def delete_team_note(
+    note_id: str,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    """Remove a mistaken team note: its author, or someone who may delete jobs. Logged."""
+    m = (await db.execute(select(ChatMessage).where(
+        ChatMessage.id == note_id, ChatMessage.org_id == current.org_id,
+        ChatMessage.kind == cs.NOTE))).scalar_one_or_none()
+    if m is None:
+        raise HTTPException(404, "Note not found")
+    await _note_target(db, current, m.order_id, m.client_id)          # the job / customer is in scope
+    if m.author_id != current.id and not await _may_delete_any_note(db, current):
+        raise HTTPException(403, "You can only delete your own notes")
+    from backend.services import audit
+    await audit.record(db, org_id=current.org_id, actor_id=current.id, action="team_note.delete",
+                       entity_type="order" if m.order_id else "client", entity_id=m.order_id or m.client_id,
+                       diff={"note_id": m.id, "author_id": m.author_id})
+    await db.delete(m)
+    await db.commit()
+    return {"ok": True}
 
 
 @router.get("/notes")
@@ -219,7 +262,8 @@ async def list_team_notes(
         ChatMessage.org_id == current.org_id, ChatMessage.kind == cs.NOTE, cond,
         *(await _note_scope(db, current))).order_by(ChatMessage.created_at.desc()).limit(200))).scalars().all()
     names = await _author_names(db, current, rows)
-    return {"items": [_ser_message(m, names) for m in rows]}
+    any_note = await _may_delete_any_note(db, current)
+    return {"items": [_ser_message(m, names, can_delete=any_note or m.author_id == current.id) for m in rows]}
 
 
 class ThreadPatch(BaseModel):

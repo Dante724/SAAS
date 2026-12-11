@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
+import { confirmDialog } from "../lib/dialog";
 import { fmtServerTime } from "../lib/serverTime";
 import { buttonClass } from "./Button";
 import { M } from "./Shell";
@@ -7,17 +8,24 @@ import { M } from "./Shell";
 // P2-12 (owner decision D12): the job / customer note box. A team note is internal: it is saved on
 // the job or the customer and shows in their chats as a yellow "Team note" entry. The server never
 // sends it anywhere; it can only leave the shop in the customer's own data export, which the hint says.
-export type TeamNote = { id: string; body: string; author?: string | null; created_at?: string | null };
+export type TeamNote = { id: string; body: string; author?: string | null; created_at?: string | null; can_delete?: boolean };
 
 export const TEAM_NOTE_HINT = "Team notes can be shown to the customer if they ask for their data.";
 
-export function TeamNoteEntry({ note }: { note: TeamNote }) {
+// onDelete is passed by the note box only; the chat timeline shows notes without a delete control.
+export function TeamNoteEntry({ note, onDelete }: { note: TeamNote; onDelete?: () => void }) {
   return (
     <div data-testid="team-note" className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2">
       <div className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-800">
         <M n="lock" c="text-xs" />
         <span>Team note{note.author ? ` · ${note.author}` : ""}</span>
         {note.created_at && <span className="ml-auto font-normal text-amber-700/80 tabular-nums">{fmtServerTime(note.created_at)}</span>}
+        {onDelete && (
+          <button type="button" onClick={onDelete} aria-label="Delete note" title="Delete note"
+            className={`${note.created_at ? "" : "ml-auto "}-mr-1 grid h-6 w-6 place-items-center rounded-md text-amber-700/70 hover:bg-amber-100 hover:text-rose-700`}>
+            <M n="delete" c="text-xs" />
+          </button>
+        )}
       </div>
       <p className="mt-0.5 text-[13px] leading-relaxed text-ink-primary whitespace-pre-wrap break-words">{note.body}</p>
     </div>
@@ -53,6 +61,17 @@ export default function TeamNotes({ orderId, clientId, readOnly = false }: { ord
     } finally { setBusy(false); }
   }
 
+  async function remove(n: TeamNote) {
+    if (!(await confirmDialog("Delete this team note? This can't be undone.", { title: "Delete note", confirmLabel: "Delete", danger: true }))) return;
+    setErr(null);
+    try {
+      await api.del(`/chats/notes/${encodeURIComponent(n.id)}`);
+      setNotes((cur) => (cur || []).filter((x) => x.id !== n.id));
+    } catch (e) {
+      setErr((e as Error)?.message || "Couldn't delete the note. Try again.");
+    }
+  }
+
   return (
     <div className="space-y-2" data-testid="team-notes">
       <div className="text-xs font-medium text-ink-secondary">Team notes <span className="font-normal text-ink-tertiary">(only your team sees these)</span></div>
@@ -69,7 +88,7 @@ export default function TeamNotes({ orderId, clientId, readOnly = false }: { ord
       {err && <p role="alert" className="text-xs text-rose-700">{err}</p>}
       {notes && notes.length > 0 && (
         <div className="space-y-1.5 max-h-64 overflow-y-auto">
-          {notes.map((n) => <TeamNoteEntry key={n.id} note={n} />)}
+          {notes.map((n) => <TeamNoteEntry key={n.id} note={n} onDelete={n.can_delete && !readOnly ? () => void remove(n) : undefined} />)}
         </div>
       )}
     </div>

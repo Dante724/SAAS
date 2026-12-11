@@ -40,6 +40,6 @@ describe("ChatsHub team notes", () => {
     render(<ChatsHub />);
     await screen.findByTestId("team-note");
     expect(screen.getAllByRole("button", { name: /^Send/ })).toHaveLength(1);
-    expect(screen.queryByRole("button", { name: /note/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /note/i })).toBeNull();   // no add, and no delete in the timeline
   });
 });

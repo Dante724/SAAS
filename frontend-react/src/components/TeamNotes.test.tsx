@@ -4,6 +4,8 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("./Shell", () => ({ M: ({ n }: { n: string }) => <i data-icon={n} /> }));
+let confirmAnswer = true;
+vi.mock("../lib/dialog", () => ({ confirmDialog: vi.fn(async () => confirmAnswer) }));
 
 import TeamNotes, { TEAM_NOTE_HINT } from "./TeamNotes";
 
@@ -11,13 +13,17 @@ const reply = (body: unknown, status = 200) => ({ ok: status < 400, status, head
 let calls: { method: string; url: string; body?: any }[] = [];
 
 beforeEach(() => {
-  calls = [];
+  calls = []; confirmAnswer = true;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method || "GET";
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     calls.push({ method, url, body });
-    if (method === "POST") return reply({ id: "n2", kind: "note", body: body.body, author: "Kim", created_at: "2026-12-10T10:00:00" }, 201);
-    return reply({ items: [{ id: "n1", kind: "note", body: "Waiting on the screen", author: "Lee", created_at: "2026-12-09T10:00:00" }] });
+    if (method === "POST") return reply({ id: "n2", kind: "note", body: body.body, author: "Kim", created_at: "2026-12-10T10:00:00", can_delete: true }, 201);
+    if (method === "DELETE") return reply({ ok: true });
+    return reply({ items: [
+      { id: "n1", kind: "note", body: "Waiting on the screen", author: "Lee", created_at: "2026-12-09T10:00:00", can_delete: true },
+      { id: "n0", kind: "note", body: "Someone else's note", author: "Ana", created_at: "2026-12-08T10:00:00", can_delete: false },
+    ] });
   }));
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -57,5 +63,19 @@ describe("TeamNotes", () => {
   it("can't add an empty note", async () => {
     render(<TeamNotes orderId="o1" />);
     expect(screen.getByRole("button", { name: "Add note" })).toBeDisabled();
+  });
+
+  it("deletes a note after confirming, only where the server allows it", async () => {
+    const u = userEvent.setup();
+    render(<TeamNotes orderId="o1" />);
+    await screen.findByText("Waiting on the screen");
+    expect(screen.getAllByRole("button", { name: "Delete note" })).toHaveLength(1);   // not on someone else's
+    confirmAnswer = false;
+    await u.click(screen.getByRole("button", { name: "Delete note" }));
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+    confirmAnswer = true;
+    await u.click(screen.getByRole("button", { name: "Delete note" }));
+    await vi.waitFor(() => expect(screen.queryByText("Waiting on the screen")).toBeNull());
+    expect(calls.filter((c) => c.method === "DELETE")).toEqual([{ method: "DELETE", url: "/api/chats/notes/n1", body: undefined }]);
   });
 });

@@ -138,6 +138,121 @@ async def test_another_shop_cannot_read_or_write_notes(client, tenant):
     assert (await client.get(f"/api/chats/notes?order_id={oid}", headers=other)).status_code == 404
 
 
+# ── activity log, removing a note, the contact delete guard, API keys, timeline cap ──
+
+async def _audit(db, action, entity_id):
+    from backend.models import AuditLog
+    db.expire_all()
+    return (await db.execute(select(AuditLog).where(AuditLog.action == action,
+                                                    AuditLog.entity_id == entity_id))).scalars().all()
+
+
+async def _staff(client, H, perms):
+    role = (await client.post("/api/staff/roles", json={"name": f"R {uuid.uuid4().hex[:6]}", "permissions": perms},
+                              headers=H)).json()
+    email = f"e-{uuid.uuid4().hex[:6]}@t.dev"
+    await client.post("/api/staff/employees", json={"name": "Tech", "email": email, "password": "pw-test-12345",
+                                                    "role_id": role["id"]}, headers=H)
+    tok = (await client.post("/api/auth/token", data={"username": email, "password": "pw-test-12345"})).json()
+    return {"Authorization": f"Bearer {tok['access_token']}"}
+
+
+async def test_adding_a_note_writes_an_activity_line(client, tenant, db):
+    oid, cid = await _job(client, tenant)
+    job_note = (await _note(client, tenant, order_id=oid)).json()
+    cust_note = (await _note(client, tenant, client_id=cid)).json()
+    rows = await _audit(db, "team_note.add", oid)
+    assert len(rows) == 1 and rows[0].entity_type == "order" and rows[0].diff["note_id"] == job_note["id"]
+    rows = await _audit(db, "team_note.add", cid)
+    assert len(rows) == 1 and rows[0].entity_type == "client" and rows[0].diff["note_id"] == cust_note["id"]
+    assert all(SECRET not in str(r.diff) for r in rows)        # the log names the note, not its text
+
+
+async def test_the_author_deletes_their_note_and_it_is_logged(client, tenant, db):
+    oid, _cid = await _job(client, tenant)
+    n = (await _note(client, tenant, order_id=oid)).json()
+    assert n["can_delete"] is True
+    assert (await client.delete(f"/api/chats/notes/{n['id']}", headers=tenant)).status_code == 200
+    assert (await client.get(f"/api/chats/notes?order_id={oid}", headers=tenant)).json()["items"] == []
+    rows = await _audit(db, "team_note.delete", oid)
+    assert len(rows) == 1 and rows[0].diff["note_id"] == n["id"]
+    assert (await client.delete(f"/api/chats/notes/{n['id']}", headers=tenant)).status_code == 404
+
+
+async def test_someone_else_needs_delete_rights_to_remove_a_note(client, tenant, db):
+    oid, _cid = await _job(client, tenant)
+    n = (await _note(client, tenant, order_id=oid)).json()
+    tech = await _staff(client, tenant, {"can_create_tickets": True})
+    items = (await client.get(f"/api/chats/notes?order_id={oid}", headers=tech)).json()["items"]
+    assert [i["can_delete"] for i in items] == [False]
+    assert (await client.delete(f"/api/chats/notes/{n['id']}", headers=tech)).status_code == 403
+    mine = (await client.post("/api/chats/notes", json={"body": "tech's own", "order_id": oid}, headers=tech)).json()
+    assert (await client.delete(f"/api/chats/notes/{mine['id']}", headers=tech)).status_code == 200
+    boss = await _staff(client, tenant, {"can_create_tickets": True, "can_delete_orders": True})
+    assert (await client.delete(f"/api/chats/notes/{n['id']}", headers=boss)).status_code == 200
+
+
+async def test_another_shop_cannot_delete_a_note(client, tenant):
+    oid, _cid = await _job(client, tenant)
+    n = (await _note(client, tenant, order_id=oid)).json()
+    r = await client.post("/api/auth/register", json={"org_name": "Other", "name": "Eve",
+                                                       "email": f"o-{uuid.uuid4().hex[:8]}@t.dev",
+                                                       "password": "pw-test-12345"})
+    other = {"Authorization": f"Bearer {r.json()['access_token']}"}
+    assert (await client.delete(f"/api/chats/notes/{n['id']}", headers=other)).status_code == 404
+
+
+async def test_a_contact_with_only_a_note_can_be_deleted_one_with_a_job_cannot(client, tenant, db):
+    lone = (await client.post("/api/clients", json={"name": "Walk-in", "phone": "+15550333"},
+                              headers=tenant)).json()["id"]
+    await _note(client, tenant, client_id=lone)
+    assert (await client.delete(f"/api/clients/{lone}", headers=tenant)).status_code == 200
+    db.expire_all()
+    assert (await db.execute(select(ChatMessage).where(ChatMessage.client_id == lone))).scalars().all() == []
+
+    oid, cid = await _job(client, tenant)
+    await _note(client, tenant, client_id=cid)
+    assert (await client.delete(f"/api/clients/{cid}", headers=tenant)).status_code == 409
+    # bulk delete: the noted-only contact goes, the one with a job is skipped
+    lone2 = (await client.post("/api/clients", json={"name": "Walk-in 2", "phone": "+15550444"},
+                               headers=tenant)).json()["id"]
+    await _note(client, tenant, client_id=lone2)
+    r = (await client.post("/api/clients/bulk-delete", json={"ids": [lone2, cid]}, headers=tenant)).json()
+    assert r["deleted"] == [lone2] and [s["id"] for s in r["skipped"]] == [cid]
+    db.expire_all()
+    left = (await db.execute(select(ChatMessage.body).where(ChatMessage.kind == "note"))).scalars().all()
+    assert SECRET in left              # the kept contact's note (and the job's) are untouched
+
+
+async def test_api_keys_cannot_use_team_notes(client, tenant):
+    oid, _cid = await _job(client, tenant)
+    n = (await _note(client, tenant, order_id=oid)).json()
+    made = await client.post("/api/api-keys", json={"name": "zap", "scopes": ["read", "write"],
+                                                    "password": "pw-test-12345"}, headers=tenant)
+    assert made.status_code == 201, made.text
+    key = {"Authorization": f"Bearer {made.json()['key']}"}
+    assert (await client.post("/api/chats/notes", json={"body": "x", "order_id": oid}, headers=key)).status_code == 401
+    assert (await client.get(f"/api/chats/notes?order_id={oid}", headers=key)).status_code == 401
+    assert (await client.delete(f"/api/chats/notes/{n['id']}", headers=key)).status_code == 401
+
+
+async def test_the_timeline_shows_only_the_newest_notes(client, tenant, db, monkeypatch):
+    from backend.routers import chats
+    monkeypatch.setattr(chats, "TIMELINE_NOTES", 3)
+    me = await _me(client, tenant)
+    oid, _cid = await _job(client, tenant)
+    tid = await _thread(client, tenant, db, order_id=oid)
+    base = now_utc() - timedelta(hours=1)
+    for i in range(5):
+        db.add(ChatMessage(org_id=me["org_id"], order_id=oid, kind="note", direction="note", status="note",
+                           body=f"n{i}", created_at=base + timedelta(minutes=i)))
+    await db.commit()
+    items = (await client.get(f"/api/chats/threads/{tid}/messages", headers=tenant)).json()["items"]
+    assert [m["body"] for m in items if m["kind"] == "note"] == ["n2", "n3", "n4"]
+    assert [m["direction"] for m in items if m["kind"] == "message"] == ["in"]
+    assert "can_delete" not in items[0]          # no delete control in the timeline
+
+
 # ── never reaches the customer ───────────────────────────────────────────────
 
 @pytest.fixture
