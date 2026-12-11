@@ -10,13 +10,14 @@ import { Avatar } from "../orders/look";
 import { hueText, tint } from "../../lib/tint";
 import { clickableRow } from "../../lib/clickable";
 import { theadRowClass } from "../../components/Table";
+import { TeamNoteEntry } from "../../components/TeamNotes";
 
 export type ChatStatus = "new" | "reply_needed" | "replied" | "completed";
 type Thread = { id: string; channel?: string; contact_phone?: string; contact_name?: string; client_name?: string; last_body?: string; last_message_at?: string; order_id?: string | null; status?: ChatStatus; is_spam?: boolean };
 type Counts = Partial<Record<ChatStatus | "all" | "spam", number>>;
 // A tab is a status filter over the inbox, or the Spam folder.
 export type Tab = "all" | ChatStatus | "spam";
-type Msg = { id: string; direction?: string; body?: string; status?: string; created_at?: string };
+type Msg = { id: string; kind?: "message" | "note"; direction?: string; body?: string; status?: string; author?: string | null; created_at?: string };
 
 const CH: Record<string, string> = { whatsapp: "WhatsApp", sms: "SMS", email: "Email", instagram: "Instagram", facebook: "Facebook", telegram: "Telegram", web: "Web" };
 const QUICK = ["On our way to diagnose it now.", "It's ready for pickup!", "Your estimate is approved — starting the repair.", "Can you confirm a good time to call?"];
@@ -313,6 +314,8 @@ export default function ChatsHub() {
               <div className="flex-1 overflow-y-auto p-3 md:p-6 space-y-3 bg-canvas">
                 {msgs.length === 0 && <p className="text-xs text-ink-tertiary text-center pt-6">No messages yet. Send the first one below.</p>}
                 {msgs.map((m) => {
+                  // P2-12: the job's / customer's team notes, internal (written from their note box, never sent)
+                  if (m.kind === "note") return <div key={m.id} className="max-w-[85%] md:max-w-[70%] mx-auto w-full"><TeamNoteEntry note={{ id: m.id, body: m.body || "", author: m.author, created_at: m.created_at }} /></div>;
                   const out = m.direction === "out" || m.direction === "outbound";
                   return (
                     <div key={m.id} className={`flex flex-col max-w-[85%] md:max-w-[70%] ${out ? "ml-auto items-end" : "items-start"}`}>

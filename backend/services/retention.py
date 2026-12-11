@@ -74,6 +74,9 @@ def _statements(kind: str, org_id: str, cutoff: datetime) -> list:
         return [
             delete(ChatMessage).where(ChatMessage.created_at < cutoff, ChatMessage.thread_id.in_(
                 select(ChatThread.id).where(ChatThread.org_id == org_id))),
+            # P2-11: team notes (no thread) age out with the messages
+            delete(ChatMessage).where(ChatMessage.org_id == org_id, ChatMessage.created_at < cutoff,
+                                      ChatMessage.kind == "note"),
             delete(InboxMessage).where(InboxMessage.org_id == org_id, InboxMessage.created_at < cutoff),
         ]
     if kind == "audit":

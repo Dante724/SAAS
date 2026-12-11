@@ -135,6 +135,9 @@ POST /api/documents/render-bin-labels [staff]  # renders printable labels for th
 POST /api/documents/render-labels [staff]  # renders printable product labels for this shop's parts; saves nothing
 POST /api/documents/render-serial-labels [staff]  # renders printable serial labels for this shop's units; saves nothing
 # ecommerce
+# chats: team notes (P2-11, D12)
+POST /api/chats/notes [staff]  # note on a job/customer the caller may open (_guard_note_target: require_order / require_client scope); stores a row, never sends
+DELETE /api/chats/notes/{note_id} [staff]  # inline: own shop + record scope (_guard_note_target), then the author, else has_perm can_delete_orders; logged
 # feed
 DELETE /api/feed/item/{item_id} [staff]  # inline: the author, else has_perm can_delete_orders; system items protected
 PATCH /api/feed/item/{item_id} [staff]  # inline: the author, else has_perm can_delete_orders (same rule as delete)

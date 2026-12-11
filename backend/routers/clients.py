@@ -700,8 +700,11 @@ async def _clients_with_history(db: AsyncSession, ids: list) -> set:
         if cls is Client and col == "id":
             continue
         c = getattr(cls, col)
-        found.update(r[0] for r in (await db.execute(
-            select(c).where(c.in_(list(ids))).group_by(c))).all())
+        q = select(c).where(c.in_(list(ids)))
+        if cls.__name__ == "ChatMessage":
+            from backend.models import ChatMessage
+            q = q.where(ChatMessage.kind != "note")   # P2-11: a team note isn't history; it goes with the contact
+        found.update(r[0] for r in (await db.execute(q.group_by(c))).all())
     return found
 
 
@@ -713,6 +716,14 @@ async def _delete_one(db: AsyncSession, client: Client, *, actor_id: Optional[st
     await recently_deleted.keep(db, org_id=client.org_id, entity_id=client.id,
                                 snapshot=_snapshot_client(client), actor_id=actor_id)
     await portal_links.revoke_all(db, client.id)
+    # P2-11: the contact's own team notes go with it (a job's notes stay with the job; a contact
+    # with jobs is never deleted anyway)
+    from sqlalchemy import delete as _delete
+
+    from backend.models import ChatMessage
+    await db.execute(_delete(ChatMessage).where(ChatMessage.org_id == client.org_id,
+                                                ChatMessage.client_id == client.id, ChatMessage.kind == "note")
+                     .execution_options(synchronize_session=False))
     await db.delete(client)
 
 
@@ -1446,7 +1457,8 @@ async def client_communication(
         ChatThread.org_id == current.org_id, ChatThread.client_id == client_id))).all())
     if chats:
         cmsgs = (await db.execute(select(ChatMessage).where(
-            ChatMessage.thread_id.in_(list(chats)), ChatMessage.status != "system")
+            ChatMessage.thread_id.in_(list(chats)), ChatMessage.status != "system",
+            ChatMessage.kind == "message")   # P2-11: team notes are not customer communication
             .order_by(ChatMessage.created_at.desc()).limit(200))).scalars().all()
         names.update(await names_by_id(db, Emp.id, Emp.name,
                                        {m.author_id for m in cmsgs if m.author_id} - set(names),
