@@ -4,7 +4,7 @@
   way down; nothing else changes.
 - rv03_merge_products writes "Merge products" on every role from "Manage roles" + "Delete products"
   (a frozen copy of services/permissions.grant_later_codes) and strips it on the way down.
-- p2sn01 joins them into one head.
+- They are chained after bk01_bulk_runs: bk01 -> cb01 -> rv03.
 """
 import importlib.util
 import itertools
@@ -27,10 +27,9 @@ def _module(name):
 
 
 def test_revisions_and_the_frozen_copy_match_the_service():
-    cb, rv, join = _module("cb01_recently_deleted"), _module("rv03_merge_products"), _module("p2sn01_join_safety_nets")
-    assert cb.revision == "cb01_recently_deleted" and cb.down_revision == "mmain03"
-    assert rv.revision == "rv03_merge_products" and rv.down_revision == "mmain03"
-    assert set(join.down_revision) == {"cb01_recently_deleted", "rv03_merge_products"}
+    cb, rv = _module("cb01_recently_deleted"), _module("rv03_merge_products")
+    assert cb.revision == "cb01_recently_deleted" and cb.down_revision == "bk01_bulk_runs"
+    assert rv.revision == "rv03_merge_products" and rv.down_revision == "cb01_recently_deleted"
     assert rv.FOLLOWS == {CODE: P.LATER_FOLLOWS[CODE]} and rv.OPT_IN == P.OPT_IN
     samples = [{}, {"all": "write"}, {"can_manage_roles": True, "can_delete_products": True},
                {"can_manage_roles": True, "can_delete_products": False}, {"can_manage_roles": False},
@@ -61,7 +60,7 @@ def _check_up(up):
 def test_up_down_up_sqlite(tmp_path):
     path = tmp_path / "p2sn.db"
     url = f"sqlite+aiosqlite:///{path}"
-    _alembic(url, "upgrade", "mmain03")
+    _alembic(url, "upgrade", "bk01_bulk_runs")
     con = sqlite3.connect(path)
     _insert(con, "organisations", {"id": "orgA", "name": "Shop A", "account_id": "acct-A"})
     for rid, (explicit, perms) in ROLES.items():
@@ -86,7 +85,7 @@ def test_up_down_up_sqlite(tmp_path):
                          "deleted_at", "expires_at"}
     assert not any(notnull for name, notnull in cols.items() if name != "id")      # additive and nullable
 
-    _alembic(url, "downgrade", "mmain03")
+    _alembic(url, "downgrade", "bk01_bulk_runs")
     down, tables, _ = state()
     assert "deleted_records" not in tables
     assert down == {rid: perms for rid, (_e, perms) in ROLES.items()}              # exactly as before
@@ -109,7 +108,7 @@ def test_up_down_up_postgres():
     url = unquote(suite.set(database=f"{suite.database}_p2sn{uuid.uuid4().hex[:6]}").render_as_string(hide_password=False))
     db_isolation.run(db_isolation.create_postgres(url, suite.database))
     try:
-        _ok(url, "upgrade", "mmain03")
+        _ok(url, "upgrade", "bk01_bulk_runs")
         _pg(url, _pg_insert(url, "organisations", {"id": "orgA", "name": "Shop A", "account_id": "acct-A"}))
         _pg(url, *[_pg_insert(url, "roles", {"id": rid, "org_id": "orgA", "name": rid, "perms_explicit": bool(explicit),
                                              "permissions": json.dumps(perms)})
@@ -129,7 +128,7 @@ def test_up_down_up_postgres():
         nullable = dict(_pg(url, "SELECT column_name, is_nullable FROM information_schema.columns "
                                  "WHERE table_name = 'deleted_records'"))
         assert all(v == "YES" for k, v in nullable.items() if k != "id")
-        _ok(url, "downgrade", "mmain03")
+        _ok(url, "downgrade", "bk01_bulk_runs")
         assert not has_table()
         assert perms() == {rid: p for rid, (_e, p) in ROLES.items()}
         _ok(url, "upgrade", "head")

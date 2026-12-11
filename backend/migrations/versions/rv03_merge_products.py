@@ -11,7 +11,7 @@ Downgrade strips the code from every role (the rights-migration rule): before th
 had it. Data only: no schema change, the same SQL on SQLite and Postgres.
 
 Revision ID: rv03_merge_products
-Revises: mmain03
+Revises: cb01_recently_deleted
 """
 import json
 import logging
@@ -20,7 +20,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "rv03_merge_products"
-down_revision = "mmain03"
+down_revision = "cb01_recently_deleted"
 branch_labels = None
 depends_on = None
 

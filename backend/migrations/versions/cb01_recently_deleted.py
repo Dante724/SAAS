@@ -5,13 +5,13 @@ can be restored with its original id. Additive: one new table, every column null
 drops it (the copies are a 30-day convenience, not history).
 
 Revision ID: cb01_recently_deleted
-Revises: mmain03
+Revises: bk01_bulk_runs
 """
 import sqlalchemy as sa
 from alembic import op
 
 revision = "cb01_recently_deleted"
-down_revision = "mmain03"
+down_revision = "bk01_bulk_runs"
 branch_labels = None
 depends_on = None
 
