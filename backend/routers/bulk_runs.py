@@ -7,10 +7,11 @@ restored only if it still has the value the run gave it and nothing else changed
 activity log, so A→B→A counts); otherwise it is skipped and reported. A run that refunded money
 can't be undone.
 """
+from datetime import timedelta
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.db.database import get_db
@@ -23,6 +24,25 @@ router = APIRouter(prefix="/api/bulk-runs", tags=["bulk"])
 
 VIEW_ALL = "can_manage_settings"   # the same right as reading the shop's activity log
 MONEY_REFUNDED = "Money was refunded"
+# A run is saved as "running" before its jobs change, so one that stopped midway (a crash, a
+# timeout, a closed tab) still undoes the jobs it changed. Up to 500 jobs finish in well under a
+# minute, so a run still "running" after this long has stopped.
+STALE_AFTER = timedelta(minutes=10)
+NOT_FINISHED_EMPTY = "This change didn't finish and changed nothing"
+STILL_RUNNING = "Still running"
+
+
+def _stopped(run, now) -> bool:
+    return run.status == "running" and run.created_at is not None and now - run.created_at >= STALE_AFTER
+
+
+async def _done_rows(db, run_ids) -> dict:
+    """{run id: jobs it changed}, counted from its rows, for runs that never wrote their totals."""
+    if not run_ids:
+        return {}
+    return dict((await db.execute(select(BulkRunRow.run_id, func.count()).where(
+        BulkRunRow.run_id.in_(list(run_ids)), BulkRunRow.outcome == "done")
+        .group_by(BulkRunRow.run_id))).all())
 
 
 async def _visible(db, current, run_id: str) -> BulkRun:
@@ -33,8 +53,12 @@ async def _visible(db, current, run_id: str) -> BulkRun:
     return run
 
 
-def _undo_block(run, now) -> Optional[str]:
-    """Why this run can't be undone right now, or None."""
+def _undo_block(run, now, done_rows: Optional[int] = None) -> Optional[str]:
+    """Why this run can't be undone right now, or None. done_rows: the jobs a run that never
+    finished changed (it never wrote its totals)."""
+    if run.status == "running" and not done_rows:
+        # Nothing changed yet. A run that stopped midway with changed jobs stays undoable.
+        return NOT_FINISHED_EMPTY if _stopped(run, now) else STILL_RUNNING
     if (run.preview or {}).get("refund") or (run.preview or {}).get("refunded"):
         return MONEY_REFUNDED      # no undo for money: refunds stay given back
     if not run.undoable:
@@ -57,12 +81,18 @@ async def _rights_ok(db, current, action: str, cache: dict) -> bool:
     return cache[action]
 
 
-def _item(run, names: dict, now, rights: bool) -> dict:
-    block = _undo_block(run, now) or (None if rights else "You don't have the right to do this change")
+def _item(run, names: dict, now, rights: bool, done_rows: Optional[int] = None) -> dict:
+    block = _undo_block(run, now, done_rows) or (None if rights else "You don't have the right to do this change")
+    count = run.done_count
+    title = _br.title(run)
+    if run.status == "running":
+        count = done_rows or 0
+        title = _br.title(run, count) + (" (didn't finish)" if _stopped(run, now) else " (running)")
     return {
         "id": run.id, "kind": run.kind, "entity_type": run.entity_type, "action": run.action,
-        "title": _br.title(run), "value": run.value, "label": run.label, "reason": run.reason,
-        "count": run.done_count, "skipped_count": run.skipped_count, "total": run.total_count,
+        "status": run.status,
+        "title": title, "value": run.value, "label": run.label, "reason": run.reason,
+        "count": count, "skipped_count": run.skipped_count, "total": run.total_count,
         "silent": run.silent, "actor_id": run.actor_id, "actor_name": names.get(run.actor_id),
         "created_at": run.created_at.isoformat() if run.created_at else None,
         "undoable": run.undoable,
@@ -103,10 +133,14 @@ async def list_runs(
     runs = (await db.execute(q.order_by(BulkRun.created_at.desc(), BulkRun.id.desc()).limit(limit + 1))).scalars().all()
     more = len(runs) > limit
     runs = runs[:limit]
-    names = await _names(db, [r.actor_id for r in runs] + [r.undone_by_id for r in runs])
+    page_end = runs[-1].created_at.isoformat() if more and runs else None
     now, cache = now_utc(), {}
-    items = [_item(r, names, now, await _rights_ok(db, current, r.action, cache)) for r in runs]
-    return {"items": items, "next_before": items[-1]["created_at"] if more and items else None}
+    partial = await _done_rows(db, [r.id for r in runs if r.status == "running"])
+    # A run that stopped before changing anything has nothing to show or undo: left out.
+    runs = [r for r in runs if not (_stopped(r, now) and not partial.get(r.id))]
+    names = await _names(db, [r.actor_id for r in runs] + [r.undone_by_id for r in runs])
+    items = [_item(r, names, now, await _rights_ok(db, current, r.action, cache), partial.get(r.id)) for r in runs]
+    return {"items": items, "next_before": page_end}
 
 
 async def _value_labels(db, org_id: str, action: str, values: set) -> dict:
@@ -171,7 +205,8 @@ async def undo_run(run_id: str, db: AsyncSession = Depends(get_db),
     Status, assignee, priority and archive only; within 24 hours; once. No customer messages."""
     from backend.routers import orders as _o
     run = await _visible(db, current, run_id)
-    block = _undo_block(run, now_utc())
+    done_rows = (await _done_rows(db, [run.id])).get(run.id) if run.status == "running" else None
+    block = _undo_block(run, now_utc(), done_rows)
     if block:
         raise HTTPException(409, block)
     await _o._assert_bulk_perm(db, current, run.action)
