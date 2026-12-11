@@ -1814,6 +1814,74 @@ async def group_pos(
     return {"ok": True, "po_id": newpo.id, "po_number": newpo.po_number, "grouped": len(pos)}
 
 
+class MergePOIn(BaseModel):
+    po_ids: list[str] = Field(min_length=2, max_length=20)
+
+
+@router.post("/po/merge")
+async def merge_draft_pos(
+    data: MergePOIn,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_create_purchase_orders")),
+):
+    """P2-06: merge DRAFT purchase orders of one supplier (and one receiving location) into the
+    oldest of them, in one transaction. Lines are moved, not copied, so a line earmarked for a job
+    keeps its link; a draft raised from a job passes that link to its lines. Lines for the same
+    product at the same cost and for the same job are added up (different costs stay separate
+    lines: nothing is overwritten). The emptied drafts are marked "grouped". Logged (po.merge)."""
+    from backend.services.audit import record as _audit
+    ids = list(dict.fromkeys(data.po_ids))
+    if len(ids) < 2:
+        raise HTTPException(400, "Select at least two draft purchase orders to merge")
+    pos = (await db.execute(select(PurchaseOrder).where(
+        PurchaseOrder.id.in_(ids), PurchaseOrder.org_id == current.org_id)
+        .order_by(PurchaseOrder.created_at, PurchaseOrder.po_number).with_for_update())).scalars().all()
+    if len(pos) != len(ids):
+        raise HTTPException(404, "One or more purchase orders not found")
+    if len({p.supplier_id for p in pos}) != 1:
+        raise HTTPException(422, "Only purchase orders from the same supplier can be merged")
+    if len({p.location_id for p in pos}) != 1:
+        raise HTTPException(422, "Only purchase orders received at the same location can be merged")
+    not_draft = [p.po_number for p in pos if (p.status or "").lower() != "draft"]
+    if not_draft:
+        raise HTTPException(409, f"Only draft purchase orders can be merged ({', '.join(not_draft)} "
+                                 "has already been placed)")
+    target, sources = pos[0], pos[1:]
+    tlines = (await db.execute(select(POLine).where(POLine.po_id == target.id)
+                               .order_by(POLine.id))).scalars().all()
+    for ln in tlines:
+        if target.source_order_id and not ln.reserved_order_id:
+            ln.reserved_order_id = target.source_order_id
+    key = lambda ln: (ln.part_id, round(float(ln.unit_cost or 0), 4), ln.reserved_order_id)  # noqa: E731
+    by_key = {key(ln): ln for ln in tlines}
+    moved = 0
+    for src in sources:
+        for ln in (await db.execute(select(POLine).where(POLine.po_id == src.id)
+                                    .order_by(POLine.id))).scalars().all():
+            if src.source_order_id and not ln.reserved_order_id:
+                ln.reserved_order_id = src.source_order_id
+            same = by_key.get(key(ln))
+            if same is not None:
+                same.qty_ordered = float(same.qty_ordered or 0) + float(ln.qty_ordered or 0)
+                await db.delete(ln)
+            else:
+                ln.po_id = target.id
+                by_key[key(ln)] = ln
+            moved += 1
+        src.status = "grouped"
+        src.total = 0
+        note = f"Merged into {target.po_number}"
+        src.notes = f"{src.notes}\n{note}" if src.notes else note
+    await db.flush()
+    target.total = round(sum(float(ln.qty_ordered or 0) * float(ln.unit_cost or 0) for ln in by_key.values()), 2)
+    await _audit(db, org_id=current.org_id, actor_id=current.id, action="po.merge",
+                 entity_type="purchase_order", entity_id=target.id,
+                 diff={"into": target.po_number, "merged": [p.po_number for p in sources], "lines_moved": moved})
+    await db.commit()
+    return {"ok": True, "po_id": target.id, "po_number": target.po_number,
+            "merged": [p.po_number for p in sources], "lines": len(by_key)}
+
+
 class SendPOIn(BaseModel):
     channel: str = "email"          # email|sms|whatsapp
 
