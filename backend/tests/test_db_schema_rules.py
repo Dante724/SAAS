@@ -143,6 +143,9 @@ CIRCULAR = ("organisations <-> a table whose org_id references organisations: an
             "circular (DB-17); the settings endpoints check the id belongs to the shop")
 LOG = "a migration's own log/backup table: it must outlive the rows it describes"
 SOFT_REFS = {
+    # P2-02: the record a bulk run touched (orders today, other entity_types later) and the request
+    # id the run's audit rows share (a correlation id, not a row of ours)
+    "bulk_run_rows.entity_id": POLY, "bulk_runs.request_id": "the request id shared with the run's audit_log rows, not a row",
     # polymorphic references (backend/db/tenancy._SOFT_REFS checks the catalog ones on write)
     "order_lines.ref_id": POLY, "sale_lines.ref_id": POLY, "recommendations.ref_id": POLY,
     "bundle_components.ref_id": POLY, "transactions.ref_id": POLY, "stock_movements.ref_id": POLY,
@@ -216,6 +219,11 @@ BLOB = "a media blob loaded by this row; blobs are never looked up the other way
 NEVER_DELETED = ("points at a row that is archived or voided, never deleted (orders, coupons, conversions): "
                  "no parent delete scans it, and nothing filters on it alone")
 FK_WITHOUT_INDEX = {
+    # P2-02: a run's rows are read by run_id (ix_bulk_run_rows_run), runs by shop and date
+    # (ix_bulk_runs_org_created; a 1-10 person shop makes a few runs a day)
+    "bulk_run_rows.org_id": "read through the run: ix_bulk_run_rows_run (run_id); deleted with the run (CASCADE)",
+    "bulk_runs.actor_id": "read with the shop: ix_bulk_runs_org_created, then filtered on the few runs left",
+    "bulk_runs.undone_by_id": ACTOR,
     "appointments.employee_id": "read with the shop: ix_appointments_org_id_employee_id (org_id, employee_id)",
     **{k: NEVER_DELETED for k in ("orders.converted_from_id", "orders.converted_order_id", "sales.coupon_id",
                                   "asset_product_conversions.reversed_by_id")},
