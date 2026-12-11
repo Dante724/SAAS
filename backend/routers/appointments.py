@@ -351,7 +351,7 @@ async def _appointment_to_order(bid: str, record: str, db: AsyncSession, current
             client_id = existing.id
         else:
             c = Client(org_id=current.org_id, name=b.client_name or "Appointment",
-                       phone=b.client_phone, source="appointment")
+                       phone=b.client_phone, created_from="appointment")
             db.add(c)
             await db.flush()
             client_id = c.id

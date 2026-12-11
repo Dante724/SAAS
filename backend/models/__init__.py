@@ -543,7 +543,14 @@ class Client(OrgScoped, Base):
     addr_region: Mapped[Optional[str]] = mapped_column(String(120))
     addr_postcode: Mapped[Optional[str]] = mapped_column(String(20))
     addr_country: Mapped[Optional[str]] = mapped_column(String(2))   # ISO 3166-1 alpha-2
-    source: Mapped[Optional[str]] = mapped_column(String(100))
+    source: Mapped[Optional[str]] = mapped_column(String(100))   # marketing source (lead_source list)
+    # mk01 (P3-06): how the record was made (call, appointment, a chat or inquiry channel). Kept apart
+    # from `source` so a channel never takes the place of where the customer heard of the shop.
+    created_from: Mapped[Optional[str]] = mapped_column(String(30))
+    # mk01 (P3-06): campaign (Campaigns list) and medium (cpc, email...: link tracking). Copied
+    # forward, never overwritten automatically once recorded (services/marketing_source).
+    campaign: Mapped[Optional[str]] = mapped_column(String(120))
+    medium: Mapped[Optional[str]] = mapped_column(String(60))
     # 144ja — contact birthday (ISO YYYY-MM-DD, string keeps sqlite/postgres identical).
     # Drives the Contacts-module birthday notification (Orderry parity).
     birthday: Mapped[Optional[str]] = mapped_column(String(10))
@@ -771,6 +778,11 @@ class Order(OrgScoped, Base):
     # Why a job was cancelled (a value from the "Cancellation reasons" directory), set when the
     # order enters a dropped-group status. Feeds the cancellations-by-reason report.
     cancel_reason: Mapped[Optional[str]] = mapped_column(String(120))
+    # mk01 (P3-06): marketing source/campaign/medium, copied from the inquiry or client when the
+    # job is made (db/marketing_carry) and never overwritten automatically.
+    source: Mapped[Optional[str]] = mapped_column(String(100))
+    campaign: Mapped[Optional[str]] = mapped_column(String(120))
+    medium: Mapped[Optional[str]] = mapped_column(String(60))
     # What the customer still owed when the job was dropped, written off so it isn't left as a
     # debt (balance due and the contact ledger both net it out). Back to 0 when reopened.
     written_off: Mapped[float] = mapped_column(Money(12, 2), default=0.0, server_default="0")
@@ -2986,7 +2998,11 @@ class Lead(OrgScoped, Base):
     name: Mapped[str] = mapped_column(String(200))             # contact name as given
     phone: Mapped[Optional[str]] = mapped_column(String(40))
     email: Mapped[Optional[str]] = mapped_column(String(200))
-    source: Mapped[str] = mapped_column(String(30), default="phone")  # phone|walk_in|whatsapp|instagram|web|other
+    source: Mapped[str] = mapped_column(String(30), default="phone")  # the CHANNEL: phone|walk_in|whatsapp|instagram|web|other
+    # mk01 (P3-06): where the customer heard of the shop (services/marketing_source)
+    marketing_source: Mapped[Optional[str]] = mapped_column(String(100))
+    campaign: Mapped[Optional[str]] = mapped_column(String(120))
+    medium: Mapped[Optional[str]] = mapped_column(String(60))
     inquiry: Mapped[Optional[str]] = mapped_column(Text)        # what they asked for
     status: Mapped[str] = mapped_column(String(20), default="new", index=True)  # new|in_progress|won|lost
     client_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("clients.id"), index=True)
@@ -3160,6 +3176,10 @@ class Sale(OrgScoped, Base):
     voided_at: Mapped[Optional[datetime]] = mapped_column(DateTime)   # deleted ("Delete sales"): kept, but reversed
     voided_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
     void_reason: Mapped[Optional[str]] = mapped_column(String(300))
+    # mk01 (P3-06): marketing source, copied from the client when the sale is made
+    source: Mapped[Optional[str]] = mapped_column(String(100))
+    campaign: Mapped[Optional[str]] = mapped_column(String(120))
+    medium: Mapped[Optional[str]] = mapped_column(String(60))
 
 
 class SaleLine(OrgScoped, Base):
