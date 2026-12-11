@@ -151,6 +151,8 @@ POST /api/mfa/enroll [staff]  # self-service: the caller's own two-factor setup
 # notifications
 # orders
 POST /api/orders/bulk [staff]  # inline assert_perm per bulk action (status, assign, delete...) + guard_editable per job
+POST /api/orders/bulk/preview [staff]  # read-only dry run of /api/orders/bulk: the same inline assert_perm per action, changes nothing
+POST /api/bulk-runs/{run_id}/undo [staff]  # own run or has_perm can_manage_settings, then _assert_bulk_perm (the run action's own rights); per job the single-job checks
 POST /api/orders/filters/saved [staff]  # personal filter; a shared one needs inline assert_perm can_manage_shared_filters
 DELETE /api/orders/filters/saved/{filter_id} [staff]  # own filter; a shared one needs inline assert_perm can_manage_shared_filters
 PATCH /api/orders/{order_id}/code [staff]  # inline _guard_order_access + _guard_editable (closed job needs can_edit_closed_ticket)

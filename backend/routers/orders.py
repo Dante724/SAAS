@@ -718,6 +718,177 @@ class BulkActionIn(BaseModel):
     value: Optional[str] = None
     reason: Optional[str] = None   # 144-G: archive reason; also the cancellation reason for set_status
     refund: bool = True            # 144-G: refund payments when bulk-archiving
+    silent: bool = False           # P2-02: change without messaging customers, this run only
+    confirm_count: Optional[int] = None   # P2-03: archiving more than 50 needs the count typed back
+
+
+async def _assert_bulk_perm(db, current, action: str) -> None:
+    """The rights of a bulk action: the same as doing it to one job, no new ones. Undo of a run
+    checks the same rights as the run itself."""
+    perm = {"assign": "can_assign_staff", "create_invoice": "can_create_invoices",
+            "group_invoice": "can_create_invoices", "set_priority": "can_create_tickets"}.get(action)
+    if perm:
+        await assert_perm(db, current, perm)
+    if action in ("archive", "restore"):
+        # F2: the same right as archiving or restoring one job. The hand-rolled role check here
+        # skipped anyone with no role, so a role-less invitee could bring deleted jobs back.
+        await assert_perm(db, current, "can_delete_orders")
+        if action == "archive":
+            await assert_perm(db, current, "can_delete_tickets")
+
+
+async def _bulk_value_label(db, current, data) -> Optional[str]:
+    """Check the bulk action's value up front (F3) and return it in words."""
+    if data.action == "set_status":
+        if not data.value:
+            raise HTTPException(400, "set_status requires a target status")
+        # Reject arbitrary strings: the target must be a real, active status for THIS org
+        # (or one of the built-in terminal keys the single path also accepts).
+        from backend.models import OrderStatus as _OS
+        _valid = dict((await db.execute(select(_OS.key, _OS.name).where(
+            _OS.org_id == current.org_id, _OS.active == True,  # noqa: E712
+            _OS.record_type.in_(("work_order", "estimate"))))).all())
+        if data.value not in _valid and data.value not in ("new", "done", "closed", "delivered"):
+            raise HTTPException(400, f"Unknown status '{data.value}'")
+        return _valid.get(data.value) or data.value
+    if data.action == "set_priority":
+        if data.value not in ("0", "1", "2"):
+            raise HTTPException(422, "Priority must be 0 (normal), 1 (high) or 2 (urgent, same day)")
+        return PRIORITY_NAMES[int(data.value)]
+    if data.action == "assign":
+        await _assert_listed(db, current.org_id, data.value, "display_in_assignees", "Assignee")
+        return (await db.execute(select(Employee.name).where(Employee.id == data.value))).scalar() \
+            if data.value else None
+    return None
+
+
+def _confirm_count_error(n: int) -> HTTPException:
+    return HTTPException(422, {"code": "confirm_count", "count": n,
+                               "message": f"Type {n} to confirm archiving {n} work orders."})
+
+
+@router.post("/bulk/preview")
+async def bulk_preview(
+    data: BulkActionIn,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    """P2-02: the dry run of a bulk action. Same rights and checks as the run, nothing changes:
+    how many jobs will change, which are skipped and why, and what the change sets off through
+    the notification rules ("This will text 38 customers")."""
+    if not data.order_ids:
+        raise HTTPException(400, "No orders selected")
+    ids = list(dict.fromkeys(data.order_ids))
+    await _assert_bulk_perm(db, current, data.action)
+    label = await _bulk_value_label(db, current, data)
+    return await _dry_run(db, current, data, ids, label)
+
+
+async def _dry_run(db, current, data, ids, label) -> dict:
+    """The preview's checks, read-only: shared by the preview route and the run's own record.
+
+    Each job meets the gates the run will: a status change runs _apply_status_change(check_only)
+    inside a savepoint that is always rolled back (transition rights, closing rights, money owed,
+    required comment, checklist, pending stock write-off…), and an archive runs _archive_checks
+    (credit notes, a card-reader charge, card money to refund on the reader, payments without a
+    refund). Only the jobs that pass count towards the messages it sets off."""
+    from backend.services import bulk_runs as _br
+    from backend.services import scoping as _scoping
+    opts = [selectinload(Order.client)]
+    if data.action == "set_status":
+        opts += [selectinload(Order.device), selectinload(Order.assigned_to),
+                 selectinload(Order.manager), selectinload(Order.lines)]
+        await _seed_pipelines_first(db, current.org_id)
+    loaded = {o.id: o for o in (await db.execute(
+        select(Order).where(Order.id.in_(ids), Order.org_id == current.org_id).options(*opts))).scalars().all()}
+    skipped, changing = [], []
+    refund_total, refund_jobs = 0.0, 0
+    for oid in ids:
+        o = loaded.get(oid)
+        if o is None or not await _scoping.can_view_order(db, current, o):
+            skipped.append({"id": oid, "reason": "Order not found"})
+            continue
+        why = _br.already(o, data.action, data.value, label)
+        if why is None and data.action in ("assign", "set_priority"):
+            try:
+                await _guard_editable(db, o, current)
+            except HTTPException as e:
+                why = _http_reason(e)
+        if why is None and data.action == "set_status":
+            why = "Archived: restore it first" if o.archived else await _status_refusal(db, current, o, data)
+        if why is None and data.action == "archive":
+            try:
+                _pays, net = await _archive_checks(db, current, o, data.refund)
+            except HTTPException as e:
+                why = _http_reason(e)
+            else:
+                if data.refund and net > 0:
+                    refund_total, refund_jobs = q2(refund_total + net), refund_jobs + 1
+        if why is None and data.action in ("create_invoice", "group_invoice"):
+            from backend.services.invoice_money import not_invoiceable
+            why = await not_invoiceable(db, o)
+            if why is None and data.action == "group_invoice" and not o.client_id:
+                why = "No customer on this job to group by"
+        if why:
+            skipped.append({"id": oid, "reason": why})
+        else:
+            changing.append(o)
+    if data.action == "set_status" and changing:
+        # the rolled-back savepoints expired what they touched: read the passing jobs afresh
+        fresh = {o.id: o for o in (await db.execute(
+            select(Order).where(Order.id.in_([o.id for o in changing]))
+            .options(selectinload(Order.client)).execution_options(populate_existing=True))).scalars().all()}
+        changing = [fresh[o.id] for o in changing if o.id in fresh]
+    messages = await _br.predict_messages(db, current.org_id, changing, data.action, data.value)
+    if data.silent:
+        messages = {**messages, "suppressed": True,
+                    "text": "No customer messages will be sent." if messages["customers"] else ""}
+    refund = None
+    if refund_total > 0:
+        # Money given back can't be taken back by undo (no undo for money), so the run says so.
+        fmt = await _org_fmt(db, current.org_id)
+        refund = {"amount": refund_total, "jobs": refund_jobs,
+                  "text": f"This will refund {fmt(refund_total)} on {refund_jobs} "
+                          f"job{'' if refund_jobs == 1 else 's'}. Undo won't reverse refunds"}
+    return {"action": data.action, "label": label, "total": len(ids), "will_change": len(changing),
+            "skipped": skipped, "skipped_by_reason": _br.by_reason(skipped),
+            "summary": _br.summary(len(changing), skipped), "messages": messages, "refund": refund,
+            "undoable": data.action in _br.UNDOABLE and refund is None,
+            "needs_confirm_count": _br.needs_confirm_count(data.action, len(ids))}
+
+
+class _DryRunPassed(Exception):
+    """Ends a check-only savepoint by rolling it back once the gates have passed."""
+
+
+async def _status_refusal(db, current, order, data) -> Optional[str]:
+    """Why the run's status change would be refused on this job, or None. The check runs every
+    gate of the real change in a savepoint that is always rolled back (the check bills running
+    timers and takes row locks, as the real close would): nothing it touches is kept."""
+    oid = order.id     # the rollback expires the order
+    try:
+        async with db.begin_nested():
+            await _apply_status_change(db, current, order, data.value, note="Bulk update",
+                                       reason=data.reason, check_only=True)
+            raise _DryRunPassed()
+    except _DryRunPassed:
+        return None
+    except HTTPException as e:
+        return _http_reason(e)
+    except Exception:  # noqa: BLE001 — one job that can't be checked must not sink the preview
+        logging.getLogger("tekly").exception("bulk preview: order %s could not be checked", oid)
+        return "Couldn't be checked, so it would be left as it is"
+
+
+async def _seed_pipelines_first(db, org_id: str) -> None:
+    """A shop with no work-order or estimate pipeline yet gets the default one now, as its first
+    board load would: seeding commits, which must not happen inside a check's savepoint."""
+    from backend.models import OrderStatus
+    have = {rt for (rt,) in (await db.execute(select(OrderStatus.record_type).where(
+        OrderStatus.org_id == org_id, OrderStatus.record_type.in_(("work_order", "estimate"))).distinct()))}
+    if have != {"work_order", "estimate"}:
+        from backend.routers.statuses import ensure_seeded
+        await ensure_seeded(db, org_id)
 
 
 def _http_reason(e: HTTPException) -> str:
@@ -756,6 +927,7 @@ async def _bulk_one(db, current, oid: str, skipped: list, fn, *, own_commit: boo
 @router.post("/bulk")
 async def bulk_action(
     data: BulkActionIn,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
@@ -763,41 +935,122 @@ async def bulk_action(
         raise HTTPException(400, "No orders selected")
     ids = list(dict.fromkeys(data.order_ids))     # the same job twice is one job
     # Bulk actions need the same permission as doing it to one order.
-    _bulk_perm = {"assign": "can_assign_staff", "create_invoice": "can_create_invoices",
-                  "group_invoice": "can_create_invoices"}.get(data.action)
-    if _bulk_perm:
-        await assert_perm(db, current, _bulk_perm)
+    await _assert_bulk_perm(db, current, data.action)
+    label = await _bulk_value_label(db, current, data)
+    from backend.services import bulk_runs as _br
+    if _br.needs_confirm_count(data.action, len(ids)) and data.confirm_count != len(ids):
+        raise _confirm_count_error(len(ids))
+    # P2-02: a retried run (double tap, a phone timeout) with the same Idempotency-Key gets the
+    # first run's answer instead of running again.
+    from backend.services.idempotency import idem_begin
+    claim = await idem_begin(db, current.org_id, request, "orders.bulk")
+    if claim.replay is not None:
+        return claim.replay
+    try:
+        with _br.silenced(data.silent), _br.budgeted() as budget:
+            out = await _bulk_run(db, current, data, ids, label, budget)
+    except BaseException:
+        await claim.release(db)
+        raise
+    await claim.finish(db, out)
+    return out
 
-    label = None
-    if data.action in ("archive", "restore"):
-        # F2: the same right as archiving or restoring one job. The hand-rolled role check here
-        # skipped anyone with no role, so a role-less invitee could bring deleted jobs back.
-        await assert_perm(db, current, "can_delete_orders")
-        if data.action == "archive":
-            await assert_perm(db, current, "can_delete_tickets")
-    elif data.action == "set_status":
-        if not data.value:
-            raise HTTPException(400, "set_status requires a target status")
-        # Reject arbitrary strings: the target must be a real, active status for THIS org
-        # (or one of the built-in terminal keys the single path also accepts).
-        from backend.models import OrderStatus as _OS
-        _valid = dict((await db.execute(select(_OS.key, _OS.name).where(
-            _OS.org_id == current.org_id, _OS.active == True,  # noqa: E712
-            _OS.record_type.in_(("work_order", "estimate"))))).all())
-        if data.value not in _valid and data.value not in ("new", "done", "closed", "delivered"):
-            raise HTTPException(400, f"Unknown status '{data.value}'")
-        label = _valid.get(data.value) or data.value
-    # F3: the single-job rules, checked once up front
-    elif data.action == "set_priority":
-        await assert_perm(db, current, "can_create_tickets")
-        if data.value not in ("0", "1", "2"):
-            raise HTTPException(422, "Priority must be 0 (normal), 1 (high) or 2 (urgent, same day)")
-        label = PRIORITY_NAMES[int(data.value)]
-    elif data.action == "assign":
-        await _assert_listed(db, current.org_id, data.value, "display_in_assignees", "Assignee")
-        label = (await db.execute(select(Employee.name).where(Employee.id == data.value))).scalar() \
-            if data.value else None
 
+async def _bulk_run(db, current, data, ids, label, budget) -> dict:
+    from backend.core.middleware import request_id_var
+    from backend.models import BulkRun, BulkRunRow
+    from backend.services import bulk_runs as _br
+    from backend.services import scoping as _scoping
+    # A job that already has the value (or, for a status change, is archived) is skipped up front,
+    # as the preview said, so "38 changed" means 38 jobs really changed. Only jobs this person can
+    # see are judged here; the rest go on to the per-job path, which reports them "not found".
+    # Every other refusal the preview found is met again, job by job, by the action itself.
+    dry = await _dry_run(db, current, data, ids, label)
+    preview = {k: dry[k] for k in ("summary", "will_change", "skipped_by_reason", "messages", "refund")}
+    before = {o.id: o for o in (await db.execute(
+        select(Order).where(Order.id.in_(ids), Order.org_id == current.org_id))).scalars().all()}
+    pre_skipped, todo = [], []
+    for oid in ids:
+        o = before.get(oid)
+        why = None
+        if o is not None and await _scoping.can_view_order(db, current, o):
+            why = _br.already(o, data.action, data.value, label)
+            if why is None and data.action == "set_status" and o.archived:
+                why = "Archived: restore it first"
+        if why:
+            pre_skipped.append({"id": oid, "reason": why})
+        else:
+            todo.append(oid)
+
+    # The run record goes in first, "running", and each job's row is saved in that job's own
+    # commit: a run that stops midway (a crash, a timeout) still leaves a record that undoes the
+    # jobs it changed. Money given back (an archive's refunds) can't be undone, so such a run is
+    # never undoable.
+    now = now_utc()
+    undoable = data.action in _br.UNDOABLE and dry["refund"] is None
+    run = BulkRun(org_id=current.org_id, actor_id=current.id, kind="bulk", status="running", entity_type="order",
+                  action=data.action, value=(data.value or None) and str(data.value)[:100],
+                  label=(label or None) and str(label)[:200], reason=(data.reason or None) and data.reason[:500],
+                  request_id=request_id_var.get(), total_count=len(ids), done_count=0, skipped_count=0,
+                  preview=preview, silent=bool(data.silent), undoable=undoable,
+                  undo_until=now + _br.UNDO_WINDOW if undoable else None, created_at=now)
+    db.add(run)
+    await db.flush()
+    run_id = run.id
+    await db.commit()
+    new_value = _br.target_of(data.action, data.value) if data.action in _br.UNDOABLE else None
+    # The undo value of each job is read inside its own step, under the job's row lock, just
+    # before it changes (P2-02): a change made meanwhile is never undone over.
+    old: dict = {}
+
+    def row_done(oid):
+        db.add(BulkRunRow(org_id=current.org_id, run_id=run_id, entity_id=oid, old_value=old.get(oid),
+                          new_value=new_value, outcome="done"))
+    refunded: dict = {}
+    out = await _bulk_apply(db, current, data, todo, label, old, row_done, refunded)
+    skipped = pre_skipped + out["skipped"]
+    done = out.pop("_done")
+    out["skipped"] = skipped
+    if pre_skipped and "message" in out:
+        out["message"] = out["message"].split(", skipped")[0] + f", skipped {len(skipped)}"
+    out["updated"] = out["updated"] if data.action == "group_invoice" else len(done)
+
+    # The skipped rows, the run's totals, its summary line and its one webhook, together.
+    from backend.services.webhooks import emit_event
+    for s_ in skipped:
+        db.add(BulkRunRow(org_id=current.org_id, run_id=run_id, entity_id=str(s_["id"])[:64],
+                          outcome="skipped", reason=(s_["reason"] or "")[:300]))
+    run = (await db.execute(select(BulkRun).where(BulkRun.id == run_id)
+                            .execution_options(populate_existing=True))).scalar_one()
+    money = q2(sum(refunded.values()))
+    if money > 0:     # paid between the preview and the run: still no undo for money
+        run.preview = {**preview, "refunded": money}
+    run.undoable = undoable and bool(done) and money <= 0
+    run.undo_until = run.undo_until if run.undoable else None
+    run.done_count, run.skipped_count, run.status = len(done), len(skipped), "done"
+    # F1/F5: exactly one summary line per run, in its own transaction after the jobs, so it is
+    # written even when some of them failed.
+    from backend.services.bulk_log import record_bulk
+    await record_bulk(db, org_id=current.org_id, actor_id=current.id, action=data.action, done=done,
+                      skipped=skipped, value=data.value, label=label, batch_id=run_id,
+                      reason=(data.reason or "Bulk delete").strip() if data.action == "archive" else data.reason)
+    await emit_event(db, current.org_id, "bulk.completed", {
+        "run_id": run_id, "entity_type": "order", "action": data.action, "value": data.value,
+        "count": len(done), "skipped_count": len(skipped), "ids": done,
+        "events_dropped": budget["dropped"]})
+    undo_until = run.undo_until.isoformat() if run.undo_until else None
+    final_undoable = run.undoable
+    await db.commit()
+    out.update(run_id=run_id, undoable=final_undoable, undo_until=undo_until)
+    return out
+
+
+async def _bulk_apply(db, current, data, ids, label, olds: Optional[dict] = None,
+                      row_done=None, refunded: Optional[dict] = None) -> dict:
+    """Carry the action out on each job (F5: one failure doesn't stop or undo the rest).
+
+    row_done(oid) adds the job's bulk_run_rows row inside the job's own transaction, so it is
+    saved (or rolled back) with the job. refunded collects what an archive gave back per job."""
     done, skipped = [], []
     if data.action in ("archive", "restore", "set_status"):
         # 144-G / 144-P5: each job goes through the single-order helper, so refunds, commission
@@ -806,8 +1059,19 @@ async def bulk_action(
         reason = (data.reason or "Bulk delete").strip()
 
         async def one(oid):
+            if olds is not None:
+                from backend.services.bulk_runs import value_of
+                locked = (await db.execute(select(Order).where(
+                    Order.id == oid, Order.org_id == current.org_id).with_for_update()
+                    .execution_options(populate_existing=True))).scalar_one_or_none()
+                if locked is not None:
+                    olds[oid] = value_of(locked, data.action)
+            if row_done is not None:
+                row_done(oid)        # committed by the helper below, with the job
             if data.action == "archive":
-                await _archive_order(db, current, oid, reason, data.refund)
+                res = await _archive_order(db, current, oid, reason, data.refund)
+                if refunded is not None:
+                    refunded[oid] = float(res.get("refunded") or 0)
             elif data.action == "restore":
                 await _restore_order(db, current, oid)
             else:
@@ -832,19 +1096,13 @@ async def bulk_action(
             msg += f", skipped {len(skipped)}"
         out = {"ok": True, "updated": n, "skipped": skipped, "message": msg}
     else:
-        out = await _bulk_in_one_transaction(db, current, data, ids, done, skipped)
-
-    # F1/F5: exactly one summary line per run, in its own transaction after the jobs, so it is
-    # written even when some of them failed.
-    from backend.services.bulk_log import record_bulk
-    await record_bulk(db, org_id=current.org_id, actor_id=current.id, action=data.action, done=done,
-                      skipped=skipped, value=data.value, label=label,
-                      reason=(data.reason or "Bulk delete").strip() if data.action == "archive" else data.reason)
-    await db.commit()
+        out = await _bulk_in_one_transaction(db, current, data, ids, done, skipped, olds, row_done)
+    out["_done"] = done
     return out
 
 
-async def _bulk_in_one_transaction(db, current, data, ids, done: list, skipped: list) -> dict:
+async def _bulk_in_one_transaction(db, current, data, ids, done: list, skipped: list,
+                                   olds: Optional[dict] = None, row_done=None) -> dict:
     """Assign, priority and invoices: each job in a savepoint, one commit for the run."""
     loaded = {o.id: o for o in (await db.execute(
         select(Order).where(Order.id.in_(ids), Order.org_id == current.org_id)
@@ -898,6 +1156,9 @@ async def _bulk_in_one_transaction(db, current, data, ids, done: list, skipped: 
                 if await _bulk_one(db, current, grp[0].id, failed, group, own_commit=False):
                     done.extend(o.id for o in grp)
                     made += 1
+                    for o in grp:
+                        if row_done is not None:
+                            row_done(o.id)
                 else:
                     skipped.extend({"id": o.id, "reason": failed[0]["reason"]} for o in grp)
             await db.commit()
@@ -911,6 +1172,10 @@ async def _bulk_in_one_transaction(db, current, data, ids, done: list, skipped: 
 
     async def one(o):
         if data.action in ("assign", "set_priority"):
+            if olds is not None:   # P2-02: the undo value, read under the job's row lock
+                from backend.services.bulk_runs import value_of
+                await db.refresh(o, with_for_update=True)
+                olds[o.id] = value_of(o, data.action)
             await _guard_editable(db, o, current)    # a closed job changes as it would on its own
         if data.action == "assign":
             new = data.value or None
@@ -926,6 +1191,8 @@ async def _bulk_in_one_transaction(db, current, data, ids, done: list, skipped: 
     for o in orders:
         if await _bulk_one(db, current, o.id, skipped, lambda o=o: one(o), own_commit=False):
             done.append(o.id)
+            if row_done is not None:
+                row_done(o.id)      # saved by the run's one commit below, with the jobs
     await db.commit()
     assigned = [o for o in orders if o.id in changed and o.id in done]
     if assigned and data.value and data.value != current.id:
@@ -3992,6 +4259,52 @@ async def order_reservations(
     return {"items": out}
 
 
+async def _archive_checks(db, current, order, do_refund):
+    """The refusals of archiving one job, changing nothing (the bulk preview runs them too).
+    Returns (the cash/card payments to give back, the net amount refundable)."""
+    from backend.models import Payment
+
+    # Issued credit notes on this order's invoices put credit on the client's ledger; archiving
+    # zeroes the order's charge, so leaving them would hand the client phantom credit. They are
+    # canceled first, the same rule as deleting an invoice.
+    from backend.models import CreditNote, Invoice as _Inv, InvoiceOrder as _IO
+    _inv_ids = select(_Inv.id).where(_Inv.org_id == current.org_id, (_Inv.order_id == order.id) | _Inv.id.in_(
+        select(_IO.invoice_id).where(_IO.order_id == order.id)))
+    _notes = (await db.execute(select(CreditNote.number).where(
+        CreditNote.invoice_id.in_(_inv_ids), CreditNote.status == "issued"))).scalars().all()
+    if _notes:
+        raise HTTPException(409, f"This order's invoice has issued credit notes ({', '.join(sorted(_notes))}). "
+                                 "Cancel them first, then archive the order.")
+    # Card money taken on a reader goes back on the reader (Card reader payments › Refund), not as
+    # a cash refund here — booking it here too would let the reader refund it a second time.
+    from backend.services.order_money import reader_charge_in_flight, unrefunded_reader_money
+    if await reader_charge_in_flight(db, order.id):
+        raise HTTPException(409, "A card reader charge for this order is still in progress. "
+                                 "Finish or cancel it on the reader first.")
+    if do_refund and await unrefunded_reader_money(db, order.id) > 0:
+        raise HTTPException(409, "This order was paid on a card reader. Refund the card payment on the "
+                                 "reader first (Card reader payments › Refund), then archive the order.")
+
+    # A3: deletion dependency chain — never orphan money. Compute net unrefunded
+    # payments first; if there is money on the order and the caller did not ask to
+    # refund it, block with a clear message instead of silently detaching it.
+    # Only real cash/card payments are refundable here — payments settled on the client's own
+    # balance (method="balance") never put cash in the till, so refunding them as cash would hand
+    # the customer money they never paid. (Those settle by reversing the ledger, handled elsewhere.)
+    # FIN-09: gift-card money isn't refunded as cash either: it goes back to the card (below).
+    _pays = (await db.execute(select(Payment).where(
+        Payment.order_id == order.id, Payment.kind.in_(["payment", "prepayment"]),
+        Payment.method.notin_(("balance", "gift_card"))))).scalars().all()
+    _refunded_already = (await db.execute(select(func.coalesce(func.sum(Payment.amount), 0.0)).where(
+        Payment.order_id == order.id, Payment.kind == "refund",
+        func.coalesce(Payment.method, "") != "gift_card"))).scalar() or 0.0
+    _net = q2(sum(p.amount for p in _pays) - abs(_refunded_already))
+    if _net > 0 and not do_refund:
+        raise HTTPException(409, "This order has payments on it. Delete with refund, "
+                                 "or void the payments first.")
+    return _pays, _net
+
+
 async def _archive_order(db, current, order_id, reason, do_refund):
     # Row lock (B1): two archive-with-refund requests at once both saw the same unrefunded
     # balance and refunded it twice.
@@ -4005,45 +4318,7 @@ async def _archive_order(db, current, order_id, reason, do_refund):
         raise HTTPException(400, "Order is already archived")
 
     from backend.models import Account, Payment
-
-    # Issued credit notes on this order's invoices put credit on the client's ledger; archiving
-    # zeroes the order's charge, so leaving them would hand the client phantom credit. They are
-    # canceled first, the same rule as deleting an invoice.
-    from backend.models import CreditNote, Invoice as _Inv, InvoiceOrder as _IO
-    _inv_ids = select(_Inv.id).where(_Inv.org_id == current.org_id, (_Inv.order_id == order_id) | _Inv.id.in_(
-        select(_IO.invoice_id).where(_IO.order_id == order_id)))
-    _notes = (await db.execute(select(CreditNote.number).where(
-        CreditNote.invoice_id.in_(_inv_ids), CreditNote.status == "issued"))).scalars().all()
-    if _notes:
-        raise HTTPException(409, f"This order's invoice has issued credit notes ({', '.join(sorted(_notes))}). "
-                                 "Cancel them first, then archive the order.")
-    # Card money taken on a reader goes back on the reader (Card reader payments › Refund), not as
-    # a cash refund here — booking it here too would let the reader refund it a second time.
-    from backend.services.order_money import reader_charge_in_flight, unrefunded_reader_money
-    if await reader_charge_in_flight(db, order_id):
-        raise HTTPException(409, "A card reader charge for this order is still in progress. "
-                                 "Finish or cancel it on the reader first.")
-    if do_refund and await unrefunded_reader_money(db, order_id) > 0:
-        raise HTTPException(409, "This order was paid on a card reader. Refund the card payment on the "
-                                 "reader first (Card reader payments › Refund), then archive the order.")
-
-    # A3: deletion dependency chain — never orphan money. Compute net unrefunded
-    # payments first; if there is money on the order and the caller did not ask to
-    # refund it, block with a clear message instead of silently detaching it.
-    # Only real cash/card payments are refundable here — payments settled on the client's own
-    # balance (method="balance") never put cash in the till, so refunding them as cash would hand
-    # the customer money they never paid. (Those settle by reversing the ledger, handled elsewhere.)
-    # FIN-09: gift-card money isn't refunded as cash either: it goes back to the card (below).
-    _pays = (await db.execute(select(Payment).where(
-        Payment.order_id == order_id, Payment.kind.in_(["payment", "prepayment"]),
-        Payment.method.notin_(("balance", "gift_card"))))).scalars().all()
-    _refunded_already = (await db.execute(select(func.coalesce(func.sum(Payment.amount), 0.0)).where(
-        Payment.order_id == order_id, Payment.kind == "refund",
-        func.coalesce(Payment.method, "") != "gift_card"))).scalar() or 0.0
-    _net = q2(sum(p.amount for p in _pays) - abs(_refunded_already))
-    if _net > 0 and not do_refund:
-        raise HTTPException(409, "This order has payments on it. Delete with refund, "
-                                 "or void the payments first.")
+    _pays, _net = await _archive_checks(db, current, order, do_refund)
 
     refunded = 0.0
     refunds_by_account: list = []

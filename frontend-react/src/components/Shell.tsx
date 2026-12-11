@@ -150,6 +150,7 @@ const NAV_GROUPS: { name: string; items: NavItem[] }[] = [
     { to: "/reports", i: "analytics", l: "Reports" },
   ] },
   { name: "Admin", items: [
+    { to: "/activity", i: "history", l: "Activity log" },
     { to: "/settings", i: "settings", l: "Settings" },
   ] },
 ];
