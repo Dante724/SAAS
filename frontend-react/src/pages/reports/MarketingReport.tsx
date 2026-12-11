@@ -27,8 +27,11 @@ export function profitCell(c: { profit?: number | null }, locked: string | null)
   return <span className={c.profit < 0 ? "text-rose-600" : "text-ink-primary"}>{money(c.profit)}</span>;
 }
 
+export const SPEND_LOCKED = "Needs the Record expenses right";
+
 export default function MarketingReport({ locs }: { locs: { id: string; name: string }[] }) {
   const { can } = useMe();
+  const mayAddSpend = can("can_create_expenses");
   const [from, setFrom] = useState(firstOfMonth());
   const [to, setTo] = useState(iso(new Date()));
   const [locId, setLocId] = useState("");
@@ -60,7 +63,9 @@ export default function MarketingReport({ locs }: { locs: { id: string; name: st
   return (
     <div className="space-y-4">
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm p-3.5 flex items-center gap-2 flex-wrap text-xs">
-        <button type="button" onClick={() => setSpendOpen(true)} className={buttonClass("primary", "sm")}><M n="add" c="text-sm" />Add spend</button>
+        <button type="button" onClick={() => setSpendOpen(true)} disabled={!mayAddSpend} title={mayAddSpend ? undefined : SPEND_LOCKED}
+          className={buttonClass("primary", "sm")}><M n="add" c="text-sm" />Add spend</button>
+        {!mayAddSpend && <span className="text-[11px] text-ink-tertiary">{SPEND_LOCKED}</span>}
         <div className="ml-auto flex items-center gap-2 flex-wrap">
           {locs.length > 1 && (
             <TeklySelect aria-label="Location" value={locId} onChange={(e) => setLocId(e.target.value)} className={inp}>
@@ -81,7 +86,7 @@ export default function MarketingReport({ locs }: { locs: { id: string; name: st
         <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
           <div className="p-3.5 border-b border-slate-100 flex items-baseline justify-between gap-3">
             <h3 className="text-sm font-bold text-ink-primary">Where your paying customers came from</h3>
-            <p className="text-[11px] text-ink-tertiary">Jobs finished and counter sales in the period, as in Job profitability</p>
+            <p className="text-[11px] text-ink-tertiary">Jobs finished in the period, as in Job profitability</p>
           </div>
           <table className="w-full text-left border-collapse text-xs">
             <thead><tr className={theadRowClass}>
@@ -89,7 +94,7 @@ export default function MarketingReport({ locs }: { locs: { id: string; name: st
               <th className={`py-3 px-4 text-right ${locked ? "text-ink-tertiary" : ""}`} title={locked || undefined}>
                 Profit{locked && <span className="ml-1 font-normal">({locked})</span>}
               </th>
-              <th className="py-3 px-4 text-right">Spend</th><th className="py-3 px-4 text-right">Cost per job</th>
+              <th className="py-3 px-4 text-right">Spend</th><th className="py-3 px-4 text-right">Cost per paying job</th>
             </tr></thead>
             <tbody className="divide-y divide-slate-100 font-medium text-ink-secondary">
               {rep.sources.length === 0 && <tr><td colSpan={6} className="py-8 px-4 text-center text-ink-tertiary">No paid jobs or spend in this period.</td></tr>}
@@ -121,7 +126,7 @@ export default function MarketingReport({ locs }: { locs: { id: string; name: st
           </table>
         </div>
       )}
-      {spendOpen && <SpendDrawer from={from} to={to} onClose={() => setSpendOpen(false)} onChanged={load} canDelete={can("can_view_cashflow")} />}
+      {spendOpen && <SpendDrawer from={from} to={to} onClose={() => setSpendOpen(false)} onChanged={load} canDelete={mayAddSpend} />}
     </div>
   );
 }
@@ -157,7 +162,7 @@ function SpendDrawer({ from, to, onClose, onChanged, canDelete }: { from: string
           <button aria-label="Close" onClick={onClose} className="w-7 h-7 rounded-lg hover:bg-slate-100 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button>
         </div>
         <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
-          <p className="text-ink-tertiary">What you paid for ads and promotions each month. It gives the cost per job in the report.</p>
+          <p className="text-ink-tertiary">What you paid for ads and promotions each month. It gives the cost per paying job in the report.</p>
           <div className="grid grid-cols-2 gap-3">
             <label className="space-y-1"><span className="font-medium text-ink-secondary">Month</span>
               <input type="month" aria-label="Month" value={f.month} onChange={(e) => setF({ ...f, month: e.target.value })} className={`${inp} w-full`} /></label>

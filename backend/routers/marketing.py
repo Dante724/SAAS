@@ -129,6 +129,7 @@ async def put_settings(data: SettingsIn, db: AsyncSession = Depends(get_db),
 
 # ── P3-08: the Marketing report and campaign spend ───────────────────────────
 REPORT_PERM = "can_view_cashflow"     # the same right as Reports > Job profitability
+SPEND_PERM = "can_create_expenses"    # "Record expenses": adding or removing what was spent
 
 
 @router.get("/report")
@@ -143,13 +144,14 @@ async def marketing_report(
     from backend.services.auth import check_location_access, has_perm
     from backend.services.dates import shop_tzname
     from backend.services.redact import can_see_costs
-    df, dt = _report_window(date_from, date_to, await shop_tzname(db, current.org_id, location_id))
+    tz = await shop_tzname(db, current.org_id, location_id)
+    df, dt = _report_window(date_from, date_to, tz)
     allow = await _allowed_for(db, current)
     _require_some(allow)
     if location_id:
         await check_location_access(db, current, location_id)
     show = await has_perm(db, current, "can_see_profit") and await can_see_costs(db, current)
-    return await rep.build(db, current.org_id, df, dt, location_id=location_id, allowed_locations=allow,
+    return await rep.build(db, current.org_id, df, dt, tz=tz, location_id=location_id, allowed_locations=allow,
                            show_profit=show)
 
 
@@ -172,13 +174,14 @@ async def list_spend(date_from: Optional[str] = None, date_to: Optional[str] = N
     from backend.routers.reports import _report_window
     from backend.services import marketing_report as rep
     from backend.services.dates import shop_tzname
-    df, dt = _report_window(date_from, date_to, await shop_tzname(db, current.org_id, None))
-    return {"items": [_ser_spend(s) for s in await rep.spend_in(db, current.org_id, df, dt)]}
+    tz = await shop_tzname(db, current.org_id, None)
+    df, dt = _report_window(date_from, date_to, tz)
+    return {"items": [_ser_spend(s) for s in await rep.spend_in(db, current.org_id, df, dt, tz)]}
 
 
 @router.post("/spend", status_code=201)
 async def add_spend(data: SpendIn, db: AsyncSession = Depends(get_db),
-                    current: Employee = Depends(require_perm(REPORT_PERM))):
+                    current: Employee = Depends(require_perm(SPEND_PERM))):
     """What the shop spent on a source (and campaign) in a month."""
     from datetime import date as _date
     from decimal import Decimal
@@ -201,7 +204,7 @@ async def add_spend(data: SpendIn, db: AsyncSession = Depends(get_db),
 
 @router.delete("/spend/{spend_id}")
 async def delete_spend(spend_id: str, db: AsyncSession = Depends(get_db),
-                       current: Employee = Depends(require_perm(REPORT_PERM))):
+                       current: Employee = Depends(require_perm(SPEND_PERM))):
     from backend.models import MarketingSpend
     from backend.services.owned import get_owned_or_404
     row = await get_owned_or_404(db, MarketingSpend, spend_id, current.org_id, "Spend entry")

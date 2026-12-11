@@ -3,7 +3,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import MarketingReport, { type MarketingData } from "./MarketingReport";
+const perms = { expenses: true };
+vi.mock("../../context/Me", async (orig) => {
+  const real: any = await orig();
+  return { ...real, useMe: () => ({ ...real.useMe?.(), can: (c: string) => (c === "can_create_expenses" ? perms.expenses : true) }) };
+});
+import MarketingReport, { SPEND_LOCKED, type MarketingData } from "./MarketingReport";
 
 const data = (locked: string | null = null): MarketingData => ({
   profit_locked: locked,
@@ -29,7 +34,7 @@ function serve(rep: MarketingData) {
     return { ok: true, status: 200, statusText: "", headers: new Headers({ "content-type": "application/json" }), json: async () => json, text: async () => JSON.stringify(json) } as Response;
   }));
 }
-beforeEach(() => serve(data()));
+beforeEach(() => { perms.expenses = true; serve(data()); });
 afterEach(() => vi.unstubAllGlobals());
 
 describe("MarketingReport", () => {
@@ -57,6 +62,13 @@ describe("MarketingReport", () => {
     const yelp = screen.getByText("Yelp").closest("tr")!;
     expect(within(yelp).getAllByRole("cell")[3]).toHaveTextContent("—");
     expect(screen.queryByText("$110")).toBeNull();
+  });
+
+  it("greys Add spend with the reason without Record expenses", async () => {
+    perms.expenses = false;
+    render(<MarketingReport locs={[]} />);
+    expect(await screen.findByRole("button", { name: "Add spend" })).toBeDisabled();
+    expect(screen.getByText(SPEND_LOCKED)).toBeInTheDocument();
   });
 
   it("adds spend for a month, source and campaign", async () => {
