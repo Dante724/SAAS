@@ -10,7 +10,7 @@ import { saveFailed } from "../../lib/notice";
 
 export type PartArrival = {
   alert: { id: string; parts: string; created_at?: string | null } | null;
-  offer?: { text: string; can_send: boolean; reason: string | null };
+  offer?: { text: string; can_send: boolean; channel?: "sms" | "email" | null; reason: string | null };
 };
 
 /** The job's live "part arrived" alert, if any. Loaded again when `refreshKey` changes (the job's status:
@@ -76,6 +76,8 @@ export function PartArrivedBanner({ data, onDone, onFlash }: {
     finally { setBusy(null); }
   };
   const canSend = !!offer?.can_send;
+  // Text first; email when texting can't reach the customer. Greyed: the neutral label and the reason.
+  const label = !canSend ? "Send to the customer" : offer?.channel === "email" ? "Email the customer" : "Text the customer";
   return (
     <div role="region" aria-label="Part arrived" className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-3 space-y-2">
       <p className="flex items-center gap-1.5 text-xs font-semibold text-emerald-900">
@@ -88,7 +90,7 @@ export function PartArrivedBanner({ data, onDone, onFlash }: {
         {offer && (
           <button type="button" onClick={send} disabled={!canSend || !!busy} title={canSend ? undefined : offer.reason || undefined}
             className={buttonClass("primary", "md")}>
-            <M n="sms" c="text-xs" />{busy === "text" ? "Sending…" : "Text the customer"}
+            <M n={offer.channel === "email" && canSend ? "mail" : "sms"} c="text-xs" />{busy === "text" ? "Sending…" : label}
           </button>
         )}
         <button type="button" onClick={dismiss} disabled={!!busy} className={buttonClass("secondary", "md")}>Got it</button>

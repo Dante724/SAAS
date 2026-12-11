@@ -46,14 +46,19 @@ describe("PartArrivedBanner", () => {
     expect(onFlash).toHaveBeenCalledWith("Sent by text to the customer.", undefined);
   });
 
-  it("greys the text button with the reason when texting isn't connected", async () => {
-    const reason = "Texting isn't set up. Connect it in Settings → Integrations.";
-    render(<PartArrivedBanner data={{ ...ready, offer: { text: TEXT, can_send: false, reason } }} onDone={() => {}} />);
-    const send = screen.getByRole("button", { name: /Text the customer/ }) as HTMLButtonElement;
+  it("greys the send button with the reason when the shop has no texts or email", async () => {
+    const reason = "Texts and emails aren't set up. Connect one in Settings → Integrations.";
+    render(<PartArrivedBanner data={{ ...ready, offer: { text: TEXT, can_send: false, channel: null, reason } }} onDone={() => {}} />);
+    const send = screen.getByRole("button", { name: /Send to the customer/ }) as HTMLButtonElement;
     expect(send.disabled).toBe(true);
     expect(send.title).toBe(reason);
     expect(screen.getByText(reason)).toBeTruthy();                // said in words, not only on hover
     expect((screen.getByRole("button", { name: "Got it" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("says Email when the message will go by email", () => {
+    render(<PartArrivedBanner data={{ ...ready, offer: { text: TEXT, can_send: true, channel: "email", reason: null } }} onDone={() => {}} />);
+    expect(screen.getByRole("button", { name: /Email the customer/ })).toBeTruthy();
   });
 
   it("Got it clears the alert", async () => {

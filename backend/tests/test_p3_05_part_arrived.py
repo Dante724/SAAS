@@ -45,9 +45,16 @@ async def _tech(client, h, name="Tech"):
 
 
 async def _job(client, h, loc, pid, *, qty=1, status="waiting_parts", assignee=None, manager=None,
-               phone="+15550123"):
+               phone="+15550123", email=None, texts_ok=None):
     """A job for an iPhone 14 with `qty` of the product on it and none in stock (pending)."""
-    cid = (await client.post("/api/clients", json={"name": "Dana", "phone": phone}, headers=h)).json()["id"]
+    cl = {"name": "Dana", "phone": phone}
+    if email:
+        cl["email"] = email
+    if texts_ok is not None:
+        cl["consent_phone"] = texts_ok
+    r = await client.post("/api/clients", json=cl, headers=h)
+    assert r.status_code in (200, 201), r.text
+    cid = r.json()["id"]
     body = {"client_id": cid, "location_id": loc, "complaint": "cracked screen",
             "asset_brand": "Apple", "asset_model": "iPhone 14",
             "lines": [{"line_type": "part", "kind": "product", "ref_id": pid, "description": "iPhone 13 screen",
@@ -327,21 +334,75 @@ async def test_one_tap_sends_the_ready_made_text(client, tenant, db, twilio):
     assert len(twilio.sent) == 1 and "has arrived" in twilio.sent[0]["Body"]
     assert await _flags(client, tenant, oid) == {}                 # acted on
     a = (await _alerts(db, oid))[0]
-    assert a.cleared_how == "texted"
+    assert a.cleared_how == "sent"
 
 
-async def test_text_button_is_greyed_when_texting_is_not_set_up(client, tenant, db, monkeypatch):
+async def test_no_integration_at_all_greys_the_button_with_the_reason(client, tenant, db, monkeypatch):
+    monkeypatch.setattr(settings, "TWILIO_ACCOUNT_SID", "")
+    monkeypatch.setattr(settings, "TWILIO_AUTH_TOKEN", "")
+    monkeypatch.setattr(settings, "SMTP_HOST", "")
+    loc, pid = await _loc(client, tenant), await _part(client, tenant)
+    oid = await _job(client, tenant, loc, pid, email="dana@example.com")
+    await _adjust_in(client, tenant, loc, pid, 1)
+    got = (await client.get(f"/api/part-arrivals/order/{oid}", headers=tenant)).json()
+    assert got["offer"]["can_send"] is False and got["offer"]["channel"] is None
+    assert got["offer"]["reason"] == "Texts and emails aren't set up. Connect one in Settings → Integrations."
+    r = await client.post(f"/api/part-arrivals/{got['alert']['id']}/text", headers=tenant)
+    assert r.status_code == 409 and "aren't set up" in r.text
+    assert list(await _flags(client, tenant, oid)) == [oid]         # still there to act on
+
+
+class _FakeEmail:
+    sent: list = []
+
+    async def send(self, *, recipient, subject, body, **kw):
+        _FakeEmail.sent.append((recipient, body))
+        return {"status": "sent"}
+
+
+@pytest.fixture
+def email_set_up(monkeypatch):
+    """The shop has email set up (texting stays as each test leaves it)."""
+    from backend.services import customer_messages as cm
+    real = cm._adapter_for
+    _FakeEmail.sent = []
+    monkeypatch.setattr(cm, "_adapter_for", lambda ch, creds=None: _FakeEmail() if ch == "email" else real(ch, creds))
+    return _FakeEmail
+
+
+async def test_customer_who_said_no_to_texts_gets_an_email(client, tenant, db, twilio, email_set_up):
+    loc, pid = await _loc(client, tenant), await _part(client, tenant)
+    oid = await _job(client, tenant, loc, pid, email="dana@example.com", texts_ok=False)
+    await _adjust_in(client, tenant, loc, pid, 1)
+    got = (await client.get(f"/api/part-arrivals/order/{oid}", headers=tenant)).json()
+    assert got["offer"]["can_send"] is True and got["offer"]["channel"] == "email"
+    r = await client.post(f"/api/part-arrivals/{got['alert']['id']}/text", headers=tenant)
+    assert r.status_code == 201 or r.status_code == 200, r.text
+    assert r.json()["delivery"]["channel"] == "email"
+    assert twilio.sent == []                                        # never a text they said no to
+    assert email_set_up.sent and email_set_up.sent[0][0] == "dana@example.com"
+
+
+async def test_only_email_set_up_uses_email(client, tenant, db, monkeypatch, email_set_up):
     monkeypatch.setattr(settings, "TWILIO_ACCOUNT_SID", "")
     monkeypatch.setattr(settings, "TWILIO_AUTH_TOKEN", "")
     loc, pid = await _loc(client, tenant), await _part(client, tenant)
-    oid = await _job(client, tenant, loc, pid)
+    oid = await _job(client, tenant, loc, pid, email="dana@example.com")
+    await _adjust_in(client, tenant, loc, pid, 1)
+    got = (await client.get(f"/api/part-arrivals/order/{oid}", headers=tenant)).json()
+    assert got["offer"]["channel"] == "email" and got["offer"]["can_send"] is True
+
+
+async def test_customer_who_said_no_to_texts_and_has_no_email_is_not_messaged(client, tenant, db, twilio):
+    loc, pid = await _loc(client, tenant), await _part(client, tenant)
+    oid = await _job(client, tenant, loc, pid, texts_ok=False)
     await _adjust_in(client, tenant, loc, pid, 1)
     got = (await client.get(f"/api/part-arrivals/order/{oid}", headers=tenant)).json()
     assert got["offer"]["can_send"] is False
-    assert got["offer"]["reason"] == "Texting isn't set up. Connect it in Settings → Integrations."
+    assert got["offer"]["reason"] == "The customer doesn't want texts."
     r = await client.post(f"/api/part-arrivals/{got['alert']['id']}/text", headers=tenant)
-    assert r.status_code == 409 and "isn't set up" in r.text
-    assert list(await _flags(client, tenant, oid)) == [oid]         # still there to act on
+    assert r.status_code == 409
+    assert twilio.sent == []
 
 
 async def test_text_button_is_greyed_without_a_mobile_number(client, tenant, db, twilio):
@@ -349,7 +410,7 @@ async def test_text_button_is_greyed_without_a_mobile_number(client, tenant, db,
     oid = await _job(client, tenant, loc, pid, phone="")
     await _adjust_in(client, tenant, loc, pid, 1)
     got = (await client.get(f"/api/part-arrivals/order/{oid}", headers=tenant)).json()
-    assert got["offer"] == {"text": got["offer"]["text"], "can_send": False,
+    assert got["offer"] == {"text": got["offer"]["text"], "can_send": False, "channel": None,
                             "reason": "The customer has no mobile number."}
 
 

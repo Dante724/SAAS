@@ -4275,7 +4275,7 @@ class PartArrival(OrgScoped, Base):
     cleared_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     cleared_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id", ondelete="SET NULL"),
                                                          index=True)
-    cleared_how: Mapped[Optional[str]] = mapped_column(String(20))   # dismissed | texted
+    cleared_how: Mapped[Optional[str]] = mapped_column(String(20))   # dismissed | sent (the customer was messaged)
 
 all_models = [
     Organisation, Location, Role, Employee, Shift, WageRecord,

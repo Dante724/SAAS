@@ -5,8 +5,9 @@ GET  /api/part-arrivals/order/{order_id}   the job's live alert + the ready-made
 POST /api/part-arrivals/{id}/dismiss       "Got it": the alert goes away
 POST /api/part-arrivals/{id}/text          a person taps Send: the text goes to the customer
 
-The text is sent only from here, by a person, and only by text message. When texting isn't
-possible the offer says why, and the screen greys the button with that reason.
+The message is sent only from here, by a person: by text, or by email when texting can't reach the
+customer, and never on a channel the customer said no to. When neither works (no integration, no
+contact details, no consent, no permission) the offer says why and the screen greys the button.
 """
 from typing import Optional
 
@@ -52,24 +53,34 @@ def _device(o: Order) -> Optional[str]:
     return " ".join(x for x in (d.brand, d.model) if x).strip() or None
 
 
-async def why_cant_text(db, current: Employee, o: Order) -> Optional[str]:
-    """Why this person can't text this job's customer now, or None when they can."""
+async def pick_channel(db, current: Employee, o: Order) -> tuple[Optional[str], Optional[str]]:
+    """(channel, None) when this person can send the message now, by text or else by email;
+    (None, why) when they can't. A channel is used only when the shop has it set up, the customer
+    has a number / address for it, and the customer hasn't said no to it (the same consent rule
+    as every other message to a customer)."""
     from backend.services.customer_messages import provider_ready
     from backend.services.notifications import channel_consented
     if not await has_perm(db, current, "can_reply_customer"):
-        return "You don't have permission to message customers."
+        return None, "You don't have permission to message customers."
     org = (await db.execute(select(Organisation).where(Organisation.id == current.org_id))).scalar_one_or_none()
     if org is not None and getattr(org, "oe_allow_staff_reply", True) is False:
-        return "Replying to customers is turned off for this shop."
-    if not await provider_ready(db, current.org_id, "sms"):
-        return "Texting isn't set up. Connect it in Settings → Integrations."
+        return None, "Replying to customers is turned off for this shop."
+    ready = [ch for ch in ("sms", "email") if await provider_ready(db, current.org_id, ch)]
+    if not ready:
+        return None, "Texts and emails aren't set up. Connect one in Settings → Integrations."
     client = (await db.execute(select(Client).where(
         Client.id == o.client_id, Client.org_id == current.org_id))).scalar_one_or_none() if o.client_id else None
-    if not client or not (client.phone or "").strip():
-        return "The customer has no mobile number."
-    if not channel_consented(client, "sms"):
-        return "The customer asked not to get texts."
-    return None
+    contact = {"sms": (client.phone or "").strip() if client else "",
+               "email": (client.email or "").strip() if client else ""}
+    for ch in ready:
+        if contact[ch] and channel_consented(client, ch):
+            return ch, None
+    word = {"sms": "texts", "email": "emails"}
+    have = [ch for ch in ready if contact[ch]]
+    if have:     # reachable, but they said no
+        return None, f"The customer doesn't want {' or '.join(word[c] for c in have)}."
+    what = " or ".join({"sms": "mobile number", "email": "email address"}[c] for c in ready)
+    return None, f"The customer has no {what}."
 
 
 @router.get("/flags")
@@ -89,9 +100,10 @@ async def for_order(order_id: str, db: AsyncSession = Depends(get_db),
     if not a:
         return {"alert": None}
     await db.refresh(o, attribute_names=["device"])
-    reason = await why_cant_text(db, current, o)
+    channel, reason = await pick_channel(db, current, o)
     return {"alert": {"id": a.id, "parts": a.parts, "created_at": a.created_at.isoformat() if a.created_at else None},
-            "offer": {"text": svc.customer_text(_device(o)), "can_send": reason is None, "reason": reason}}
+            "offer": {"text": svc.customer_text(_device(o)), "can_send": reason is None, "channel": channel,
+                      "reason": reason}}
 
 
 @router.post("/{arrival_id}/dismiss")
@@ -106,17 +118,18 @@ async def dismiss(arrival_id: str, db: AsyncSession = Depends(get_db),
 @router.post("/{arrival_id}/text")
 async def send_text(arrival_id: str, db: AsyncSession = Depends(get_db),
                     current: Employee = Depends(get_current_employee)):
-    """One tap: the ready-made text goes to the customer's number on file, saved on the job like
-    any message to the customer. Refused (with the reason) when texting isn't possible."""
+    """One tap: the ready-made message goes to the customer by text (or by email when texting
+    can't reach them), saved on the job like any message to the customer. Refused, with the
+    reason, when neither is possible."""
     a, o = await _live(db, current, arrival_id)
     await db.refresh(o, attribute_names=["device"])
-    reason = await why_cant_text(db, current, o)
+    channel, reason = await pick_channel(db, current, o)
     if reason:
         raise HTTPException(403 if "permission" in reason else 409, reason)
     text = svc.customer_text(_device(o))
     from backend.routers.orders import post_customer_message
-    res = await post_customer_message(db, current, o.id, text, "sms")
+    res = await post_customer_message(db, current, o.id, text, channel)
     if (res.get("delivery") or {}).get("status") == "sent":
-        a.cleared_at, a.cleared_by_id, a.cleared_how = now_utc(), current.id, "texted"
+        a.cleared_at, a.cleared_by_id, a.cleared_how = now_utc(), current.id, "sent"
         await db.commit()
     return res
