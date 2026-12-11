@@ -2,7 +2,7 @@ import base64 as _base64
 from datetime import date
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -2529,6 +2529,8 @@ async def reorder_list(
         free = avail - wq                      # what's left on the shelf once the jobs get theirs
         if free > mn:
             continue
+        if wq > 0 and mn == 0 and free >= 0:
+            continue                           # no minimum, and the shelf already covers the jobs
         # "low" is the old reason (at or below the minimum); a part with no minimum that's only
         # short because jobs wait for it is just "jobs"
         reasons = (["jobs"] if wq > 0 else []) + (["low"] if wq == 0 or mn > 0 else [])
@@ -2570,6 +2572,7 @@ class ReorderDraftIn(BaseModel):
 @router.post("/reorder-list/draft-pos", status_code=201)
 async def reorder_list_draft_pos(
     data: ReorderDraftIn,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_manage_inventory")),
 ):
@@ -2581,10 +2584,12 @@ async def reorder_list_draft_pos(
     (POLine.reserved_order_id), so it goes to the job when it arrives.
 
     Needs "Manage inventory" (the list) and "Create purchase orders"; the branch must be one the
-    person reaches."""
+    person reaches. A double click, a second tab or a retry can't make a second draft: the same
+    Idempotency-Key gets the first answer, and the "already on a draft" check runs under a lock per
+    shop and branch (Postgres advisory lock; SQLite has one writer anyway)."""
     from backend.services import warehouses as _whs
-    from backend.services.audit import record as _audit
     from backend.services.auth import has_perm
+    from backend.services.idempotency import run_once
     if not await has_perm(db, current, "can_create_purchase_orders"):
         raise HTTPException(403, "Your role does not allow this action (can_create_purchase_orders)")
     loc_id = data.location_id
@@ -2592,6 +2597,18 @@ async def reorder_list_draft_pos(
     r = await _whs.reach(db, current)
     if r is not None and not r.touches(loc_id):
         raise await _whs.deny(db, loc_id)
+    return await run_once(db, current.org_id, request, "inventory.reorder_drafts",
+                          data.model_dump(mode="json"), lambda: _make_reorder_drafts(data, db, current))
+
+
+async def _make_reorder_drafts(data: ReorderDraftIn, db, current) -> dict:
+    from sqlalchemy import text as _text
+
+    from backend.services.audit import record as _audit
+    loc_id = data.location_id
+    if db.get_bind().dialect.name == "postgresql":
+        await db.execute(_text("SELECT pg_advisory_xact_lock(hashtext(:k))"),
+                         {"k": f"reorder-drafts:{current.org_id}:{loc_id}"})
 
     part_ids = {i.part_id for i in data.items}
     parts = {p.id: p for p in (await db.execute(select(Part).where(
@@ -2605,13 +2622,17 @@ async def reorder_list_draft_pos(
             raise HTTPException(404, "That supplier doesn't exist any more. Pick another.")
 
     waiting, on_order, drafts = await _reorder_context(db, current.org_id, lambda loc: loc == loc_id)
-    # what open POs at the branch already earmark for each job, so a job isn't covered twice
+    # what open POs at the branch already hold for each job, so a job isn't covered twice: a line
+    # earmarked for it, or a line on a PO raised from it (the same two links po_links follows)
     earmarked: dict = {}
-    for oid, pid, qo, qr in (await db.execute(
-            select(POLine.reserved_order_id, POLine.part_id, POLine.qty_ordered, POLine.qty_received)
+    for rid, src, pid, qo, qr in (await db.execute(
+            select(POLine.reserved_order_id, PurchaseOrder.source_order_id, POLine.part_id,
+                   POLine.qty_ordered, POLine.qty_received)
             .join(PurchaseOrder, POLine.po_id == PurchaseOrder.id)
             .where(PurchaseOrder.org_id == current.org_id, PurchaseOrder.location_id == loc_id,
-                   PurchaseOrder.status.notin_(_PO_OPEN_SKIP), POLine.reserved_order_id.is_not(None)))).all():
+                   PurchaseOrder.status.notin_(_PO_OPEN_SKIP),
+                   or_(POLine.reserved_order_id.is_not(None), PurchaseOrder.source_order_id.is_not(None))))).all():
+        oid = rid or src
         earmarked[(oid, pid)] = earmarked.get((oid, pid), 0.0) + max(float(qo or 0) - float(qr or 0), 0)
 
     by_sup: dict = {}
@@ -2622,6 +2643,7 @@ async def reorder_list_draft_pos(
             continue
         seen.add(i.part_id)
         p = parts[i.part_id]
+        stock_rows.check_whole(p, i.qty)        # no 0.5 of a product counted in whole items
         if drafts.get(p.id):
             already.append({"part_id": p.id, "name": p.name, "po_number": drafts[p.id][0]["po_number"],
                             "po_id": drafts[p.id][0]["id"]})

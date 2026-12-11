@@ -13,7 +13,7 @@ vi.mock("../../components/Shell", () => ({ M: ({ n }: { n: string }) => <i data-
 const get = vi.fn();
 vi.mock("../../api/client", async (orig) => {
   const real: any = await orig();
-  return { ...real, api: { get: (...a: any[]) => get(...a), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() } };
+  return { ...real, api: { get: (...a: any[]) => get(...a), post: vi.fn(), postOnce: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() } };
 });
 
 import { ApiError, api } from "../../api/client";
@@ -108,7 +108,7 @@ describe("reorder list reasons", () => {
 });
 
 describe("reorder list screen", () => {
-  beforeEach(() => { get.mockReset(); (api.post as any).mockReset?.(); perms.deny.clear(); });
+  beforeEach(() => { get.mockReset(); (api.postOnce as any).mockReset?.(); perms.deny.clear(); });
 
   it("greys the button with the reason when the role can't create purchase orders", async () => {
     perms.deny.add("can_create_purchase_orders");
@@ -134,19 +134,19 @@ describe("reorder list screen", () => {
 
   it("makes draft purchase orders from the chosen lines and says nothing was sent", async () => {
     mockList([row({})]);
-    (api.post as any).mockResolvedValue({ created: [{ po_number: "PO-00012" }], po_count: 1, needs_supplier: [], already_on_draft: [] });
+    (api.postOnce as any).mockResolvedValue({ created: [{ po_number: "PO-00012" }], po_count: 1, needs_supplier: [], already_on_draft: [] });
     await openList();
     const btn = await screen.findByRole("button", { name: "Make draft purchase order" }) as HTMLButtonElement;
     await waitFor(() => expect(btn.disabled).toBe(false));
     fireEvent.click(btn);
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/inventory/reorder-list/draft-pos",
-      { location_id: "L1", items: [{ part_id: "p1", qty: 3 }] }));
+    await waitFor(() => expect(api.postOnce).toHaveBeenCalledWith("/inventory/reorder-list/draft-pos",
+      { location_id: "L1", items: [{ part_id: "p1", qty: 3 }] }, expect.stringMatching(/^web-/)));
     expect((await screen.findByTestId("reorder-msg")).textContent).toContain("Made PO-00012 as draft. Nothing was sent.");
   });
 
   it("asks for a supplier on a line with none, then orders from the one picked", async () => {
     mockList([row({ supplier_id: null, supplier_name: null })]);
-    (api.post as any).mockResolvedValue({ created: [{ po_number: "PO-00013" }], po_count: 1, needs_supplier: [], already_on_draft: [] });
+    (api.postOnce as any).mockResolvedValue({ created: [{ po_number: "PO-00013" }], po_count: 1, needs_supplier: [], already_on_draft: [] });
     await openList();
     const box = await screen.findByLabelText("Order Screen") as HTMLInputElement;
     expect(box.disabled).toBe(true);
@@ -156,8 +156,8 @@ describe("reorder list screen", () => {
     fireEvent.change(pick, { target: { value: "s9" } });
     expect((screen.getByLabelText("Order Screen") as HTMLInputElement).checked).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Make draft purchase order" }));
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/inventory/reorder-list/draft-pos",
-      { location_id: "L1", items: [{ part_id: "p1", qty: 3, supplier_id: "s9" }] }));
+    await waitFor(() => expect(api.postOnce).toHaveBeenCalledWith("/inventory/reorder-list/draft-pos",
+      { location_id: "L1", items: [{ part_id: "p1", qty: 3, supplier_id: "s9" }] }, expect.stringMatching(/^web-/)));
   });
 
   it("greys a line that's already on a draft, with the reason", async () => {
@@ -165,8 +165,47 @@ describe("reorder list screen", () => {
     await openList();
     const box = await screen.findByLabelText("Order Screen") as HTMLInputElement;
     expect(box.disabled).toBe(true);
-    expect(box.title).toBe("Nothing to buy. It's already on order.");
+    expect(box.title).toBe("On draft PO-00012");
     expect(screen.getByText("On draft PO-00012")).toBeTruthy();
     expect((screen.getByRole("button", { name: "Make draft purchase order" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("drops a slow answer for the branch you just left", async () => {
+    let releaseL1: (v: any) => void = () => {};
+    get.mockImplementation((url: unknown) => {
+      const u = String(url);
+      if (u.includes("/staff/locations")) return Promise.resolve(LOCS);
+      if (u.endsWith("location_id=L1")) return new Promise((res) => { releaseL1 = res; });
+      if (u.endsWith("location_id=L2")) return Promise.resolve({ items: [row({ id: "p2", name: "Battery" })] });
+      return Promise.resolve({ items: [] });
+    });
+    (api.postOnce as any).mockResolvedValue({ created: [{ po_number: "PO-00020" }], needs_supplier: [], already_on_draft: [] });
+    await openList();
+    fireEvent.change(await screen.findByLabelText("Branch"), { target: { value: "L2" } });
+    await screen.findByText("Battery");
+    releaseL1({ items: [row({ id: "p1", name: "Screen" })] });      // L1 answers last
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.queryByText("Screen")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Make draft purchase order" }));
+    await waitFor(() => expect(api.postOnce).toHaveBeenCalledWith("/inventory/reorder-list/draft-pos",
+      { location_id: "L2", items: [{ part_id: "p2", qty: 3 }] }, expect.any(String)));
+  });
+
+  it("unticks a line that's already on an open draft, even with more to buy, and says which", async () => {
+    mockList([row({ suggested_qty: 2, open_drafts: [{ id: "x", po_number: "PO-00012" }] })]);
+    await openList();
+    const box = await screen.findByLabelText("Order Screen") as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    expect(box.disabled).toBe(true);
+    expect(box.title).toBe("On draft PO-00012");
+    expect((screen.getByRole("button", { name: "Make draft purchase order" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("says there's nothing to buy when it's all on order", async () => {
+    mockList([row({ suggested_qty: 0, on_order: 3 })]);
+    await openList();
+    const box = await screen.findByLabelText("Order Screen") as HTMLInputElement;
+    expect(box.disabled).toBe(true);
+    expect(box.title).toBe("Nothing to buy. It's already on order.");
   });
 });

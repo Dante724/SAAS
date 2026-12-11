@@ -35,12 +35,24 @@ export function onOrderNote(r: Pick<ReorderRow, "on_order" | "open_drafts">): st
 export const NOTHING_TO_BUY = "Nothing to buy. It's already on order.";
 export const PICK_SUPPLIER = "Pick a supplier to order it.";
 
+/** Can this row go on a new draft? Not when there's nothing to buy, or it's already on an open
+ *  draft at the branch (the server would skip it: one draft per part). */
+export const orderable = (r: ReorderRow) => r.suggested_qty > 0 && r.open_drafts.length === 0;
+
+/** Why a row can't be ticked, or undefined. */
+export function blockedReason(r: ReorderRow, picked: Record<string, string>): string | undefined {
+  if (r.open_drafts.length) return `On draft ${r.open_drafts.map((d) => d.po_number).join(", ")}`;
+  if (r.suggested_qty <= 0) return NOTHING_TO_BUY;
+  if (!rowSupplier(r, picked)) return PICK_SUPPLIER;
+  return undefined;
+}
+
 /** The supplier a row will be ordered from: its default, or the one the user picked. */
 export const rowSupplier = (r: ReorderRow, picked: Record<string, string>) => r.supplier_id || picked[r.id] || "";
 
 /** How many draft purchase orders the chosen rows make: one per supplier. */
 export function draftCount(rows: ReorderRow[], sel: Record<string, boolean>, picked: Record<string, string>): number {
-  return new Set(rows.filter((r) => sel[r.id] && r.suggested_qty > 0 && rowSupplier(r, picked)).map((r) => rowSupplier(r, picked))).size;
+  return new Set(rows.filter((r) => sel[r.id] && orderable(r) && rowSupplier(r, picked)).map((r) => rowSupplier(r, picked))).size;
 }
 
 /** The button's words: "Make draft purchase order", or "Make 2 draft purchase orders". */

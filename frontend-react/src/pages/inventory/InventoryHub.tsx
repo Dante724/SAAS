@@ -45,7 +45,7 @@ import { clickableRow } from "../../lib/clickable";
 import { theadRowClass } from "../../components/Table";
 import LockNote from "../../components/LockNote";
 import { needsPermission, needsPermissions, needsPermissionShort, permName } from "../../components/permissionText";
-import { NOTHING_TO_BUY, PICK_SUPPLIER, type ReorderRow, draftCount, jobsReason, lowReason, makeDraftLabel, onOrderNote, rowSupplier } from "./reorderList";
+import { type ReorderRow, blockedReason, draftCount, orderable, jobsReason, lowReason, makeDraftLabel, onOrderNote, rowSupplier } from "./reorderList";
 
 type Tab = "stock" | "devices" | "services" | "bundles" | "purchase-orders"
   | "postings" | "reservations" | "conversions" | "transfers" | "stock-takes" | "write-offs" | "returns" | "bins";
@@ -1075,6 +1075,8 @@ export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCr
   const [listErr, setListErr] = useState("");
   const [listMsg, setListMsg] = useState("");
   const canPO = can("can_create_purchase_orders");
+  const listReq = useRef(0);                     // only the latest branch's answer is shown
+  const draftKey = useRef(idempotencyKey());     // one key per "Make draft" until it goes through
   const [fc, setFc] = useState<any[] | null>(null);              // velocity forecast
   const [sel, setSel] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState(false);
@@ -1091,13 +1093,16 @@ export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCr
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   function loadList() {
     if (locs == null) return;
-    setItems(null); setListErr("");
+    const req = ++listReq.current;
+    setItems(null); setLsel({}); setListErr("");
     api.get<any>(`/inventory/reorder-list${loc ? `?location_id=${encodeURIComponent(loc)}` : ""}`).then((r) => {
+      if (req !== listReq.current) return;      // a branch switched since: drop the old answer
       const its: ReorderRow[] = r.items || []; setItems(its);
-      setLsel(Object.fromEntries(its.map((i) => [i.id, i.suggested_qty > 0 && !!i.supplier_id])));
+      setLsel(Object.fromEntries(its.map((i) => [i.id, orderable(i) && !!i.supplier_id])));
       if (its.some((i) => !i.supplier_id) && !suppliers.length)
         api.get<any>("/inventory/suppliers").then((s) => setSuppliers(s.items || [])).catch(loadFailed("the suppliers"));
     }).catch((e: any) => {
+      if (req !== listReq.current) return;
       // the right is missing: the table says so; a branch out of reach: say which (the server's words)
       const branch = /don't have access to stock at/.test(e?.message || "");
       if (e?.status === 403 && !branch) setDenied(true);
@@ -1118,14 +1123,15 @@ export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCr
   const poCount = chosen.length;   // every chosen row has a supplier (P2-06)
   const listRows = items || [];
   const drafts = draftCount(listRows, lsel, picked);
-  const chosenLines = listRows.filter((r) => lsel[r.id] && r.suggested_qty > 0 && rowSupplier(r, picked));
+  const chosenLines = listRows.filter((r) => lsel[r.id] && orderable(r) && rowSupplier(r, picked));
   async function makeDrafts() {
     setBusy(true); setListMsg("");
     try {
-      const r = await api.post<any>("/inventory/reorder-list/draft-pos", {
+      const r = await api.postOnce<any>("/inventory/reorder-list/draft-pos", {
         location_id: loc,
         items: chosenLines.map((i) => ({ part_id: i.id, qty: i.suggested_qty, ...(i.supplier_id ? {} : { supplier_id: picked[i.id] }) })),
-      });
+      }, draftKey.current);
+      draftKey.current = idempotencyKey();
       const made = (r.created || []).map((c: any) => c.po_number);
       const parts = [made.length ? `Made ${made.join(", ")} as draft${made.length === 1 ? "" : "s"}. Nothing was sent.` : "No new drafts."];
       if ((r.already_on_draft || []).length) parts.push(`${r.already_on_draft.length} already on a draft.`);
@@ -1162,7 +1168,7 @@ export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCr
               {locs && locs.length > 1 && (
                 <div className="flex items-center gap-2 mb-3">
                   <label htmlFor="reorder-branch" className="text-xs text-ink-secondary">Branch</label>
-                  <TeklySelect id="reorder-branch" aria-label="Branch" value={loc} onChange={(e) => { setLoc(e.target.value); setListMsg(""); }} className={filterSel(false)}>
+                  <TeklySelect id="reorder-branch" aria-label="Branch" value={loc} onChange={(e) => { setLoc(e.target.value); setListMsg(""); setPicked({}); }} className={filterSel(false)}>
                     {locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
                   </TeklySelect>
                 </div>
@@ -1177,8 +1183,8 @@ export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCr
                   {items?.length === 0 && !denied && !listErr && <tr><td colSpan={5} className="py-6 text-center text-ink-tertiary">Nothing to reorder. No job is waiting for a part and everything is above its minimum.</td></tr>}
                   {items?.map((p) => {
                     const sup = rowSupplier(p, picked);
-                    const none = p.suggested_qty <= 0;
-                    const why = none ? NOTHING_TO_BUY : !sup ? PICK_SUPPLIER : undefined;
+                    const none = !orderable(p);
+                    const why = blockedReason(p, picked);
                     const coming = onOrderNote(p);
                     return (
                       <tr key={p.id} data-testid="reorder-row" className={none ? "text-ink-tertiary" : ""}>

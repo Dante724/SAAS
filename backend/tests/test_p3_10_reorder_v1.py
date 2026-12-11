@@ -297,3 +297,59 @@ async def test_cannot_draft_another_shops_part_or_supplier(client, tenant, other
     their_sup = await _supplier(client, other_tenant)
     r = await _draft(client, tenant, loc, [{"part_id": mine, "qty": 1, "supplier_id": their_sup}])
     assert r.status_code in (404, 422), r.text
+
+
+# ── review fixes ─────────────────────────────────────────────────────────────────────────────
+
+async def test_same_idempotency_key_makes_one_draft(client, tenant, db):
+    loc = await _loc(client, tenant)
+    sup = await _supplier(client, tenant)
+    pid = await _part(client, tenant, loc, name="Double click part", supplier=sup, min_stock=1)
+    h = {**tenant, "Idempotency-Key": f"test-{uuid.uuid4()}"}
+    body = {"location_id": loc, "items": [{"part_id": pid, "qty": 2}]}
+    first = await client.post("/api/inventory/reorder-list/draft-pos", headers=h, json=body)
+    again = await client.post("/api/inventory/reorder-list/draft-pos", headers=h, json=body)
+    assert first.status_code == 201, first.text
+    assert again.status_code in (200, 201), again.text
+    assert again.json()["created"] == first.json()["created"]
+    n = (await db.execute(select(PurchaseOrder).join(POLine, POLine.po_id == PurchaseOrder.id).where(
+        POLine.part_id == pid))).scalars().all()
+    assert len(n) == 1
+
+
+async def test_po_raised_from_the_job_counts_as_covering_it(client, tenant, db):
+    loc = await _loc(client, tenant)
+    sup = await _supplier(client, tenant)
+    pid = await _part(client, tenant, loc, name="Raised part", supplier=sup)
+    j1 = await _job(client, tenant, loc, pid, 2)
+    j2 = await _job(client, tenant, loc, pid, 1)
+    r = await client.post(f"/api/orders/{j1['id']}/create-po", headers=tenant, json={"supplier_id": sup})
+    assert r.status_code in (200, 201), r.text
+    raised = r.json()["po_id"]
+    po = (await db.execute(select(PurchaseOrder).where(PurchaseOrder.id == raised))).scalar_one()
+    po.status = "ordered"                      # placed: no longer a draft, still to come
+    await db.commit()
+    body = (await _draft(client, tenant, loc, [{"part_id": pid, "qty": 1}])).json()
+    assert body["po_count"] == 1, body
+    lines = (await db.execute(select(POLine).where(POLine.po_id == body["created"][0]["po_id"]))).scalars().all()
+    assert [(ln.reserved_order_id, float(ln.qty_ordered)) for ln in lines] == [(j2["id"], 1.0)]
+
+
+async def test_no_minimum_and_shelf_covers_the_jobs_is_not_listed(client, tenant):
+    loc = await _loc(client, tenant)
+    pid = await _part(client, tenant, loc, name="Covered part")
+    await _job(client, tenant, loc, pid, 2)
+    r = await client.post(f"/api/inventory/parts/{pid}/adjust", headers=tenant,
+                          json={"location_id": loc, "qty": 2, "movement_type": "receive"})
+    assert r.status_code in (200, 201), r.text
+    row = await _row(client, tenant, loc, pid)
+    # the arrival may have gone straight to the jobs; either way there's nothing to buy
+    assert row is None, row
+
+
+async def test_half_of_a_whole_item_is_refused(client, tenant):
+    loc = await _loc(client, tenant)
+    sup = await _supplier(client, tenant)
+    pid = await _part(client, tenant, loc, name="Whole part", supplier=sup, min_stock=1)
+    r = await _draft(client, tenant, loc, [{"part_id": pid, "qty": 0.5}])
+    assert r.status_code == 422, r.text
