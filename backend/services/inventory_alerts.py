@@ -170,10 +170,14 @@ async def on_received(db: AsyncSession, org_id: str, part: Part,
     nums = [ometa[oid].order_number for oid in unblocked_ids]
     recips = await _alert_recipients(db, org_id)
     recip_ids = {e.id for e in recips}
-    # also ping the assigned technician of each unblocked job (unless their role mutes it)
+    # also ping the assigned technician of each unblocked job (unless their role mutes it). A job
+    # waiting for parts is left to "Part arrived" (services/part_arrivals), which tells its
+    # technician once, so they aren't pinged twice for one delivery.
+    from backend.services.part_arrivals import waiting_keys
+    waiting = await waiting_keys(db, org_id)
     for oid in unblocked_ids:
         o = ometa[oid]
-        if o.assigned_to_id and o.assigned_to_id not in recip_ids:
+        if o.assigned_to_id and o.assigned_to_id not in recip_ids and (o.status or "") not in waiting:
             tech = (await db.execute(select(Employee).where(
                 Employee.id == o.assigned_to_id, Employee.active == True))).scalar_one_or_none()  # noqa: E712
             if tech and await _role_allows_alert(db, tech):

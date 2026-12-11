@@ -314,6 +314,9 @@ app.include_router(approvals.router)
 from backend.routers import stepup  # noqa: E402 — PR E: "confirm it's you" before whole-shop exports
 
 app.include_router(stepup.router)
+from backend.routers import part_arrivals  # noqa: E402 — P3-05: "Your part has arrived" on the job
+
+app.include_router(part_arrivals.router)
 
 
 @app.get("/health", include_in_schema=False)

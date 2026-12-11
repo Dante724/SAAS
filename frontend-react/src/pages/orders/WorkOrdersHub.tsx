@@ -25,6 +25,7 @@ import { Badge } from "../../components/Card";
 import BulkPreview, { type BulkRequest, type BulkRunResult } from "./BulkPreview";
 import UndoBar, { type UndoRun } from "./UndoBar";
 import { needsPermission } from "../../components/permissionText";
+import { PartArrivedTag, usePartArrivedFlags } from "./PartArrived";
 
 type Kpis = { new?: number; urgent?: number; overdue?: number; receivables?: number };
 type Status = { id: string; name?: string; key?: string; status_group?: string; color?: string };
@@ -226,6 +227,7 @@ export default function WorkOrdersHub() {
       .then((parts) => { if (live) setFlags(Object.assign({}, ...parts)); });
     return () => { live = false; };
   }, [flagIds]);
+  const arrived = usePartArrivedFlags(flagIds ? flagIds.split(",") : [], tick);   // P3-05: "Part arrived" flags
   const stalledTag = (id: string) => flags[id]?.stalled ? (
     <span className="inline-flex" title={flags[id]?.over_by_min ? `About ${Math.round(flags[id]!.over_by_min!)} min over typical` : "Running long"}><Badge tone="danger" size="sm" className="gap-0.5"><M n="timer" c="text-[11px]" />Stalled</Badge></span>
   ) : null;
@@ -523,7 +525,7 @@ export default function WorkOrdersHub() {
                   {showCol("order_id") && <td className="py-3.5 px-4 font-medium tabular-nums text-primary whitespace-nowrap"><span className="inline-flex items-center gap-1.5">{o.order_number || o.id}{(o.priority || 0) >= 1 && <span role="img" aria-label="Urgent" title="Urgent"><M n="flag" c="text-[14px] text-rose-600" /></span>}{!!(o.client_msg_unread && o.client_msg_unread > 0) && <span role="img" aria-label={`${o.client_msg_unread} unread customer message${o.client_msg_unread === 1 ? "" : "s"}`} title={`${o.client_msg_unread} unread customer message${o.client_msg_unread === 1 ? "" : "s"}`} className="inline-flex items-center gap-0.5 text-2xs font-semibold text-primary"><M n="forum" c="text-xs" />{o.client_msg_unread}</span>}{(o as any).checklists_pending && <span role="img" aria-label="Checklist incomplete" title="Checklist incomplete" className="w-2 h-2 rounded-full bg-amber-500" />}</span></td>}
                   {showCol("client") && <td className="py-3.5 px-4"><span className="flex items-center gap-2.5"><Avatar name={o.client?.name} size={30} /><span className="min-w-0"><span className="block font-semibold text-[13px] text-ink-primary truncate">{o.client?.name || "Walk-in"}</span>{o.client?.phone && <span className="text-[11px] font-normal text-ink-tertiary block">{o.client.phone}</span>}</span></span></td>}
                   {showCol("device") && <td className="py-3.5 px-4 text-ink-primary font-semibold">{deviceName(o.device) === "—" ? "" : deviceName(o.device)}</td>}
-                  {showCol("status") && <td className="py-3.5 px-4"><div className="flex items-center gap-1.5">{pill(o.status, stOf(o))}{stalledTag(o.id)}</div></td>}
+                  {showCol("status") && <td className="py-3.5 px-4"><div className="flex flex-wrap items-center gap-1.5">{pill(o.status, stOf(o))}{stalledTag(o.id)}<PartArrivedTag parts={arrived[o.id]} /></div></td>}
                   {showCol("assignee") && <td className="py-3.5 px-4">{o.assigned_to?.name ? <span className="flex items-center gap-2"><Avatar name={o.assigned_to.name} size={22} />{o.assigned_to.name}</span> : ""}</td>}
                   {showCol("scheduled") && <td className="py-3.5 px-4 whitespace-nowrap">{o.scheduled_for ? fmtDay(o.scheduled_for) : ""}{(() => { const late = dueText(o.due_at, !["closed", "dropped"].includes(stOf(o)?.status_group || "")); return late?.[1] ? <span className="block text-[11px] font-semibold text-rose-600">{late[0]}</span> : null; })()}</td>}
                   {showCol("estimate") && <td className="py-3.5 px-4 text-right tabular-nums font-bold text-ink-primary">{money(o.total)}</td>}
@@ -560,7 +562,7 @@ export default function WorkOrdersHub() {
                           <span className="inline-flex items-center gap-1 font-medium tabular-nums text-primary text-xs">{o.order_number || o.id}{(o.priority || 0) >= 1 && <span role="img" aria-label="Urgent" title="Urgent"><M n="flag" c="text-[13px] text-rose-600" /></span>}</span>
                           <span className="text-[11px] text-ink-tertiary">{o.scheduled_for ? fmtDay(o.scheduled_for) : ""}</span>
                         </div>
-                        {flags[o.id]?.stalled && <div className="mb-1">{stalledTag(o.id)}</div>}
+                        {(flags[o.id]?.stalled || arrived[o.id]) && <div className="mb-1 flex flex-wrap gap-1">{stalledTag(o.id)}<PartArrivedTag parts={arrived[o.id]} /></div>}
                         <div className="flex items-center gap-2"><Avatar name={o.client?.name} size={22} /><span className="text-xs font-semibold text-ink-primary truncate">{o.client?.name || "Walk-in"}</span></div>
                         <div className="text-[11px] text-ink-secondary truncate">{deviceName(o.device) === "—" ? "" : deviceName(o.device)}</div>
                         <div className="mt-1.5 flex items-center justify-between">

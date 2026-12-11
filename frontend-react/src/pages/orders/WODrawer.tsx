@@ -6,6 +6,7 @@ import RecommendationsPanel from "./RecommendationsPanel";
 import ProfitLine from "./ProfitLine";
 import { DeferredWork, MarginNote, ReadyWhy, ServiceDue, TogetherChips } from "../../components/sense/Sense";
 import PartsPOPanel from "./PartsPOPanel";
+import { PartArrivedBanner, usePartArrival } from "./PartArrived";
 import { humanize } from "../../lib/humanize";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -387,6 +388,9 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   const due = dueText(d.due_at, !isClosed);
   const showTiming = !!timing && !timing.is_terminal && (timing.stalled || timing.typical_min != null || !!timing.predicted_ready_at);
   const hasWatch = watchEditing || !!(d.device?.watch_out || d.client?.watch_out);
+  // P3-05: the job's part came in while it was waiting. Re-checked when the status changes (moving on clears it).
+  const arrival = usePartArrival(order.id, d.status);
+  const hasArrival = !!arrival.data?.alert;
 
   // 144dd — tab badges reflect real state (no always-on dots). Amber Checklists dot only when a
   // required checklist item is still undone; red Activity count only when a customer message is unread.
@@ -511,7 +515,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
           onClose={() => setPartsOpen(false)} onChanged={() => { loadIncomingPo(); reload(); }} />}
 
         {/* Alerts: one area above the tabs, holding only the alerts this job has right now. */}
-        {(gate || showTiming || comeback?.is_comeback || hasWatch) && (
+        {(gate || showTiming || comeback?.is_comeback || hasWatch || hasArrival) && (
           <div className="px-4 sm:px-6 py-3 border-b border-slate-200/80 bg-white flex-shrink-0 space-y-2">
             {gate && (
               <div role="region" aria-label={gate.kind === "comment" ? "Comment needed" : "Still to pay"}
@@ -539,6 +543,8 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                 )}
               </div>
             )}
+
+            {hasArrival && arrival.data && <PartArrivedBanner data={arrival.data} onFlash={flash} onDone={() => { arrival.reload(); reload(); onChanged?.(); }} />}
 
             {/* Cycle time — predicted ready + stall detection (Feature 2) */}
             {showTiming && timing && (

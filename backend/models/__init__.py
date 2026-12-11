@@ -4255,6 +4255,28 @@ class TaskOverdueAlert(OrgScoped, Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
 
 
+
+class PartArrival(OrgScoped, Base):
+    """P3-05: stock came in for a job that was waiting for it ("Part arrived: iPhone 13 screen").
+
+    One row per job per arrival (services/part_arrivals). It shows on the job until someone acts
+    on it (dismisses it, or texts the customer) or the job moves on: a row is live only while
+    `cleared_at` is null and the job is still in the status it was in (`status`) when the part
+    came in. The customer text is only ever sent by a person, never from here."""
+    __tablename__ = "part_arrivals"
+    __table_args__ = (Index("ix_part_arrivals_org_order", "org_id", "order_id"),)   # also serves org_id alone
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
+    order_id: Mapped[str] = mapped_column(String, ForeignKey("orders.id", ondelete="CASCADE"), index=True)
+    part_ids: Mapped[Optional[list]] = mapped_column(JSON, default=list)
+    parts: Mapped[str] = mapped_column(String(300))            # display names, "iPhone 13 screen, Battery"
+    status: Mapped[str] = mapped_column(String(50))            # the job's status when the part came in
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+    cleared_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    cleared_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id", ondelete="SET NULL"),
+                                                         index=True)
+    cleared_how: Mapped[Optional[str]] = mapped_column(String(20))   # dismissed | sent (the customer was messaged)
+
 all_models = [
     Organisation, Location, Role, Employee, Shift, WageRecord,
     Client, Device, OrderStatus, Order, OrderLine, OrderItem, OrderStatusLog, OrderComment,
@@ -4281,6 +4303,7 @@ all_models = [
     PriceTypeItem,
     NotificationPreference,
     AutomationRule, AutomationFire, TaskOverdueAlert,
+    PartArrival,
 ]
 
 
