@@ -61,4 +61,13 @@ describe("BulkPreview", () => {
     expect((screen.getByRole("button", { name: "Change 0 work orders" }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText(/Nothing to change/)).toBeTruthy();
   });
+
+  it("says how much an archive refunds and that undo won't give it back", async () => {
+    stub({ ...PREVIEW, will_change: 2, skipped: [], skipped_by_reason: [], undoable: false,
+      messages: { customers: 0, by_channel: {}, text: "" },
+      refund: { amount: 40, jobs: 1, text: "This will refund £40.00 on 1 job. Undo won't reverse refunds" } }, []);
+    render(<BulkPreview ids={["a", "b"]} req={{ action: "archive", title: "Archive 2 work orders" }} onClose={() => {}} onDone={() => {}} />);
+    expect(await screen.findByText("This will refund £40.00 on 1 job. Undo won't reverse refunds")).toBeTruthy();
+    expect(screen.getByText(/can't be undone, because it gives money back/)).toBeTruthy();
+  });
 });

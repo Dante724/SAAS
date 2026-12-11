@@ -25,6 +25,7 @@ export type BulkPreviewResult = {
   skipped_by_reason: { reason: string; count: number }[];
   summary: string;
   messages: { customers: number; by_channel: Record<string, number>; text: string };
+  refund?: { amount: number; jobs: number; text: string } | null;
   undoable: boolean;
   needs_confirm_count: boolean;
 };
@@ -118,6 +119,12 @@ export default function BulkPreview({ ids, req, onClose, onDone, labelOf = (id) 
               </div>
             )}
 
+            {p.refund && (
+              <p className="flex items-start gap-2 text-xs text-ink-primary font-medium" data-testid="bulk-refund">
+                <M n="payments" c="text-sm text-ink-tertiary" />{p.refund.text}
+              </p>
+            )}
+
             {isArchive && (
               <label className="block space-y-1"><span className="text-2xs font-semibold text-ink-secondary">Reason (optional)</span>
                 <input value={reason} onChange={(e) => setReason(e.target.value)} className="glass-input w-full rounded-xl px-3 py-2 text-sm" placeholder="Why are they being archived?" />
@@ -132,7 +139,7 @@ export default function BulkPreview({ ids, req, onClose, onDone, labelOf = (id) 
 
             <p className="flex items-center gap-1.5 text-2xs text-ink-tertiary">
               <M n={p.undoable ? "undo" : "lock"} c="text-xs" />
-              {p.undoable ? "You can undo this for 24 hours." : "This can't be undone. Check the list before you go on."}
+              {p.undoable ? "You can undo this for 24 hours." : p.refund ? "This can't be undone, because it gives money back. Check the list before you go on." : "This can't be undone. Check the list before you go on."}
             </p>
           </div>
         )}

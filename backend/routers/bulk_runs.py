@@ -3,7 +3,9 @@
 Who sees a run: the person who ran it, and anyone who may manage settings (who already reads
 the whole activity log). Anyone else gets 404, like another shop's run. Undo needs the same
 rights as the run's action (no new rights) and is allowed once, for 24 hours. Each row is
-restored only if it still has the value the run gave it; otherwise it is skipped and reported.
+restored only if it still has the value the run gave it and nothing else changed it since (the
+activity log, so A→B→A counts); otherwise it is skipped and reported. A run that refunded money
+can't be undone.
 """
 from typing import Optional
 
@@ -20,6 +22,7 @@ from backend.services.dates import now_utc
 router = APIRouter(prefix="/api/bulk-runs", tags=["bulk"])
 
 VIEW_ALL = "can_manage_settings"   # the same right as reading the shop's activity log
+MONEY_REFUNDED = "Money was refunded"
 
 
 async def _visible(db, current, run_id: str) -> BulkRun:
@@ -32,6 +35,8 @@ async def _visible(db, current, run_id: str) -> BulkRun:
 
 def _undo_block(run, now) -> Optional[str]:
     """Why this run can't be undone right now, or None."""
+    if (run.preview or {}).get("refund") or (run.preview or {}).get("refunded"):
+        return MONEY_REFUNDED      # no undo for money: refunds stay given back
     if not run.undoable:
         return "This kind of change can't be undone"
     if run.undone_at:
@@ -171,6 +176,7 @@ async def undo_run(run_id: str, db: AsyncSession = Depends(get_db),
         raise HTTPException(409, block)
     await _o._assert_bulk_perm(db, current, run.action)
     action, run_title = run.action, _br.title(run)
+    run_created, run_request = run.created_at, run.request_id
     # Claim the undo: two clicks (or two people) can't both run it.
     res = await db.execute(update(BulkRun).where(
         BulkRun.id == run_id, BulkRun.org_id == current.org_id, BulkRun.undone_at.is_(None))
@@ -185,8 +191,11 @@ async def undo_run(run_id: str, db: AsyncSession = Depends(get_db),
     plan = [(r.entity_id, r.old_value, r.new_value) for r in rows]
 
     restored, skipped = [], []
+    since = {"at": run_created, "request_id": run_request}
     try:
-        await _undo_rows(db, current, action, plan, restored, skipped)
+        # Undo is a bulk change too: its per-job webhook events are capped like the run's.
+        with _br.budgeted():
+            await _undo_rows(db, current, action, plan, restored, skipped, since)
     except BaseException:
         # Free the run for another try. Rows already put back no longer have the run's value, so
         # a retry skips them as changed: nothing is undone twice.
@@ -217,9 +226,33 @@ async def undo_run(run_id: str, db: AsyncSession = Depends(get_db),
     return result
 
 
-async def _undo_rows(db, current, action: str, plan: list, restored: list, skipped: list) -> None:
+async def _changed_since(db, org_id: str, oid: str, action: str, since: dict) -> bool:
+    """Did anything but the run itself change this job's field after the run started? Catches a
+    job moved on and back again (A→B→A), which the value alone can't show. The activity log has a
+    row for every change, stamped with the request that made it (the run's own rows carry the
+    run's request id)."""
+    from sqlalchemy import or_
+
+    from backend.models import AuditLog
+    field = _br.FIELDS.get(action)
+    if not field or since.get("at") is None:
+        return False
+    q = select(AuditLog.before, AuditLog.after, AuditLog.diff).where(
+        AuditLog.org_id == org_id, AuditLog.entity_type.in_(("order", "orders")),
+        AuditLog.entity_id == oid, AuditLog.created_at >= since["at"])
+    if since.get("request_id"):
+        q = q.where(or_(AuditLog.request_id.is_(None), AuditLog.request_id != since["request_id"]))
+    for before, after, diff in (await db.execute(q)).all():
+        if any(field in (part or {}) for part in (before, after, diff) if isinstance(part, dict)):
+            return True
+    return False
+
+
+async def _undo_rows(db, current, action: str, plan: list, restored: list, skipped: list,
+                     since: Optional[dict] = None) -> None:
     """Put back each job's old value, one job at a time (F5), without customer messages. A job is
-    left alone when it no longer has the run's value, is out of reach, or the change is refused."""
+    left alone when it no longer has the run's value or was changed since the run (even back
+    again), is out of reach, or the change is refused."""
     from backend.routers import orders as _o
     from backend.services import scoping as _scoping
     with _br.silenced(True):
@@ -230,7 +263,8 @@ async def _undo_rows(db, current, action: str, plan: list, restored: list, skipp
                     .execution_options(populate_existing=True))).scalar_one_or_none()
                 if o is None or not await _scoping.can_view_order(db, current, o):
                     raise HTTPException(404, "Order not found")
-                if _br.value_of(o, action) != new:
+                if _br.value_of(o, action) != new or (
+                        since and await _changed_since(db, current.org_id, oid, action, since)):
                     raise HTTPException(409, CHANGED_SINCE)
                 if action == "set_status":
                     if o.archived:

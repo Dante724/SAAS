@@ -4,7 +4,7 @@ A bulk run is synchronous and capped at 500 rows (no background worker). Each ru
 ``bulk_runs`` row and one ``bulk_run_rows`` row per record with the value before and after, so
 it can be undone for UNDO_WINDOW. Only reversible field changes are undoable (status, assignee,
 priority, archive). Invoices, messages, merges and stock moves never are: they get a preview
-and a confirmation only.
+and a confirmation only. Nor is an archive that gave money back (its refunds): no undo for money.
 
 Two context switches live here, both scoped to one request:
 
@@ -168,7 +168,8 @@ async def predict_messages(db, org_id: str, orders: list, action: str, value: st
         OrderStatus.record_type == "work_order"))).scalars().first()
     closing = bool(target.is_terminal) if target else value in ("done", "closed", "delivered")
     event = "closed" if closing else "status_changed"
-    by_channel: dict = {}
+    # Customers, not jobs: one customer with three of the selected jobs is one person texted.
+    per_channel: dict = {}
     customers = set()
     for o in orders:
         client = getattr(o, "client", None)
@@ -176,8 +177,9 @@ async def predict_messages(db, org_id: str, orders: list, action: str, value: st
             ch = rule.channel
             recipient = (client.email if ch == "email" else client.phone) if client else None
             if recipient and channel_consented(client, ch):
-                by_channel[ch] = by_channel.get(ch, 0) + 1
+                per_channel.setdefault(ch, set()).add(o.client_id)
                 customers.add(o.client_id)
+    by_channel = {ch: len(ids) for ch, ids in per_channel.items()}
     out.update(customers=len(customers), by_channel=by_channel, text=messages_text(by_channel))
     return out
 

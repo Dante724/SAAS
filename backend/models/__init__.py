@@ -4799,11 +4799,15 @@ class BulkRun(OrgScoped, Base):
     __table_args__ = (
         Index("ix_bulk_runs_org_created", "org_id", "created_at"),
         CheckConstraint("kind IN ('bulk','export','import')", name="kind_valid"),
+        CheckConstraint("status IN ('running','done')", name="status_valid"),
     )
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
     actor_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id", ondelete="SET NULL"))
     kind: Mapped[str] = mapped_column(String(10), default="bulk", server_default="bulk")
+    # Written "running" before the first job, "done" after the last: a run that stopped midway
+    # still has its record and the rows of the jobs it changed, so it can be undone.
+    status: Mapped[str] = mapped_column(String(10), default="done", server_default="done")
     entity_type: Mapped[str] = mapped_column(String(30), default="order", server_default="order")
     action: Mapped[str] = mapped_column(String(30))
     value: Mapped[Optional[str]] = mapped_column(String(100))

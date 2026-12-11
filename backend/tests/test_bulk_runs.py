@@ -471,3 +471,215 @@ async def test_empty_selection_and_the_500_cap(client, tenant):
     too_many = [str(uuid.uuid4()) for _ in range(501)]
     assert (await _preview(client, tenant, too_many, "set_priority", value="1")).status_code == 422
     assert (await _bulk(client, tenant, too_many, "set_priority", value="1")).status_code == 422
+
+
+# ── review fixes ────────────────────────────────────────────────────────────────────────────────
+
+async def _paid_job(client, h, amount=40):
+    """A job with a 100 labour line and `amount` taken in cash."""
+    from backend.tests.test_p1_money_audit import _acct, _job
+    till = await _acct(client, h, f"Till {uuid.uuid4().hex[:4]}")
+    oid = await _job(client, h)
+    r = await client.post(f"/api/cash/orders/{oid}/pay", headers=h,
+                          json={"method": "cash", "account_id": till, "amount": amount})
+    assert r.status_code == 200, r.text
+    return oid
+
+
+@pytest.mark.asyncio
+async def test_preview_runs_the_status_gates_like_the_run(client, tenant, db):
+    """Review 1: the preview refuses what the status change itself refuses (here: money owed on a
+    status that needs the job paid), and only the jobs that pass count towards messages."""
+    from backend.models import OrderStatus
+    me = await _me(client, tenant)
+    await _sms_rule(db, me["org_id"])
+    st = await _status_key(client, tenant)
+    db.expire_all()
+    row = (await db.execute(select(OrderStatus).where(
+        OrderStatus.org_id == me["org_id"], OrderStatus.key == st,
+        OrderStatus.record_type == "work_order"))).scalars().first()
+    row.require_payment = True
+    await db.commit()
+    a, b = await _order(client, tenant), await _order(client, tenant)
+    owes = await _order(client, tenant)
+    r = await client.post(f"/api/orders/{owes}/lines", headers=tenant, json={
+        "line_type": "labour", "kind": "service", "description": "Fix", "qty": 1, "unit_price": 100})
+    assert r.status_code in (200, 201), r.text
+    p = (await _preview(client, tenant, [a, b, owes], "set_status", value=st)).json()
+    assert p["will_change"] == 2, p
+    (skip,) = p["skipped"]
+    assert skip["id"] == owes and "to pay" in skip["reason"]
+    assert p["summary"].startswith("2 will change, 1 skipped (")
+    assert "This will text 2 customers" in p["messages"]["text"]
+    # nothing moved, and the run agrees with the preview
+    assert await _col(db, owes, "status") != st
+    out = (await _bulk(client, tenant, [a, b, owes], "set_status", value=st)).json()
+    assert out["updated"] == 2 and [s["id"] for s in out["skipped"]] == [owes]
+
+
+@pytest.mark.asyncio
+async def test_preview_runs_the_archive_refusals(client, tenant, db):
+    """Review 1: a job paid by card on a reader can't be archived with a cash refund; the preview
+    says so instead of counting it."""
+    from backend.routers import orders as orders_router
+    a = await _order(client, tenant)
+    paid = await _paid_job(client, tenant)
+
+    async def reader_money(_db, oid):
+        return 40.0 if oid == paid else 0.0
+    import backend.services.order_money as om
+    orig = om.unrefunded_reader_money
+    om.unrefunded_reader_money = reader_money
+    try:
+        p = (await _preview(client, tenant, [a, paid], "archive", reason="tidy")).json()
+    finally:
+        om.unrefunded_reader_money = orig
+    assert p["will_change"] == 1
+    assert p["skipped"][0]["id"] == paid and "card reader" in p["skipped"][0]["reason"]
+    assert orders_router._archive_checks  # the shared check-only helper
+
+
+@pytest.mark.asyncio
+async def test_archive_that_refunds_money_says_so_and_cannot_be_undone(client, tenant, db):
+    """Review 2: archiving with refund gives money back, which undo can't take back: the preview
+    says how much, and the run's undo is off with the reason."""
+    a = await _order(client, tenant)
+    paid = await _paid_job(client, tenant, 40)
+    p = (await _preview(client, tenant, [a, paid], "archive", reason="tidy")).json()
+    assert p["refund"]["amount"] == 40 and p["refund"]["jobs"] == 1
+    assert "This will refund" in p["refund"]["text"] and "1 job" in p["refund"]["text"]
+    assert "Undo won't reverse refunds" in p["refund"]["text"]
+    assert p["undoable"] is False
+    out = (await _bulk(client, tenant, [a, paid], "archive", reason="tidy")).json()
+    assert out["updated"] == 2 and out["undoable"] is False
+    (item,) = (i for i in (await client.get("/api/bulk-runs", headers=tenant)).json()["items"]
+               if i["id"] == out["run_id"])
+    assert item["can_undo"] is False and item["undo_blocked_reason"] == "Money was refunded"
+    r = await _undo(client, tenant, out["run_id"])
+    assert r.status_code == 409 and "Money was refunded" in r.text
+    # without money on the jobs, archive stays undoable
+    c = await _order(client, tenant)
+    assert (await _preview(client, tenant, [c], "archive", reason="tidy")).json()["undoable"] is True
+
+
+@pytest.mark.asyncio
+async def test_undo_skips_a_job_changed_and_changed_back(client, tenant, db):
+    """Review 3: A→B→A after the run still counts as changed since (the history says so)."""
+    st = await _status_key(client, tenant)
+    other = await _status_key(client, tenant, "ready")
+    a, b = await _order(client, tenant), await _order(client, tenant)
+    run = (await _bulk(client, tenant, [a, b], "set_status", value=st, silent=True)).json()["run_id"]
+    for s in (other, st):
+        r = await client.patch(f"/api/orders/{b}/status", headers=tenant, json={"status": s})
+        assert r.status_code == 200, r.text
+    out = (await _undo(client, tenant, run)).json()
+    assert out["restored"] == 1
+    assert [s["id"] for s in out["skipped"]] == [b] and "changed" in out["skipped"][0]["reason"].lower()
+    assert await _col(db, b, "status") == st
+
+
+@pytest.mark.asyncio
+async def test_undo_assign_skips_a_job_reassigned_and_back(client, tenant, db):
+    me = await _me(client, tenant)
+    a = await _order(client, tenant)
+    run = (await _bulk(client, tenant, [a], "assign", value=me["id"])).json()["run_id"]
+    for who in (None, me["id"]):
+        r = await _bulk(client, tenant, [a], "assign", value=who)
+        assert r.status_code == 200, r.text
+    out = (await _undo(client, tenant, run)).json()
+    assert out["restored"] == 0 and out["skipped"][0]["id"] == a
+
+
+@pytest.mark.asyncio
+async def test_automation_webhooks_count_towards_the_cap(client, tenant, db):
+    """Review 4: an automation rule's webhook is a per-record event, so the run's cap holds it."""
+    from backend.models import AutomationRule
+    from backend.services import bulk_runs
+    from backend.services.webhooks import automation_endpoint, queue_automation_webhook
+    me = await _me(client, tenant)
+    rule = AutomationRule(org_id=me["org_id"], name="Hook", event="status_changed", action_type="webhook")
+    db.add(rule)
+    await db.flush()
+    await automation_endpoint(db, me["org_id"], rule.id, "https://hooks.example.com/auto")
+    await db.commit()
+    with bulk_runs.budgeted(0) as budget:
+        out = await queue_automation_webhook(db, me["org_id"], rule, {"order_id": "x"})
+    assert "limit" in out and budget["dropped"] == 1
+    await db.commit()
+    assert not (await db.execute(select(WebhookDelivery).where(
+        WebhookDelivery.org_id == me["org_id"]))).scalars().all()
+
+
+@pytest.mark.asyncio
+async def test_undo_is_held_to_the_event_cap(client, tenant, db, monkeypatch):
+    """Review 4: undo is a bulk change too: its per-job events are capped like the run's."""
+    from backend.services import bulk_runs
+    me = await _me(client, tenant)
+    st = await _status_key(client, tenant)
+    ids = [await _order(client, tenant) for _ in range(3)]
+    run = (await _bulk(client, tenant, ids, "set_status", value=st)).json()["run_id"]
+    db.add(WebhookEndpoint(org_id=me["org_id"], url="https://hooks.example.com/in",
+                           events="order.status_changed", active=True))
+    await db.commit()
+    monkeypatch.setattr(bulk_runs, "MAX_EVENTS_PER_RUN", 1)
+    assert (await _undo(client, tenant, run)).json()["restored"] == 3
+    db.expire_all()
+    rows = (await db.execute(select(WebhookDelivery).where(WebhookDelivery.org_id == me["org_id"]))).scalars().all()
+    assert [d.event for d in rows].count("order.status_changed") == 1
+
+
+@pytest.mark.asyncio
+async def test_messages_count_customers_not_jobs(client, tenant, db):
+    """Review 5: three jobs of one customer text one customer."""
+    me = await _me(client, tenant)
+    await _sms_rule(db, me["org_id"])
+    st = await _status_key(client, tenant)
+    a = await _order(client, tenant)
+    cid = await _col(db, a, "client_id")
+    more = []
+    for _ in range(2):
+        r = await client.post("/api/orders", json={"client_id": cid, "complaint": "x"}, headers=tenant)
+        more.append(r.json()["id"])
+    p = (await _preview(client, tenant, [a, *more], "set_status", value=st)).json()
+    assert p["will_change"] == 3
+    assert p["messages"]["by_channel"]["sms"] == 1 and p["messages"]["customers"] == 1
+    assert "This will text 1 customer" in p["messages"]["text"]
+
+
+class _Crash(BaseException):
+    """Stands in for the process dying mid-run (not caught by the per-job error handling)."""
+
+
+@pytest.mark.asyncio
+async def test_a_run_that_dies_midway_leaves_an_undoable_record(client, tenant, db, monkeypatch):
+    """Review 6: the run record is written first and each row with its job's commit, so a crash
+    after the first job still leaves a record that undoes that job."""
+    from backend.routers import orders as orders_router
+    st = await _status_key(client, tenant)
+    a, b = await _order(client, tenant), await _order(client, tenant)
+    old = await _col(db, a, "status")
+    real = orders_router._apply_status_change
+    calls = []
+
+    async def dies_on_second(*args, **kw):
+        if not kw.get("check_only"):
+            calls.append(1)
+            if len(calls) == 2:
+                raise _Crash()
+        return await real(*args, **kw)
+    monkeypatch.setattr(orders_router, "_apply_status_change", dies_on_second)
+    try:
+        r = await _bulk(client, tenant, [a, b], "set_status", value=st)
+        assert r.status_code == 500
+    except BaseException:  # noqa: BLE001 — the crash surfaces through the app's middleware in some form
+        pass
+    monkeypatch.undo()
+    db.expire_all()
+    run = (await db.execute(select(BulkRun).order_by(BulkRun.created_at.desc()))).scalars().first()
+    run_id = run.id
+    assert run.status == "running" and run.action == "set_status"
+    rows = (await db.execute(select(BulkRunRow).where(BulkRunRow.run_id == run_id))).scalars().all()
+    assert [(r.entity_id, r.outcome, r.old_value) for r in rows] == [(a, "done", old)]
+    assert await _col(db, a, "status") == st and await _col(db, b, "status") != st
+    out = (await _undo(client, tenant, run_id)).json()
+    assert out["restored"] == 1 and await _col(db, a, "status") == old
