@@ -426,7 +426,7 @@ export default function InventoryHub() {
     <button onClick={() => setDrawer({ kind })} className={primaryBtn}><M n="add" c="text-sm" />{label}</button>
   );
   const searchBar = (ph: string, value?: string, onChange?: (v: string) => void) => (
-    <div className="relative flex-1 min-w-[200px] max-w-md"><M n="search" c="absolute left-3 top-1/2 -translate-y-1/2 text-ink-tertiary text-sm pointer-events-none" /><input value={value} onChange={onChange ? (e) => onChange(e.target.value) : undefined} aria-label={ph.replace(/…$/, "")} className={`${inputCls} pl-9 text-ink-primary`} placeholder={ph} /></div>
+    <div className="relative flex-1 min-w-[240px] max-w-md"><M n="search" c="absolute left-3 top-1/2 -translate-y-1/2 text-ink-tertiary text-sm pointer-events-none" /><input value={value} onChange={onChange ? (e) => onChange(e.target.value) : undefined} aria-label={ph.replace(/…$/, "")} className={`${inputCls} pl-9 text-ink-primary`} placeholder={ph} /></div>
   );
 
   // Client-side stock filter (data already loaded) — search + availability wired; warehouse/category left static (no resolved names loaded).
@@ -564,7 +564,7 @@ export default function InventoryHub() {
               {(cat || wh || avail !== "in") && (
                 <button onClick={() => { setCat(""); setWh(""); setAvail("in"); }} className="h-8 px-2.5 text-xs font-semibold rounded-lg text-primary hover:bg-primary/10 flex items-center gap-1"><M n="filter_alt_off" c="text-sm" />Clear <span className="px-1.5 rounded-full bg-primary/15 text-[11px] tabular-nums">{(cat ? 1 : 0) + (wh ? 1 : 0) + (avail !== "in" ? 1 : 0)}</span></button>
               )}
-              {searchBar("Search products, SKU, MPN, barcode…", pq, setPq)}
+              {searchBar("Search name, SKU, barcode…", pq, setPq)}
             </div>
           </div>
           {/* Phase 2 — saved views: quick switch between named filter combos (reuses availability/category/warehouse) */}
@@ -679,7 +679,7 @@ export default function InventoryHub() {
                       <td className="py-3.5 px-3 tabular-nums font-semibold text-ink-primary text-right">{money(p.sell_price)}</td>
                       <td data-testid="margin" className={`py-3.5 px-3 tabular-nums text-right ${m == null ? "text-ink-tertiary" : m < 0 ? "text-rose-600 font-semibold" : "text-ink-secondary"}`}>{m != null ? `${m < 0 ? "−" : ""}${Math.abs(m)}%` : ""}</td>
                       <td className="py-3.5 px-3 text-right tabular-nums">{pill ? <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border ${pill.cls}`}><span className={`w-1.5 h-1.5 rounded-full ${pill.dot}`} />{pill.label}</span> : <span className="font-semibold tabular-nums text-ink-primary">{p.qty_available ?? 0}</span>}</td>
-                      {cfg.enable_reservations && <td className="py-3.5 px-3 text-right font-semibold tabular-nums text-ink-secondary">{p.qty_reserved ? <span className="text-amber-700">{p.qty_reserved}</span> : null}</td>}
+                      {cfg.enable_reservations && <td className="py-3.5 px-3 text-right font-semibold tabular-nums text-ink-secondary">{p.qty_reserved ? <span className="text-amber-700">{p.qty_reserved}</span> : <span className="text-ink-tertiary font-normal">—</span>}</td>}
                       <td className="py-3.5 pr-5 pl-2 text-right" onClick={(e) => e.stopPropagation()}><RowMenu label={`More actions for ${p.name}`} items={[
                         { label: "Open", icon: "edit", onClick: () => setDrawer({ kind: "product", id: p.id }) },
                         { label: "Adjust quantity", icon: "tune", onClick: () => { setPsel(new Set([p.id])); setBulkAdj(true); } },
@@ -780,8 +780,8 @@ export default function InventoryHub() {
                           className="w-4 h-4 rounded border-slate-300 accent-primary cursor-pointer disabled:cursor-not-allowed disabled:opacity-40" />
                       </td>
                       <td className="py-3.5 pl-2 px-3 font-mono font-semibold text-primary">{po.po_number || po.id}{notDraftNote(po, posel.size > 0) && <span className="block font-sans font-normal text-2xs leading-snug text-ink-tertiary" data-testid="po-not-draft">{notDraftNote(po, posel.size > 0)}</span>}</td>
-                      <td className="py-3.5 px-3 font-semibold text-ink-primary">{supName[po.supplier_id || ""] || ""}</td>
-                      <td className="py-3.5 px-3 text-ink-secondary">{po.expected_at ? fmtDay(po.expected_at) : ""}</td>
+                      <td className="py-3.5 px-3 font-semibold text-ink-primary">{supName[po.supplier_id || ""] || <span className="text-ink-tertiary font-normal">—</span>}</td>
+                      <td className="py-3.5 px-3 text-ink-secondary">{po.expected_at ? fmtDay(po.expected_at) : <span className="text-ink-tertiary">—</span>}</td>
                       <td className="py-3.5 px-3 text-right tabular-nums font-semibold text-ink-primary">{money(po.total)}</td>
                       <td className="py-3.5 px-3 text-center"><span className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold border ${cls}`}>{sentence(st)}</span></td>
                       <td className="py-3.5 pr-5 pl-2 text-right" onClick={(e) => e.stopPropagation()}><button aria-label="Print / PDF" onClick={() => openAuthedDoc(`/print/purchase-order/${po.id}`).catch(() => alertDialog("Couldn't open the PO PDF. Try again."))} title="Print / PDF" className="p-1.5 rounded-lg text-ink-tertiary hover:text-primary hover:bg-slate-100 align-middle"><M n="print" c="text-sm" /></button></td>

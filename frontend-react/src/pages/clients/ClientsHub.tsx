@@ -67,7 +67,8 @@ export function bulkLockText(canExport: boolean, canDelete: boolean): string {
 }
 export const bulkDeleteTitle = (n: number) => `Delete ${plural(n, "contact")}?`;
 export const BULK_DELETE_BODY = `You can restore them from Recently deleted for 30 days. Contacts with ${KEPT_WHY} are kept.`;
-export const deleteOneBody = (name?: string) => `Delete ${name || "this contact"}? You can restore it from Recently deleted for 30 days.`;
+export const deleteOneTitle = (name?: string) => `Delete ${name || "this contact"}?`;
+export const deleteOneBody = (_name?: string) => "You can restore it from Recently deleted for 30 days.";
 /* The line on the delete success message (P2-15): what went, with Undo next to it. */
 /* The restored message; a link to a row deleted since (payer, price list) is named, not hidden. */
 export function restoredText(name: string, dropped: string[] = []): string {
@@ -172,7 +173,7 @@ export default function ClientsHub() {
     finally { setBulkBusy(false); }
   }
   async function deleteOne(c: Client) {
-    if (!(await confirmDialog(deleteOneBody(c.name), { danger: true, confirmLabel: "Delete" }))) return;
+    if (!(await confirmDialog(deleteOneBody(c.name), { title: deleteOneTitle(c.name), danger: true, confirmLabel: "Delete" }))) return;
     try {
       await api.del(`/clients/${c.id}`); const n = new Set(sel); n.delete(c.id); setSel(n); loadClients();
       setRestored(null); setMerged(null); setDeleted({ ids: [c.id], names: [c.name || ""] });
@@ -316,7 +317,7 @@ export default function ClientsHub() {
                   <th className="py-3 px-4">Tier</th><th className="py-3 px-4 text-right">Balance</th><th className="py-3 px-4 text-right tabular-nums">{term.assets}</th><th className="py-3 px-4 text-right tabular-nums">Orders</th><th className="py-3 pl-2 pr-3 w-12"><span className="sr-only">Actions</span></th>
                 </tr></thead>
                 <tbody className="divide-y divide-slate-100 font-medium text-ink-secondary">
-                  {err && <tr><td colSpan={9} className="py-6 px-4 text-status-overdue-ink">Error: {err}</td></tr>}
+                  {err && <tr><td colSpan={9} className="px-4 py-3"><div role="alert" className="flex items-start gap-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2"><M n="error" c="text-sm mt-px" /><span>{err}</span></div></td></tr>}
                   {!rows && !err && <SkeletonRows cols={9} />}
                   {rows && !err && cRows.length === 0 && (
                     <tr><td colSpan={9} className="py-10 px-4 text-center">
@@ -400,6 +401,15 @@ export default function ClientsHub() {
   );
 }
 
+/* Combined balance after a merge: what they owe, their credit, or nothing at all. */
+export function balanceText(b?: number | null): string {
+  const v = Math.round((b ?? 0) * 100) / 100;
+  if (v > 0) return `${money(v, undefined, true)} owed`;
+  if (v < 0) return `${money(-v, undefined, true)} credit`;
+  return "Nothing owed";
+}
+const balanceTone = (b?: number | null) => ((b ?? 0) > 0.004 ? "text-rose-600" : (b ?? 0) < -0.004 ? "text-emerald-600" : "text-ink-secondary");
+
 /* ── Merge preview dialog — shows what a merge will move before it runs ───────── */
 function MergePreviewDialog({ preview, busy, onCancel, onConfirm }: { preview: any; busy: boolean; onCancel: () => void; onConfirm: () => void }) {
   const p = preview;
@@ -434,7 +444,7 @@ function MergePreviewDialog({ preview, busy, onCancel, onConfirm }: { preview: a
           )}
           <div className="flex items-center justify-between pt-1 border-t border-slate-100">
             <span className="text-[11px] font-bold text-ink-tertiary">Combined balance</span>
-            <span className={`tabular-nums font-bold ${(p.result_balance ?? 0) > 0 ? "text-rose-600" : "text-emerald-600"}`}>{Math.abs(p.result_balance ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {(p.result_balance ?? 0) > 0 ? "(owes)" : "(credit)"}</span>
+            <span className={`tabular-nums font-bold ${balanceTone(p.result_balance)}`}>{balanceText(p.result_balance)}</span>
           </div>
           <div className="flex items-start gap-1.5 p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] text-ink-secondary"><M n="history" c="text-sm mt-0.5" /><span>The source contacts are removed, but you can undo this right after if it's wrong.</span></div>
         </div>
