@@ -17,7 +17,7 @@ automatically once recorded (owner decision D21); staff corrections are logged.
 - Backfill: jobs and sales with no source take their client's current source (a client's source is
   never overwritten, so it is the one recorded when the job was made). Rows with a value, and
   rows without a client, are untouched.
-- Downgrade puts the moved channel codes back into an empty clients.source (older versions read
+- Downgrade puts the moved channel codes back into an EMPTY clients.source (older versions read
   them there, e.g. "Created from call"), then drops only the columns added here.
 
 Revision ID: mk01
@@ -62,8 +62,9 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # only into an empty source: a source staff set since (even Instagram) is kept
     op.execute("UPDATE clients SET source = created_from WHERE created_from IS NOT NULL "
-               "AND (source IS NULL OR source = '' OR source IN ('Instagram', 'Facebook', 'Website'))")
+               "AND (source IS NULL OR source = '')")
     for table, cols in reversed(list(_NEW.items())):
         with op.batch_alter_table(table) as b:
             for c in reversed(cols):

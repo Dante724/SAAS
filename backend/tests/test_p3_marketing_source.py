@@ -308,8 +308,9 @@ def test_mk01_backfills_jobs_and_sales_from_the_client_and_downgrades_safely(tmp
     assert "marketing_source" not in {r[1] for r in con.execute("PRAGMA table_info('leads')")}
     client_cols = {r[1] for r in con.execute("PRAGMA table_info('clients')")}
     assert "source" in client_cols and "campaign" not in client_cols
+    # an empty source gets its channel code back; one recorded since (c4: Instagram) is kept
     assert dict(con.execute("SELECT id, source FROM clients")) == {"c1": "Yelp", "c2": None, "c3": "call",
-                                                                    "c4": "instagram", "c5": "Other"}
+                                                                    "c4": "Instagram", "c5": "Other"}
     con.close()
 
 
