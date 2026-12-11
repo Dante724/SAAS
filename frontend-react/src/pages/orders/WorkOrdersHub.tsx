@@ -412,7 +412,7 @@ export default function WorkOrdersHub() {
               const on = filter === c.k;
               return (
                 <button key={c.id} onClick={() => setFilter(c.k)} aria-pressed={on} disabled={view === "scheduler"}
-                  className={`px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1.5 transition-colors ${on ? "font-medium bg-primary/10 text-primary ring-1 ring-inset ring-primary/20" : "font-medium bg-white text-ink-secondary ring-1 ring-inset ring-slate-200 hover:bg-slate-50 hover:text-ink-primary"}`}>
+                  className={`px-3 py-1.5 rounded-lg text-xs inline-flex items-center gap-1.5 transition-colors ${on ? "font-medium bg-primary/10 text-primary ring-1 ring-inset ring-primary/20" : "font-medium bg-white text-ink-secondary ring-1 ring-inset ring-slate-200 hover:bg-slate-50 hover:text-ink-primary"}`}>
                   {c.name}{" "}<span className={`tabular-nums ${on ? "text-primary/70" : "text-ink-tertiary"}`}>{c.n}</span>
                 </button>
               );

@@ -51,7 +51,7 @@ function shortReply(q: string, max = 34) {
   if (q.length <= max) return q;
   const cut = q.slice(0, max);
   const sp = cut.lastIndexOf(" ");
-  return `${(sp > 12 ? cut.slice(0, sp) : cut).replace(/[\s,.;:]+$/, "")}…`;
+  return `${(sp > 12 ? cut.slice(0, sp) : cut).replace(/[\s,.;:\u2014\u2013-]+$/, "")}…`;
 }
 export default function ChatsHub() {
   const { can } = useMe();
