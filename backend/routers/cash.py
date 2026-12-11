@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -664,6 +664,106 @@ async def restore_transaction(
             await add_to_column(db, acc, "balance", float(leg.amount or 0))
     await db.commit()
     return {"ok": True, "restored": len(legs)}
+
+
+# ── P2-07: edit a transaction's category, comment and tags ──────────────────────────────────
+
+class TxnEditIn(BaseModel):
+    """Only these three. Amount, date, account (and anything else) are refused with 422: they are
+    the money itself and never change after posting."""
+    model_config = ConfigDict(extra="forbid")
+    cash_flow_item_id: Optional[str] = Field(None, max_length=64)
+    comment: Optional[str] = Field(None, max_length=500)
+    tag_ids: Optional[list[str]] = Field(None, max_length=30)
+
+
+async def _txn_detail(db, current: Employee, t: Transaction) -> dict:
+    from backend.services import record_attachments, txn_edit
+    org = current.org_id
+    acc = (await db.execute(select(Account.name).where(Account.id == t.account_id, Account.org_id == org))).scalar_one_or_none()
+    cat = (await db.execute(select(CashFlowItem.name).where(
+        CashFlowItem.id == t.cash_flow_item_id, CashFlowItem.org_id == org))).scalar_one_or_none() if t.cash_flow_item_id else None
+    locked = (await txn_edit.accounting_locks(db, org, [t])).get(t.id)
+    if t.status == "deleted":
+        reason = txn_edit.DELETED
+    elif locked:
+        reason = locked
+    elif not await has_perm(db, current, "can_correct_transactions"):
+        reason = txn_edit.NEEDS_RIGHT
+    else:
+        reason = None
+    return {
+        "id": t.id, "txn_type": t.txn_type, "amount": t.amount, "account_id": t.account_id, "account": acc,
+        "actual_date": t.actual_date.isoformat() if t.actual_date else None,
+        "cash_flow_item_id": t.cash_flow_item_id, "cash_flow_item": cat, "comment": t.comment,
+        "direction": txn_edit.direction(t), "ref_type": t.ref_type, "ref_id": t.ref_id, "status": t.status,
+        "tags": (await txn_edit.tags_for(db, org, [t.id])).get(t.id, []),
+        "sale_income": txn_edit.is_sale_income(t),
+        "recategorised_sale_income": bool(await txn_edit.recategorised_ids(db, org, [t.id])),
+        "editable": reason is None, "locked_reason": reason,
+        "attachments": await record_attachments.serialize_for(db, current, "transaction", t.id),
+        "remove_blocked_reason": await record_attachments.removal_blocked(db, current, "transaction", t),
+    }
+
+
+async def _visible_txn(db, current: Employee, txn_id: str) -> Transaction:
+    t = await _get_txn(db, current.org_id, txn_id)
+    scoping.assert_account_allowed(db, t.account_id)      # SEC-02: only cashboxes this role may use
+    floor = await cash_flow_floor(db, current)
+    if floor and t.actual_date and t.actual_date < floor:
+        raise HTTPException(403, 'Older money movements need the "View the cash flow for any period" right.')
+    return t
+
+
+@router.get("/transactions/{txn_id}")
+async def get_transaction(
+    txn_id: str,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_view_finance")),
+):
+    """One transaction for its edit screen: what can be edited, and why not when it can't."""
+    return await _txn_detail(db, current, await _visible_txn(db, current, txn_id))
+
+
+@router.get("/transactions/{txn_id}/history")
+async def transaction_history(
+    txn_id: str,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_view_finance")),
+):
+    from backend.services import txn_edit
+    t = await _visible_txn(db, current, txn_id)
+    return {"items": await txn_edit.history(db, current.org_id, t.id)}
+
+
+@router.patch("/transactions/{txn_id}")
+async def edit_transaction(
+    txn_id: str,
+    data: TxnEditIn,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_correct_transactions")),
+):
+    """Change a transaction's category, comment or tags. Amount, date and account never change.
+    Refused once it has been sent to QuickBooks or Xero. Every change is kept in its history."""
+    from sqlalchemy import update
+
+    from backend.services import txn_edit
+    await assert_perm(db, current, "can_view_finance")
+    t = await _visible_txn(db, current, txn_id)
+    if t.status == "deleted":
+        raise HTTPException(409, "This transaction was deleted. Restore it first to change it.")
+    # Serialise edits of one transaction (row lock; a write on SQLite), then re-read it.
+    await db.execute(update(Transaction).where(Transaction.id == t.id, Transaction.org_id == current.org_id)
+                     .values(status=Transaction.status).execution_options(synchronize_session=False))
+    await db.refresh(t)
+    locked = (await txn_edit.accounting_locks(db, current.org_id, [t])).get(t.id)
+    if locked:
+        raise HTTPException(409, f"{locked}, so it can't be changed here. Change it there instead.")
+    fields = {k: getattr(data, k) for k in data.model_fields_set}
+    await txn_edit.apply_edit(db, current, t, fields)
+    await db.commit()
+    await db.refresh(t)
+    return await _txn_detail(db, current, t)
 
 
 class TransferIn(BaseModel):
@@ -1359,6 +1459,11 @@ async def list_transactions(
         split_ids -= set((await db.execute(select(AuditLog.entity_id).where(
             AuditLog.org_id == current.org_id, AuditLog.action == SPLIT_LEG_ACCEPTED,
             AuditLog.entity_type == "transaction", AuditLog.entity_id.in_(sorted(split_ids))))).scalars().all())
+    # P2-07 / P2-09: tags, the reason a row can't be edited (sent to accounting) and how many files
+    from backend.services import record_attachments, txn_edit
+    locks = await txn_edit.accounting_locks(db, current.org_id, rows)
+    tags = await txn_edit.tags_for(db, current.org_id, [t.id for t in rows])
+    files = await record_attachments.counts(db, current.org_id, "transaction", [t.id for t in rows])
 
     return {"items": [{
         "id": t.id, "txn_type": t.txn_type, "amount": t.amount,
@@ -1372,6 +1477,9 @@ async def list_transactions(
         "reverses_txn_id": t.reverses_txn_id, "void_reason": t.void_reason,
         "split_pending": t.id in split_ids,
         "supplier_payment_reversible": supplier_payment_reversible(t),
+        "cash_flow_item_id": t.cash_flow_item_id, "tags": tags.get(t.id, []),
+        "locked_reason": txn_edit.DELETED if t.status == "deleted" else locks.get(t.id),
+        "attachment_count": files.get(t.id, 0),
     } for t in rows], "total": total, "skip": skip, "limit": limit, **extra}
 
 

@@ -19,7 +19,7 @@ vi.mock("../../components/Shell", () => ({
 const dialogs = vi.hoisted(() => ({ confirm: vi.fn(async () => true), alert: vi.fn(async () => {}) }));
 vi.mock("../../lib/dialog", async (orig) => ({ ...(await orig<any>()), confirmDialog: dialogs.confirm, alertDialog: dialogs.alert }));
 
-import ClientsHub, { deleteOneBody, deletedText } from "./ClientsHub";
+import ClientsHub, { balanceText, deleteOneBody, deleteOneTitle, deletedText } from "./ClientsHub";
 import { daysLeftText } from "./RecentlyDeletedDrawer";
 
 type Call = { method: string; url: string };
@@ -48,6 +48,7 @@ describe("Contacts › delete with Undo", () => {
     await userEvent.click(screen.getByRole("button", { name: /More actions for Ada/ }));
     await userEvent.click(await screen.findByRole("menuitem", { name: /Delete/ }));
     expect(dialogs.confirm.mock.calls[0][0]).toBe(deleteOneBody("Ada"));
+    expect(dialogs.confirm.mock.calls[0][1]).toMatchObject({ title: deleteOneTitle("Ada"), danger: true });
     const banner = await screen.findByTestId("deleted-banner");
     expect(banner.textContent).toContain("Deleted Ada.");
     await userEvent.click(within(banner).getByRole("button", { name: /Undo/ }));
@@ -95,5 +96,15 @@ describe("restoredText (review: links to rows deleted since are named)", () => {
     const { restoredText } = await import("./ClientsHub");
     expect(restoredText("Ann")).toBe("Restored Ann.");
     expect(restoredText("Ann", ["payer link not restored"])).toBe("Restored Ann. Payer link not restored (deleted since).");
+  });
+});
+
+describe("Contacts › merge preview balance", () => {
+  it("shows the currency and says plainly when nothing is owed", () => {
+    expect(balanceText(0)).toBe("Nothing owed");
+    expect(balanceText(null)).toBe("Nothing owed");
+    expect(balanceText(1250)).toMatch(/1,250\.00 owed$/);
+    expect(balanceText(-40)).toMatch(/40\.00 credit$/);
+    expect(balanceText(-40)).not.toMatch(/−/);
   });
 });

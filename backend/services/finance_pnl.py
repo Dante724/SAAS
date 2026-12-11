@@ -62,6 +62,24 @@ async def compute_pnl(db: AsyncSession, org_id: str, date_from: Optional[str],
     )).scalar_one()
     fees = float(fee_row or 0.0)
 
+    # P2-07: sale income moved to another income category in the period. Revenue here comes from the
+    # jobs and sales themselves, so the figure doesn't move; the P&L marks it so the owner knows the
+    # cash flow categories were changed by hand.
+    from backend.models import AuditLog
+    from backend.services.money import d2
+    from backend.services.txn_edit import SALE_RECAT
+    recat = select(AuditLog.id).where(AuditLog.org_id == org_id, AuditLog.action == SALE_RECAT,
+                                      AuditLog.entity_type == "transaction",
+                                      AuditLog.entity_id == Transaction.id).exists()
+    rc_n, rc_amt = (await db.execute(select(func.count(), func.coalesce(func.sum(Transaction.amount), 0)).where(
+        Transaction.org_id == org_id, Transaction.status != "deleted", txn_date >= df, txn_date <= dt, recat))).one()
+    footnotes = []
+    if rc_n:
+        footnotes.append({"marker": "†", "applies_to": "revenue", "text": (
+            f"{rc_n} sale payment{'s' if rc_n != 1 else ''} in this period "
+            f"{'were' if rc_n != 1 else 'was'} moved to another income category by hand. "
+            "Revenue is unchanged: it comes from the jobs and sales themselves.")})
+
     gross_profit = revenue - cogs
     net_profit = gross_profit - opex - fees
     pct = lambda n: round(n / revenue * 100, 1) if revenue else 0.0
@@ -78,6 +96,8 @@ async def compute_pnl(db: AsyncSession, org_id: str, date_from: Optional[str],
         "net_profit": q2(net_profit),
         "net_margin_pct": pct(net_profit),
         "invoice_count": inv_count,
+        "recategorised_sale_income": {"count": int(rc_n or 0), "amount": d2(rc_amt)},
+        "footnotes": footnotes,
         "date_from": _shop_date(df, tz),
         "date_to": _shop_date(dt, tz),
     }

@@ -7,11 +7,11 @@ event feed for comments and files. Completion records whether it landed **on tim
 which is what makes tasks payable (build 70's `term_condition` machinery).
 """
 import logging
-from datetime import datetime, time, timedelta, timezone
-from typing import Optional, Union
+from datetime import datetime, time, timedelta
+from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field
 from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -20,22 +20,18 @@ from backend.core.paging import LIMIT_CEIL, clamp
 from backend.db.database import get_db
 from backend.models import (
     TASK_CLOSED,
-    TASK_STATUSES,
     Client,
     Employee,
     Order,
     Task,
     normalise_task_priority,
 )
-from backend.services.auth import get_current_employee, has_perm
+from backend.services import tasks_core as core
+from backend.services.auth import get_current_employee
 from backend.services.dates import (
     day_end_utc,
     day_start_utc,
     now_utc,
-    parse_date,
-    parse_dt,
-    range_edge,
-    shop_tzname,
     today_in,
     utc_to_wall,
     wall_to_utc,
@@ -49,109 +45,26 @@ from backend.services.task_visibility import (
     unassigned_sql,
     visibility_conds,
 )
+from backend.services.tasks_core import TaskIn, TaskPatch
 
 router = APIRouter(prefix="/api/tasks", tags=["tasks"])
 log = logging.getLogger("tekly.tasks")
 
-STATUSES = list(TASK_STATUSES)   # todo|in_progress|done|cancelled
+STATUSES = core.STATUSES         # todo|in_progress|done|cancelled
 END_OF_DAY = time(23, 59, 59)    # a date-only due date is the end of that shop day (range_edge)
 MY_DAY_CAP = 100                 # rows per My day list; counts are always the true totals
 
-
-def _ser(t: Task, names: dict | None = None) -> dict:
-    names = names or {}
-    overdue = bool(t.due_at and not t.completed_at and t.status not in TASK_CLOSED
-                   and t.due_at < now_utc())
-    return {
-        "id": t.id, "title": t.title, "description": t.description,
-        "status": t.status,
-        "priority": normalise_task_priority(t.priority),
-        "assigned_to_id": t.assigned_to_id, "assignee_name": names.get(t.assigned_to_id),
-        "assignee_ids": list(t.assignee_ids or []),
-        "assignee_names": [names.get(i) for i in (t.assignee_ids or []) if names.get(i)],
-        "created_by_id": t.created_by_id, "author_name": names.get(t.created_by_id),
-        "order_id": t.order_id, "client_id": t.client_id, "lead_id": t.lead_id,
-        "location_id": t.location_id, "parent_task_id": t.parent_task_id,
-        "due_at": t.due_at.isoformat() if t.due_at else None,
-        "completed_at": t.completed_at.isoformat() if t.completed_at else None,
-        "completed_on_time": t.completed_on_time,
-        "overdue": overdue,
-        "created_at": t.created_at.isoformat() if t.created_at else None,
-        "updated_at": t.updated_at.isoformat() if t.updated_at else None,
-        "archived_at": t.archived_at.isoformat() if t.archived_at else None,
-        "source": t.source or "manual", "source_ref": t.source_ref,
-    }
-
-
-async def _names(db: AsyncSession, org_id: str) -> dict:
-    return {e.id: e.name for e in (await db.execute(select(Employee).where(
-        Employee.org_id == org_id))).scalars().all()}
-
-
-async def _items(db: AsyncSession, current: Employee, rows) -> list[dict]:
-    """List items for `rows` with names, job numbers and client names batch-loaded (a few queries
-    whatever the row count). The one shape GET /api/tasks, GET /api/tasks/{id} and My day return.
-    A job the viewer can't open shows neither its number nor its client (see _linked_orders)."""
-    names = await _names(db, current.org_id)
-    jobs = await _linked_orders(db, current, [t.order_id for t in rows])
-    clients = await _client_names(db, current.org_id, rows, jobs)
-    return [{**_ser(t, names), "order_number": (jobs.get(t.order_id) or (None,))[0],
-             "client_name": clients.get(t.id)} for t in rows]
-
-
-async def _shop_tz(db: AsyncSession, org_id: str) -> str:
-    """The clock a task's day is counted on: the shop's zone, the same rule the reports use for a
-    date-only day (dates.shop_tzname with no branch filter; UTC for a new shop with no country, and when
-    unset or unknown)."""
-    return await shop_tzname(db, org_id)
-
-
-async def _parse_due(db: AsyncSession, current: Employee, value) -> Optional[datetime]:
-    """due_at from a request, as the naive UTC instant tasks store (docs/ADR-tz-timestamps.md).
-
-    - a date alone (YYYY-MM-DD): the end of that shop day (23:59:59 shop time, dates.range_edge,
-      as the reports read a "To" date);
-    - a datetime with an offset ("…Z", "+05:30"): that instant;
-    - a datetime without an offset: **shop wall time** (what a datetime-local field, and every Go
-      build before the shop-clock fix, sends), converted with that day's offset.
-    Empty clears it; anything else is a 400."""
-    if not value:
-        return None
-    v = str(value).strip()
-    tz = await _shop_tz(db, current.org_id)
-    if len(v) == 10:
-        parse_date(v, "due_at")   # a clean 400 for a malformed date
-        return range_edge(v, tz, end=True)
-    dt = parse_dt(v, "due_at")
-    if dt.tzinfo is not None:
-        return dt.astimezone(timezone.utc).replace(tzinfo=None)
-    return wall_to_utc(dt, tz)
-
-
-def _set_due(t: Task, new_due: Optional[datetime]) -> bool:
-    """Change the due time. The overdue alert re-arms only when the task is no longer overdue:
-    the due time is cleared, or moves later AND into the future (OVD-4). Moving it to a time that
-    has already passed keeps the earlier alert, so nobody is pinged again for the same lateness.
-    Returns True when the caller must also forget who was told (task_alerts.rearm)."""
-    rearm = new_due is None or (new_due > now_utc() and (t.due_at is None or new_due > t.due_at))
-    if rearm:
-        t.overdue_alerted_at = None
-    t.due_at = new_due
-    return rearm
-
-
-def _pushes(db: AsyncSession) -> list:
-    """Pushes collected during this request (push.notify(deferred=…)); sent by _send_pushes only
-    after the request's final commit, so a push never commits half a request and the blocking
-    web-push call never runs inside it."""
-    return db.info.setdefault("task_pushes", [])
-
-
-async def _send_pushes(db: AsyncSession) -> None:
-    items = db.info.pop("task_pushes", [])
-    if items:
-        from backend.services.push import dispatch_deferred
-        await dispatch_deferred(db, items)
+# The task logic lives in services/tasks_core (shared with API v2 and the task webhooks). These
+# names stay here for the screens below that are only the app's (My day, move to today).
+_ser = core.ser
+_names = core.names
+_items = core.items
+_shop_tz = core.shop_tz
+_set_due = core.set_due
+_pushes = core.pushes
+_send_pushes = core.send_pushes
+_feed = core.feed
+_load = core.load
 
 
 @router.get("")
@@ -240,79 +153,6 @@ async def list_tasks(
     return out
 
 
-def _shown_client(t: Task, jobs: dict):
-    """The client id a task row names: its own, else its job's. None when the task is linked to a
-    job the viewer can't open — a task on a hidden job names nobody (its client usually IS the
-    job's client: Go's part request copies it)."""
-    if t.order_id and t.order_id not in jobs:
-        return None
-    return t.client_id or (jobs.get(t.order_id) or (None, None))[1]
-
-
-async def _client_names(db: AsyncSession, org_id: str, rows, jobs: dict) -> dict:
-    """task id → client name: the task's own client, else the linked job's client (`jobs` is
-    _linked_orders' answer, so only for jobs the viewer can open)."""
-    cids = {c for c in (_shown_client(t, jobs) for t in rows) if c}
-    names = dict((await db.execute(select(Client.id, Client.name).where(
-        Client.id.in_(cids), Client.org_id == org_id))).all()) if cids else {}
-    return {t.id: names.get(_shown_client(t, jobs)) for t in rows}
-
-
-async def _visible_jobs(db: AsyncSession, current: Employee, q):
-    """`q` (a select over Order) narrowed to this shop's jobs the caller may open: the record
-    scope GET /api/orders/{id} enforces (scoping.can_view_order / scope_orders)."""
-    from backend.services import scoping
-    return scoping.scope_orders(q.where(Order.org_id == current.org_id),
-                                await scoping.role_for(db, current), current)
-
-
-async def _linked_orders(db: AsyncSession, current: Employee, order_ids) -> dict:
-    """J4 — order id → (job number, client id) for linked jobs the caller may open: this shop's
-    jobs only (a bad link never shows another shop's job), within the caller's record scope (a
-    task a manager linked to someone else's job doesn't show a scoped technician that job)."""
-    ids = {i for i in order_ids if i}
-    if not ids:
-        return {}
-    q = await _visible_jobs(db, current, select(Order.id, Order.order_number, Order.client_id)
-                            .where(Order.id.in_(ids)))
-    return {i: (n, c) for i, n, c in (await db.execute(q)).all()}
-
-
-async def _order_number(db: AsyncSession, current: Employee, order_id) -> Optional[str]:
-    return ((await _linked_orders(db, current, [order_id])).get(order_id) or (None,))[0]
-
-
-async def _check_order_link(db: AsyncSession, current: Employee, order_id: str) -> None:
-    """A job id sent by the caller (the job picker): 404 unless it is one of this shop's jobs the
-    caller may open. Out of scope reads exactly like unknown, so the answer never confirms that
-    someone else's job exists. Server-side automation links jobs itself and doesn't come here."""
-    from backend.services.owned import problem
-    found = (await db.execute(await _visible_jobs(db, current, select(Order.id).where(
-        Order.id == order_id)))).scalar_one_or_none()
-    if found is None:
-        raise problem(404, "That work order doesn't exist any more. Pick another.",
-                      f"No work order with id {order_id!r} in this shop")
-
-
-class TaskIn(BaseModel):
-    title: str
-    description: Optional[str] = None
-    assigned_to_id: Optional[str] = None
-    assignee_ids: Optional[list[str]] = None   # 144ex: multiple technicians
-    priority: Union[int, str] = 0              # 0-3, or the legacy normal/high/urgent
-    due_at: Optional[str] = None
-    order_id: Optional[str] = None
-    client_id: Optional[str] = None
-    lead_id: Optional[str] = None
-    location_id: Optional[str] = None
-    parent_task_id: Optional[str] = None
-
-    @field_validator("priority", mode="before")
-    @classmethod
-    def _priority(cls, v):
-        return normalise_task_priority(v)
-
-
 @router.post("", status_code=201)
 async def create_task(
     data: TaskIn,
@@ -320,13 +160,7 @@ async def create_task(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
-    ids = list(dict.fromkeys(data.assignee_ids or []))   # de-dupe, keep order
-    primary = data.assigned_to_id or (ids[0] if ids else None)
-    if primary and primary not in ids:
-        ids = [primary] + ids
-    await _check_assign(db, current, ids)
-    if data.order_id:
-        await _check_order_link(db, current, data.order_id)
+    ids, primary = await core.prepare_create(db, current, data)
     from backend.services.idempotency import idem_begin
     claim = await idem_begin(db, current.org_id, request, "tasks.create")
     if claim.replay is not None:
@@ -384,23 +218,8 @@ async def request_part(
 
 async def _create_task(data: TaskIn, ids: list, primary, db: AsyncSession, current: Employee,
                        source: str = "manual"):
-    t = Task(
-        org_id=current.org_id, title=data.title, description=data.description,
-        assigned_to_id=primary, assignee_ids=ids, created_by_id=current.id,
-        order_id=data.order_id or None, client_id=data.client_id, lead_id=data.lead_id,
-        location_id=data.location_id or current.location_id,
-        parent_task_id=data.parent_task_id, priority=data.priority,
-        due_at=await _parse_due(db, current, data.due_at),
-        status="todo", source=source)
-    db.add(t)
-    await db.flush()
-    await _feed(db, current, t, f"Task created: {t.title}")
-    await _notify(db, current, t, "assigned", recipients=ids)
-    await db.commit()
-    await _send_pushes(db)
-    await db.refresh(t)
-    return {**_ser(t, await _names(db, current.org_id)),
-            "order_number": await _order_number(db, current, t.order_id)}
+    t = await core.create(db, current, data, ids, primary, source=source)
+    return await core.shown(db, current, t)
 
 
 # ── My day ───────────────────────────────────────────────────────────────────
@@ -638,109 +457,14 @@ async def get_task(
     return d
 
 
-class TaskPatch(BaseModel):
-    title: Optional[str] = None
-    description: Optional[str] = None
-    status: Optional[str] = None
-    priority: Optional[Union[int, str]] = None   # 0-3, or the legacy normal/high/urgent
-    assigned_to_id: Optional[str] = None
-    assignee_ids: Optional[list[str]] = None   # 144ex: full technician set (replaces existing)
-    due_at: Optional[str] = None
-    client_id: Optional[str] = None
-    order_id: Optional[str] = None
-
-    @field_validator("priority", mode="before")
-    @classmethod
-    def _priority(cls, v):
-        return None if v is None else normalise_task_priority(v)
-
-
 @router.patch("/{task_id}")
 async def update_task(
     task_id: str, data: TaskPatch,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
-    t = await _load(db, current, task_id)
-    if not _is_self_claim(t, data, current):
-        await _check_may_change(db, current, t)
-    if t.archived_at is not None:
-        raise HTTPException(409, "This task was deleted. Restore it before changing it.")
-    if data.status is not None and data.status not in STATUSES:
-        raise HTTPException(422, f"status must be one of {STATUSES}")
-    new_people = list(data.assignee_ids or []) + ([data.assigned_to_id] if data.assigned_to_id else [])
-    if new_people:
-        await _check_assign(db, current, [p for p in new_people if p not in (t.assignee_ids or []) and p != t.assigned_to_id])
-    prev_assignee, prev_status = t.assigned_to_id, t.status
-    from backend.services.notification_rules import task_people
-    prev_people = task_people(t)
-    if data.order_id and data.order_id != t.order_id:
-        await _check_order_link(db, current, data.order_id)
-
-    for f in ("title", "description", "priority", "assigned_to_id", "client_id", "order_id"):
-        v = getattr(data, f)
-        if v is not None:
-            # an empty link means "unlink" (the job picker's Change → clear)
-            setattr(t, f, (v or None) if f in ("assigned_to_id", "client_id", "order_id") else v)
-    if data.assignee_ids is not None:
-        ids = list(dict.fromkeys(data.assignee_ids))
-        # keep the primary owner inside the set (and default it if it fell out)
-        if t.assigned_to_id and t.assigned_to_id not in ids:
-            t.assigned_to_id = ids[0] if ids else None
-        t.assignee_ids = ids
-        await _feed(db, current, t, "Assignees updated")
-    elif data.assigned_to_id is not None:
-        # Single-owner edit (the work order's task list): the new owner REPLACES the old one in
-        # the list too. Every id in assignee_ids sees the task, gets its overdue alerts and shares
-        # its commission, so leaving the old owner there would keep paying and pinging them.
-        # Clearing the owner promotes the next assignee, as the assignee_ids branch above does.
-        cur = [p for p in (t.assignee_ids or []) if p != prev_assignee]
-        if data.assigned_to_id:
-            t.assignee_ids = [data.assigned_to_id] + [p for p in cur if p != data.assigned_to_id]
-        else:
-            t.assignee_ids = cur
-            t.assigned_to_id = cur[0] if cur else None
-    if data.due_at is not None and _set_due(t, await _parse_due(db, current, data.due_at)):
-        from backend.services.task_alerts import rearm
-        await rearm(db, current.org_id, [t.id])
-    if data.status is not None:
-        t.status = data.status
-        if data.status == "done" and (prev_status != "done" or not t.completed_at):
-            t.completed_at = now_utc()
-            # on-time analysis: no due date means it can't be late
-            t.completed_on_time = (t.due_at is None) or (t.completed_at <= t.due_at)
-            await _feed(db, current, t, "Task completed"
-                        + ("" if t.completed_on_time else " (late)"))
-            await _notify(db, current, t, "completed")
-            await _pay(db, current, t)
-        elif data.status == "cancelled" and prev_status != "cancelled":
-            t.completed_at, t.completed_on_time = now_utc(), None
-            await _feed(db, current, t, "Task cancelled")
-        elif data.status not in TASK_CLOSED:
-            t.completed_at = None
-            t.completed_on_time = None
-        if prev_status == "done" and data.status != "done":
-            # reopened or cancelled: take back what closing it paid, per person (closing it again
-            # pays the people assigned then, under <key>@n, so each nets exactly one payout)
-            await _unpay(db, current, t, "reopened" if data.status != "cancelled" else "cancelled")
-
-    if data.assigned_to_id is not None and data.assigned_to_id != prev_assignee:
-        await _feed(db, current, t, "Assignee changed")
-    # Alerts: people who were just added hear "assigned" (once, never again on later edits);
-    # other edits are a "changed", which the bell collapses while one is still unread.
-    added = task_people(t) - prev_people
-    if added and t.overdue_alerted_at is not None:
-        t.overdue_alerted_at = None   # the overdue sweep alerts the newcomers (only them) next tick
-    if added:
-        await _notify(db, current, t, "assigned", recipients=added)
-    elif data.status is None or data.status == prev_status:
-        await _notify(db, current, t, "changed")
-
-    await db.commit()
-    await _send_pushes(db)
-    await db.refresh(t)
-    return {**_ser(t, await _names(db, current.org_id)),
-            "order_number": await _order_number(db, current, t.order_id)}
+    t = await core.update(db, current, await _load(db, current, task_id), data)
+    return await core.shown(db, current, t)
 
 
 @router.delete("/{task_id}")
@@ -751,14 +475,7 @@ async def delete_task(
 ):
     """Soft delete: the task leaves every list but keeps its feed, timer time and payroll
     links; POST /{id}/restore brings it back."""
-    t = await _load(db, current, task_id)
-    await _check_may_change(db, current, t)
-    if t.archived_at is None:
-        t.archived_at = now_utc()
-        await _feed(db, current, t, "Task deleted")
-        if t.status == "done":
-            await _unpay(db, current, t, "deleted")
-        await db.commit()
+    await core.delete(db, current, await _load(db, current, task_id))
     return {"ok": True}
 
 
@@ -768,21 +485,8 @@ async def restore_task(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
-    t = await _load(db, current, task_id)
-    await _check_may_change(db, current, t)
-    if t.archived_at is not None:
-        if t.source_ref and t.status not in TASK_CLOSED:
-            from backend.services.auto_tasks import open_task_for
-            if await open_task_for(db, t.org_id, t.source_ref) is not None:
-                raise HTTPException(409, "An open copy of this automatic task already exists.")
-        t.archived_at = None
-        await _feed(db, current, t, "Task restored")
-        if t.status == "done":
-            await _pay(db, current, t)   # deleting it took the payout back; restoring pays again
-        await db.commit()
-        await db.refresh(t)
-    return {**_ser(t, await _names(db, current.org_id)),
-            "order_number": await _order_number(db, current, t.order_id)}
+    t = await core.restore(db, current, await _load(db, current, task_id))
+    return await core.shown(db, current, t)
 
 
 # ── event feed ───────────────────────────────────────────────────────────────
@@ -815,95 +519,5 @@ async def add_comment(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
-    t = await _load(db, current, task_id)
-    await _feed(db, current, t, data.body, kind="comment")
-    await _notify(db, current, t, "changed")
-    await db.commit()
-    await _send_pushes(db)
+    await core.comment(db, current, await _load(db, current, task_id), data.body)
     return {"ok": True}
-
-
-# ── helpers ──────────────────────────────────────────────────────────────────
-def _involves(t: Task, emp_id: str) -> bool:
-    return emp_id in (t.assigned_to_id, t.created_by_id) or emp_id in (t.assignee_ids or [])
-
-
-async def _check_assign(db: AsyncSession, current: Employee, people: list) -> None:
-    """Giving work to someone else needs can_assign_staff; anyone may take a task themselves."""
-    if any(p and p != current.id for p in people) and not await has_perm(db, current, "can_assign_staff"):
-        raise HTTPException(403, "Your role can't assign tasks to other people. Assign it to yourself.")
-
-
-def _is_self_claim(t: Task, data, current: Employee) -> bool:
-    """Anyone may pick up an unassigned task (the shop's pool): a PATCH that only makes the caller
-    its assignee, optionally with a status, needs no other right. Everything else still goes
-    through _check_may_change."""
-    from backend.services.notification_rules import task_people
-    if task_people(t) or t.archived_at is not None:
-        return False
-    sent = data.model_dump(exclude_unset=True)
-    if not sent or set(sent) - {"assigned_to_id", "assignee_ids", "status"}:
-        return False
-    if "assigned_to_id" in sent and sent["assigned_to_id"] != current.id:
-        return False
-    if "assignee_ids" in sent and set(sent["assignee_ids"] or []) != {current.id}:
-        return False
-    return "assigned_to_id" in sent or "assignee_ids" in sent
-
-
-async def _check_may_change(db: AsyncSession, current: Employee, t: Task) -> None:
-    """Edit, complete or delete: the creator, an assignee, or someone who assigns work."""
-    if not _involves(t, current.id) and not await has_perm(db, current, "can_assign_staff"):
-        raise HTTPException(403, "Only the person who made this task, its assignees or a manager can change it.")
-
-
-async def _load(db: AsyncSession, current: Employee, task_id: str) -> Task:
-    """This shop's task, if the caller may see it (task_visibility); 404 otherwise, never 403,
-    so a hidden task's existence isn't revealed."""
-    t = (await db.execute(select(Task).where(
-        Task.id == task_id, Task.org_id == current.org_id,
-        *await visibility_conds(db, current)))).scalar_one_or_none()
-    if not t:
-        raise HTTPException(404, "Task not found")
-    return t
-
-
-async def _feed(db: AsyncSession, current: Employee, t: Task, body: str,
-                kind: str = "system") -> None:
-    from backend.models import EventFeedItem
-    db.add(EventFeedItem(org_id=current.org_id, entity_type="task", entity_id=t.id,
-                         item_type=kind, body=body,
-                         author_id=current.id, author_name=current.name))
-
-
-async def _notify(db: AsyncSession, current: Employee, t: Task, event: str,
-                  recipients=None) -> None:
-    """Internal notifications for tasks: staff bell + push, plus any email/SMS task rules.
-    Orderry's rule: you are never notified about something you did yourself. A failure is
-    logged and never fails the request."""
-    try:
-        from backend.services import notification_rules as nr
-        await nr.notify_task(db, org_id=current.org_id, task=t, event=event,
-                             actor_id=current.id, recipients=recipients, deferred=_pushes(db))
-    except Exception:  # noqa: BLE001
-        log.warning("task notification failed (task=%s event=%s)", t.id, event, exc_info=True)
-
-
-async def _unpay(db: AsyncSession, current: Employee, t: Task, reason: str) -> None:
-    """Reverse every person's still-open task_closed commission for this task (reopen, cancel,
-    delete). Failures are logged; the status change still succeeds."""
-    try:
-        from backend.services.payroll import CommissionEngine
-        await CommissionEngine(db, current.org_id).reverse_for_task(t, reason)
-    except Exception:  # noqa: BLE001
-        log.exception("task commission reversal failed (task=%s)", t.id)
-
-
-async def _pay(db: AsyncSession, current: Employee, t: Task) -> None:
-    """Commission for closing a task — build 70's on_time/overdue term conditions
-    already model exactly this, so a task_closed rule just reuses them."""
-    try:
-        from backend.services.payroll import CommissionEngine
-        await CommissionEngine(db, current.org_id).accrue_for_task(t)
-    except Exception:  # noqa: BLE001 — logged; completing the task still succeeds
-        log.exception("task commission accrual failed (task=%s)", t.id)

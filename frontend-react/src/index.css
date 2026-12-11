@@ -184,3 +184,7 @@ input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible { outlin
 /* Tab strips scroll sideways when they don't fit, with no visible scrollbar. */
 .no-scrollbar { scrollbar-width: none; }
 .no-scrollbar::-webkit-scrollbar { display: none; }
+
+/* A full-screen layer (scrim, dialog wrapper) never takes a margin. Inside a space-y-* parent it
+   otherwise inherits a top margin and the dark backdrop stops short of the top edge. */
+.fixed.inset-0 { margin: 0 !important; }

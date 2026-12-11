@@ -35,6 +35,7 @@ export const RESOURCES: [string, string][] = [
   ["products", "Products"], ["services", "Services"], ["bundles", "Bundles"], ["tags", "Tags"],
   ["appointments", "Appointments"], ["invoices", "Invoices"], ["credit_notes", "Credit notes"],
   ["time_entries", "Time entries"], ["locations", "Locations"], ["employees", "Staff directory"],
+  ["tasks", "Tasks"],
   ["webhooks", "Webhooks"],
 ];
 export const DEFAULT_RATE = 120;

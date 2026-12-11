@@ -19,13 +19,16 @@ import { loadFailed } from "../../lib/notice";
 import { clickable } from "../../lib/clickable";
 import { Badge } from "../../components/Card";
 import { theadRowClass } from "../../components/Table";
+import TransactionDrawer from "./TransactionDrawer";
 
 const ROW_TIME: Intl.DateTimeFormatOptions = { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" };
 type TxnSummary = { count: number; income: number; expense: number; today_in?: number; today_out?: number; today_net?: number };
 type Txn = { id: string; txn_type?: string; amount?: number; account?: string; account_id?: string; cash_flow_item?: string; comment?: string; actual_date?: string; status?: string; balance_after?: number; reverses_txn_id?: string; void_reason?: string; ref_type?: string; ref_id?: string;
   // From the server: a client/supplier cash leg out of step with its contact that nobody has accepted
   // yet (accept-split), and a supplier payment that can still be reversed.
-  split_pending?: boolean; supplier_payment_reversible?: boolean };
+  split_pending?: boolean; supplier_payment_reversible?: boolean;
+  // P2-07/P2-09: tags, why it can't be edited (sent to QuickBooks/Xero, deleted) and how many files
+  tags?: { id: string; name: string }[]; locked_reason?: string | null; attachment_count?: number };
 type FlowItem = { id: string; name?: string; direction?: string };
 
 const PAY_LABEL: Record<string, string> = { cash: "Cash", card: "Card", bank: "Bank", online: "Online", upi: "UPI" };
@@ -46,6 +49,7 @@ export default function CashPanel() {
   const [modal, setModal] = useState<null | "income" | "expense" | "transfer">(null);
   const [form, setForm] = useState<any>({});
   const [toast, setToast] = useState<string | null>(null);
+  const [editTxn, setEditTxn] = useState<string | null>(null);   // P2-08: the transaction edit screen
   const flash = (m: string) => { setToast(m); setTimeout(() => setToast(null), 2400); };
 
   function loadAccounts(keepSel = true) {
@@ -223,7 +227,7 @@ export default function CashPanel() {
                   return (
                     <tr key={t.id} className="hover:bg-blue-50/30" title={del ? `Deleted${t.void_reason ? `: ${t.void_reason}` : ""}` : corrected ? "Corrected — see the linked adjustment row" : ""}>
                       <td className={`py-2.5 px-4 text-ink-tertiary whitespace-nowrap ${dim}`}>{(tz ? fmtShop(t.actual_date, tz, ROW_TIME) : fmtServerTime(t.actual_date, ROW_TIME)) || "—"}</td>
-                      <td className={`py-2.5 px-4 text-ink-primary font-semibold ${dim}`}>{t.comment || "—"}{corrected && <Badge tone="warning" size="sm" className="ml-2 no-underline">Corrected</Badge>}{t.reverses_txn_id && <Badge tone="info" size="sm" className="ml-2 no-underline">Adjustment</Badge>}{t.split_pending && <span title="Only the till moved; the contact's balance didn't. Settle it with the contact, then accept it here."><Badge tone="warning" size="sm" className="ml-2 no-underline">Out of step with contact</Badge></span>}</td>
+                      <td className={`py-2.5 px-4 text-ink-primary font-semibold ${dim}`}>{t.comment || "—"}{corrected && <Badge tone="warning" size="sm" className="ml-2 no-underline">Corrected</Badge>}{t.reverses_txn_id && <Badge tone="info" size="sm" className="ml-2 no-underline">Adjustment</Badge>}{t.split_pending && <span title="Only the till moved; the contact's balance didn't. Settle it with the contact, then accept it here."><Badge tone="warning" size="sm" className="ml-2 no-underline">Out of step with contact</Badge></span>}{(t.tags || []).map((g) => <Badge key={g.id} size="sm" className="ml-2 no-underline">{g.name}</Badge>)}{!!t.attachment_count && <span className="ml-2 inline-flex items-center gap-0.5 text-ink-tertiary no-underline" title={`${t.attachment_count} file${t.attachment_count === 1 ? "" : "s"} attached`}><M n="attach_file" c="text-sm" />{t.attachment_count}</span>}</td>
                       <td className={`py-2.5 px-4 ${dim}`}>{t.cash_flow_item || "—"}</td>
                       <td className={`py-2.5 px-4 text-right tabular-nums font-bold text-emerald-600 ${dim}`}>{inc ? money(Math.abs(t.amount || 0), sym) : ""}</td>
                       <td className={`py-2.5 px-4 text-right tabular-nums font-bold text-rose-600 ${dim}`}>{!inc ? money(Math.abs(t.amount || 0), sym) : ""}</td>
@@ -234,6 +238,7 @@ export default function CashPanel() {
                           <button onClick={() => restoreTxn(t)} className="text-[11px] font-bold text-sky-600 hover:underline">Restore</button>
                         ) : (
                           <>
+                            <button onClick={() => setEditTxn(t.id)} className="text-2xs font-bold text-primary hover:underline mr-3">Edit</button>
                             {t.supplier_payment_reversible && t.ref_id && can("can_manage_inventory") && can("can_delete_transactions") && <button onClick={() => reverseSupplierPayment(t)} className="text-2xs font-bold text-primary hover:underline mr-3">Reverse payment</button>}
                             <button onClick={() => correctTxn(t)} className="text-[11px] font-bold text-amber-600 hover:underline mr-3">Correct</button>
                             <button onClick={() => deleteTxn(t)} className="text-[11px] font-bold text-rose-600 hover:underline">Delete</button>
@@ -275,6 +280,7 @@ export default function CashPanel() {
         </div>
       )}
 
+      {editTxn && <TransactionDrawer txnId={editTxn} sym={sym} onClose={() => setEditTxn(null)} onSaved={() => { tp.reload(); flash("Transaction updated"); }} />}
       {drawer && <NewAccountDrawer edit={drawer.edit} onClose={() => setDrawer(null)} onSaved={() => { setDrawer(null); loadAccounts(); flash(drawer.edit ? "Account updated" : "Account created"); }} />}
       {toast && <div className="fixed bottom-6 left-1/2 -translate-x-1/2 bg-ink-primary text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-clay-drawer z-[70]">{toast}</div>}
     </>

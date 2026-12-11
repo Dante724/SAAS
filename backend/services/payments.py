@@ -393,7 +393,10 @@ async def _mark_succeeded(db: AsyncSession, intent: PaymentIntent) -> PaymentInt
         await post_transaction(db, intent.org_id, account.id, "invoice_payment", abs(intent.amount),
                                cash_flow_item_id=sales.id if sales else None,
                                comment=f"Online payment ({intent.provider})",
-                               ref_type="order", ref_id=intent.order_id, native_amount=True)
+                               # a link for an invoice with no job names the invoice, so the cash
+                               # leg can be traced to the payment sent to QuickBooks (P2-07)
+                               ref_type="order" if intent.order_id or not intent.invoice_id else "invoice",
+                               ref_id=intent.order_id or intent.invoice_id, native_amount=True)
 
     # Where the money lands (services/invoice_money): a link for an invoice pays that invoice up to
     # its balance (split across the jobs it bills); a link for a job goes to the job's invoices by

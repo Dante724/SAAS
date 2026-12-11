@@ -1,6 +1,8 @@
 """Import centre API — one Import button per list (Products, Services, Clients, Assets, Suppliers).
 
     GET  /api/imports/{kind}/template?fmt=xlsx|csv   the fill-in template
+    GET  /api/imports/{kind}/export?fmt=xlsx|csv     services / assets as a file that imports back
+                                                     (Tekly ID per row: a re-import updates that record)
     POST /api/imports/parse?kind=…&supplier_id=…     read an XLSX/CSV → headers, rows, suggested mapping
     POST /api/imports/{kind}/preview                 dry run: a verdict per row, writes nothing
     POST /api/imports/{kind}/commit                  save the good rows, skip the red ones
@@ -71,6 +73,33 @@ async def template(kind: str, fmt: str = Query("xlsx", pattern="^(xlsx|csv)$"),
     await importer.assert_access(db, current, kind)
     body, mime, name = await importer.template(db, current.org_id, kind, fmt)
     return Response(body, media_type=mime, headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@router.get("/{kind}/export")
+async def export(kind: str, fmt: str = Query("xlsx", pattern="^(xlsx|csv)$"),
+                 db: AsyncSession = Depends(get_db), current: Employee = Depends(get_current_employee)):
+    """P2-21/22: the list as it is, in the import columns, so it can be edited and imported back.
+    Who may import the list may export it; cost columns (and asset owners' contact details) only
+    for roles that may see them. Logged like every list export (activity row, owner alert)."""
+    if kind not in importer.EXPORT_KINDS:
+        raise HTTPException(404, "This list has no export here")
+    await importer.assert_access(db, current, kind)
+    body, mime, name, n = await importer.export(db, current, kind, fmt)
+    from backend.services.whole_export import logged_export
+    noun = importer.KINDS[kind].noun
+    # P2-02's run record, kind "export": the export shows in the Activity log (nothing to undo).
+    # logged_export commits it with the activity row.
+    from backend.models import BulkRun
+    db.add(BulkRun(org_id=current.org_id, actor_id=current.id, kind="export", status="done", entity_type=noun,
+                   action="export", value=fmt, total_count=n, done_count=n, undoable=False))
+    await logged_export(db, current, action=f"{noun}.export", entity_type=noun, what=kind, counts={kind: n})
+    headers = {"Content-Disposition": f'attachment; filename="{name}"'}
+    if n > importer.MAX_IMPORT_ROWS:
+        # Nothing is cut off, but the import centre reads at most MAX_IMPORT_ROWS rows per file:
+        # say so, so a re-import is split rather than half-applied.
+        headers["X-Export-Warning"] = (f"{n} rows: the import centre reads at most {importer.MAX_IMPORT_ROWS} "
+                                       "per file. Split the file before importing it back.")
+    return Response(body, media_type=mime, headers=headers)
 
 
 @router.post("/parse")
