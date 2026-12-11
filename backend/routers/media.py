@@ -82,8 +82,13 @@ async def _assert_may_open(db: AsyncSession, current: Employee, blob: MediaBlob)
     that job or customer. One primary-key read at most.
 
     F21: a file tied to neither is no longer shop-wide by default. `_unbound_kind` names it and each
-    kind has its own rule; a kind nobody recognises opens for the shop owner only (fail closed)."""
-    from backend.services import scoping
+    kind has its own rule; a kind nobody recognises opens for the shop owner only (fail closed).
+
+    P2-09: a file attached to a money record (record_attachments) is checked first, by that row
+    alone: finance viewers who can see the record. Refused on any doubt (services.record_attachments)."""
+    from backend.services import record_attachments, scoping
+    if await record_attachments.guard_open(db, current, blob):
+        return
     if not (blob.order_id or blob.client_id):
         return await _assert_may_open_unbound(db, current, blob)
     scope = await scoping.scope_for(db, current)
