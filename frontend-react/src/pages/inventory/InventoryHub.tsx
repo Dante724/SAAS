@@ -6,7 +6,7 @@ import { useSearchParams } from "react-router-dom";
 import Shell, { M } from "../../components/Shell";
 import EmptyState, { TableEmpty } from "../../components/EmptyState";
 import ScanStockPanel from "../../components/ScanStockPanel";
-import { api, downloadAuthed, idempotencyKey, openAuthedDoc } from "../../api/client";
+import { api, downloadAuthed, getLocationScope, idempotencyKey, openAuthedDoc } from "../../api/client";
 import { missingBarcodesMessage } from "../../lib/barcodes";
 import { shrinkImageFile } from "../../lib/files";
 import { Product, Supplier, PO, Service, Bundle, Asset, currencySymbol, money } from "./types";
@@ -45,6 +45,7 @@ import { clickableRow } from "../../lib/clickable";
 import { theadRowClass } from "../../components/Table";
 import LockNote from "../../components/LockNote";
 import { needsPermission, needsPermissions, needsPermissionShort, permName } from "../../components/permissionText";
+import { NOTHING_TO_BUY, PICK_SUPPLIER, type ReorderRow, draftCount, jobsReason, lowReason, makeDraftLabel, onOrderNote, rowSupplier } from "./reorderList";
 
 type Tab = "stock" | "devices" | "services" | "bundles" | "purchase-orders"
   | "postings" | "reservations" | "conversions" | "transfers" | "stock-takes" | "write-offs" | "returns" | "bins";
@@ -1063,15 +1064,48 @@ function ConversionModal({ onClose, onDone }: { onClose: () => void; onDone: () 
 export const NO_SUPPLIER_REASON = "No default supplier. Set one on the product to reorder it here.";
 // F19: both lists need "Manage inventory". Without it the panel stays, and its table says why.
 export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCreated?: () => void }) {
+  const { me, can } = useMe();
   const [mode, setMode] = useState<"forecast" | "min">("forecast");
-  const [items, setItems] = useState<any[] | null>(null);       // min-stock list
+  const [items, setItems] = useState<ReorderRow[] | null>(null);   // the reorder list, for one branch (P3-10)
+  const [locs, setLocs] = useState<{ id: string; name: string }[] | null>(null);
+  const [loc, setLoc] = useState("");
+  const [lsel, setLsel] = useState<Record<string, boolean>>({});
+  const [picked, setPicked] = useState<Record<string, string>>({});   // supplier picked for a row with none
+  const [suppliers, setSuppliers] = useState<{ id: string; name: string }[]>([]);
+  const [listErr, setListErr] = useState("");
+  const [listMsg, setListMsg] = useState("");
+  const canPO = can("can_create_purchase_orders");
   const [fc, setFc] = useState<any[] | null>(null);              // velocity forecast
   const [sel, setSel] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   const [denied, setDenied] = useState(false);
   const onErr = (set: (v: any[]) => void) => (e: any) => { if (e?.status === 403) setDenied(true); set([]); };
-  useEffect(() => { api.get<any>("/inventory/reorder-list").then((r) => setItems(r.items || [])).catch(onErr(setItems)); }, []);
+  useEffect(() => {
+    api.get<any>("/staff/locations").then((r) => {
+      const its = r.items || r || []; setLocs(its);
+      // the branch picked in the header, else this person's own branch, else the first
+      const want = [getLocationScope(), me?.location_id].find((id) => id && its.some((l: any) => l.id === id));
+      setLoc(want || its[0]?.id || "");
+    }).catch(() => setLocs([]));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  function loadList() {
+    if (locs == null) return;
+    setItems(null); setListErr("");
+    api.get<any>(`/inventory/reorder-list${loc ? `?location_id=${encodeURIComponent(loc)}` : ""}`).then((r) => {
+      const its: ReorderRow[] = r.items || []; setItems(its);
+      setLsel(Object.fromEntries(its.map((i) => [i.id, i.suggested_qty > 0 && !!i.supplier_id])));
+      if (its.some((i) => !i.supplier_id) && !suppliers.length)
+        api.get<any>("/inventory/suppliers").then((s) => setSuppliers(s.items || [])).catch(loadFailed("the suppliers"));
+    }).catch((e: any) => {
+      // the right is missing: the table says so; a branch out of reach: say which (the server's words)
+      const branch = /don't have access to stock at/.test(e?.message || "");
+      if (e?.status === 403 && !branch) setDenied(true);
+      else setListErr(e?.message || "Couldn't load the reorder list. Try again.");
+      setItems([]);
+    });
+  }
+  useEffect(loadList, [locs, loc]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     api.get<any>("/inventory/reorder-forecast").then((r) => {
       const its = r.items || []; setFc(its);
@@ -1082,6 +1116,25 @@ export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCr
   const chosen = (fc || []).filter((i) => sel[i.part_id] && i.supplier_id);
   const noSupplier = (fc || []).filter((i) => !i.supplier_id).length;
   const poCount = chosen.length;   // every chosen row has a supplier (P2-06)
+  const listRows = items || [];
+  const drafts = draftCount(listRows, lsel, picked);
+  const chosenLines = listRows.filter((r) => lsel[r.id] && r.suggested_qty > 0 && rowSupplier(r, picked));
+  async function makeDrafts() {
+    setBusy(true); setListMsg("");
+    try {
+      const r = await api.post<any>("/inventory/reorder-list/draft-pos", {
+        location_id: loc,
+        items: chosenLines.map((i) => ({ part_id: i.id, qty: i.suggested_qty, ...(i.supplier_id ? {} : { supplier_id: picked[i.id] }) })),
+      });
+      const made = (r.created || []).map((c: any) => c.po_number);
+      const parts = [made.length ? `Made ${made.join(", ")} as draft${made.length === 1 ? "" : "s"}. Nothing was sent.` : "No new drafts."];
+      if ((r.already_on_draft || []).length) parts.push(`${r.already_on_draft.length} already on a draft.`);
+      if ((r.needs_supplier || []).length) parts.push(`${r.needs_supplier.length} need a supplier.`);
+      setListMsg(parts.join(" "));
+      setPicked({});
+      loadList();
+    } catch (e: any) { setListMsg(e.message || "Could not make the draft."); } finally { setBusy(false); }
+  }
   async function createPOs() {
     setBusy(true); setMsg("");
     try {
@@ -1100,22 +1153,62 @@ export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCr
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200"><h2 className="text-base font-semibold text-ink-primary">Reorder</h2><button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button></div>
         <div className="px-5 pt-3 flex gap-1.5">
           {(["forecast", "min"] as const).map((m) => (
-            <button key={m} onClick={() => setMode(m)} className={`px-3 py-1 rounded-lg text-xs ${mode === m ? "bg-blue-50 text-primary font-semibold" : "text-ink-secondary hover:text-ink-primary font-semibold"}`}>{m === "forecast" ? "Velocity forecast" : "Min-stock list"}</button>
+            <button key={m} onClick={() => setMode(m)} className={`px-3 py-1 rounded-lg text-xs ${mode === m ? "bg-blue-50 text-primary font-semibold" : "text-ink-secondary hover:text-ink-primary font-semibold"}`}>{m === "forecast" ? "Velocity forecast" : "Reorder list"}</button>
           ))}
         </div>
         <div data-testid="reorder-body" className="flex-1 overflow-y-auto p-5">
           {mode === "min" ? (
             <>
-              <p className="text-xs text-ink-tertiary mb-3">Products at or below their minimum stock. Suggested qty brings each back to 2× min.</p>
+              {locs && locs.length > 1 && (
+                <div className="flex items-center gap-2 mb-3">
+                  <label htmlFor="reorder-branch" className="text-xs text-ink-secondary">Branch</label>
+                  <TeklySelect id="reorder-branch" aria-label="Branch" value={loc} onChange={(e) => { setLoc(e.target.value); setListMsg(""); }} className={filterSel(false)}>
+                    {locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+                  </TeklySelect>
+                </div>
+              )}
+              <p className="text-xs text-ink-tertiary mb-3">Parts that jobs are waiting for, and products at or below their minimum stock. What's already on order is taken off.</p>
+              {listErr && <LockNote className="mb-3" testId="reorder-branch-denied">{listErr}</LockNote>}
               <table className="w-full text-xs">
-                <thead><tr className={theadRowClass}><th className="text-left py-2">Product</th><th className="text-right py-2">Available</th><th className="text-right py-2">Min</th><th className="text-right py-2">Suggested</th></tr></thead>
+                <thead><tr className={theadRowClass}><th className="py-2 w-6"></th><th className="text-left py-2">Product</th><th className="text-right py-2 pl-3">Available</th><th className="text-right py-2 pl-4">Buy</th><th className="text-left py-2 pl-4">Supplier</th></tr></thead>
                 <tbody className="divide-y divide-slate-100">
-                  {denied && <tr data-testid="reorder-denied"><td colSpan={4} className="py-6 text-center text-ink-secondary"><span className="inline-flex items-center gap-1.5"><M n="lock" c="text-sm text-ink-tertiary" />Suggestions appear here once you have {permName(MANAGE_INVENTORY)}.</span></td></tr>}
-                  {items == null && <SkeletonRows cols={4} />}
-                  {items?.length === 0 && !denied && <tr><td colSpan={4} className="py-6 text-center text-ink-tertiary">Nothing to reorder. Everything is above its minimum.</td></tr>}
-                  {items?.map((p) => (
-                    <tr key={p.id}><td className="py-2 font-semibold text-ink-primary">{p.name}{p.sku ? ` · ${p.sku}` : ""}</td><td className="py-2 text-right">{p.available}</td><td className="py-2 text-right text-ink-tertiary">{p.min_stock}</td><td className="py-2 text-right font-semibold text-primary">{p.suggested_qty}</td></tr>
-                  ))}
+                  {denied && <tr data-testid="reorder-denied"><td colSpan={5} className="py-6 text-center text-ink-secondary"><span className="inline-flex items-center gap-1.5"><M n="lock" c="text-sm text-ink-tertiary" />Suggestions appear here once you have {permName(MANAGE_INVENTORY)}.</span></td></tr>}
+                  {items == null && <SkeletonRows cols={5} />}
+                  {items?.length === 0 && !denied && !listErr && <tr><td colSpan={5} className="py-6 text-center text-ink-tertiary">Nothing to reorder. No job is waiting for a part and everything is above its minimum.</td></tr>}
+                  {items?.map((p) => {
+                    const sup = rowSupplier(p, picked);
+                    const none = p.suggested_qty <= 0;
+                    const why = none ? NOTHING_TO_BUY : !sup ? PICK_SUPPLIER : undefined;
+                    const coming = onOrderNote(p);
+                    return (
+                      <tr key={p.id} data-testid="reorder-row" className={none ? "text-ink-tertiary" : ""}>
+                        <td className="py-2 align-top"><input type="checkbox" aria-label={`Order ${p.name}`} checked={!!lsel[p.id] && !none && !!sup} disabled={none || !sup} title={why} onChange={(e) => setLsel((s) => ({ ...s, [p.id]: e.target.checked }))} className="w-4 h-4 rounded border-slate-300 text-primary disabled:opacity-40 disabled:cursor-not-allowed" /></td>
+                        <td className="py-2 align-top">
+                          <span className={`font-semibold ${none ? "text-ink-tertiary" : "text-ink-primary"}`}>{p.name}{p.sku ? ` · ${p.sku}` : ""}</span>
+                          {p.waiting_jobs.length > 0 && (
+                            <span data-testid="reorder-jobs" className="block text-2xs leading-snug text-ink-secondary">
+                              {jobsReason(p)}:{" "}
+                              {p.waiting_jobs.map((j, k) => <span key={j.id}>{k > 0 && ", "}<a href={`/orders?open=${j.id}`} className="text-primary hover:underline whitespace-nowrap">{j.order_number}</a></span>)}
+                            </span>
+                          )}
+                          {p.reasons.includes("low") && <span className="block text-2xs leading-snug text-ink-secondary">{lowReason(p)}</span>}
+                          {coming && <span className="block text-2xs leading-snug text-ink-tertiary">{coming}</span>}
+                        </td>
+                        <td className="py-2 pl-3 text-right align-top">{p.available}</td>
+                        <td className={`py-2 pl-4 text-right align-top font-semibold ${none ? "text-ink-tertiary" : "text-primary"}`}>{p.suggested_qty}</td>
+                        <td className="py-2 pl-4 align-top text-ink-secondary">
+                          {p.supplier_id ? p.supplier_name : (
+                            <TeklySelect aria-label={`Supplier for ${p.name}`} value={picked[p.id] || ""} disabled={none}
+                              onChange={(e) => { const v = e.target.value; setPicked((s) => ({ ...s, [p.id]: v })); setLsel((s) => ({ ...s, [p.id]: !!v })); }}
+                              className={filterSel(false)}>
+                              <option value="">Pick a supplier</option>
+                              {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                            </TeklySelect>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </>
@@ -1145,10 +1238,11 @@ export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCr
         </div>
         <div className="px-5 py-4 border-t border-slate-200 flex items-center gap-3">
           <div className="flex gap-2">
+            {mode === "min" && <button onClick={makeDrafts} disabled={busy || denied || !canPO || !loc || drafts === 0} title={!canPO ? needsPermission(CREATE_POS) : undefined} className={buttonClass("primary", "md")}>{busy ? "Making…" : makeDraftLabel(drafts)}</button>}
             {mode === "forecast" && <button onClick={createPOs} disabled={busy || denied || chosen.length === 0} title={denied ? needsPermission(MANAGE_INVENTORY) : undefined} className={buttonClass("primary", "md")}>{busy ? "Creating…" : poCount ? `Create draft POs (${poCount})` : "Create draft POs"}</button>}
             <button onClick={onClose} className={buttonClass("secondary", "md")}>Close</button>
           </div>
-          <span className="ml-auto text-[11px] text-ink-tertiary text-right">{msg || (mode === "forecast" && noSupplier ? `${noSupplier} greyed out: no default supplier yet.` : "")}</span>
+          <span data-testid="reorder-msg" className="ml-auto text-[11px] text-ink-tertiary text-right">{mode === "min" ? (listMsg || (!canPO && !denied ? needsPermission(CREATE_POS) : "Drafts are never sent. You send them from the purchase order.")) : msg || (mode === "forecast" && noSupplier ? `${noSupplier} greyed out: no default supplier yet.` : "")}</span>
         </div>
       </div>
     </div>
