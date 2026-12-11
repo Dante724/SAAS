@@ -16,6 +16,7 @@ import { loadFailed } from "../../lib/notice";
 import { buttonClass } from "../../components/Button";
 import { theadRowClass } from "../../components/Table";
 import NeedsReviewList, { flaggedFrom, type Flagged } from "./NeedsReviewList";
+import PrintExportMenu from "./PrintExportMenu";
 import { Badge } from "../../components/Card";
 
 // Timesheets — React port of legacy timesheets.js. Per-employee grid + approve,
@@ -99,6 +100,7 @@ export default function TimesheetsHub() {
           {/* 38px to line up with the date and employee boxes in this row. */}
           <button onClick={approve} className={buttonClass("primary", "md", "!h-[38px]")}>Approve range</button>
           <button onClick={() => setAdd(true)} className={buttonClass("secondary", "md", "!h-[38px]")}><M n="add" c="text-sm" />Add entry</button>
+          <PrintExportMenu from={from} to={to} onError={flash} />
           <div><label className="block text-[11px] font-bold text-ink-tertiary mb-1">Employee</label>
             <TeklySelect value={empId} onChange={(e) => setEmpId(e.target.value)} className="glass-input rounded-lg px-3 py-2 text-sm font-semibold text-ink-primary">{emps.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</TeklySelect></div>
           <div><label className="block text-[11px] font-bold text-ink-tertiary mb-1">From</label><DateField mode="date" value={from} onChange={setFrom} className="w-40" /></div>

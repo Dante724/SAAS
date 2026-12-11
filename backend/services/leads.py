@@ -303,7 +303,10 @@ async def convert_lead(db: AsyncSession, org_id: str, lead: Lead, *, actor: Opti
                                                   Task.archived_at.is_(None),
                                                   Task.status.notin_(TASK_CLOSED)))).scalars().all():
         t.order_id = t.order_id or order.id
+        prev = t.status
         t.status, t.completed_at = "done", now_utc()
+        from backend.services.tasks_core import emit_changes
+        await emit_changes(db, t, prev_status=prev, completed=True)
     await _emit(db, org_id, "inquiry.converted", lead)
     actor_or_api = actor or SystemActor(org_id, name="API")
     _pushes = await _queue_created_messages(db, actor_or_api, order)   # WO-08: saved with the job
