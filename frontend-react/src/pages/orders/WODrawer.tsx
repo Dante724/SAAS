@@ -2341,7 +2341,7 @@ function ActivityTab({ orderId, clientPhone, onFlash, threadKey, onSent }: { ord
       </Section>
       <div className="flex flex-wrap items-center gap-1.5 text-xs">
         {["All", "Status changes", "Payments", "Messages", "Notes", "Files"].map((c) => (
-          <button key={c} onClick={() => setF(c)} aria-pressed={f === c} className={`px-2.5 py-1 rounded-full text-[11px] ${f === c ? "bg-primary text-white font-semibold" : "bg-white border border-slate-200 text-ink-secondary hover:bg-slate-50"}`}>{c}</button>
+          <button key={c} onClick={() => setF(c)} aria-pressed={f === c} className={`px-2.5 py-1 rounded-lg text-[11px] ${f === c ? "bg-primary text-white font-semibold" : "bg-white border border-slate-200 text-ink-secondary hover:bg-slate-50"}`}>{c}</button>
         ))}
       </div>
       {f !== "Payments" && <JobNotes orderId={orderId} filter={f} onFlash={onFlash} />}

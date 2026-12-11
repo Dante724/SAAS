@@ -224,7 +224,7 @@ export default function ImportDrawer({ kind, onClose, onDone }: { kind: ImportKi
                 .filter(([k]) => k === "all" || counts[k as RowVerdict["action"]] > 0)
                 .map(([k, label]) => (
                   <button key={k} onClick={() => setFilter(k)} aria-pressed={filter === k}
-                    className={`px-2.5 py-1 rounded-full border text-xs font-semibold ${k === "all" ? (filter === k ? "bg-primary text-white border-primary" : "bg-white text-ink-secondary border-slate-200") : `${TONE[k as RowVerdict["action"]]} ${filter === k ? "ring-2 ring-offset-1 ring-primary/40" : ""}`}`}>{label}</button>
+                    className={`px-2.5 py-1 rounded-lg border text-xs font-semibold ${k === "all" ? (filter === k ? "bg-primary text-white border-primary" : "bg-white text-ink-secondary border-slate-200") : `${TONE[k as RowVerdict["action"]]} ${filter === k ? "ring-2 ring-offset-1 ring-primary/40" : ""}`}`}>{label}</button>
                 ))}
               {counts.error > 0 && <div className="flex items-center gap-2 sm:ml-auto">
                 <button onClick={() => downloadErrors("xlsx")} className="text-xs font-semibold text-primary flex items-center gap-1 hover:underline"><M n="download" c="text-sm" />Rows to fix (.xlsx)</button>

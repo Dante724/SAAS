@@ -328,7 +328,7 @@ export default function ChatsHub() {
               {/* quick replies */}
               <div className="px-3 md:px-4 pt-2.5 flex items-center gap-1.5 overflow-x-auto md:flex-wrap border-t border-slate-200/80 bg-white">
                 <span className="text-xs font-medium text-ink-tertiary mr-0.5 flex-shrink-0">Quick replies</span>
-                {QUICK.map((q) => <button key={q} title={q} onClick={() => insertQuick(q)} className="flex-shrink-0 px-2.5 py-1 rounded-full border border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 text-ink-secondary hover:text-ink-primary text-xs">{q.length > 34 ? q.slice(0, 34) + "…" : q}</button>)}
+                {QUICK.map((q) => <button key={q} title={q} onClick={() => insertQuick(q)} className="flex-shrink-0 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 text-ink-secondary hover:text-ink-primary text-xs">{q.length > 34 ? q.slice(0, 34) + "…" : q}</button>)}
               </div>
               <div className="p-3 md:p-4 pt-2 bg-white flex items-center gap-2">
                 {/* No channel can send images yet, so there is no attach button (it could only ever fail). */}

@@ -3,6 +3,7 @@ import { api } from "../../api/client";
 import DateField from "../../components/DateField";
 import EmptyState from "../../components/EmptyState";
 import { M } from "../../components/Shell";
+import ExportMenu from "../../components/ExportMenu";
 import TeklySelect from "../../components/TeklySelect";
 import { downloadSheet } from "../../lib/downloadSheet";
 import { showNotice } from "../../lib/notice";
@@ -90,10 +91,11 @@ export default function AllChanges() {
           <p className="text-xs text-ink-tertiary">Every change to work orders, customers, stock and money, newest first.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2 text-xs">
+          <ExportMenu onExport={exportRows} disabled={!rows.length} busy={exporting} />
           <div className="flex flex-wrap items-center gap-1.5">
             {PRESETS.map(([label, fn]) => (
               <button key={label} type="button" aria-pressed={presetOn(fn)} onClick={() => { const [s, e] = fn(); setTouched(true); setFrom(iso(s)); setTo(iso(e)); }}
-                className={`px-2.5 py-1 rounded-full text-2xs font-semibold transition-colors ${presetOn(fn) ? "bg-blue-50 text-primary" : "text-ink-secondary bg-slate-100 hover:bg-blue-50 hover:text-primary"}`}>{label}</button>
+                className={`px-2.5 py-1 rounded-lg text-2xs font-semibold transition-colors ${presetOn(fn) ? "bg-blue-50 text-primary" : "text-ink-secondary bg-slate-100 hover:bg-blue-50 hover:text-primary"}`}>{label}</button>
             ))}
           </div>
           <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -107,8 +109,6 @@ export default function AllChanges() {
             <span className="text-ink-tertiary">→</span>
             <DateField mode="date" value={to} onChange={(v) => { setTouched(true); setTo(v); }} className="w-36" label="To" />
             <input value={q} onChange={(e) => { setQ(e.target.value); setShown(PAGE); }} placeholder="Search changes…" aria-label="Search changes" className="glass-input px-2.5 py-1.5 rounded-lg w-44" />
-            <button type="button" disabled={exporting || !rows.length} onClick={() => exportRows("xlsx")} className="px-2.5 py-1.5 rounded-lg font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 flex items-center gap-1 disabled:opacity-50"><M n="table_view" c="text-sm" />Excel</button>
-            <button type="button" disabled={exporting || !rows.length} onClick={() => exportRows("csv")} className="px-2.5 py-1.5 rounded-lg font-semibold text-ink-secondary bg-slate-100 hover:bg-slate-200 flex items-center gap-1 disabled:opacity-50"><M n="download" c="text-sm" />CSV</button>
           </div>
         </div>
       </div>

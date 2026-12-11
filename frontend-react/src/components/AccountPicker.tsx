@@ -74,7 +74,7 @@ export default function AccountPicker({ accounts, paymentOption, locationId, val
       <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Account">
         {fitting.map((a) => (
           <button key={a.id} type="button" role="radio" aria-checked={value === a.id} onClick={() => onChange(a.id)}
-            className={`min-h-[2.75rem] px-4 rounded-full border font-medium ${value === a.id ? "border-primary bg-blue-50 text-primary" : "border-slate-200 bg-white text-ink-primary"}`}>{a.name || "Account"}</button>
+            className={`min-h-[2.75rem] px-4 rounded-lg border font-medium ${value === a.id ? "border-primary bg-blue-50 text-primary" : "border-slate-200 bg-white text-ink-primary"}`}>{a.name || "Account"}</button>
         ))}
       </div>
     );

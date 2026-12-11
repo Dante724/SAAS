@@ -400,33 +400,32 @@ export function MorningBriefCard({ onOpen }: { onOpen: (to: string) => void }) {
     <section aria-label="Morning brief" className="rounded-2xl bg-white border border-slate-200/80 shadow-clay-sm p-4">
       <button onClick={() => setOpen((v) => !v)} aria-expanded={open} className="w-full flex items-center gap-2 text-left focus:outline-none">
         <M n={open ? "expand_more" : "chevron_right"} c="text-ink-tertiary text-base" />
-        <h3 className="text-sm font-semibold text-ink-primary flex items-center gap-1.5"><Spark /> Morning brief</h3>
-        <span className="ml-auto text-[11px] text-ink-tertiary">Learned from your own jobs</span>
+        <h3 className="text-sm font-semibold text-ink-primary">Morning brief</h3>
       </button>
       {open && (
-        <div className="mt-3 grid gap-3 sm:grid-cols-3">
-          <div className="rounded-xl bg-slate-50 px-3.5 py-2.5">
-            <div className="text-[11px] text-ink-tertiary">Yesterday</div>
-            <div className="text-sm font-semibold text-ink-primary">{y.jobs_closed} job{y.jobs_closed === 1 ? "" : "s"} closed</div>
-            {y.paid != null && <div className="text-[11px] text-ink-secondary tabular-nums">{money(y.paid)} taken</div>}
+        <div className="mt-3 grid sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-100 border-t border-slate-100">
+          <div className="py-3 sm:pr-5">
+            <div className="text-xs text-ink-tertiary">Yesterday</div>
+            <div className="mt-0.5 text-base font-semibold text-ink-primary tabular-nums">{y.jobs_closed} job{y.jobs_closed === 1 ? "" : "s"} closed</div>
+            {y.paid != null && <div className="text-xs text-ink-secondary tabular-nums">{money(y.paid)} taken</div>}
           </div>
-          <div className="rounded-xl bg-slate-50 px-3.5 py-2.5">
-            <div className="text-[11px] text-ink-tertiary">Today</div>
-            <div className="text-sm font-semibold text-ink-primary">{b.today.due} job{b.today.due === 1 ? "" : "s"} due</div>
+          <div className="py-3 sm:px-5">
+            <div className="text-xs text-ink-tertiary">Today</div>
+            <div className="mt-0.5 text-base font-semibold text-ink-primary tabular-nums">{b.today.due} job{b.today.due === 1 ? "" : "s"} due</div>
           </div>
-          <div className="rounded-xl bg-slate-50 px-3.5 py-2.5 sm:col-span-1">
-            <div className="text-[11px] text-ink-tertiary">Worth a look</div>
+          <div className="py-3 sm:pl-5">
+            <div className="text-xs text-ink-tertiary">Worth a look</div>
             {items.length ? (
-              <ul className="mt-0.5 space-y-1">
+              <ul className="mt-1 space-y-1">
                 {items.map((i) => (
                   <li key={i.key}>
-                    <button onClick={() => onOpen(i.to)} className="text-left text-xs font-medium text-ink-primary hover:text-primary">
+                    <button onClick={() => onOpen(i.to)} className="text-left text-sm font-medium text-ink-primary hover:text-primary">
                       {i.title}{i.amount != null && <span className="text-ink-tertiary tabular-nums"> · {money(i.amount)}</span>}
                     </button>
                   </li>
                 ))}
               </ul>
-            ) : <div className="text-xs text-ink-secondary">Nothing else needs you.</div>}
+            ) : <div className="mt-0.5 text-sm text-ink-secondary">Nothing else needs you.</div>}
           </div>
         </div>
       )}
@@ -537,9 +536,9 @@ export function WatchdogPanel() {
   return (
     <section aria-label="Watchdog" className="rounded-2xl bg-white border border-slate-200/80 shadow-clay-sm p-4 space-y-3">
       <div className="flex items-center gap-2">
-        <h3 className="text-sm font-semibold text-ink-primary flex items-center gap-1.5"><Spark /> Watchdog</h3>
-        <span className="text-[11px] text-ink-tertiary">Last {d.window_days || 30} days · only you see this</span>
-        <button onClick={() => setTeam((v) => !v)} aria-expanded={team} className="ml-auto text-[11px] font-semibold text-ink-secondary hover:text-primary">{team ? "Hide team scorecard" : "Team scorecard"}</button>
+        <h3 className="text-sm font-semibold text-ink-primary">Watchdog</h3>
+        <span className="text-xs text-ink-tertiary">Last {d.window_days || 30} days · only you see this</span>
+        <button onClick={() => setTeam((v) => !v)} aria-expanded={team} className="ml-auto text-xs font-semibold text-ink-secondary hover:text-primary">{team ? "Hide team scorecard" : "Team scorecard"}</button>
       </div>
       {d.flags.length === 0 ? (
         <div className="flex items-center gap-2 text-sm text-ink-tertiary"><M n="check_circle" c="text-base text-emerald-500" />Nothing unusual.</div>
