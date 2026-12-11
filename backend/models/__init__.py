@@ -4264,9 +4264,9 @@ class PartArrival(OrgScoped, Base):
     `cleared_at` is null and the job is still in the status it was in (`status`) when the part
     came in. The customer text is only ever sent by a person, never from here."""
     __tablename__ = "part_arrivals"
-    __table_args__ = (Index("ix_part_arrivals_org_order", "org_id", "order_id"),)
+    __table_args__ = (Index("ix_part_arrivals_org_order", "org_id", "order_id"),)   # also serves org_id alone
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
     order_id: Mapped[str] = mapped_column(String, ForeignKey("orders.id", ondelete="CASCADE"), index=True)
     part_ids: Mapped[Optional[list]] = mapped_column(JSON, default=list)
     parts: Mapped[str] = mapped_column(String(300))            # display names, "iPhone 13 screen, Battery"

@@ -34,7 +34,6 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["cleared_by_id"], ["employees.id"], ondelete="SET NULL"),
         sa.PrimaryKeyConstraint("id"),
     )
-    op.create_index("ix_part_arrivals_org_id", "part_arrivals", ["org_id"])
     op.create_index("ix_part_arrivals_order_id", "part_arrivals", ["order_id"])
     op.create_index("ix_part_arrivals_cleared_by_id", "part_arrivals", ["cleared_by_id"])
     op.create_index("ix_part_arrivals_org_order", "part_arrivals", ["org_id", "order_id"])
@@ -44,5 +43,4 @@ def downgrade() -> None:
     op.drop_index("ix_part_arrivals_org_order", table_name="part_arrivals")
     op.drop_index("ix_part_arrivals_cleared_by_id", table_name="part_arrivals")
     op.drop_index("ix_part_arrivals_order_id", table_name="part_arrivals")
-    op.drop_index("ix_part_arrivals_org_id", table_name="part_arrivals")
     op.drop_table("part_arrivals")

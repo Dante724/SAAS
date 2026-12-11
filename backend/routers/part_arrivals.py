@@ -18,13 +18,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.db.database import get_db
 from backend.models import Client, Employee, Order, Organisation, PartArrival
 from backend.services import part_arrivals as svc
-from backend.services.auth import get_current_employee, has_perm
+from backend.services.auth import get_current_employee, has_perm, require_perm
 from backend.services.dates import now_utc
 
 router = APIRouter(prefix="/api/part-arrivals", tags=["part-arrivals"])
 
 
-async def _order(db, current: Employee, order_id: str) -> Order:
+async def _guard_order_access(db, current: Employee, order_id: str) -> Order:
     from backend.services import scoping
     o = (await db.execute(select(Order).where(
         Order.id == order_id, Order.org_id == current.org_id))).scalar_one_or_none()
@@ -40,7 +40,7 @@ async def _live(db, current: Employee, arrival_id: str) -> tuple[PartArrival, Or
         PartArrival.id == arrival_id, PartArrival.org_id == current.org_id))).scalar_one_or_none()
     if not a:
         raise HTTPException(404, "Not found")
-    o = await _order(db, current, a.order_id)
+    o = await _guard_order_access(db, current, a.order_id)
     if a.cleared_at is not None or a.status != o.status:
         raise HTTPException(409, "This has already been dealt with")
     return a, o
@@ -95,7 +95,7 @@ async def flags(ids: Optional[str] = None, db: AsyncSession = Depends(get_db),
 @router.get("/order/{order_id}")
 async def for_order(order_id: str, db: AsyncSession = Depends(get_db),
                     current: Employee = Depends(get_current_employee)):
-    o = await _order(db, current, order_id)
+    o = await _guard_order_access(db, current, order_id)
     a = (await svc.open_alerts(db, current.org_id, [o.id])).get(o.id)
     if not a:
         return {"alert": None}
@@ -117,7 +117,7 @@ async def dismiss(arrival_id: str, db: AsyncSession = Depends(get_db),
 
 @router.post("/{arrival_id}/text")
 async def send_text(arrival_id: str, db: AsyncSession = Depends(get_db),
-                    current: Employee = Depends(get_current_employee)):
+                    current: Employee = Depends(require_perm("can_reply_customer"))):
     """One tap: the ready-made message goes to the customer by text (or by email when texting
     can't reach them), saved on the job like any message to the customer. Refused, with the
     reason, when neither is possible."""
