@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.db.database import get_db
 from backend.models import Employee
 from backend.services import marketing_source as mk
-from backend.services.auth import get_current_employee, require_perm
+from backend.services.auth import assert_perm, get_current_employee
 
 router = APIRouter(prefix="/api/marketing", tags=["marketing"])
 
@@ -57,9 +57,19 @@ async def get_source(entity: str, record_id: str, db: AsyncSession = Depends(get
 @router.put("/source/{entity}/{record_id}")
 async def correct_source(entity: str, record_id: str, data: CorrectionIn,
                          db: AsyncSession = Depends(get_db),
-                         current: Employee = Depends(require_perm("can_create_tickets"))):
-    """Change the recorded source. Needs "Create tickets"; logged with before and after."""
+                         current: Employee = Depends(get_current_employee)):
+    """Change the recorded source: a correction, needs "Create tickets" and is logged with before
+    and after. A client's FIRST source is simply recorded with the client-edit right, as on the
+    client form (routers/clients._set_source), so a required Lead source never blocks a save."""
     target = await _record(db, current, entity, record_id)
-    new = await mk.correct(db, current, target, entity, data.model_dump(exclude={"reason"}), reason=data.reason)
+    values = data.model_dump(exclude={"reason"})
+    if entity == "client" and not mk.read(target)["source"]:
+        await assert_perm(db, current, "can_create_clients")
+        new = mk.clean(values)
+        for k, c in zip(mk.KEYS, mk.columns(target)):
+            setattr(target, c, new[k])
+    else:
+        await assert_perm(db, current, "can_create_tickets")     # mk.correct checks it too
+        new = await mk.correct(db, current, target, entity, values, reason=data.reason)
     await db.commit()
     return new

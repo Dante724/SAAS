@@ -23,9 +23,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 KEYS = ("source", "campaign", "medium")
 _LIMITS = {"source": 100, "campaign": 120, "medium": 60}
 
-# The inquiry CHANNEL (services/leads.SOURCES) that also says where the customer came from. The
-# rest (phone, text, email, API...) say how they reached the shop, not how they heard of it.
-CHANNEL_SOURCE = {"walk_in": "Walk-in", "instagram": "Instagram", "facebook": "Facebook", "web": "Website"}
+# The inquiry / chat CHANNEL that also says where the customer came from. The rest (call, phone,
+# walk-in, text, email, API, appointment...) say how they reached the shop, not how they heard of
+# it: those go to Client.created_from and never into a source, where they would lock out the real
+# one (a source is never overwritten).
+CHANNEL_SOURCE = {"instagram": "Instagram", "facebook": "Facebook", "web": "Website"}
+# Channel codes older versions wrote into clients.source (mk01 moves them to created_from).
+CHANNEL_CODES = ("call", "appointment", "phone", "walk_in", "whatsapp", "sms", "email", "api", "other",
+                 "telegram", "instagram", "facebook", "web")
 
 ENTITY = {"client": "Client", "lead": "Lead", "order": "Order", "sale": "Sale"}
 

@@ -244,7 +244,7 @@ async def convert_lead(db: AsyncSession, org_id: str, lead: Lead, *, actor: Opti
         client = await find_client(db, org_id, lead.phone)
     if not client:
         client = Client(org_id=org_id, name=lead.name, phone=lead.phone, email=lead.email,
-                        client_type="person", manager_id=lead.manager_id)
+                        client_type="person", manager_id=lead.manager_id, created_from=lead.source)
         db.add(client)
         await db.flush()
     lead.client_id = client.id

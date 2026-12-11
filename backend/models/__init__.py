@@ -544,6 +544,9 @@ class Client(OrgScoped, Base):
     addr_postcode: Mapped[Optional[str]] = mapped_column(String(20))
     addr_country: Mapped[Optional[str]] = mapped_column(String(2))   # ISO 3166-1 alpha-2
     source: Mapped[Optional[str]] = mapped_column(String(100))   # marketing source (lead_source list)
+    # mk01 (P3-06): how the record was made (call, appointment, a chat or inquiry channel). Kept apart
+    # from `source` so a channel never takes the place of where the customer heard of the shop.
+    created_from: Mapped[Optional[str]] = mapped_column(String(30))
     # mk01 (P3-06): campaign (Campaigns list) and medium (cpc, email...: link tracking). Copied
     # forward, never overwritten automatically once recorded (services/marketing_source).
     campaign: Mapped[Optional[str]] = mapped_column(String(120))

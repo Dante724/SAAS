@@ -249,3 +249,4 @@ POST /api/imports/batches/{batch_id}/undo [staff]  # import centre: list permiss
 ## PR C1 — checked in the handler (an OR of rights, which require_perm can't say)
 POST /api/manager-approvals [staff]  # a manager's PIN approval: _may_request (can_create_sales or a refund right such as can_create_returns); the approver's rights are checked
 POST /api/orders/{order_id}/giftcard-refund [staff]  # give-back: can_discount_no_approval or can_create_returns (a superset of before)
+PUT /api/marketing/source/{entity}/{record_id} [staff]  # P3-06: a correction checks can_create_tickets (services/marketing_source.correct); a client's first source checks can_create_clients, as the client form does

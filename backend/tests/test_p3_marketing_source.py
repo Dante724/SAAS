@@ -4,7 +4,8 @@
 - staff corrections need "Create tickets" and are written to the activity log;
 - F23: converting an inquiry copies its source to the client without overwriting;
 - the shop's own lists (Lead sources, Campaigns) carry a rename to every record;
-- migration mk01: backfill from the client, safe downgrade.
+- "created from" (call, appointment, a channel) is kept apart from the source;
+- migration mk01: channel codes leave the source, backfill from the client, safe downgrade.
 """
 import sqlite3
 import uuid
@@ -73,13 +74,17 @@ def test_a_campaign_without_a_source_is_not_recorded():
 def test_an_inquiry_keeps_its_channel_and_marketing_source_apart():
     lead = Lead(source="phone", marketing_source="Yelp")
     assert mk.read(lead)["source"] == "Yelp"
-    assert mk.for_channel("walk_in") == "Walk-in" and mk.for_channel("phone") is None
+    # a channel says how they reached the shop; only Instagram / Facebook / web say where from
+    assert mk.for_channel("instagram") == "Instagram"
+    assert mk.for_channel("walk_in") is None and mk.for_channel("phone") is None
 
 
 # ── inquiry -> client -> job -> sale ─────────────────────────────────────────
 async def test_inquiry_takes_its_source_from_the_channel_or_what_was_given(client, tenant):
+    insta = await _lead(client, tenant, source="instagram")
+    assert insta["marketing"]["source"] == "Instagram" and insta["source"] == "instagram"
     walk = await _lead(client, tenant, source="walk_in")
-    assert walk["marketing"]["source"] == "Walk-in" and walk["source"] == "walk_in"
+    assert walk["marketing"]["source"] is None
     given = await _lead(client, tenant, source="phone", marketing={"source": "Google Maps", "campaign": "Spring"})
     assert given["marketing"] == {"source": "Google Maps", "campaign": "Spring", "medium": None}
     plain = await _lead(client, tenant, source="phone")
@@ -130,6 +135,27 @@ async def test_a_new_sale_takes_the_clients_source(client, tenant, db):
     db.add(sale)
     await db.commit()
     assert (await _fresh(db, Sale, sale.id)).source == "Facebook"
+
+
+async def test_a_job_linked_to_a_client_added_in_the_same_flush_takes_its_source(db, client, tenant):
+    org = (await db.execute(select(Organisation))).scalars().first()
+    c = Client(org_id=org.id, name="New", source="Yelp", campaign="Spring")
+    o = Order(org_id=org.id, location_id=await _loc(client, tenant), order_number=f"T-{uuid.uuid4().hex[:6]}")
+    o.client = c                      # linked through the relationship: no client_id before the flush
+    db.add_all([c, o])
+    await db.commit()
+    got = await _fresh(db, Order, o.id)
+    assert (got.source, got.campaign) == ("Yelp", "Spring")
+
+
+async def test_a_job_with_the_client_id_of_a_client_new_in_the_same_flush_takes_its_source(db, client, tenant):
+    org = (await db.execute(select(Organisation))).scalars().first()
+    c = Client(id=str(uuid.uuid4()), org_id=org.id, name="New", source="Referral")
+    o = Order(org_id=org.id, location_id=await _loc(client, tenant), client_id=c.id,
+              order_number=f"T-{uuid.uuid4().hex[:6]}")
+    db.add_all([c, o])
+    await db.commit()
+    assert (await _fresh(db, Order, o.id)).source == "Referral"
 
 
 async def test_a_source_set_on_the_new_job_itself_is_not_replaced_by_the_clients(client, tenant, db):
@@ -184,11 +210,26 @@ async def test_correcting_needs_the_create_tickets_right(client, tenant, shop, d
     r = await client.patch(f"/api/clients/{cid}", headers=h, json={"source": "Referral"})
     assert r.status_code == 403
     assert (await _fresh(db, Client, cid)).source == "Yelp"
-    # ...but recording the first one is not
+    # ...but recording the first one is not, on the form or through the source field
     blank = await _new_client(client, tenant)
     r = await client.patch(f"/api/clients/{blank}", headers=h, json={"source": "Referral"})
     assert r.status_code == 200, r.text
     assert (await _fresh(db, Client, blank)).source == "Referral"
+    blank2 = await _new_client(client, tenant)
+    r = await client.put(f"/api/marketing/source/client/{blank2}", headers=h, json={"source": "Yelp", "campaign": "Spring"})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"source": "Yelp", "campaign": "Spring", "medium": None}
+    # a job's source is always a correction
+    oid = await _new_order(client, tenant, await _new_client(client, tenant))
+    r = await client.put(f"/api/marketing/source/order/{oid}", headers=h, json={"source": "Yelp"})
+    assert r.status_code == 403
+
+
+async def test_a_first_client_source_still_needs_the_client_edit_right(client, tenant, shop):
+    h, _emp = await shop["staff"]({"can_view_all_clients": True})
+    blank = await _new_client(client, tenant)
+    r = await client.put(f"/api/marketing/source/client/{blank}", headers=h, json={"source": "Yelp"})
+    assert r.status_code == 403
 
 
 async def test_changing_the_source_on_the_client_form_is_logged(client, tenant, db):
@@ -238,7 +279,11 @@ def test_mk01_backfills_jobs_and_sales_from_the_client_and_downgrades_safely(tmp
     _insert(con, "organisations", {"id": "org", "name": "Shop"})
     _insert(con, "clients", {"id": "c1", "org_id": "org", "name": "A", "source": "Yelp"})
     _insert(con, "clients", {"id": "c2", "org_id": "org", "name": "B", "source": None})
-    for oid, cid in (("o1", "c1"), ("o2", "c2"), ("o3", None)):
+    # channel codes older versions wrote into the lead source
+    _insert(con, "clients", {"id": "c3", "org_id": "org", "name": "C", "source": "call"})
+    _insert(con, "clients", {"id": "c4", "org_id": "org", "name": "D", "source": "instagram"})
+    _insert(con, "clients", {"id": "c5", "org_id": "org", "name": "E", "source": "Other"})
+    for oid, cid in (("o1", "c1"), ("o2", "c2"), ("o3", None), ("o4", "c3"), ("o5", "c4")):
         _insert(con, "orders", {"id": oid, "org_id": "org", "order_number": oid, "client_id": cid,
                                 "location_id": "loc"})
     _insert(con, "sales", {"id": "s1", "org_id": "org", "sale_number": "S1", "client_id": "c1",
@@ -248,7 +293,11 @@ def test_mk01_backfills_jobs_and_sales_from_the_client_and_downgrades_safely(tmp
 
     _alembic(url, "upgrade", "mk01")
     con = sqlite3.connect(path)
-    assert dict(con.execute("SELECT id, source FROM orders")) == {"o1": "Yelp", "o2": None, "o3": None}
+    assert dict(con.execute("SELECT id, source FROM orders")) == {"o1": "Yelp", "o2": None, "o3": None,
+                                                                   "o4": None, "o5": "Instagram"}
+    assert {r[0]: (r[1], r[2]) for r in con.execute("SELECT id, source, created_from FROM clients")} == {
+        "c1": ("Yelp", None), "c2": (None, None), "c3": (None, "call"), "c4": ("Instagram", "instagram"),
+        "c5": ("Other", None)}
     assert dict(con.execute("SELECT id, source FROM sales")) == {"s1": "Yelp"}
     assert {"marketing_source", "campaign", "medium"} <= {r[1] for r in con.execute("PRAGMA table_info('leads')")}
     con.close()
@@ -259,7 +308,8 @@ def test_mk01_backfills_jobs_and_sales_from_the_client_and_downgrades_safely(tmp
     assert "marketing_source" not in {r[1] for r in con.execute("PRAGMA table_info('leads')")}
     client_cols = {r[1] for r in con.execute("PRAGMA table_info('clients')")}
     assert "source" in client_cols and "campaign" not in client_cols
-    assert dict(con.execute("SELECT id, source FROM clients")) == {"c1": "Yelp", "c2": None}
+    assert dict(con.execute("SELECT id, source FROM clients")) == {"c1": "Yelp", "c2": None, "c3": "call",
+                                                                    "c4": "instagram", "c5": "Other"}
     con.close()
 
 
@@ -267,3 +317,21 @@ def test_mk01_backfills_jobs_and_sales_from_the_client_and_downgrades_safely(tmp
 async def test_reading_a_source_needs_the_record_in_scope(client, tenant, entity):
     r = await client.get(f"/api/marketing/source/{entity}/nope", headers=tenant)
     assert r.status_code == 404
+
+
+async def test_a_client_made_from_a_call_or_chat_keeps_that_apart_from_its_source(db, client, tenant):
+    from backend.models import Call
+    from backend.services.call_contacts import link_call
+    from backend.tests.test_opd_telephony import enable_contacts
+    await enable_contacts(client, tenant)
+    org = (await db.execute(select(Organisation))).scalars().first()
+    call = Call(org_id=org.id, direction="inbound", from_number="+15550109999", to_number="+15550100000",
+                status="completed")
+    db.add(call)
+    await db.flush()
+    res = await link_call(db, call)
+    await db.commit()
+    c = await _fresh(db, Client, res["client_id"])
+    assert (c.created_from, c.source) == ("call", None)
+    body = (await client.get(f"/api/clients/{c.id}", headers=tenant)).json()
+    assert body["created_from"] == "call" and body["marketing"]["source"] is None

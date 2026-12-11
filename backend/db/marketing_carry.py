@@ -9,29 +9,42 @@ from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
 
+def _loaded_client(o):
+    """The Client set on o.client before the flush (not lazy-loaded: no SQL inside a flush)."""
+    return o.__dict__.get("client")
+
+
 @event.listens_for(Session, "before_flush")
 def _carry_client_source(session: Session, flush_context, instances) -> None:
     from backend.models import Client, Order, Sale
     from backend.services.marketing_source import carry
 
-    todo = [o for o in session.new if isinstance(o, (Order, Sale)) and o.client_id and not o.source]
+    todo = [o for o in session.new if isinstance(o, (Order, Sale)) and not o.source
+            and (o.client_id or _loaded_client(o) is not None)]
     if not todo:
         return
+    # clients added in this same flush have no row yet: read them from the session
+    new_clients = {c.id: c for c in session.new if isinstance(c, Client) and c.id}
     found: dict = {}
     missing = set()
     for o in todo:
-        c = session.identity_map.get(session.identity_key(Client, o.client_id)) if o.client_id else None
+        c = _loaded_client(o)
+        if c is None:
+            c = new_clients.get(o.client_id) or session.identity_map.get(session.identity_key(Client, o.client_id))
         if c is not None:
-            found[o.client_id] = {"source": c.source, "campaign": c.campaign, "medium": c.medium}
+            found[id(o)] = {"source": c.source, "campaign": c.campaign, "medium": c.medium}
         else:
             missing.add(o.client_id)
     if missing:
         with session.no_autoflush:
-            for cid, src, camp, med in session.execute(
-                    select(Client.id, Client.source, Client.campaign, Client.medium)
-                    .where(Client.id.in_(missing))).all():
-                found[cid] = {"source": src, "campaign": camp, "medium": med}
+            rows = {cid: {"source": src, "campaign": camp, "medium": med}
+                    for cid, src, camp, med in session.execute(
+                        select(Client.id, Client.source, Client.campaign, Client.medium)
+                        .where(Client.id.in_(missing))).all()}
+        for o in todo:
+            if id(o) not in found and o.client_id in rows:
+                found[id(o)] = rows[o.client_id]
     for o in todo:
-        vals = found.get(o.client_id)
+        vals = found.get(id(o))
         if vals:
             carry(vals, o)

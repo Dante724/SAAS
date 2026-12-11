@@ -86,6 +86,7 @@ def _ser_client(c: Client, supplier=None, order_count=None) -> dict:
         "id": c.id, "name": c.name, "client_type": c.client_type, "phone": c.phone, "email": c.email,
         "address": c.address, "source": c.source, "birthday": c.birthday,
         "marketing": {"source": c.source or None, "campaign": c.campaign, "medium": c.medium},   # P3-06
+        "created_from": c.created_from,   # call, appointment, a chat or inquiry channel
         "addr_street": c.addr_street, "addr_city": c.addr_city, "addr_region": c.addr_region,
         "addr_postcode": c.addr_postcode, "addr_country": c.addr_country, "loyalty_tier": c.loyalty_tier,
         "balance": c.balance, "blacklisted": c.blacklisted, "notes": c.notes,
