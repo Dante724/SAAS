@@ -8,7 +8,7 @@ wages into the payroll ledger so the existing payroll run picks them up.
 """
 import logging
 import re
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Optional
 
@@ -23,7 +23,6 @@ from backend.services.dates import (
     day_end_utc,
     day_start_utc,
     now_utc,
-    parse_dt,
     shop_timezone,
     shop_tzname,
     today_in,
@@ -31,16 +30,12 @@ from backend.services.dates import (
     utc_to_wall,
 )
 from backend.services.money import Rate  # NUMERIC input bounds (N3)
-
-
-def _udt(value, field: str):
-    """Parse a user-supplied ISO datetime (400 on bad input) and normalize any
-    timezone-aware value to naive UTC, so comparisons against naive
-    now_utc()/stored values don't raise TypeError (500)."""
-    dt = parse_dt(value, field)
-    if dt.tzinfo is not None:
-        dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
-    return dt
+from backend.services.timesheet_rules import OT_DAILY_THRESHOLD_H  # noqa: F401 — re-exported
+from backend.services.timesheet_rules import can_manage as _can_manage
+from backend.services.timesheet_rules import emp_tz as _emp_tz
+from backend.services.timesheet_rules import shop_day as _shop_day
+from backend.services.timesheet_rules import udt as _udt
+from backend.services.timesheet_rules import window as _window
 
 
 def _audit(db, e, action, actor_id, *, field=None, old=None, new=None):
@@ -449,7 +444,6 @@ async def roster(db: AsyncSession = Depends(get_db),
 
 
 AUTO_STOP_HOURS = 12          # a timer left running longer than this is force-stopped + flagged
-OT_DAILY_THRESHOLD_H = 8      # hours/day beyond which time is overtime
 OT_MULTIPLIER = 1.5
 # How far along a status group is: the next step never goes back a stage. Waiting parts
 # ("pending") is a detour within the work, the same stage as in progress.
@@ -935,17 +929,6 @@ async def list_entries(
         Order.org_id == current.org_id, Order.id.in_(oids)))).all()) if oids else {}
     return {"items": [_ser(e, nos.get(e.order_id), names.get(e.employee_id), names=names) for e in rows],
             "total": total, "skip": skip, "limit": limit}
-
-
-async def _can_manage(db: AsyncSession, emp: Employee) -> bool:
-    """The owner, and roles with payroll rights, can manage timesheets. Someone else with no role
-    manages nobody's time (audit F12: no role used to mean "the owner")."""
-    if not emp.role_id:
-        return await is_shop_owner(db, emp)
-    from backend.models import Role
-    from backend.services.permissions import role_allows
-    role = (await db.execute(select(Role).where(Role.id == emp.role_id))).scalar_one_or_none()
-    return role is not None and role_allows(role, "can_manage_payroll")
 
 
 async def _can_manage_emp(db: AsyncSession, current: Employee, employee_id: Optional[str]) -> bool:
@@ -1607,29 +1590,6 @@ async def my_work(
 
 
 # ── timesheet aggregation + approval (payroll bridge) ────────────────────────
-def _shop_day(e: TimeEntry, tz: Optional[str]) -> date:
-    """The day an entry counts on: the shop's calendar day it started on, not UTC's (RPT-01)."""
-    return utc_to_wall(e.started_at, tz).date()
-
-
-def _window(date_from: str, date_to: str, tz: Optional[str]) -> tuple[datetime, datetime]:
-    """A timesheet window as naive UTC [start, end). A date-only value (what the screens send) is a
-    whole day on the shop's clock, as in the reports (PR #200); a value with a time is taken as given."""
-    start, end = _udt(date_from, "date_from"), _udt(date_to, "date_to")
-    if len(date_from.strip()) == 10:
-        start = day_start_utc(start.date(), tz)
-    if len(date_to.strip()) == 10:
-        end = day_end_utc(end.date(), tz)
-    return start, end
-
-
-async def _emp_tz(db: AsyncSession, org_id: str, employee_id: str) -> str:
-    """The clock this person's days are counted on: their branch's zone, else the shop's."""
-    emp = (await db.execute(select(Employee).where(
-        Employee.id == employee_id, Employee.org_id == org_id))).scalar_one_or_none()
-    return await shop_timezone(db, emp) if emp else await shop_tzname(db, org_id)
-
-
 def _overtime_split(entries: list[TimeEntry], tz: Optional[str] = None) -> tuple[float, float]:
     """Return (straight_hours, overtime_hours) by daily threshold, per shop day."""
     by_day: dict[date, float] = {}

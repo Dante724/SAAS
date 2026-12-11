@@ -50,9 +50,10 @@ A key with only resource scopes can't call v1 at all: v1 needs `read` or `write`
 | [Services](#services) | `GET /services`, `GET /services/{id}` | `POST /services`, `PATCH /services/{id}` | `services` |
 | [Bundles](#bundles) | `GET /bundles`, `GET /bundles/{id}` | `POST /bundles`, `PUT /bundles/{id}`, `DELETE /bundles/{id}` | `bundles` |
 | [Products](#products) | `GET /products`, `GET /products/{id}` | `POST /products`, `PATCH /products/{id}` | `products` |
+| [Tasks](#tasks) | `GET /tasks`, `GET /tasks/{id}` | `POST /tasks`, `PATCH /tasks/{id}`, `POST /tasks/{id}/complete` | `tasks` |
 | [Webhooks](#webhooks) | `GET /webhooks` | `POST /webhooks`, `DELETE /webhooks/{id}` | `webhooks` (explicit only) |
 
-`POST` creates return `201`, except convert and the order status change, which return `200`. `PATCH`, `PUT` and `DELETE` return `200`.
+`POST` creates return `201`, except convert, the order status change and completing a task, which return `200`. `PATCH`, `PUT` and `DELETE` return `200`.
 
 The machine-readable contract is `GET /api/v2/openapi.json` (OpenAPI 3.1, public, no key needed, served in production). It covers v2 only; v1 has its own at `/api/v1/openapi.json`. `GET /api/v2/docs` redirects to it.
 
@@ -609,6 +610,7 @@ Newest first. Filters (they combine):
 |---|---|
 | `status` | `draft`, `issued`, `partial`, `paid`, `cancelled`… |
 | `client_id` | |
+| `order_id` | Invoices that bill this work order, on their own or together with other jobs. |
 | `issued_since` | Issued at or after this time. ISO 8601, UTC unless it has an offset. |
 | `updated_since` | Created, issued, or with a payment or refund recorded (on the invoice or on a job it bills), at or after this time. Other edits (a changed due date, a cancelled invoice) don't count, so keep a periodic full sweep too. |
 
@@ -649,6 +651,70 @@ Money recorded on the invoice, and refunds made on the jobs it bills. Oldest fir
 `kind` is `payment`, `prepayment` or `refund`; `amount` is always positive. `method` is `cash`, `card`, `transfer`, `balance` (the customer's credit) or `online`. Which till or account it went to, who took it, and card-reader charge ids stay in the app.
 
 Scope for every invoice route: `invoices:read` (or `read`).
+
+---
+
+## Tasks
+
+Tasks are the shop's to-dos: what to do, for whom, by when, often linked to a job. The API goes
+through the same code as the task screen, so the activity feed, staff alerts, commission and
+[task webhooks](06-events.md#task-events) are the same as for a task made in the app.
+
+**A key acts as the person who made it.** It sees the tasks that person may see: someone whose role
+may assign staff sees every task; anyone else sees the tasks they are on, the tasks they made, and
+tasks nobody is on. Any other task is `404`, as if it didn't exist. Giving a task to someone other
+than the key's creator needs a role that may assign staff (`403` otherwise), and changing a task
+needs its creator, one of its assignees, or such a role.
+
+### The task object
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | string | |
+| `title`, `description` | string, string? | |
+| `status` | string | `todo`, `in_progress`, `done` or `cancelled`. |
+| `priority` | integer | `0` normal, `1` high, `2` urgent, `3` critical. |
+| `assigned_to_id` | string? | The main person on it. |
+| `assignee_ids` | string[] | Everyone on it, the main person first. |
+| `created_by_id` | string? | |
+| `order_id`, `client_id`, `lead_id`, `location_id`, `parent_task_id` | string? | Links. |
+| `due_at`, `completed_at` | string? | UTC, ending in `Z`. |
+| `completed_on_time` | boolean? | Set when it is done: `false` when it was finished after `due_at`. |
+| `source` | string | `manual`, `api`, `automation`, `go_part_request`, … |
+| `created_at`, `updated_at` | string | UTC. |
+
+### `GET /tasks`
+
+Newest first, deleted tasks left out. Filters (they combine): `status` (one, or a comma list such as
+`todo,in_progress`), `assigned_to_id` (the main person or any assignee), `order_id`, `client_id`.
+Takes `page` and `page_size`.
+
+### `GET /tasks/{id}`
+
+### `POST /tasks`
+
+```json
+{"title": "Order iPhone 14 screen", "priority": 2, "order_id": "a83d5f2c-…",
+ "assigned_to_id": "e7a0…", "due_at": "2026-10-27"}
+```
+
+Only `title` is required. `due_at` is a date (`YYYY-MM-DD`, the end of that day on the shop's
+clock) or an ISO 8601 datetime (shop time unless it has an offset). Also `description`,
+`assignee_ids` (up to 20), `client_id`, `lead_id`, `location_id` and `parent_task_id`. A new task is
+`todo`. Every id must be this shop's (`404` otherwise).
+
+### `PATCH /tasks/{id}`
+
+Only the fields sent change: `title`, `description`, `status`, `priority`, `assigned_to_id`,
+`assignee_ids` (replaces the set), `due_at`, `order_id`, `client_id`. An empty string clears
+`due_at` or unlinks `assigned_to_id`, `order_id` or `client_id`. A deleted task is `409`.
+
+### `POST /tasks/{id}/complete`
+
+Marks it done (`200`, no body). Completing a task that is already done changes nothing and sends no
+event.
+
+Scopes: `tasks:read` for the `GET`s, `tasks:write` for the rest (or `read` / `write`).
 
 ---
 

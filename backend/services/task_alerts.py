@@ -133,6 +133,10 @@ async def sweep_overdue(db: AsyncSession, org_id: str, now: Optional[datetime] =
             .values(overdue_alerted_at=now).execution_options(synchronize_session=False))).rowcount
         if not claimed:
             continue            # closed, deleted, moved or claimed by someone else meanwhile
+        # task.overdue: once per overdue spell, tied to the claim (a second worker claims nothing),
+        # and sent even when nobody is on the task: an integration may be the one who acts on it.
+        from backend.services.tasks_core import emit_overdue
+        await emit_overdue(db, t)
         fresh = await _first_time(db, org_id, t.id, nr.task_people(t) & staff)
         if not fresh:
             continue
