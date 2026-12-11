@@ -547,7 +547,7 @@ def _sqlite_rows(path, sql):
         con.close()
 
 
-CH01_PARENT = "rv03_merge_products"  # parity head that ch01 sits on
+CH01_PARENT = "at01"  # parity head that ch01 sits on
 
 
 def _run_up_down_up(alembic, rows, execute, seed):
