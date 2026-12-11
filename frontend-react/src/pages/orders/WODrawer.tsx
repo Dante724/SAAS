@@ -401,7 +401,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   const TABS = ALL_TABS.filter((t) => t.id !== "invoices" || can("can_view_invoices_tab")); // legacy data-perm parity
 
   return (
-    <div className="fixed inset-0 flex justify-end" style={{ zIndex: 40 }}>
+    <div className="fixed inset-0 flex justify-end" style={{ zIndex: 40 }} role="dialog" aria-modal="true" aria-label={`Work order ${d.order_number || ""}`.trim()}>
       <div className="absolute inset-0 bg-ink-primary/30" aria-hidden="true" onClick={tryClose} />
       <div className="relative h-full w-full max-w-[840px] bg-white shadow-clay-drawer flex flex-col border-l border-slate-200/90 animate-[slideIn_.3s_cubic-bezier(.16,1,.3,1)]">
         <style>{`@keyframes slideIn{from{transform:translateX(100%)}to{transform:translateX(0)}}`}</style>

@@ -19,10 +19,12 @@ module.exports = defineConfig({
     ...devices['Pixel 5'],
   },
   projects: [
-    { name: 'mobile', use: { ...devices['Pixel 5'] } },
+    { name: 'mobile', testIgnore: /phase2\.spec/, use: { ...devices['Pixel 5'] } },
     // iPad viewport/touch, but on Chromium: the workflow installs only Chromium (and Lighthouse
     // attaches to it), while the iPad descriptor would otherwise launch WebKit.
-    { name: 'tablet', use: { ...devices['iPad (gen 7)'], browserName: 'chromium' } },
+    { name: 'tablet', testIgnore: /phase2\.spec/, use: { ...devices['iPad (gen 7)'], browserName: 'chromium' } },
+    // The back-office screens (work orders, contacts, finance) are desktop-first.
+    { name: 'desktop', testMatch: /phase2\.spec/, use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 } } },
   ],
   webServer: {
     command:

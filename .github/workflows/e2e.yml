@@ -28,6 +28,10 @@ jobs:
       ENVIRONMENT: development   # unset now means production (audit M5); this job boots on SQLite
       SECRET_KEY: "ci-e2e-secret-key-min-32-chars-long-000"
       E2E_PORT: "8000"
+      # Every browser test hits one app from one address, far faster than a person clicks; the
+      # default 600 calls a minute is for real shops. This raises it for this test job only.
+      RATE_LIMIT_IP_PER_MIN: "6000"
+      RATE_LIMIT_USER_PER_MIN: "6000"
       LH_PORT: "9222"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -61,6 +65,9 @@ jobs:
       - name: Run Playwright e2e (functional)
         working-directory: tests-e2e
         run: npx playwright test pwa.spec.js
+      - name: Phase 2 flows (bulk undo, restore a contact, team notes, receipts, job profit)
+        working-directory: tests-e2e
+        run: npx playwright test phase2.spec.js --project=desktop
       - name: Tab-shift check (switching tabs never moves the toolbar)
         working-directory: tests-e2e
         run: npx playwright test tab-shift.spec.js --project=mobile
