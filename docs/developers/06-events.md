@@ -34,6 +34,7 @@ Every event you can subscribe to. Each delivery wraps the event's payload in the
 | [`task.status_changed`](#task-events) | A task moves to another status. |
 | [`task.completed`](#task-events) | A task is marked done. |
 | [`task.overdue`](#task-events) | An open task passes its due time. |
+| [`bulk.completed`](#bulkcompleted) | A bulk change on many work orders finished (one event per run). |
 
 Subscribe to `*` (**All events** in the app) to get every event, including ones added later. [`webhook.test`](05-webhooks.md#send-a-test-event) is sent only when you ask for it, and isn't subscribable.
 
@@ -488,3 +489,28 @@ sends the same events, each once.
 ```
 
 Comments, deleting and restoring a task send no event.
+
+## `bulk.completed`
+
+A bulk change finished: many work orders were changed at once from the work-order list (status,
+technician, priority, invoice, archive or restore). One event per run.
+
+**Sources:** `POST /api/orders/bulk`.
+
+```json
+{
+  "run_id": "7d3c1a52-9e4b-4f0a-b6c2-1e8f5a9d4c37",
+  "entity_type": "order",
+  "action": "set_status",
+  "value": "ready",
+  "count": 38,
+  "skipped_count": 2,
+  "ids": ["3f2a…", "…"],
+  "events_dropped": 0
+}
+```
+
+The run also sends the usual per-job events (`order.status_changed`, `order.updated`, …), at most
+1,000 of them per run. Past that they are left out and counted in `events_dropped`: when it is not
+0, read the jobs in `ids` again instead of relying on the per-job events. An undo of a run sends the
+per-job events of the jobs it puts back, and no `bulk.completed`.

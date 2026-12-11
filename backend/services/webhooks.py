@@ -73,6 +73,8 @@ EVENT_CATALOGUE: dict[str, str] = {
     "task.status_changed": "A task moved to another status. `previous_status` says from what.",
     "task.completed": "A task was marked done.",
     "task.overdue": "An open task passed its due time (sent once per overdue spell).",
+    "bulk.completed": "A bulk change finished (one event per run). Lists the records it changed and how "
+                      "many per-record events were left out (events_dropped) past the per-run limit.",
 }
 EVENTS = list(EVENT_CATALOGUE)
 TEST_EVENT = "webhook.test"
@@ -353,13 +355,18 @@ def _emit_sync(session, org_id: str, event: str, data: dict, *, obj=None, record
     endpoints = _endpoints_sync(session, org_id)
     if not endpoints:
         return []
+    targets = [(ep, name) for ep in endpoints if (name := _delivery_name(ep.events, event)) is not None]
+    if not targets:
+        return []
+    # P2-02: a bulk run emits at most MAX_EVENTS_PER_RUN per-record events; past that they are
+    # dropped and counted, and the run's bulk.completed event says how many.
+    from backend.services.bulk_runs import spend_event
+    if not spend_event(event):
+        return []
     now = datetime.utcnow()
     event_id = "evt_" + uuid.uuid4().hex
     out = []
-    for ep in endpoints:
-        name = _delivery_name(ep.events, event)
-        if name is None:
-            continue
+    for ep, name in targets:
         d = _queue(session, org_id, ep, name, event_id, data, now)
         out.append(d)
         if obj is not None:
@@ -574,6 +581,11 @@ async def queue_automation_webhook(db: AsyncSession, org_id: str, rule, data: di
         ep, _ = await automation_endpoint(db, org_id, rule.id, url)
     if not ep.active:
         return "webhook is turned off after repeated failures"
+    # P2-02: an automation webhook is a per-record event like any other, so a bulk run's cap
+    # (services/bulk_runs.MAX_EVENTS_PER_RUN) counts it too.
+    from backend.services.bulk_runs import spend_event
+    if not spend_event(rule.event):
+        return "webhook skipped: the bulk change's event limit was reached"
     now = datetime.utcnow()
     event_id = "evt_" + uuid.uuid4().hex
 
