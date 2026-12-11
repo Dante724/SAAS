@@ -24,6 +24,7 @@ const ChatsHub = lazy(() => import("./pages/chats/ChatsHub"));
 const AppointmentsHub = lazy(() => import("./pages/appointments/AppointmentsHub"));
 const MarketingHub = lazy(() => import("./pages/marketing/MarketingHub"));
 const MyEarnings = lazy(() => import("./pages/finance/MyEarnings"));
+const ActivityLogPage = lazy(() => import("./pages/activity/ActivityLogPage"));
 const NotFound = lazy(() => import("./pages/NotFound"));
 
 // ── Route-ownership table (Strangler Fig) ─────────────────────────────
@@ -70,6 +71,7 @@ export default function App() {
         <Route path="/appointments" element={<AppointmentsHub />} />
         <Route path="/marketing" element={<MarketingHub />} />
         <Route path="/my-earnings" element={<MyEarnings />} />
+        <Route path="/activity" element={<ActivityLogPage />} />
         <Route path="*" element={<NotFound />} />
       </Routes>
       </Suspense>
