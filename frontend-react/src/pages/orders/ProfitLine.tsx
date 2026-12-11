@@ -9,7 +9,9 @@ const n = (v: number | string) => Number(v) || 0;
 
 /** "Price £180 − parts £62 − labour £35 = £83 profit" (commission only when there is some). */
 export function profitSentence(p: ProfitLineData, sym?: string): string {
-  const m = (v: number | string) => money(Math.abs(n(v)), sym);
+  // whole amounts read "£180"; once any figure has pence, all show them ("£62.50", never "£62.5")
+  const cents = [p.price, p.parts, p.labour, p.commission, p.profit].some((v) => Math.round(n(v) * 100) % 100 !== 0);
+  const m = (v: number | string) => money(Math.abs(n(v)), sym, cents);
   const terms = [`Price ${m(p.price)}`, `parts ${m(p.parts)}`, `labour ${m(p.labour)}`];
   if (n(p.commission)) terms.push(`commission ${m(p.commission)}`);
   const result = n(p.profit) < 0 ? `${m(p.profit)} loss` : `${m(p.profit)} profit`;

@@ -152,3 +152,17 @@ async def test_most_profitable_repair_types_view(client, tenant, db):
     assert [row[c["Repair type"]] for row in rows][:2] == ["Screens", "Batteries"]
     assert rows[0][c["Jobs"]] == 2 and rows[0][c["Profit"]] == 163.0 and rows[0][c["Avg profit per job"]] == 81.5
     assert rows[1][c["Profit"]] == 30.0
+
+
+async def test_average_profit_per_type_is_rounded_to_the_penny(client, tenant, db):
+    """Review 6: three jobs making 10 + 10 + 0 average 6.67, not 6.666666…"""
+    org = (await _me(client, tenant))["org_id"]
+    t = WorkOrderType(org_id=org, name="Charging ports")
+    db.add(t)
+    await db.commit()
+    for price, cost in ((30, 20), (30, 20), (20, 20)):
+        await _job(client, tenant, type_id=t.id, price=price, cost=cost, minutes=0)
+    body = (await client.get("/api/reports/run/profit_by_type", headers=tenant)).json()
+    c = {k: body["columns"].index(k) for k in ("Repair type", "Profit", "Avg profit per job")}
+    row = next(r for r in body["rows"] if r[c["Repair type"]] == "Charging ports")
+    assert row[c["Profit"]] == 20.0 and row[c["Avg profit per job"]] == 6.67

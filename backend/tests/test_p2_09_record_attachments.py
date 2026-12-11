@@ -259,6 +259,99 @@ async def test_isolation_a_role_scoped_away_from_the_record_gets_403(client, ten
     assert eid not in [e["id"] for e in (await client.get("/api/finance/expenses", headers=home)).json()["items"]]
 
 
+async def test_older_transactions_files_need_the_any_period_right(client, tenant, db):
+    """Review 2: the ledger's date floor applies to a transaction's files too (list, attach, open,
+    delete), so a today-only role can't reach older money movements through them."""
+    from datetime import timedelta
+
+    from backend.services.dates import now_utc
+    _, tid = await _txn(client, tenant)
+    att = (await _attach(client, tenant, "transaction", tid)).json()["items"][0]
+    t = (await db.execute(select(Transaction).where(Transaction.id == tid))).scalar_one()
+    t.actual_date = now_utc().replace(tzinfo=None) - timedelta(days=3)
+    await db.commit()
+    today_only = await _staff(client, tenant, db, {"can_view_finance": True, "can_correct_transactions": True})
+    assert (await client.get(f"/api/finance/attachments/transaction/{tid}", headers=today_only)).status_code == 403
+    assert (await _attach(client, today_only, "transaction", tid)).status_code == 403
+    assert (await client.get(att["url"], headers=today_only)).status_code == 403
+    assert (await client.delete(f"/api/finance/attachments/{att['id']}", headers=today_only)).status_code == 403
+    any_period = await _staff(client, tenant, db, {"can_view_finance": True, "can_view_cashflow_any_period": True})
+    assert (await client.get(att["url"], headers=any_period)).status_code == 200
+
+
+async def test_removing_a_file_needs_correct_transactions_and_respects_the_accounting_lock(client, tenant, db):
+    """Review 3: a receipt is evidence. Taking one off needs "Correct account transactions", and a
+    transaction already sent to QuickBooks keeps its files."""
+    from backend.models import IntegrationMapping
+    _, tid = await _txn(client, tenant)
+    att = (await _attach(client, tenant, "transaction", tid)).json()["items"][0]
+    viewer = await _staff(client, tenant, db, {"can_view_finance": True})
+    r = await client.delete(f"/api/finance/attachments/{att['id']}", headers=viewer)
+    assert r.status_code == 403 and "Correct account transactions" in r.text
+    eid = await _expense(client, tenant)
+    eatt = (await _attach(client, tenant, "expense", eid)).json()["items"][0]
+    clerk = await _staff(client, tenant, db, {"can_view_finance": True, "can_create_expenses": True})
+    assert (await client.delete(f"/api/finance/attachments/{eatt['id']}", headers=clerk)).status_code == 403
+    me = await _me(client, tenant)
+    db.add(IntegrationMapping(org_id=me["org_id"], integration="qbo", entity_type="transaction", local_id=tid,
+                              remote_id="Q-9"))
+    await db.commit()
+    r = await client.delete(f"/api/finance/attachments/{att['id']}", headers=tenant)
+    assert r.status_code == 409 and "Already sent to QuickBooks" in r.text
+    assert len((await client.get(f"/api/finance/attachments/transaction/{tid}", headers=tenant)).json()["items"]) == 1
+
+
+async def test_stored_bytes_are_erased_only_after_the_removal_commits(client, tenant, db, monkeypatch):
+    """Review 3: erase after commit, so a removal that rolls back never leaves a dangling file."""
+    from backend.services import record_attachments as ra
+    _, tid = await _txn(client, tenant)
+    att = (await _attach(client, tenant, "transaction", tid)).json()["items"][0]
+    seen = {}
+    real = ra.erase_bytes
+
+    async def spy(session, gone):
+        seen["in_txn"] = session.in_transaction()
+        seen["called"] = True
+        return await real(session, gone)
+    monkeypatch.setattr(ra, "erase_bytes", spy)
+    r = await client.delete(f"/api/finance/attachments/{att['id']}", headers=tenant)
+    assert r.status_code == 200, r.text
+    assert seen == {"in_txn": False, "called": True}
+
+    # and a removal that fails before commit erases nothing
+    att = (await _attach(client, tenant, "transaction", tid)).json()["items"][0]
+    seen.clear()
+
+    async def boom(*a, **k):
+        raise RuntimeError("audit down")
+    monkeypatch.setattr(ra, "_log", boom)
+    assert (await client.delete(f"/api/finance/attachments/{att['id']}", headers=tenant)).status_code == 500
+    assert seen == {}
+    assert (await client.get(att["url"], headers=tenant)).status_code == 200   # still there, bytes and all
+
+
+async def test_only_photos_and_pdfs_are_accepted_by_their_content(client, tenant, db):
+    """Review 7: the bytes decide the type. An SVG or HTML page dressed up as a PDF or a PNG is
+    refused, and a real PDF sent as image/png is stored as a PDF."""
+    _, tid = await _txn(client, tenant)
+    svg = b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
+    html = b"<html><script>alert(1)</script></html>"
+    for raw, claimed, name in ((svg, "image/svg+xml", "x.svg"), (svg, "image/png", "x.png"),
+                               (html, "application/pdf", "x.pdf"), (b"PK\x03\x04zip", "application/pdf", "a.pdf")):
+        data = f"data:{claimed};base64," + base64.b64encode(raw).decode()
+        r = await _attach(client, tenant, "transaction", tid, data=data, name=name)
+        assert r.status_code == 415 and "Only photos" in r.text, (name, r.text)
+    eid_r = await client.post("/api/finance/expenses", headers=tenant, json={
+        "description": "Glue", "amount": 9.99, "receipt": {"data": "data:image/jpeg;base64,"
+                                                           + base64.b64encode(svg).decode(), "name": "r.jpg"}})
+    assert eid_r.status_code == 415
+    assert (await db.execute(select(func.count()).select_from(RecordAttachment))).scalar_one() == 0
+    disguised = "data:image/png;base64," + base64.b64encode(b"%PDF-1.4 real pdf").decode()
+    r = await _attach(client, tenant, "transaction", tid, data=disguised, name="scan.png")
+    assert r.status_code == 201, r.text
+    assert r.json()["items"][0]["mime"] == "application/pdf"
+
+
 # ── P2-10: one-step receipt, missing receipts ────────────────────────────────────────────────
 
 async def test_receipt_and_expense_in_one_step(client, tenant, db):
@@ -302,3 +395,40 @@ async def test_missing_receipts_lists_paid_out_money_without_a_file(client, tena
     assert e_bare in ids and e_file not in ids
     tech = await _staff(client, tenant, db, {"can_create_expenses": True})
     assert (await client.get("/api/finance/missing-receipts", headers=tech)).status_code == 403
+
+
+async def test_missing_receipts_pages_in_the_database(client, tenant, db, monkeypatch):
+    """Review 8: the page is picked in SQL (newest first, across both kinds), so a shop with
+    thousands of bare expenses never loads them all; pages don't overlap and total is exact."""
+    from datetime import date, timedelta
+    aid, _ = await _txn(client, tenant)
+    for i in range(4):
+        await _expense(client, tenant, expense_date=(date.today() - timedelta(days=10 + i)).isoformat())
+    for i in range(3):
+        r = await client.post("/api/cash/transactions", headers=tenant, json={
+            "account_id": aid, "txn_type": "expense", "amount": 1 + i, "comment": f"slip {i}"})
+        assert r.status_code == 201
+    full = (await client.get("/api/finance/missing-receipts?limit=100", headers=tenant)).json()
+    assert full["total"] == len(full["items"]) == 8      # 4 expenses + 3 slips + the helper's expense txn
+    dates = [i["date"] for i in full["items"]]
+    assert dates == sorted(dates, reverse=True)
+    seen = []
+    for skip in (0, 3, 6):
+        page = (await client.get(f"/api/finance/missing-receipts?skip={skip}&limit=3", headers=tenant)).json()
+        assert page["total"] == 8
+        seen += [(i["kind"], i["id"]) for i in page["items"]]
+    assert seen == [(i["kind"], i["id"]) for i in full["items"]]
+    # only the page's rows are loaded, never every expense
+    loaded = []
+    from sqlalchemy import event
+    engine = db.bind     # the test engine the app's sessions use too
+
+    def count_rows(conn, cursor, statement, params, context, executemany):
+        if statement.lstrip().upper().startswith("SELECT EXPENSES."):
+            loaded.append(statement)
+    event.listen(engine.sync_engine, "before_cursor_execute", count_rows)
+    try:
+        page = (await client.get("/api/finance/missing-receipts?skip=4&limit=2", headers=tenant)).json()   # two expenses
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", count_rows)
+    assert len(page["items"]) == 2 and loaded and all(" IN " in s.upper() for s in loaded)

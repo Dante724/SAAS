@@ -21,7 +21,7 @@ from typing import Iterable, Optional
 from fastapi import HTTPException
 from sqlalchemy import and_, or_, select
 
-from backend.models import AuditLog, CashFlowItem, IntegrationMapping, Payment, Tag, Taggable, Transaction
+from backend.models import AuditLog, CashFlowItem, IntegrationMapping, Payment, Refund, Tag, Taggable, Transaction
 
 EDITED = "cash.transaction_edited"
 SALE_RECAT = "cash.sale_income_recategorised"
@@ -55,7 +55,8 @@ async def accounting_locks(db, org_id: str, txns: Iterable[Transaction]) -> dict
     """{transaction id: "Already sent to QuickBooks"} for those already in an accounting system.
 
     Sent means a mapping exists for the transaction itself, for the invoice it pays, or for a payment
-    recorded on the job or invoice it is the cash side of (the payment is what QuickBooks receives)."""
+    recorded on the job or invoice it is the cash side of (the payment is what QuickBooks receives),
+    or for the refund Payment behind a refund."""
     txns = list(txns)
     if not txns:
         return {}
@@ -69,6 +70,13 @@ async def accounting_locks(db, org_id: str, txns: Iterable[Transaction]) -> dict
             for ref in (oid, iid):
                 if ref in refs:
                     pay_by_ref.setdefault(ref, set()).add(pid)
+    # a refund's cash leg names the Refund; QuickBooks receives the refund Payment it made
+    refund_refs = {t.ref_id for t in txns if t.ref_type == "refund" and t.ref_id}
+    if refund_refs:
+        for rid, pid in (await db.execute(select(Refund.id, Refund.payment_id).where(
+                Refund.org_id == org_id, Refund.id.in_(sorted(refund_refs)),
+                Refund.payment_id.is_not(None)))).all():
+            pay_by_ref.setdefault(rid, set()).add(pid)
     pay_ids = set().union(*pay_by_ref.values()) if pay_by_ref else set()
     conds = [and_(IntegrationMapping.entity_type == "transaction", IntegrationMapping.local_id.in_(sorted(ids)))]
     if pay_ids:
@@ -88,7 +96,7 @@ async def accounting_locks(db, org_id: str, txns: Iterable[Transaction]) -> dict
         if not hit and t.ref_type == "invoice":
             hit = mapped.get(("invoice", t.ref_id))
         if not hit:
-            for pid in sorted(pay_by_ref.get(t.ref_id, ())) if t.ref_type in ("order", "invoice") else ():
+            for pid in sorted(pay_by_ref.get(t.ref_id, ())) if t.ref_type in ("order", "invoice", "refund") else ():
                 hit = mapped.get(("payment", pid))
                 if hit:
                     break
@@ -145,6 +153,9 @@ async def apply_edit(db, current, t: Transaction, fields: dict) -> bool:
             if new is not None:
                 if way is None:
                     raise HTTPException(422, "A transfer has no category.")
+                if new.active is False:
+                    raise HTTPException(422, f"{new.name} is switched off. Pick a category in use, "
+                                             "or switch it back on in Settings.")
                 if (new.direction or "income") != way:
                     raise HTTPException(422, f"This is money {'in' if way == 'income' else 'out'}, so it needs "
                                              f"an {way} category.")

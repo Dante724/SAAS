@@ -19,7 +19,7 @@ export type TxnDetail = {
   id: string; txn_type?: string; amount?: number; account?: string | null; account_id?: string; actual_date?: string | null;
   cash_flow_item_id?: string | null; cash_flow_item?: string | null; comment?: string | null; direction?: "income" | "expense" | null;
   ref_type?: string | null; status?: string; tags: TagLite[]; sale_income?: boolean; recategorised_sale_income?: boolean;
-  editable: boolean; locked_reason?: string | null; attachments: Attachment[];
+  editable: boolean; locked_reason?: string | null; attachments: Attachment[]; remove_blocked_reason?: string | null;
 };
 
 const FIELD_LABEL: Record<string, string> = { category: "Category", comment: "Comment", tags: "Tags" };
@@ -100,6 +100,10 @@ export default function TransactionDrawer({ txnId, sym, onClose, onSaved }: { tx
           <Select id="txn-cat" value={form.cash_flow_item_id} disabled={!t.editable || t.direction == null} onChange={(e) => setForm({ ...form, cash_flow_item_id: e.target.value })}>
             <option value="">{t.direction == null ? "Transfers have no category" : "No category"}</option>
             {cats.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+            {/* its current category was switched off: still shown so the value reads right, never offered */}
+            {t.cash_flow_item_id && flow.length > 0 && !flow.some((f) => f.id === t.cash_flow_item_id) && (
+              <option value={t.cash_flow_item_id} disabled>{`${t.cash_flow_item || "Category"} (switched off)`}</option>
+            )}
           </Select>
         </Field>
         <Field label="Comment" htmlFor="txn-comment">
@@ -116,7 +120,7 @@ export default function TransactionDrawer({ txnId, sym, onClose, onSaved }: { tx
             })}
           </div>
         </div>
-        <AttachmentsPanel recordType="transaction" recordId={t.id} initial={t.attachments}
+        <AttachmentsPanel recordType="transaction" recordId={t.id} initial={t.attachments} removeBlockedReason={t.remove_blocked_reason}
           addBlockedReason={can("can_view_finance") ? null : needsPermission("Use finance: invoices, payments, cash shifts", "Adding receipts")} />
         <section aria-label="History" className="space-y-1.5">
           <h3 className="text-sm font-semibold text-ink-primary">History</h3>

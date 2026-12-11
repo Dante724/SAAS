@@ -17,7 +17,7 @@ import TransactionDrawer from "../cash/TransactionDrawer";
 import type { Attachment } from "../../lib/attachments";
 
 type Expense = { id: string; description?: string; category?: string | null; amount?: number; expense_date?: string | null; recorded_by?: string | null; attachment_count: number };
-type ExpenseDetail = Expense & { attachments: Attachment[] };
+type ExpenseDetail = Expense & { attachments: Attachment[]; remove_blocked_reason?: string | null };
 export type Missing = { kind: "expense" | "transaction"; id: string; description?: string | null; category?: string | null; amount: number; date?: string | null; account?: string | null };
 type View = "all" | "missing";
 
@@ -93,7 +93,7 @@ function ExpenseDrawer({ id, canAdd, onClose }: { id: string; canAdd: boolean; o
       sub={e ? `${money(e.amount, undefined, true)} · ${fmtDay(e.expense_date) || "—"}${e.category ? ` · ${e.category}` : ""}` : undefined}
       onClose={onClose} footer={<Button variant="secondary" onClick={onClose}>Close</Button>}>
       {!e && <div className="h-40 rounded-xl bg-slate-50 animate-pulse" />}
-      {e && <AttachmentsPanel recordType="expense" recordId={e.id} initial={e.attachments}
+      {e && <AttachmentsPanel recordType="expense" recordId={e.id} initial={e.attachments} removeBlockedReason={e.remove_blocked_reason}
         addBlockedReason={canAdd ? null : needsPermission("Record expenses", "Adding receipts")} />}
     </Drawer>
   );

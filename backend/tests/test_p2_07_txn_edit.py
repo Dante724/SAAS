@@ -170,6 +170,19 @@ async def test_category_must_match_the_direction(client, tenant, db):
     assert r.status_code == 200 and r.json()["cash_flow_item_id"] is None
 
 
+async def test_a_switched_off_category_is_refused(client, tenant, db):
+    """Review 8: only categories in use can be picked."""
+    org, aid, cats, tid = await _setup(client, tenant, db)
+    old = CashFlowItem(org_id=org, name="Old repairs", direction="income", active=False)
+    db.add(old)
+    await db.commit()
+    r = await client.patch(f"/api/cash/transactions/{tid}", headers=tenant, json={"cash_flow_item_id": old.id})
+    assert r.status_code == 422 and "switched off" in r.text
+    t = (await db.execute(select(Transaction).where(Transaction.id == tid))).scalar_one()
+    await db.refresh(t)
+    assert t.cash_flow_item_id == cats["Repairs"]
+
+
 async def test_deleted_transactions_cannot_be_edited(client, tenant, db):
     org, aid, cats, tid = await _setup(client, tenant, db)
     assert (await client.delete(f"/api/cash/transactions/{tid}", headers=tenant)).status_code == 200
@@ -241,6 +254,65 @@ async def test_edit_refused_once_the_payment_behind_it_went_to_xero(client, tena
     tid = await _sale_income(db, org, aid, amount=Decimal("50.00"), ref_type="order", ref_id=o.id)
     r = await client.patch(f"/api/cash/transactions/{tid}", headers=tenant, json={"comment": "late"})
     assert r.status_code == 409 and "Already sent to Xero" in r.text
+
+
+async def test_an_online_payment_for_an_invoice_with_no_job_locks_once_sent(client, tenant, db):
+    """Review 1a: a pay link for an invoice with no job used to post its cash leg as order/None,
+    so the payment sent to QuickBooks could not be traced and the leg stayed editable."""
+    from backend.models import Client, Invoice, PaymentIntent
+    from backend.services import payments
+    org, aid, cats, _ = await _setup(client, tenant, db)
+    c = Client(org_id=org, name="Ravi")
+    db.add(c)
+    await db.flush()
+    inv = Invoice(org_id=org, client_id=c.id, invoice_number=f"INV-{uuid.uuid4().hex[:5]}", subtotal=60,
+                  total=60, amount_paid=0, status="sent")
+    db.add(inv)
+    await db.flush()
+    intent = PaymentIntent(org_id=org, provider="stripe", invoice_id=inv.id, account_id=aid, amount=60,
+                           currency="usd", status="created")
+    db.add(intent)
+    await db.commit()
+    await payments.mark_succeeded(db, intent)
+    await db.commit()
+    t = (await db.execute(select(Transaction).where(Transaction.org_id == org, Transaction.account_id == aid,
+                                                    Transaction.txn_type == "invoice_payment"))).scalar_one()
+    assert (t.ref_type, t.ref_id) == ("invoice", inv.id)
+    r = await client.patch(f"/api/cash/transactions/{t.id}", headers=tenant, json={"comment": "before sync"})
+    assert r.status_code == 200, r.text
+    db.add(IntegrationMapping(org_id=org, integration="qbo", entity_type="payment", local_id=intent.payment_id,
+                              remote_id="Q-P1"))
+    await db.commit()
+    r = await client.patch(f"/api/cash/transactions/{t.id}", headers=tenant, json={"comment": "late"})
+    assert r.status_code == 409 and "Already sent to QuickBooks" in r.text
+
+
+async def test_a_refund_locks_once_its_refund_payment_is_sent(client, tenant, db):
+    """Review 1b: a refund's cash leg names the Refund; the lock follows Refund.payment_id."""
+    from backend.models import Refund
+    org, aid, cats, _ = await _setup(client, tenant, db)
+    me = await _me(client, tenant)
+    o = Order(org_id=org, location_id=me["location_id"], order_number=f"T-{uuid.uuid4().hex[:5]}")
+    db.add(o)
+    await db.flush()
+    p = Payment(org_id=org, order_id=o.id, amount=20, method="cash", kind="refund")
+    db.add(p)
+    await db.flush()
+    rf = Refund(org_id=org, order_id=o.id, account_id=aid, amount=20, payment_id=p.id)
+    db.add(rf)
+    await db.flush()
+    t = Transaction(org_id=org, account_id=aid, txn_type="refund", amount=Decimal("-20.00"), ref_type="refund",
+                    ref_id=rf.id, comment="Refund")
+    db.add(t)
+    await db.commit()
+    r = await client.patch(f"/api/cash/transactions/{t.id}", headers=tenant, json={"comment": "before sync"})
+    assert r.status_code == 200, r.text
+    db.add(IntegrationMapping(org_id=org, integration="qbo", entity_type="payment", local_id=p.id, remote_id="Q-R1"))
+    await db.commit()
+    r = await client.patch(f"/api/cash/transactions/{t.id}", headers=tenant, json={"comment": "late"})
+    assert r.status_code == 409 and "Already sent to QuickBooks" in r.text
+    assert (await client.get(f"/api/cash/transactions/{t.id}", headers=tenant)).json()["locked_reason"] \
+        == "Already sent to QuickBooks"
 
 
 # ── isolation ────────────────────────────────────────────────────────────────────────────────

@@ -12,11 +12,12 @@ const open = (a: Attachment) => openAuthedDoc(a.url.replace(/^\/api/, "")).catch
 
 /** P2-10: receipts and bills on a transaction or an expense. Add is the main action, on the left;
  *  when it can't be used it stays visible, greyed, with the reason underneath. */
-export default function AttachmentsPanel({ recordType, recordId, initial, addBlockedReason, onChange }: {
+export default function AttachmentsPanel({ recordType, recordId, initial, addBlockedReason, removeBlockedReason, onChange }: {
   recordType: RecordType;
   recordId: string;
   initial?: Attachment[];
-  addBlockedReason?: string | null;     // e.g. a missing permission; null = may add and remove
+  addBlockedReason?: string | null;     // e.g. a missing permission; null = may add
+  removeBlockedReason?: string | null;  // from the server: no "Correct account transactions", or already sent to QuickBooks
   onChange?: (count: number) => void;
 }) {
   const [items, setItems] = useState<Attachment[] | null>(initial ?? null);
@@ -79,15 +80,17 @@ export default function AttachmentsPanel({ recordType, recordId, initial, addBlo
                   <span className="block text-2xs text-ink-tertiary">{size(a.size_bytes)}</span>
                 </span>
               </button>
-              {!addBlockedReason && (
-                <button type="button" onClick={() => remove(a)} aria-label={`Remove ${a.name || "file"}`}
-                  className="absolute top-1.5 right-1.5 rounded-lg bg-white/90 border border-slate-200 p-1 text-ink-tertiary hover:text-rose-700">
-                  <Trash2 size={14} aria-hidden />
-                </button>
-              )}
+              <button type="button" onClick={() => remove(a)} disabled={!!removeBlockedReason}
+                aria-label={`Remove ${a.name || "file"}`} title={removeBlockedReason || undefined}
+                className="absolute top-1.5 right-1.5 rounded-lg bg-white/90 border border-slate-200 p-1 text-ink-tertiary hover:text-rose-700 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:text-ink-tertiary">
+                <Trash2 size={14} aria-hidden />
+              </button>
             </li>
           ))}
         </ul>
+      )}
+      {!!items?.length && removeBlockedReason && removeBlockedReason !== addBlockedReason && (
+        <LockNote testId="attachments-remove-lock">{`Remove is off. ${removeBlockedReason}.`}</LockNote>
       )}
     </section>
   );

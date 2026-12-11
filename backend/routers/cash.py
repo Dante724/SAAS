@@ -702,6 +702,7 @@ async def _txn_detail(db, current: Employee, t: Transaction) -> dict:
         "recategorised_sale_income": bool(await txn_edit.recategorised_ids(db, org, [t.id])),
         "editable": reason is None, "locked_reason": reason,
         "attachments": await record_attachments.serialize_for(db, current, "transaction", t.id),
+        "remove_blocked_reason": await record_attachments.removal_blocked(db, current, "transaction", t),
     }
 
 

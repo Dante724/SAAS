@@ -1352,7 +1352,8 @@ async def get_expense(
     from backend.services import record_attachments as ra
     e = await ra.load_parent(db, current, "expense", expense_id)
     files = await ra.serialize_for(db, current, "expense", e.id)
-    return {**_ser_expense(e, len(files)), "attachments": files}
+    return {**_ser_expense(e, len(files)), "attachments": files,
+            "remove_blocked_reason": await ra.removal_blocked(db, current, "expense", e)}
 
 
 @router.get("/missing-receipts")
@@ -1363,32 +1364,56 @@ async def missing_receipts(
     current: Employee = Depends(require_perm("can_view_finance")),
 ):
     """Money paid out with no receipt attached: expense records and expense transactions (live, not
-    a correction row), newest first."""
+    a correction row), newest first. Paged in SQL: one UNION of (kind, id, when) picks the page,
+    then only that page's rows are loaded."""
+    from sqlalchemy import DateTime as _DT
+    from sqlalchemy import cast, literal, type_coerce, union_all
+
     from backend.models import Account, Transaction
     from backend.routers.cash import cash_flow_floor
     from backend.services import record_attachments as ra
     limit = _paging.clamp(limit)
-    eq = await _expense_scope(db, current, select(Expense).where(
+    # a date and a datetime in one sortable column: a real cast on Postgres; SQLite keeps both as
+    # ISO text, which already sorts right (and CAST would turn it into a number there)
+    as_dt = (lambda c: type_coerce(c, _DT)) if db.get_bind().dialect.name == "sqlite" else (lambda c: cast(c, _DT))
+    eq = await _expense_scope(db, current, select(
+        literal("expense").label("kind"), Expense.id.label("id"), as_dt(Expense.expense_date).label("at")).where(
         Expense.org_id == current.org_id, ~ra.has_attachment("expense", Expense.id)))
-    tq = scoping.scope_accounts(select(Transaction).where(
+    tq = scoping.scope_accounts(select(
+        literal("transaction").label("kind"), Transaction.id.label("id"), Transaction.actual_date.label("at")).where(
         Transaction.org_id == current.org_id, Transaction.txn_type == "expense",
         Transaction.status != "deleted", Transaction.reverses_txn_id.is_(None),
         ~ra.has_attachment("transaction", Transaction.id)), db, Transaction.account_id)
     floor = await cash_flow_floor(db, current)
     if floor:
         tq = tq.where(Transaction.actual_date >= floor)
-    exps = (await db.execute(eq)).scalars().all()
-    txns = (await db.execute(tq)).scalars().all()
+    both = union_all(eq, tq).subquery()
+    total = (await db.execute(select(func.count()).select_from(both))).scalar_one()
+    page = (await db.execute(select(both.c.kind, both.c.id).order_by(
+        both.c.at.desc(), both.c.id.desc()).offset(skip).limit(limit))).all()
+    e_ids = [i for k, i in page if k == "expense"]
+    t_ids = [i for k, i in page if k == "transaction"]
+    exps = {e.id: e for e in (await db.execute(select(Expense).where(
+        Expense.org_id == current.org_id, Expense.id.in_(e_ids)))).scalars()} if e_ids else {}
+    txns = {t.id: t for t in (await db.execute(select(Transaction).where(
+        Transaction.org_id == current.org_id, Transaction.id.in_(t_ids)))).scalars()} if t_ids else {}
+    acct_ids = {t.account_id for t in txns.values()}
     accts = {i: n for i, n in (await db.execute(select(Account.id, Account.name).where(
-        Account.org_id == current.org_id))).all()}
-    items = [{"kind": "expense", "id": e.id, "description": e.description, "category": e.category,
-              "amount": d2(e.amount), "date": e.expense_date.isoformat() if e.expense_date else None,
-              "account": None} for e in exps]
-    items += [{"kind": "transaction", "id": t.id, "description": t.comment, "category": None,
-               "amount": d2(abs(dec(t.amount))), "date": t.actual_date.date().isoformat() if t.actual_date else None,
-               "account": accts.get(t.account_id), "account_id": t.account_id} for t in txns]
-    items.sort(key=lambda r: (r["date"] or "", r["id"]), reverse=True)
-    return {"items": items[skip:skip + limit], "total": len(items), "skip": skip, "limit": limit}
+        Account.org_id == current.org_id, Account.id.in_(acct_ids))))} if acct_ids else {}
+    items = []
+    for kind, rid in page:
+        if kind == "expense" and rid in exps:
+            e = exps[rid]
+            items.append({"kind": "expense", "id": e.id, "description": e.description, "category": e.category,
+                          "amount": d2(e.amount), "date": e.expense_date.isoformat() if e.expense_date else None,
+                          "account": None})
+        elif rid in txns:
+            t = txns[rid]
+            items.append({"kind": "transaction", "id": t.id, "description": t.comment, "category": None,
+                          "amount": d2(abs(dec(t.amount))),
+                          "date": t.actual_date.date().isoformat() if t.actual_date else None,
+                          "account": accts.get(t.account_id), "account_id": t.account_id})
+    return {"items": items, "total": total, "skip": skip, "limit": limit}
 
 
 _FILE_RIGHTS = {"transaction": "can_view_finance", "expense": "can_create_expenses"}
@@ -1404,7 +1429,8 @@ async def list_record_attachments(
     from backend.services import record_attachments as ra
     rec = await ra.load_parent(db, current, record_type, record_id)
     return {"items": await ra.serialize_for(db, current, record_type, rec.id), "max_files": ra.MAX_FILES,
-            "max_bytes": ra.MAX_FILE_BYTES}
+            "max_bytes": ra.MAX_FILE_BYTES,
+            "remove_blocked_reason": await ra.removal_blocked(db, current, record_type, rec)}
 
 
 @router.post("/attachments/{record_type}/{record_id}", status_code=201)
@@ -1435,9 +1461,13 @@ async def remove_record_attachment(
     from backend.services import record_attachments as ra
     row = await ra.get(db, current, attachment_id)
     await assert_perm(db, current, _FILE_RIGHTS[row.record_type])
-    await ra.load_parent(db, current, row.record_type, row.record_id)
-    await ra.remove(db, current, row)
+    rec = await ra.load_parent(db, current, row.record_type, row.record_id)
+    blocked = await ra.removal_blocked(db, current, row.record_type, rec)
+    if blocked:
+        raise HTTPException(403 if blocked == ra.NEEDS_RIGHT else 409, blocked)
+    gone = await ra.remove(db, current, row)
     await db.commit()
+    await ra.erase_bytes(db, gone)     # only once the removal is committed
     return {"ok": True}
 
 @router.get("/pnl")

@@ -52,6 +52,26 @@ describe("TransactionDrawer", { timeout: 15000 }, () => {
     expect(names).not.toContain("Rent");
   });
 
+  it("keeps Remove on a file visible but greyed, with the reason (review 4)", async () => {
+    detail = { ...BASE, remove_blocked_reason: "Already sent to QuickBooks",
+      attachments: [{ id: "f1", url: "/api/media/b1", name: "slip.pdf", mime: "application/pdf", size_bytes: 2048 }] };
+    render(<TransactionDrawer txnId="t1" onClose={() => {}} />);
+    const remove = await screen.findByRole("button", { name: "Remove slip.pdf" }, { timeout: 5000 });
+    expect(remove).toBeDisabled();
+    expect(remove).toHaveAttribute("title", "Already sent to QuickBooks");
+    expect(screen.getByTestId("attachments-remove-lock")).toHaveTextContent("Remove is off. Already sent to QuickBooks.");
+  });
+
+  it("shows a switched-off current category without offering it", async () => {
+    detail = { ...BASE, cash_flow_item_id: "old", cash_flow_item: "Old repairs" };
+    render(<TransactionDrawer txnId="t1" onClose={() => {}} />);
+    await screen.findByLabelText("Comment", {}, { timeout: 5000 });
+    const opt = Array.from((screen.getByLabelText("Category") as HTMLSelectElement).querySelectorAll("option"))
+      .find((o) => o.value === "old")!;
+    expect(opt.textContent).toBe("Old repairs (switched off)");
+    expect(opt.disabled).toBe(true);
+  });
+
   it("greys Save with the reason once sent to QuickBooks", async () => {
     detail = { ...BASE, editable: false, locked_reason: "Already sent to QuickBooks" };
     render(<TransactionDrawer txnId="t1" onClose={() => {}} />);

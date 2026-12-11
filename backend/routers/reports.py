@@ -490,7 +490,7 @@ async def _rep_lost_money_jobs(db, org, df, dt, **kw):
 async def _rep_profit_by_type(db, org, df, dt, **kw):
     """Most profitable repair types: jobs earned in the period grouped by job type, by total profit."""
     from backend.models import WorkOrderType
-    from backend.services.money import dsum
+    from backend.services.money import d2, dsum
     cols = ["Repair type", "Jobs", "Price", "Parts cost", "Labour cost", "Commission", "Profit",
             "Avg profit per job", "Lost money"]
     orders, figs = await _earned_with_profit(db, org, df, dt, kw)
@@ -506,7 +506,7 @@ async def _rep_profit_by_type(db, org, df, dt, **kw):
         data.append([tname.get(tid, "No type"), len(fs), float(dsum(f["revenue"] for f in fs)),
                      float(dsum(f["cogs"] for f in fs)), float(dsum(f["labour_cost"] for f in fs)),
                      float(dsum(f["commission"] for f in fs)), float(total),
-                     float(dsum([total / len(fs)])), sum(1 for f in fs if f["profit"] < 0)])
+                     float(d2(total / len(fs))), sum(1 for f in fs if f["profit"] < 0)])
     data.sort(key=lambda r: r[6], reverse=True)
     return cols, data
 
