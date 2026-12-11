@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { theadRowClass } from "../../components/Table";
 import { api } from "../../api/client";
 import DateField from "../../components/DateField";
 import EmptyState from "../../components/EmptyState";
@@ -121,8 +122,8 @@ export default function AllChanges() {
       ) : (
         <>
           <table className="w-full text-xs" data-testid="all-changes">
-            <thead className="bg-slate-50 text-ink-tertiary">
-              <tr>{data.columns.map((c) => <th key={c} className="text-left font-semibold px-5 py-2">{c === "Entity" ? "Record" : c === "Event" ? "What happened" : c}</th>)}</tr>
+            <thead>
+              <tr className={theadRowClass}>{data.columns.map((c) => <th key={c} className="text-left font-semibold px-5 py-2">{c === "Entity" ? "Record" : c === "Event" ? "What happened" : c}</th>)}</tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {rows.slice(0, shown).map((r, i) => (

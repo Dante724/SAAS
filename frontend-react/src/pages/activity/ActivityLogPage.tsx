@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useState } from "react";
+import { theadRowClass } from "../../components/Table";
 import { api } from "../../api/client";
 import Button from "../../components/Button";
 import EmptyState from "../../components/EmptyState";
@@ -108,7 +109,7 @@ export default function ActivityLogPage() {
                     {Array.isArray(rows) && (
                       <div className="mt-3 rounded-xl border border-slate-200 overflow-hidden">
                         <table className="w-full text-xs">
-                          <thead className="bg-slate-50 text-ink-tertiary"><tr>
+                          <thead><tr className={theadRowClass}>
                             <th className="text-left font-semibold px-3 py-2">Work order</th><th className="text-left font-semibold px-3 py-2">Customer</th>
                             <th className="text-left font-semibold px-3 py-2">Before</th><th className="text-left font-semibold px-3 py-2">After</th>
                             <th className="text-left font-semibold px-3 py-2">Result</th></tr></thead>

@@ -1,4 +1,5 @@
 import { askCancelReason, droppedStatus } from "../../lib/cancelReason";
+import { theadRowClass } from "../../components/Table";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
 import { fmtDay } from "../../lib/serverTime";
@@ -502,7 +503,7 @@ export default function WorkOrdersHub() {
           </ul>
           <table className="hidden sm:table w-full text-left border-collapse text-xs xl:table-fixed">
             <thead>
-              <tr className="bg-slate-50/60 border-b border-slate-200/80 text-ink-tertiary text-[11px] font-semibold ">
+              <tr className={theadRowClass}>
                 <th className="py-3 px-4 w-10 xl:w-12"><input className="rounded text-primary border-slate-300" type="checkbox" aria-label="Select all work orders" checked={rows.length > 0 && sel.size === rows.length} onChange={toggleAll} /></th>
                 {showCol("order_id") && <th className="py-3 px-4 xl:w-40">Work order</th>}
                 {showCol("client") && <th className="py-3 px-4">Customer</th>}
