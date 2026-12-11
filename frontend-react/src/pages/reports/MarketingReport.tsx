@@ -65,7 +65,7 @@ export default function MarketingReport({ locs }: { locs: { id: string; name: st
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm p-3.5 flex items-center gap-2 flex-wrap text-xs">
         <button type="button" onClick={() => setSpendOpen(true)} disabled={!mayAddSpend} title={mayAddSpend ? undefined : SPEND_LOCKED}
           className={buttonClass("primary", "sm")}><M n="add" c="text-sm" />Add spend</button>
-        {!mayAddSpend && <span className="text-[11px] text-ink-tertiary">{SPEND_LOCKED}</span>}
+        {!mayAddSpend && <span className="text-2xs text-ink-tertiary">{SPEND_LOCKED}</span>}
         <div className="ml-auto flex items-center gap-2 flex-wrap">
           {locs.length > 1 && (
             <TeklySelect aria-label="Location" value={locId} onChange={(e) => setLocId(e.target.value)} className={inp}>
@@ -86,7 +86,7 @@ export default function MarketingReport({ locs }: { locs: { id: string; name: st
         <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
           <div className="p-3.5 border-b border-slate-100 flex items-baseline justify-between gap-3">
             <h3 className="text-sm font-bold text-ink-primary">Where your paying customers came from</h3>
-            <p className="text-[11px] text-ink-tertiary">Jobs finished in the period, as in Job profitability</p>
+            <p className="text-2xs text-ink-tertiary">Jobs finished in the period, as in Job profitability</p>
           </div>
           <table className="w-full text-left border-collapse text-xs">
             <thead><tr className={theadRowClass}>
@@ -108,7 +108,7 @@ export default function MarketingReport({ locs }: { locs: { id: string; name: st
                         <M n={open[s.source] ? "expand_more" : "chevron_right"} c="text-sm" />{s.source}
                       </button>
                     ) : <span className="pl-5">{s.source}</span>}
-                    {hasCamps && <span className="text-[11px] font-normal text-ink-tertiary">{s.campaigns.length} campaign{s.campaigns.length > 1 ? "s" : ""}</span>}
+                    {hasCamps && <span className="text-2xs font-normal text-ink-tertiary">{s.campaigns.length} campaign{s.campaigns.length > 1 ? "s" : ""}</span>}
                   </span>
                 );
                 return [row(s, label, false, s.source),
