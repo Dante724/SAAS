@@ -46,6 +46,13 @@ export function StatusBadge({ status }: { status?: ChatStatus }) {
   return <Pill hue={s.hue}>{s.label}</Pill>;
 }
 
+// A long quick reply is cut at a word, never mid-word ("…when we start…", not "…when we starti…").
+function shortReply(q: string, max = 34) {
+  if (q.length <= max) return q;
+  const cut = q.slice(0, max);
+  const sp = cut.lastIndexOf(" ");
+  return `${(sp > 12 ? cut.slice(0, sp) : cut).replace(/[\s,.;:]+$/, "")}…`;
+}
 export default function ChatsHub() {
   const { can } = useMe();
   const canManage = can("can_manage_chats");
@@ -328,7 +335,7 @@ export default function ChatsHub() {
               {/* quick replies */}
               <div className="px-3 md:px-4 pt-2.5 flex items-center gap-1.5 overflow-x-auto md:flex-wrap border-t border-slate-200/80 bg-white">
                 <span className="text-xs font-medium text-ink-tertiary mr-0.5 flex-shrink-0">Quick replies</span>
-                {QUICK.map((q) => <button key={q} title={q} onClick={() => insertQuick(q)} className="flex-shrink-0 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 text-ink-secondary hover:text-ink-primary text-xs">{q.length > 34 ? q.slice(0, 34) + "…" : q}</button>)}
+                {QUICK.map((q) => <button key={q} title={q} onClick={() => insertQuick(q)} className="flex-shrink-0 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 text-ink-secondary hover:text-ink-primary text-xs">{shortReply(q)}</button>)}
               </div>
               <div className="p-3 md:p-4 pt-2 bg-white flex items-center gap-2">
                 {/* No channel can send images yet, so there is no attach button (it could only ever fail). */}

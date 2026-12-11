@@ -455,7 +455,7 @@ export default function ReportsHub() {
     { label: "Jobs and estimates", value: dash?.total_orders ?? "—", onClick: () => nav("/orders") },
     { label: "Still open", value: dash?.open_orders ?? "—", onClick: () => nav("/orders") },
     { label: "Customers", value: dash?.total_clients ?? "—", onClick: () => nav("/clients") },
-    { label: "Sales", value: money(dash?.revenue), hint: "Sales after returns and refunds. Money collected is under Paid on Home.", onClick: () => nav("/finance") },
+    { label: "Sales", value: money(dash?.revenue), hint: "After returns and refunds", onClick: () => nav("/finance") },
     { label: "Still owed to you", value: money(dash?.outstanding), onClick: () => nav("/invoices") },
   ];
 
@@ -500,6 +500,8 @@ export default function ReportsHub() {
   const numericIdxs = numericCol.map((n, i) => n ? i : -1).filter((i) => i >= 0);
   const activeChartCol = chartCol != null && numericCol[chartCol] ? chartCol : (numericIdxs[0] ?? -1);
   const labelIdx = totalsLabelIdx >= 0 ? totalsLabelIdx : 0;
+  // A report whose numbers are all zero gets no chart box at all, not an empty one.
+  const anyNonZero = numericIdxs.some((i) => viewRows.some((r) => (Number(cellVal(r, cols[i], i)) || 0) !== 0));
   const chartRows = activeChartCol >= 0
     ? viewRows
         .map((r) => ({ label: String(cellVal(r, cols[labelIdx], labelIdx) ?? "—"), value: Number(cellVal(r, cols[activeChartCol], activeChartCol)) || 0 }))
@@ -632,7 +634,7 @@ export default function ReportsHub() {
               <div key={t.name} className="mb-2">
                 <div className="text-[11px] font-bold text-ink-tertiary px-2 py-1.5">{t.name === "Work Orders" ? "Work orders" : t.name}</div>
                 {t.reports.map((r) => (
-                  <button key={r.key} onClick={() => run(r.key)} className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-2 transition-colors ${active === r.key ? "bg-blue-50/80 text-primary font-semibold" : "text-ink-secondary hover:bg-slate-100"}`}><span className="truncate">{r.title}</span></button>
+                  <button key={r.key} onClick={() => run(r.key)} className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-2 transition-colors ${active === r.key ? "bg-blue-50/80 text-primary font-semibold" : "text-ink-secondary hover:bg-slate-100"}`} title={r.title}><span className="line-clamp-2">{r.title}</span></button>
                 ))}
               </div>
             ))}
@@ -700,7 +702,7 @@ export default function ReportsHub() {
                 )}
               </div>
             </div>
-            {!loading && result && numericIdxs.length > 0 && (
+            {!loading && result && numericIdxs.length > 0 && anyNonZero && (
               <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm p-3.5">
                 <div className="flex items-center gap-2 mb-3">
                   <h4 className="text-xs font-bold text-ink-primary ">Chart</h4>

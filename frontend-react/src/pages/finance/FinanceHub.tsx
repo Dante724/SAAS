@@ -160,7 +160,7 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
     { label: "Cash and bank now", value: money(cash?.total_cash),
       hint: unconverted.length ? `Not included, no exchange rate: ${unconverted.map((u) => money(u.amount, u.symbol)).join(", ")}. Add a rate in Settings › Currencies.` : undefined,
       onClick: () => setTab(can("can_view_cashbox") ? "cashboxes" : "balances") },
-    { label: "Sales", value: money(fin?.total_revenue), hint: "Sales after returns and refunds. Money collected is under Paid on Home.", onClick: () => setTab("pnl") },
+    { label: "Sales", value: money(fin?.total_revenue), hint: "After returns and refunds", onClick: () => setTab("pnl") },
     { label: "Still owed to you", value: money(fin?.total_outstanding), onClick: () => navigate("/invoices") },
     { label: "Expenses", value: money(fin?.total_expenses), onClick: () => setTab("pnl") },
     { label: "Profit before tax", value: money(fin?.gross_profit), tone: (fin?.gross_profit || 0) < 0 ? "bad" : undefined, onClick: () => setTab("pnl") },
