@@ -173,6 +173,7 @@ async def test_the_portal_never_sends_the_internal_manager_note(client, tenant, 
     """orders.diagnosis was "Manager notes" (staff only). The portal is the customer's own view, so
     the note must not be in its job payload, even though the portal screen never drew it."""
     from sqlalchemy import update
+
     from backend.models import Order
     oid, _tok, cid = await _order(client, tenant, with_client=True)
     await db.execute(update(Order).where(Order.id == oid).values(diagnosis="Customer was rude, charge extra"))
