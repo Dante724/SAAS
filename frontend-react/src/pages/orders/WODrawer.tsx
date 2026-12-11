@@ -55,6 +55,7 @@ import { clickable } from "../../lib/clickable";
 import { jobTypeLabel, type WOTypeRef } from "./jobType";
 import { Badge } from "../../components/Card";
 import { theadRowClass } from "../../components/Table";
+import TeamNotes from "../../components/TeamNotes";
 import { rememberJob } from "../../lib/recentJob";
 import { isStaleOrder, patchOrderHeader, rememberOrderVersion } from "./orderVersion";
 
@@ -728,6 +729,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                 <JobCardFields orderId={order.id} typeId={(d as any).type_id} value={(d as any).custom_data} onFlash={flash}
                   onSaved={(cd) => setD({ ...d, custom_data: cd } as Detail)} onStale={() => void reload()} />
                 <NotesEditor initTech={d.tech_notes || ""} initConcl={d.conclusion || ""} diagnosis={d.diagnosis || ""} onSave={saveNotes} onPending={(f) => setPending("notes", f)} />
+                <TeamNotes orderId={order.id} />
                 </div>
               </Section>
 

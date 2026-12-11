@@ -92,8 +92,9 @@ async def chat_suggest(thread_id: str, db: AsyncSession = Depends(get_db),
         ChatThread.id == thread_id, ChatThread.org_id == current.org_id))).scalar_one_or_none()
     if not t:
         raise HTTPException(404, "Thread not found")
+    # P2-11 (D12): drafts answer the customer's own words; team notes never feed the model.
     last_in = (await db.execute(select(ChatMessage).where(
-        ChatMessage.thread_id == thread_id, ChatMessage.direction == "in")
+        ChatMessage.thread_id == thread_id, ChatMessage.direction == "in", ChatMessage.kind == "message")
         .order_by(desc(ChatMessage.created_at)))).scalars().first()
     if not last_in:
         raise HTTPException(400, "No inbound message to reply to")

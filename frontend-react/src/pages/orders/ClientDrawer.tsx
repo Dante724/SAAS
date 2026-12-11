@@ -10,6 +10,7 @@ import Section, { sectionCard } from "../../components/Section";
 import TagChips from "../../components/TagChips";
 import CallButton from "../../components/CallButton";
 import { M } from "../../components/Shell";
+import TeamNotes from "../../components/TeamNotes";
 import DateField from "../../components/DateField";
 import Switch from "../../components/Switch";
 import { fmtDay } from "../../lib/serverTime";
@@ -224,6 +225,7 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
                 address: { el: <AddressFields value={addr} onChange={setAddr} legacy={c.address} idPrefix="cd-addr" /> },
                 notes: (c as any).notes ? { el: <F l="Notes" v={(c as any).notes} /> } : null,
               }} custom={(ids) => <CustomFields entity="client" only={ids} bare={!!ids} value={cd} onChange={setCd} creating={false} inputSize="sm" />} />
+              <div className={`${sectionCard} p-4`}><TeamNotes clientId={clientId} /></div>
               <div className="grid grid-cols-2 gap-3">
                 <F l="Orders" v={String(c.order_count ?? 0)} />
                 {c.currency_code && <F l="Billing currency" v={c.currency_code} />}

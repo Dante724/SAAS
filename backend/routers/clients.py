@@ -1336,7 +1336,8 @@ async def client_communication(
         ChatThread.org_id == current.org_id, ChatThread.client_id == client_id))).all())
     if chats:
         cmsgs = (await db.execute(select(ChatMessage).where(
-            ChatMessage.thread_id.in_(list(chats)), ChatMessage.status != "system")
+            ChatMessage.thread_id.in_(list(chats)), ChatMessage.status != "system",
+            ChatMessage.kind == "message")   # P2-11: team notes are not customer communication
             .order_by(ChatMessage.created_at.desc()).limit(200))).scalars().all()
         names.update(await names_by_id(db, Emp.id, Emp.name,
                                        {m.author_id for m in cmsgs if m.author_id} - set(names),

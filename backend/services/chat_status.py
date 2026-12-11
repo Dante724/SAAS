@@ -27,6 +27,17 @@ AUTO_COMPLETE_AFTER = timedelta(hours=24)
 CHANNELS = ("whatsapp", "sms", "email", "facebook", "instagram", "call")
 
 
+# P2-11 (D12): kinds of chat_messages row. A "note" is an internal team note on a job or customer;
+# it has no thread, and nothing here (status, de-dupe, notifications) ever counts it.
+MESSAGE, NOTE = "message", "note"
+
+
+def customer_messages():
+    """The condition for rows to or from the customer: every query that drives a thread's status,
+    a reply or anything the customer sees filters with it, so a team note never takes part."""
+    return ChatMessage.kind == MESSAGE
+
+
 def mark_inbound(t: ChatThread, now: datetime | None = None) -> None:
     now = now or now_utc()
     t.last_inbound_at = now
@@ -78,7 +89,8 @@ async def ingest_inbound(db: AsyncSession, org_id: str, *, channel: str, handle:
     external_id = (external_id or "")[:160] or None
     if external_id:
         dup = (await db.execute(select(ChatMessage.id).join(ChatThread, ChatThread.id == ChatMessage.thread_id)
-                                .where(ChatThread.org_id == org_id, ChatMessage.external_id == external_id)
+                                .where(ChatThread.org_id == org_id, ChatMessage.external_id == external_id,
+                                       customer_messages())
                                 .limit(1))).scalar()
         if dup:
             return None, None

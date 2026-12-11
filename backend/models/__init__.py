@@ -1098,13 +1098,20 @@ class ChatMessage(OrgScoped, Base):
     __tablename__ = "chat_messages"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)   # DB-02: its own shop, filled from the parent (tenancy.ORG_PARENTS)
-    thread_id: Mapped[str] = mapped_column(String, ForeignKey("chat_threads.id"))
-    direction: Mapped[str] = mapped_column(String(5))  # in|out
+    # P2-11: a team note has no thread (it belongs to a job and/or a customer, below), so no
+    # thread-based path (send, status, AI draft, Communication tab) ever sees it.
+    thread_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("chat_threads.id"))
+    direction: Mapped[str] = mapped_column(String(5))  # in|out|note
     body: Mapped[str] = mapped_column(Text)
     author_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
-    status: Mapped[str] = mapped_column(String(15), default="sent")  # sent|failed|received
+    status: Mapped[str] = mapped_column(String(15), default="sent")  # sent|failed|received|system|note
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     external_id: Mapped[Optional[str]] = mapped_column(String(160), index=True)  # C4: provider message id (de-dupe)
+    # P2-11 (owner decision D12): message = to/from the customer; note = an internal team note that
+    # must never reach the customer. Readers are pinned by tests/test_p2_team_notes.py.
+    kind: Mapped[str] = mapped_column(String(10), default="message", server_default="message")
+    order_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("orders.id"), index=True)    # a note's job
+    client_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("clients.id"), index=True)  # a note's customer
     # C4: a provider retry racing the first delivery can't store the message twice.
     __table_args__ = (Index("uq_chat_messages_thread_external", "thread_id", "external_id", unique=True),)
 

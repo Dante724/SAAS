@@ -4,7 +4,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.db.database import get_db
@@ -94,7 +94,18 @@ async def gdpr_export(
                                            InboxThread.client_id == client_id)]
     calls = await rows(Call, Call.org_id == current.org_id, Call.client_id == client_id)
     leads = await rows(Lead, Lead.org_id == current.org_id, Lead.client_id == client_id)
-    chats = await rows(ChatMessage, ChatMessage.thread_id.in_(chat_ids or ["_"]), order=ChatMessage.created_at)
+    chats = await rows(ChatMessage, ChatMessage.thread_id.in_(chat_ids or ["_"]), ChatMessage.kind == "message",
+                       order=ChatMessage.created_at)
+    # P2-11 (D12): team notes are data held about the customer, so they are in the export, marked
+    # internal: on the customer, or on one of their jobs.
+    notes = await rows(ChatMessage, ChatMessage.org_id == current.org_id, ChatMessage.kind == "note",
+                       or_(ChatMessage.client_id == client_id,
+                           ChatMessage.order_id.in_([o.id for o in orders] or ["_"])),
+                       order=ChatMessage.created_at)
+    from backend.services.batching import names_by_id
+    authors = await names_by_id(db, Employee.id, Employee.name, [n.author_id for n in notes],
+                                org_col=Employee.org_id, org_id=current.org_id)
+    job_numbers = {o.id: o.order_number for o in orders}
     inbox = await rows(InboxMessage, InboxMessage.thread_id.in_(inbox_ids or ["_"]), order=InboxMessage.created_at)
 
     await audit_record(db, org_id=current.org_id, actor_id=current.id,
@@ -124,6 +135,8 @@ async def gdpr_export(
                            "body": m.body, "status": m.status, "created_at": iso(m.created_at)} for m in messages],
         "conversations": [{"direction": m.direction, "body": m.body, "created_at": iso(m.created_at)}
                           for m in [*chats, *inbox]],
+        "team_notes": [{"internal": True, "body": n.body, "author": authors.get(n.author_id),
+                        "job": job_numbers.get(n.order_id), "created_at": iso(n.created_at)} for n in notes],
         "consent_history": [{"channel": c.channel, "granted": c.granted, "source": c.source,
                              "created_at": iso(c.created_at)} for c in consents],
         "appointments": [{"scheduled_for": iso(a.scheduled_for), "status": a.status, "note": a.note}
@@ -207,6 +220,12 @@ async def _erase_related(db, org_id: str, client_id: str) -> None:
                              transcript=None, summary=None))
     chat_ids = select(ChatThread.id).where(ChatThread.org_id == org_id, ChatThread.client_id == client_id)
     await db.execute(update(ChatMessage).where(ChatMessage.thread_id.in_(chat_ids)).values(body=gone))
+    # P2-11: team notes on the customer or on their jobs say things about them too
+    await db.execute(update(ChatMessage).where(
+        ChatMessage.org_id == org_id, ChatMessage.kind == "note",
+        or_(ChatMessage.client_id == client_id, ChatMessage.order_id.in_(
+            select(Order.id).where(Order.org_id == org_id, Order.client_id == client_id))))
+        .values(body=gone))
     await db.execute(update(ChatThread).where(ChatThread.org_id == org_id, ChatThread.client_id == client_id)
                      .values(contact_phone=None, contact_name=None))
     inbox_ids = select(InboxThread.id).where(InboxThread.org_id == org_id, InboxThread.client_id == client_id)

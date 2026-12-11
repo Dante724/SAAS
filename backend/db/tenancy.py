@@ -244,7 +244,7 @@ ORG_PARENTS: dict[str, tuple[str, ...]] = {
     # people and messaging
     "shifts": ("employee_id", "location_id"),
     "wage_records": ("employee_id",),
-    "chat_messages": ("thread_id",),
+    "chat_messages": ("thread_id", "order_id", "client_id"),   # P2-11: a team note has no thread
     # stock
     "stock_levels": ("location_id", "part_id"),
     "stock_movements": ("location_id", "part_id"),
