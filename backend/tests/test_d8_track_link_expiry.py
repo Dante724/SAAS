@@ -167,3 +167,18 @@ async def test_the_portal_hides_the_track_extras_of_an_expired_job(client, tenan
     j = await client.get(f"/api/public/portal/{ptok}/order/{oid}")
     assert j.status_code == 200, j.text
     assert j.json()["public_token"] is None
+
+
+async def test_the_portal_never_sends_the_internal_manager_note(client, tenant, db):
+    """orders.diagnosis was "Manager notes" (staff only). The portal is the customer's own view, so
+    the note must not be in its job payload, even though the portal screen never drew it."""
+    from sqlalchemy import update
+    from backend.models import Order
+    oid, _tok, cid = await _order(client, tenant, with_client=True)
+    await db.execute(update(Order).where(Order.id == oid).values(diagnosis="Customer was rude, charge extra"))
+    await db.commit()
+    ptok = (await client.post(f"/api/clients/{cid}/portal-link", headers=tenant)).json()["portal_token"]
+    j = await client.get(f"/api/public/portal/{ptok}/order/{oid}")
+    assert j.status_code == 200, j.text
+    assert "diagnosis" not in j.json()
+    assert "charge extra" not in j.text
