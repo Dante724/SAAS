@@ -183,7 +183,7 @@ class NoteIn(BaseModel):
     client_id: Optional[str] = Field(None, max_length=64)
 
 
-async def _note_target(db: AsyncSession, current: Employee, order_id, client_id):
+async def _guard_note_target(db: AsyncSession, current: Employee, order_id, client_id):
     """(order, client_id) for a note, each checked against the caller's scope. A job's note is
     the job's alone (client_id None): its customer is read through the job."""
     from backend.services.scoping import require_client, require_order
@@ -210,7 +210,7 @@ async def add_team_note(
     body = (data.body or "").strip()
     if not body:
         raise HTTPException(400, "The note is empty")
-    order, client_id = await _note_target(db, current, data.order_id, data.client_id)
+    order, client_id = await _guard_note_target(db, current, data.order_id, data.client_id)
     m = ChatMessage(org_id=current.org_id, thread_id=None, kind=cs.NOTE, direction="note",
                     status="note", body=body, author_id=current.id,
                     order_id=order.id if order else None, client_id=client_id)
@@ -236,7 +236,7 @@ async def delete_team_note(
         ChatMessage.kind == cs.NOTE))).scalar_one_or_none()
     if m is None:
         raise HTTPException(404, "Note not found")
-    await _note_target(db, current, m.order_id, m.client_id)          # the job / customer is in scope
+    await _guard_note_target(db, current, m.order_id, m.client_id)          # the job / customer is in scope
     if m.author_id != current.id and not await _may_delete_any_note(db, current):
         raise HTTPException(403, "You can only delete your own notes")
     from backend.services import audit
@@ -256,7 +256,7 @@ async def list_team_notes(
     current: Employee = Depends(get_current_employee),
 ):
     """The note box: a job's notes, or a customer's (their own plus their jobs'), newest first."""
-    order, client_id = await _note_target(db, current, order_id, None if order_id else client_id)
+    order, client_id = await _guard_note_target(db, current, order_id, None if order_id else client_id)
     cond = (ChatMessage.order_id == order.id) if order else _customer_notes(current.org_id, client_id)
     rows = (await db.execute(select(ChatMessage).where(
         ChatMessage.org_id == current.org_id, ChatMessage.kind == cs.NOTE, cond,
