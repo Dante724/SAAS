@@ -89,3 +89,11 @@ describe("Contacts › Recently deleted", () => {
     expect(calls.some((c) => c.url.includes("/clients/recently-deleted"))).toBe(false);
   });
 });
+
+describe("restoredText (review: links to rows deleted since are named)", () => {
+  it("says plainly which links didn't come back", async () => {
+    const { restoredText } = await import("./ClientsHub");
+    expect(restoredText("Ann")).toBe("Restored Ann.");
+    expect(restoredText("Ann", ["payer link not restored"])).toBe("Restored Ann. Payer link not restored (deleted since).");
+  });
+});

@@ -69,6 +69,13 @@ export const bulkDeleteTitle = (n: number) => `Delete ${plural(n, "contact")}?`;
 export const BULK_DELETE_BODY = `You can restore them from Recently deleted for 30 days. Contacts with ${KEPT_WHY} are kept.`;
 export const deleteOneBody = (name?: string) => `Delete ${name || "this contact"}? You can restore it from Recently deleted for 30 days.`;
 /* The line on the delete success message (P2-15): what went, with Undo next to it. */
+/* The restored message; a link to a row deleted since (payer, price list) is named, not hidden. */
+export function restoredText(name: string, dropped: string[] = []): string {
+  const base = `Restored ${name || "the contact"}.`;
+  if (!dropped.length) return base;
+  const list = dropped.join(", ");
+  return `${base} ${list.charAt(0).toUpperCase()}${list.slice(1)} (deleted since).`;
+}
 export function deletedText(names: string[]): string {
   if (names.length === 1) return `Deleted ${names[0] || "1 contact"}.`;
   return `Deleted ${plural(names.length, "contact")}.`;
@@ -179,7 +186,8 @@ export default function ClientsHub() {
       const left = { ids: [...deleted.ids], names: [...deleted.names] };
       try {
         while (left.ids.length) {
-          await api.post(`/clients/recently-deleted/${left.ids[0]}/restore`, {});
+          const r = await api.post<{ links_not_restored?: string[] }>(`/clients/recently-deleted/${left.ids[0]}/restore`, {});
+          if (r?.links_not_restored?.length) setRestored(restoredText(left.names[0], r.links_not_restored));
           left.ids.shift(); left.names.shift();   // a retry after a failure skips the ones already back
         }
       } finally { setDeleted(left.ids.length ? left : null); }
@@ -278,7 +286,7 @@ export default function ClientsHub() {
           {tab === "clients" && restored && (
             <div role="status" className="bg-emerald-50 rounded-2xl border border-emerald-200 shadow-clay-sm px-4 py-2.5 flex items-center gap-2 text-xs font-semibold">
               <M n="check_circle" c="text-sm text-emerald-600" />
-              <span className="text-emerald-800">Restored {restored || "the contact"}.</span>
+              <span className="text-emerald-800">{restored}</span>
               <div className="flex-1" />
               <button aria-label="Close" onClick={() => setRestored(null)} className="px-2 py-1.5 rounded-lg hover:bg-emerald-100 text-emerald-700"><M n="close" c="text-sm" /></button>
             </div>
@@ -386,7 +394,7 @@ export default function ClientsHub() {
         endpoint="/documents/render-client-labels" idKey="client_ids"
         docTypes={["client_label", "label", "contact_card"]} />
       {showDeleted && <RecentlyDeletedDrawer canRestore={canDelete} onClose={() => setShowDeleted(false)}
-        onRestored={(name) => { setDeleted(null); setRestored(name); loadClients(); }} />}
+        onRestored={(name, dropped) => { setDeleted(null); setRestored(restoredText(name, dropped)); loadClients(); }} />}
       {mergePrev && <MergePreviewDialog preview={mergePrev} busy={bulkBusy} onCancel={() => setMergePrev(null)} onConfirm={confirmMerge} />}
     </Shell>
   );

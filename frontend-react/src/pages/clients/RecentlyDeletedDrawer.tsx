@@ -29,7 +29,7 @@ export function deletedOn(iso: string | null): string {
 }
 
 export default function RecentlyDeletedDrawer({ canRestore, onClose, onRestored }: {
-  canRestore: boolean; onClose: () => void; onRestored: (name: string) => void;
+  canRestore: boolean; onClose: () => void; onRestored: (name: string, dropped: string[]) => void;
 }) {
   const [items, setItems] = useState<DeletedContact[] | null>(null);
   const [err, setErr] = useState("");
@@ -43,9 +43,9 @@ export default function RecentlyDeletedDrawer({ canRestore, onClose, onRestored 
   async function restore(c: DeletedContact) {
     setBusy(c.client_id); setErr("");
     try {
-      await api.post(`/clients/recently-deleted/${c.client_id}/restore`, {});
+      const r = await api.post<{ links_not_restored?: string[] }>(`/clients/recently-deleted/${c.client_id}/restore`, {});
       setItems((xs) => (xs || []).filter((x) => x.client_id !== c.client_id));
-      onRestored(c.name);
+      onRestored(c.name, r?.links_not_restored || []);
     } catch (e: any) { setErr(e?.message || "Couldn't restore this contact."); }
     finally { setBusy(null); }
   }

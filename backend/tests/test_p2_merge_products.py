@@ -301,3 +301,28 @@ async def test_another_shop_cannot_preview_or_merge_your_products(client, tenant
     assert await _stock_by_place(db, [a, b]) == before
     db.expire_all()
     assert set((await db.execute(select(Part.active).where(Part.id.in_([a, b])))).scalars().all()) == {True}
+
+
+async def test_preview_and_merge_agree_on_lines_of_a_grouped_po(client, tenant, shop, db):
+    """A "grouped" PO is closed (its lines went into the new PO): its lines stay on the archived
+    source, in the preview and in the merge alike."""
+    from backend.models import PurchaseOrder
+    loc = await K.loc(client, tenant)
+    target = await K.part(client, tenant, loc, "Fan", 9, 1, qty=0)
+    source = await K.part(client, tenant, loc, "Fan (dup)", 9, 1, qty=0)
+    sup = (await client.post("/api/suppliers", json={"name": "Acme"}, headers=tenant)).json()["id"]
+    po_ids = []
+    for _ in range(2):
+        r = await client.post("/api/inventory/po", headers=tenant, json={
+            "supplier_id": sup, "location_id": loc, "draft": True,
+            "lines": [{"part_id": source, "qty_ordered": 1, "unit_cost": 1}]})
+        po_ids.append(r.json()["id"])
+    grouped = (await db.execute(select(PurchaseOrder).where(PurchaseOrder.id == po_ids[0]))).scalar_one()
+    grouped.status = "grouped"
+    await db.commit()
+    body = {"target_id": target, "source_ids": [source]}
+    pre = (await client.post("/api/inventory/parts/merge/preview", headers=tenant, json=body)).json()
+    r = await client.post("/api/inventory/parts/merge", headers=tenant, json=body)
+    assert r.status_code == 200, r.text
+    assert pre["moves"]["po_lines"] == r.json()["moved"]["po_lines"] == 1
+    assert pre["kept_on_source"]["closed_po_lines"] == 1

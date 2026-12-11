@@ -283,3 +283,86 @@ async def test_restore_after_30_days_is_refused_even_if_the_job_has_not_run(clie
     await db.commit()
     r = await client.post(f"/api/clients/recently-deleted/{cid}/restore", headers=tenant)
     assert r.status_code == 404 and "30 days" in r.text
+
+
+# ── review fixes ────────────────────────────────────────────────────────────────────────────────
+
+async def test_restore_brings_back_a_date_field(client, tenant, shop, db):
+    """membership_offer_snoozed_until is a Date (not a DateTime): the copy stores it as text and the
+    restore must turn it back into a date (else SQLite raises TypeError, Postgres DataError)."""
+    from datetime import date
+    cid = await shop["new_client"]("Snoozy Sue")
+    c = (await db.execute(select(Client).where(Client.id == cid))).scalar_one()
+    c.membership_offer_snoozed_until = date(2027, 1, 15)
+    await db.commit()
+    assert (await client.delete(f"/api/clients/{cid}", headers=tenant)).status_code == 200
+    r = await client.post(f"/api/clients/recently-deleted/{cid}/restore", headers=tenant)
+    assert r.status_code == 200, r.text
+    db.expire_all()
+    back = (await db.execute(select(Client).where(Client.id == cid))).scalar_one()
+    assert back.membership_offer_snoozed_until == date(2027, 1, 15)
+
+
+async def test_restore_drops_links_to_rows_deleted_since_and_says_so(client, tenant, shop, db):
+    """Delete A (whose payer is B), then delete B: A's copy still names B. Restoring A must not
+    point at a missing row (a foreign-key error on Postgres): the link is dropped and reported."""
+    from backend.models import PriceType
+    payer = await shop["new_client"]("Payer Bob")
+    a = await shop["new_client"]("Child Ann", payer_id=payer)
+    pt = PriceType(org_id=shop["org_id"], name="Trade")
+    db.add(pt)
+    await db.flush()
+    pt_id = pt.id
+    ann = (await db.execute(select(Client).where(Client.id == a))).scalar_one()
+    assert ann.payer_id == payer
+    ann.disc_services_price_type_id = pt_id
+    await db.commit()
+
+    assert (await client.delete(f"/api/clients/{a}", headers=tenant)).status_code == 200
+    assert (await client.delete(f"/api/clients/{payer}", headers=tenant)).status_code == 200
+    await db.execute(PriceType.__table__.delete().where(PriceType.id == pt_id))
+    await db.commit()
+
+    r = await client.post(f"/api/clients/recently-deleted/{a}/restore", headers=tenant)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert "payer link not restored" in body["links_not_restored"]
+    assert any("price" in x for x in body["links_not_restored"])
+    db.expire_all()
+    back = (await db.execute(select(Client).where(Client.id == a))).scalar_one()
+    assert back.payer_id is None and back.disc_services_price_type_id is None
+    # the payer can still be restored on its own
+    assert (await client.post(f"/api/clients/recently-deleted/{payer}/restore", headers=tenant)).status_code == 200
+
+
+async def test_gdpr_erase_of_a_deleted_contact_also_removes_its_tags(client, tenant, shop, db):
+    from backend.models import Taggable
+    cid = await shop["new_client"]("Tagged Erin")
+    tag_id = (await client.post("/api/tags", json={"name": "Erase-me"}, headers=tenant)).json()["id"]
+    assert (await client.post("/api/tags/attach", json={"tag_id": tag_id, "entity_type": "contact",
+                                                        "entity_id": cid}, headers=tenant)).status_code == 201
+    assert (await client.delete(f"/api/clients/{cid}", headers=tenant)).status_code == 200
+    assert (await client.post(f"/api/compliance/gdpr/client/{cid}/erase", headers=tenant)).status_code == 200
+    db.expire_all()
+    left = (await db.execute(select(Taggable).where(Taggable.entity_id == cid))).scalars().all()
+    assert left == []
+
+
+async def test_two_restores_at_once_answer_409_not_500(client, tenant, shop, db, monkeypatch):
+    """The second of two simultaneous restores loses the race on the primary key: 409, not a 500."""
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from backend.routers import clients as clients_router
+    cid = await shop["new_client"]("Racy Rae")
+    assert (await client.delete(f"/api/clients/{cid}", headers=tenant)).status_code == 200
+    real = clients_router._guard_duplicates
+
+    async def other_restore_wins(*a, **kw):
+        await real(*a, **kw)
+        async with AsyncSession(db.bind) as s:  # the other request commits first
+            s.add(Client(id=cid, org_id=shop["org_id"], name="Racy Rae"))
+            await s.commit()
+    monkeypatch.setattr(clients_router, "_guard_duplicates", other_restore_wins)
+    r = await client.post(f"/api/clients/recently-deleted/{cid}/restore", headers=tenant)
+    assert r.status_code == 409, r.text
+    assert "already restored" in r.text.lower()

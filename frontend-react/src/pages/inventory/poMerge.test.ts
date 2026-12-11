@@ -15,3 +15,15 @@ describe("Merge POs", () => {
     expect(isDraftPO({ id: "x", status: "Ordered" })).toBe(false);
   });
 });
+
+describe("notDraftNote (P2-06 review: the reason shows inline, not only as a tooltip)", () => {
+  it("names the reason under a placed PO while a merge is being picked", async () => {
+    const { notDraftNote, NOT_DRAFT_REASON } = await import("./poMerge");
+    expect(notDraftNote({ id: "a", status: "ordered" } as any, true)).toBe(NOT_DRAFT_REASON);
+  });
+  it("says nothing for drafts, or before anything is ticked (no noise on the plain list)", async () => {
+    const { notDraftNote } = await import("./poMerge");
+    expect(notDraftNote({ id: "a", status: "draft" } as any, true)).toBeNull();
+    expect(notDraftNote({ id: "a", status: "received" } as any, false)).toBeNull();
+  });
+});

@@ -1847,6 +1847,16 @@ async def merge_draft_pos(
         raise HTTPException(409, f"Only draft purchase orders can be merged ({', '.join(not_draft)} "
                                  "has already been placed)")
     target, sources = pos[0], pos[1:]
+    # Charges (shipping, customs) move with their PO. Booked two ways (into landed cost vs as an
+    # expense) they can't share one PO without changing how one of them is booked: refuse.
+    from backend.services.po_charges import charge_rows
+    modes = {bool(p.charges_to_cost) for p in pos if charge_rows(p.charges)}
+    if len(modes) > 1:
+        raise HTTPException(409, "These purchase orders book their charges differently (one adds them to the "
+                                 "product cost, one as an expense). Make them the same, then merge.")
+    if modes:
+        target.charges_to_cost = modes.pop()
+    charges = list(charge_rows(target.charges))
     tlines = (await db.execute(select(POLine).where(POLine.po_id == target.id)
                                .order_by(POLine.id))).scalars().all()
     for ln in tlines:
@@ -1868,13 +1878,17 @@ async def merge_draft_pos(
                 ln.po_id = target.id
                 by_key[key(ln)] = ln
             moved += 1
+        for c in charge_rows(src.charges):
+            charges.append({**c, "label": f"{c.get('label') or 'Charge'} ({src.po_number})"})
+        src.charges = None
         src.status = "grouped"
         src.total = 0
         note = f"Merged into {target.po_number}"
         src.notes = f"{src.notes}\n{note}" if src.notes else note
     await db.flush()
+    target.charges = charges or None
     final = (await db.execute(select(POLine).where(POLine.po_id == target.id))).scalars().all()
-    target.total = round(sum(float(ln.qty_ordered or 0) * float(ln.unit_cost or 0) for ln in final), 2)
+    _po_retotal(target, final)          # lines + every charge, the same sum the reconcile checks
     await _audit(db, org_id=current.org_id, actor_id=current.id, action="po.merge",
                  entity_type="purchase_order", entity_id=target.id,
                  diff={"into": target.po_number, "merged": [p.po_number for p in sources], "lines_moved": moved})
@@ -2802,7 +2816,8 @@ _MERGE_FIELDS = (("name", "Name"), ("sku", "SKU"), ("barcode", "Main barcode"), 
                  ("sell_price", "Sell price"), ("repair_price", "Price on jobs"), ("cost_price", "Cost price"))
 _MERGE_FILL = ("sku", "barcode", "brand", "category", "code", "image_data", "image_blob_id",
                "asset_brand", "asset_model", "template_key")
-_OPEN_PO = ("received", "cancelled", "grouped")
+# closed POs: their lines are history and stay on the archived source (the preview and the merge share it)
+_CLOSED_PO = ("received", "cancelled", "grouped")
 
 
 async def _merge_load(db, current, data):
@@ -2875,8 +2890,8 @@ async def _merge_plan(db, current, target, sources) -> dict:
         stock.append(p)
     total = round(sum(p["after_qty"] for p in stock), 4)
 
-    open_pos = select(PurchaseOrder.id).where(PurchaseOrder.org_id == org, PurchaseOrder.status.not_in(_OPEN_PO))
-    closed_pos = select(PurchaseOrder.id).where(PurchaseOrder.org_id == org, PurchaseOrder.status.in_(_OPEN_PO))
+    open_pos = select(PurchaseOrder.id).where(PurchaseOrder.org_id == org, PurchaseOrder.status.not_in(_CLOSED_PO))
+    closed_pos = select(PurchaseOrder.id).where(PurchaseOrder.org_id == org, PurchaseOrder.status.in_(_CLOSED_PO))
     org_orders = select(Order.id).where(Order.org_id == org)
     org_sales = select(Sale.id).where(Sale.org_id == org)
     org_bundles = select(Bundle.id).where(Bundle.org_id == org)
@@ -3091,7 +3106,7 @@ async def merge_parts(
             r.part_id = target.id
             moved["reservations"] += 1
         open_pos = select(PurchaseOrder.id).where(PurchaseOrder.org_id == current.org_id,
-                                                  PurchaseOrder.status.not_in(("received", "cancelled")))
+                                                  PurchaseOrder.status.not_in(_CLOSED_PO))
         moved["po_lines"] += (await db.execute(_upd(POLine).where(
             POLine.part_id == s.id, POLine.po_id.in_(open_pos)).values(part_id=target.id)
             .execution_options(synchronize_session=False))).rowcount or 0

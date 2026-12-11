@@ -160,6 +160,13 @@ async def gdpr_erase(
         if not await recently_deleted.has_copy(db, current.org_id, client_id):
             raise HTTPException(404, "Client not found")
         await recently_deleted.purge_for(db, current.org_id, client_id)
+        # its tags still name the deleted contact: they go too (nothing else is left to erase)
+        from sqlalchemy import delete as _delete
+
+        from backend.models import Taggable
+        await db.execute(_delete(Taggable).where(
+            Taggable.org_id == current.org_id, Taggable.entity_type == "contact", Taggable.entity_id == client_id)
+            .execution_options(synchronize_session=False))
         await audit_record(db, org_id=current.org_id, actor_id=current.id,
                            action="gdpr.erase", entity_type="client", entity_id=client_id,
                            diff={"recently_deleted_copy_purged": True})

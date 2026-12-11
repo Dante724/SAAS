@@ -364,13 +364,44 @@ async def restore_deleted_client(
     org = (await db.execute(select(Organisation).where(Organisation.id == current.org_id))).scalar_one()
     await _guard_duplicates(db, org, restored.client_type, phone=restored.phone, email=restored.email,
                             exclude_id=client_id)
+    dropped = await _drop_dead_links(db, restored, current.org_id)
     db.add(restored)
+    from sqlalchemy.exc import IntegrityError
+    try:
+        await db.flush()
+    except IntegrityError:
+        # another restore of the same contact committed first (the id is the primary key)
+        await db.rollback()
+        raise HTTPException(409, "Already restored.")
     await recently_deleted.purge_for(db, current.org_id, client_id)
     await db.flush()
     await record(db, org_id=current.org_id, actor_id=current.id, action="client.restore",
                  entity_type="client", entity_id=client_id, diff={"name": restored.name})
     await db.commit()
-    return {"ok": True, "client_id": client_id, "name": restored.name}
+    return {"ok": True, "client_id": client_id, "name": restored.name, "links_not_restored": dropped}
+
+
+_LINK_NAMES = {"payer_id": "payer", "manager_id": "manager",
+               "disc_services_price_type_id": "services price list",
+               "disc_materials_price_type_id": "materials price list"}
+
+
+async def _drop_dead_links(db: AsyncSession, c: Client, org_id: str) -> list:
+    """A restored contact's links to rows deleted since (its payer contact, a price list, …) would
+    point at nothing (a foreign-key error on Postgres): clear them and say which, in plain words."""
+    dropped = []
+    for fk in Client.__table__.foreign_keys:
+        col = fk.parent.name
+        if col in ("id", "org_id") or getattr(c, col, None) is None:
+            continue
+        tgt = fk.column.table
+        q = select(fk.column).where(fk.column == getattr(c, col))
+        if "org_id" in tgt.c:
+            q = q.where(tgt.c.org_id == org_id)
+        if (await db.execute(q.execution_options(skip_tenant_filter=True))).first() is None:
+            setattr(c, col, None)
+            dropped.append(f"{_LINK_NAMES.get(col, col.removesuffix('_id').replace('_', ' '))} link not restored")
+    return dropped
 
 @router.get("/{client_id}")
 async def get_client(
@@ -921,7 +952,10 @@ def _snapshot_client(c: Client) -> dict:
 
 
 def _restore_client(snap: dict) -> Client:
-    """Rebuild a Client from a snapshot, converting ISO strings back for DateTime columns."""
+    """Rebuild a Client from a snapshot, converting ISO strings back for DateTime and Date columns."""
+    from datetime import date as _date
+
+    from sqlalchemy import Date as _D
     from sqlalchemy import DateTime as _DT
     cols = {c.name: c for c in Client.__table__.columns}
     kwargs = {}
@@ -929,8 +963,11 @@ def _restore_client(snap: dict) -> Client:
         col = cols.get(k)
         if col is None:
             continue
-        if v is not None and isinstance(col.type, _DT) and isinstance(v, str):
-            v = datetime.fromisoformat(v)
+        if v is not None and isinstance(v, str):
+            if isinstance(col.type, _DT):
+                v = datetime.fromisoformat(v)
+            elif isinstance(col.type, _D):
+                v = _date.fromisoformat(v[:10])
         kwargs[k] = v
     return Client(**kwargs)
 

@@ -17,7 +17,7 @@ import PODrawer from "./PODrawer";
 import NewPODrawer from "./NewPODrawer";
 import PurchasingCockpit from "./PurchasingCockpit";
 import MergeProductsDialog from "./MergeProductsDialog";
-import { NOT_DRAFT_REASON, isDraftPO, poMergeBlock } from "./poMerge";
+import { NOT_DRAFT_REASON, isDraftPO, notDraftNote, poMergeBlock } from "./poMerge";
 import BinsPanel from "./BinsPanel";
 import BinScanField, { ScannedBin } from "../../components/BinScanField";
 import StocktakeDrawer from "./StocktakeDrawer";
@@ -779,7 +779,7 @@ export default function InventoryHub() {
                           onChange={() => setPosel((s) => { const n = new Set(s); n.has(po.id) ? n.delete(po.id) : n.add(po.id); return n; })}
                           className="w-4 h-4 rounded border-slate-300 accent-primary cursor-pointer disabled:cursor-not-allowed disabled:opacity-40" />
                       </td>
-                      <td className="py-3.5 pl-2 px-3 font-mono font-semibold text-primary">{po.po_number || po.id}</td>
+                      <td className="py-3.5 pl-2 px-3 font-mono font-semibold text-primary">{po.po_number || po.id}{notDraftNote(po, posel.size > 0) && <span className="block font-sans font-normal text-2xs leading-snug text-ink-tertiary" data-testid="po-not-draft">{notDraftNote(po, posel.size > 0)}</span>}</td>
                       <td className="py-3.5 px-3 font-semibold text-ink-primary">{supName[po.supplier_id || ""] || ""}</td>
                       <td className="py-3.5 px-3 text-ink-secondary">{po.expected_at ? fmtDay(po.expected_at) : ""}</td>
                       <td className="py-3.5 px-3 text-right tabular-nums font-semibold text-ink-primary">{money(po.total)}</td>

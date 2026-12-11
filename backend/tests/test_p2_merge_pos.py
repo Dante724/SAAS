@@ -59,3 +59,44 @@ async def test_merge_pos_refuses_non_drafts_mixed_suppliers_and_other_shops(clie
     d3 = await _draft_po(client, tenant, s1, loc, line)
     other = await _other_shop(client)
     assert (await client.post("/api/inventory/po/merge", headers=other, json={"po_ids": [d1, d3]})).status_code == 404
+
+
+async def test_merge_pos_keeps_every_charge_and_reconciles(client, tenant, db):
+    """Both drafts carry shipping: the merged PO keeps both charges, its total is lines + charges,
+    the emptied draft carries none, and the nightly PO reconcile finds nothing."""
+    from backend.models import PurchaseOrder
+    from backend.services import reconcile
+    loc = await K.loc(client, tenant)
+    p = await K.part(client, tenant, loc, "Hinge", 1, 2, qty=0)
+    sup = (await client.post("/api/suppliers", json={"name": "Ship Co"}, headers=tenant)).json()["id"]
+    a = await _draft_po(client, tenant, sup, loc, [{"part_id": p, "qty_ordered": 1, "unit_cost": 2}])
+    b = await _draft_po(client, tenant, sup, loc, [{"part_id": p, "qty_ordered": 3, "unit_cost": 2}])
+    for po, amt in ((a, 5), (b, 7.5)):
+        r = await client.patch(f"/api/inventory/po/{po}", headers=tenant,
+                               json={"charges": [{"label": "Shipping", "amount": amt}]})
+        assert r.status_code == 200, r.text
+    r = await client.post("/api/inventory/po/merge", headers=tenant, json={"po_ids": [a, b]})
+    assert r.status_code == 200, r.text
+    db.expire_all()
+    pos = {x.id: x for x in (await db.execute(select(PurchaseOrder).where(PurchaseOrder.id.in_([a, b])))).scalars()}
+    assert float(pos[a].total) == pytest.approx(4 * 2 + 5 + 7.5)
+    assert sorted(float(c["amount"]) for c in pos[a].charges) == [5.0, 7.5]
+    assert not pos[b].charges and float(pos[b].total) == 0
+    org_id = pos[a].org_id
+    assert [m for m in await reconcile.find_mismatches(db, org_id=org_id, checks=("po",))] == []
+
+
+async def test_merge_pos_refuses_charges_booked_differently(client, tenant, db):
+    """One draft spreads its charges into landed cost, the other books them as an expense: merging
+    would change how one of them is booked, so it is refused with the reason."""
+    loc = await K.loc(client, tenant)
+    p = await K.part(client, tenant, loc, "Latch", 1, 2, qty=0)
+    sup = (await client.post("/api/suppliers", json={"name": "Ship Co"}, headers=tenant)).json()["id"]
+    a = await _draft_po(client, tenant, sup, loc, [{"part_id": p, "qty_ordered": 1, "unit_cost": 2}])
+    b = await _draft_po(client, tenant, sup, loc, [{"part_id": p, "qty_ordered": 1, "unit_cost": 2}])
+    assert (await client.patch(f"/api/inventory/po/{a}", headers=tenant, json={
+        "charges": [{"label": "Shipping", "amount": 4}], "charges_to_cost": False})).status_code == 200
+    assert (await client.patch(f"/api/inventory/po/{b}", headers=tenant, json={
+        "charges": [{"label": "Customs", "amount": 3}], "charges_to_cost": True})).status_code == 200
+    r = await client.post("/api/inventory/po/merge", headers=tenant, json={"po_ids": [a, b]})
+    assert r.status_code == 409 and "charges" in r.text.lower()

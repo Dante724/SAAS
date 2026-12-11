@@ -12,3 +12,9 @@ export function poMergeBlock(selected: PO[]): string | null {
   if (new Set(selected.map((p) => p.supplier_id || "")).size > 1) return "These POs are from different suppliers. Only one supplier's drafts can be merged.";
   return null;
 }
+
+/* The reason under a placed PO's greyed checkbox, shown inline once a merge is being picked
+   (something is ticked); the plain list stays quiet. */
+export function notDraftNote(po: PO, merging: boolean): string | null {
+  return merging && !isDraftPO(po) ? NOT_DRAFT_REASON : null;
+}
