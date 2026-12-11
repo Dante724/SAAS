@@ -8,7 +8,8 @@ managers review.
 from datetime import date, datetime
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -148,3 +149,33 @@ async def timesheet_compare(
         "variance_hours": q2(actual_hours - planned_hours),
         "absences": absences,
     }
+
+
+# ── P2-20: print-ready rota and per-person, per-day timesheet (services/rota_export) ──────────
+@router.get("/rota")
+async def rota(
+    date_from: str, date_to: str,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    """Everyone's planned shifts and absences, one row per person, for the printed rota. Same rule
+    as the planned-shift list (anyone in the shop). At most 62 days."""
+    from backend.services import rota_export
+    return await rota_export.rota(db, current, date_from, date_to)
+
+
+@router.get("/timesheet-days")
+async def timesheet_days(
+    date_from: str, date_to: str, format: str = Query("json", pattern="^(json|csv)$"),
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    """Worked time per person per day (print view, or format=csv to download). Your own days always;
+    anyone else's with payroll rights, inside the role's payroll scope. No pay or cost figures."""
+    from backend.services import rota_export
+    data = await rota_export.timesheet_days(db, current, date_from, date_to)
+    if format == "csv":
+        name = f"timesheet-{data['date_from']}-to-{data['date_to']}.csv"
+        return Response(rota_export.timesheet_csv(data), media_type="text/csv",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
+    return data
