@@ -25,6 +25,8 @@ server to attack directly, and Cloudflare handles HTTPS certificates.
 | Sentry (free) | A Python project and a React project | `SENTRY_DSN`, `VITE_SENTRY_DSN` |
 | Email (Resend or Amazon SES) | SMTP credentials, sending domain verified | `SMTP_*` |
 | Heartbeat (healthchecks.io free) | One check, period 1 day, grace 2 hours | `BACKUP_HEARTBEAT_URL` |
+| Stripe (Tekly's own billing) | Products and prices for each plan; a webhook to `https://<domain>/api/billing/webhook`. **Required in production**: the app won't start without it, since shops couldn't pay once their trial ends. Test keys on staging | `STRIPE_BILLING_*` |
+| Platform admin | Your team's email and a strong password for `/admin` (seeded once) | `PLATFORM_ADMIN_*` |
 
 Type secrets into the server's `.env` yourself. Don't paste them into chat, email or tickets.
 
@@ -39,7 +41,7 @@ Type secrets into the server's `.env` yourself. Don't paste them into chat, emai
    ```
 2. **Get the code** (as `tekly`):
    ```bash
-   git clone <repo-url> tekly && cd tekly && git checkout roadmap/orderry-parity
+   git clone <repo-url> tekly && cd tekly && git checkout main   # or a release tag, e.g. v1.0.0-beta.1
    cd deploy/one-server
    ```
 3. **Settings:** `cp .env.example .env && chmod 600 .env`, then fill it in.
@@ -48,6 +50,7 @@ Type secrets into the server's `.env` yourself. Don't paste them into chat, emai
    python3 -c "import secrets; print(secrets.token_urlsafe(48))"          # SECRET_KEY
    python3 -c "import base64,os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())"  # TOKEN_ENCRYPTION_KEY
    python3 -c "import secrets; print(secrets.token_urlsafe(32))"          # POSTGRES_PASSWORD
+   python3 -c "import secrets; print(secrets.token_urlsafe(48))"          # PLATFORM_SECRET_KEY
    ```
    Keep a copy of `TOKEN_ENCRYPTION_KEY` in your password manager: without it, a restored backup
    can't read the shops' saved integration keys.
