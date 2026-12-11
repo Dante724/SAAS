@@ -36,6 +36,7 @@ from backend.models import (
     Task,
     normalise_task_priority,
 )
+from backend.services import marketing_source as mk
 from backend.services.dates import now_utc
 
 log = logging.getLogger("tekly.leads")
@@ -66,6 +67,7 @@ def ser(l: Lead, *, order_number: Optional[str] = None, type_name: Optional[str]
     overdue = bool(l.sla_due_at and l.status in OPEN and l.sla_due_at < now_utc())
     return {
         "id": l.id, "name": l.name, "phone": l.phone, "email": l.email, "source": l.source,
+        "marketing": mk.read(l),   # P3-06: where they heard of the shop (source is the channel)
         "inquiry": l.inquiry, "status": l.status, "client_id": l.client_id,
         "manager_id": l.manager_id, "location_id": l.location_id,
         "lead_type_id": l.lead_type_id, "lead_type": type_name,
@@ -143,7 +145,13 @@ async def create_lead(db: AsyncSession, org_id: str, data: dict, *, actor: Optio
     from backend.routers.forms import resolve_custom_data
     custom = await resolve_custom_data(db, org_id, "lead", data.get("custom_data"), creating=True)
     sla = ltype.sla_minutes if ltype else int(data.get("sla_minutes") or 60)
-    lead = Lead(org_id=org_id,
+    # P3-06: where they heard of the shop. Given (a tracked link, the kiosk buttons) or, for the
+    # channels that say it (walk-in, Instagram, Facebook, web), taken from the channel.
+    marketing = mk.clean(data.get("marketing") or {})
+    if not marketing["source"]:
+        marketing = mk.clean({"source": mk.for_channel(source)})
+    lead = Lead(org_id=org_id, marketing_source=marketing["source"], campaign=marketing["campaign"],
+                medium=marketing["medium"],
                 location_id=(actor.location_id if actor and actor.location_id else await _default_location(db, org_id)),
                 name=name, phone=phone, email=_clean(data.get("email"), 200), source=source,
                 inquiry=_clean(data.get("inquiry"), 4000), status="new",
@@ -240,10 +248,10 @@ async def convert_lead(db: AsyncSession, org_id: str, lead: Lead, *, actor: Opti
         db.add(client)
         await db.flush()
     lead.client_id = client.id
-    # F23: where the customer came from (phone, walk-in, Instagram...) goes with them; a source the
-    # contact already has is never overwritten. (The job's own source waits for its column.)
-    if lead.source and not (client.source or "").strip():
-        client.source = lead.source
+    # F23 / P3-06 (D21): where the customer heard of the shop goes with them; a source the contact
+    # already has is never overwritten. (The channel - phone, text - is how they reached the shop,
+    # not a marketing source, so it is not copied.)
+    mk.carry(lead, client)
 
     device_id = None
     if device_for is not None:
@@ -281,6 +289,8 @@ async def convert_lead(db: AsyncSession, org_id: str, lead: Lead, *, actor: Opti
                   status=await initial_job_status(db, org_id, is_estimate=is_estimate), is_estimate=is_estimate,
                   complaint=lead.inquiry or f"Inquiry from {lead.name}",
                   assigned_to_id=assignee)
+    # the job keeps the inquiry's own source; with none, it takes the client's (db/marketing_carry)
+    mk.carry(lead, order)
     await stamp_new_job(db, order)
     db.add(order)
     await db.flush()

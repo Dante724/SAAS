@@ -85,6 +85,7 @@ def _ser_client(c: Client, supplier=None, order_count=None) -> dict:
                       "balance": float(supplier.balance or 0)} if supplier else None),
         "id": c.id, "name": c.name, "client_type": c.client_type, "phone": c.phone, "email": c.email,
         "address": c.address, "source": c.source, "birthday": c.birthday,
+        "marketing": {"source": c.source or None, "campaign": c.campaign, "medium": c.medium},   # P3-06
         "addr_street": c.addr_street, "addr_city": c.addr_city, "addr_region": c.addr_region,
         "addr_postcode": c.addr_postcode, "addr_country": c.addr_country, "loyalty_tier": c.loyalty_tier,
         "balance": c.balance, "blacklisted": c.blacklisted, "notes": c.notes,
@@ -502,11 +503,13 @@ async def update_client(
     await _guard_standing_discount(db, current, client, data.model_dump())
     if "address" in data.model_fields_set and not any(k in data.model_fields_set for k in _addr.PARTS):
         _addr.typed_line(client, data.address)
+    if "source" in data.model_fields_set:
+        await _set_source(db, current, client, data.source)
     for k, v in data.model_dump().items():
         if v is None and k in ("custom_data", "consent_phone", "consent_email"):
             continue  # don't wipe values / null NOT-NULL consent on a partial update
-        if k == "custom_data" or k in _addr.PARTS:
-            continue  # handled below (rule resolver / address parts only when sent)
+        if k == "custom_data" or k == "source" or k in _addr.PARTS:
+            continue  # handled below (rule resolver / address parts only when sent) / above (source)
         setattr(client, k, v)
     _addr.apply(client, {k: getattr(data, k) for k in _addr.PARTS if k in data.model_fields_set})
     if data.custom_data is not None:
@@ -572,6 +575,8 @@ async def patch_client(
                       client_type=fields.get("client_type") or client.client_type)
     await _guard_standing_discount(db, current, client, fields)
     cd = fields.pop("custom_data", None)
+    if "source" in fields:
+        await _set_source(db, current, client, fields.pop("source"))
     addr = {k: fields.pop(k) for k in _addr.PARTS if k in fields}
     if "address" in fields and not addr:
         _addr.typed_line(client, fields["address"])
@@ -586,6 +591,21 @@ async def patch_client(
     await _sync_supplier(db, current.org_id, client)
     await db.commit()
     return {"ok": True}
+
+
+async def _set_source(db: AsyncSession, current: Employee, client: Client, value: Optional[str]) -> None:
+    """The lead source picked on the client form (P3-06, D21). The first one is simply recorded;
+    changing a recorded one is a correction: "Create tickets" right, logged with before and after."""
+    from backend.services import marketing_source as mk
+    new = (value or "").strip() or None
+    old = (client.source or "").strip() or None
+    if new == old:
+        return
+    if not old:
+        client.source = new
+        return
+    # a campaign belongs to its source, so a new source starts without one
+    await mk.correct(db, current, client, "client", {"source": new})
 
 
 async def _sync_supplier(db: AsyncSession, org_id: str, client: Client) -> None:
