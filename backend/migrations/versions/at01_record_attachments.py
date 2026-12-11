@@ -5,13 +5,13 @@ the single source of who may open that file (routers/media). Additive only: no e
 column changes, media_blobs included.
 
 Revision ID: at01
-Revises: mmain03
+Revises: bk01_bulk_runs
 """
 import sqlalchemy as sa
 from alembic import op
 
 revision = "at01"
-down_revision = "mmain03"
+down_revision = "bk01_bulk_runs"
 branch_labels = None
 depends_on = None
 
