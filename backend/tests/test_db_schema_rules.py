@@ -154,6 +154,8 @@ SOFT_REFS = {
     "gift_card_ledger.ref_id": POLY, "employee_balance_ledger.ref_id": POLY, "approval_requests.ref_id": POLY,
     "audit_log.entity_id": POLY, "event_feed_items.entity_id": POLY, "taggables.entity_id": POLY,
     "tax_exceptions.target_id": POLY, "price_type_items.item_id": POLY, "merge_logs.target_id": POLY,
+    # P2-14: the id of a contact that was deleted (the row is gone; restore brings it back with this id)
+    "deleted_records.entity_id": "the id of a deleted row (P2-14 Recently deleted): it must outlive the row",
     "invoice_lines.source_id": POLY, "custom_fields.upsell_ref_id": POLY,
     "checklist_template_items.upsell_ref_id": POLY, "order_checklist_items.upsell_ref_id": POLY,
     "recommendations.source_ref_id": POLY, "integration_mappings.local_id": POLY,
@@ -234,7 +236,7 @@ FK_WITHOUT_INDEX = {
         "api_keys.created_by_id", "api_keys.rotated_by_id", "approval_requests.requested_by_id", "approval_requests.decided_by_id",
         "cash_shifts.opened_by_id", "currency_rate_history.changed_by", "custom_reports.created_by_id",
         "event_feed_items.author_id", "expenses.recorded_by_id", "import_batches.actor_id", "invites.invited_by",
-        "merge_logs.created_by_id", "payroll_runs.voided_by_id", "processor_payouts.created_by_id",
+        "merge_logs.created_by_id", "deleted_records.deleted_by_id", "payroll_runs.voided_by_id", "processor_payouts.created_by_id",
         "cash_drawer_movements.created_by_id", "client_ledger_entries.created_by_id", "consent_log.actor_id",
         "sales.voided_by_id", "transactions.voided_by_id", "postings.created_by_id",
         "purchase_returns.created_by_id", "stock_transfers.created_by_id", "write_offs.created_by_id",

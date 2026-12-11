@@ -111,6 +111,10 @@ def test_pg_up_down_up():
         _ok(url, "downgrade", "p1c01")
         assert all("can_export_products" not in p for p in perms().values())
         _ok(url, "upgrade", "head")
-        assert perms() == up
+        # later revisions add rights of their own (rv03: can_merge_products): compare this one's code
+        again = perms()
+        assert {r: p.get("can_export_products") for r, p in again.items()} == \
+            {r: p.get("can_export_products") for r, p in up.items()}
+        assert again["r-admin"] == {"all": "write"}
     finally:
         db_isolation.run(db_isolation.drop_postgres(url, suite.database))

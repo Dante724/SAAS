@@ -144,7 +144,9 @@ async def test_merge_refuses_products_with_stock_out_of_reach(client, tenant, db
     await db.refresh(b)
     keep = await K.part(client, tenant, main, "Screen A", 99, 10, qty=0)
     dupe = await K.part(client, tenant, main, "Screen A dup", 99, 10, qty=4)       # 4 at main only
-    H = await _login_with(client, db, me["org_id"], f"mg-{keep[:6]}@x.dev", {"can_manage_inventory": True},
+    # P2-05: merging needs "Merge products"; the reach check below is what this test is about
+    H = await _login_with(client, db, me["org_id"], f"mg-{keep[:6]}@x.dev",
+                          {"can_manage_inventory": True, "can_merge_products": True},
                           warehouse_scope="selected", warehouse_ids=[b.id])
     r = await client.post("/api/inventory/parts/merge", headers=H, json={"target_id": keep, "source_ids": [dupe]})
     assert r.status_code == 403, r.text                       # was 200: re-pointed main's stock
