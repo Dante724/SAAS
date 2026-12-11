@@ -107,7 +107,9 @@ describe("Contacts › bulk delete wording", () => {
     const [body, opts] = dialogs.confirm.mock.calls[0] as unknown as [string, { title: string }];
     expect(opts.title).toBe("Delete 3 contacts?");
     expect(body).toBe(BULK_DELETE_BODY);
-    expect(body).toMatch(/^This can't be undone\./);
+    // P2-14: a delete is no longer final, and the box says how to get it back
+    expect(body).toMatch(/^You can restore them from Recently deleted for 30 days\./);
+    expect(body).not.toMatch(/can.t be undone/i);
     expect(bulkDeleteTitle(1)).toBe("Delete 1 contact?");
   });
 
