@@ -4061,6 +4061,31 @@ class MediaBlob(OrgScoped, Base):
         "clients.id", ondelete="SET NULL", use_alter=True, name="fk_media_blobs_client_id"), index=True)
 
 
+RECORD_ATTACHMENT_TYPES = ("transaction", "expense")
+
+
+class RecordAttachment(OrgScoped, Base):
+    """P2-09: a file (a receipt, an invoice) attached to a money record: a transaction or an expense.
+
+    The single source of who may open the file: /api/media/{id} looks here first, and a file
+    listed here opens only for finance viewers who can see the record (routers/media). Files are
+    uploaded inline with the attach request, never adopted by blob id, so a row here always
+    names the record the file was uploaded for. media_blobs is left as it is."""
+    __tablename__ = "record_attachments"
+    __table_args__ = (
+        Index("ix_record_attachments_record", "org_id", "record_type", "record_id"),
+        CheckConstraint(_one_of("record_type", RECORD_ATTACHMENT_TYPES), name="record_type_valid"),
+    )
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))  # indexed by ix_record_attachments_record
+    record_type: Mapped[str] = mapped_column(String(20))
+    record_id: Mapped[str] = mapped_column(String)
+    blob_id: Mapped[str] = mapped_column(String, ForeignKey("media_blobs.id", ondelete="CASCADE"), unique=True)
+    created_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id", ondelete="SET NULL"),
+                                                         index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+
+
 class MediaUsageAlert(OrgScoped, Base):
     """PERF-22: a shop's stored media went past MEDIA_ALERT_BYTES. Platform admins only (shown in
     /admin and /metrics); shops never see it and nothing is blocked. One open row per shop

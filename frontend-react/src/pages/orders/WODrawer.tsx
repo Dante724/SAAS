@@ -3,6 +3,7 @@ import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
 import { PlanBanner, CheckoutOffer } from "../memberships/WOPlan";
 import RecommendationsPanel from "./RecommendationsPanel";
+import ProfitLine from "./ProfitLine";
 import { DeferredWork, MarginNote, ReadyWhy, ServiceDue, TogetherChips } from "../../components/sense/Sense";
 import PartsPOPanel from "./PartsPOPanel";
 import { humanize } from "../../lib/humanize";
@@ -769,6 +770,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
               <ServicesTab orderId={order.id} locationId={(d as any).location_id} deviceId={d.device?.id} lines={d.lines} total={d.total} tax={d.tax} onFlash={flash} onChanged={reload}
                 labor={labor} onClockIn={(lineId) => startTimer(lineId)} isEstimate={isEst} emps={emps}
                 locked={isClosed && !can("can_edit_closed_ticket")} />
+              {(d as any).profit_line && <ProfitLine data={(d as any).profit_line} />}
             </div>
           )}
           {tab === "checklists" && <ChecklistsTab orderId={order.id} typeId={(d as any).type_id} />}

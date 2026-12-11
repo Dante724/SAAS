@@ -150,6 +150,7 @@ SOFT_REFS = {
     "serial_events.ref_id": POLY, "client_ledger_entries.ref_id": POLY, "loyalty_ledger.ref_id": POLY,
     "gift_card_ledger.ref_id": POLY, "employee_balance_ledger.ref_id": POLY, "approval_requests.ref_id": POLY,
     "audit_log.entity_id": POLY, "event_feed_items.entity_id": POLY, "taggables.entity_id": POLY,
+    "record_attachments.record_id": "polymorphic (P2-09): transactions or expenses, by record_type; checked in services/record_attachments.load_parent",
     "tax_exceptions.target_id": POLY, "price_type_items.item_id": POLY, "merge_logs.target_id": POLY,
     "invoice_lines.source_id": POLY, "custom_fields.upsell_ref_id": POLY,
     "checklist_template_items.upsell_ref_id": POLY, "order_checklist_items.upsell_ref_id": POLY,
@@ -370,7 +371,7 @@ GLOBAL_UNIQUE = {
 _ID_KEYS = {"automation_fires", "price_type_items", "taggables", "user_prefs", "cash_shifts", "storage_bins",
             "stock_levels", "memberships", "membership_assets", "membership_usage", "order_items", "checkins",
             "invoice_orders", "chat_messages", "payment_intents", "task_overdue_alerts", "terminal_charges",
-            "time_entries", "stocktake_serials", "shifts"}
+            "time_entries", "stocktake_serials", "shifts", "record_attachments"}
 
 
 def _org_scoped_uniques():

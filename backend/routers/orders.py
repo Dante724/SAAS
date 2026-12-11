@@ -1634,6 +1634,14 @@ async def get_order(
         for ln in data["lines"]:
             for k in LINE_PRICE_KEYS:
                 ln.pop(k, None)
+    # P2-13: the closed job's profit line, for people who may see profit and what it's made of
+    # (parts cost is a purchase price). Anyone else never receives it.
+    if (order.closed_at is not None and await has_perm(db, current, "can_see_profit")
+            and await has_perm(db, current, "can_view_purchase_price")):
+        from backend.services.profit import profit_line
+        pl = await profit_line(db, current.org_id, order)
+        if pl is not None:
+            data["profit_line"] = pl
     # 144dd — checklists_pending drives the amber Checklists-tab dot: True iff a REQUIRED checklist
     # item is still undone (same definition as the completion gate). No required-undone item → no dot.
     from backend.models import OrderChecklistItem as _OCI

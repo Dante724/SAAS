@@ -17,14 +17,20 @@ import { useMe, hasFeature } from "../../context/Me";
 import CashPanel from "../cash/CashPanel";
 import VoidableList from "../../components/VoidableList";
 import PayrollCalcPanel from "./PayrollCalcPanel";
+import ExpensesPanel from "./ExpensesPanel";
 import { loadFailed } from "../../lib/notice";
 import { Badge } from "../../components/Card";
 import { theadRowClass } from "../../components/Table";
 
-type Tab = "cashboxes" | "overview" | "pnl" | "reconcile" | "balances" | "refunds" | "payroll";
+type Tab = "cashboxes" | "overview" | "pnl" | "expenses" | "reconcile" | "balances" | "refunds" | "payroll";
 type Account = { id: string; name?: string; balance?: number; payment_option?: string; is_virtual?: boolean; currency_code?: string | null; currency_symbol?: string | null };
 type Unconverted = { code: string; symbol: string; amount: number };
 type Balance = { id: string; name?: string; phone?: string; balance?: number };
+
+// P2-07: a note the P&L marks on one of its lines ("†" on Net revenue when sale income was
+// moved to another category by hand).
+export type PnlFootnote = { marker: string; applies_to: string; text: string };
+export const revenueMarks = (pnl: { footnotes?: PnlFootnote[] } | null) => (pnl?.footnotes || []).filter((f) => f.applies_to === "revenue");
 
 // A raw API value ("high", "draft") as a sentence-case label ("High", "Draft").
 const sentence = (s?: string | null) => { const t = String(s || "").replace(/[_-]+/g, " ").trim().toLowerCase(); return t ? t[0].toUpperCase() + t.slice(1) : ""; };
@@ -163,7 +169,7 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
   return (
     <Shell title="Finance">
       <Tabs label="Finance sections" className="px-6 pt-3 bg-white/40 flex-shrink-0" value={tab} onChange={setTab}
-        tabs={([...(can("can_view_cashbox") ? [["cashboxes", "Cashboxes"]] as [Tab, string][] : []), ["overview", "Overview"], ["pnl", "Profit & loss"], ["reconcile", "Reconcile"], ["balances", "Client balances"], ["refunds", "Refunds"], ...(hasFeature(me, "payroll") ? [["payroll", "Payroll"]] as [Tab, string][] : [])] as [Tab, string][]).map(([id, label]) => ({ id, label }))} />
+        tabs={([...(can("can_view_cashbox") ? [["cashboxes", "Cashboxes"]] as [Tab, string][] : []), ["overview", "Overview"], ["pnl", "Profit & loss"], ["expenses", "Expenses"], ["reconcile", "Reconcile"], ["balances", "Client balances"], ["refunds", "Refunds"], ...(hasFeature(me, "payroll") ? [["payroll", "Payroll"]] as [Tab, string][] : [])] as [Tab, string][]).map(([id, label]) => ({ id, label }))} />
 
       {tab === "cashboxes" ? <CashPanel /> : (
       <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
@@ -217,13 +223,14 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
                   <p className="text-[11px] text-ink-tertiary mt-1">Net margin {pnl.net_margin_pct}% · {pnl.invoice_count} invoices · {dayRange(pnl.date_from, pnl.date_to)}</p>
                 </div>
                 <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card p-4 text-xs text-ink-secondary max-w-2xl">
-                  <div className="flex justify-between py-1.5 border-b border-slate-100"><span>Net revenue</span><span className="tabular-nums font-semibold text-ink-primary">{cur(pnl.revenue)}</span></div>
+                  <div className="flex justify-between py-1.5 border-b border-slate-100"><span>Net revenue{revenueMarks(pnl).map((f) => <sup key={f.marker} className="ml-0.5 font-bold text-primary" aria-label="See note below">{f.marker}</sup>)}</span><span className="tabular-nums font-semibold text-ink-primary">{cur(pnl.revenue)}</span></div>
                   <div className="flex justify-between py-1.5 border-b border-slate-100"><span>− Cost of parts (COGS)</span><span className="tabular-nums text-rose-600">−{cur(pnl.cogs)}</span></div>
                   <div className="flex justify-between py-1.5 border-b border-slate-100 font-bold text-ink-primary"><span>= Gross profit</span><span className="tabular-nums">{cur(pnl.gross_profit)} <span className="text-[11px] text-ink-tertiary">({pnl.gross_margin_pct}%)</span></span></div>
                   <div className="flex justify-between py-1.5 border-b border-slate-100"><span>− Operating expenses</span><span className="tabular-nums text-rose-600">−{cur(pnl.opex)}</span></div>
                   <div className="flex justify-between py-1.5 border-b border-slate-100"><span>− Processing fees (card/online)</span><span className="tabular-nums text-rose-600">−{cur(pnl.fees)}</span></div>
                   <div className="flex justify-between py-2 font-bold text-sm text-ink-primary"><span>= Net profit</span><span className={`tabular-nums ${pnl.net_profit >= 0 ? "text-emerald-700" : "text-rose-700"}`}>{cur(pnl.net_profit)}</span></div>
                   <div className="flex justify-between pt-2 mt-1 border-t border-slate-100 text-ink-tertiary"><span>Tax collected (not counted as revenue)</span><span className="tabular-nums">{cur(pnl.tax_collected)}</span></div>
+                  {(pnl.footnotes || []).map((f: PnlFootnote) => <p key={f.marker} className="mt-2 text-2xs text-ink-secondary" data-testid="pnl-footnote"><span className="font-bold text-primary mr-1">{f.marker}</span>{f.text}</p>)}
                   <p className="mt-2 text-[11px] text-ink-tertiary">Revenue is accrual (issued invoices); expenses are cash-basis for the period.{pack?.region ? ` Region: ${String(pack.region).toUpperCase()} · ${pack.currency_code}` : ""}</p>
                 </div>
               </>
@@ -231,6 +238,8 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
             {!pnlBusy && !pnl && <div className="p-8 text-xs text-ink-tertiary text-center">No data for this period.</div>}
           </>
         )}
+
+        {tab === "expenses" && <ExpensesPanel />}
 
         {tab === "reconcile" && (
           <div className="space-y-3">

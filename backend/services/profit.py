@@ -302,3 +302,18 @@ async def _names(db, org_id, rows) -> dict:
     return {"loc": await m(Location, ids("location_id")), "emp": await m(Employee, ids("employee_id")),
             "cli": await m(Client, ids("client_id")), "type": await m(WorkOrderType, ids("type_id"))}
 
+
+
+async def profit_line(db: AsyncSession, org_id: str, order) -> Optional[dict]:
+    """P2-13: "Price − parts − labour (− commission) = profit" for one closed job, or None for a job
+    that isn't closed, or was dropped (dropped jobs are kept out of job profit). Every figure is
+    job_figures' own, lifted to an exact Decimal: no second formula."""
+    from backend.services.money import d2
+    if order is None or getattr(order, "closed_at", None) is None or getattr(order, "is_estimate", False):
+        return None
+    f = (await job_figures(db, org_id, [order])).get(order.id)
+    if not f or f["dropped"]:
+        return None
+    profit = d2(f["profit"])
+    return {"price": d2(f["revenue"]), "parts": d2(f["cogs"]), "labour": d2(f["labour_cost"]),
+            "commission": d2(f["commission"]), "profit": profit, "lost_money": profit < 0}

@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Body, Request, Res
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 from sqlalchemy.orm import selectinload
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from typing import Optional
 from datetime import date, datetime, timedelta
 from backend.db.database import get_db
@@ -138,12 +138,21 @@ class ShiftCloseIn(BaseModel):
 
     _float = field_validator("closing_float")(classmethod(lambda cls, v: _non_negative(v)))
 
+class InlineFileIn(BaseModel):
+    """P2-09: a file sent with the request itself (data URL or base64). Never an existing blob id."""
+    model_config = ConfigDict(extra="forbid")
+    data: str
+    name: Optional[str] = Field(None, max_length=300)
+    mime: Optional[str] = Field(None, max_length=100)
+
+
 class ExpenseIn(BaseModel):
     description: str
     amount: float
     category: Optional[str] = None
     location_id: Optional[str] = None
     expense_date: Optional[str] = None
+    receipt: Optional[InlineFileIn] = None     # P2-10: Tekly Go's Receipt button, photo and expense in one step
 
     @field_validator("amount")
     @classmethod
@@ -1277,7 +1286,157 @@ async def add_expense(
         amount=data.amount,
         expense_date=date.fromisoformat(data.expense_date) if data.expense_date else await shop_today(db, current.org_id),
     )
+    if data.location_id:
+        from backend.services.auth import check_location_access
+        await check_location_access(db, current, data.location_id)
     db.add(expense)
+    await db.flush()
+    out = {"ok": True, "id": expense.id}
+    if data.receipt is not None:
+        from backend.services import record_attachments as ra
+        row = await ra.add(db, current, "expense", expense, data.receipt.data,
+                           name=data.receipt.name, mime=data.receipt.mime)
+        out["attachment_id"] = row.id
+    await db.commit()
+    return out
+
+
+# ── P2-09 / P2-10: files on money records, expenses, missing receipts ──────────────────────
+
+def _ser_expense(e: Expense, files: int, who: Optional[str] = None) -> dict:
+    return {"id": e.id, "description": e.description, "category": e.category, "amount": e.amount,
+            "expense_date": e.expense_date.isoformat() if e.expense_date else None,
+            "location_id": e.location_id, "recorded_by": who, "attachment_count": files}
+
+
+async def _expense_scope(db, current, q):
+    """A location-limited role sees expenses of its locations (and shop-wide ones)."""
+    from backend.services.scoping import scope_for
+    scope = await scope_for(db, current)
+    allowed = scope.locations
+    if allowed is None:
+        return q
+    return q.where((Expense.location_id.is_(None)) | (Expense.location_id.in_(sorted(allowed) or [""])))
+
+
+@router.get("/expenses")
+async def list_expenses(
+    missing_receipt: bool = False,
+    skip: int = _paging.skip_query(),
+    limit: int = _paging.limit_query(50),
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_view_finance")),
+):
+    """Expense records, newest first, each with how many files are attached."""
+    from backend.services import record_attachments as ra
+    limit = _paging.clamp(limit)
+    q = await _expense_scope(db, current, select(Expense).where(Expense.org_id == current.org_id))
+    if missing_receipt:
+        q = q.where(~ra.has_attachment("expense", Expense.id))
+    total = (await db.execute(select(func.count()).select_from(q.subquery()))).scalar() or 0
+    rows = (await db.execute(q.order_by(Expense.expense_date.desc(), Expense.created_at.desc(), Expense.id)
+                             .offset(skip).limit(limit))).scalars().all()
+    files = await ra.counts(db, current.org_id, "expense", [e.id for e in rows])
+    emps = {i: n for i, n in (await db.execute(select(Employee.id, Employee.name).where(
+        Employee.org_id == current.org_id, Employee.id.in_(sorted({e.recorded_by_id for e in rows if e.recorded_by_id}) or [""])))).all()}
+    return {"items": [_ser_expense(e, files.get(e.id, 0), emps.get(e.recorded_by_id)) for e in rows],
+            "total": total, "skip": skip, "limit": limit}
+
+
+@router.get("/expenses/{expense_id}")
+async def get_expense(
+    expense_id: str,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_view_finance")),
+):
+    from backend.services import record_attachments as ra
+    e = await ra.load_parent(db, current, "expense", expense_id)
+    files = await ra.serialize_for(db, current, "expense", e.id)
+    return {**_ser_expense(e, len(files)), "attachments": files}
+
+
+@router.get("/missing-receipts")
+async def missing_receipts(
+    skip: int = _paging.skip_query(),
+    limit: int = _paging.limit_query(50),
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_view_finance")),
+):
+    """Money paid out with no receipt attached: expense records and expense transactions (live, not
+    a correction row), newest first."""
+    from backend.models import Account, Transaction
+    from backend.routers.cash import cash_flow_floor
+    from backend.services import record_attachments as ra
+    limit = _paging.clamp(limit)
+    eq = await _expense_scope(db, current, select(Expense).where(
+        Expense.org_id == current.org_id, ~ra.has_attachment("expense", Expense.id)))
+    tq = scoping.scope_accounts(select(Transaction).where(
+        Transaction.org_id == current.org_id, Transaction.txn_type == "expense",
+        Transaction.status != "deleted", Transaction.reverses_txn_id.is_(None),
+        ~ra.has_attachment("transaction", Transaction.id)), db, Transaction.account_id)
+    floor = await cash_flow_floor(db, current)
+    if floor:
+        tq = tq.where(Transaction.actual_date >= floor)
+    exps = (await db.execute(eq)).scalars().all()
+    txns = (await db.execute(tq)).scalars().all()
+    accts = {i: n for i, n in (await db.execute(select(Account.id, Account.name).where(
+        Account.org_id == current.org_id))).all()}
+    items = [{"kind": "expense", "id": e.id, "description": e.description, "category": e.category,
+              "amount": d2(e.amount), "date": e.expense_date.isoformat() if e.expense_date else None,
+              "account": None} for e in exps]
+    items += [{"kind": "transaction", "id": t.id, "description": t.comment, "category": None,
+               "amount": d2(abs(dec(t.amount))), "date": t.actual_date.date().isoformat() if t.actual_date else None,
+               "account": accts.get(t.account_id), "account_id": t.account_id} for t in txns]
+    items.sort(key=lambda r: (r["date"] or "", r["id"]), reverse=True)
+    return {"items": items[skip:skip + limit], "total": len(items), "skip": skip, "limit": limit}
+
+
+_FILE_RIGHTS = {"transaction": "can_view_finance", "expense": "can_create_expenses"}
+
+
+@router.get("/attachments/{record_type}/{record_id}")
+async def list_record_attachments(
+    record_type: str,
+    record_id: str,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_view_finance")),
+):
+    from backend.services import record_attachments as ra
+    rec = await ra.load_parent(db, current, record_type, record_id)
+    return {"items": await ra.serialize_for(db, current, record_type, rec.id), "max_files": ra.MAX_FILES,
+            "max_bytes": ra.MAX_FILE_BYTES}
+
+
+@router.post("/attachments/{record_type}/{record_id}", status_code=201)
+async def attach_to_record(
+    record_type: str,
+    record_id: str,
+    data: InlineFileIn,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_view_finance")),
+):
+    """Attach a file (sent inline) to a transaction or an expense: at most 10, 10 MB each."""
+    from backend.services import record_attachments as ra
+    ra.model_for(record_type)
+    await assert_perm(db, current, _FILE_RIGHTS[record_type])
+    rec = await ra.load_parent(db, current, record_type, record_id)
+    row = await ra.add(db, current, record_type, rec, data.data, name=data.name, mime=data.mime)
+    await db.commit()
+    files = await ra.serialize_for(db, current, record_type, rec.id)
+    return {"id": row.id, "items": files}
+
+
+@router.delete("/attachments/{attachment_id}")
+async def remove_record_attachment(
+    attachment_id: str,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_view_finance")),
+):
+    from backend.services import record_attachments as ra
+    row = await ra.get(db, current, attachment_id)
+    await assert_perm(db, current, _FILE_RIGHTS[row.record_type])
+    await ra.load_parent(db, current, row.record_type, row.record_id)
+    await ra.remove(db, current, row)
     await db.commit()
     return {"ok": True}
 

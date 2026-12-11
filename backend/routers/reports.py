@@ -452,6 +452,65 @@ async def _rep_dropped_jobs(db, org, df, dt, **kw):
     return cols, data
 
 
+async def _earned_with_profit(db, org, df, dt, kw):
+    """P2-13: the jobs earned in the period (closed, or first billed: the date rule every revenue
+    report uses; dropped jobs left out) with their services/profit.job_figures. Same jobs and
+    figures as Job profitability."""
+    from backend.services.profit import job_figures
+    q = await money_rules.earned_jobs_query(db, org, df, dt, kw.get("location_id"))
+    orders = (await db.execute(q)).scalars().all()
+    if not orders:
+        return [], {}
+    return orders, await job_figures(db, org, q.with_only_columns(Order.id))
+
+
+async def _rep_lost_money_jobs(db, org, df, dt, **kw):
+    """Jobs that lost money: earned in the period, profit below zero, biggest loss first."""
+    from backend.models import WorkOrderType
+    cols = ["Order #", "Closed", "Client", "Type", "Price", "Parts cost", "Labour cost", "Commission", "Profit"]
+    orders, figs = await _earned_with_profit(db, org, df, dt, kw)
+    losers = [o for o in orders if figs[o.id]["profit"] < 0]
+    if not losers:
+        return cols, []
+    tids = {o.type_id for o in losers if o.type_id}
+    tname = dict((await db.execute(select(WorkOrderType.id, WorkOrderType.name).where(
+        WorkOrderType.id.in_(tids), WorkOrderType.org_id == org))).all()) if tids else {}
+    cids = {o.client_id for o in losers if o.client_id}
+    cname = dict((await db.execute(select(Client.id, Client.name).where(
+        Client.id.in_(cids), Client.org_id == org))).all()) if cids else {}
+    data = []
+    for o in sorted(losers, key=lambda o: figs[o.id]["profit"]):
+        f = figs[o.id]
+        data.append([o.order_number, _local(o.closed_at, kw, "%Y-%m-%d") if o.closed_at else "—",
+                     cname.get(o.client_id, "—"), tname.get(o.type_id, "—"), f["revenue"], f["cogs"],
+                     f["labour_cost"], f["commission"], f["profit"]])
+    return cols, data
+
+
+async def _rep_profit_by_type(db, org, df, dt, **kw):
+    """Most profitable repair types: jobs earned in the period grouped by job type, by total profit."""
+    from backend.models import WorkOrderType
+    from backend.services.money import dsum
+    cols = ["Repair type", "Jobs", "Price", "Parts cost", "Labour cost", "Commission", "Profit",
+            "Avg profit per job", "Lost money"]
+    orders, figs = await _earned_with_profit(db, org, df, dt, kw)
+    groups: dict = {}
+    for o in orders:
+        groups.setdefault(o.type_id, []).append(figs[o.id])
+    tids = {t for t in groups if t}
+    tname = dict((await db.execute(select(WorkOrderType.id, WorkOrderType.name).where(
+        WorkOrderType.id.in_(tids), WorkOrderType.org_id == org))).all()) if tids else {}
+    data = []
+    for tid, fs in groups.items():
+        total = dsum(f["profit"] for f in fs)
+        data.append([tname.get(tid, "No type"), len(fs), float(dsum(f["revenue"] for f in fs)),
+                     float(dsum(f["cogs"] for f in fs)), float(dsum(f["labour_cost"] for f in fs)),
+                     float(dsum(f["commission"] for f in fs)), float(total),
+                     float(dsum([total / len(fs)])), sum(1 for f in fs if f["profit"] < 0)])
+    data.sort(key=lambda r: r[6], reverse=True)
+    return cols, data
+
+
 async def _rep_wo_profit(db, org, df, dt, **kw):
     """Per work order created in the period (open ones are estimated): revenue after tax, cost
     (parts + labour + commission), profit, markup %. Same maths as every profit screen
@@ -1199,6 +1258,9 @@ REPORT_PERMS = {
     "wo_profit": ("can_see_profit", "can_view_purchase_price"),   # plain table: its cost column can't be hidden
     # A plain table can't have its cost columns removed per viewer, so it needs both rights.
     "dropped_jobs": ("can_see_profit", "can_view_purchase_price"),
+    # P2-13: profit per job and per type; parts cost is a purchase price
+    "lost_money_jobs": ("can_see_profit", "can_view_purchase_price"),
+    "profit_by_type": ("can_see_profit", "can_view_purchase_price"),
     "cash_flow": "can_view_cashflow", "total_money": "can_view_balance",
     "stock_valuation": "can_view_purchase_price",
 }
@@ -1246,6 +1308,9 @@ COLUMN_PERMS: dict[str, dict[str, tuple]] = {
     "wo_profit":         {"Cost": _COST, "Gross profit": _PROFIT, "Markup %": _MARKUP},
     "dropped_jobs":      {"Parts cost": _COST, "Labour cost": _COST, "Commission": _COST, "Profit": _PROFIT},
     "stock_valuation":   {"Stock value (cost)": _COST},
+    "lost_money_jobs":   {"Parts cost": _COST, "Labour cost": _COST, "Commission": _COST, "Profit": _PROFIT},
+    "profit_by_type":    {"Parts cost": _COST, "Labour cost": _COST, "Commission": _COST, "Profit": _PROFIT,
+                          "Avg profit per job": _PROFIT, "Lost money": _PROFIT},
 }
 
 
@@ -1335,6 +1400,8 @@ REPORTS = {
     "lead_sources":     ("Customers", "Revenue by lead source", _rep_lead_source_revenue),
     "cancellations":    ("Work Orders", "Cancellations by reason", _rep_cancellations),
     "dropped_jobs":     ("Finance", "Dropped jobs", _rep_dropped_jobs),
+    "lost_money_jobs":  ("Finance", "Jobs that lost money", _rep_lost_money_jobs),
+    "profit_by_type":   ("Finance", "Most profitable repair types", _rep_profit_by_type),
     "technicians":      ("Work Orders", "Technicians performance", _rep_technicians),
     "provided_services":("Assortment", "Provided services (Ready+Closed)", _rep_provided_services),
     "sold_products":    ("Assortment", "Sold products (Ready+Closed)", _rep_sold_products),
