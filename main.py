@@ -26,6 +26,7 @@ from backend.routers import (
     automations,
     billing,
     bins,
+    bulk_runs,
     bundles,
     cash,
     catalog,
@@ -118,6 +119,7 @@ ROUTERS = [
     chats, resources, timeclock, webhooks, payments, apikeys, v1,
     integrations_qbo, ai, catalog_products, tech, push, checklists, lookups, engage, settings_finance, rbac, directories, analytics, media, compliance, platform, mfa, sso, comms, integrations_xero, integrations_email, integrations_credentials, industry, schedules, conversions, warehouses, tasks, stock_docs, suppliers, printing, inbox, comms_ai, automations, insights, recommendations, order_items, prefs, admin, currencies, tags, telephony, custom_reports, regions, scan, serials,
     terminals, auto_print, v2, imports, mobile_messages, pilot, memberships, checkin_public, checkins,
+    bulk_runs,
 ]
 
 
