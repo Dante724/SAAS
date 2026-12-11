@@ -418,7 +418,9 @@ async def on_missed_call(db: AsyncSession, org_id: str, call) -> Optional[dict]:
             sla = max(1, int(cfg.get("sla_minutes") or 30))
         except (TypeError, ValueError):
             sla = MISSED_DEFAULTS["sla_minutes"]
+        tracked = await mk.from_call(db, org_id, getattr(call, "to_number", None))   # P3-07: a tracking number's source
         lead = Lead(org_id=org_id, location_id=await _default_location(db, org_id), name=name[:200],
+                    marketing_source=tracked["source"], campaign=tracked["campaign"], medium=tracked["medium"],
                     phone=number[:40], email=client.email if client else None, source="phone",
                     inquiry="Missed call: call them back", status="new",
                     client_id=client.id if client else None,

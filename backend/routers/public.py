@@ -1680,6 +1680,11 @@ class PublicAppointmentIn(BaseModel):
     time: str = Field(max_length=16)          # HH:MM
     note: Optional[str] = Field(None, max_length=2000)
     identifier: Optional[str] = Field(None, max_length=100)   # VIN / HIN / serial, per the shop's industry
+    # P3-07: campaign tags on the booking link (?utm_source=google&utm_campaign=...), captured so
+    # nobody has to type where the customer came from
+    utm_source: Optional[str] = Field(None, max_length=100)
+    utm_medium: Optional[str] = Field(None, max_length=60)
+    utm_campaign: Optional[str] = Field(None, max_length=120)
 
 
 @router.post("/appointment/{slug}", status_code=201)
@@ -1764,7 +1769,12 @@ async def create_public_appointment(slug: str, data: PublicAppointmentIn, reques
         if existing:
             client_id = existing.id
 
+    from backend.services import marketing_source as mk
+    tags = await mk.from_utm(db, org.id, data.utm_source, data.utm_campaign, data.utm_medium)
+    if client_id and tags["source"]:   # a known customer keeps the source they already have
+        mk.carry(tags, existing)
     b = Appointment(org_id=org.id, location_id=loc.id if loc else None,
+                source=tags["source"], campaign=tags["campaign"], medium=tags["medium"],
                 client_id=client_id, client_name=data.name.strip(),
                 service_id=data.service_id, employee_id=emp_id,
                 scheduled_for=start, duration_min=dur,
@@ -1802,6 +1812,11 @@ class AppointmentRequestIn(BaseModel):
     issue: Optional[str] = Field(None, max_length=2000)
     service_name: Optional[str] = Field(None, max_length=200)
     identifier: Optional[str] = Field(None, max_length=100)
+    # P3-07: campaign tags on the booking link (?utm_source=google&utm_campaign=...), captured so
+    # nobody has to type where the customer came from
+    utm_source: Optional[str] = Field(None, max_length=100)
+    utm_medium: Optional[str] = Field(None, max_length=60)
+    utm_campaign: Optional[str] = Field(None, max_length=120)
 
 
 @router.post("/appointment/{slug}/request", status_code=201)
@@ -1821,9 +1836,14 @@ async def appointment_request(slug: str, data: AppointmentRequestIn, request: Re
     inquiry = " · ".join(p for p in [
         (f"Service: {data.service_name.strip()}" if data.service_name else None),
         (data.issue or "").strip() or None, _booking_id_note(org, data.identifier)] if p) or "Online appointment request"
+    from backend.services import marketing_source as mk
+    tags = await mk.from_utm(db, org.id, data.utm_source, data.utm_campaign, data.utm_medium)
+    if not tags["source"]:
+        tags = mk.clean({"source": mk.for_channel("web")})
     lead = Lead(org_id=org.id, name=data.name.strip()[:200],
                 phone=(data.phone or "")[:40] or None, email=(data.email or "")[:200] or None,
-                source="web", inquiry=inquiry[:2000],
+                source="web", inquiry=inquiry[:2000], marketing_source=tags["source"],
+                campaign=tags["campaign"], medium=tags["medium"],
                 sla_due_at=now_utc() + _td(minutes=60))
     db.add(lead)
     await db.flush()

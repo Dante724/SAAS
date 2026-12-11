@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.db.database import get_db
 from backend.models import Checkin, CheckinDevice, CheckinPoint, Employee, Lead, Location, Order, Organisation
 from backend.services import checkin as svc
+from backend.services import marketing_source as mk
 from backend.services.auth import require_perm
 
 router = APIRouter(prefix="/api/public/checkin", tags=["public"])
@@ -243,6 +244,8 @@ async def checkin_page(token: str, request: Request, db: AsyncSession = Depends(
         "point": {"name": point.name, "kiosk": bool(point.kiosk), "paired": paired,
                   "closed": point.mode == "auto" and mode == "key_drop"},
         "mode": mode, "form": form, "waiting": waiting, "wait_min": wait,
+        # P3-07: "How did you hear about us?" - four optional buttons on the same screen (no extra step)
+        "heard_options": await mk.kiosk_options(db, point.org_id),
     }
 
 
@@ -327,6 +330,7 @@ class CheckinIn(BaseModel):
     photos: list[str] = Field(default_factory=list)   # count checked in the handler: "Add up to 3 photos"
     key_tag: Optional[str] = Field(None, max_length=40)
     website: Optional[str] = None            # honeypot: people never fill it in
+    heard_from: Optional[str] = Field(None, max_length=100)   # P3-07: one of the page's heard_options, or none
 
     @field_validator("answers")
     @classmethod
@@ -447,7 +451,10 @@ async def submit_checkin(token: str, data: CheckinIn, request: Request, db: Asyn
         if issue.lower() not in (lead.inquiry or "").lower():
             lead.inquiry = "\n".join(x for x in [lead.inquiry, issue] if x)[:2000]
     else:
+        # P3-07: the button they tapped, else Walk-in (being at the counter says so)
+        heard = data.heard_from if data.heard_from in await mk.kiosk_options(db, point.org_id) else None
         lead = Lead(org_id=point.org_id, location_id=point.location_id, name=name, phone=data.phone.strip(),
+                    marketing_source=heard or mk.for_channel("walk_in"),
                     email=(data.email or "").strip() or None, source="walk_in", inquiry=inquiry,
                     sla_due_at=datetime.utcnow() + timedelta(minutes=15))
         db.add(lead)

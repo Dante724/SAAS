@@ -350,12 +350,17 @@ async def _appointment_to_order(bid: str, record: str, db: AsyncSession, current
         if existing:
             client_id = existing.id
         else:
+            # P3-07: the booking link's source when it had one
             c = Client(org_id=current.org_id, name=b.client_name or "Appointment",
-                       phone=b.client_phone, created_from="appointment")
+                       phone=b.client_phone, created_from="appointment",
+                       source=b.source, campaign=b.campaign, medium=b.medium)
             db.add(c)
             await db.flush()
             client_id = c.id
         b.client_id = client_id
+    from backend.services import marketing_source as mk
+    if b.source:   # never overwrites a source the customer already has
+        mk.carry(b, await db.get(Client, client_id))
 
     order = Order(
         org_id=current.org_id, location_id=b.location_id or current.location_id,
@@ -368,6 +373,7 @@ async def _appointment_to_order(bid: str, record: str, db: AsyncSession, current
         scheduled_for=b.scheduled_for,
         scheduled_to=b.scheduled_for + timedelta(minutes=b.duration_min or 60),
     )
+    mk.carry(b, order)     # the booking's own source; with none, the client's (db/marketing_carry)
     await stamp_new_job(db, order)
     db.add(order)
     await db.flush()

@@ -27,6 +27,7 @@ type Page = {
   shop: { name: string; logo?: string | null; color?: string | null };
   location: { name: string; phone?: string | null }; point: { name: string; kiosk: boolean; paired?: boolean; closed?: boolean };
   mode: "walk_in" | "key_drop"; form: Form; waiting: number; wait_min: number | null;
+  heard_options?: string[];   // P3-07: "How did you hear about us?" buttons (optional, same screen)
 };
 type Done = { status_token: string; queue_no: number; kind: string; ahead: number; wait_min: number | null; texted: boolean };
 
@@ -105,6 +106,26 @@ function Chips<T extends string>({ items, value, onPick, accent }: { items: { k:
         );
       })}
     </div>
+  );
+}
+
+/** P3-07: four big buttons, all optional: tap one, tap it again to undo. */
+export function HeardFrom({ options, value, onPick, accent }: { options: string[]; value: string; onPick: (v: string) => void; accent: string }) {
+  if (!options.length) return null;
+  return (
+    <fieldset className="mt-4">
+      <legend className="mb-2 text-base font-semibold">How did you hear about us? <span className="font-normal text-ink-tertiary">(optional)</span></legend>
+      <div className="grid grid-cols-2 gap-3">
+        {options.map((o) => {
+          const on = value === o;
+          return (
+            <button key={o} type="button" aria-pressed={on} onClick={() => onPick(on ? "" : o)}
+              className={`min-h-14 rounded-xl border px-3 text-base font-semibold transition ${on ? "" : "border-slate-200 bg-white text-ink-primary hover:border-slate-400"}`}
+              style={on ? { background: accent, color: readable(accent), borderColor: accent } : undefined}>{o}</button>
+          );
+        })}
+      </div>
+    </fieldset>
   );
 }
 
@@ -196,6 +217,7 @@ export default function PublicCheckin({ token }: { token: string }) {
   const [keyTag, setKeyTag] = useState("");
   const [photos, setPhotos] = useState<string[]>([]);
   const [sig, setSig] = useState<string | null>(null);
+  const [heard, setHeard] = useState("");
   const [more, setMore] = useState(false);
   const [moreYou, setMoreYou] = useState(false);
   const [terms, setTerms] = useState(false);
@@ -295,7 +317,7 @@ export default function PublicCheckin({ token }: { token: string }) {
         identifier_kind: ident.trim() ? idKind : null, identifier: ident.trim() || null,
         // Signing is agreeing: the line above the pad says so, and the server keeps both.
         reading: reading.trim() ? Number(reading) : null, issue, answers, signature: sig, agree: true,
-        photos, key_tag: keyTag || null,
+        photos, key_tag: keyTag || null, heard_from: heard || null,
       }, kioskDevice(token));
       if (page?.point.kiosk) { setDone(r); return; }
       try { localStorage.setItem(ME_KEY, JSON.stringify({ name, phone, email })); } catch { /* ignore */ }
@@ -410,6 +432,7 @@ export default function PublicCheckin({ token }: { token: string }) {
               <Float id="ci-email" label="Email (optional)"><input id="ci-email" value={email} onChange={(e) => setEmail(e.target.value)} type="email" autoComplete="email" placeholder=" " className={inputCls} /></Float>
             ) : <Button variant="link" onClick={() => setMoreYou(true)} className="text-sm">+ Add email</Button>}
           </div>
+          {!keyDrop && <HeardFrom options={page.heard_options || []} value={heard} onPick={setHeard} accent={accent} />}
         </div>
 
         {/* 4 · sign */}
