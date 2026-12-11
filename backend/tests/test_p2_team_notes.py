@@ -224,6 +224,33 @@ async def test_a_contact_with_only_a_note_can_be_deleted_one_with_a_job_cannot(c
     assert SECRET in left              # the kept contact's note (and the job's) are untouched
 
 
+async def test_contact_delete_keeps_a_30_day_copy_without_its_team_notes(client, tenant, db):
+    """P2-14 keeps a restorable copy of a deleted contact. Its team notes still go with the
+    contact: they are not in the copy, and restoring the contact does not bring them back."""
+    from backend.models import DeletedRecord
+    from backend.services import recently_deleted
+    lone = (await client.post("/api/clients", json={"name": "Walk-in", "phone": "+15550555"},
+                              headers=tenant)).json()["id"]
+    await _note(client, tenant, client_id=lone)
+    assert (await client.delete(f"/api/clients/{lone}", headers=tenant)).status_code == 200
+    db.expire_all()
+    assert (await db.execute(select(ChatMessage).where(ChatMessage.client_id == lone))).scalars().all() == []
+    kept = (await db.execute(select(DeletedRecord).where(DeletedRecord.entity_id == lone))).scalars().all()
+    assert len(kept) == 1
+    assert SECRET not in str(recently_deleted.snapshot_of(kept[0]))     # the copy holds the contact only
+    listed = (await client.get("/api/clients/recently-deleted", headers=tenant)).json()["items"]
+    assert lone in [i["client_id"] for i in listed]
+
+    r = await client.post(f"/api/clients/recently-deleted/{lone}/restore", headers=tenant)
+    assert r.status_code == 200, r.text
+    db.expire_all()
+    assert (await db.execute(select(ChatMessage).where(ChatMessage.client_id == lone))).scalars().all() == []
+    notes = (await client.get(f"/api/chats/notes?client_id={lone}", headers=tenant)).json()
+    assert notes["items"] == []
+    # the restored contact takes new notes as usual
+    assert (await _note(client, tenant, client_id=lone)).status_code in (200, 201)
+
+
 async def test_api_keys_cannot_use_team_notes(client, tenant):
     oid, _cid = await _job(client, tenant)
     n = (await _note(client, tenant, order_id=oid)).json()
@@ -520,7 +547,7 @@ def _sqlite_rows(path, sql):
         con.close()
 
 
-CH01_PARENT = "bk01_bulk_runs"  # parity head that ch01 sits on
+CH01_PARENT = "rv03_merge_products"  # parity head that ch01 sits on
 
 
 def _run_up_down_up(alembic, rows, execute, seed):
