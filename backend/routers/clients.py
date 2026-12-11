@@ -18,6 +18,7 @@ from backend.services.owned import get_owned_or_404
 from backend.core.spreadsheet import MAX_IMPORT_ROWS, safe_row
 
 from backend.services import addresses as _addr
+from backend.services import recently_deleted
 from backend.services.dates import now_utc
 
 router = APIRouter(prefix="/api/clients", tags=["clients"],
@@ -305,6 +306,72 @@ async def duplicate_phones(
     return {"items": clusters, "total": len(clusters)}
 
 
+# ── P2-14: Recently deleted ─────────────────────────────────────────────────────────────────────
+# Same right as delete (can_delete_clients); the caller's contact scope applies to the copy as it
+# did to the contact ("own contacts only" sees only copies of contacts they managed).
+@router.get("/recently-deleted")
+async def list_recently_deleted(
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_delete_clients")),
+):
+    from backend.services import scoping
+    scope = await scoping.scope_for(db, current)
+    rows = await recently_deleted.live(db, current.org_id)
+    who_ids = {r.deleted_by_id for r in rows if r.deleted_by_id}
+    who = {i: n for i, n in (await db.execute(select(Employee.id, Employee.name).where(
+        Employee.id.in_(who_ids), Employee.org_id == current.org_id))).all()} if who_ids else {}
+    now = now_utc()
+    items = []
+    for r in rows:
+        snap = recently_deleted.snapshot_of(r)
+        if not snap or not scoping.client_visible(scope, _restore_client(snap)):
+            continue
+        items.append({"client_id": r.entity_id, "name": snap.get("name") or "",
+                      "phone": snap.get("phone"), "email": snap.get("email"),
+                      "deleted_at": r.deleted_at.isoformat() if r.deleted_at else None,
+                      "deleted_by": who.get(r.deleted_by_id),
+                      "expires_at": r.expires_at.isoformat() if r.expires_at else None,
+                      "days_left": recently_deleted.days_left(r.expires_at, now)})
+    return {"items": items, "keep_days": recently_deleted.KEEP_DAYS}
+
+
+@router.post("/recently-deleted/{client_id}/restore")
+async def restore_deleted_client(
+    client_id: str,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_delete_clients")),
+):
+    """Bring a deleted contact back from its copy, with its original id (so its tags and any other
+    record that still names it are attached again). Another shop's copy, an expired one and one
+    outside the caller's contact scope all answer 404."""
+    from backend.services import scoping
+    from backend.services.audit import record
+    row = await recently_deleted.find(db, current.org_id, client_id)
+    snap = recently_deleted.snapshot_of(row) if row else {}
+    if not snap or snap.get("id") != client_id or snap.get("org_id") != current.org_id:
+        raise HTTPException(404, "Nothing to restore. It may have been more than 30 days ago.")
+    restored = _restore_client(snap)
+    if not scoping.client_visible(await scoping.scope_for(db, current), restored):
+        raise HTTPException(404, "Nothing to restore. It may have been more than 30 days ago.")
+    taken = (await db.execute(select(Client.id).where(Client.id == client_id)
+                              # the id is global: a row with it in any shop blocks the restore
+                              .execution_options(skip_tenant_filter=True))).scalar_one_or_none()
+    if taken:
+        raise HTTPException(409, "A contact with this record already exists, so it can't be restored.")
+    # The shop's "no duplicate phone / email" rule holds for a restore as for a new contact: if
+    # another contact took the number or email in the meantime, say who (nothing is changed).
+    from backend.models import Organisation
+    org = (await db.execute(select(Organisation).where(Organisation.id == current.org_id))).scalar_one()
+    await _guard_duplicates(db, org, restored.client_type, phone=restored.phone, email=restored.email,
+                            exclude_id=client_id)
+    db.add(restored)
+    await recently_deleted.purge_for(db, current.org_id, client_id)
+    await db.flush()
+    await record(db, org_id=current.org_id, actor_id=current.id, action="client.restore",
+                 entity_type="client", entity_id=client_id, diff={"name": restored.name})
+    await db.commit()
+    return {"ok": True, "client_id": client_id, "name": restored.name}
+
 @router.get("/{client_id}")
 async def get_client(
     client_id: str,
@@ -541,9 +608,10 @@ async def delete_client(
     # so no new table is ever missed, and refuse if anything points here. Merge is the safe path.
     if await _clients_with_history(db, [client_id]):
         raise HTTPException(409, HAS_HISTORY)
-    await _delete_one(db, client)
+    await _delete_one(db, client, actor_id=current.id)
     await db.commit()
-    return {"ok": True}
+    # P2-14: an encrypted copy is kept for 30 days; the success message offers Undo
+    return {"ok": True, "restorable": True, "keep_days": recently_deleted.KEEP_DAYS}
 
 
 class BulkDeleteIn(BaseModel):
@@ -580,7 +648,7 @@ async def bulk_delete_clients(
         elif cid in with_history:
             skipped.append({"id": cid, "name": found[cid].name, "reason": "history"})
         else:
-            await _delete_one(db, found[cid])
+            await _delete_one(db, found[cid], actor_id=current.id)
             deleted.append(cid)
     await record(db, org_id=current.org_id, actor_id=current.id, action="client.bulk_delete",
                  entity_type="client", entity_id=None,
@@ -606,11 +674,16 @@ async def _clients_with_history(db: AsyncSession, ids: list) -> set:
     return found
 
 
-async def _delete_one(db: AsyncSession, client: Client) -> None:
-    """Delete a contact already checked for scope and history; its portal links stop working."""
+async def _delete_one(db: AsyncSession, client: Client, *, actor_id: Optional[str] = None) -> None:
+    """Delete a contact already checked for scope and history; its portal links stop working.
+    P2-14: an encrypted copy is kept in "Recently deleted" for 30 days (restore brings it back
+    with the same id). Portal links are access, not data: a restored contact gets new ones."""
     from backend.services import portal_links
+    await recently_deleted.keep(db, org_id=client.org_id, entity_id=client.id,
+                                snapshot=_snapshot_client(client), actor_id=actor_id)
     await portal_links.revoke_all(db, client.id)
     await db.delete(client)
+
 
 @router.post("/{client_id}/devices", status_code=201)
 async def add_device(
