@@ -15,6 +15,7 @@ Rules (owner decision D21):
 """
 from __future__ import annotations
 
+import unicodedata
 from typing import Optional
 
 from fastapi import HTTPException
@@ -49,11 +50,16 @@ def read(obj) -> dict:
     return {k: (getattr(obj, c, None) or None) for k, c in zip(KEYS, columns(obj))}
 
 
+def _printable(v: str) -> str:
+    """Text without control or format characters (a tag pasted into a link can carry them)."""
+    return "".join(ch for ch in v if not unicodedata.category(ch).startswith("C")) if v else v
+
+
 def clean(values: Optional[dict]) -> dict:
     out = {}
     for k in KEYS:
         v = (values or {}).get(k)
-        v = v.strip() if isinstance(v, str) else None
+        v = " ".join(_printable(v).split()) if isinstance(v, str) else None
         out[k] = v[:_LIMITS[k]] if v else None
     if not out["source"]:   # a campaign or medium without a source says nothing about where from
         out["campaign"] = out["medium"] = None
@@ -119,3 +125,100 @@ async def correct(db: AsyncSession, actor, target, entity: str, values: dict, *,
 
 def bad_entity(entity: str) -> HTTPException:
     return HTTPException(404, f"Unknown record type: {entity}")
+
+
+# ── P3-07: automatic capture, nobody typing ──────────────────────────────────
+# The shop's capture settings, kept in automation_settings under this key (no column needed):
+#   show_medium       medium (cpc, email...) is shown on screens only when the shop turns it on
+#   kiosk_sources     the four buttons on the self check-in ("How did you hear about us?");
+#                     None = the first four of the shop's Lead sources (not Walk-in or Other)
+#   tracking_numbers  [{number, source, campaign}]: a call to that number came from that source
+SETTINGS_KEY = "marketing"
+KIOSK_BUTTONS = 4
+MAX_TRACKING_NUMBERS = 50
+_NOT_A_BUTTON = {"walkin", "other"}
+
+# Common utm_source spellings -> the starter list's names (routers/directories.DEFAULT_ITEMS).
+UTM_ALIASES = {
+    "google": "Google search", "googlesearch": "Google search", "googleads": "Google search", "adwords": "Google search",
+    "gmb": "Google Maps", "gbp": "Google Maps", "googlemaps": "Google Maps", "maps": "Google Maps",
+    "googlebusiness": "Google Maps", "googlebusinessprofile": "Google Maps",
+    "fb": "Facebook", "facebook": "Facebook", "meta": "Facebook",
+    "ig": "Instagram", "instagram": "Instagram",
+    "yelp": "Yelp", "referral": "Referral", "website": "Website", "site": "Website",
+}
+
+
+def _norm(v: Optional[str]) -> str:
+    return "".join(ch for ch in (v or "").lower() if ch.isalnum())
+
+
+async def list_values(db: AsyncSession, org_id: str, key: str) -> list[str]:
+    """The shop's active values of a list (lead_source, campaign), in their order."""
+    from sqlalchemy import select
+
+    from backend.models import Directory, DirectoryItem
+    return list((await db.execute(
+        select(DirectoryItem.value).join(Directory, Directory.id == DirectoryItem.directory_id)
+        .where(Directory.org_id == org_id, Directory.key == key, DirectoryItem.active == True)  # noqa: E712
+        .order_by(DirectoryItem.sort_order, DirectoryItem.value))).scalars().all())
+
+
+async def settings(db: AsyncSession, org_id: str) -> dict:
+    from sqlalchemy import select
+
+    from backend.models import AutomationSetting
+    row = (await db.execute(select(AutomationSetting).where(
+        AutomationSetting.org_id == org_id, AutomationSetting.key == SETTINGS_KEY))).scalar_one_or_none()
+    cfg = (row.config if row and isinstance(row.config, dict) else {}) or {}
+    nums = [n for n in (cfg.get("tracking_numbers") or []) if isinstance(n, dict) and n.get("number")]
+    ks = cfg.get("kiosk_sources")
+    return {"show_medium": bool(cfg.get("show_medium")),
+            "kiosk_sources": [str(x) for x in ks][:KIOSK_BUTTONS] if isinstance(ks, list) else None,
+            "tracking_numbers": nums[:MAX_TRACKING_NUMBERS]}
+
+
+async def kiosk_options(db: AsyncSession, org_id: str) -> list[str]:
+    """The four "How did you hear about us?" buttons: the shop's pick, else the first four of its
+    Lead sources other than Walk-in and Other (being at the kiosk already says walk-in)."""
+    cfg = await settings(db, org_id)
+    if cfg["kiosk_sources"] is not None:
+        return cfg["kiosk_sources"]
+    from backend.routers.directories import DEFAULT_ITEMS
+    values = await list_values(db, org_id, "lead_source") or DEFAULT_ITEMS["lead_source"]   # list not set up yet
+    return [v for v in values if _norm(v) not in _NOT_A_BUTTON][:KIOSK_BUTTONS]
+
+
+def _match(value: str, options: list[str]) -> Optional[str]:
+    n = _norm(value)
+    return next((o for o in options if _norm(o) == n), None)
+
+
+async def from_utm(db: AsyncSession, org_id: str, utm_source: Optional[str] = None,
+                   utm_campaign: Optional[str] = None, utm_medium: Optional[str] = None) -> dict:
+    """utm tags from a booking link or web form -> {source, campaign, medium} in the shop's words.
+    "google" / "gmb" / "fb" become the list's "Google search" / "Google Maps" / "Facebook". A source
+    neither the list nor the aliases know becomes "Other": anyone can type a link, and the source
+    is never overwritten, so a made-up value must not be what sticks. A campaign the shop's Campaigns
+    list doesn't have is dropped for the same reason."""
+    src = _printable((utm_source or "").strip())
+    if not src:
+        return clean({})
+    sources = await list_values(db, org_id, "lead_source")
+    alias = UTM_ALIASES.get(_norm(src))
+    source = _match(src, sources) or (alias and (_match(alias, sources) or alias)) or _match("Other", sources) or "Other"
+    camp = (utm_campaign or "").strip()
+    # a campaign is kept only when it is one of the shop's Campaigns (spelled the list's way)
+    campaign = _match(camp, await list_values(db, org_id, "campaign")) if camp else None
+    return clean({"source": source, "campaign": campaign, "medium": (utm_medium or "").strip().lower() or None})
+
+
+async def from_call(db: AsyncSession, org_id: str, to_number: Optional[str]) -> dict:
+    """A call to one of the shop's tracking numbers -> that number's source and campaign."""
+    from backend.services.call_contacts import same_number
+    if not (to_number or "").strip():
+        return clean({})
+    for n in (await settings(db, org_id))["tracking_numbers"]:
+        if same_number(n.get("number"), to_number):
+            return clean({"source": n.get("source"), "campaign": n.get("campaign"), "medium": "phone"})
+    return clean({})

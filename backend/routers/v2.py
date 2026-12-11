@@ -190,6 +190,10 @@ class InquiryIn(_In):
     device_model: Optional[str] = Field(None, max_length=100)
     serial: Optional[str] = Field(None, max_length=100)
     custom_data: Optional[dict[str, Any]] = None
+    # P3-07: a web form passes on its page's campaign tags; mapped to the shop's own lists
+    utm_source: Optional[str] = Field(None, max_length=100, description="Where the visitor came from (utm_source)")
+    utm_medium: Optional[str] = Field(None, max_length=60)
+    utm_campaign: Optional[str] = Field(None, max_length=120)
 
     @field_validator("custom_data")
     @classmethod
@@ -250,6 +254,9 @@ async def create_inquiry(data: InquiryIn, db: AsyncSession = Depends(get_db), p:
         body = data.model_dump()
         if not p.allows("read", "contacts"):
             body["client_id"] = None      # linking a contact needs contacts access (no probing by 404)
+        from backend.services import marketing_source as mk
+        body["marketing"] = await mk.from_utm(db, p.org_id, body.pop("utm_source"), body.pop("utm_campaign"),
+                                              body.pop("utm_medium"))
         lead, _created = await _guard(db, lsvc.create_lead(db, p.org_id, body, via="api"))
         await _audited(db, p, "lead.create", "lead", lead.id, name=lead.name, source=lead.source)
         return {"data": _inq(p, [await lsvc.ser_one(db, lead)])[0]}
