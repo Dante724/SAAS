@@ -127,13 +127,19 @@ async def thread_messages(
 
 
 TIMELINE_NOTES = 100
+# Owner decision 2026-12-11: migration ch02 copied each job's manager note into a team note with
+# this id prefix and no author; it shows as "Team note · Moved from manager notes".
+MOVED_NOTE_PREFIX = "mgrnote-"
+MOVED_NOTE_LABEL = "Moved from manager notes"
 
 
 def _ser_message(m: ChatMessage, names: dict, can_delete: Optional[bool] = None) -> dict:
     note = m.kind == cs.NOTE
     out = {"id": m.id, "kind": cs.NOTE if note else cs.MESSAGE, "internal": note,
            "direction": m.direction, "body": m.body, "status": m.status,
-           "author": names.get(m.author_id), "order_id": m.order_id if note else None,
+           "author": names.get(m.author_id) or (MOVED_NOTE_LABEL if note and not m.author_id
+                                                 and m.id.startswith(MOVED_NOTE_PREFIX) else None),
+           "order_id": m.order_id if note else None,
            "created_at": _iso(m.created_at)}
     if can_delete is not None:          # the note box only (the timeline has no delete control)
         out["can_delete"] = can_delete

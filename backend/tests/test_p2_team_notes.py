@@ -605,3 +605,138 @@ def test_ch01_up_down_up_postgres():
         _run_up_down_up(alembic, lambda sql: [tuple(r) for r in _pg(url, sql)], execute, seed)
     finally:
         db_isolation.run(db_isolation.drop_postgres(url, base))
+
+
+# ── Owner decision 2026-12-11: team notes replace "Manager notes" (orders.diagnosis) ──────────
+# ch02 copies each job's non-empty manager note into one team note on that job (author none,
+# dated at the job's last change), once. The old column stays for its other readers.
+
+MOVED_LABEL = "Moved from manager notes"
+
+
+def _ch02_round_trip(alembic, rows, execute, insert_order):
+    alembic("upgrade", "ch01")
+    insert_order("ordBlank", "orgA", "   ")
+    insert_order("ordNone", "orgA", None)
+    insert_order("ordB", "orgB", "Customer dropped it twice")
+    execute("UPDATE orders SET diagnosis = 'Board-level repair, quote 2h', updated_at = '2026-11-02 10:00:00', "
+            "created_at = '2026-11-01 09:00:00' WHERE id = 'ordA'",
+            "UPDATE orders SET updated_at = '2026-10-05 08:00:00', created_at = '2026-10-01 08:00:00' WHERE id = 'ordB'")
+    # a note someone wrote by hand before the copy: never touched by ch02, either way
+    execute("INSERT INTO chat_messages (id, org_id, order_id, kind, direction, body, status, created_at) "
+            "VALUES ('handA', 'orgA', 'ordA', 'note', 'note', 'by hand', 'note', '2026-11-03 00:00:00')")
+    q = ("SELECT order_id, org_id, author_id, thread_id, client_id, kind, direction, body, "
+         "substr(CAST(created_at AS TEXT), 1, 19) FROM chat_messages WHERE kind = 'note' AND id <> 'handA' "
+         "ORDER BY order_id")
+    want = [("ordA", "orgA", None, None, None, "note", "note", "Board-level repair, quote 2h", "2026-11-02 10:00:00"),
+            ("ordB", "orgB", None, None, None, "note", "note", "Customer dropped it twice", "2026-10-05 08:00:00")]
+    alembic("upgrade", "ch02")
+    assert rows(q) == want
+    # the old column is untouched (its other readers keep working)
+    assert rows("SELECT id, diagnosis FROM orders WHERE id IN ('ordA', 'ordB') ORDER BY id") == [
+        ("ordA", "Board-level repair, quote 2h"), ("ordB", "Customer dropped it twice")]
+    # idempotent: the copy statement run again adds nothing
+    from backend.tests.test_p2_team_notes import _ch02_module
+    execute(_ch02_module().COPY_SQL)
+    assert rows(q) == want
+    alembic("downgrade", "ch01")
+    assert rows(q) == []                                                   # only the copies go
+    assert rows("SELECT id, body FROM chat_messages WHERE id = 'handA'") == [("handA", "by hand")]
+    alembic("upgrade", "ch02")
+    assert rows(q) == want
+    alembic("upgrade", "head")
+
+
+def _ch02_module():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "_mig_ch02", BACKEND / "migrations" / "versions" / "ch02_manager_notes_to_team_notes.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_ch02_follows_ch01():
+    assert _ch02_module().down_revision == "ch01"
+
+
+@pytest.mark.skipif((os.environ.get("TEST_DATABASE_URL") or os.environ.get("DATABASE_URL", "")).startswith("postgresql"),
+                    reason="SQLite file database; the Postgres job runs test_ch02_up_down_up_postgres")
+def test_ch02_up_down_up_sqlite(tmp_path):
+    import sqlite3
+
+    from backend.tests.test_deploy_safe_migrations import _alembic, _insert, _two_shops
+    path = tmp_path / "ch02.db"
+    url = f"sqlite+aiosqlite:///{path}"
+
+    def alembic(*args):
+        r = _alembic(url, *args)
+        assert r.returncode == 0, r.stderr[-3000:]
+
+    def execute(*stmts):
+        con = sqlite3.connect(path)
+        for s in stmts:
+            con.execute(s)
+        con.commit()
+        con.close()
+
+    def insert_order(oid, org, diagnosis):
+        con = sqlite3.connect(path)
+        if not con.execute("SELECT 1 FROM organisations WHERE id = ?", (org,)).fetchone():
+            _insert(con, "organisations", {"id": org, "name": org, "account_id": f"acct-{org}"})
+        _insert(con, "orders", {"id": oid, "org_id": org, "order_number": oid, "diagnosis": diagnosis})
+        con.commit()
+        con.close()
+
+    alembic("upgrade", "mmain03")
+    con = sqlite3.connect(path)
+    _two_shops(con)
+    con.commit()
+    con.close()
+    _ch02_round_trip(alembic, lambda sql: _sqlite_rows(path, sql), execute, insert_order)
+
+
+@pytest.mark.skipif(not (os.environ.get("TEST_DATABASE_URL") or os.environ.get("DATABASE_URL", "")).startswith("postgresql"),
+                    reason="Postgres: the backend-postgres job runs this")
+def test_ch02_up_down_up_postgres():
+    from sqlalchemy.engine import make_url
+
+    from backend.tests import db_isolation
+    from backend.tests.test_deploy_safe_migrations import _SUITE_URL, _alembic, _pg, _pg_insert, _pg_url
+    url = _pg_url()
+    base = make_url(_SUITE_URL).database
+    db_isolation.run(db_isolation.create_postgres(url, base))
+    try:
+        def alembic(*args):
+            r = _alembic(url, *args)
+            assert r.returncode == 0, r.stderr[-3000:]
+
+        def execute(*stmts):
+            _pg(url, *stmts)
+
+        def insert_order(oid, org, diagnosis):
+            if not _pg(url, f"SELECT 1 FROM organisations WHERE id = '{org}'"):
+                _pg(url, _pg_insert(url, "organisations", {"id": org, "name": org, "account_id": f"acct-{org}"}))
+                _pg(url, _pg_insert(url, "locations", {"id": f"loc-{org}", "org_id": org, "name": "Main"}))
+            _pg(url, _pg_insert(url, "orders", {"id": oid, "org_id": org, "order_number": oid, "location_id": f"loc-{org}",
+                                                "diagnosis": diagnosis}))
+
+        alembic("upgrade", "mmain03")
+        insert_order("ordA", "orgA", None)
+        _ch02_round_trip(alembic, lambda sql: [tuple(r) for r in _pg(url, sql)], execute, insert_order)
+    finally:
+        db_isolation.run(db_isolation.drop_postgres(url, base))
+
+
+async def test_a_moved_manager_note_shows_where_it_came_from(client, tenant, db):
+    me = await _me(client, tenant)
+    oid, _cid = await _job(client, tenant)
+    tid = await _thread(client, tenant, db, order_id=oid)
+    mod = _ch02_module()
+    db.add(ChatMessage(id=mod.MOVED_PREFIX + oid, org_id=me["org_id"], order_id=oid, kind="note",
+                       direction="note", status="note", body="Old manager note", author_id=None))
+    await db.commit()
+    box = (await client.get(f"/api/chats/notes?order_id={oid}", headers=tenant)).json()["items"]
+    assert [(n["body"], n["author"]) for n in box] == [("Old manager note", MOVED_LABEL)]
+    timeline = (await client.get(f"/api/chats/threads/{tid}/messages", headers=tenant)).json()["items"]
+    assert [(m["body"], m["author"]) for m in timeline if m["kind"] == "note"] == [("Old manager note", MOVED_LABEL)]

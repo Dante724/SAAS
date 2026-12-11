@@ -63,7 +63,7 @@ type Emp = { id: string; name: string; in_managers?: boolean; in_assignees?: boo
 type Line = { id: string; kind?: string; line_type?: string; description?: string; qty?: number; unit_price?: number; discount?: number; discount_type?: string; technician_id?: string | null; work_share?: number; booked_hours?: number; co_technicians?: { employee_id: string; share: number }[]; total?: number; in_stock?: boolean; order_item_id?: string | null;
   bundle_group_id?: string | null; bundle_name?: string | null; bundle_print_mode?: string | null; bundle_price_locked?: number | null; bundle_qty?: number | null };
 type Detail = Order & {
-  complaint?: string; tech_notes?: string; diagnosis?: string; conclusion?: string;
+  complaint?: string; tech_notes?: string; conclusion?: string;   // diagnosis ("Manager notes") is no longer shown here: team notes replaced it
   warranty_until?: string | null; due_at?: string | null;
   manager?: { id?: string; name?: string } | null;
   assigned_to?: { id?: string; name?: string } | null;
@@ -728,8 +728,8 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                 </Ro>
                 <JobCardFields orderId={order.id} typeId={(d as any).type_id} value={(d as any).custom_data} onFlash={flash}
                   onSaved={(cd) => setD({ ...d, custom_data: cd } as Detail)} onStale={() => void reload()} />
-                <NotesEditor initTech={d.tech_notes || ""} initConcl={d.conclusion || ""} diagnosis={d.diagnosis || ""} onSave={saveNotes} onPending={(f) => setPending("notes", f)} />
-                <TeamNotes orderId={order.id} />
+                <NotesEditor initTech={d.tech_notes || ""} initConcl={d.conclusion || ""} onSave={saveNotes} onPending={(f) => setPending("notes", f)}
+                  teamNotes={<TeamNotes orderId={order.id} />} />
                 </div>
               </Section>
 
@@ -1084,7 +1084,9 @@ function SelEmp({ value, emps, onChange, label }: { value: string; emps: Emp[]; 
 }
 
 /* ---- Notes editor ---- */
-function NotesEditor({ initTech, initConcl, diagnosis, onSave, onPending }: { initTech: string; initConcl: string; diagnosis: string; onSave: (t: string, c: string) => Promise<boolean>; onPending?: (save: (() => Promise<boolean>) | null) => void }) {
+// Owner decision 2026-12-11: team notes take the place of "Manager notes" (orders.diagnosis, now
+// copied into team notes by migration ch02); the bench notes and the conclusion are unchanged.
+export function NotesEditor({ initTech, initConcl, teamNotes, onSave, onPending }: { initTech: string; initConcl: string; teamNotes: React.ReactNode; onSave: (t: string, c: string) => Promise<boolean>; onPending?: (save: (() => Promise<boolean>) | null) => void }) {
   const [tech, setTech] = useState(initTech);
   const [concl, setConcl] = useState(initConcl);
   useEffect(() => { setTech(initTech); setConcl(initConcl); }, [initTech, initConcl]);
@@ -1093,10 +1095,7 @@ function NotesEditor({ initTech, initConcl, diagnosis, onSave, onPending }: { in
   useEffect(() => () => onPending?.(null), []);   // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
-      <div>
-        <div className={fieldLabel}>Manager notes <span className="font-normal text-ink-tertiary">(only your team sees these)</span></div>
-        <p className={`text-sm leading-relaxed whitespace-pre-wrap ${diagnosis ? "text-ink-primary" : "text-ink-tertiary"}`}>{diagnosis || "No manager notes."}</p>
-      </div>
+      <div>{teamNotes}</div>
       <div className="space-y-2">
         <div className={`${fieldLabel} !mb-0`}>Technician bench notes</div>
         <textarea value={tech} onChange={(e) => setTech(e.target.value)} rows={2} aria-label="Technician working notes" className={`${houseInput} w-full resize-none`} placeholder="Working notes…" />
