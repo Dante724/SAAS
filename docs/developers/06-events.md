@@ -29,6 +29,11 @@ Every event you can subscribe to. Each delivery wraps the event's payload in the
 | [`bundle.deleted`](#bundlecreated-bundleupdated-bundledeleted) | A bundle is deleted. |
 | [`product.created`](#productcreated-productupdated) | A product is added through API v2. |
 | [`product.updated`](#productcreated-productupdated) | A product is changed through API v2. |
+| [`task.created`](#task-events) | A task is made: in the app, through API v2, from Tekly Go or by an automation. |
+| [`task.assigned`](#task-events) | People are put on a task. |
+| [`task.status_changed`](#task-events) | A task moves to another status. |
+| [`task.completed`](#task-events) | A task is marked done. |
+| [`task.overdue`](#task-events) | An open task passes its due time. |
 
 Subscribe to `*` (**All events** in the app) to get every event, including ones added later. [`webhook.test`](05-webhooks.md#send-a-test-event) is sent only when you ask for it, and isn't subscribable.
 
@@ -455,3 +460,31 @@ A product was added or changed **through API v2**. Products added or edited in t
 ```
 
 The payload never has cost fields. Read the product with `GET /api/v2/products/{id}` for the rest.
+
+## Task events
+
+`task.created`, `task.assigned`, `task.status_changed`, `task.completed` and `task.overdue` carry the
+[task object](10-api-v2.md#the-task-object). They are sent from the one place tasks change, so a task
+made or changed in the app, through [API v2](10-api-v2.md#tasks), from Tekly Go or by an automation
+sends the same events, each once.
+
+| Event | When | Extra field |
+|---|---|---|
+| `task.created` | A task is made. A task made with people on it is followed by `task.assigned`. | |
+| `task.assigned` | People are put on a task (when it is made, or later). | `assigned_ids`: only the newcomers. |
+| `task.status_changed` | The status moves (`todo`, `in_progress`, `done`, `cancelled`). An edit that keeps the status sends nothing. | `previous_status` |
+| `task.completed` | The task is marked done. It follows `task.status_changed`. | |
+| `task.overdue` | An open task passes `due_at`. Once per overdue spell: moving the due date later and into the future lets it fire again. Held outside the branch's opening hours, like the staff alert. Sent even when nobody is on the task. | |
+
+```json
+{
+  "id": "3b1e…", "title": "Order iPhone 14 screen", "description": null, "status": "in_progress",
+  "priority": 2, "assigned_to_id": "e7a0…", "assignee_ids": ["e7a0…"], "created_by_id": "c19f…",
+  "order_id": "a83d5f2c-…", "client_id": null, "lead_id": null, "location_id": "1d2e…",
+  "parent_task_id": null, "due_at": "2026-10-27T17:00:00Z", "completed_at": null,
+  "completed_on_time": null, "source": "api", "created_at": "2026-10-26T09:00:00Z",
+  "updated_at": "2026-10-26T09:30:00Z", "previous_status": "todo"
+}
+```
+
+Comments, deleting and restoring a task send no event.

@@ -71,7 +71,7 @@ def hash_key(full: str) -> str:
 # WS-C: resource scopes narrow a key to one resource ("inquiries:read", "products:write"). They
 # work on /api/v2 only; v1 needs a broad read / write.
 RESOURCES = ("contacts", "orders", "estimates", "products", "appointments", "invoices", "credit_notes",
-             "time_entries", "inquiries", "tags", "services", "bundles", "webhooks", "locations", "employees")
+             "time_entries", "inquiries", "tags", "services", "bundles", "webhooks", "locations", "employees", "tasks")
 BROAD = ("read", "write", "*")
 # Never implied by a broad scope: managing webhooks would let any old "read,write" key subscribe
 # a URL of its choosing to every event, so it needs an explicit webhooks:read / webhooks:write.
@@ -379,6 +379,10 @@ ROUTE_PERMS: dict[tuple[Optional[str], str], Optional[str]] = {
     ("webhooks", "read"): None, ("webhooks", "write"): "can_manage_settings",
     ("locations", "read"): None, ("locations", "write"): "can_manage_settings",
     ("employees", "read"): "can_manage_employees", ("employees", "write"): "can_manage_employees",
+    # Tasks need no right of their own on the staff screen: anyone may make one for themselves.
+    # services/tasks_core checks the rest as the key's creator (can_assign_staff to give work to
+    # someone else; what they may see follows services/task_visibility).
+    ("tasks", "read"): None, ("tasks", "write"): None,
 }
 _DEFAULT = object()
 

@@ -1979,7 +1979,7 @@ TASK_CLOSED = ("done", "cancelled")
 TASK_PRIORITY_WORDS = {"low": 0, "normal": 0, "": 0, "high": 1, "urgent": 2, "critical": 3}
 TASK_PRIORITY_MAX = 3
 # Where a task came from. Automatic sources carry a source_ref so they can't duplicate.
-TASK_SOURCES = ("manual", "automation", "inquiry", "missed_call", "go_part_request")
+TASK_SOURCES = ("manual", "automation", "inquiry", "missed_call", "go_part_request", "api")
 
 
 def normalise_task_priority(value) -> int:

@@ -1,13 +1,20 @@
 """Tasks: the one place a task is created, changed, completed, deleted, restored or commented on.
 
-The staff screens (routers/tasks.py) and server-side callers all go through these functions, so
-every caller gets the same checks, the same feed lines, the same alerts and the same commission,
-each exactly once.
+The staff screens (routers/tasks.py), the public API (routers/v2_tasks.py) and the task webhooks
+all go through these functions, so every caller gets the same checks, the same feed lines, the same
+alerts, the same commission and the same webhook events, each exactly once.
 
 `actor` is the person doing it: the signed-in employee, or for an API key the employee who made the
 key (a key acts as its creator, services/apikeys.KeyActor). The checks are theirs: assigning work to
 someone else needs can_assign_staff, changing a task needs to be its creator, an assignee or a
 manager, and what they may see follows services/task_visibility.
+
+Webhooks (services/webhooks.emit_event, written to the outbox in the same transaction):
+  task.created         a task was made (screen, API, Tekly Go part request, automation)
+  task.assigned        people were put on a task (`assigned_ids` lists the newcomers)
+  task.status_changed  the status moved (`previous_status` says from what)
+  task.completed       the task was marked done
+  task.overdue         sent by the overdue sweep (services/task_alerts), once per overdue spell
 """
 import logging
 from datetime import datetime, timezone
@@ -334,7 +341,7 @@ async def prepare_create(db: AsyncSession, current: Employee, data: TaskIn) -> t
 
 async def create(db: AsyncSession, current: Employee, data: TaskIn, ids: list, primary,
                  source: str = "manual") -> Task:
-    """Insert the task, write its feed line, alert its people and commit."""
+    """Insert the task, write its feed line, alert its people, queue its webhooks and commit."""
     t = Task(
         org_id=current.org_id, title=data.title, description=data.description,
         assigned_to_id=primary, assignee_ids=ids, created_by_id=current.id,
@@ -347,6 +354,7 @@ async def create(db: AsyncSession, current: Employee, data: TaskIn, ids: list, p
     await db.flush()
     await feed(db, current, t, f"Task created: {t.title}")
     await notify(db, current, t, "assigned", recipients=ids)
+    await emit_created(db, t)
     await db.commit()
     await send_pushes(db)
     await db.refresh(t)
@@ -396,12 +404,14 @@ async def update(db: AsyncSession, current: Employee, t: Task, data: TaskPatch) 
     if data.due_at is not None and set_due(t, await parse_due(db, current, data.due_at)):
         from backend.services.task_alerts import rearm
         await rearm(db, current.org_id, [t.id])
+    completed = False
     if data.status is not None:
         t.status = data.status
         if data.status == "done" and (prev_status != "done" or not t.completed_at):
             t.completed_at = now_utc()
             # on-time analysis: no due date means it can't be late
             t.completed_on_time = (t.due_at is None) or (t.completed_at <= t.due_at)
+            completed = True
             await feed(db, current, t, "Task completed"
                        + ("" if t.completed_on_time else " (late)"))
             await notify(db, current, t, "completed")
@@ -429,6 +439,7 @@ async def update(db: AsyncSession, current: Employee, t: Task, data: TaskPatch) 
     elif data.status is None or data.status == prev_status:
         await notify(db, current, t, "changed")
 
+    await emit_changes(db, t, added=added, prev_status=prev_status, completed=completed)
     await db.commit()
     await send_pushes(db)
     await db.refresh(t)
@@ -472,3 +483,49 @@ async def comment(db: AsyncSession, current: Employee, t: Task, body: str) -> No
     await notify(db, current, t, "changed")
     await db.commit()
     await send_pushes(db)
+
+
+# ── webhooks ─────────────────────────────────────────────────────────────────
+def _iso(v) -> Optional[str]:
+    return v.replace(microsecond=0).isoformat() + "Z" if v else None
+
+
+def task_data(t: Task) -> dict:
+    """A task as webhooks (and API v2) show it. Times are UTC with a Z."""
+    return {"id": t.id, "title": t.title, "description": t.description, "status": t.status,
+            "priority": normalise_task_priority(t.priority),
+            "assigned_to_id": t.assigned_to_id, "assignee_ids": list(t.assignee_ids or []),
+            "created_by_id": t.created_by_id, "order_id": t.order_id, "client_id": t.client_id,
+            "lead_id": t.lead_id, "location_id": t.location_id, "parent_task_id": t.parent_task_id,
+            "due_at": _iso(t.due_at), "completed_at": _iso(t.completed_at),
+            "completed_on_time": t.completed_on_time, "source": t.source or "manual",
+            "created_at": _iso(t.created_at), "updated_at": _iso(t.updated_at)}
+
+
+async def _emit(db: AsyncSession, t: Task, event: str, **extra) -> None:
+    from backend.services.webhooks import emit_event
+    await emit_event(db, t.org_id, event, {**task_data(t), **extra})
+
+
+async def emit_created(db: AsyncSession, t: Task) -> None:
+    """task.created, and task.assigned when it was made with people on it. Caller commits."""
+    await _emit(db, t, "task.created")
+    people = list(t.assignee_ids or []) or ([t.assigned_to_id] if t.assigned_to_id else [])
+    if people:
+        await _emit(db, t, "task.assigned", assigned_ids=people)
+
+
+async def emit_changes(db: AsyncSession, t: Task, *, added=(), prev_status: Optional[str] = None,
+                       completed: bool = False) -> None:
+    """The webhooks one change to a task causes. Caller commits."""
+    if added:
+        await _emit(db, t, "task.assigned", assigned_ids=sorted(added))
+    if prev_status is not None and t.status != prev_status:
+        await _emit(db, t, "task.status_changed", previous_status=prev_status)
+    if completed:
+        await _emit(db, t, "task.completed")
+
+
+async def emit_overdue(db: AsyncSession, t: Task) -> None:
+    """task.overdue, queued by the overdue sweep when it claims the task. Caller commits."""
+    await _emit(db, t, "task.overdue")

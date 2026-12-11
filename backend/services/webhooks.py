@@ -68,6 +68,11 @@ EVENT_CATALOGUE: dict[str, str] = {
     "bundle.deleted": "A bundle was deleted.",
     "product.created": "A product was added through the API.",
     "product.updated": "A product was changed through the API.",
+    "task.created": "A task was made: in the app, through the API, from Tekly Go or by an automation.",
+    "task.assigned": "People were put on a task. `assigned_ids` lists the newcomers.",
+    "task.status_changed": "A task moved to another status. `previous_status` says from what.",
+    "task.completed": "A task was marked done.",
+    "task.overdue": "An open task passed its due time (sent once per overdue spell).",
 }
 EVENTS = list(EVENT_CATALOGUE)
 TEST_EVENT = "webhook.test"

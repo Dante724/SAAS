@@ -70,6 +70,8 @@ async def ensure_task(db: AsyncSession, *, org_id: str, source: str, source_ref:
         if winner is None:
             raise
         return winner, False
+    from backend.services.tasks_core import emit_created
+    await emit_created(db, t)
     if notify and ids:
         from backend.services.notification_rules import notify_task_bell
         try:
@@ -98,9 +100,12 @@ async def resolve_tasks(db: AsyncSession, *, org_id: str, source_ref: Optional[s
         q = q.where(Task.source_ref.like(f"{esc}%", escape="\\"))
     rows = (await db.execute(q)).scalars().all()
     now = now_utc()
+    from backend.services.tasks_core import emit_changes
     for t in rows:
+        prev = t.status
         t.status = status
         t.completed_at = now
         if status == "done":
             t.completed_on_time = (t.due_at is None) or (now <= t.due_at)
+        await emit_changes(db, t, prev_status=prev, completed=status == "done")
     return len(rows)
