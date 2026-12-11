@@ -3,6 +3,7 @@ port of exploit M3: a settings manager read every wage change in the audit list 
 export), location-limited viewers see their locations, names cost one query, and every row reads
 as a sentence."""
 import json
+import re
 import uuid
 from types import SimpleNamespace
 
@@ -45,6 +46,29 @@ async def _wage_change(client, H, emp_id):
     assert r.status_code == 200, r.text
 
 
+def _has_wage(siem: str) -> bool:
+    """Is the test wage (31.5) anywhere in a SIEM export, other than inside a line's timestamp?
+    A raw substring check is flaky: a ts such as "...T11:48:31.593225" contains "31.5"."""
+    for line in siem.splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        row.pop("ts", None)
+        if re.search(r"(?<![\d.])31\.5(?![\d])", json.dumps(row)):
+            return True
+    return False
+
+
+def test_has_wage_ignores_timestamps():
+    stamp = json.dumps({"ts": "2026-12-11T11:48:31.593225", "action": "auth.login", "diff": {"ip": "127.0.0.1"}})
+    hidden = json.dumps({"ts": "2026-12-11T10:00:00", "diff": {"wage_value": {"hidden": True}}})
+    shown = json.dumps({"ts": "2026-12-11T10:00:00", "diff": {"wage_value": 31.5}})
+    near = json.dumps({"ts": "2026-12-11T10:00:00", "diff": {"amount": 131.55}})
+    assert not _has_wage(f"{stamp}\n{hidden}\n")
+    assert not _has_wage(near)
+    assert _has_wage(f"{stamp}\n{shown}\n")
+
+
 def _wage_rows(items):
     return [i for i in items if i["entity_type"] == "employee" and "wage_value" in json.dumps(
         [i["before"], i["after"], i["diff"]])]
@@ -72,13 +96,13 @@ async def test_pay_hidden_without_the_right(client, db):
         blob = json.dumps([i["before"], i["after"], i["diff"]])
         assert "31.5" not in blob and '"hidden": true' in blob
     siem = (await client.get("/api/siem/audit.ndjson", headers=V)).text
-    assert "31.5" not in siem and '"pay_hidden":true' in siem
+    assert not _has_wage(siem) and '"pay_hidden":true' in siem
 
     r = await client.get("/api/compliance/audit?entity_type=employee", headers=P)
     rows = _wage_rows(r.json()["items"])
     assert rows and all(not i["pay_hidden"] for i in rows)
     assert any("31.5" in json.dumps([i["before"], i["after"], i["diff"]]) for i in rows)
-    assert "31.5" in (await client.get("/api/siem/audit.ndjson", headers=P)).text
+    assert _has_wage((await client.get("/api/siem/audit.ndjson", headers=P)).text)
     # the owner sees pay
     r = await client.get("/api/compliance/audit?entity_type=employee", headers=H)
     assert all(not i["pay_hidden"] for i in r.json()["items"])
