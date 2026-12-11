@@ -27,7 +27,7 @@ from typing import Any, Optional
 from fastapi import HTTPException
 from sqlalchemy import Date, and_, delete, func, not_, or_, select, update
 
-from backend.core.spreadsheet import safe_cell, unguard_cell
+from backend.core.spreadsheet import MAX_IMPORT_ROWS, safe_cell, unguard_cell  # noqa: F401 — MAX_IMPORT_ROWS: read by routers/imports
 from backend.models import (
     Category,
     Client,
@@ -592,7 +592,7 @@ class Services(Kind):
     key, sheet, noun, table = "services", "Services", "service", "services"
     access = ("can_edit_labors",)
     fields = [
-        F("id", "Tekly ID", "code", maxlen=64, in_template=False, synonyms=("tekly id", "record id"),
+        F("id", "Tekly ID", "code", maxlen=64, in_template=False, synonyms=("tekly id",),
           help="Filled in by Export. Keep it to update that exact record; leave it blank for a new one"),
         F("name", "Name", required=True, maxlen=300, synonyms=("service", "service name", "labor", "title"),
           help="Service or labour name", example="Screen replacement — iPhone 13"),
@@ -642,9 +642,9 @@ class Services(Kind):
         if row.target is not None:
             ctx.claim("service", row.target.id, row, row.label)
             if row.matched_on == "id" and rec.get("name") and rec["name"].strip().lower() != (row.target.name or "").strip().lower():
-                ctx.claim("service-name", rec["name"].lower(), row, f"Name {rec['name']}")
+                ctx.claim("service-name", rec["name"].strip().lower(), row, f"Name {rec['name']}")
         elif rec.get("name"):
-            ctx.claim("service-name", rec["name"].lower(), row, f"Name {rec['name']}")
+            ctx.claim("service-name", rec["name"].strip().lower(), row, f"Name {rec['name']}")
         if rec.get("barcode") and (row.target is None or C.code_key(rec["barcode"]) != C.code_key(row.target.barcode or "")):
             ctx.claim("barcode", C.code_key(rec["barcode"]), row, f"Barcode {rec['barcode']}")
         _plan_category(ctx, row)
@@ -753,7 +753,7 @@ class Assets(Kind):
     key, sheet, noun, table = "assets", "Assets", "asset", "devices"
     access = ("can_view_asset_info",)
     fields = [
-        F("id", "Tekly ID", "code", maxlen=64, in_template=False, synonyms=("tekly id", "record id"),
+        F("id", "Tekly ID", "code", maxlen=64, in_template=False, synonyms=("tekly id",),
           help="Filled in by Export. Keep it to update that exact record; leave it blank for a new one"),
         F("asset_type", "Type", maxlen=50, synonyms=("asset type", "device type", "kind", "category"),
           help="Device, Vehicle, Tool, … (blank = Device)", example="Device"),
@@ -1462,6 +1462,7 @@ async def template(db, org_id: str, kind_key: str, fmt: str) -> tuple[bytes, str
 # ── export (P2-21, P2-22): the import columns, filled in, with the Tekly ID ─────────────────────
 EXPORT_KINDS = ("services", "assets")
 CLIENT_INFO_PERM = "can_view_client_info"
+CLIENT_EXPORT_PERM = "can_export_clients"
 
 
 def _yes(v) -> str:
@@ -1475,7 +1476,9 @@ async def export_columns(db, current, kind_key: str) -> list[F]:
     (blank or missing cells never clear a value)."""
     kind = KINDS[kind_key]
     show_cost = await has_perm(db, current, getattr(kind, "cost_perm", COST_PERM))
-    show_owner = await has_perm(db, current, CLIENT_INFO_PERM)
+    # Owner contacts in a file are a client export: client details AND the client-export right
+    # (staff roles have the first, not the second).
+    show_owner = await has_perm(db, current, CLIENT_INFO_PERM) and await has_perm(db, current, CLIENT_EXPORT_PERM)
     cols = [kind.field("id")]
     for f in kind.fields:
         if not f.in_template or (f.cost and not show_cost):
@@ -1568,6 +1571,7 @@ async def export(db, current, kind_key: str, fmt: str) -> tuple[bytes, str, str,
         for i in text_cols:
             ws.cell(row=ws.max_row, column=i).number_format = "@"
     buf = io.BytesIO()
-    wb.save(buf)
+    import asyncio
+    await asyncio.to_thread(wb.save, buf)       # off the event loop, as the products export
     return (buf.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             f"tekly-{kind_key}-{stamp}.xlsx", len(rows))

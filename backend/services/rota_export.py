@@ -83,8 +83,8 @@ async def rota(db: AsyncSession, current: Employee, date_from: str, date_to: str
 
 async def _visible_people(db: AsyncSession, current: Employee) -> Optional[set]:
     """Whose time the caller may read: None for everyone in the shop, else a set of ids."""
-    from backend.routers.timeclock import _can_manage
-    if not await _can_manage(db, current):
+    from backend.services.timesheet_rules import can_manage
+    if not await can_manage(db, current):
         return {current.id}
     from backend.services.payroll_views import payroll_scope_ids
     ids = await payroll_scope_ids(db, current)
@@ -92,8 +92,11 @@ async def _visible_people(db: AsyncSession, current: Employee) -> Optional[set]:
 
 
 async def timesheet_days(db: AsyncSession, current: Employee, date_from: str, date_to: str) -> dict:
-    from backend.routers.timeclock import OT_DAILY_THRESHOLD_H, _emp_tz, _shop_day, _window
     from backend.services.dates import utc_to_wall
+    from backend.services.timesheet_rules import OT_DAILY_THRESHOLD_H
+    from backend.services.timesheet_rules import emp_tz as _emp_tz
+    from backend.services.timesheet_rules import shop_day as _shop_day
+    from backend.services.timesheet_rules import window as _window
     df, dt = parse_range(date_from, date_to)
     ids = await _visible_people(db, current)
     q = select(Employee).where(Employee.org_id == current.org_id)

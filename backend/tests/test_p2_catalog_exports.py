@@ -326,7 +326,8 @@ async def test_assets_export_shows_only_owner_contacts_the_role_may_see(client, 
     H, org = await _shop(client)
     a, b = await _seed_assets(db, org)
     staff = await _staff(client, db, org, {"can_view_asset_info": True, "can_view_client_info": True,
-                                           "can_manage_inventory": True}, contact_scope="own")
+                                           "can_export_clients": True, "can_manage_inventory": True},
+                         contact_scope="own")
     rows = _sheet((await _export(client, staff, "assets")).content)
     assert "Owner phone" in rows[0]
     assert all("+15550100" not in str(v) and "dana@x.dev" not in str(v) for r in rows for v in r if v is not None)
@@ -393,3 +394,51 @@ async def test_an_export_is_a_run_in_the_activity_log(client, db):
     assert (await client.post(f"/api/bulk-runs/{items[0]['id']}/undo", headers=H)).status_code in (400, 409)
     H2, _ = await _shop(client)
     assert (await client.get("/api/bulk-runs", headers=H2)).json()["items"] == []
+
+
+async def test_a_default_technician_gets_no_owner_contacts(client, db):
+    """Owner phone/email in a file is a client export: it needs the client-export right too, which
+    the default technician (Specialist) role doesn't have."""
+    from backend.services.permissions import new_role_permissions
+    H, org = await _shop(client)
+    await _seed_assets(db, org)
+    tech = await _staff(client, db, org, new_role_permissions("Specialist"))
+    rows = _sheet((await _export(client, tech, "assets")).content)
+    assert "Owner phone" not in rows[0] and "Owner email" not in rows[0]
+    assert all("+15550100" not in str(v) and "dana@x.dev" not in str(v) for r in rows for v in r if v is not None)
+    # with the right (and client details) they're there
+    seer = await _staff(client, db, org, {"can_view_asset_info": True, "can_view_client_info": True,
+                                          "can_export_clients": True})
+    assert "Owner phone" in _sheet((await _export(client, seer, "assets")).content)[0]
+
+
+async def test_record_id_columns_from_other_systems_are_not_tekly_ids(client, db):
+    H, org = await _shop(client)
+    data = _xlsx([["Record ID", "Name", "Price"], ["10023", "Screen fit", 80]])
+    r = await client.post("/api/imports/parse", headers=H, params={"kind": "services"},
+                          files={"file": ("other.xlsx", data, "application/octet-stream")})
+    assert r.status_code == 200, r.text
+    assert "id" not in [v for v in (r.json()["suggested"] or {}).values()]
+    out = await _reimport(client, H, "services", data)
+    assert out.status_code == 200, out.text
+    assert out.json()["created"] == 1
+
+
+async def test_service_name_claims_ignore_case_and_spaces(client, db):
+    H, org = await _shop(client)
+    s1 = await _service(client, H, name="Screen fit")
+    plan = {"headers": ["Tekly ID", "Name"], "rows": [[s1, "Glass Fit "], ["", " glass fit"]],
+            "mapping": {"Tekly ID": "id", "Name": "name"}, "options": {}, "file_name": "x.xlsx"}
+    out = (await client.post("/api/imports/services/preview", headers=H, json=plan)).json()
+    assert [x["action"] for x in out["rows"]].count("error") == 1
+
+
+async def test_export_warns_when_it_has_more_rows_than_an_import_reads(client, db, monkeypatch):
+    from backend.services import importer
+    H, org = await _shop(client)
+    await _service(client, H, name="A")
+    await _service(client, H, name="B")
+    assert "x-export-warning" not in (await _export(client, H, "services")).headers
+    monkeypatch.setattr(importer, "MAX_IMPORT_ROWS", 1)
+    r = await _export(client, H, "services")
+    assert "1" in r.headers["x-export-warning"] and len(_sheet(r.content)) == 3   # nothing cut off

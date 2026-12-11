@@ -171,11 +171,24 @@ async def timesheet_days(
     current: Employee = Depends(get_current_employee),
 ):
     """Worked time per person per day (print view, or format=csv to download). Your own days always;
-    anyone else's with payroll rights, inside the role's payroll scope. No pay or cost figures."""
+    anyone else's with payroll rights, inside the role's payroll scope. A CSV with anyone else's days
+    also needs can_export_payroll and is logged as an export. No pay or cost figures."""
     from backend.services import rota_export
     data = await rota_export.timesheet_days(db, current, date_from, date_to)
     if format == "csv":
+        others = {x["employee_id"] for x in data["rows"] + data["totals"]} - {current.id}
+        if others:
+            # Other people's time as a file is a payroll export: its own right (as the labour
+            # reports), an activity row and the owner's alert. Your own time needs neither.
+            from backend.services.auth import assert_perm
+            await assert_perm(db, current, "can_export_payroll")
+        body = rota_export.timesheet_csv(data)
+        if others:
+            from backend.services.whole_export import logged_export
+            await logged_export(db, current, action="timesheet.export", entity_type="timesheet",
+                                what=f"timesheet {data['date_from']} to {data['date_to']}",
+                                counts={"timesheet days": len(data["rows"])})
         name = f"timesheet-{data['date_from']}-to-{data['date_to']}.csv"
-        return Response(rota_export.timesheet_csv(data), media_type="text/csv",
+        return Response(body, media_type="text/csv",
                         headers={"Content-Disposition": f'attachment; filename="{name}"'})
     return data

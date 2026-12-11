@@ -474,3 +474,19 @@ async def test_api_treats_deleted_tasks_as_gone(client, db):
     assert r.status_code == 404
     row = (await db.execute(select(Task).where(Task.id == t["id"]))).scalar_one()
     assert row.title == "binned" and row.status == "todo"
+
+
+@pytest.mark.asyncio
+async def test_task_webhooks_leave_out_the_free_text_description(client, db):
+    """Endpoints on "*" get task events too: the description (free text, may hold customer details)
+    stays out of the payload; an integration reads it with tasks:read."""
+    H, org = await _register(client)
+    await _hook(db, org)
+    R = await _key(client, H, ["tasks:read"])
+    t = (await client.post("/api/tasks", json={"title": "Call", "description": "Customer PIN 1234"},
+                           headers=H)).json()
+    evs = await _events(db, org)
+    assert evs and all("description" not in d for _, d in evs)
+    assert not any("1234" in json.dumps(d) for _, d in evs)
+    got = (await client.get(f"/api/v2/tasks/{t['id']}", headers=R)).json()["data"]
+    assert got["description"] == "Customer PIN 1234"

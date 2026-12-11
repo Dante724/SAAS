@@ -170,3 +170,36 @@ async def test_timesheet_days_stay_in_the_shop(client, db):
     r = (await client.get(f"/api/schedules/timesheet-days?date_from={D0}&date_to={D0}", headers=H)).json()
     assert r["rows"] == []
     assert (await db.execute(select(TimeEntry).where(TimeEntry.org_id == org2))).scalars().all()
+
+
+async def _export_rows(db, org):
+    from backend.models import AuditLog
+    return (await db.execute(select(AuditLog).where(AuditLog.org_id == org,
+                                                    AuditLog.action == "timesheet.export"))).scalars().all()
+
+
+async def test_timesheet_csv_of_others_needs_the_payroll_export_right_and_is_logged(client, db):
+    """Downloading other people's time is a payroll export: its own right (as the labour reports)
+    and an activity row. The print view keeps the screen's rule."""
+    H, org, _ = await _shop(client)
+    SH, ann = await _person(client, db, org, "Ann")
+    _, bob = await _person(client, db, org, "Bob")
+    MH, _m = await _person(client, db, org, "Manager", {"can_manage_payroll": True},
+                           payroll_scope="selected", payroll_employee_ids=[bob.id])
+    XH, _x = await _person(client, db, org, "Exporter", {"can_manage_payroll": True, "can_export_payroll": True},
+                           payroll_scope="selected", payroll_employee_ids=[bob.id])
+    await _seed(db, org, ann.id, bob.id)
+    q = f"date_from={D0}&date_to={D0 + timedelta(days=6)}"
+    assert (await client.get(f"/api/schedules/timesheet-days?{q}", headers=MH)).status_code == 200   # print view
+    assert (await client.get(f"/api/schedules/timesheet-days?{q}&format=csv", headers=MH)).status_code == 403
+    assert await _export_rows(db, org) == []
+    r = await client.get(f"/api/schedules/timesheet-days?{q}&format=csv", headers=XH)
+    assert r.status_code == 200, r.text
+    rows = await _export_rows(db, org)
+    assert len(rows) == 1 and rows[0].actor_id == _x.id
+    # your own time is yours to download: no right needed, nothing logged
+    assert (await client.get(f"/api/schedules/timesheet-days?{q}&format=csv", headers=SH)).status_code == 200
+    assert len(await _export_rows(db, org)) == 1
+    # the owner may, and it's logged
+    assert (await client.get(f"/api/schedules/timesheet-days?{q}&format=csv", headers=H)).status_code == 200
+    assert len(await _export_rows(db, org)) == 2

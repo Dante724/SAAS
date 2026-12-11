@@ -502,9 +502,18 @@ def task_data(t: Task) -> dict:
             "created_at": _iso(t.created_at), "updated_at": _iso(t.updated_at)}
 
 
+def webhook_data(t: Task) -> dict:
+    """The task as webhooks send it: the API's task object without the free-text description.
+    Endpoints on "*" get task events too, and a description can hold customer details; an
+    integration that needs it reads the task with tasks:read."""
+    data = task_data(t)
+    data.pop("description", None)
+    return data
+
+
 async def _emit(db: AsyncSession, t: Task, event: str, **extra) -> None:
     from backend.services.webhooks import emit_event
-    await emit_event(db, t.org_id, event, {**task_data(t), **extra})
+    await emit_event(db, t.org_id, event, {**webhook_data(t), **extra})
 
 
 async def emit_created(db: AsyncSession, t: Task) -> None:
@@ -531,7 +540,9 @@ async def _overdue_already_sent(db: AsyncSession, t: Task) -> bool:
 
     The sweep's claim is re-armed when someone joins a late task, so they get their own staff
     alert; the integration has already heard about this lateness and must not hear it twice.
-    The outbox is the record: rows for this task queued since it fell due, with the same due_at."""
+    The outbox is the record: rows for this task queued since it fell due, with the same due_at.
+    No code prunes webhook_deliveries; if a retention job is ever added, move this to a marker
+    column on tasks (it needs a migration, which this change avoids)."""
     import json
 
     from backend.models import WebhookDelivery

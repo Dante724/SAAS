@@ -8,6 +8,12 @@
 - **Task webhooks**: [`task.created`, `task.assigned`, `task.status_changed`, `task.completed` and `task.overdue`](06-events.md#task-events), for tasks made in the app, through the API, from Tekly Go or by automations.
 - **Invoices by job**: [`GET /api/v2/invoices?order_id=`](10-api-v2.md#get-invoices) lists the invoices that bill a work order, including invoices that bill several jobs.
 
+### Heads-up for webhook endpoints subscribed to `*`
+
+Endpoints subscribed to **all events** (`*`) start receiving the five `task.*` events. If your handler
+rejects or alerts on unknown event names, add them or subscribe to a list instead. Task payloads leave
+out the free-text `description`; read it with `GET /api/v2/tasks/{id}` (scope `tasks:read`).
+
 ## 2026-10-26: API v2 records: lookups, contact search, work orders and invoices
 
 Integrations no longer need to read ids off existing records or keep their own copy of who's a customer. [API v2](10-api-v2.md) can now look up locations and employees, find a contact by phone or email, update a work order and move it through the shop's statuses, and read invoices with their lines and payments.

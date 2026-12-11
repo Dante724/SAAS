@@ -93,7 +93,13 @@ async def export(kind: str, fmt: str = Query("xlsx", pattern="^(xlsx|csv)$"),
     db.add(BulkRun(org_id=current.org_id, actor_id=current.id, kind="export", status="done", entity_type=noun,
                    action="export", value=fmt, total_count=n, done_count=n, undoable=False))
     await logged_export(db, current, action=f"{noun}.export", entity_type=noun, what=kind, counts={kind: n})
-    return Response(body, media_type=mime, headers={"Content-Disposition": f'attachment; filename="{name}"'})
+    headers = {"Content-Disposition": f'attachment; filename="{name}"'}
+    if n > importer.MAX_IMPORT_ROWS:
+        # Nothing is cut off, but the import centre reads at most MAX_IMPORT_ROWS rows per file:
+        # say so, so a re-import is split rather than half-applied.
+        headers["X-Export-Warning"] = (f"{n} rows: the import centre reads at most {importer.MAX_IMPORT_ROWS} "
+                                       "per file. Split the file before importing it back.")
+    return Response(body, media_type=mime, headers=headers)
 
 
 @router.post("/parse")

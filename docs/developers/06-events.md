@@ -465,7 +465,9 @@ The payload never has cost fields. Read the product with `GET /api/v2/products/{
 ## Task events
 
 `task.created`, `task.assigned`, `task.status_changed`, `task.completed` and `task.overdue` carry the
-[task object](10-api-v2.md#the-task-object). They are sent from the one place tasks change, so a task
+[task object](10-api-v2.md#the-task-object) **without `description`**: it's free text and can hold
+customer details, so read it with [`GET /api/v2/tasks/{id}`](10-api-v2.md#tasks) (scope `tasks:read`)
+when you need it. They are sent from the one place tasks change, so a task
 made or changed in the app, through [API v2](10-api-v2.md#tasks), from Tekly Go or by an automation
 sends the same events, each once.
 
@@ -479,7 +481,7 @@ sends the same events, each once.
 
 ```json
 {
-  "id": "3b1e…", "title": "Order iPhone 14 screen", "description": null, "status": "in_progress",
+  "id": "3b1e…", "title": "Order iPhone 14 screen", "status": "in_progress",
   "priority": 2, "assigned_to_id": "e7a0…", "assignee_ids": ["e7a0…"], "created_by_id": "c19f…",
   "order_id": "a83d5f2c-…", "client_id": null, "lead_id": null, "location_id": "1d2e…",
   "parent_task_id": null, "due_at": "2026-10-27T17:00:00Z", "completed_at": null,
