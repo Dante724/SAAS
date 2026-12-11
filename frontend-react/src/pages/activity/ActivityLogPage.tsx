@@ -4,8 +4,10 @@ import Button from "../../components/Button";
 import EmptyState from "../../components/EmptyState";
 import Shell, { M } from "../../components/Shell";
 import { loadFailed, showNotice } from "../../lib/notice";
+import AllChanges from "./AllChanges";
 
-// P2-01: the Activity log of bulk changes. One row per run ("Changed status to Ready on 38 work
+// The one Activity log: bulk changes (with Undo) on top, then All changes (every change to every
+// record, which used to be a report in Reports). P2-01: the Activity log of bulk changes. One row per run ("Changed status to Ready on 38 work
 // orders"), a link that shows the rows it changed, and Undo while the 24-hour window is open.
 // Everyone sees their own runs; people who may manage settings see the whole shop's.
 
@@ -19,6 +21,8 @@ type Row = {
   entity_id: string; label: string; client_name?: string | null; old_label?: string | null; new_label?: string | null;
   outcome: "done" | "skipped"; reason?: string | null; undo_outcome?: string | null; undo_reason?: string | null;
 };
+
+const FIRST = 5;   // bulk changes shown before "Show all"
 
 const when = (iso: string | null) => {
   if (!iso) return "";
@@ -36,6 +40,7 @@ export default function ActivityLogPage() {
   const [runs, setRuns] = useState<Run[] | null>(null);
   const [open, setOpen] = useState<Record<string, Row[] | "loading">>({});
   const [busy, setBusy] = useState<string | null>(null);
+  const [allRuns, setAllRuns] = useState(false);
 
   const load = () => api.get<{ items: Run[] }>("/bulk-runs?limit=100").then((r) => setRuns(r.items || [])).catch((e) => { setRuns([]); loadFailed("the activity log")(e); });
   useEffect(() => { load(); }, []);
@@ -71,7 +76,7 @@ export default function ActivityLogPage() {
           {runs && runs.length === 0 && <EmptyState size="section" icon={<M n="history" c="text-lg" />} title="No bulk changes yet." />}
           {runs && runs.length > 0 && (
             <ul className="divide-y divide-slate-100" aria-label="Bulk changes">
-              {runs.map((r) => {
+              {(allRuns ? runs : runs.slice(0, FIRST)).map((r) => {
                 const rows = open[r.id];
                 return (
                   <li key={r.id} className="px-5 py-3.5" data-testid="run">
@@ -124,7 +129,15 @@ export default function ActivityLogPage() {
               })}
             </ul>
           )}
+          {runs && runs.length > FIRST && (
+            <div className="px-5 py-3 border-t border-slate-100">
+              <button type="button" onClick={() => setAllRuns((v) => !v)} aria-expanded={allRuns} className="text-xs font-semibold text-primary hover:underline">
+                {allRuns ? "Show fewer" : `Show all ${runs.length} bulk changes`}
+              </button>
+            </div>
+          )}
         </div>
+        <AllChanges />
       </div>
     </Shell>
   );

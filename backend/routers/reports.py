@@ -1420,11 +1420,18 @@ REPORTS = {
 }
 
 
+# Reports that still run and export (their links keep working) but live on another screen, not in
+# the Reports list: the activity log is the "All changes" part of the menu's Activity log page.
+NOT_IN_CATALOG = {"activity_log"}
+
+
 @router.get("/catalog")
 async def report_catalog(current: Employee = Depends(get_current_employee)):
     """List available reports grouped by tab."""
     tabs = {}
     for key, (tab, title, _) in REPORTS.items():
+        if key in NOT_IN_CATALOG:
+            continue
         tabs.setdefault(tab, []).append({"key": key, "title": title})
     return {"tabs": [{"name": t, "reports": r} for t, r in tabs.items()]}
 
