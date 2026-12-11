@@ -152,10 +152,23 @@ async def test_a_shop_east_of_utc_gets_only_its_own_months_spend(tenant, db):
 
 async def test_spend_with_no_jobs_still_shows(client, tenant):
     r = await client.post("/api/marketing/spend", headers=tenant,
-                          json={"month": now_utc().strftime("%Y-%m"), "source": "Radio", "amount": 300})
+                          json={"month": now_utc().strftime("%Y-%m"), "source": "Website", "amount": 300})
     assert r.status_code == 201
-    radio = _src(await _report(client, tenant), "Radio")
+    radio = _src(await _report(client, tenant), "Website")
     assert (radio["jobs"], radio["spend"], radio["cost_per_job"]) == (0, 300, None)
+
+
+async def test_spend_is_for_one_of_the_shops_lead_sources(client, tenant):
+    month = now_utc().strftime("%Y-%m")
+    bad = await client.post("/api/marketing/spend", headers=tenant, json={"month": month, "source": "Yelpp", "amount": 5})
+    assert bad.status_code == 422 and bad.json()["detail"] == "Pick a source from your Lead sources list"
+    ok = await client.post("/api/marketing/spend", headers=tenant, json={"month": month, "source": "google MAPS", "amount": 5})
+    assert ok.status_code == 201 and ok.json()["source"] == "Google Maps"          # the list's spelling
+    await client.get("/api/directories", headers=tenant)
+    did = (await client.get("/api/directories/by-key/lead_source/items", headers=tenant)).json()["directory_id"]
+    await client.post(f"/api/directories/{did}/items", json={"value": "Radio"}, headers=tenant)
+    assert (await client.post("/api/marketing/spend", headers=tenant,
+                              json={"month": month, "source": "Radio", "amount": 5})).status_code == 201
 
 
 async def test_spend_is_checked_and_can_be_deleted(client, tenant):

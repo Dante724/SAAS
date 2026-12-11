@@ -194,7 +194,13 @@ async def add_spend(data: SpendIn, db: AsyncSession = Depends(get_db),
         month = _date(y, m, 1)
     except ValueError:
         raise HTTPException(422, "Use a month like 2026-11")
-    row = MarketingSpend(org_id=current.org_id, month=month, source=data.source.strip(),
+    # one of the shop's Lead sources, spelled the list's way: a typo would make its own report row
+    from backend.routers.directories import DEFAULT_ITEMS
+    sources = await mk.list_values(db, current.org_id, "lead_source") or DEFAULT_ITEMS["lead_source"]
+    source = mk._match(data.source.strip(), sources)
+    if not source:
+        raise HTTPException(422, "Pick a source from your Lead sources list")
+    row = MarketingSpend(org_id=current.org_id, month=month, source=source,
                          campaign=(data.campaign or "").strip() or None, amount=Decimal(str(round(data.amount, 2))),
                          note=(data.note or "").strip() or None, created_by_id=current.id)
     db.add(row)
