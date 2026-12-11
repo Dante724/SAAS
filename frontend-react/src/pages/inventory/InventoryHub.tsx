@@ -16,6 +16,8 @@ import InventoryDrawer, { DrawerKind } from "./InventoryDrawer";
 import PODrawer from "./PODrawer";
 import NewPODrawer from "./NewPODrawer";
 import PurchasingCockpit from "./PurchasingCockpit";
+import MergeProductsDialog from "./MergeProductsDialog";
+import { NOT_DRAFT_REASON, isDraftPO, poMergeBlock } from "./poMerge";
 import BinsPanel from "./BinsPanel";
 import BinScanField, { ScannedBin } from "../../components/BinScanField";
 import StocktakeDrawer from "./StocktakeDrawer";
@@ -64,6 +66,7 @@ const sentence = (s?: string | null) => { const h = humanize(s).toLowerCase(); r
 const dayOf = (v?: string | null) => (!v ? "" : v.length <= 10 ? fmtDay(v) : fmtServerTime(v, { month: "short", day: "numeric", year: "numeric" }));
 // Bulk-bar buttons: compact ghost buttons; Archive reads as danger without shouting.
 const EXPORT_PRODUCTS = "Export products", DELETE_PRODUCTS = "Delete products", MANAGE_INVENTORY = "Manage inventory";
+const MERGE_PRODUCTS = "Merge duplicate products", CREATE_POS = "Create purchase orders";
 // Greyed, they look like every other disabled button (Button.tsx): neutral grey, not faded pink.
 const bulkBtn = buttonClass("secondary", "sm", "gap-1");
 const bulkDanger = buttonClass("danger", "sm", "gap-1");
@@ -182,6 +185,10 @@ export default function InventoryHub() {
   }
   const labelSelCount = labelMode === "asset" ? asel.size : psel.size;
   const [pBusy, setPBusy] = useState(false);
+  const [mergeOpen, setMergeOpen] = useState(false);              // P2-06: merge the selected products
+  const [mergedMsg, setMergedMsg] = useState<string | null>(null);
+  const [posel, setPosel] = useState<Set<string>>(new Set());    // P2-06: draft POs picked to merge
+  const [poBusy, setPoBusy] = useState(false);
   const [action, setAction] = useState<null | { kind: "transfer" | "stocktake" | "write-off" | "return" | "conversion" }>(null);
   const [stk, setStk] = useState<null | { id?: string }>(null);
   const [conv, setConv] = useState(false);
@@ -323,6 +330,19 @@ export default function InventoryHub() {
   function pToggle(id: string) { const n = new Set(psel); n.has(id) ? n.delete(id) : n.add(id); setPsel(n); }
   function pToggleAll() { const ids = shownProducts.map((p) => p.id); setPsel(ids.every((id) => psel.has(id)) ? new Set() : new Set(ids)); }
   function pClear() { setPsel(new Set()); }
+  // P2-06: merge the picked draft POs into the oldest one (one transaction on the server)
+  async function mergePOs(chosen: PO[]) {
+    const nums = chosen.map((p) => p.po_number).filter(Boolean).join(", ");
+    if (!(await confirmDialog(`Merge ${nums} into one draft? Lines move into the oldest draft; the others are marked grouped.`, { title: `Merge ${chosen.length} draft POs?`, confirmLabel: "Merge POs" }))) return;
+    setPoBusy(true);
+    try {
+      const r = await api.post<{ po_number: string; merged: string[] }>("/inventory/po/merge", { po_ids: chosen.map((p) => p.id) });
+      setPosel(new Set());
+      api.get<{ items: PO[] }>("/inventory/po").then((x) => setPos(x.items || [])).catch(loadFailed("purchase orders"));
+      await alertDialog(`${r.merged.join(", ")} ${r.merged.length === 1 ? "was" : "were"} merged into ${r.po_number}.`, "POs merged");
+    } catch (e: any) { await alertDialog(e.message || "Couldn't merge these POs. Nothing was changed."); }
+    finally { setPoBusy(false); }
+  }
   async function pBulk(act: "delete" | "price", extra: any = {}) {
     setPBusy(true);
     try {
@@ -380,6 +400,7 @@ export default function InventoryHub() {
     finally { setPBusy(false); }
   }
   const canExportProducts = can("can_export_products"), canArchiveProducts = can("can_delete_products");
+  const canMergeProducts = can("can_merge_products"), canCreatePOs = can("can_create_purchase_orders");
   // Stock postings and write-offs need "Manage inventory" on the server. Without it the menu item
   // is greyed, with the reason as a visible line under it (and the full sentence on hover).
   const canManageInventory = can("can_manage_inventory");
@@ -391,6 +412,7 @@ export default function InventoryHub() {
     ...(canManageInventory ? [] : [{ name: MANAGE_INVENTORY, what: ["Adjust qty", "Adjust price", "Add barcodes", "Archive"] }]),
     ...(canExportProducts ? [] : [{ name: EXPORT_PRODUCTS, what: ["Export"] }]),
     ...(canArchiveProducts ? [] : [{ name: DELETE_PRODUCTS, what: ["Archive"] }]),
+    ...(canMergeProducts ? [] : [{ name: MERGE_PRODUCTS, what: ["Merge"] }]),
   ];
   const stockItem = (icon: string, label: string, open: () => void) => (
     <button onClick={() => { setStockMenu(false); open(); }} disabled={!canManageInventory} title={canManageInventory ? undefined : needsPermission(MANAGE_INVENTORY)}
@@ -560,12 +582,22 @@ export default function InventoryHub() {
               <button aria-label="Compact" onClick={() => setDens("compact")} className={`p-1.5 rounded-md ${density === "compact" ? "bg-primary/10 text-primary" : "text-ink-tertiary hover:text-ink-secondary"}`} title="Compact"><M n="density_small" c="text-base" /></button>
             </div>
           </div>
+          {mergedMsg && (
+            <div role="status" className="bg-emerald-50 rounded-xl border border-emerald-200 px-4 py-2.5 mb-4 flex items-center gap-2 text-xs font-semibold">
+              <M n="check_circle" c="text-sm text-emerald-600" /><span className="text-emerald-800">{mergedMsg}</span>
+              <div className="flex-1" />
+              <button aria-label="Close" onClick={() => setMergedMsg(null)} className="px-2 py-1.5 rounded-lg hover:bg-emerald-100 text-emerald-700"><M n="close" c="text-sm" /></button>
+            </div>
+          )}
           {psel.size > 0 && (
             <div className="bg-primary/5 rounded-xl border border-primary/30 px-4 py-2.5 mb-4 flex flex-wrap items-center gap-2 text-xs font-semibold">
               <span className="text-primary mr-1">{psel.size} selected</span>
               <button onClick={() => openLabelDlg("product")} disabled={pBusy} className={bulkBtn}><M n="print" c="text-sm" />Print labels</button>
               <button onClick={() => setBulkAdj(true)} disabled={pBusy || !canManageInventory} title={noManage} className={bulkBtn}><M n="tune" c="text-sm" />Adjust qty</button>
               <button onClick={pMarkup} disabled={pBusy || !canManageInventory} title={noManage} className={bulkBtn}><M n="percent" c="text-sm" />Adjust price</button>
+              <button onClick={() => setMergeOpen(true)} disabled={pBusy || psel.size < 2 || psel.size > 10 || !canMergeProducts}
+                title={!canMergeProducts ? needsPermission(MERGE_PRODUCTS) : psel.size < 2 ? "Select two or more products to merge them" : psel.size > 10 ? "Merge up to 10 products at once" : "Merge duplicates into one product"}
+                className={bulkBtn}><M n="merge" c="text-sm" />Merge</button>
               <MoreMenu align="start" label="More bulk actions" items={[
                 { label: "Export", icon: "download", onClick: pExport, disabled: pBusy || !canExportProducts, title: canExportProducts ? undefined : needsPermission(EXPORT_PRODUCTS), note: canExportProducts ? undefined : needsPermissionShort(EXPORT_PRODUCTS) },
                 { label: "Add barcodes", icon: "barcode", onClick: () => pAddBarcodes(true), disabled: pBusy || !canManageInventory, title: noManage, note: canManageInventory ? undefined : needsPermissionShort(MANAGE_INVENTORY) },
@@ -712,22 +744,42 @@ export default function InventoryHub() {
         {/* PURCHASE ORDERS */}
         {tab === "purchase-orders" && (<>
           <div className="flex items-center gap-3 mb-5 flex-wrap"><button onClick={() => setNewPo(true)} className={primaryBtn}><M n="add" c="text-sm" />New purchase order</button><button onClick={() => setReorderOpen(true)} className={ghostBtn} title="Suggest POs for products below minimum stock"><M n="sync_alt" c="text-sm text-ink-tertiary" />Reorder suggestions</button><button onClick={() => setCockpitOpen(true)} className={ghostBtn} title="What needs attention: overdue, arriving, recost, invoices, low stock"><M n="target" c="text-sm text-ink-tertiary" />Cockpit</button>{searchBar("Search purchase orders, supplier, PO#…", poQ, (v) => { setPoQ(v); setSecPage(1); })}</div>
+          {posel.size > 0 && (() => {
+            const chosen = (pos || []).filter((po) => posel.has(po.id));
+            const why = !canCreatePOs ? needsPermission(CREATE_POS) : poMergeBlock(chosen);
+            return (<>
+              <div className="bg-primary/5 rounded-xl border border-primary/30 px-4 py-2.5 mb-4 flex flex-wrap items-center gap-2 text-xs font-semibold" data-testid="po-merge-bar">
+                <span className="text-primary mr-1">{posel.size} selected</span>
+                <button onClick={() => mergePOs(chosen)} disabled={poBusy || !!why} title={why || undefined} className={bulkBtn}><M n="merge" c="text-sm" />{poBusy ? "Merging…" : "Merge POs"}</button>
+                <div className="flex-1" />
+                <button aria-label="Clear selection" onClick={() => setPosel(new Set())} className="px-2 py-1.5 rounded-lg hover:bg-slate-200/60 text-ink-tertiary"><M n="close" c="text-sm" /></button>
+              </div>
+              {why && <LockNote testId="po-merge-why" className="mb-4">{why}</LockNote>}
+            </>);
+          })()}
           <div className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden">
             <div className="overflow-x-auto">
             <table className="w-full min-w-[720px] text-left border-collapse">
               <thead><tr className={theadRowClass}>
-                <th className="py-3.5 pl-5 px-3">PO number</th><th className="py-3.5 px-3">Supplier</th><th className="py-3.5 px-3">Expected</th><th className="py-3.5 px-3 text-right">Total ({currencySymbol()})</th><th className="py-3.5 px-3 text-center">Status</th><th className="py-3.5 pr-5 pl-2 w-12"><span className="sr-only">Print</span></th>
+                <th className="py-3.5 pl-5 pr-1 w-8"><span className="sr-only">Select draft POs to merge</span></th>
+                <th className="py-3.5 pl-2 px-3">PO number</th><th className="py-3.5 px-3">Supplier</th><th className="py-3.5 px-3">Expected</th><th className="py-3.5 px-3 text-right">Total ({currencySymbol()})</th><th className="py-3.5 px-3 text-center">Status</th><th className="py-3.5 pr-5 pl-2 w-12"><span className="sr-only">Print</span></th>
               </tr></thead>
               <tbody className="divide-y divide-slate-100 text-xs">
-                {!pos && <SkeletonRows cols={6} />}
-                {pos?.length === 0 && <TableEmpty cols={6} icon={<M n="local_shipping" c="text-lg" />} title="No purchase orders yet." />}
-                {!!pos?.length && shownPos.length === 0 && <tr><td colSpan={6} className="py-6 px-5 text-ink-tertiary">No purchase orders match "{poQ.trim()}".</td></tr>}
+                {!pos && <SkeletonRows cols={7} />}
+                {pos?.length === 0 && <TableEmpty cols={7} icon={<M n="local_shipping" c="text-lg" />} title="No purchase orders yet." />}
+                {!!pos?.length && shownPos.length === 0 && <tr><td colSpan={7} className="py-6 px-5 text-ink-tertiary">No purchase orders match "{poQ.trim()}".</td></tr>}
                 {pagePos.map((po) => {
                   const st = (po.status || "draft").toLowerCase();
                   const cls = st === "received" ? "bg-emerald-50 text-emerald-700 border-emerald-200/60" : st === "partial" || st === "ordered" ? "bg-amber-50 text-amber-700 border-amber-200/60" : "bg-slate-100 text-slate-600 border-slate-200";
                   return (
-                    <tr key={po.id} {...clickableRow(() => setPoOpen(po.id))} className="hover:bg-slate-50 transition-colors cursor-pointer">
-                      <td className="py-3.5 pl-5 px-3 font-mono font-semibold text-primary">{po.po_number || po.id}</td>
+                    <tr key={po.id} {...clickableRow(() => setPoOpen(po.id))} className={`hover:bg-slate-50 transition-colors cursor-pointer ${posel.has(po.id) ? "bg-primary/5" : ""}`}>
+                      <td className="py-3.5 pl-5 pr-1" onClick={(e) => e.stopPropagation()}>
+                        <input type="checkbox" aria-label={`Select ${po.po_number || "PO"} to merge`} checked={posel.has(po.id)} disabled={!isDraftPO(po)}
+                          title={isDraftPO(po) ? undefined : NOT_DRAFT_REASON}
+                          onChange={() => setPosel((s) => { const n = new Set(s); n.has(po.id) ? n.delete(po.id) : n.add(po.id); return n; })}
+                          className="w-4 h-4 rounded border-slate-300 accent-primary cursor-pointer disabled:cursor-not-allowed disabled:opacity-40" />
+                      </td>
+                      <td className="py-3.5 pl-2 px-3 font-mono font-semibold text-primary">{po.po_number || po.id}</td>
                       <td className="py-3.5 px-3 font-semibold text-ink-primary">{supName[po.supplier_id || ""] || ""}</td>
                       <td className="py-3.5 px-3 text-ink-secondary">{po.expected_at ? fmtDay(po.expected_at) : ""}</td>
                       <td className="py-3.5 px-3 text-right tabular-nums font-semibold text-ink-primary">{money(po.total)}</td>
@@ -811,6 +863,10 @@ export default function InventoryHub() {
         onClose={() => setStk(null)}
         onDone={() => { setStk(null); setAuditRows((s) => ({ ...s, "stock-takes": undefined as any })); loadProducts(); setTab("stock-takes"); }} />}
       {conv && <ConversionModal onClose={() => setConv(false)} onDone={() => { setConv(false); setAuditRows((s) => ({ ...s, conversions: undefined as any })); loadProducts(); setTab("conversions"); }} />}
+      {mergeOpen && <MergeProductsDialog
+        products={(products || []).filter((p) => psel.has(p.id)).map((p) => ({ id: p.id, name: p.name || "Product", sku: p.sku }))}
+        onClose={() => setMergeOpen(false)}
+        onMerged={(name, n) => { setMergeOpen(false); pClear(); loadProducts(); setMergedMsg(`Merged ${n} product${n === 1 ? "" : "s"} into ${name}.`); }} />}
       {reorderOpen && <ReorderModal onClose={() => setReorderOpen(false)} onCreated={() => { setReorderOpen(false); setPos(null); setTab("purchase-orders"); }} />}
       {cockpitOpen && <PurchasingCockpit onClose={() => setCockpitOpen(false)} onOpenPO={(id) => { setCockpitOpen(false); setPoOpen(id); }} onReorder={() => { setCockpitOpen(false); setReorderOpen(true); }} />}
       {postingOpen && <PostingModal products={products || []} onClose={() => setPostingOpen(false)} onDone={() => { setPostingOpen(false); loadProducts(); setAuditRows((s) => ({ ...s, postings: undefined as any })); setTab("postings"); }} />}
@@ -1004,6 +1060,7 @@ function ConversionModal({ onClose, onDone }: { onClose: () => void; onDone: () 
 }
 
 /* ── Reorder suggestions — min-stock list + velocity forecast → one-click draft POs ── */
+export const NO_SUPPLIER_REASON = "No default supplier. Set one on the product to reorder it here.";
 // F19: both lists need "Manage inventory". Without it the panel stays, and its table says why.
 export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCreated?: () => void }) {
   const [mode, setMode] = useState<"forecast" | "min">("forecast");
@@ -1018,12 +1075,13 @@ export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCr
   useEffect(() => {
     api.get<any>("/inventory/reorder-forecast").then((r) => {
       const its = r.items || []; setFc(its);
-      setSel(Object.fromEntries(its.map((i: any) => [i.part_id, true])));
+      // P2-06: a product with no default supplier can't become a PO here: it starts unticked and greyed
+      setSel(Object.fromEntries(its.map((i: any) => [i.part_id, !!i.supplier_id])));
     }).catch(onErr(setFc));
   }, []);
-  const chosen = (fc || []).filter((i) => sel[i.part_id]);
-  const noSupplier = chosen.filter((i) => !i.supplier_id).length;
-  const poCount = chosen.length - noSupplier;
+  const chosen = (fc || []).filter((i) => sel[i.part_id] && i.supplier_id);
+  const noSupplier = (fc || []).filter((i) => !i.supplier_id).length;
+  const poCount = chosen.length;   // every chosen row has a supplier (P2-06)
   async function createPOs() {
     setBusy(true); setMsg("");
     try {
@@ -1071,13 +1129,13 @@ export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCr
                   {fc == null && <SkeletonRows cols={6} />}
                   {fc?.length === 0 && !denied && <tr><td colSpan={6} className="py-6 text-center text-ink-tertiary">Nothing is forecast to run out.</td></tr>}
                   {fc?.map((p) => (
-                    <tr key={p.part_id}>
-                      <td className="py-2"><input type="checkbox" aria-label="Select row" checked={!!sel[p.part_id]} onChange={(e) => setSel((s) => ({ ...s, [p.part_id]: e.target.checked }))} className="w-4 h-4 rounded border-slate-300 text-primary" /></td>
-                      <td className="py-2 font-semibold text-ink-primary">{p.name}{p.sku ? ` · ${p.sku}` : ""}</td>
+                    <tr key={p.part_id} className={p.supplier_id ? "" : "text-ink-tertiary"} data-testid={p.supplier_id ? undefined : "reorder-no-supplier"}>
+                      <td className="py-2"><input type="checkbox" aria-label="Select row" checked={!!sel[p.part_id] && !!p.supplier_id} disabled={!p.supplier_id} title={p.supplier_id ? undefined : NO_SUPPLIER_REASON} onChange={(e) => setSel((s) => ({ ...s, [p.part_id]: e.target.checked }))} className="w-4 h-4 rounded border-slate-300 text-primary disabled:opacity-40 disabled:cursor-not-allowed" /></td>
+                      <td className={`py-2 font-semibold ${p.supplier_id ? "text-ink-primary" : "text-ink-tertiary"}`}>{p.name}{p.sku ? ` · ${p.sku}` : ""}{!p.supplier_id && <span className="block font-normal text-2xs leading-snug">{NO_SUPPLIER_REASON}</span>}</td>
                       <td className="py-2 text-right">{p.free}</td>
                       <td className={`py-2 text-right font-semibold ${p.days_left != null && p.days_left <= 7 ? "text-rose-600" : "text-ink-secondary"}`}>{p.days_left != null ? `${p.days_left}d` : ""}</td>
                       <td className="py-2 text-right font-semibold text-primary">{p.suggest_qty}</td>
-                      <td className={`py-2 pl-2 ${p.supplier_id ? "text-ink-secondary" : "text-amber-600"}`}>{p.supplier_name || "no supplier"}</td>
+                      <td className={`py-2 pl-2 ${p.supplier_id ? "text-ink-secondary" : "text-ink-tertiary"}`}>{p.supplier_name || "No supplier"}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -1090,7 +1148,7 @@ export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCr
             {mode === "forecast" && <button onClick={createPOs} disabled={busy || denied || chosen.length === 0} title={denied ? needsPermission(MANAGE_INVENTORY) : undefined} className={buttonClass("primary", "md")}>{busy ? "Creating…" : poCount ? `Create draft POs (${poCount})` : "Create draft POs"}</button>}
             <button onClick={onClose} className={buttonClass("secondary", "md")}>Close</button>
           </div>
-          <span className="ml-auto text-[11px] text-ink-tertiary text-right">{msg || (mode === "forecast" && noSupplier ? `${noSupplier} selected have no default supplier and will be skipped.` : "")}</span>
+          <span className="ml-auto text-[11px] text-ink-tertiary text-right">{msg || (mode === "forecast" && noSupplier ? `${noSupplier} greyed out: no default supplier yet.` : "")}</span>
         </div>
       </div>
     </div>

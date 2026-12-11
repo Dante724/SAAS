@@ -71,7 +71,7 @@ CATALOG = {
         ("can_create_products", "Create new products"),
         ("can_edit_products", "Edit products"),
         ("can_delete_products", "Delete products"),
-        ("can_merge_products", "Merge duplicate products (no undo)"),   # P2-05 (rv03 stored it)
+        ("can_merge_products", "Merge duplicate products"),   # P2-05 (rv03 stored it)
         ("can_track_serials", "Enable serial tracking for existing products"),
         ("can_manage_bundles", "Create/edit/delete bundles"),
     ],
