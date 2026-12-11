@@ -4184,6 +4184,23 @@ class Call(OrgScoped, Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
 
 
+class MarketingSpend(OrgScoped, Base):
+    """P3-08: what the shop spent on a source (and campaign) in a month, entered by hand, so the
+    Marketing report can show cost per paying job (mk03)."""
+    __tablename__ = "marketing_spend"
+    __table_args__ = (Index("ix_marketing_spend_org_month", "org_id", "month"),
+                      CheckConstraint("amount >= 0", name="amount_not_negative"))
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
+    month: Mapped[date] = mapped_column(Date)                 # the first day of the month
+    source: Mapped[str] = mapped_column(String(100))
+    campaign: Mapped[Optional[str]] = mapped_column(String(120))
+    amount: Mapped[Decimal] = mapped_column(Money(12, 2), default=Decimal("0"), server_default="0")
+    note: Mapped[Optional[str]] = mapped_column(String(200))
+    created_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
+    created_at: Mapped[Optional[datetime]] = mapped_column(DateTime, default=_now)
+
+
 class Campaign(OrgScoped, Base):
     """A7 — a marketing campaign (SMS/email blast to a client segment)."""
     __tablename__ = "campaigns"

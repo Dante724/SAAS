@@ -142,6 +142,23 @@ def _add(acc: dict, f: dict) -> None:
         acc[k] = q2(acc[k] + f[k])
 
 
+async def sales_with_figures(db, org_id: str, df: datetime, dt: datetime, **flt) -> list[tuple[Sale, dict]]:
+    """The period's counter sales (not voided) with their figures, net of till returns made in the
+    same period (the rest of the period's returns reach Total profit's "other" row)."""
+    sales = (await db.execute(_sales_query(org_id, df, dt, **flt))).scalars().all()
+    if not sales:
+        return []
+    from backend.models import ClientReturn
+    sale_ids = _sales_query(org_id, df, dt, **flt).with_only_columns(Sale.id)
+    back = {sid: (a, t, c) for sid, a, t, c in (await db.execute(
+        select(ClientReturn.sale_id, func.coalesce(func.sum(ClientReturn.amount), 0),
+               func.coalesce(func.sum(ClientReturn.tax), 0), func.coalesce(func.sum(ClientReturn.cost), 0))
+        .where(ClientReturn.org_id == org_id, ClientReturn.sale_id.in_(sale_ids),
+               ClientReturn.created_at >= df, ClientReturn.created_at <= dt)
+        .group_by(ClientReturn.sale_id))).all()}
+    return [(s, sale_figures(s, back.get(s.id))) for s in sales]
+
+
 async def _period(db, org_id, df, dt, **flt) -> tuple[dict, dict, list]:
     """(buckets, totals, rows) for one period: the jobs earned in it (services/revenue's date rule,
     dropped jobs included), counter sales, and the row that reconciles them to net sales."""
@@ -151,16 +168,7 @@ async def _period(db, org_id, df, dt, **flt) -> tuple[dict, dict, list]:
                                              allowed_locations=flt.get("allowed_locations"), with_date=True)
     jobs = (await db.execute(eq)).all()
     figs = await job_figures(db, org_id, eq.with_only_columns(Order.id), dropped)   # sums in SQL, no id list
-    sales = (await db.execute(_sales_query(org_id, df, dt, **flt))).scalars().all()
-    # till returns in the period, per sale (the rest of the period's returns reach the "other" row)
-    from backend.models import ClientReturn
-    sale_ids = _sales_query(org_id, df, dt, **flt).with_only_columns(Sale.id)
-    back = {sid: (a, t, c) for sid, a, t, c in (await db.execute(
-        select(ClientReturn.sale_id, func.coalesce(func.sum(ClientReturn.amount), 0),
-               func.coalesce(func.sum(ClientReturn.tax), 0), func.coalesce(func.sum(ClientReturn.cost), 0))
-        .where(ClientReturn.org_id == org_id, ClientReturn.sale_id.in_(sale_ids),
-               ClientReturn.created_at >= df, ClientReturn.created_at <= dt)
-        .group_by(ClientReturn.sale_id))).all()}
+    sales = await sales_with_figures(db, org_id, df, dt, **flt)
     buckets = {"jobs": _zero(), "dropped": _zero(), "sales": _zero(), "other": _zero()}
     rows = []
     for o, earned_at in jobs:
@@ -171,8 +179,7 @@ async def _period(db, org_id, df, dt, **flt) -> tuple[dict, dict, list]:
                      "location_id": o.location_id, "employee_id": o.assigned_to_id, "client_id": o.client_id,
                      "type_id": o.type_id, "status": o.status,
                      "reason": o.cancel_reason if f["dropped"] else None, **_pick(f)})
-    for s in sales:
-        f = sale_figures(s, back.get(s.id))
+    for s, f in sales:
         _add(buckets["sales"], f)
         rows.append({"kind": "sale", "id": s.id, "number": s.sale_number, "date": s.created_at.isoformat(),
                      "location_id": s.location_id, "employee_id": s.seller_id, "client_id": s.client_id,
