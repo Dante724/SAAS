@@ -12,13 +12,13 @@ Additive and deploy-safe: the old image never writes a note and reads only by th
 Downgrade deletes the notes (they have no thread) before restoring NOT NULL on thread_id.
 
 Revision ID: ch01
-Revises: mmain03
+Revises: bk01_bulk_runs
 """
 import sqlalchemy as sa
 from alembic import op
 
 revision = "ch01"
-down_revision = "mmain03"
+down_revision = "bk01_bulk_runs"
 branch_labels = None
 depends_on = None
 

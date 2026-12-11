@@ -520,8 +520,11 @@ def _sqlite_rows(path, sql):
         con.close()
 
 
+CH01_PARENT = "bk01_bulk_runs"  # parity head that ch01 sits on
+
+
 def _run_up_down_up(alembic, rows, execute, seed):
-    alembic("upgrade", "mmain03")
+    alembic("upgrade", CH01_PARENT)
     seed()
     alembic("upgrade", "ch01")
     # the existing message is untouched and is a plain message
@@ -530,7 +533,7 @@ def _run_up_down_up(alembic, rows, execute, seed):
     execute("INSERT INTO clients (id, org_id, name) VALUES ('clA', 'orgA', 'Sam')",
             "INSERT INTO chat_messages (id, org_id, thread_id, client_id, kind, direction, body, status) "
             "VALUES ('nA', 'orgA', NULL, 'clA', 'note', 'note', 'internal', 'note')")
-    alembic("downgrade", "mmain03")
+    alembic("downgrade", CH01_PARENT)
     # notes (no thread) go; the customer's messages stay exactly as they were
     assert rows("SELECT id, thread_id, direction, body, status FROM chat_messages") == [
         ("mA", "thA", "out", "Your phone is ready", "sent")]
@@ -647,10 +650,10 @@ def _ch02_round_trip(alembic, rows, execute, insert_order):
     alembic("upgrade", "head")
 
 
-def _ch02_module():
+def _ch02_module(name="ch02_manager_notes_to_team_notes"):
     import importlib.util
     spec = importlib.util.spec_from_file_location(
-        "_mig_ch02", BACKEND / "migrations" / "versions" / "ch02_manager_notes_to_team_notes.py")
+        f"_mig_{name}", BACKEND / "migrations" / "versions" / f"{name}.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -658,6 +661,7 @@ def _ch02_module():
 
 def test_ch02_follows_ch01():
     assert _ch02_module().down_revision == "ch01"
+    assert _ch02_module("ch01_chat_kind").down_revision == CH01_PARENT
 
 
 @pytest.mark.skipif((os.environ.get("TEST_DATABASE_URL") or os.environ.get("DATABASE_URL", "")).startswith("postgresql"),
@@ -688,7 +692,7 @@ def test_ch02_up_down_up_sqlite(tmp_path):
         con.commit()
         con.close()
 
-    alembic("upgrade", "mmain03")
+    alembic("upgrade", CH01_PARENT)
     con = sqlite3.connect(path)
     _two_shops(con)
     con.commit()
@@ -721,7 +725,7 @@ def test_ch02_up_down_up_postgres():
             _pg(url, _pg_insert(url, "orders", {"id": oid, "org_id": org, "order_number": oid, "location_id": f"loc-{org}",
                                                 "diagnosis": diagnosis}))
 
-        alembic("upgrade", "mmain03")
+        alembic("upgrade", CH01_PARENT)
         insert_order("ordA", "orgA", None)
         _ch02_round_trip(alembic, lambda sql: [tuple(r) for r in _pg(url, sql)], execute, insert_order)
     finally:
