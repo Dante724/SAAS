@@ -45,13 +45,21 @@ async def _seed_lists(client, h):
     await client.get("/api/directories", headers=h)          # the shop's lists exist from first use
 
 
+async def _campaigns(client, h, *values):
+    await _seed_lists(client, h)
+    did = (await client.get("/api/directories/by-key/campaign/items", headers=h)).json()["directory_id"]
+    for v in values:
+        r = await client.post(f"/api/directories/{did}/items", json={"value": v}, headers=h)
+        assert r.status_code in (200, 201), r.text
+
+
 # ── utm mapping ──────────────────────────────────────────────────────────────
 async def test_utm_tags_map_to_the_shops_own_list(client, tenant, db):
-    await _seed_lists(client, tenant)
+    await _campaigns(client, tenant, "Spring")
     org = await _org(db)
     assert (await mk.from_utm(db, org.id, "google", None, "CPC"))["source"] == "Google search"
     got = await mk.from_utm(db, org.id, "gmb", "spring", "cpc")
-    assert got == {"source": "Google Maps", "campaign": "spring", "medium": "cpc"}
+    assert got == {"source": "Google Maps", "campaign": "Spring", "medium": "cpc"}
     assert (await mk.from_utm(db, org.id, "YELP"))["source"] == "Yelp"
     # a source nobody set up is "Other": a link anyone can type must not decide what sticks
     assert (await mk.from_utm(db, org.id, "nextdoor"))["source"] == "Other"
@@ -59,8 +67,15 @@ async def test_utm_tags_map_to_the_shops_own_list(client, tenant, db):
     assert (await mk.from_utm(db, org.id, None, "spring"))["source"] is None        # no source, nothing
 
 
+async def test_a_campaign_the_shop_has_not_set_up_is_dropped(client, tenant, db):
+    await _campaigns(client, tenant, "Spring")
+    org = await _org(db)
+    got = await mk.from_utm(db, org.id, "google", "Free iPhones!!", "cpc")
+    assert got == {"source": "Google search", "campaign": None, "medium": "cpc"}
+
+
 async def test_control_characters_never_reach_a_stored_value(client, tenant, db):
-    await _seed_lists(client, tenant)
+    await _campaigns(client, tenant, "Spring promo")
     org = await _org(db)
     got = await mk.from_utm(db, org.id, "goo\x00gle", "Spring\u202e\n promo", "c\tpc")
     assert got == {"source": "Google search", "campaign": "Spring promo", "medium": "cpc"}
@@ -94,6 +109,7 @@ async def _book(client, slug, **kw):
 
 async def test_a_booking_link_with_tags_flows_to_the_new_client_and_job(client, tenant, db):
     slug = await _booking_setup(client, tenant)
+    await _campaigns(client, tenant, "Spring")
     aid = await _book(client, slug, utm_source="google", utm_campaign="Spring", utm_medium="cpc")
     appt = await _fresh(db, Appointment, aid)
     assert (appt.source, appt.campaign, appt.medium) == ("Google search", "Spring", "cpc")
@@ -120,6 +136,7 @@ async def test_a_known_customer_keeps_their_source_but_the_job_gets_the_links(cl
 
 async def test_a_public_booking_never_writes_to_a_client_matched_by_phone(client, tenant, db):
     slug = await _booking_setup(client, tenant)
+    await _campaigns(client, tenant, "Spring")
     cid = (await client.post("/api/clients", json={"name": "Bea", "phone": "+15550123457"}, headers=tenant)).json()["id"]
     aid = await _book(client, slug, phone="+15550123457", utm_source="facebook", utm_campaign="Spring")
     c = await _fresh(db, Client, cid)
@@ -130,6 +147,14 @@ async def test_a_public_booking_never_writes_to_a_client_matched_by_phone(client
     assert (c.source, c.campaign) == ("Facebook", "Spring")    # ...until staff convert it
 
 
+async def test_a_booking_link_with_an_unknown_campaign_keeps_only_the_source(client, tenant, db):
+    slug = await _booking_setup(client, tenant)
+    await _campaigns(client, tenant, "Spring")
+    aid = await _book(client, slug, utm_source="google", utm_campaign="totally-made-up")
+    appt = await _fresh(db, Appointment, aid)
+    assert (appt.source, appt.campaign) == ("Google search", None)
+
+
 async def test_a_booking_with_no_tags_changes_nothing(client, tenant, db):
     slug = await _booking_setup(client, tenant)
     aid = await _book(client, slug)
@@ -138,6 +163,7 @@ async def test_a_booking_with_no_tags_changes_nothing(client, tenant, db):
 
 async def test_the_web_request_form_records_its_tags_or_website(client, tenant, db):
     slug = await _booking_setup(client, tenant)
+    await _campaigns(client, tenant, "Reel")
     r = await client.post(f"/api/public/appointment/{slug}/request", json={
         "name": "Ann", "phone": "+15550001111", "utm_source": "instagram", "utm_campaign": "Reel"})
     assert r.status_code == 201, r.text

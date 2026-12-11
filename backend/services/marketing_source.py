@@ -199,7 +199,8 @@ async def from_utm(db: AsyncSession, org_id: str, utm_source: Optional[str] = No
     """utm tags from a booking link or web form -> {source, campaign, medium} in the shop's words.
     "google" / "gmb" / "fb" become the list's "Google search" / "Google Maps" / "Facebook". A source
     neither the list nor the aliases know becomes "Other": anyone can type a link, and the source
-    is never overwritten, so a made-up value must not be what sticks."""
+    is never overwritten, so a made-up value must not be what sticks. A campaign the shop's Campaigns
+    list doesn't have is dropped for the same reason."""
     src = _printable((utm_source or "").strip())
     if not src:
         return clean({})
@@ -207,7 +208,8 @@ async def from_utm(db: AsyncSession, org_id: str, utm_source: Optional[str] = No
     alias = UTM_ALIASES.get(_norm(src))
     source = _match(src, sources) or (alias and (_match(alias, sources) or alias)) or _match("Other", sources) or "Other"
     camp = (utm_campaign or "").strip()
-    campaign = (_match(camp, await list_values(db, org_id, "campaign")) or camp) if camp else None
+    # a campaign is kept only when it is one of the shop's Campaigns (spelled the list's way)
+    campaign = _match(camp, await list_values(db, org_id, "campaign")) if camp else None
     return clean({"source": source, "campaign": campaign, "medium": (utm_medium or "").strip().lower() or None})
 
 
