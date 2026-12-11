@@ -5,6 +5,7 @@ import EmptyState from "../../components/EmptyState";
 import Shell, { M } from "../../components/Shell";
 import { loadFailed, showNotice } from "../../lib/notice";
 import AllChanges from "./AllChanges";
+import { knownShopTz, useShopTz } from "../../lib/shopTime";
 
 // The one Activity log: bulk changes (with Undo) on top, then All changes (every change to every
 // record, which used to be a report in Reports). P2-01: the Activity log of bulk changes. One row per run ("Changed status to Ready on 38 work
@@ -24,10 +25,14 @@ type Row = {
 
 const FIRST = 5;   // bulk changes shown before "Show all"
 
+// On the shop's clock (like All changes below), not this computer's; the computer's until the
+// shop's timezone has loaded.
 const when = (iso: string | null) => {
   if (!iso) return "";
   const d = new Date(iso.endsWith("Z") || iso.includes("+") ? iso : `${iso}Z`);
-  return Number.isNaN(d.getTime()) ? "" : d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  if (Number.isNaN(d.getTime())) return "";
+  const tz = knownShopTz();
+  return d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", ...(tz ? { timeZone: tz } : {}) });
 };
 
 export function runNote(r: Run): string {
@@ -41,6 +46,7 @@ export default function ActivityLogPage() {
   const [open, setOpen] = useState<Record<string, Row[] | "loading">>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [allRuns, setAllRuns] = useState(false);
+  useShopTz();   // re-render with the shop's clock once its timezone has loaded
 
   const load = () => api.get<{ items: Run[] }>("/bulk-runs?limit=100").then((r) => setRuns(r.items || [])).catch((e) => { setRuns([]); loadFailed("the activity log")(e); });
   useEffect(() => { load(); }, []);
