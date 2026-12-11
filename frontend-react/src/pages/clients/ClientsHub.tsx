@@ -26,6 +26,7 @@ import { buttonClass } from "../../components/Button";
 import { theadRowClass } from "../../components/Table";
 import LockNote from "../../components/LockNote";
 import { needsPermission, needsPermissions, needsPermissionShort } from "../../components/permissionText";
+import RecentlyDeletedDrawer from "./RecentlyDeletedDrawer";
 
 type BulkDeleteOut = { deleted: string[]; skipped: { id: string; name?: string | null; reason: string; message?: string }[] };
 const EXPORT_PERM = "Export the client list", DELETE_PERM = "Delete and merge clients";
@@ -65,7 +66,20 @@ export function bulkLockText(canExport: boolean, canDelete: boolean): string {
   ]);
 }
 export const bulkDeleteTitle = (n: number) => `Delete ${plural(n, "contact")}?`;
-export const BULK_DELETE_BODY = `This can't be undone. Contacts with ${KEPT_WHY} are kept.`;
+export const BULK_DELETE_BODY = `You can restore them from Recently deleted for 30 days. Contacts with ${KEPT_WHY} are kept.`;
+export const deleteOneBody = (name?: string) => `Delete ${name || "this contact"}? You can restore it from Recently deleted for 30 days.`;
+/* The line on the delete success message (P2-15): what went, with Undo next to it. */
+/* The restored message; a link to a row deleted since (payer, price list) is named, not hidden. */
+export function restoredText(name: string, dropped: string[] = []): string {
+  const base = `Restored ${name || "the contact"}.`;
+  if (!dropped.length) return base;
+  const list = dropped.join(", ");
+  return `${base} ${list.charAt(0).toUpperCase()}${list.slice(1)} (deleted since).`;
+}
+export function deletedText(names: string[]): string {
+  if (names.length === 1) return `Deleted ${names[0] || "1 contact"}.`;
+  return `Deleted ${plural(names.length, "contact")}.`;
+}
 
 type Client = { id: string; name?: string; phone?: string; email?: string; loyalty_tier?: string; balance?: number; devices?: any[]; order_count?: number };
 type Tab = "clients" | "memberships" | "suppliers";
@@ -99,6 +113,10 @@ export default function ClientsHub() {
   const [printIds, setPrintIds] = useState<string[] | null>(null);   // one row's "Print label", else the selection
   const [mergePrev, setMergePrev] = useState<any>(null);
   const [merged, setMerged] = useState<{ logId: string; targetName: string; count: number } | null>(null);
+  // P2-14/15: the last delete, so its success message can offer Undo (a restore of each one)
+  const [deleted, setDeleted] = useState<{ ids: string[]; names: string[] } | null>(null);
+  const [restored, setRestored] = useState<string | null>(null);
+  const [showDeleted, setShowDeleted] = useState(false);
 
   // Clients page on the server (search included); suppliers are few and stay client-side.
   const dq = useDebounced(q.trim());
@@ -145,6 +163,8 @@ export default function ClientsHub() {
     setBulkBusy(true);
     try {
       const r = await api.post<BulkDeleteOut>("/clients/bulk-delete", { ids: [...sel] });
+      const names = Object.fromEntries(cRows.map((c) => [c.id, c.name || ""]));
+      if (r.deleted?.length) { setRestored(null); setMerged(null); setDeleted({ ids: r.deleted, names: r.deleted.map((id) => names[id] || "") }); }
       clearSel(); loadClients();
       if (r.skipped?.length) await alertDialog(bulkDeleteReport(r), "Some contacts were kept");
     }
@@ -152,9 +172,29 @@ export default function ClientsHub() {
     finally { setBulkBusy(false); }
   }
   async function deleteOne(c: Client) {
-    if (!(await confirmDialog(`Delete ${c.name || "this contact"}? This cannot be undone.`, { danger: true, confirmLabel: "Delete" }))) return;
-    try { await api.del(`/clients/${c.id}`); const n = new Set(sel); n.delete(c.id); setSel(n); loadClients(); }
+    if (!(await confirmDialog(deleteOneBody(c.name), { danger: true, confirmLabel: "Delete" }))) return;
+    try {
+      await api.del(`/clients/${c.id}`); const n = new Set(sel); n.delete(c.id); setSel(n); loadClients();
+      setRestored(null); setMerged(null); setDeleted({ ids: [c.id], names: [c.name || ""] });
+    }
     catch (e: any) { setErr(e.message || "Delete failed"); }
+  }
+  async function undoDelete() {
+    if (!deleted) return;
+    setBulkBusy(true);
+    try {
+      const left = { ids: [...deleted.ids], names: [...deleted.names] };
+      try {
+        while (left.ids.length) {
+          const r = await api.post<{ links_not_restored?: string[] }>(`/clients/recently-deleted/${left.ids[0]}/restore`, {});
+          if (r?.links_not_restored?.length) setRestored(restoredText(left.names[0], r.links_not_restored));
+          left.ids.shift(); left.names.shift();   // a retry after a failure skips the ones already back
+        }
+      } finally { setDeleted(left.ids.length ? left : null); }
+      loadClients();
+    }
+    catch (e: any) { setErr(e.message || "Undo failed"); loadClients(); }
+    finally { setBulkBusy(false); }
   }
   async function bulkMerge() {
     const ids = [...sel];
@@ -169,7 +209,7 @@ export default function ClientsHub() {
     setBulkBusy(true);
     try {
       const res = await api.post<any>("/clients/merge", { target_id: mergePrev.target.id, source_ids: mergePrev.sources.map((s: any) => s.id) });
-      setMerged({ logId: res.merge_log_id, targetName: mergePrev.target.name, count: mergePrev.sources.length });
+      setDeleted(null); setMerged({ logId: res.merge_log_id, targetName: mergePrev.target.name, count: mergePrev.sources.length });
       setMergePrev(null); clearSel(); loadClients();
     } catch (e: any) { setErr(e.message || "Merge failed"); }
     finally { setBulkBusy(false); }
@@ -216,6 +256,7 @@ export default function ClientsHub() {
                 </div>
               : <a href="/catalog?tab=plans" className={`${btnGhost} bg-white`}><M n="workspace_premium" c="text-sm" />Manage plans</a>}
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+              {tab === "clients" && <button onClick={() => setShowDeleted(true)} className={`${btnGhost} bg-white`} title={canDelete ? "Contacts deleted in the last 30 days" : needsPermission(DELETE_PERM)}><M n={canDelete ? "history" : "lock"} c="text-sm" />Recently deleted</button>}
               {tab === "clients" && <TagFilterChip value={tagId} onChange={(id) => { setTagId(id); clearSel(); }} />}
               <div className="relative w-full sm:w-72"><M n="search" c="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-tertiary text-sm pointer-events-none" /><input value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search contacts" className="glass-input w-full h-9 rounded-xl pl-8 pr-3 py-2 text-sm text-ink-primary" placeholder="Search name, phone or email…" /></div>
             </div>
@@ -230,6 +271,24 @@ export default function ClientsHub() {
               <div className="flex-1" />
               <button onClick={undoMerge} disabled={bulkBusy} className="px-3 py-1.5 rounded-lg bg-white border border-emerald-300 text-emerald-700 hover:bg-emerald-50 disabled:opacity-50 flex items-center gap-1"><M n="history" c="text-sm" />Undo</button>
               <button aria-label="Close" onClick={() => setMerged(null)} className="px-2 py-1.5 rounded-lg hover:bg-emerald-100 text-emerald-700"><M n="close" c="text-sm" /></button>
+            </div>
+          )}
+
+          {tab === "clients" && deleted && (
+            <div role="status" data-testid="deleted-banner" className="bg-emerald-50 rounded-2xl border border-emerald-200 shadow-clay-sm px-4 py-2.5 flex items-center gap-2 text-xs font-semibold">
+              <M n="check_circle" c="text-sm text-emerald-600" />
+              <span className="text-emerald-800">{deletedText(deleted.names)} You can restore {deleted.ids.length === 1 ? "it" : "them"} for 30 days.</span>
+              <div className="flex-1" />
+              <button onClick={undoDelete} disabled={bulkBusy} className="px-3 py-1.5 rounded-lg bg-white border border-emerald-300 text-emerald-700 hover:bg-emerald-50 disabled:opacity-50 flex items-center gap-1"><M n="history" c="text-sm" />Undo</button>
+              <button aria-label="Close" onClick={() => setDeleted(null)} className="px-2 py-1.5 rounded-lg hover:bg-emerald-100 text-emerald-700"><M n="close" c="text-sm" /></button>
+            </div>
+          )}
+          {tab === "clients" && restored && (
+            <div role="status" className="bg-emerald-50 rounded-2xl border border-emerald-200 shadow-clay-sm px-4 py-2.5 flex items-center gap-2 text-xs font-semibold">
+              <M n="check_circle" c="text-sm text-emerald-600" />
+              <span className="text-emerald-800">{restored}</span>
+              <div className="flex-1" />
+              <button aria-label="Close" onClick={() => setRestored(null)} className="px-2 py-1.5 rounded-lg hover:bg-emerald-100 text-emerald-700"><M n="close" c="text-sm" /></button>
             </div>
           )}
 
@@ -334,6 +393,8 @@ export default function ClientsHub() {
       <BulkPrintDialog open={printDlg} onClose={() => { setPrintDlg(false); setPrintIds(null); }} ids={printIds ?? [...sel]} noun="client"
         endpoint="/documents/render-client-labels" idKey="client_ids"
         docTypes={["client_label", "label", "contact_card"]} />
+      {showDeleted && <RecentlyDeletedDrawer canRestore={canDelete} onClose={() => setShowDeleted(false)}
+        onRestored={(name, dropped) => { setDeleted(null); setRestored(restoredText(name, dropped)); loadClients(); }} />}
       {mergePrev && <MergePreviewDialog preview={mergePrev} busy={bulkBusy} onCancel={() => setMergePrev(null)} onConfirm={confirmMerge} />}
     </Shell>
   );

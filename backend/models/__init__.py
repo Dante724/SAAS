@@ -4569,6 +4569,24 @@ class MergeLog(OrgScoped, Base):
     undone_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
 
 
+class DeletedRecord(OrgScoped, Base):
+    """P2-14 — "Recently deleted": an encrypted copy of a deleted contact, kept KEEP_DAYS (30) so
+    it can be restored with its original id (services/recently_deleted). The daily retention job
+    purges expired copies; a GDPR erase never keeps one and purges any copy already kept.
+
+    The copy is the full row as JSON, Fernet-encrypted with TOKEN_ENCRYPTION_KEY (services/crypto),
+    so the name shown in the list is read from it, never stored in clear."""
+    __tablename__ = "deleted_records"
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    entity_type: Mapped[Optional[str]] = mapped_column(String(30))    # "client"
+    entity_id: Mapped[Optional[str]] = mapped_column(String, index=True)
+    payload_enc: Mapped[Optional[str]] = mapped_column(Text)
+    deleted_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id", ondelete="SET NULL"))
+    deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime, default=_now)
+    expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime, index=True)
+
+
 class MessageTemplate(OrgScoped, Base):
     """Build 143 — a reusable message snippet the front desk inserts into a reply
     (Phase 4: templates + snippet insertion). Org-scoped, per channel."""

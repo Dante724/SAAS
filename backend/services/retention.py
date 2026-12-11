@@ -123,6 +123,10 @@ async def purge_all(db: AsyncSession, now: datetime | None = None) -> dict:
     from backend.services import portal_links
     total: dict = {"portal_links": await portal_links.purge_expired(db)}
     await db.commit()
+    # P2-14: copies of deleted contacts older than 30 days (always, whatever the shop's settings)
+    from backend.services import recently_deleted
+    total["recently_deleted"] = await recently_deleted.purge_expired(db, now)
+    await db.commit()
     orgs = [(oid, days) for oid, days in (await db.execute(
         select(Organisation.id, Organisation.retention_days)
         .where(Organisation.retention_days.is_not(None)).order_by(Organisation.id))).all()]

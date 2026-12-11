@@ -11,7 +11,7 @@ vi.mock("../../api/client", async (orig) => {
 });
 
 import { ApiError } from "../../api/client";
-import { ReorderModal } from "./InventoryHub";
+import { NO_SUPPLIER_REASON, ReorderModal } from "./InventoryHub";
 
 describe("reorder panel", () => {
   beforeEach(() => get.mockReset());
@@ -36,6 +36,23 @@ describe("reorder panel", () => {
     expect(screen.queryByTestId("reorder-denied")).toBeNull();
     const btn = screen.getByRole("button", { name: /create draft pos/i }) as HTMLButtonElement;
     expect(btn.disabled).toBe(false);
+    expect(btn.textContent).toBe("Create draft POs (1)");
+  });
+
+  // P2-06: a product with no default supplier can't become a PO here. It stays in the list, greyed,
+  // unticked and unpickable, with the reason under its name (owner rule: grey with a reason, don't hide).
+  it("greys out a product with no supplier and says why", async () => {
+    get.mockImplementation((url: unknown) => Promise.resolve(String(url).includes("forecast")
+      ? { items: [{ part_id: "p1", name: "Screen", suggest_qty: 2, supplier_id: "s1", supplier_name: "Acme", free: 1, days_left: 3 },
+                  { part_id: "p2", name: "Glue", suggest_qty: 1, supplier_id: null, supplier_name: null, free: 0, days_left: 2 }] }
+      : { items: [] }));
+    render(<ReorderModal onClose={() => {}} />);
+    const row = await screen.findByTestId("reorder-no-supplier");
+    expect(row.textContent).toContain(NO_SUPPLIER_REASON);
+    const box = row.querySelector("input[type=checkbox]") as HTMLInputElement;
+    expect(box.disabled).toBe(true);
+    expect(box.checked).toBe(false);
+    const btn = screen.getByRole("button", { name: /create draft pos/i }) as HTMLButtonElement;
     expect(btn.textContent).toBe("Create draft POs (1)");
   });
 });

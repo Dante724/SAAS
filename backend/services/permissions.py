@@ -71,6 +71,7 @@ CATALOG = {
         ("can_create_products", "Create new products"),
         ("can_edit_products", "Edit products"),
         ("can_delete_products", "Delete products"),
+        ("can_merge_products", "Merge duplicate products"),   # P2-05 (rv03 stored it)
         ("can_track_serials", "Enable serial tracking for existing products"),
         ("can_manage_bundles", "Create/edit/delete bundles"),
     ],
@@ -234,6 +235,9 @@ AL1_CODES = ("can_discount_no_approval", "can_edit_sale_price_no_approval", "can
 # frozen al1a1 set: its migration keeps a copy that must match). Read exactly like FOLLOWS.
 LATER_FOLLOWS: dict[str, tuple[str, ...]] = {
     "can_export_products": ("can_manage_inventory",),    # F15, migration p1d01
+    # P2-05, migration rv03_merge_products: a merge can't be undone, so it is for owner/admin roles
+    # (those who manage roles and may delete products); the owner always has it.
+    "can_merge_products": ("can_manage_roles", "can_delete_products"),
 }
 
 # e1a1 (PR E): the two read rights for chats and inquiries. Each is ON when ANY of today's codes
