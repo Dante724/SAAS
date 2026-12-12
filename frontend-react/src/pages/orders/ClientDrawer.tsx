@@ -1,4 +1,4 @@
-import DirectorySelect from "../../components/DirectorySelect";
+import SourceField from "../../components/SourceField";
 import Tabs from "../../components/Tabs";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
@@ -120,7 +120,6 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
     try {
       await api.patch(`/clients/${clientId}`, {
         custom_data: cd,
-        source: source || null,
         is_supplier: isSupplier,
         tax_id: biz.tax_id || null, reg_no: biz.reg_no || null, billing_address: biz.billing_address || null,
         birthday: biz.birthday || null,
@@ -218,8 +217,9 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
               <LayoutFields layout={layout} blocks={{
                 phone: { half: true, el: <F l="Phone number" v={c.phone || ""} /> },
                 email: { half: true, el: <F l="Email address" v={c.email || ""} /> },
-                source: { half: true, el: <div><label className="block text-[11px] font-bold text-ink-tertiary mb-1">Lead source{reqStar(layout, "source")}</label>
-                  <DirectorySelect dirKey="lead_source" value={source} onChange={setSource} className="glass-input rounded-xl px-3 py-2 text-sm font-semibold text-ink-primary w-full" /></div> },
+                // P3-09: one compact field; a change is a logged correction (saved on its own)
+                source: { half: true, el: <SourceField entity="client" id={clientId} firstRight="can_create_clients" label={<>Lead source{reqStar(layout, "source")}</>}
+                  value={(c as any).marketing || { source: source || null, campaign: null, medium: null }} onSaved={(m) => setSource(m.source || "")} /> },
                 loyalty_tier: { half: true, el: <F l="Loyalty tier" v={c.loyalty_tier || ""} /> },
                 discount_card: { half: true, el: <F l="Discount card or member ID" v={c.discount_card || ""} /> },
                 address: { el: <AddressFields value={addr} onChange={setAddr} legacy={c.address} idPrefix="cd-addr" /> },
