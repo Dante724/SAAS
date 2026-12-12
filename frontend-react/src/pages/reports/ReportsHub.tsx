@@ -18,6 +18,7 @@ import { useMe } from "../../context/Me";
 import { useNavigate } from "react-router-dom";
 import { buildReportConfig, pickChartColumns } from "./reportConfig";
 import TotalProfit from "./TotalProfit";
+import MarketingReport from "./MarketingReport";
 import { DEFAULT_FILTERS, REPORTS_PREF, REPORT_FILTERS, filterParams, readReportsPref, type ReportFilters } from "./profitView";
 import { cachedPref, loadPref, savePref } from "../../lib/userPref";
 import GoPilotReport from "./GoPilotReport";
@@ -26,7 +27,7 @@ import { buttonClass } from "../../components/Button";
 import ExportMenu from "../../components/ExportMenu";
 import { theadRowClass } from "../../components/Table";
 import { serverDate } from "../../lib/serverTime";
-import { shopTodayDate } from "../../lib/shopTime";
+import { shopTodayDate, useShopClock } from "../../lib/shopTime";
 
 const REPORT_PAGE = 50;
 
@@ -331,7 +332,15 @@ const EXPORT_PERMS: Record<string, string> = {
   payroll: "can_export_payroll", labor_cost: "can_export_payroll",
 };
 
+// Every default range here is counted from the shop's today, and the first report runs by itself on
+// opening, so wait for the shop's timezone. If it can't be loaded, open on the browser's day.
 export default function ReportsHub() {
+  const { tz, failed } = useShopClock();
+  if (!tz && !failed) return <Shell title="Reports"><div role="status" className="p-6 text-sm text-ink-tertiary">Loading…</div></Shell>;
+  return <ReportsPage />;
+}
+
+function ReportsPage() {
   const nav = useNavigate();
   const { can } = useMe();
   const [dash, setDash] = useState<any>(null);
@@ -341,7 +350,7 @@ export default function ReportsHub() {
   const [loading, setLoading] = useState(false);
   const [from, setFrom] = useState(() => { const d = shopTodayDate(); d.setDate(d.getDate() - 30); return iso(d); });
   const [to, setTo] = useState(() => iso(shopTodayDate()));
-  const [view, setView] = useState<"reports" | "total_profit" | "profitability" | "insights" | "feedback" | "custom" | "fleet" | "gopilot">("reports");
+  const [view, setView] = useState<"reports" | "total_profit" | "profitability" | "marketing" | "insights" | "feedback" | "custom" | "fleet" | "gopilot">("reports");
   const [profit, setProfit] = useState<any[] | null>(null);
   const [insights, setInsights] = useState<any[] | null>(null);
   const [feedback, setFeedback] = useState<any | null>(null);
@@ -514,14 +523,18 @@ export default function ReportsHub() {
   return (
     <Shell title="Reports">
       <Tabs label="Reports sections" className="px-6 pt-3 bg-white/40 flex-shrink-0" value={view} onChange={setView}
-        tabs={([["reports", "Reports", "summarize"], ...(can("can_see_profit") ? [["total_profit", "Total profit", "savings"]] : []), ["custom", "Custom report", "tune"], ["fleet", "Business & analytics", "insights"], ["profitability", "Job profitability", "payments"], ["insights", "Insights", "lightbulb"], ["feedback", "Feedback", "reviews"], ...(can("can_manage_settings") ? [["gopilot", "Go pilot", "qr_code_scanner"]] : [])] as [typeof view, string, string][]).map(([id, label, icon]) => ({ id, label, icon: <M n={icon} c="text-sm" /> }))} />
+        tabs={([["reports", "Reports", "summarize"], ...(can("can_see_profit") ? [["total_profit", "Total profit", "savings"]] : []), ["custom", "Custom report", "tune"], ["fleet", "Business & analytics", "insights"], ["profitability", "Job profitability", "payments"], ["marketing", "Marketing", "campaign"], ["insights", "Insights", "lightbulb"], ["feedback", "Feedback", "reviews"], ...(can("can_manage_settings") ? [["gopilot", "Go pilot", "qr_code_scanner"]] : [])] as [typeof view, string, string][]).map(([id, label, icon]) => ({ id, label, icon: <M n={icon} c="text-sm" /> }))} />
 
       {view === "custom" && <CustomView />}
       {view === "total_profit" && <div className="flex-1 overflow-y-auto px-6 py-5"><TotalProfit locs={locs} /></div>}
       {view === "fleet" && <div className="flex-1 overflow-y-auto px-6 py-5"><FleetAnalytics /></div>}
       {view === "gopilot" && <GoPilotReport />}
+      {view === "marketing" && <div className="flex-1 overflow-y-auto px-6 py-5">
+        {can("can_view_cashflow") ? <MarketingReport locs={locs} />
+          : <div className="bg-white rounded-2xl border border-slate-200/90 p-6 text-sm text-ink-tertiary opacity-80">Marketing is greyed out: it needs the View the cash flow right.</div>}
+      </div>}
 
-      {view !== "reports" && view !== "custom" && view !== "fleet" && view !== "total_profit" && view !== "gopilot" && (
+      {view !== "reports" && view !== "custom" && view !== "fleet" && view !== "total_profit" && view !== "gopilot" && view !== "marketing" && (
         <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
           {view === "profitability" && (
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
