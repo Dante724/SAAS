@@ -8,6 +8,7 @@ vi.mock("../../context/Me", async (orig) => {
   const real: any = await orig();
   return { ...real, useMe: () => ({ ...real.useMe?.(), can: (c: string) => (c === "can_create_expenses" ? perms.expenses : true) }) };
 });
+import { resetShopTz } from "../../lib/shopTime";
 import MarketingReport, { SPEND_LOCKED, type MarketingData } from "./MarketingReport";
 
 const data = (locked: string | null = null): MarketingData => ({
@@ -44,6 +45,18 @@ describe("MarketingReport", () => {
     expect(within(yelp).getAllByRole("cell").map((c) => c.textContent)).toEqual(["Yelp", "2", "$150", "$110", "$60", "$30"]);
     const rows = screen.getAllByRole("row").map((r) => r.textContent || "");
     expect(rows.findIndex((t) => t.includes("Google Maps"))).toBeLessThan(rows.findIndex((t) => t.includes("Not recorded")));
+  });
+
+  it("covers the shop's month to date, not the browser's", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-31T20:00:00Z") });   // Jan 1, 01:30 in Kolkata
+    resetShopTz("Asia/Kolkata");
+    try {
+      render(<MarketingReport locs={[]} />);
+      await screen.findByText("Yelp");
+      const url = String(vi.mocked(fetch).mock.calls.find(([u]) => String(u).includes("/marketing/report"))![0]);
+      expect(url).toContain("date_from=2027-01-01");
+      expect(url).toContain("date_to=2027-01-01");
+    } finally { resetShopTz(); vi.useRealTimers(); }
   });
 
   it("opens a source to show its campaigns", async () => {

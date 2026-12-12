@@ -11,6 +11,7 @@ import { M } from "../../components/Shell";
 import { api } from "../../api/client";
 import { money } from "../orders/types";
 import { useMe } from "../../context/Me";
+import { shopTodayDate } from "../../lib/shopTime";
 
 export type Cell = { source: string; campaign: string | null; jobs: number; revenue: number; profit?: number | null; spend: number; cost_per_job: number | null };
 export type SourceRow = Cell & { campaigns: Cell[] };
@@ -18,7 +19,8 @@ export type MarketingData = { sources: SourceRow[]; totals: Omit<Cell, "source" 
 type Spend = { id: string; month: string; source: string; campaign: string | null; amount: number; note?: string | null };
 
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-const firstOfMonth = () => { const d = new Date(); return iso(new Date(d.getFullYear(), d.getMonth(), 1)); };
+// The shop's day, not the browser's: the report must include today's jobs wherever it is opened.
+const firstOfMonth = () => { const d = shopTodayDate(); return iso(new Date(d.getFullYear(), d.getMonth(), 1)); };
 const inp = "glass-input rounded-lg px-2.5 py-1.5 text-xs";
 const num = "py-2.5 px-4 text-right tabular-nums";
 
@@ -33,7 +35,7 @@ export default function MarketingReport({ locs }: { locs: { id: string; name: st
   const { can } = useMe();
   const mayAddSpend = can("can_create_expenses");
   const [from, setFrom] = useState(firstOfMonth());
-  const [to, setTo] = useState(iso(new Date()));
+  const [to, setTo] = useState(() => iso(shopTodayDate()));
   const [locId, setLocId] = useState("");
   const [rep, setRep] = useState<MarketingData | null>(null);
   const [err, setErr] = useState("");
