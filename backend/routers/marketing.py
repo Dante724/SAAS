@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.db.database import get_db
 from backend.models import Employee
 from backend.services import marketing_source as mk
-from backend.services.auth import assert_perm, get_current_employee
+from backend.services.auth import assert_perm, get_current_employee, require_perm
 
 router = APIRouter(prefix="/api/marketing", tags=["marketing"])
 
@@ -73,3 +73,55 @@ async def correct_source(entity: str, record_id: str, data: CorrectionIn,
         new = await mk.correct(db, current, target, entity, values, reason=data.reason)
     await db.commit()
     return new
+
+
+# ── P3-07: capture settings ──────────────────────────────────────────────────
+class TrackingNumber(BaseModel):
+    number: str = Field(..., min_length=4, max_length=40)
+    source: str = Field(..., min_length=1, max_length=100)
+    campaign: Optional[str] = Field(None, max_length=120)
+
+
+class SettingsIn(BaseModel):
+    show_medium: Optional[bool] = None
+    kiosk_sources: Optional[list[str]] = Field(None, max_length=mk.KIOSK_BUTTONS)
+    reset_kiosk_sources: bool = False      # back to "the first four of the list"
+    tracking_numbers: Optional[list[TrackingNumber]] = Field(None, max_length=mk.MAX_TRACKING_NUMBERS)
+
+
+async def _settings_out(db, org_id: str) -> dict:
+    s = await mk.settings(db, org_id)
+    return {**s, "kiosk_buttons": await mk.kiosk_options(db, org_id)}
+
+
+@router.get("/settings")
+async def get_settings(db: AsyncSession = Depends(get_db), current: Employee = Depends(get_current_employee)):
+    """What the screens need: whether to show medium, the kiosk buttons, the tracking numbers."""
+    return await _settings_out(db, current.org_id)
+
+
+@router.put("/settings")
+async def put_settings(data: SettingsIn, db: AsyncSession = Depends(get_db),
+                       current: Employee = Depends(require_perm("can_manage_settings"))):
+    from sqlalchemy import select
+
+    from backend.models import AutomationSetting
+    row = (await db.execute(select(AutomationSetting).where(
+        AutomationSetting.org_id == current.org_id, AutomationSetting.key == mk.SETTINGS_KEY))).scalar_one_or_none()
+    if row is None:
+        row = AutomationSetting(org_id=current.org_id, key=mk.SETTINGS_KEY, enabled=True, config={})
+        db.add(row)
+    cfg = dict(row.config or {})
+    if data.show_medium is not None:
+        cfg["show_medium"] = data.show_medium
+    if data.reset_kiosk_sources:
+        cfg.pop("kiosk_sources", None)
+    elif data.kiosk_sources is not None:
+        vals = [v.strip()[:100] for v in data.kiosk_sources if v and v.strip()]
+        cfg["kiosk_sources"] = list(dict.fromkeys(vals))[:mk.KIOSK_BUTTONS]
+    if data.tracking_numbers is not None:
+        cfg["tracking_numbers"] = [{"number": n.number.strip(), "source": n.source.strip(),
+                                    "campaign": (n.campaign or "").strip() or None} for n in data.tracking_numbers]
+    row.config = cfg
+    await db.commit()
+    return await _settings_out(db, current.org_id)

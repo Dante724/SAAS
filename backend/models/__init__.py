@@ -1069,6 +1069,11 @@ class Appointment(OrgScoped, Base):
     note: Mapped[Optional[str]] = mapped_column(Text)
     order_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("orders.id"), index=True)  # Build 85: appointment → work order
     client_phone: Mapped[Optional[str]] = mapped_column(String(40))                   # Build 85: public appointments
+    # mk02 (P3-07): where an online booking came from (utm tags on the link); passed to the client
+    # and the job made from it, never overwriting theirs (services/marketing_source)
+    source: Mapped[Optional[str]] = mapped_column(String(100))
+    campaign: Mapped[Optional[str]] = mapped_column(String(120))
+    medium: Mapped[Optional[str]] = mapped_column(String(60))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     # API v2 (bk1): last change, for GET /api/v2/appointments?updated_since= (UTC, like created_at).
     updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime, default=_now, onupdate=_now)

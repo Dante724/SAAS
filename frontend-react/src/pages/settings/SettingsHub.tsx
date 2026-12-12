@@ -33,6 +33,7 @@ import { serverDate } from "../../lib/serverTime";
 // Each settings page is its own chunk, fetched when its section opens (the hub was one ~470 kB file).
 const TemplateEditorDrawer = lazy(() => import("./TemplateEditorDrawer"));
 const DirectoriesManager = lazy(() => import("./DirectoriesManager"));
+const MarketingCaptureCard = lazy(() => import("./MarketingCaptureCard"));
 const FormCustomizer = lazy(() => import("../../components/FormCustomizer"));
 const StatusList = lazy(() => import("./StatusesSettings").then((m) => ({ default: m.StatusList })));
 const StatusEditor = lazy(() => import("./StatusesSettings").then((m) => ({ default: m.StatusEditor })));
@@ -532,6 +533,7 @@ export default function SettingsHub() {
           )}
 
           {sec === "directories" && <DirectoriesManager />}
+          {sec === "directories" && <div className="mt-8 max-w-4xl"><MarketingCaptureCard /></div>}
 
           {sec === "public" && <PublicPagesSettings shopName={co?.name || ""} logo={co?.logo_data} StatusPicker={(pp) => <StatusMultiSelect value={pp.value} list={pp.list} onChange={pp.onChange} />} />}
           {sec === "public" && <div className="mt-8"><CheckinPointsSettings /></div>}

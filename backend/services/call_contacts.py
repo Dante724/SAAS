@@ -208,8 +208,12 @@ async def link_call(db: AsyncSession, call: Call, *, extension: Optional[str] = 
     number = call.from_number if call.direction == "inbound" else call.to_number
     await _lock_number(db, call.org_id, number)
     existing = await find_client(db, call.org_id, number)
+    from backend.services import marketing_source as mk
+    # P3-07: a call to one of the shop's tracking numbers says where the caller came from
+    tracked = await mk.from_call(db, call.org_id, call.to_number) if call.direction == "inbound" else mk.clean({})
     if existing:
         call.client_id = existing.id
+        mk.carry(tracked, existing)          # never overwrites a source they already have
         return {"client_id": existing.id, "created": False}
     if not digits(number):
         return {"client_id": None, "created": False}
@@ -229,7 +233,8 @@ async def link_call(db: AsyncSession, call: Call, *, extension: Optional[str] = 
 
     org = (await db.execute(select(Organisation).where(Organisation.id == call.org_id))).scalar_one()
     client = Client(org_id=call.org_id, name=format_phone(number), phone=(number or "").strip(),
-                    created_from="call", manager_id=manager_id,
+                    created_from="call", source=tracked["source"], campaign=tracked["campaign"],
+                    medium=tracked["medium"], manager_id=manager_id,
                     consent_phone=org.contact_consent_phone_default,
                     consent_email=org.contact_consent_email_default)
     db.add(client)
