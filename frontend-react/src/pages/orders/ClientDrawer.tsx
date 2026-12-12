@@ -48,7 +48,7 @@ const CHANNELS: [string, string][] = [["email", "Email"], ["sms", "SMS"], ["what
 const channelLabel = (k?: string) => CHANNELS.find(([c]) => c === k)?.[1] || (k ? humanize(k) : "Other");
 const DIRECTION: Record<string, string> = { outbound: "Sent", inbound: "Received" };
 
-type Client = { id?: string; name?: string; phone?: string; email?: string; address?: string; source?: string;
+type Client = { id?: string; name?: string; phone?: string; email?: string; address?: string; source?: string; created_from?: string | null;
   loyalty_tier?: string; discount_card?: string; currency_code?: string; balance?: number; order_count?: number; custom_data?: Record<string, any>;
   is_supplier?: boolean; supplier?: { id: string; contact_name?: string; lead_days?: number; currency?: string; balance?: number } | null;
   disc_services_mode?: string; disc_services_value?: number; disc_services_price_type_id?: string | null;
@@ -157,7 +157,7 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
             <button onClick={onClose} className="flex items-center gap-1.5 text-xs font-semibold text-primary"><M n="arrow_back" c="text-sm" /> {woNum ? `Back to ${woNum}` : "Back"}</button>
             <Badge tone="success" size="sm">Customer</Badge>
             {isSupplier && <Badge tone="info" size="sm" className="gap-1"><M n="local_shipping" c="text-[13px]" />Supplier</Badge>}
-            {c.source === "call" && <Badge size="sm" className="gap-1"><M n="smartphone" c="text-[13px]" />Created from call</Badge>}
+            {c.created_from === "call" && <Badge size="sm" className="gap-1"><M n="smartphone" c="text-[13px]" />Created from call</Badge>}
             <div className="flex-1" />
             <CallButton phone={c.phone} clientId={clientId} />
             <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-full flex items-center justify-center text-ink-tertiary hover:text-ink-primary hover:bg-slate-100"><M n="close" c="text-lg" /></button>

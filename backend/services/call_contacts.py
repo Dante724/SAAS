@@ -229,14 +229,14 @@ async def link_call(db: AsyncSession, call: Call, *, extension: Optional[str] = 
 
     org = (await db.execute(select(Organisation).where(Organisation.id == call.org_id))).scalar_one()
     client = Client(org_id=call.org_id, name=format_phone(number), phone=(number or "").strip(),
-                    source="call", manager_id=manager_id,
+                    created_from="call", manager_id=manager_id,
                     consent_phone=org.contact_consent_phone_default,
                     consent_email=org.contact_consent_email_default)
     db.add(client)
     await db.flush()
     await audit.record(db, org_id=call.org_id, actor_id=call.employee_id, action="client.create",
                        entity_type="client", entity_id=client.id,
-                       diff={"name": client.name, "source": "call", "call_id": call.id})
+                       diff={"name": client.name, "created_from": "call", "call_id": call.id})
     if cfg["tag_ids"]:
         tags = (await db.execute(select(Tag.id).where(
             Tag.org_id == call.org_id, Tag.id.in_(cfg["tag_ids"])))).scalars().all()

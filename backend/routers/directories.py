@@ -9,7 +9,7 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.db.database import get_db
-from backend.models import Client, CustomField, Directory, DirectoryItem, Employee, Order
+from backend.models import Client, CustomField, Directory, DirectoryItem, Employee, Lead, Order, Sale
 from backend.services.auth import get_current_employee, require_perm
 from backend.core.spreadsheet import MAX_IMPORT_ROWS, safe_row, too_many_rows, unguard_cell
 from backend.services.owned import get_owned_or_404
@@ -21,6 +21,7 @@ router = APIRouter(prefix="/api/directories", tags=["settings"])
 SEED = [
     ("cancel_reason", "Cancellation reasons"),
     ("lead_source", "Lead sources"),
+    ("campaign", "Campaigns"),        # P3-06: which ad or promotion brought them (no starter values)
 ]
 # Starter values (US/CA launch markets), added once to an empty list — never re-added after the
 # shop archives them.
@@ -32,7 +33,9 @@ DEFAULT_ITEMS = {
 }
 # Where each built-in list shows up, so the page can say what editing it changes.
 BUILT_IN_USES = {
-    "lead_source": ["New client → Lead source", "Client profile → Lead source", "Report: Revenue by lead source"],
+    "lead_source": ["New client → Lead source", "Client, inquiry, job and sale → Source",
+                    "Report: Revenue by lead source", "Report: Marketing"],
+    "campaign": ["Client, inquiry, job and sale → Source", "Report: Marketing"],
     "cancel_reason": ["Cancelling a work order", "Report: Cancellations by reason"],
 }
 # Earlier seeds that duplicated a real home elsewhere. Their rows are kept (a custom field may be
@@ -42,10 +45,14 @@ MANAGED_ELSEWHERE = {
     "manufacturer": ("Manufacturers", "Settings → Industry & assets (brands & models)"),
     "payment_method": ("Payment methods", "Finance → Cashboxes (each account is a payment method)"),
 }
-# Records that store a directory value as text, so a rename or merge carries them along.
+# Records that store a directory value as text, so a rename or merge carries them along. The first
+# column is the one whose records are counted on the page ("used by N clients").
 VALUE_COLUMNS = {
-    "lead_source": (Client, Client.source),
-    "cancel_reason": (Order, Order.cancel_reason),
+    "lead_source": [(Client, Client.source), (Lead, Lead.marketing_source), (Order, Order.source),
+                    (Sale, Sale.source)],
+    "campaign": [(Client, Client.campaign), (Lead, Lead.campaign), (Order, Order.campaign),
+                 (Sale, Sale.campaign)],
+    "cancel_reason": [(Order, Order.cancel_reason)],
 }
 
 
@@ -81,7 +88,7 @@ async def _adopt_existing(db, org_id: str, key: str, defaults: list[str]) -> lis
     default; anything else becomes its own option (codes like google_ads read as "Google Ads")."""
     if key not in VALUE_COLUMNS:
         return defaults
-    model, col = VALUE_COLUMNS[key]
+    model, col = VALUE_COLUMNS[key][0]
     existing = [v for (v,) in (await db.execute(select(col).where(
         model.org_id == org_id, col.is_not(None), col != "").distinct())).all()]
     by_norm = {_norm(d): d for d in defaults}
@@ -95,7 +102,8 @@ async def _adopt_existing(db, org_id: str, key: str, defaults: list[str]) -> lis
                 out.append(label)
             label = by_norm[_norm(label)]
         if label != v:
-            await db.execute(update(model).where(model.org_id == org_id, col == v).values({col.key: label}))
+            for m, c in VALUE_COLUMNS[key]:
+                await db.execute(update(m).where(m.org_id == org_id, c == v).values({c.key: label}))
     return out
 
 
@@ -112,9 +120,12 @@ async def _remap(db, org_id: str, key: str, old: str, new: str) -> int:
     """Rewrite stored copies of a directory value (rename / merge)."""
     if key not in VALUE_COLUMNS or old == new:
         return 0
-    model, col = VALUE_COLUMNS[key]
-    res = await db.execute(update(model).where(model.org_id == org_id, col == old).values({col.key: new}))
-    return res.rowcount or 0
+    total = 0
+    for model, col in VALUE_COLUMNS[key]:
+        res = await db.execute(update(model).where(model.org_id == org_id, col == old).values({col.key: new}))
+        if model is VALUE_COLUMNS[key][0][0]:
+            total += res.rowcount or 0
+    return total
 
 
 @router.get("")
@@ -215,7 +226,7 @@ async def list_items(
     # How many records carry each value — shown so owners see what a rename or merge touches.
     uses: dict = {}
     if d.key in VALUE_COLUMNS:
-        model, col = VALUE_COLUMNS[d.key]
+        model, col = VALUE_COLUMNS[d.key][0]
         uses = dict((await db.execute(select(col, func.count()).where(
             model.org_id == current.org_id, col.is_not(None)).group_by(col))).all())
     return {"items": [{"id": i.id, "value": i.value, "parent_id": i.parent_id,
