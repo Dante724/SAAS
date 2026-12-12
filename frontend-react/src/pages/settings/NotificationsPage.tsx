@@ -454,7 +454,7 @@ function MessageEditor({ row, rt, channels, rules, templates, shopName, flash, s
               </label>
               <div className="flex flex-wrap gap-1.5">
                 {CHIPS.map(([t, l]) => (
-                  <button key={t} type="button" onClick={() => insert(t)} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-slate-200 text-[11px] text-ink-secondary hover:border-primary/40 hover:text-primary"><M n="add" c="text-[11px]" />{l}</button>
+                  <button key={t} type="button" onClick={() => insert(t)} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 text-[11px] text-ink-secondary hover:border-primary/40 hover:text-primary"><M n="add" c="text-[11px]" />{l}</button>
                 ))}
               </div>
               {!body.trim() && <button type="button" onClick={() => setBody(suggestedBody(row))} className="text-xs font-semibold text-primary hover:underline">Start from a friendlier message</button>}

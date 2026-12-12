@@ -771,7 +771,7 @@ function TimeClockChip({ me }: { me: any }) {
   return (
     <div className="relative">
       <button onClick={() => setOpen((o) => !o)} title={jobName ? `Timing: ${jobName}` : t("Time clock")} aria-label={running ? (jobName ? `Timing: ${jobName}` : t("Time clock")) : t("Clock in")}
-        className={`flex items-center gap-1.5 h-8 px-2.5 rounded-full border text-xs font-semibold shadow-xs max-w-[220px] ${running ? "bg-emerald-50 border-emerald-200 text-emerald-700" : "bg-white border-slate-200 text-ink-secondary hover:text-ink-primary"}`}>
+        className={`flex items-center gap-1.5 h-8 px-2.5 rounded-lg border text-xs font-semibold shadow-xs max-w-[220px] ${running ? "bg-emerald-50 border-emerald-200 text-emerald-700" : "bg-white border-slate-200 text-ink-secondary hover:text-ink-primary"}`}>
         {running
           ? <>
               <span className="w-1.5 h-1.5 rounded-full shrink-0 bg-emerald-500" />
@@ -839,7 +839,7 @@ function LocationSwitcher({ block = false }: { block?: boolean }) {
   if (locs.length < 2) return null; // single branch: no switcher needed
   return (
     <TeklySelect value={sel} onChange={(e) => { setSel(e.target.value); setLocationScope(e.target.value); window.location.reload(); }}
-      title="Location" aria-label={t("Location")} className={`rounded-full border border-slate-200 bg-white text-xs font-semibold text-ink-secondary px-2 shadow-xs ${block ? "h-10 w-full" : "h-8 max-w-[140px]"}`}>
+      title="Location" aria-label={t("Location")} className={`rounded-lg border border-slate-200 bg-white text-xs font-semibold text-ink-secondary px-2 shadow-xs ${block ? "h-10 w-full" : "h-8 max-w-[140px]"}`}>
       <option value="">All locations</option>
       {locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
     </TeklySelect>
