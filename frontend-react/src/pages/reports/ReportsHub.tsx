@@ -27,7 +27,7 @@ import { buttonClass } from "../../components/Button";
 import ExportMenu from "../../components/ExportMenu";
 import { theadRowClass } from "../../components/Table";
 import { serverDate } from "../../lib/serverTime";
-import { shopTodayDate } from "../../lib/shopTime";
+import { shopTodayDate, useShopClock } from "../../lib/shopTime";
 
 const REPORT_PAGE = 50;
 
@@ -332,7 +332,15 @@ const EXPORT_PERMS: Record<string, string> = {
   payroll: "can_export_payroll", labor_cost: "can_export_payroll",
 };
 
+// Every default range here is counted from the shop's today, and the first report runs by itself on
+// opening, so wait for the shop's timezone. If it can't be loaded, open on the browser's day.
 export default function ReportsHub() {
+  const { tz, failed } = useShopClock();
+  if (!tz && !failed) return <Shell title="Reports"><div role="status" className="p-6 text-sm text-ink-tertiary">Loading…</div></Shell>;
+  return <ReportsPage />;
+}
+
+function ReportsPage() {
   const nav = useNavigate();
   const { can } = useMe();
   const [dash, setDash] = useState<any>(null);
