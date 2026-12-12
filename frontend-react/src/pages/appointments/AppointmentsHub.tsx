@@ -193,7 +193,7 @@ export default function AppointmentsHub() {
                   <M n="calendar_today" c="mx-auto text-2xl text-ink-placeholder" />
                   <p className="text-sm font-semibold text-ink-secondary mt-2">No appointments on this day</p>
                   <p className="text-xs text-ink-tertiary mt-0.5">{win.closed ? "The shop is closed this day." : "The day is open for bookings."}</p>
-                  <button onClick={() => openNew(day)} className="mt-4 h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold shadow-clay-sm hover:brightness-110 inline-flex items-center gap-1.5"><M n="add" c="text-sm" />New appointment</button>
+                  <button onClick={() => openNew(day)} className={buttonClass("secondary", "sm", "mt-4")}>Book on this day</button>
                 </div>
               )}
               {list.length > 0 && (
@@ -220,7 +220,7 @@ export default function AppointmentsHub() {
             </div>
           );
         })()}
-        {view === "agenda" && rows?.length === 0 && <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card"><EmptyState size="section" icon={<M n="calendar_month" c="text-lg" />} title="No appointments yet" body="Create an appointment or wait for online requests." action={<button onClick={() => openNew()} className="h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold shadow-clay-sm hover:brightness-110 inline-flex items-center gap-1.5"><M n="add" c="text-sm" />New appointment</button>} /></div>}
+        {view === "agenda" && rows?.length === 0 && <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card"><EmptyState size="section" icon={<M n="calendar_month" c="text-lg" />} title="No appointments yet" body="Create an appointment or wait for online requests." action={<button onClick={() => openNew()} className={buttonClass("secondary", "sm")}>New appointment</button>} /></div>}
         {view === "agenda" && Object.entries(groups).map(([day, list]) => (
           <div key={day}>
             <div className="text-[11px] font-bold text-ink-tertiary mb-2">{day}</div>

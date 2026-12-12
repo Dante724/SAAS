@@ -46,7 +46,7 @@ export default function CreditNotesList() {
           {rows?.map((c) => (
             <li key={c.id}><button onClick={() => setOpen(c.id)} className="w-full text-left px-4 py-3 flex flex-col gap-1 hover:bg-slate-50/80">
               <span className="flex items-center gap-2">
-                <span className="font-mono font-semibold text-primary text-xs">{c.number || <span className="font-sans text-ink-tertiary">Draft</span>}</span>
+                <span className="tabular-nums font-semibold text-primary text-xs">{c.number || <span className="font-sans text-ink-tertiary">Draft</span>}</span>
                 <StatusPill status={c.status} label={humanize(c.status)} />
                 <span className="ml-auto text-xs text-ink-tertiary">{fmtDate(c.issued_at || c.created_at)}</span>
               </span>
@@ -54,7 +54,7 @@ export default function CreditNotesList() {
                 <span className="text-[13px] font-semibold text-ink-primary truncate">{c.client_name || "—"}</span>
                 <span className={`ml-auto text-sm font-semibold tabular-nums ${c.status === "canceled" ? "line-through text-ink-tertiary" : "text-ink-primary"}`}>{cash(c.total)}</span>
               </span>
-              <span className="text-xs text-ink-tertiary truncate">{c.invoice_number ? <>Invoice <span className="font-mono">{c.invoice_number}</span></> : "Standalone credit"}</span>
+              <span className="text-xs text-ink-tertiary truncate">{c.invoice_number ? <>Invoice <span className="tabular-nums">{c.invoice_number}</span></> : "Standalone credit"}</span>
             </button></li>
           ))}
         </ul>
@@ -69,9 +69,9 @@ export default function CreditNotesList() {
             {rows?.length === 0 && <tr><td colSpan={7} className="py-6 px-4 text-ink-tertiary">{status || search ? "No credit notes match." : "No credit notes yet. Create one from an invoice, or here for a client's goodwill credit."}</td></tr>}
             {rows?.map((c) => (
               <tr key={c.id} {...clickableRow(() => setOpen(c.id))} className="hover:bg-slate-50/80 cursor-pointer">
-                <td className="py-2.5 px-4 font-mono font-semibold text-primary">{c.number || <span className="font-sans font-semibold text-ink-tertiary">Draft</span>}</td>
+                <td className="py-2.5 px-4 tabular-nums font-semibold text-primary">{c.number || <span className="font-sans font-semibold text-ink-tertiary">Draft</span>}</td>
                 <td className="py-2.5 px-4 font-semibold text-ink-primary">{c.client_name || "—"}</td>
-                <td className="py-2.5 px-4 font-mono text-ink-tertiary">{c.invoice_number || <span className="font-sans">Standalone</span>}</td>
+                <td className="py-2.5 px-4 tabular-nums text-ink-tertiary">{c.invoice_number || <span className="font-sans">Standalone</span>}</td>
                 <td className="py-2.5 px-4 whitespace-nowrap tabular-nums">{fmtDate(c.issued_at || c.created_at)}</td>
                 <td className="py-2.5 px-4"><StatusPill status={c.status} label={humanize(c.status)} /></td>
                 <td className={`py-2.5 px-4 text-right tabular-nums font-semibold ${c.status === "canceled" ? "text-ink-tertiary line-through" : "text-ink-primary"}`}>{cash(c.total)}</td>
@@ -110,7 +110,7 @@ export function ClientCreditNotes({ clientId }: { clientId: string }) {
         : p.rows.length === 0 ? <div className="text-xs text-ink-tertiary">No credit notes for this client.</div>
         : p.rows.map((c) => (
           <button key={c.id} onClick={() => setOpen(c.id)} className="w-full bg-white rounded-xl border border-slate-200/90 p-3 flex items-center gap-2 text-left hover:border-slate-300 hover:bg-slate-50/60">
-            <span className="font-mono font-semibold text-primary text-xs">{c.number || "Draft"}</span>
+            <span className="tabular-nums font-semibold text-primary text-xs">{c.number || "Draft"}</span>
             <span className="text-xs text-ink-secondary truncate">{c.invoice_number ? `Invoice ${c.invoice_number}` : "Client credit"}{c.reason ? ` · ${c.reason}` : ""}</span>
             <span className="flex-1" />
             <StatusPill status={c.status} label={humanize(c.status)} />

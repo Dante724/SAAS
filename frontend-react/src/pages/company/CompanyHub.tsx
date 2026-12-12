@@ -11,6 +11,7 @@ import { TableEmpty } from "../../components/EmptyState";
 import { api } from "../../api/client";
 import { AgentDraftsCard, MorningBriefCard, WatchdogPanel } from "../../components/sense/Sense";
 import { Product, Service, Bundle, money } from "../inventory/types";
+import { shopTodayDate, useShopTz } from "../../lib/shopTime";
 import CategoryManager from "../../components/CategoryManager";
 import Pager from "../../components/Pager";
 import { useServerPage } from "../../hooks/useServerPage";
@@ -135,6 +136,7 @@ const FEED_ACTIONS: Record<string, { label: string; icon: string }> = {
 };
 function Dashboard() {
   const navigate = useNavigate();
+  useShopTz();   // "Today" is the shop's day: re-render once its timezone has loaded
   const [d, setD] = useState<Dash | null>(null);
   const [err, setErr] = useState(false);
   const [feed, setFeed] = useState<{ items: FeedItem[]; ok: boolean } | null>(null);
@@ -178,7 +180,7 @@ function Dashboard() {
     <div className="space-y-6">
       <div>
         <h2 className="text-xl font-semibold text-ink-primary">Today</h2>
-        <p className="text-sm text-ink-tertiary">{new Date().toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })}</p>
+        <p className="text-sm text-ink-tertiary">{shopTodayDate().toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })}</p>
       </div>
 
       <MorningBriefCard onOpen={(to) => navigate(to)} />
