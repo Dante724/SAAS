@@ -282,7 +282,7 @@ function LocationDetail({ loc, companyTz, resources, onSaved, onResChanged, onCa
           {!loc?.working_hours && !isNew && <span className="text-[11px] text-ink-tertiary">Standard hours until you change them</span>}
           <span className="ml-auto flex flex-wrap gap-1">
             {PRESETS.map(([l, h]) => (
-              <button key={l} type="button" onClick={() => { setWh(JSON.parse(JSON.stringify(h))); setDay(null); }} className="px-2.5 py-1 rounded-full text-[11px] font-semibold text-primary hover:bg-primary/5">{l}</button>
+              <button key={l} type="button" onClick={() => { setWh(JSON.parse(JSON.stringify(h))); setDay(null); }} className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-primary hover:bg-primary/5">{l}</button>
             ))}
           </span>
         </div>

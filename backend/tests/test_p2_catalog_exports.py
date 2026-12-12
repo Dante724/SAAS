@@ -288,7 +288,10 @@ async def test_assets_export_hides_cost_and_owner_contacts_without_the_rights(cl
     rows = _sheet((await _export(client, staff, "assets")).content)
     assert "Purchase price" not in rows[0]
     assert "Owner phone" not in rows[0] and "Owner email" not in rows[0]
-    assert all("500" not in str(v) and "+15550100" not in str(v) for r in rows for v in r if v is not None)
+    # Skip the Tekly ID column: a random UUID can contain "500" by chance and fail this check.
+    id_col = rows[0].index("Tekly ID")
+    assert all("500" not in str(v) and "+15550100" not in str(v)
+               for r in rows for i, v in enumerate(r) if v is not None and i != id_col)
     # re-importing that file keeps the owner and the price
     rows[1][rows[0].index("Color")] = "Blue"
     out = (await _reimport(client, staff, "assets", _xlsx(rows))).json()
