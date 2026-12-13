@@ -901,6 +901,7 @@ async def get_company(
         "clock_wo_enabled": org.clock_wo_enabled if org.clock_wo_enabled is not None else True,
         "clock_attendance_enabled": org.clock_attendance_enabled if org.clock_attendance_enabled is not None else True,
         "clock_labour_billing": bool(getattr(org, "clock_labour_billing", False)),
+        "part_arrived_alerts": org.part_arrived_alerts,
         "require_mfa": bool(getattr(org, "require_mfa", False)),
         "max_sessions_per_login": getattr(org, "max_sessions_per_login", None),
     }
@@ -945,6 +946,7 @@ class CompanyIn(BaseModel):
     clock_wo_enabled: Optional[bool] = None            # build 144x: WO/job/task timer master switch
     clock_attendance_enabled: Optional[bool] = None    # build 144x: shop attendance master switch
     clock_labour_billing: Optional[bool] = None        # build 144y: bill labour from tracked time
+    part_arrived_alerts: Optional[bool] = None          # P3-05: "Part arrived" alerts on/off
     require_mfa: Optional[bool] = None                  # build 144cd: org-wide mandatory 2FA
     max_sessions_per_login: Optional[int] = None        # devices one login may use at once (null = no limit)
     oe_show_scheduled: Optional[bool] = None            # 144dr: show scheduled date on the track page
@@ -1037,6 +1039,11 @@ async def update_company(
         raise problem(422, f"{payload['currency']} isn't the symbol for {org.currency_code}.",
                       "currency contradicts currency_code", field="currency")
     old_tz = org.timezone
+    if payload.get("part_arrived_alerts", True) is None:
+        payload.pop("part_arrived_alerts")       # an empty value changes nothing (the column is NOT NULL)
+    if payload.get("part_arrived_alerts") is False and org.part_arrived_alerts:
+        from backend.services import part_arrivals
+        await part_arrivals.clear_all(db, org.id, current.id)
     for k, v in payload.items():
         setattr(org, k, v)
     # Launch B6: locations that followed the company clock (or never had one) follow the change;

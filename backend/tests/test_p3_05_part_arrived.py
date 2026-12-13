@@ -515,6 +515,90 @@ async def test_another_shop_sees_nothing(client, tenant, db):
     assert (await client.post(f"/api/part-arrivals/{a['id']}/text", headers=other)).status_code == 404
 
 
+# ── the shop's on/off switch ─────────────────────────────────────────────────────
+async def _switch(client, h, on):
+    r = await client.put("/api/staff/company", json={"part_arrived_alerts": on}, headers=h)
+    assert r.status_code == 200, r.text
+
+
+async def test_the_switch_starts_on_and_is_saved(client, tenant):
+    assert (await client.get("/api/staff/company", headers=tenant)).json()["part_arrived_alerts"] is True
+    await _switch(client, tenant, False)
+    assert (await client.get("/api/staff/company", headers=tenant)).json()["part_arrived_alerts"] is False
+    await _switch(client, tenant, None)            # an empty value changes nothing
+    assert (await client.get("/api/staff/company", headers=tenant)).json()["part_arrived_alerts"] is False
+
+
+async def _tech_with_role(client, h):
+    from backend.services.inventory_alerts import ALERT_PERM
+    role = (await client.post("/api/staff/roles", json={
+        "name": f"Tech {uuid.uuid4().hex[:6]}", "permissions": {ALERT_PERM: True, "display_in_assignees": True}}, headers=h)).json()
+    r = await client.post("/api/staff/employees", json={
+        "name": "Tech", "email": f"t-{uuid.uuid4().hex[:6]}@test.dev", "password": "pw-test-12345",
+        "role_id": role["id"]}, headers=h)
+    assert r.status_code in (200, 201), r.text
+    return r.json()["id"]
+
+
+@pytest.mark.parametrize("on", [True, False])
+async def test_the_technician_gets_exactly_one_alert_either_way(client, tenant, db, on):
+    """On: "Part arrived". Off: nothing is flagged, and the older "job can resume" alert comes back."""
+    from backend.services.inventory_alerts import KIND_UNBLOCKED
+    await _switch(client, tenant, on)
+    tech = await _tech_with_role(client, tenant)
+    loc, pid = await _loc(client, tenant), await _part(client, tenant)
+    oid = await _job(client, tenant, loc, pid, assignee=tech)
+    po = await _po(client, tenant, loc, pid, 1)
+    r = await client.post(f"/api/inventory/po/{po}/receive", headers=tenant, json={})
+    assert r.status_code == 200, r.text            # stock comes in the same either way
+    assert (oid in await _flags(client, tenant, oid)) is on
+    assert len(await _alerts(db, oid)) == (1 if on else 0)
+    kinds = (await db.execute(select(StaffNotification.kind).where(
+        StaffNotification.employee_id == tech, StaffNotification.kind.in_([svc.KIND, KIND_UNBLOCKED])))).scalars().all()
+    assert kinds == [svc.KIND if on else KIND_UNBLOCKED]
+
+
+async def test_only_people_who_manage_settings_can_switch_it(client, tenant):
+    h = await _login_as_role(client, tenant, {"can_manage_settings": False})
+    r = await client.put("/api/staff/company", json={"part_arrived_alerts": False}, headers=h)
+    assert r.status_code == 403
+    assert (await client.get("/api/staff/company", headers=tenant)).json()["part_arrived_alerts"] is True
+
+
+async def test_a_shop_the_previous_version_creates_has_it_on(db, tenant):
+    """The column's default lives in the database: an insert that doesn't name it still works."""
+    from sqlalchemy import inspect
+    cols = await db.run_sync(lambda s: inspect(s.connection()).get_columns("organisations"))
+    col = next(c for c in cols if c["name"] == "part_arrived_alerts")
+    assert col["nullable"] is False and str(col["default"]).strip("'()").lower() in ("true", "1")
+
+
+async def test_switching_off_clears_what_is_showing_for_good(client, tenant, db):
+    loc, pid, other = await _loc(client, tenant), await _part(client, tenant), await _part(client, tenant, "Battery")
+    oid, later = await _job(client, tenant, loc, pid), await _job(client, tenant, loc, other)
+    await _adjust_in(client, tenant, loc, pid, 1)
+    assert oid in await _flags(client, tenant, oid)
+    await _switch(client, tenant, True)            # saving the page again with it on clears nothing
+    assert oid in await _flags(client, tenant, oid)
+    await _switch(client, tenant, False)
+    assert await _flags(client, tenant, oid) == {}
+    assert (await client.get(f"/api/part-arrivals/order/{oid}", headers=tenant)).json() == {"alert": None}
+    await _switch(client, tenant, True)
+    assert await _flags(client, tenant, oid) == {}                     # old ones don't come back
+    await _adjust_in(client, tenant, loc, other, 1)
+    assert later in await _flags(client, tenant, later)                # new deliveries are flagged again
+
+
+async def test_one_shops_switch_leaves_other_shops_alone(client, tenant, db):
+    loc, pid = await _loc(client, tenant), await _part(client, tenant)
+    oid = await _job(client, tenant, loc, pid)
+    await _adjust_in(client, tenant, loc, pid, 1)
+    r = await client.post("/api/auth/register", json={"org_name": "Other", "name": "O",
+                                                      "email": f"o-{uuid.uuid4().hex[:6]}@test.dev", "password": "pw-test-12345"})
+    await _switch(client, {"Authorization": f"Bearer {r.json()['access_token']}"}, False)
+    assert oid in await _flags(client, tenant, oid)
+
+
 # ── pure helper ─────────────────────────────────────────────────────────────────
 async def test_ready_shares_free_stock_oldest_first():
     assert svc._ready([1, 1, 2], 2) == [True, True, False]

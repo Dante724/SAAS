@@ -252,6 +252,7 @@ class Organisation(Base):
     # optional: when on, stopping a job timer on an order adds/updates a labour line
     # priced by tracked time × the employee's billable rate (Orderry "time → service").
     clock_labour_billing: Mapped[bool] = mapped_column(Boolean, default=False)
+    part_arrived_alerts: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))  # P3-05: "Part arrived" on/off (services/part_arrivals)
     # ── Public pages / online appointment config (Orderry "Public pages") ──
     appointment_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     page_color: Mapped[str] = mapped_column(String(16), default="#3b6fe0")
@@ -4317,7 +4318,7 @@ class PartArrival(OrgScoped, Base):
     cleared_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     cleared_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id", ondelete="SET NULL"),
                                                          index=True)
-    cleared_how: Mapped[Optional[str]] = mapped_column(String(20))   # dismissed | sent (the customer was messaged)
+    cleared_how: Mapped[Optional[str]] = mapped_column(String(20))   # dismissed | sent (the customer was messaged) | switched_off
 
 all_models = [
     Organisation, Location, Role, Employee, Shift, WageRecord,
