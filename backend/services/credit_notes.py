@@ -11,6 +11,12 @@ much more / they owe us that much less). When the note is linked to an invoice i
 ``Invoice.credited``, which lowers that invoice's balance due; a standalone note is pure client
 credit. Canceling posts ``credit_note_void`` (+total) and lowers ``Invoice.credited`` again.
 
+QA H3: a note is worth its total exactly once. An invoice's own lines (an invoice that bills no
+job) are billed to the client ledger only as they are paid, so on such an invoice the note first
+lowers what is still due and only the part of the credit that covers money already paid becomes
+client credit (:func:`_jobless_credit_target`). An invoice that bills a job keeps the full posting:
+the job itself is billed to the ledger when it closes.
+
 All arithmetic is Decimal (services/money.d2); values are stored in the Numeric money columns.
 """
 from __future__ import annotations
@@ -123,9 +129,32 @@ async def issue(db: AsyncSession, cn: CreditNote, actor_id: str | None) -> None:
         await db.flush()
         await revoke_links_above_balance(db, inv)     # a link for the old amount would overcharge
     what = f"invoice {inv.invoice_number}" if inv is not None else "client credit"
-    await post_contact_ledger(db, cn.org_id, cn.client_id, "credit_note", float(-total),
+    to_ledger = total
+    if inv is not None and not oids:
+        # QA H3: only the part of the credit that covers money already paid is client credit.
+        to_ledger = min(total, max(d2(0), _jobless_credit_target(inv) - await _jobless_credit_posted(db, inv)))
+    await post_contact_ledger(db, cn.org_id, cn.client_id, "credit_note", float(-to_ledger),
                               note=f"Credit note {cn.number} ({what})", ref_type="credit_note",
                               ref_id=cn.id, created_by_id=actor_id)
+
+
+def _jobless_credit_target(inv: Invoice) -> Decimal:
+    """How much of a job-less invoice's issued credit is client credit (QA H3): the credit beyond
+    what is still unbilled (total less what was paid, which is all that was billed to the ledger).
+    E.g. total 99.99, paid 50, credited 60: 49.99 is unbilled, so 10.01 is client credit."""
+    return max(d2(0), d2(inv.credited or 0) + d2(inv.amount_paid or 0) - d2(inv.total or 0))
+
+
+async def _jobless_credit_posted(db: AsyncSession, inv: Invoice) -> Decimal:
+    """What the credit notes on this invoice have put on the client ledger so far (+ = credit)."""
+    from sqlalchemy import func
+
+    from backend.models import ClientLedgerEntry
+    notes = select(CreditNote.id).where(CreditNote.org_id == inv.org_id, CreditNote.invoice_id == inv.id)
+    posted = (await db.execute(select(func.coalesce(func.sum(ClientLedgerEntry.amount), 0)).where(
+        ClientLedgerEntry.org_id == inv.org_id, ClientLedgerEntry.ref_type == "credit_note",
+        ClientLedgerEntry.ref_id.in_(notes)))).scalar() or 0
+    return -d2(posted)
 
 
 async def _left_on_jobs(db: AsyncSession, order_ids: list) -> Decimal:
@@ -167,11 +196,15 @@ async def cancel(db: AsyncSession, cn: CreditNote, actor_id: str | None) -> None
     if not was_issued:
         return
     total = d2(cn.total or 0)
+    back = total
     if cn.invoice_id:
         inv = await lock_invoice(db, cn.org_id, cn.invoice_id)
         inv.credited = float(max(d2(inv.credited or 0) - total, d2(0)))
         settle_status(inv)
-    await post_contact_ledger(db, cn.org_id, cn.client_id, "credit_note_void", float(total),
+        if not await invoice_order_ids(db, inv):
+            # QA H3: take back only the client credit that the remaining credit no longer covers.
+            back = min(total, max(d2(0), await _jobless_credit_posted(db, inv) - _jobless_credit_target(inv)))
+    await post_contact_ledger(db, cn.org_id, cn.client_id, "credit_note_void", float(back),
                               note=f"Credit note {cn.number} canceled", ref_type="credit_note",
                               ref_id=cn.id, created_by_id=actor_id)
 
