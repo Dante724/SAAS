@@ -615,6 +615,24 @@ async def _accrue_one(db: AsyncSession, org_id: str, employee_id: str, ps, pe,
     """Shared accrual core: roll up commissions + hourly wages for the window, add the
     base/bonus/penalty, create the run and post the balance entries. Used by both the
     single /run path and the bulk /run-all path so they can never drift apart."""
+    commissions, hourly = await _rollup(db, org_id, employee_id, ps, pe)
+    base, bon, pen = _money(base_salary), _money(bonus), _money(penalty)
+    gross = _money(base + commissions + hourly + bon - pen)
+    run = PayrollRun(
+        org_id=org_id, employee_id=employee_id, period_start=ps, period_end=pe,
+        base_salary=base, commissions_total=commissions, hourly_total=hourly,
+        bonuses_total=bon, penalties_total=pen, gross_total=gross,
+        status="draft" if draft else "accrued",
+        accrued_at=None if draft else now_utc())
+    db.add(run)
+    await db.flush()
+    if not draft:
+        await _post_accrual(db, org_id, run)
+    return run
+
+
+async def _rollup(db: AsyncSession, org_id: str, employee_id: str, ps, pe) -> tuple[Decimal, Decimal]:
+    """(commissions, hourly wages) already on the employee's ledger for the window ps..pe."""
     commissions = (await db.execute(select(func.coalesce(func.sum(EmployeeBalanceLedger.amount), 0)).where(
         EmployeeBalanceLedger.org_id == org_id,
         EmployeeBalanceLedger.employee_id == employee_id,
@@ -638,32 +656,26 @@ async def _accrue_one(db: AsyncSession, org_id: str, employee_id: str, ps, pe,
                 hourly += row.amount
         elif ps <= row.created_at.date() <= pe:
             hourly += row.amount
+    return _money(commissions), _money(hourly)
 
-    base, bon, pen = _money(base_salary), _money(bonus), _money(penalty)
-    gross = _money(base + _money(commissions) + _money(hourly) + bon - pen)
-    run = PayrollRun(
-        org_id=org_id, employee_id=employee_id, period_start=ps, period_end=pe,
-        base_salary=base, commissions_total=_money(commissions), hourly_total=_money(hourly),
-        bonuses_total=bon, penalties_total=pen, gross_total=gross,
-        status="draft" if draft else "accrued",
-        accrued_at=None if draft else now_utc())
-    db.add(run)
-    await db.flush()
-    if not draft:
-        eng = CommissionEngine(db, org_id)
-        if base:
-            await eng._post(employee_id=employee_id, entry_type="base", amount=base, event=None,
-                            rule_id=None, ref_type="payroll_run", ref_id=run.id,
-                            idempotency_key=f"base:{run.id}", note=f"Base salary {ps}–{pe}")
-        if bon:
-            await eng._post(employee_id=employee_id, entry_type="bonus", amount=bon, event=None,
-                            rule_id=None, ref_type="payroll_run", ref_id=run.id,
-                            idempotency_key=f"bonus:{run.id}", note="Bonus")
-        if pen:
-            await eng._post(employee_id=employee_id, entry_type="penalty", amount=-pen, event=None,
-                            rule_id=None, ref_type="payroll_run", ref_id=run.id,
-                            idempotency_key=f"penalty:{run.id}", note="Penalty")
-    return run
+
+async def _post_accrual(db: AsyncSession, org_id: str, run: PayrollRun) -> None:
+    """Post an accrued run's base / bonus / penalty legs to the employee's balance (commissions and
+    hourly wages are on the ledger already). Each leg has its own idempotency key, so it posts once."""
+    eng = CommissionEngine(db, org_id)
+    base, bon, pen = _money(run.base_salary), _money(run.bonuses_total), _money(run.penalties_total)
+    if base:
+        await eng._post(employee_id=run.employee_id, entry_type="base", amount=base, event=None,
+                        rule_id=None, ref_type="payroll_run", ref_id=run.id,
+                        idempotency_key=f"base:{run.id}", note=f"Base salary {run.period_start}–{run.period_end}")
+    if bon:
+        await eng._post(employee_id=run.employee_id, entry_type="bonus", amount=bon, event=None,
+                        rule_id=None, ref_type="payroll_run", ref_id=run.id,
+                        idempotency_key=f"bonus:{run.id}", note="Bonus")
+    if pen:
+        await eng._post(employee_id=run.employee_id, entry_type="penalty", amount=-pen, event=None,
+                        rule_id=None, ref_type="payroll_run", ref_id=run.id,
+                        idempotency_key=f"penalty:{run.id}", note="Penalty")
 
 
 # ── Build 71: live payroll calculation preview + accrual workflow ─────────────
@@ -1301,6 +1313,79 @@ async def _mark_run_paid(run_id: str, data: Optional[PayIn], db: AsyncSession, c
                  {**_run_audit(run), "account_id": acct.id, "cash_txn_id": txn_id})
     await db.commit()
     return {"ok": True, "status": "paid", "cash_txn_id": txn_id}
+
+
+@router.post("/runs/{run_id}/accrue")
+async def accrue_draft_run(
+    run_id: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_manage_payroll")),
+):
+    """QA H6: accrue a draft (what "Run payroll" makes) so it can be paid. The same rules as an
+    accrual made straight away by /run-all: the right to accrue, payroll scope, nobody accrues their
+    own pay, closed months only, one accrual per period, reviewed time. Commissions and hourly
+    wages are rolled up again now; the draft's base, bonus and penalty are kept. A retry with the
+    same Idempotency-Key gets the first answer back; a second click gets a 409."""
+    from backend.services.idempotency import run_once
+    await assert_perm(db, current, "can_accrue_payroll")
+    return await run_once(db, current.org_id, request, "payroll.run_accrue", {"run_id": run_id},
+                          lambda: _accrue_draft(run_id, db, current))
+
+
+async def _accrue_draft(run_id: str, db: AsyncSession, current: Employee) -> dict:
+    run = await _get_run(db, current.org_id, run_id)
+    await assert_payroll_scope(db, current, run.employee_id)
+    if run.status != "draft":
+        raise HTTPException(409, "This run is already accrued" if run.status in ("accrued", "paid")
+                            else "This run was voided")
+    await assert_not_self(db, current, run.employee_id, "accrue your own pay")
+    await _assert_reward_rights(db, current, run.bonuses_total, run.penalties_total)
+    ps, pe = run.period_start, run.period_end
+    today = await shop_today(db, current.org_id)
+    if (pe.year, pe.month) >= (today.year, today.month):
+        raise HTTPException(400, "Can't accrue payroll for the current or a future month. "
+                                 "Accrue it once the month is over.")
+    dupe = (await db.execute(select(PayrollRun.id).where(
+        PayrollRun.org_id == current.org_id, PayrollRun.employee_id == run.employee_id,
+        PayrollRun.status.notin_(_NOT_ACCRUED), PayrollRun.id != run.id,
+        PayrollRun.period_start <= pe, PayrollRun.period_end >= ps))).scalars().first()   # any overlap
+    if dupe:
+        raise HTTPException(409, "An accrual already covers part of this period for this employee")
+    await _assert_period_reviewed(db, current.org_id, run.employee_id, ps, pe)
+    commissions, hourly = await _rollup(db, current.org_id, run.employee_id, ps, pe)
+    run.commissions_total, run.hourly_total = commissions, hourly
+    run.gross_total = _money(_money(run.base_salary) + commissions + hourly
+                             + _money(run.bonuses_total) - _money(run.penalties_total))
+    run.status = "accrued"
+    run.accrued_at = now_utc()
+    await db.flush()
+    await _post_accrual(db, current.org_id, run)
+    await _audit(db, current, "payroll.run_accrue", "payroll_run", run.id, _run_audit(run))
+    await db.commit()
+    return {"id": run.id, "status": run.status, "gross_total": float(run.gross_total),
+            "base_salary": float(run.base_salary), "commissions_total": float(run.commissions_total),
+            "hourly_total": float(run.hourly_total), "bonuses_total": float(run.bonuses_total),
+            "penalties_total": float(run.penalties_total)}
+
+
+@router.delete("/runs/{run_id}")
+async def discard_draft_run(
+    run_id: str,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_manage_payroll")),
+):
+    """QA H6: discard a draft. A draft posts nothing, so deleting it moves no money; an accrued or
+    paid run is voided instead, which reverses what it posted."""
+    await assert_perm(db, current, "can_accrue_payroll")
+    run = await _get_run(db, current.org_id, run_id)
+    await assert_payroll_scope(db, current, run.employee_id)
+    if run.status != "draft":
+        raise HTTPException(409, "Only a draft can be discarded. Void an accrued or paid run instead.")
+    await _audit(db, current, "payroll.run_discard", "payroll_run", run.id, _run_audit(run))
+    await db.delete(run)
+    await db.commit()
+    return {"ok": True}
 
 
 class VoidIn(BaseModel):
