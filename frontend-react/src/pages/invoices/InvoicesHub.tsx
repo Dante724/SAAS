@@ -118,7 +118,7 @@ export default function InvoicesHub() {
                   <li key={i.id} className="flex items-start">
                     <button onClick={() => setOpenInv(i.id)} className="flex-1 min-w-0 text-left pl-4 pr-1 py-3 flex flex-col gap-1 hover:bg-slate-50/80">
                       <span className="flex items-center gap-2">
-                        <span className="font-mono font-semibold text-primary text-xs whitespace-nowrap">{i.invoice_number}</span>
+                        <span className="tabular-nums font-semibold text-primary text-xs whitespace-nowrap">{i.invoice_number}</span>
                         <StatusPill status={i.status} label={humanize(i.status)} />
                         <span className="ml-auto text-xs text-ink-tertiary whitespace-nowrap">{fmtDate(i.issued_at || i.created_at)}</span>
                       </span>
@@ -127,7 +127,7 @@ export default function InvoicesHub() {
                         <span className="ml-auto tabular-nums font-semibold text-ink-primary text-sm">{cash(i.total)}</span>
                       </span>
                       <span className="flex items-baseline gap-2 text-xs">
-                        <span className="text-ink-tertiary truncate">{i.order_number ? <span className="font-mono">{i.order_number}</span> : "No job"}</span>
+                        <span className="text-ink-tertiary truncate">{i.order_number ? <span className="tabular-nums">{i.order_number}</span> : "No job"}</span>
                         <span className={`ml-auto tabular-nums whitespace-nowrap ${late ? "text-rose-600 font-semibold" : "text-ink-tertiary"}`}>
                           {(i.balance_due || 0) > 0 ? <>{cash(i.balance_due)} owed{late ? ` · ${lateText(late)}` : ""}</> : "Nothing owed"}
                         </span>
@@ -153,12 +153,12 @@ export default function InvoicesHub() {
                   return (
                     <tr key={i.id} {...clickableRow(() => setOpenInv(i.id))} className={`hover:bg-slate-50/80 cursor-pointer ${invSel.has(i.id) ? "bg-primary/5" : ""}`}>
                       <td className="py-2.5 pl-4 pr-2" onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label="Select row" checked={invSel.has(i.id)} onChange={() => setInvSel((s) => { const n = new Set(s); n.has(i.id) ? n.delete(i.id) : n.add(i.id); return n; })} className="w-4 h-4 rounded border-slate-300 text-primary cursor-pointer accent-primary" /></td>
-                      <td className="py-2.5 px-4 font-mono font-semibold text-primary whitespace-nowrap"><button onClick={(e) => { e.stopPropagation(); setOpenInv(i.id); }} className="hover:underline">{i.invoice_number}</button></td>
+                      <td className="py-2.5 px-4 tabular-nums font-semibold text-primary whitespace-nowrap"><button onClick={(e) => { e.stopPropagation(); setOpenInv(i.id); }} className="hover:underline">{i.invoice_number}</button></td>
                       <td className="py-2.5 px-4">{i.client_name
                         ? <span className="flex items-center gap-2 min-w-0"><Avatar name={i.client_name} size={24} /><span className="font-semibold text-ink-primary truncate">{i.client_name}</span></span>
                         : <span className="flex items-center gap-2 text-ink-tertiary"><Avatar name={null} size={24} />Walk-in</span>}</td>
                       <td className="py-2.5 px-4 whitespace-nowrap tabular-nums">{fmtDate(i.issued_at || i.created_at)}</td>
-                      <td className="py-2.5 px-4 font-mono text-ink-tertiary">{i.order_number || "—"}</td>
+                      <td className="py-2.5 px-4 tabular-nums text-ink-tertiary">{i.order_number || "—"}</td>
                       <td className="py-2.5 px-4"><StatusPill status={i.status} label={humanize(i.status)} /></td>
                       <td className="py-2.5 px-4 text-right tabular-nums font-semibold text-ink-primary">{cash(i.total)}</td>
                       <td className="py-2.5 px-4 text-right tabular-nums text-ink-secondary">{cash(i.amount_paid)}</td>

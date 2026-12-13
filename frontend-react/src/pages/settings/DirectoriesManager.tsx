@@ -14,7 +14,7 @@ type Dir = { id: string; key: string; name: string; is_system: boolean; item_cou
 type Item = { id: string; value: string; parent_id?: string | null; location_id?: string | null; active: boolean; child_count: number; uses: number };
 
 // What a usage count is counting, per built-in list.
-const USES_NOUN: Record<string, [string, string]> = { lead_source: ["client", "clients"], cancel_reason: ["job", "jobs"] };
+const USES_NOUN: Record<string, [string, string]> = { lead_source: ["client", "clients"], campaign: ["client", "clients"], cancel_reason: ["job", "jobs"] };
 
 const slug = (s: string) => s.toLowerCase().trim().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 40);
 
@@ -83,10 +83,10 @@ export default function DirectoriesManager() {
   );
 }
 
-const LIST_ICON: Record<string, string> = { lead_source: "campaign", cancel_reason: "block", problems: "build", problem: "build" };
+const LIST_ICON: Record<string, string> = { lead_source: "campaign", campaign: "send", cancel_reason: "block", problems: "build", problem: "build" };
 // Option colours: the same order every time, so an option keeps its colour in the usage strip.
 const HUES = ["#378ADD", "#1D9E75", "#7F77DD", "#EF9F27", "#D4537E", "#D85A30", "#639922", "#185FA5", "#888780"];
-const USED_FOR: Record<string, string> = { lead_source: "Your team picks one when adding a customer", cancel_reason: "Your team picks one when a job is cancelled" };
+const USED_FOR: Record<string, string> = { lead_source: "Your team picks one when adding a customer", campaign: "Ads and promotions a customer came from", cancel_reason: "Your team picks one when a job is cancelled" };
 
 function ListEditor({ dir, onChanged, onDelete }: { dir: Dir; onChanged: () => void; onDelete: () => void }) {
   const [items, setItems] = useState<Item[] | null>(null);

@@ -33,6 +33,7 @@ import { serverDate } from "../../lib/serverTime";
 // Each settings page is its own chunk, fetched when its section opens (the hub was one ~470 kB file).
 const TemplateEditorDrawer = lazy(() => import("./TemplateEditorDrawer"));
 const DirectoriesManager = lazy(() => import("./DirectoriesManager"));
+const MarketingCaptureCard = lazy(() => import("./MarketingCaptureCard"));
 const FormCustomizer = lazy(() => import("../../components/FormCustomizer"));
 const StatusList = lazy(() => import("./StatusesSettings").then((m) => ({ default: m.StatusList })));
 const StatusEditor = lazy(() => import("./StatusesSettings").then((m) => ({ default: m.StatusEditor })));
@@ -409,7 +410,8 @@ export default function SettingsHub() {
             <div className="max-w-3xl space-y-5">
               <p className="text-sm text-ink-secondary">Set up your shop once, change anything later.</p>
               <SetupChecklist goSection={setSec} navigate={(to) => navigate(to)} />
-              <div className="relative">
+              {/* The second search is for phones only: wider screens have the one above the left menu. */}
+              <div className="relative md:hidden">
                 <M n="search" c="absolute left-4 top-3.5 text-lg text-ink-tertiary pointer-events-none" />
                 <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a setting: tax, invoice number, reminder, technician…" aria-label="Find a setting"
                   className="w-full bg-white border border-slate-200 rounded-2xl pl-11 pr-4 py-3 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/10 shadow-clay-card" />
@@ -421,7 +423,6 @@ export default function SettingsHub() {
                   return (
                     <div key={cat.id} className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card p-4">
                       <div className="flex items-center gap-2.5 mb-2">
-                        <span className="w-8 h-8 rounded-lg bg-primary/10 text-primary grid place-items-center"><M n={cat.icon} c="text-base" /></span>
                         <span className="text-sm font-semibold text-ink-primary">{cat.label}</span>
                       </div>
                       <div className="flex flex-col">
@@ -532,6 +533,7 @@ export default function SettingsHub() {
           )}
 
           {sec === "directories" && <DirectoriesManager />}
+          {sec === "directories" && <div className="mt-8 max-w-4xl"><MarketingCaptureCard /></div>}
 
           {sec === "public" && <PublicPagesSettings shopName={co?.name || ""} logo={co?.logo_data} StatusPicker={(pp) => <StatusMultiSelect value={pp.value} list={pp.list} onChange={pp.onChange} />} />}
           {sec === "public" && <div className="mt-8"><CheckinPointsSettings /></div>}

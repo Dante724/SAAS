@@ -58,6 +58,7 @@ import { jobTypeLabel, type WOTypeRef } from "./jobType";
 import { Badge } from "../../components/Card";
 import { theadRowClass } from "../../components/Table";
 import TeamNotes from "../../components/TeamNotes";
+import SourceField from "../../components/SourceField";
 import { rememberJob } from "../../lib/recentJob";
 import { isStaleOrder, patchOrderHeader, rememberOrderVersion } from "./orderVersion";
 
@@ -622,14 +623,14 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
               {(urgent || d.scheduled_for || d.due_at) && (
                 <div className={`${sectionCard} p-3.5 flex items-center justify-between`}>
                   <div className="flex items-center gap-3">
-                    <div className={`w-9 h-9 rounded-xl grid place-items-center ${urgent ? "bg-rose-50 text-rose-600" : "bg-primary/10 text-primary"}`}><M n="schedule" c="text-base" /></div>
+                    <M n="schedule" c={`text-lg ${urgent ? "text-rose-600" : "text-ink-tertiary"}`} />
                     <div>
                       <p className="text-sm font-semibold text-ink-primary">{urgent ? ((d.priority ?? 0) >= 2 ? "Urgent job, same day" : "High priority job") : "Booked job"}</p>
                       <p className="text-xs text-ink-secondary">{[d.scheduled_for ? `Booked for ${(friendlyDate(d.scheduled_for) || "").replace(/^(Today|Yesterday|Tomorrow)\b/, (w) => w.toLowerCase())}` : null, d.due_at ? `due ${fmtDT(d.due_at)}` : null].filter(Boolean).join(" · ") || "Being tracked"}</p>
                     </div>
                   </div>
-                  {due ? <span className={`text-[11px] font-semibold px-2.5 py-1 rounded-full ${due[1] ? "bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-200" : "bg-slate-100 text-ink-secondary"}`}>{due[0]}</span>
-                    : <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-ink-secondary">{urgent ? "Priority" : "Booked"}</span>}
+                  {/* Only the due countdown: "Booked"/"Priority" would repeat the line on the left. */}
+                  {due && <span className={`text-[11px] font-semibold px-2.5 py-1 rounded-full ${due[1] ? "bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-200" : "bg-slate-100 text-ink-secondary"}`}>{due[0]}</span>}
                 </div>
               )}
 
@@ -702,6 +703,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                   </Ro>
                   <Ro label="Manager"><SelEmp label="Manager" value={d.manager?.id || ""} emps={emps.filter((e) => e.in_managers !== false || e.id === d.manager?.id)} onChange={(id) => reassign("manager_id", id)} /></Ro>
                   <Ro label="Technician"><SelEmp label="Technician" value={d.assigned_to?.id || ""} emps={emps.filter((e) => e.in_assignees !== false || e.id === d.assigned_to?.id)} onChange={(id) => reassign("assigned_to_id", id)} /></Ro>
+                  <SourceField entity="order" id={d.id} value={(d as any).marketing} onSaved={(m) => setD({ ...d, marketing: m } as Detail)} />
                   <Ro label="Time on this job">
                     {byEmp.length > 0 ? (
                       <div className="rounded-lg bg-slate-50 border border-slate-200/70 p-2 space-y-1">
@@ -2044,7 +2046,6 @@ export function InvoicesTab({ orderId, total, writtenOff = 0, nothingDone = fals
         const pct = (n: number) => (t > 0 ? Math.min(100, Math.max(0, (n / t) * 100)) : 0);
         return (
           <section aria-label="Balance" className={`${sectionCard} relative overflow-hidden p-6`}>
-            <div aria-hidden="true" className={`absolute inset-x-0 top-0 h-0.5 ${tone.edge}`} />
             <span className="text-xs font-medium text-ink-tertiary">Still to pay</span>
             <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-2">
               <h2 className={`flex items-start tabular-nums ${state === "due" ? "text-ink-primary" : "text-ink-tertiary"}`} aria-label={`Still to pay ${shown}`}>
@@ -2347,7 +2348,7 @@ function ActivityTab({ orderId, clientPhone, onFlash, threadKey, onSent }: { ord
       </Section>
       <div className="flex flex-wrap items-center gap-1.5 text-xs">
         {["All", "Status changes", "Payments", "Messages", "Notes", "Files"].map((c) => (
-          <button key={c} onClick={() => setF(c)} aria-pressed={f === c} className={`px-2.5 py-1 rounded-full text-[11px] ${f === c ? "bg-primary text-white font-semibold" : "bg-white border border-slate-200 text-ink-secondary hover:bg-slate-50"}`}>{c}</button>
+          <button key={c} onClick={() => setF(c)} aria-pressed={f === c} className={`px-2.5 py-1 rounded-lg text-[11px] ${f === c ? "bg-primary text-white font-semibold" : "bg-white border border-slate-200 text-ink-secondary hover:bg-slate-50"}`}>{c}</button>
         ))}
       </div>
       {f !== "Payments" && <JobNotes orderId={orderId} filter={f} onFlash={onFlash} />}

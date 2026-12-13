@@ -356,10 +356,15 @@ async def _source_of(db, cid):
 
 
 async def test_converting_a_phone_inquiry_copies_its_source_to_the_new_client(client, tenant, db):
-    lid = await _lead(client, tenant, source="phone")
+    # P3-06: the inquiry's marketing source is copied; the channel (phone) is how they reached the
+    # shop, not where they heard of it, so a phone inquiry with no source leaves the client blank.
+    lid = await _lead(client, tenant, source="phone", marketing={"source": "Google Maps"})
     r = await client.post(f"/api/leads/{lid}/convert", headers=tenant)
     assert r.status_code == 200, r.text
-    assert await _source_of(db, r.json()["client_id"]) == "phone"
+    assert await _source_of(db, r.json()["client_id"]) == "Google Maps"
+    bare = await client.post(f"/api/leads/{await _lead(client, tenant, phone='+15550199', source='phone')}/convert",
+                             headers=tenant)
+    assert await _source_of(db, bare.json()["client_id"]) is None
 
 
 async def test_conversion_fills_a_blank_source_on_an_existing_client(client, tenant, shop, db):
@@ -367,7 +372,7 @@ async def test_conversion_fills_a_blank_source_on_an_existing_client(client, ten
     lid = await _lead(client, tenant, source="instagram", client_id=cid)
     r = await client.post(f"/api/leads/{lid}/convert", headers=tenant)
     assert r.status_code == 200 and r.json()["client_id"] == cid
-    assert await _source_of(db, cid) == "instagram"
+    assert await _source_of(db, cid) == "Instagram"     # the channel that says where: the list's value
 
 
 async def test_conversion_never_overwrites_an_existing_client_source(client, tenant, shop, db):

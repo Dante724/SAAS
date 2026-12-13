@@ -710,6 +710,7 @@ async def get_sale(
     return {
         "id": sale.id, "sale_number": sale.sale_number, "client_id": sale.client_id, "total": sale.total,
         "discount": sale.discount, "paid": sale.paid, "account_id": sale.account_id,
+        "marketing": {"source": sale.source or None, "campaign": sale.campaign, "medium": sale.medium},   # P3-06
         "voided_at": sale.voided_at.isoformat() if sale.voided_at else None,
         "created_at": sale.created_at.isoformat() if sale.created_at else None,
         "gift_card": await sale_gift_card_paid(db, sale.id), "due": await sale_amount_due(db, sale),

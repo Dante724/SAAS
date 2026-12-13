@@ -32,14 +32,14 @@ export default function PageSummary({ title, subtitle, actions, stats, className
         </div>
       )}
       {/* Seven-plus tiles in one row squeeze a big money value until it clips, so long rows stay
-          a grid until there's room (1400px). */}
+          a grid until there's room (1400px), and their figures are one step smaller. */}
       <div className={`grid grid-cols-2 sm:grid-cols-3 ${stats.length > 5 ? "lg:grid-cols-4 min-[1400px]:flex min-[1400px]:divide-x" : "lg:flex lg:divide-x"} lg:divide-slate-100`}>
         {stats.map((s) => {
           const tone = s.zero ? "text-ink-primary" : s.tone === "bad" ? "text-rose-600" : s.tone === "good" ? "text-emerald-700" : "text-ink-primary";
           const body = (
             <>
               <span className="block text-xs font-medium text-ink-tertiary">{s.label}</span>
-              <span className={`block mt-1 text-2xl font-semibold tracking-tight tabular-nums whitespace-nowrap ${tone}`}>{s.value}</span>
+              <span className={`block mt-1 ${stats.length > 6 ? "text-xl" : "text-2xl"} font-semibold tracking-tight tabular-nums whitespace-nowrap ${tone}`}>{s.value}</span>
               {s.hint && <span className="block mt-0.5 text-xs text-ink-tertiary line-clamp-2">{s.hint}</span>}
             </>
           );

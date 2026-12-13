@@ -1,4 +1,4 @@
-import DirectorySelect from "../../components/DirectorySelect";
+import SourceField from "../../components/SourceField";
 import Tabs from "../../components/Tabs";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
@@ -48,7 +48,7 @@ const CHANNELS: [string, string][] = [["email", "Email"], ["sms", "SMS"], ["what
 const channelLabel = (k?: string) => CHANNELS.find(([c]) => c === k)?.[1] || (k ? humanize(k) : "Other");
 const DIRECTION: Record<string, string> = { outbound: "Sent", inbound: "Received" };
 
-type Client = { id?: string; name?: string; phone?: string; email?: string; address?: string; source?: string;
+type Client = { id?: string; name?: string; phone?: string; email?: string; address?: string; source?: string; created_from?: string | null;
   loyalty_tier?: string; discount_card?: string; currency_code?: string; balance?: number; order_count?: number; custom_data?: Record<string, any>;
   is_supplier?: boolean; supplier?: { id: string; contact_name?: string; lead_days?: number; currency?: string; balance?: number } | null;
   disc_services_mode?: string; disc_services_value?: number; disc_services_price_type_id?: string | null;
@@ -120,7 +120,6 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
     try {
       await api.patch(`/clients/${clientId}`, {
         custom_data: cd,
-        source: source || null,
         is_supplier: isSupplier,
         tax_id: biz.tax_id || null, reg_no: biz.reg_no || null, billing_address: biz.billing_address || null,
         birthday: biz.birthday || null,
@@ -157,7 +156,7 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
             <button onClick={onClose} className="flex items-center gap-1.5 text-xs font-semibold text-primary"><M n="arrow_back" c="text-sm" /> {woNum ? `Back to ${woNum}` : "Back"}</button>
             <Badge tone="success" size="sm">Customer</Badge>
             {isSupplier && <Badge tone="info" size="sm" className="gap-1"><M n="local_shipping" c="text-[13px]" />Supplier</Badge>}
-            {c.source === "call" && <Badge size="sm" className="gap-1"><M n="smartphone" c="text-[13px]" />Created from call</Badge>}
+            {c.created_from === "call" && <Badge size="sm" className="gap-1"><M n="smartphone" c="text-[13px]" />Created from call</Badge>}
             <div className="flex-1" />
             <CallButton phone={c.phone} clientId={clientId} />
             <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-full flex items-center justify-center text-ink-tertiary hover:text-ink-primary hover:bg-slate-100"><M n="close" c="text-lg" /></button>
@@ -218,8 +217,9 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
               <LayoutFields layout={layout} blocks={{
                 phone: { half: true, el: <F l="Phone number" v={c.phone || ""} /> },
                 email: { half: true, el: <F l="Email address" v={c.email || ""} /> },
-                source: { half: true, el: <div><label className="block text-[11px] font-bold text-ink-tertiary mb-1">Lead source{reqStar(layout, "source")}</label>
-                  <DirectorySelect dirKey="lead_source" value={source} onChange={setSource} className="glass-input rounded-xl px-3 py-2 text-sm font-semibold text-ink-primary w-full" /></div> },
+                // P3-09: one compact field; a change is a logged correction (saved on its own)
+                source: { half: true, el: <SourceField entity="client" id={clientId} firstRight="can_create_clients" label={<>Lead source{reqStar(layout, "source")}</>}
+                  value={(c as any).marketing || { source: source || null, campaign: null, medium: null }} onSaved={(m) => setSource(m.source || "")} /> },
                 loyalty_tier: { half: true, el: <F l="Loyalty tier" v={c.loyalty_tier || ""} /> },
                 discount_card: { half: true, el: <F l="Discount card or member ID" v={c.discount_card || ""} /> },
                 address: { el: <AddressFields value={addr} onChange={setAddr} legacy={c.address} idPrefix="cd-addr" /> },
