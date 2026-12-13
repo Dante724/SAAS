@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.db.database import get_db
 from backend.models import ChatMessage, ChatThread, Employee, Lead
 from backend.services import chat_status as cs
+from backend.services import marketing_source as mk
 from backend.services.auth import get_current_employee, require_perm
 from backend.services.dates import now_utc
 
@@ -661,7 +662,8 @@ async def _thread_to_order(tid: str, is_estimate: bool, db: AsyncSession, curren
         else:
             c = Client(org_id=current.org_id,
                        name=t.contact_name or t.contact_phone or "Chat contact",
-                       phone=t.contact_phone, source=t.channel)
+                       phone=t.contact_phone, created_from=t.channel,
+                       source=mk.for_channel(t.channel))   # P3-06: Instagram / Facebook say where from
             db.add(c)
             await db.flush()
             client_id = c.id

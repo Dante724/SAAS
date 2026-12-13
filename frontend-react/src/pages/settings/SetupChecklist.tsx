@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { buttonClass } from "../../components/Button";
 import { api } from "../../api/client";
 import { SETUP, type SectionId, type SetupStep } from "./settingsRegistry";
 
@@ -53,21 +54,19 @@ export function SetupChecklist({ goSection, load = loadSetupState, navigate = (t
   const unskip = (id: string) => { const v = skipped.filter((s) => s !== id); setSkipped(v); writeSkipped(v); };
   const rows = showAll || !left.length ? SETUP : SETUP.filter((x) => !settled(x) || x === next);
 
-  const R = 26, C = 2 * Math.PI * R;
   return (
     <section className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden" aria-label="Setup guide">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3 px-5 pt-5 pb-4">
-        <svg width="64" height="64" viewBox="0 0 64 64" className="flex-shrink-0" aria-hidden>
-          <circle cx="32" cy="32" r={R} fill="none" stroke="rgb(var(--c-line-200))" strokeWidth="6" />
-          <circle cx="32" cy="32" r={R} fill="none" stroke="currentColor" strokeWidth="6" strokeLinecap="round" className="text-primary transition-all duration-700"
-            strokeDasharray={C} strokeDashoffset={state ? C * (1 - pct / 100) : C} transform="rotate(-90 32 32)" />
-          <text x="32" y="36" textAnchor="middle" className="fill-current text-ink-primary" fontSize="13" fontWeight="600">{state ? `${pct}%` : ""}</text>
-        </svg>
         <div className="min-w-0 flex-1 basis-40">
           <h3 className="text-base font-semibold text-ink-primary">{!state ? "Checking your setup…" : left.length ? "Get ready for your first customers" : "You're all set"}</h3>
           <p className="text-xs text-ink-tertiary">{!state ? "" : left.length ? `${count} of ${SETUP.length} done · about ${minutes} minutes left` : "Everything's in place. You can change any of it below."}</p>
+          {state && left.length > 0 && (
+            <div className="mt-2 h-1 w-full max-w-xs rounded-full bg-slate-100" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-label="Setup progress">
+              <div className="h-1 rounded-full bg-primary transition-[width] duration-700" style={{ width: `${pct}%` }} />
+            </div>
+          )}
           {state && next && (
-            <button onClick={() => open(next)} className="mt-3 h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:opacity-90">{next.go.startsWith("/") ? "Start" : "Continue"}: {next.t.split(" ").slice(0, 3).join(" ")}</button>
+            <button onClick={() => open(next)} className={buttonClass("primary", "sm", "mt-3")}>{next.go.startsWith("/") ? "Start" : "Continue"}: {next.t.split(" ").slice(0, 3).join(" ")}</button>
           )}
         </div>
       </div>

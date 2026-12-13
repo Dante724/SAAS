@@ -345,6 +345,8 @@ def _serialize_order_scalars(o: Order, now_wall: Optional[datetime] = None) -> d
         "status": o.status,
         "updated_at": order_version(o),   # WO-03: echo it back in If-Match on header edits
         "cancel_reason": getattr(o, "cancel_reason", None),
+        # P3-06: where the customer came from (copied in, never overwritten automatically)
+        "marketing": {"source": o.source or None, "campaign": o.campaign, "medium": o.medium},
         "written_off": float(getattr(o, "written_off", 0) or 0),
         "continued_from_order_id": getattr(o, "continued_from_order_id", None),
         "priority": o.priority,

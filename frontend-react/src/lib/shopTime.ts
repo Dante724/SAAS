@@ -133,3 +133,12 @@ export function fmtShop(iso: string | null | undefined, tz: string, opts: Intl.D
   const d = serverDate(iso);
   return d ? d.toLocaleString(shopLocale() ?? [], { ...opts, timeZone: tz }) : "";
 }
+
+/** Today in the shop as a local Date at midnight (for date pickers and "This week"-style presets),
+ *  so a shop ahead of or behind this computer's clock picks its own day. The browser's day until
+ *  the shop's timezone has loaded. */
+export function shopTodayDate(tz: string | null = knownShopTz(), now: Date = new Date()): Date {
+  if (!tz) return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const [y, mo, d] = shopToday(tz, now).split("-").map(Number);
+  return new Date(y, mo - 1, d);
+}

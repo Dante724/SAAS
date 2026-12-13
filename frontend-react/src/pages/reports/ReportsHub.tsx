@@ -18,13 +18,16 @@ import { useMe } from "../../context/Me";
 import { useNavigate } from "react-router-dom";
 import { buildReportConfig, pickChartColumns } from "./reportConfig";
 import TotalProfit from "./TotalProfit";
+import MarketingReport from "./MarketingReport";
 import { DEFAULT_FILTERS, REPORTS_PREF, REPORT_FILTERS, filterParams, readReportsPref, type ReportFilters } from "./profitView";
 import { cachedPref, loadPref, savePref } from "../../lib/userPref";
 import GoPilotReport from "./GoPilotReport";
 import { loadFailed } from "../../lib/notice";
 import { buttonClass } from "../../components/Button";
+import ExportMenu from "../../components/ExportMenu";
 import { theadRowClass } from "../../components/Table";
 import { serverDate } from "../../lib/serverTime";
+import { shopTodayDate, useShopClock } from "../../lib/shopTime";
 
 const REPORT_PAGE = 50;
 
@@ -87,8 +90,8 @@ export function CustomView() {
   const [filters, setFilters] = useState<{ field: string; op: string; value: string }[]>([]);
   const [groupBy, setGroupBy] = useState("");
   const [aggs, setAggs] = useState<{ fn: string; field: string }[]>([{ fn: "count", field: "" }]);
-  const [from, setFrom] = useState(iso(new Date(Date.now() - 30 * 864e5)));
-  const [to, setTo] = useState(iso(new Date()));
+  const [from, setFrom] = useState(() => { const d = shopTodayDate(); d.setDate(d.getDate() - 30); return iso(d); });
+  const [to, setTo] = useState(() => iso(shopTodayDate()));
   const [locs, setLocs] = useState<{ id: string; name: string }[]>([]);
   const [locId, setLocId] = useState("");
   const [res, setRes] = useState<CRun | null>(null);
@@ -169,7 +172,7 @@ export function CustomView() {
           <div className="text-[11px] font-bold text-ink-tertiary px-2 py-1.5 mt-1">Saved</div>
           {saved.length === 0 && <div className="px-2.5 py-1 text-xs text-ink-tertiary">None yet.</div>}
           {saved.map((r) => (
-            <button key={r.id} onClick={() => loadReport(r)} className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-2 ${curId === r.id ? "bg-blue-50/80 text-primary font-semibold" : "text-ink-secondary hover:bg-slate-100"}`}><M n="bar_chart" c="text-sm" /><span className="truncate">{r.name}</span></button>
+            <button key={r.id} onClick={() => loadReport(r)} className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-2 ${curId === r.id ? "bg-blue-50/80 text-primary font-semibold" : "text-ink-secondary hover:bg-slate-100"}`}><span className="truncate">{r.name}</span></button>
           ))}
         </aside>
 
@@ -274,12 +277,9 @@ export function CustomView() {
               <div className="flex items-center gap-2 flex-wrap pt-1 border-t border-slate-100">
                 <button disabled={busy} onClick={run} className={buttonClass("primary", "sm")}>Run</button>
                 <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Report name" className="glass-input px-2.5 py-1.5 rounded-lg text-xs w-44" />
-                <button disabled={busy} onClick={save} className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-primary bg-blue-50 hover:bg-blue-100 disabled:opacity-50">{curId ? "Update" : "Save"}</button>
-                {curId && <button disabled={busy} onClick={del} className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-rose-600 bg-rose-50 hover:bg-rose-100">Delete</button>}
-                {res && <div className="ml-auto flex items-center gap-2">
-                  <button onClick={() => exportRes("xlsx")} className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 flex items-center gap-1"><M n="table_view" c="text-sm" />Excel</button>
-                  <button onClick={() => exportRes("csv")} className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-ink-secondary bg-slate-100 hover:bg-slate-200 flex items-center gap-1"><M n="download" c="text-sm" />CSV</button>
-                </div>}
+                <button disabled={busy} onClick={save} className={buttonClass("secondary", "sm")}>{curId ? "Update" : "Save"}</button>
+                {res && <ExportMenu onExport={exportRes} />}
+                {curId && <button disabled={busy} onClick={del} className={buttonClass("danger", "sm", "ml-auto")}>Delete</button>}
               </div>
               {err && <div className="text-xs text-rose-600">{err}</div>}
             </>)}
@@ -332,7 +332,15 @@ const EXPORT_PERMS: Record<string, string> = {
   payroll: "can_export_payroll", labor_cost: "can_export_payroll",
 };
 
+// Every default range here is counted from the shop's today, and the first report runs by itself on
+// opening, so wait for the shop's timezone. If it can't be loaded, open on the browser's day.
 export default function ReportsHub() {
+  const { tz, failed } = useShopClock();
+  if (!tz && !failed) return <Shell title="Reports"><div role="status" className="p-6 text-sm text-ink-tertiary">Loading…</div></Shell>;
+  return <ReportsPage />;
+}
+
+function ReportsPage() {
   const nav = useNavigate();
   const { can } = useMe();
   const [dash, setDash] = useState<any>(null);
@@ -340,9 +348,9 @@ export default function ReportsHub() {
   const [active, setActive] = useState<string | null>(null);
   const [result, setResult] = useState<RunResult | null>(null);
   const [loading, setLoading] = useState(false);
-  const [from, setFrom] = useState(iso(new Date(Date.now() - 30 * 864e5)));
-  const [to, setTo] = useState(iso(new Date()));
-  const [view, setView] = useState<"reports" | "total_profit" | "profitability" | "insights" | "feedback" | "custom" | "fleet" | "gopilot">("reports");
+  const [from, setFrom] = useState(() => { const d = shopTodayDate(); d.setDate(d.getDate() - 30); return iso(d); });
+  const [to, setTo] = useState(() => iso(shopTodayDate()));
+  const [view, setView] = useState<"reports" | "total_profit" | "profitability" | "marketing" | "insights" | "feedback" | "custom" | "fleet" | "gopilot">("reports");
   const [profit, setProfit] = useState<any[] | null>(null);
   const [insights, setInsights] = useState<any[] | null>(null);
   const [feedback, setFeedback] = useState<any | null>(null);
@@ -386,13 +394,14 @@ export default function ReportsHub() {
   }
 
   // ── date presets (Orderry-style quick ranges) ──
+  // Counted from the SHOP's today: reports read dates on the shop's clock (lib/shopTime).
   const presets: [string, () => [Date, Date]][] = [
-    ["Today", () => { const d = new Date(); return [d, d]; }],
-    ["This week", () => { const n = new Date(); const s = new Date(n); s.setDate(n.getDate() - ((n.getDay() + 6) % 7)); return [s, n]; }],
-    ["This month", () => { const n = new Date(); return [new Date(n.getFullYear(), n.getMonth(), 1), n]; }],
-    ["Last month", () => { const n = new Date(); return [new Date(n.getFullYear(), n.getMonth() - 1, 1), new Date(n.getFullYear(), n.getMonth(), 0)]; }],
-    ["This quarter", () => { const n = new Date(); const q0 = Math.floor(n.getMonth() / 3) * 3; return [new Date(n.getFullYear(), q0, 1), n]; }],
-    ["Year to date", () => { const n = new Date(); return [new Date(n.getFullYear(), 0, 1), n]; }],
+    ["Today", () => { const d = shopTodayDate(); return [d, d]; }],
+    ["This week", () => { const n = shopTodayDate(); const s = new Date(n); s.setDate(n.getDate() - ((n.getDay() + 6) % 7)); return [s, n]; }],
+    ["This month", () => { const n = shopTodayDate(); return [new Date(n.getFullYear(), n.getMonth(), 1), n]; }],
+    ["Last month", () => { const n = shopTodayDate(); return [new Date(n.getFullYear(), n.getMonth() - 1, 1), new Date(n.getFullYear(), n.getMonth(), 0)]; }],
+    ["This quarter", () => { const n = shopTodayDate(); const q0 = Math.floor(n.getMonth() / 3) * 3; return [new Date(n.getFullYear(), q0, 1), n]; }],
+    ["Year to date", () => { const n = shopTodayDate(); return [new Date(n.getFullYear(), 0, 1), n]; }],
   ];
   function applyPreset(fn: () => [Date, Date]) {
     const [s, e] = fn(); const f = iso(s), t = iso(e);
@@ -455,7 +464,7 @@ export default function ReportsHub() {
     { label: "Jobs and estimates", value: dash?.total_orders ?? "—", onClick: () => nav("/orders") },
     { label: "Still open", value: dash?.open_orders ?? "—", onClick: () => nav("/orders") },
     { label: "Customers", value: dash?.total_clients ?? "—", onClick: () => nav("/clients") },
-    { label: "Sales", value: money(dash?.revenue), hint: "Sales after returns and refunds. Money collected is under Paid on Home.", onClick: () => nav("/finance") },
+    { label: "Sales", value: money(dash?.revenue), hint: "After returns and refunds", onClick: () => nav("/finance") },
     { label: "Still owed to you", value: money(dash?.outstanding), onClick: () => nav("/invoices") },
   ];
 
@@ -500,6 +509,8 @@ export default function ReportsHub() {
   const numericIdxs = numericCol.map((n, i) => n ? i : -1).filter((i) => i >= 0);
   const activeChartCol = chartCol != null && numericCol[chartCol] ? chartCol : (numericIdxs[0] ?? -1);
   const labelIdx = totalsLabelIdx >= 0 ? totalsLabelIdx : 0;
+  // A report whose numbers are all zero gets no chart box at all, not an empty one.
+  const anyNonZero = numericIdxs.some((i) => viewRows.some((r) => (Number(cellVal(r, cols[i], i)) || 0) !== 0));
   const chartRows = activeChartCol >= 0
     ? viewRows
         .map((r) => ({ label: String(cellVal(r, cols[labelIdx], labelIdx) ?? "—"), value: Number(cellVal(r, cols[activeChartCol], activeChartCol)) || 0 }))
@@ -512,14 +523,18 @@ export default function ReportsHub() {
   return (
     <Shell title="Reports">
       <Tabs label="Reports sections" className="px-6 pt-3 bg-white/40 flex-shrink-0" value={view} onChange={setView}
-        tabs={([["reports", "Reports", "summarize"], ...(can("can_see_profit") ? [["total_profit", "Total profit", "savings"]] : []), ["custom", "Custom report", "tune"], ["fleet", "Business & analytics", "insights"], ["profitability", "Job profitability", "payments"], ["insights", "Insights", "lightbulb"], ["feedback", "Feedback", "reviews"], ...(can("can_manage_settings") ? [["gopilot", "Go pilot", "qr_code_scanner"]] : [])] as [typeof view, string, string][]).map(([id, label, icon]) => ({ id, label, icon: <M n={icon} c="text-sm" /> }))} />
+        tabs={([["reports", "Reports", "summarize"], ...(can("can_see_profit") ? [["total_profit", "Total profit", "savings"]] : []), ["custom", "Custom report", "tune"], ["fleet", "Business & analytics", "insights"], ["profitability", "Job profitability", "payments"], ["marketing", "Marketing", "campaign"], ["insights", "Insights", "lightbulb"], ["feedback", "Feedback", "reviews"], ...(can("can_manage_settings") ? [["gopilot", "Go pilot", "qr_code_scanner"]] : [])] as [typeof view, string, string][]).map(([id, label, icon]) => ({ id, label, icon: <M n={icon} c="text-sm" /> }))} />
 
       {view === "custom" && <CustomView />}
       {view === "total_profit" && <div className="flex-1 overflow-y-auto px-6 py-5"><TotalProfit locs={locs} /></div>}
       {view === "fleet" && <div className="flex-1 overflow-y-auto px-6 py-5"><FleetAnalytics /></div>}
       {view === "gopilot" && <GoPilotReport />}
+      {view === "marketing" && <div className="flex-1 overflow-y-auto px-6 py-5">
+        {can("can_view_cashflow") ? <MarketingReport locs={locs} />
+          : <div className="bg-white rounded-2xl border border-slate-200/90 p-6 text-sm text-ink-tertiary opacity-80">Marketing is greyed out: it needs the View the cash flow right.</div>}
+      </div>}
 
-      {view !== "reports" && view !== "custom" && view !== "fleet" && view !== "total_profit" && view !== "gopilot" && (
+      {view !== "reports" && view !== "custom" && view !== "fleet" && view !== "total_profit" && view !== "gopilot" && view !== "marketing" && (
         <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
           {view === "profitability" && (
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
@@ -584,9 +599,8 @@ export default function ReportsHub() {
               <div className="space-y-4">
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                   {cards.map((k) => (
-                    <div key={k.l} className="bg-white rounded-xl p-3 border border-slate-200/80 shadow-clay-sm flex items-center justify-between">
-                      <div><span className="text-[11px] font-bold text-ink-tertiary">{k.l}</span><p className="text-lg font-bold text-ink-primary">{k.v}</p></div>
-                      <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${k.tint}`}><M n={k.icon} c="text-base" /></div>
+                    <div key={k.l} className="bg-white rounded-xl p-3 border border-slate-200/80 shadow-clay-sm">
+                      <span className="text-xs font-medium text-ink-tertiary">{k.l}</span><p className="text-lg font-bold text-ink-primary tabular-nums">{k.v}</p>
                     </div>
                   ))}
                 </div>
@@ -633,7 +647,7 @@ export default function ReportsHub() {
               <div key={t.name} className="mb-2">
                 <div className="text-[11px] font-bold text-ink-tertiary px-2 py-1.5">{t.name === "Work Orders" ? "Work orders" : t.name}</div>
                 {t.reports.map((r) => (
-                  <button key={r.key} onClick={() => run(r.key)} className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-2 border-l-2 transition-colors ${active === r.key ? "bg-blue-50/80 text-primary font-semibold border-primary" : "text-ink-secondary hover:bg-slate-100 border-transparent"}`}><M n="bar_chart" c={`text-sm ${active === r.key ? "text-primary" : "text-ink-tertiary"}`} /><span className="truncate">{r.title}</span></button>
+                  <button key={r.key} onClick={() => run(r.key)} className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-2 transition-colors ${active === r.key ? "bg-blue-50/80 text-primary font-semibold" : "text-ink-secondary hover:bg-slate-100"}`} title={r.title}><span className="line-clamp-2">{r.title}</span></button>
                 ))}
               </div>
             ))}
@@ -690,24 +704,20 @@ export default function ReportsHub() {
                 </div>
               )}
               <div className="flex items-center gap-2 flex-wrap">
+                {result && can(EXPORT_PERMS[active || ""]) && <ExportMenu onExport={download} busy={exporting} />}
                 {presets.map(([label, fn]) => (
-                  <button key={label} onClick={() => applyPreset(fn)} className="px-2.5 py-1 rounded-full text-[11px] font-semibold text-ink-secondary bg-slate-100 hover:bg-blue-50 hover:text-primary transition-colors">{label}</button>
+                  <button key={label} onClick={() => applyPreset(fn)} className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-ink-secondary bg-slate-100 hover:bg-blue-50 hover:text-primary transition-colors">{label}</button>
                 ))}
                 {result && (
                   <div className="ml-auto flex items-center gap-2">
                     <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search rows…" aria-label="Search report rows" className="glass-input px-2.5 py-1.5 rounded-lg text-xs w-40" />
-                    {can(EXPORT_PERMS[active || ""]) && <>
-                    <button disabled={exporting} onClick={() => download("xlsx")} className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 flex items-center gap-1 disabled:opacity-50"><M n="table_view" c="text-sm" />Excel</button>
-                    <button disabled={exporting} onClick={() => download("csv")} className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-ink-secondary bg-slate-100 hover:bg-slate-200 flex items-center gap-1 disabled:opacity-50"><M n="download" c="text-sm" />CSV</button>
-                    </>}
                   </div>
                 )}
               </div>
             </div>
-            {!loading && result && numericIdxs.length > 0 && (
+            {!loading && result && numericIdxs.length > 0 && anyNonZero && (
               <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm p-3.5">
                 <div className="flex items-center gap-2 mb-3">
-                  <M n="bar_chart" c="text-sm text-primary" />
                   <h4 className="text-xs font-bold text-ink-primary ">Chart</h4>
                   {numericIdxs.length > 1 && (
                     <TeklySelect value={activeChartCol} onChange={(e) => setChartCol(Number(e.target.value))} className="glass-input px-2 py-1 rounded-lg text-xs">

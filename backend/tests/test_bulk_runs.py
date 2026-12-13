@@ -683,3 +683,60 @@ async def test_a_run_that_dies_midway_leaves_an_undoable_record(client, tenant, 
     assert await _col(db, a, "status") == st and await _col(db, b, "status") != st
     out = (await _undo(client, tenant, run_id)).json()
     assert out["restored"] == 1 and await _col(db, a, "status") == old
+
+
+# ── a run that never finished ("running" left behind by a crash, a timeout, a closed tab) ────────
+
+
+async def _left_running(db, run_id, *, keep_rows: bool, minutes_ago: int):
+    from sqlalchemy import delete
+    run = await db.get(BulkRun, run_id)
+    run.status, run.done_count, run.skipped_count = "running", 0, 0
+    run.created_at = run.created_at - timedelta(minutes=minutes_ago)
+    if not keep_rows:
+        await db.execute(delete(BulkRunRow).where(BulkRunRow.run_id == run_id))
+    await db.commit()
+
+
+async def _listed(client, h, run_id):
+    (item,) = (i for i in (await client.get("/api/bulk-runs", headers=h)).json()["items"] if i["id"] == run_id)
+    return item
+
+
+@pytest.mark.asyncio
+async def test_unfinished_run_that_changed_nothing_is_left_out(client, tenant, db):
+    a = await _order(client, tenant)
+    run_id = (await _bulk(client, tenant, [a], "set_priority", value="1")).json()["run_id"]
+    await _left_running(db, run_id, keep_rows=False, minutes_ago=30)
+    listed = (await client.get("/api/bulk-runs", headers=tenant)).json()["items"]
+    assert run_id not in {i["id"] for i in listed}      # nothing to show or undo: left out
+    r = await _undo(client, tenant, run_id)
+    assert r.status_code == 409 and "changed nothing" in r.text
+
+
+@pytest.mark.asyncio
+async def test_run_still_going_with_nothing_changed_has_no_undo_yet(client, tenant, db):
+    a = await _order(client, tenant)
+    run_id = (await _bulk(client, tenant, [a], "set_priority", value="1")).json()["run_id"]
+    await _left_running(db, run_id, keep_rows=False, minutes_ago=0)
+    item = await _listed(client, tenant, run_id)
+    assert item["can_undo"] is False and item["undo_blocked_reason"] == "Still running"
+    assert item["title"].endswith("(running)")
+    assert (await _undo(client, tenant, run_id)).status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_unfinished_run_still_undoes_the_jobs_it_changed(client, tenant, db, monkeypatch):
+    # The run's time stays as it was (undo compares it with the job's later changes), so "stopped"
+    # is reached by shortening the wait instead.
+    from backend.routers import bulk_runs as runs_router
+    monkeypatch.setattr(runs_router, "STALE_AFTER", timedelta(0))
+    a = await _order(client, tenant)
+    run_id = (await _bulk(client, tenant, [a], "set_priority", value="1")).json()["run_id"]
+    assert await _col(db, a, "priority") == 1
+    await _left_running(db, run_id, keep_rows=True, minutes_ago=0)
+    item = await _listed(client, tenant, run_id)
+    assert item["count"] == 1 and item["can_undo"] is True
+    assert "1 work order" in item["title"] and item["title"].endswith("(didn't finish)")
+    assert (await _undo(client, tenant, run_id)).status_code == 200
+    assert await _col(db, a, "priority") != 1

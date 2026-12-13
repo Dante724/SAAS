@@ -70,7 +70,7 @@ export default function InvoiceDrawer({ id, onClose, onChanged }: { id: string; 
   return (
     <>
       <Drawer label={`Invoice ${inv.invoice_number}`} onClose={onClose}
-        title={<span className="flex items-center gap-2"><span className="font-mono">{inv.invoice_number}</span><StatusPill status={inv.status} label={humanize(inv.status)} /></span>}
+        title={<span className="flex items-center gap-2"><span className="tabular-nums">{inv.invoice_number}</span><StatusPill status={inv.status} label={humanize(inv.status)} /></span>}
         sub={<>{billTo ? <>Bill to <span className="font-semibold text-ink-secondary">{billTo}</span> · </> : "Walk-in · "}Issued {fmtDate(inv.issued_at)}{inv.due_at ? <> · Due {fmtDate(inv.due_at)}{late > 0 && <span className="font-semibold text-rose-600"> · {lateText(late)}</span>}</> : null}</>}
         footer={<>
           {can("can_view_finance") && !voided && due > 0 && <button onClick={() => setPaying(true)} className={btnPrimary}>Record payment</button>}
@@ -121,7 +121,7 @@ export default function InvoiceDrawer({ id, onClose, onChanged }: { id: string; 
                 <li key={c.id} data-row="credit">
                   <button onClick={() => setNoteId(c.id)} className={`${rowCls} w-full text-left hover:bg-slate-100/70`}>
                     <span className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-ink-secondary">
-                      <span>Credit note <span className="font-mono font-semibold text-primary">{c.number || "Draft"}</span>{c.issued_at && counts ? <> · {fmtDate(c.issued_at)}</> : null}</span>
+                      <span>Credit note <span className="tabular-nums font-semibold text-primary">{c.number || "Draft"}</span>{c.issued_at && counts ? <> · {fmtDate(c.issued_at)}</> : null}</span>
                       {!counts && <StatusPill status={c.status} label={c.status === "draft" ? "Draft, not applied" : humanize(c.status)} />}
                     </span>
                     <span className={`tabular-nums whitespace-nowrap ${counts ? "text-ink-secondary" : "text-ink-tertiary line-through"}`}>{counts ? "− " : ""}{cash(c.total)}</span>

@@ -5,6 +5,7 @@ import {
 } from "lucide-react";
 import Button, { buttonClass } from "../components/Button";
 import PublicLayout, { PublicTitle, accentFill, fieldLabelCls, inputCls, publicCard, shopAccent, textareaCls } from "./PublicLayout";
+import { pageUtm } from "../lib/utm";
 
 // ── Appointment 2.0 — public online appointment as a real React page ───────────────
 // White-label wizard in the shared customer-page frame (PublicLayout, always light): [location] → service (with a
@@ -197,7 +198,7 @@ export default function PublicAppointment() {
         body: JSON.stringify({
           name: name.trim(), phone: phone.trim() || null, email: email.trim() || null,
           service_id: svc?.id || null, employee_id: empId, location_id: locId,
-          date, time, note: fullNote || null, identifier: ident.trim() || null,
+          date, time, note: fullNote || null, identifier: ident.trim() || null, ...pageUtm(),
         }),
       });
       const d = await r.json();
@@ -219,6 +220,7 @@ export default function PublicAppointment() {
         body: JSON.stringify({
           name: name.trim(), phone: phone.trim() || null, email: email.trim() || null,
           issue: (issue || note).trim() || null, service_name: svc?.name || null, identifier: ident.trim() || null,
+          ...pageUtm(),
         }),
       });
       if (!r.ok) throw new Error((await r.json()).detail || "Could not send your request");
