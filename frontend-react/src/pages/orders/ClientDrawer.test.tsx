@@ -1,7 +1,7 @@
 // The customer drawer: new work order and new estimate both start from here, money actions are
 // gated by the same permissions the server checks, and work order rows open the work order.
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { MemoryRouter, Routes, Route, useLocation } from "react-router-dom";
 
 vi.mock("../../components/Shell", () => ({ M: ({ n }: { n: string }) => <i data-icon={n} />, default: ({ children }: any) => <div>{children}</div> }));
@@ -17,8 +17,13 @@ const reply = (body: unknown) => ({ ok: true, status: 200, headers: new Headers(
 
 function Where() { const l = useLocation(); return <div data-testid="where">{l.pathname + l.search}</div>; }
 
+let calls: { url: string; method: string; body: any }[] = [];
+const patches = () => calls.filter((c) => c.method === "PATCH" && /\/clients\/c1$/.test(c.url)).map((c) => c.body);
+
 function open(extra: Record<string, unknown> = {}) {
-  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+  calls = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    calls.push({ url, method: (init?.method || "GET").toUpperCase(), body: init?.body ? JSON.parse(String(init.body)) : undefined });
     if (/\/clients\/c1$/.test(url)) return reply({ id: "c1", name: "Ana Diaz", balance: 0, order_count: 1, ...extra });
     if (url.includes("/orders?client_id=c1")) return reply({ items: [{ id: "o9", order_number: "WO-00009", status: "in_repair", total: 50 }] });
     return reply({ items: [] });
@@ -63,5 +68,29 @@ describe("ClientDrawer", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Open work order WO-00009" }));
     expect(screen.getByTestId("where")).toHaveTextContent("/orders?open=o9");
     expect(onClose).toHaveBeenCalled();
+  });
+
+  // QA H1: the billing details were loaded blank and an unrelated save sent them as null.
+  it("shows the saved billing details and an unrelated save leaves them alone", async () => {
+    open({ tax_id: "GB123", reg_no: "0987", billing_address: "1 Ledger Lane" });
+    expect(await screen.findByDisplayValue("GB123")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("0987")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("1 Ledger Lane")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(patches()).toHaveLength(1));
+    const body = patches()[0];
+    expect(body).not.toHaveProperty("tax_id");
+    expect(body).not.toHaveProperty("reg_no");
+    expect(body).not.toHaveProperty("billing_address");
+  });
+
+  it("sends a billing detail once it is changed, and null once it is cleared", async () => {
+    open({ tax_id: "GB123", reg_no: "0987" });
+    fireEvent.change(await screen.findByDisplayValue("GB123"), { target: { value: "GB999" } });
+    fireEvent.change(screen.getByDisplayValue("0987"), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(patches()).toHaveLength(1));
+    expect(patches()[0]).toMatchObject({ tax_id: "GB999", reg_no: null });
+    expect(patches()[0]).not.toHaveProperty("billing_address");
   });
 });

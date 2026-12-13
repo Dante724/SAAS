@@ -94,6 +94,8 @@ def _ser_client(c: Client, supplier=None, order_count=None) -> dict:
         "is_supplier": c.is_supplier, "manager_id": c.manager_id, "payer_id": c.payer_id,
         "currency_code": c.currency_code,
         "discount_card": c.discount_card,
+        # QA H1: the drawer edits these; left out, it loaded blanks and a save wiped them
+        "tax_id": c.tax_id, "reg_no": c.reg_no, "billing_address": c.billing_address,
         "disc_services_mode": c.disc_services_mode, "disc_services_value": c.disc_services_value,
         "disc_services_price_type_id": c.disc_services_price_type_id,
         "disc_materials_mode": c.disc_materials_mode, "disc_materials_value": c.disc_materials_value,

@@ -55,6 +55,12 @@ type Client = { id?: string; name?: string; phone?: string; email?: string; addr
   disc_materials_mode?: string; disc_materials_value?: number; disc_materials_price_type_id?: string | null;
   devices?: { id: string; brand?: string; model?: string; serial?: string; imei?: string }[] };
 
+// Only the text fields the user actually changed, blank sent as null. A field the drawer didn't
+// load right is then never written back over what's saved (QA H1).
+type Texts = Record<string, string>;
+const changedTexts = (cur: Texts, orig: Texts) => Object.fromEntries(Object.keys(cur)
+  .filter((k) => (cur[k] || "") !== (orig[k] || "")).map((k) => [k, cur[k] || null]));
+
 // A read-only value: plain label and text, so it doesn't look like a field you can type in.
 function F({ l, v }: { l: string; v: string }) {
   return (
@@ -81,7 +87,8 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
   const [cd, setCd] = useState<Record<string, any>>({});
   const [source, setSource] = useState("");
   const [disc, setDisc] = useState<any>({});
-  const [biz, setBiz] = useState<any>({ tax_id: "", reg_no: "", billing_address: "" });
+  const [biz, setBiz] = useState<Texts>({ tax_id: "", reg_no: "", billing_address: "", birthday: "" });
+  const [biz0, setBiz0] = useState<Texts>({});
   const [addr, setAddr] = useState<Address>({});
   const [addr0, setAddr0] = useState<Address>({});
   const [busy, setBusy] = useState(false); const [toast, setToast] = useState<string | null>(null);
@@ -89,7 +96,8 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
   const reload = () => api.get<Client>(`/clients/${clientId}`).then((r) => { setC(r); setIsSupplier(!!r.is_supplier); }).catch(loadFailed("the client"));
   useEffect(() => { api.get<Client>(`/clients/${clientId}`).then((r) => {
     setC(r); setCd(r.custom_data || {}); setSource((r as any).source || ""); setIsSupplier(!!r.is_supplier);
-    setBiz({ tax_id: (r as any).tax_id || "", reg_no: (r as any).reg_no || "", billing_address: (r as any).billing_address || "", birthday: (r as any).birthday || "" });
+    const b = { tax_id: (r as any).tax_id || "", reg_no: (r as any).reg_no || "", billing_address: (r as any).billing_address || "", birthday: (r as any).birthday || "" };
+    setBiz(b); setBiz0(b);
     const parts = Object.fromEntries(ADDRESS_KEYS.map((k) => [k, (r as any)[k] || ""])) as Address;
     setAddr(parts); setAddr0(parts);
     setDisc({
@@ -121,14 +129,14 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
       await api.patch(`/clients/${clientId}`, {
         custom_data: cd,
         is_supplier: isSupplier,
-        tax_id: biz.tax_id || null, reg_no: biz.reg_no || null, billing_address: biz.billing_address || null,
-        birthday: biz.birthday || null,
+        ...changedTexts(biz, biz0),
         // WS-C: send the address parts only when they were edited, so an old one-line address stays as it is
         ...(JSON.stringify(addressPayload(addr)) !== JSON.stringify(addressPayload(addr0)) ? addressPayload(addr) : {}),
         ...disc,
         disc_services_price_type_id: disc.disc_services_price_type_id || null,
         disc_materials_price_type_id: disc.disc_materials_price_type_id || null,
       });
+      setBiz0(biz);
       // Turning on the Supplier role creates the mirrored supplier profile on the server;
       // stay open and reload so the Supplier tab appears instead of bouncing the user out.
       if (isSupplier && !c.supplier?.id) { setToast("Saved. Supplier profile added."); await reload(); setBusy(false); return; }
