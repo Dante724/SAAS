@@ -115,7 +115,9 @@ function Menu({ opts, value, disabled, className, id, title, style, autoFocus, a
         <span className="block truncate">{cur ? cur.label : (opts[0]?.label ?? "")}</span>
       </button>
       {open && pos && createPortal(
-        <div ref={panel} onKeyDown={keys}
+        // data-popover: drawn on <body>, so a panel that holds this select (MyDay's ChipPanel)
+        // can tell a click in the list from a click outside it
+        <div ref={panel} onKeyDown={keys} data-popover=""
           className="fixed z-[200] bg-white rounded-2xl border border-slate-200/90 shadow-drawer p-1.5 flex flex-col"
           style={{ left: pos.left, top: pos.top, bottom: pos.bottom, minWidth: pos.width, width: "max-content", maxWidth: Math.min(420, window.innerWidth - pos.left - 8), maxHeight: pos.maxH }}>
           {searchable && (

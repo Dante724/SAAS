@@ -765,7 +765,7 @@ function QuickAdd({ today, tz, tzFailed, meId, emps, target, mayAssign, onAdd, f
 
 /** A small panel under a quick-add chip, drawn over the page (absolute), so opening it never moves
  *  the chips around it. Closes on Escape, on a click outside the chip group, or from inside.
- *  Popovers the fields draw on <body> (the calendar) count as inside. */
+ *  Popovers the fields draw on <body> (the calendar, a dropdown's list) count as inside. */
 function ChipPanel({ open, box, label, onClose, children }: {
   open: boolean; box: RefObject<HTMLDivElement>; label: string; onClose: () => void; children: ReactNode;
 }) {
@@ -775,7 +775,7 @@ function ChipPanel({ open, box, label, onClose, children }: {
     if (!open) return;
     const away = (e: MouseEvent) => {
       const t = e.target as Element | null;
-      if (!t || box.current?.contains(t) || t.closest?.('[role="dialog"]')) return;
+      if (!t || box.current?.contains(t) || t.closest?.('[role="dialog"], [data-popover]')) return;
       closeRef.current();
     };
     document.addEventListener("mousedown", away);
