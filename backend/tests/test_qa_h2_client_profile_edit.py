@@ -56,6 +56,7 @@ async def test_name_cannot_be_blanked(client, tenant, name):
     cid = await _customer(client, tenant)
     r = await client.patch(f"/api/clients/{cid}", json={"name": name}, headers=tenant)
     assert r.status_code == 422, r.text
+    assert r.json()["detail"] == "Name is required"      # a sentence, as the drawer shows it
     assert (await client.get(f"/api/clients/{cid}", headers=tenant)).json()["name"] == "Ana Diaz"
 
 
@@ -114,3 +115,58 @@ async def test_edit_needs_the_client_edit_permission(client, tenant):
     r = await client.patch(f"/api/clients/{cid}", json={"name": "Nope"}, headers=viewer)
     assert r.status_code == 403, r.text
     assert (await client.get(f"/api/clients/{cid}", headers=tenant)).json()["name"] == "Ana Diaz"
+
+
+# ── review fixes ────────────────────────────────────────────────────────────────────────────
+TIER_MSG = "Choose a loyalty tier: Standard, Silver, Gold or VIP."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tier", [None, "", "platinum"])
+async def test_patch_refuses_a_missing_or_unknown_tier(client, tenant, tier):
+    cid = await _customer(client, tenant, loyalty_tier="silver")
+    r = await client.patch(f"/api/clients/{cid}", json={"loyalty_tier": tier}, headers=tenant)
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"] == TIER_MSG
+    assert (await client.get(f"/api/clients/{cid}", headers=tenant)).json()["loyalty_tier"] == "silver"
+
+
+@pytest.mark.asyncio
+async def test_tier_is_read_without_case(client, tenant):
+    cid = await _customer(client, tenant)
+    r = await client.patch(f"/api/clients/{cid}", json={"loyalty_tier": " VIP "}, headers=tenant)
+    assert r.status_code == 200, r.text
+    assert (await client.get(f"/api/clients/{cid}", headers=tenant)).json()["loyalty_tier"] == "vip"
+
+
+@pytest.mark.asyncio
+async def test_create_and_put_refuse_an_unknown_tier(client, tenant):
+    r = await client.post("/api/clients", json={"name": "Zed", "loyalty_tier": "platinum"}, headers=tenant)
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"] == TIER_MSG
+    cid = await _customer(client, tenant, loyalty_tier="gold")
+    r = await client.put(f"/api/clients/{cid}", json={"name": "Ana Diaz", "loyalty_tier": "diamond"}, headers=tenant)
+    assert r.status_code == 422, r.text
+    assert (await client.get(f"/api/clients/{cid}", headers=tenant)).json()["loyalty_tier"] == "gold"
+    r = await client.post("/api/clients", json={"name": "Yan", "loyalty_tier": "Gold"}, headers=tenant)
+    assert r.status_code == 201, r.text
+    assert (await client.get(f"/api/clients/{r.json()['id']}", headers=tenant)).json()["loyalty_tier"] == "gold"
+
+
+@pytest.mark.asyncio
+async def test_profile_edit_is_in_the_activity_log(client, tenant, db):
+    from sqlalchemy import select
+
+    from backend.models import AuditLog
+    cid = await _customer(client, tenant, phone="+15550111", email="old@shop.test")
+    r = await client.patch(f"/api/clients/{cid}", json={
+        "name": "Ana D", "phone": "+15559876", "email": "new@shop.test", "loyalty_tier": "gold"}, headers=tenant)
+    assert r.status_code == 200, r.text
+    db.expire_all()
+    rows = (await db.execute(select(AuditLog).where(
+        AuditLog.entity_id == cid, AuditLog.action == "client.updated"))).scalars().all()
+    assert len(rows) == 1
+    before, after = rows[0].before, rows[0].after
+    assert before["name"] == "Ana Diaz" and after["name"] == "Ana D"
+    assert before["loyalty_tier"] == "standard" and after["loyalty_tier"] == "gold"
+    assert {"phone", "email"} <= set(before) and {"phone", "email"} <= set(after)   # masked, but recorded

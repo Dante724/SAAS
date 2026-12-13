@@ -35,13 +35,13 @@ import { theadRowClass } from "../../components/Table";
 import LockNote from "../../components/LockNote";
 import { needsPermission } from "../../components/permissionText";
 import GiftCardsSection from "./GiftCardsSection";
+import { tierOptions, tierValue } from "../../lib/loyaltyTiers";
 
 const BASE_TABS = ["Info", "Devices", "Work orders", "Purchases", "Loyalty", "Communications"];
 const COMMS_TAB = 5;
 const CHATS_PERM = "See customer chats";
 const NO_CHATS = needsPermission(CHATS_PERM, "Communications");
 const DELETE_PERM = "Delete and merge clients";
-const TIERS: [string, string][] = [["standard", "Standard"], ["silver", "Silver"], ["gold", "Gold"], ["vip", "VIP"]];
 const LABEL = "text-xs font-medium text-ink-secondary";
 const INPUT = "glass-input rounded-xl px-3 py-2 text-sm";
 const GHOST = "h-9 px-3.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-ink-secondary hover:bg-slate-50 disabled:opacity-50 inline-flex items-center gap-1.5";
@@ -105,14 +105,15 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
   const [addr0, setAddr0] = useState<Address>({});
   const [busy, setBusy] = useState(false); const [toast, setToast] = useState<string | null>(null);
   const [isSupplier, setIsSupplier] = useState(false);   // Build 144am — Supplier role toggle
+  const [loaded, setLoaded] = useState(false);   // Save waits for this customer, not a blank or the last one
   const reload = () => api.get<Client>(`/clients/${clientId}`).then((r) => { setC(r); setIsSupplier(!!r.is_supplier); }).catch(loadFailed("the client"));
-  useEffect(() => { api.get<Client>(`/clients/${clientId}`).then((r) => {
+  useEffect(() => { setLoaded(false); api.get<Client>(`/clients/${clientId}`).then((r) => {
     setC(r); setCd(r.custom_data || {}); setSource((r as any).source || ""); setIsSupplier(!!r.is_supplier);
     const b = { tax_id: (r as any).tax_id || "", reg_no: (r as any).reg_no || "", billing_address: (r as any).billing_address || "", birthday: (r as any).birthday || "" };
     setBiz(b); setBiz0(b);
-    const p = { name: r.name || "", phone: r.phone || "", email: r.email || "", loyalty_tier: r.loyalty_tier || "standard",
+    const p = { name: r.name || "", phone: r.phone || "", email: r.email || "", loyalty_tier: tierValue(r.loyalty_tier),
       discount_card: r.discount_card || "", notes: (r as any).notes || "" };
-    setProf(p); setProf0(p);
+    setProf(p); setProf0(p); setLoaded(true);
     const parts = Object.fromEntries(ADDRESS_KEYS.map((k) => [k, (r as any)[k] || ""])) as Address;
     setAddr(parts); setAddr0(parts);
     setDisc({
@@ -137,9 +138,11 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
   const layout = useFormLayout("client");
   async function save() {
     // Only what this screen edits is checked here (lead source + custom fields).
-    if (mayEdit && !prof.name?.trim()) { setToast("Name is required"); return; }
-    const m = missingRequired(layout, { source: has(source), ...(mayEdit ? { phone: has(prof.phone), email: has(prof.email),
-      discount_card: has(prof.discount_card), notes: has(prof.notes) } : {}) }, cd);
+    if (!loaded || !mayEdit) return;
+    const saved = { ...prof, name: (prof.name || "").trim() };
+    if (!saved.name) { setToast("Name is required"); return; }
+    const m = missingRequired(layout, { source: has(source), phone: has(prof.phone), email: has(prof.email),
+      discount_card: has(prof.discount_card), notes: has(prof.notes) }, cd);
     if (m) { setToast(m); return; }
     setBusy(true);
     try {
@@ -147,14 +150,15 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
         custom_data: cd,
         is_supplier: isSupplier,
         ...changedTexts(biz, biz0),
-        ...(mayEdit ? changedTexts({ ...prof, name: prof.name.trim() }, prof0) : {}),
+        ...changedTexts(saved, prof0),
         // WS-C: send the address parts only when they were edited, so an old one-line address stays as it is
         ...(JSON.stringify(addressPayload(addr)) !== JSON.stringify(addressPayload(addr0)) ? addressPayload(addr) : {}),
         ...disc,
         disc_services_price_type_id: disc.disc_services_price_type_id || null,
         disc_materials_price_type_id: disc.disc_materials_price_type_id || null,
       });
-      setBiz0(biz); setProf0(prof);
+      // what was saved is the new starting point (a save that stays open sends only later edits)
+      setBiz0(biz); setProf(saved); setProf0(saved);
       // Turning on the Supplier role creates the mirrored supplier profile on the server;
       // stay open and reload so the Supplier tab appears instead of bouncing the user out.
       if (isSupplier && !c.supplier?.id) { setToast("Saved. Supplier profile added."); await reload(); setBusy(false); return; }
@@ -216,8 +220,8 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
                 <div className={`${LABEL} mb-2`}>Roles</div>
                 <div className="flex items-center gap-2">
                   <span className="px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center gap-1.5"><M n="check_circle" c="text-sm" />Customer</span>
-                  <button type="button" onClick={() => setIsSupplier((v) => !v)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition-colors ${isSupplier ? "bg-blue-50 text-blue-700 border-blue-200" : "bg-white text-ink-tertiary border-slate-200 hover:bg-slate-50"}`}>
+                  <button type="button" onClick={() => setIsSupplier((v) => !v)} disabled={!mayEdit}
+                    className={`disabled:cursor-not-allowed disabled:opacity-60 px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition-colors ${isSupplier ? "bg-blue-50 text-blue-700 border-blue-200" : "bg-white text-ink-tertiary border-slate-200 hover:bg-slate-50"}`}>
                     <M n={isSupplier ? "check_circle" : "add_circle"} c="text-sm" />Supplier</button>
                   <span className="text-[11px] text-ink-tertiary">{isSupplier ? "Also a supplier, so they show in Purchasing too." : "Turn on to buy from this customer with purchase orders and a price list."}</span>
                 </div>
@@ -240,7 +244,9 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
                 </div>
               </div>
               {/* Built-in and custom fields in the order set in Settings → Forms → Customize. */}
-              {mayEdit ? <label className="block"><span className={`${LABEL} block mb-1`}>Name <span className="text-rose-500">*</span></span>
+              {/* Without "edit customers" every field below is shown but can't be changed (the server's PATCH needs it). */}
+              <fieldset disabled={!mayEdit} className="contents">
+              {mayEdit ? <label className="block"><span className={`${LABEL} block mb-1`}>Name <span aria-hidden="true" className="text-rose-500">*</span></span>
                 <input value={prof.name ?? ""} onChange={setP("name")} className={`${INPUT} w-full`} /></label>
                 : <F l="Name" v={c.name || ""} />}
               <LayoutFields layout={layout} blocks={{
@@ -251,7 +257,7 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
                   value={(c as any).marketing || { source: source || null, campaign: null, medium: null }} onSaved={(m) => setSource(m.source || "")} /> },
                 loyalty_tier: { half: true, el: mayEdit ? <label className="block"><span className={`${LABEL} block mb-1`}>Loyalty tier</span>
                   <TeklySelect aria-label="Loyalty tier" value={prof.loyalty_tier || "standard"} onChange={setP("loyalty_tier")} className={`${INPUT} w-full appearance-none`}>
-                    {TIERS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</TeklySelect></label>
+                    {tierOptions(prof.loyalty_tier).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</TeklySelect></label>
                   : <F l="Loyalty tier" v={c.loyalty_tier || ""} /> },
                 discount_card: { half: true, el: mayEdit ? <Txt l={<>Discount card or member ID{reqStar(layout, "discount_card")}</>} v={prof.discount_card} on={setP("discount_card")} />
                   : <F l="Discount card or member ID" v={c.discount_card || ""} /> },
@@ -260,11 +266,13 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
                   <textarea value={prof.notes ?? ""} onChange={setP("notes")} className={`${INPUT} w-full h-16 resize-none`} /></label> }
                   : (c as any).notes ? { el: <F l="Notes" v={(c as any).notes} /> } : null,
               }} custom={(ids) => <CustomFields entity="client" only={ids} bare={!!ids} value={cd} onChange={setCd} creating={false} inputSize="sm" />} />
+              </fieldset>
               <div className={`${sectionCard} p-4`}><TeamNotes clientId={clientId} /></div>
               <div className="grid grid-cols-2 gap-3">
                 <F l="Orders" v={String(c.order_count ?? 0)} />
                 {c.currency_code && <F l="Billing currency" v={c.currency_code} />}
               </div>
+              <fieldset disabled={!mayEdit} className="contents">
               <div className={`${sectionCard} p-4 space-y-2.5`}>
                 <div><div className="text-sm font-semibold text-ink-primary">Billing details</div><p className="text-xs text-ink-tertiary mt-0.5">Printed on this customer's invoices.</p></div>
                 <div className="grid grid-cols-2 gap-2.5">
@@ -282,6 +290,7 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
                 </div>
               </div>
               <DiscountMatrix disc={disc} onChange={setDisc} />
+              </fieldset>
               <GdprCard clientId={clientId} onErased={onClose} />
             </>
           ) : tab === 1 ? (
@@ -302,8 +311,8 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
           )}
         </div>
         <footer className="px-6 py-3.5 border-t border-slate-200/90 bg-white flex items-center gap-2">
-          <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Save"}</button>
-          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
+          {mayEdit && <button onClick={save} disabled={busy || !loaded} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Save"}</button>}
+          <button onClick={onClose} className={buttonClass("secondary", "md")}>{mayEdit ? "Cancel" : "Close"}</button>
           {/* Without "Delete and merge clients" (the server's DELETE /clients/{id} needs it) the
               button stays, greyed, with the reason underneath (owner rule: grey, don't hide). */}
           <div className="ml-auto flex flex-col items-end gap-0.5">

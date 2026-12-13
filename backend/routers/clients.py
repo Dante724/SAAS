@@ -3,7 +3,7 @@ import re
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer, selectinload
@@ -73,6 +73,32 @@ class DeviceIn(BaseModel):
 
 # The columns a contact's asset list never shows: the photo and the encrypted passcode.
 _DEVICE_LIGHT = (defer(Device.image_data), defer(Device.passcode_enc))
+
+
+# The loyalty tiers a person can set (the drawer and new-contact form offer these; payments move a
+# client between standard, silver and gold on their own). Checked in the handler, not by a pydantic
+# validator, so the 422 is the plain sentence the drawer shows.
+LOYALTY_TIERS = ("standard", "silver", "gold", "vip")
+TIER_REQUIRED = "Choose a loyalty tier: Standard, Silver, Gold or VIP."
+
+
+def _tier(value: Optional[str]) -> str:
+    t = (value or "").strip().lower()
+    if t not in LOYALTY_TIERS:
+        raise HTTPException(422, TIER_REQUIRED)
+    return t
+
+
+def _clean_profile(fields: dict) -> None:
+    """QA H2: the name and tier a PATCH sends, checked and tidied in place. A contact always keeps
+    a name (the column is NOT NULL)."""
+    if "name" in fields:
+        name = (fields["name"] or "").strip()
+        if not name:
+            raise HTTPException(422, "Name is required")
+        fields["name"] = name
+    if "loyalty_tier" in fields:
+        fields["loyalty_tier"] = _tier(fields["loyalty_tier"])
 
 
 def _ser_client(c: Client, supplier=None, order_count=None) -> dict:
@@ -232,6 +258,7 @@ async def create_client(
     if claim.replay is not None:
         return claim.replay
     try:
+        data.loyalty_tier = _tier(data.loyalty_tier)
         await _guard_standing_discount(db, current, None, data.model_dump())
         result = await _create_client(data, db, current)
     except BaseException:
@@ -502,6 +529,7 @@ async def update_client(
     client = result.scalar_one_or_none()
     if not client:
         raise HTTPException(404, "Client not found")
+    data.loyalty_tier = _tier(data.loyalty_tier)
     await _guard_edit(db, current, client, phone=data.phone, email=data.email, client_type=data.client_type)
     await _guard_standing_discount(db, current, client, data.model_dump())
     if "address" in data.model_fields_set and not any(k in data.model_fields_set for k in _addr.PARTS):
@@ -559,14 +587,6 @@ class ClientPatch(BaseModel):
     addr_postcode: Optional[str] = None
     addr_country: Optional[str] = None
 
-    @field_validator("name")
-    @classmethod
-    def _name_kept(cls, v: Optional[str]) -> str:
-        # QA H2: the drawer edits the name; a contact always keeps one (the column is NOT NULL)
-        if not (v or "").strip():
-            raise ValueError("Name is required")
-        return v.strip()
-
 
 @router.patch("/{client_id}")
 async def patch_client(
@@ -581,6 +601,7 @@ async def patch_client(
     if not client:
         raise HTTPException(404, "Client not found")
     fields = data.model_dump(exclude_unset=True)
+    _clean_profile(fields)
     await _guard_edit(db, current, client, phone=fields.get("phone", client.phone),
                       email=fields.get("email", client.email),
                       client_type=fields.get("client_type") or client.client_type)

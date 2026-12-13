@@ -6,6 +6,7 @@ import { api } from "../api/client";
 import CustomFields from "./CustomFields";
 import AddressFields, { addressPayload, hasParts } from "./AddressFields";
 import { useCurrencies } from "../hooks/useCurrencies";
+import { TIERS } from "../lib/loyaltyTiers";
 import { useFormLayout, LayoutFields, reqStar, missingRequired, has } from "../lib/formLayout";
 
 export type NewClient = { id: string; name?: string; phone?: string; email?: string };
@@ -63,7 +64,7 @@ export default function NewClientDrawer({ prefillName, onClose, onCreated }: { p
             address: { el: <AddressFields value={f} onChange={(a) => setF((s: any) => ({ ...s, ...a }))} idPrefix="nc-addr" required={!!star("address")} /> },
             source: { half: true, el: <div><label className={lbl}>Lead source{star("source")}</label><DirectorySelect dirKey="lead_source" value={f.source || ""} onChange={(v) => set("source", v)} className={field} /></div> },
             loyalty_tier: { half: true, el: <div><label className={lbl}>Loyalty tier</label>
-              <TeklySelect value={f.loyalty_tier} onChange={(e) => set("loyalty_tier", e.target.value)} className={`${field} appearance-none`}><option value="standard">Standard</option><option value="silver">Silver</option><option value="gold">Gold</option><option value="vip">VIP</option></TeklySelect></div> },
+              <TeklySelect value={f.loyalty_tier} onChange={(e) => set("loyalty_tier", e.target.value)} className={`${field} appearance-none`}>{TIERS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</TeklySelect></div> },
             discount_card: { half: true, el: <div><label className={lbl}>Discount card / Member ID{star("discount_card")}</label><input value={f.discount_card || ""} onChange={(e) => set("discount_card", e.target.value)} className={`${field} tabular-nums`} /></div> },
             notes: { el: <div><label className={lbl}>Notes{star("notes")}</label><textarea value={f.notes || ""} onChange={(e) => set("notes", e.target.value)} className={`${field} h-16 resize-none`} placeholder="Optional internal notes…" /></div> },
           }} custom={(ids) => <CustomFields entity="client" only={ids} bare={!!ids} value={f.custom_data || {}} onChange={(cd) => set("custom_data", cd)} creating />} />
