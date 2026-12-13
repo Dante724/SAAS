@@ -7,6 +7,8 @@ import { buttonClass } from "../../components/Button";
 import { Badge, type BadgeTone } from "../../components/Card";
 import { theadRowClass } from "../../components/Table";
 import { fmtServerTime } from "../../lib/serverTime";
+import Drawer from "../../components/Drawer";
+import { needsPermission } from "../../components/permissionText";
 
 type Line = { id: string; line_id: string; part_id: string; part_name: string; sku?: string | null; uom?: string | null;
   qty: number; qty_received: number | null; serials: string[] };
@@ -32,7 +34,9 @@ export function nextTransferStep(status: string): string | null {
 /* QA H4 — a stock transfer, step by step: ready (off the shelf at the source), sent, check what
    arrived, complete (lands at the destination), or cancel. Before this, transfers made on the web
    could never leave Draft. */
-export default function TransferDrawer({ id, onClose, onChanged }: { id: string; onClose: () => void; onChanged: () => void }) {
+export default function TransferDrawer({ id, canManage = true, onClose, onChanged }:
+  { id: string; canManage?: boolean; onClose: () => void; onChanged: () => void }) {
+  const noManage = canManage ? undefined : needsPermission("Manage inventory");
   const [t, setT] = useState<Transfer | null>(null);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);          // a double click lands before the re-render disables the button
@@ -49,17 +53,24 @@ export default function TransferDrawer({ id, onClose, onChanged }: { id: string;
   useEffect(() => { load().catch((e) => setErr(e?.message || "Couldn't load this transfer")); }, [id]); // eslint-disable-line
 
   async function run(work: () => Promise<unknown>, fail: string) {
-    if (inFlight.current) return;
+    if (inFlight.current || !canManage) return;
     inFlight.current = true; setBusy(true); setErr(null);
-    try { await work(); await load(); onChanged(); }
-    catch (e: any) { setErr(e?.message || fail); }
-    finally { inFlight.current = false; setBusy(false); }
+    try {
+      try { await work(); } catch (e: any) { setErr(e?.message || fail); return; }
+      onChanged();                       // it went through: the list and stock refresh whatever happens next
+      try { await load(); } catch { setErr("Saved. Couldn't reload this transfer: close it and open it again to see where it is."); }
+    } finally { inFlight.current = false; setBusy(false); }
   }
   const move = (status: string, extra: Record<string, string> = {}) =>
     run(() => api.patch(`/transfers/${id}/status`, { status, ...extra }), "Couldn't update the transfer");
 
   function receive() {
     if (!t) return;
+    // An emptied box isn't "none arrived", and a serialized line needs the units that came named.
+    const empty = t.lines.find((l) => !l.serials?.length && String(counts[l.id] ?? "").trim() === "");
+    if (empty) { setErr(`Enter how many ${empty.part_name} arrived (0 if none).`); return; }
+    const unticked = t.lines.find((l) => l.serials?.length && !(arrived[l.id] || []).length);
+    if (unticked) { setErr(`Tick each ${unticked.part_name} that arrived. If none of them came, cancel the transfer and make a new one for the rest.`); return; }
     const lines = t.lines.map((l) => l.serials?.length
       ? { line_id: l.id, qty_received: (arrived[l.id] || []).length, serials: arrived[l.id] || [] }
       : { line_id: l.id, qty_received: Math.max(0, Number(counts[l.id]) || 0) });
@@ -67,7 +78,7 @@ export default function TransferDrawer({ id, onClose, onChanged }: { id: string;
   }
 
   async function cancel() {
-    if (!t || inFlight.current) return;
+    if (!t || inFlight.current || !canManage) return;
     const shipped = t.status === "in_transit" || t.status === "received";
     const from = t.from_location || "the source";
     const msg = t.status === "draft" ? `Cancel transfer ${t.transfer_number}? Nothing has moved yet.`
@@ -89,25 +100,31 @@ export default function TransferDrawer({ id, onClose, onChanged }: { id: string;
   });
   const savingLabel = (text: string) => (busy ? "Saving…" : text);
 
-  return (
-    <div className="fixed inset-0 flex justify-end" style={{ zIndex: 50 }}>
-      <div className="absolute inset-0 bg-ink-primary/35" aria-hidden="true" onClick={onClose} />
-      <div role="dialog" aria-label={t ? `Transfer ${t.transfer_number}` : "Transfer"} className="relative h-full w-full max-w-[640px] bg-raised shadow-clay-card flex flex-col border-l border-slate-200/90">
-        <div className="px-6 pt-5 pb-3 border-b border-slate-100 flex items-start justify-between">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-blue-50 text-primary grid place-items-center shrink-0"><M n="swap_horiz" c="text-xl" /></div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h2 className="text-base font-semibold text-ink-primary leading-tight font-mono">{t?.transfer_number || "Transfer"}</h2>
-                {t && <Badge tone={tone} size="sm">{label}</Badge>}
-              </div>
-              {t && <p className="text-xs text-ink-secondary truncate">{t.from_location || "—"} <M n="arrow_forward" c="text-xs align-middle" /> {t.to_location || "—"}</p>}
-            </div>
-          </div>
-          <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary shrink-0"><M n="close" c="text-base" /></button>
-        </div>
+  const footer = t && !finished ? (
+    <div className="w-full space-y-2">
+      <p className="text-[11px] text-ink-tertiary">
+        {st === "draft" ? `Takes the items off the shelf at ${t.from_location || "the source"}.`
+          : st === "ready" ? `The items are on their way to ${to}.`
+            : st === "received" ? `Adds what arrived to the stock at ${to}.` : `Saves the counts. You complete the transfer next.`}
+      </p>
+      <div className="flex items-center gap-2 flex-wrap">
+        {st === "draft" && <button onClick={() => move("ready")} disabled={busy || !canManage} title={noManage} className={buttonClass("primary", "md")}><M n="inventory_2" c="text-sm" />{savingLabel("Mark ready to send")}</button>}
+        {st === "ready" && <button onClick={() => move("in_transit")} disabled={busy || !canManage} title={noManage} className={buttonClass("primary", "md")}><M n="local_shipping" c="text-sm" />{savingLabel("Mark as sent")}</button>}
+        {st === "in_transit" && <button onClick={receive} disabled={busy || !canManage} title={noManage} className={buttonClass("primary", "md")}><M n="fact_check" c="text-sm" />{savingLabel("Confirm what arrived")}</button>}
+        {st === "received" && <button onClick={() => move("completed")} disabled={busy || !canManage} title={noManage} className={buttonClass("primary", "md")}><M n="check" c="text-sm" />{savingLabel("Complete and add to stock")}</button>}
+        {st === "received" && <button onClick={receive} disabled={busy || !canManage} title={noManage} className={buttonClass("secondary", "md")}>Update arrived counts</button>}
+        <button onClick={cancel} disabled={busy || !canManage} title={noManage} className="ml-auto px-3 py-2 rounded-lg text-rose-600 hover:bg-rose-50 font-semibold text-xs disabled:opacity-50 disabled:cursor-not-allowed">Cancel transfer</button>
+      </div>
+    </div>
+  ) : st === "completed" ? <div className="text-[11px] text-emerald-700 font-semibold flex items-center gap-1.5"><M n="check_circle" c="text-sm" />Completed. What arrived was added to {to}.</div>
+    : st === "canceled" ? <div className="text-[11px] text-rose-600 font-semibold flex items-center gap-1.5"><M n="cancel" c="text-sm" />This transfer was canceled.</div>
+      : undefined;
 
-        <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4 text-xs">
+  return (
+    <Drawer label={t ? `Transfer ${t.transfer_number}` : "Transfer"} onClose={onClose} footer={footer}
+      title={<span className="flex items-center gap-2"><M n="swap_horiz" c="text-xl text-primary" /><span className="font-mono">{t?.transfer_number || "Transfer"}</span>{t && <Badge tone={tone} size="sm">{label}</Badge>}</span>}
+      sub={t ? <>{t.from_location || "—"} <M n="arrow_forward" c="text-xs align-middle" /> {t.to_location || "—"}</> : undefined}>
+        <div className="space-y-4 text-xs">
           {err && <div role="alert" className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
           {t && st !== "canceled" && (
             <ol className="flex items-center gap-1.5 flex-wrap" aria-label="Steps">
@@ -162,26 +179,6 @@ export default function TransferDrawer({ id, onClose, onChanged }: { id: string;
           )}
         </div>
 
-        {t && !finished && (
-          <div className="px-6 py-3 border-t border-slate-100 bg-raised space-y-2">
-            <p className="text-[11px] text-ink-tertiary">
-              {st === "draft" ? `Takes the items off the shelf at ${t.from_location || "the source"}.`
-                : st === "ready" ? `The items are on their way to ${to}.`
-                  : st === "received" ? `Adds what arrived to the stock at ${to}.` : `Saves the counts. You complete the transfer next.`}
-            </p>
-            <div className="flex items-center gap-2 flex-wrap">
-              {st === "draft" && <button onClick={() => move("ready")} disabled={busy} className={buttonClass("primary", "md")}><M n="inventory_2" c="text-sm" />{savingLabel("Mark ready to send")}</button>}
-              {st === "ready" && <button onClick={() => move("in_transit")} disabled={busy} className={buttonClass("primary", "md")}><M n="local_shipping" c="text-sm" />{savingLabel("Mark as sent")}</button>}
-              {st === "in_transit" && <button onClick={receive} disabled={busy} className={buttonClass("primary", "md")}><M n="fact_check" c="text-sm" />{savingLabel("Confirm what arrived")}</button>}
-              {st === "received" && <button onClick={() => move("completed")} disabled={busy} className={buttonClass("primary", "md")}><M n="check" c="text-sm" />{savingLabel("Complete and add to stock")}</button>}
-              {st === "received" && <button onClick={receive} disabled={busy} className={buttonClass("secondary", "md")}>Update arrived counts</button>}
-              <button onClick={cancel} disabled={busy} className="ml-auto px-3 py-2 rounded-lg text-rose-600 hover:bg-rose-50 font-semibold text-xs disabled:opacity-50">Cancel transfer</button>
-            </div>
-          </div>
-        )}
-        {st === "completed" && <div className="px-6 py-3 border-t border-slate-100 text-[11px] text-emerald-700 font-semibold flex items-center gap-1.5"><M n="check_circle" c="text-sm" />Completed. What arrived was added to {to}.</div>}
-        {st === "canceled" && <div className="px-6 py-3 border-t border-slate-100 text-[11px] text-rose-600 font-semibold flex items-center gap-1.5"><M n="cancel" c="text-sm" />This transfer was canceled.</div>}
-      </div>
-    </div>
+    </Drawer>
   );
 }

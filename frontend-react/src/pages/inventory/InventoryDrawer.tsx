@@ -138,7 +138,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
   // create, kept across a retry so the server answers a repeat with the first product / kit.
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
-  const createKey = useRef(idempotencyKey());
+  const createKey = useRef("");     // set per item in the effect below (not a new UUID every render)
   const [codeBusy, setCodeBusy] = useState(false);
   const [showCode, setShowCode] = useState(false);
   // ii144a — a product can answer to several barcodes (a supplier's EAN, a repack's UPC).

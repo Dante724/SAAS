@@ -16,9 +16,10 @@ vi.mock("../../components/Shell", () => ({
   M: () => null,
 }));
 
-import InventoryHub from "./InventoryHub";
+import InventoryHub, { ActionModal } from "./InventoryHub";
 
-let calls: { method: string; url: string; body?: any }[] = [];
+let calls: { method: string; url: string; body?: any; key?: string }[] = [];
+let hold: Promise<void> | null = null;
 let status = "draft";
 const reply = (body: unknown) => ({ ok: true, status: 200, statusText: "", headers: new Headers({ "content-type": "application/json" }), json: async () => body, text: async () => JSON.stringify(body) }) as Response;
 const TR = () => ({ id: "t1", transfer_number: "TR-0007", status, from_location: "Main shop", to_location: "Back store",
@@ -26,12 +27,14 @@ const TR = () => ({ id: "t1", transfer_number: "TR-0007", status, from_location:
   lines: [{ id: "l1", line_id: "l1", part_id: "p1", part_name: "Screen", qty: 4, qty_received: null, serials: [] }] });
 
 beforeEach(() => {
-  calls = []; status = "draft";
+  calls = []; status = "draft"; hold = null;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method || "GET";
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
-    calls.push({ method, url: String(url), body });
+    calls.push({ method, url: String(url), body, key: (init?.headers as Record<string, string> | undefined)?.["Idempotency-Key"] });
     if (url === "/api/transfers" && method === "GET") return reply({ items: [TR()] });
+    if (url === "/api/transfers" && method === "POST") { await hold; return reply({ id: "t2", transfer_number: "TR-0008", status: "draft" }); }
+    if (url === "/api/staff/locations") return reply({ items: [{ id: "locA", name: "Main shop" }, { id: "locB", name: "Back store" }] });
     if (url === "/api/transfers/t1" && method === "GET") return reply(TR());
     if (url === "/api/transfers/t1/status") { status = body.status; return reply({ ok: true, status }); }
     if (/\/catalog\/products(\?|$)/.test(String(url))) return reply({ items: [], total: 0 });
@@ -56,5 +59,20 @@ describe("Inventory › Transfers tab", () => {
     expect(gets(/\/catalog\/products(\?|$)/)).toBeGreaterThan(stock);
     await vi.waitFor(() => expect(screen.getAllByRole("row").some((r) =>        // the list row shows the new status
       /Main shop/.test(r.textContent || "") && /Ready/.test(r.textContent || ""))).toBe(true));
+  });
+
+  it("New transfer: a double click creates one, with an Idempotency-Key", async () => {
+    let open!: () => void;
+    hold = new Promise<void>((r) => { open = r; });
+    const u = userEvent.setup();
+    const done = vi.fn();
+    render(<ActionModal kind="transfer" products={[{ id: "p1", name: "Screen" } as any]} preselected={["p1"]} onClose={() => {}} onDone={done} />);
+    await screen.findAllByText("Back store");
+    await u.dblClick(screen.getByRole("button", { name: "Create stock transfer" }));
+    open();
+    await vi.waitFor(() => expect(done).toHaveBeenCalledTimes(1));
+    const posts = calls.filter((c) => c.method === "POST" && c.url === "/api/transfers");
+    expect(posts).toHaveLength(1);
+    expect(posts[0].key).toMatch(/^web-/);
   });
 });

@@ -103,3 +103,21 @@ async def test_another_shop_cannot_see_move_or_receive_it(client, tenant, db):
     assert r.status_code == 404
     assert (await client.get(f"/api/transfers/{tid}", headers=tenant)).json()["status"] == "draft"
     assert await _on_hand(db, part, a) == 10
+
+
+@pytest.mark.asyncio
+async def test_new_transfer_sent_twice_with_one_key_makes_one(client, tenant, db):
+    import uuid
+
+    from backend.models import StockTransfer
+    a, b, part = await _setup(client, tenant)
+    body = {"from_location_id": a, "to_location_id": b, "lines": [{"part_id": part, "qty": 2}]}
+    h = {**tenant, "Idempotency-Key": "web-" + uuid.uuid4().hex}
+    first = await client.post("/api/transfers", headers=h, json=body)
+    again = await client.post("/api/transfers", headers=h, json=body)
+    assert first.status_code == 201 and again.status_code == 201, again.text
+    assert again.json()["id"] == first.json()["id"]
+    db.expire_all()
+    n = (await db.execute(select(func.count()).select_from(StockTransfer).where(
+        StockTransfer.from_location_id == a))).scalar_one()
+    assert n == 1

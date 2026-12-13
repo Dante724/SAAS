@@ -869,7 +869,7 @@ export default function InventoryHub() {
       {stk && <StocktakeDrawer id={stk.id} products={products || []}
         onClose={() => setStk(null)}
         onDone={() => { setStk(null); setAuditRows((s) => ({ ...s, "stock-takes": undefined as any })); loadProducts(); setTab("stock-takes"); }} />}
-      {trOpen && <TransferDrawer id={trOpen} onClose={() => setTrOpen(null)}
+      {trOpen && <TransferDrawer id={trOpen} canManage={canManageInventory} onClose={() => setTrOpen(null)}
         onChanged={() => { setAuditRows((s) => ({ ...s, transfers: undefined as any })); loadProducts(); }} />}
       {conv && <ConversionModal onClose={() => setConv(false)} onDone={() => { setConv(false); setAuditRows((s) => ({ ...s, conversions: undefined as any })); loadProducts(); setTab("conversions"); }} />}
       {mergeOpen && <MergeProductsDialog
@@ -887,7 +887,7 @@ export default function InventoryHub() {
 }
 
 /* ── Stock action modal: Transfer + Write-off with a line builder ─────────── */
-function ActionModal({ kind, products, preselected, onClose, onDone }:
+export function ActionModal({ kind, products, preselected, onClose, onDone }:
   { kind: "transfer" | "stocktake" | "write-off" | "return" | "conversion"; products: Product[]; preselected: string[]; onClose: () => void; onDone: () => void }) {
   const [locations, setLocations] = useState<{ id: string; name: string }[]>([]);
   const [fromLoc, setFromLoc] = useState(""); const [toLoc, setToLoc] = useState("");
@@ -896,6 +896,7 @@ function ActionModal({ kind, products, preselected, onClose, onDone }:
     preselected.length ? preselected.map((id) => ({ part_id: id, qty: 1 })) : [{ part_id: "", qty: 1 }]);
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
   const saveKey = useRef(idempotencyKey());
+  const saving = useRef(false);   // a double click lands before the re-render disables the button
 
   useEffect(() => {
     api.get<any>("/staff/locations").then((r) => {
@@ -912,6 +913,11 @@ function ActionModal({ kind, products, preselected, onClose, onDone }:
   // QA F2: a serialized product's line names the IMEI / serial of each unit that moves
   const isSerialized = (pid: string) => !!products.find((p) => p.id === pid)?.serialized;
   async function save() {
+    if (saving.current) return;
+    saving.current = true;
+    try { await saveNow(); } finally { saving.current = false; }
+  }
+  async function saveNow() {
     const clean = lines.filter((l) => l.part_id && l.qty > 0)
       .map((l) => isSerialized(l.part_id) ? { ...l, serialized: true, serials: l.serials || [] } : { part_id: l.part_id, qty: l.qty });
     if (!clean.length) { setErr("Add at least one product line."); return; }
@@ -922,7 +928,7 @@ function ActionModal({ kind, products, preselected, onClose, onDone }:
     try {
       if (kind === "transfer") {
         if (fromLoc === toLoc) { setErr("Source and destination must differ."); setBusy(false); return; }
-        await api.post("/transfers", { from_location_id: fromLoc, to_location_id: toLoc, note, lines: body });
+        await api.postOnce("/transfers", { from_location_id: fromLoc, to_location_id: toLoc, note, lines: body }, saveKey.current);   // a double click makes one
       } else if (kind === "return") {
         await api.postOnce("/returns", { reason, lines: body.map((l: any) => ({ ...l, restock: true })) }, saveKey.current);   // a double click restocks once
       } else {

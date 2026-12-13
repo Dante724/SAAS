@@ -36,7 +36,7 @@ async def test_product_create_sent_twice_with_one_key_makes_one(client, tenant, 
     first = await client.post("/api/catalog/products", headers=h, json=PRODUCT)
     assert first.status_code == 201, first.text
     again = await client.post("/api/catalog/products", headers=h, json=PRODUCT)
-    assert again.status_code in (200, 201), again.text
+    assert again.status_code == 201, again.text      # the replay answers as the create did
     assert again.json()["id"] == first.json()["id"]
     assert await _count(db, Part, PRODUCT["name"]) == 1
 
@@ -76,7 +76,7 @@ async def test_kit_create_sent_twice_with_one_key_makes_one(client, tenant, db):
     first = await client.post("/api/bundles", headers=h, json=body)
     assert first.status_code == 201, first.text
     again = await client.post("/api/bundles", headers=h, json=body)
-    assert again.status_code in (200, 201), again.text
+    assert again.status_code == 201, again.text      # the replay answers as the create did
     assert again.json()["id"] == first.json()["id"]
     assert await _count(db, Bundle, body["name"]) == 1
 

@@ -17,7 +17,7 @@ from datetime import timedelta
 from decimal import Decimal
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -331,9 +331,25 @@ class TransferIn(BaseModel):
 @router.post("", status_code=201)
 async def create_transfer(
     data: TransferIn,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_manage_inventory")),
 ):
+    # A double click (or a retry) with the same Idempotency-Key gets the first transfer back.
+    from backend.services.idempotency import idem_begin
+    claim = await idem_begin(db, current.org_id, request, "transfers.create")
+    if claim.replay is not None:
+        return claim.replay
+    try:
+        result = await _create_transfer(data, db, current)
+    except BaseException:
+        await claim.release(db)
+        raise
+    await claim.finish(db, result)
+    return result
+
+
+async def _create_transfer(data: TransferIn, db: AsyncSession, current: Employee) -> dict:
     if data.from_location_id == data.to_location_id:
         raise HTTPException(400, "Source and destination must differ")
     if not data.lines:

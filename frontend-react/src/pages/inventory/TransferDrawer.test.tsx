@@ -2,7 +2,7 @@
 // (ready, sent, check what arrived, complete, cancel), sends each step once on a double click,
 // and tells the page to refresh stock.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("../../components/Shell", () => ({ M: ({ n }: { n: string }) => <i data-icon={n} />, default: ({ children }: any) => <div>{children}</div> }));
@@ -22,15 +22,16 @@ const T = (status: string) => ({ id: "t1", transfer_number: "TR-0007", status, f
 let calls: { method: string; url: string; body?: any }[] = [];
 let status = "draft";
 let release: (() => void) | null = null;
+let failReload = false;
 const reply = (body: unknown, code = 200) => ({ ok: code < 400, status: code, headers: new Headers(), json: async () => body, text: async () => JSON.stringify(body) }) as Response;
 
 beforeEach(() => {
-  calls = []; status = "draft"; release = null; dialogs.confirm.mockClear();
+  calls = []; status = "draft"; release = null; failReload = false; dialogs.confirm.mockClear();
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method || "GET";
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     calls.push({ method, url, body });
-    if (url === "/api/transfers/t1" && method === "GET") return reply(T(status));
+    if (url === "/api/transfers/t1" && method === "GET") return failReload && calls.length > 2 ? reply({ detail: "Server hiccup" }, 500) : reply(T(status));
     if (url === "/api/transfers/t1/status" && method === "PATCH") {
       await new Promise<void>((r) => { release = r; });          // still in flight while the second click lands
       status = body.status;
@@ -131,5 +132,56 @@ describe("Transfer drawer", () => {
     render(<TransferDrawer id="t1" onClose={() => {}} onChanged={() => {}} />);
     await u.click(await screen.findByRole("button", { name: /Cancel transfer/ }));
     expect(sent("PATCH", "/api/transfers/t1/status")).toHaveLength(0);
+  });
+
+  it("is a modal panel that Escape closes", async () => {
+    const closed = vi.fn();
+    render(<TransferDrawer id="t1" onClose={closed} onChanged={() => {}} />);
+    const dlg = await screen.findByRole("dialog", { name: "Transfer TR-0007" });
+    expect(dlg).toHaveAttribute("aria-modal", "true");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(closed).toHaveBeenCalledTimes(1);
+  });
+
+  it("a step that went through is not shown as failed when the reload fails", async () => {
+    failReload = true;
+    const u = userEvent.setup();
+    const changed = vi.fn();
+    render(<TransferDrawer id="t1" onClose={() => {}} onChanged={changed} />);
+    await u.click(await screen.findByRole("button", { name: /Mark ready to send/ }));
+    release!();
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Saved\. Couldn't reload this transfer/);
+    expect(screen.getByRole("alert")).not.toHaveTextContent(/Couldn't update/);
+    expect(changed).toHaveBeenCalledTimes(1);
+  });
+
+  it("won't send an empty arrived count (it would read as none arrived)", async () => {
+    status = "in_transit";
+    const u = userEvent.setup();
+    render(<TransferDrawer id="t1" onClose={() => {}} onChanged={() => {}} />);
+    await u.clear(await screen.findByLabelText("Arrived Screen"));
+    await u.click(screen.getByRole("button", { name: /Confirm what arrived/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Enter how many Screen arrived (0 if none).");
+    expect(sent("POST", "/api/transfers/t1/receive")).toHaveLength(0);
+  });
+
+  it("says what to do when no serial of a serialized line is ticked", async () => {
+    status = "in_transit";
+    const u = userEvent.setup();
+    render(<TransferDrawer id="t1" onClose={() => {}} onChanged={() => {}} />);
+    const phone = await screen.findByRole("group", { name: "Arrived Phone" });
+    await u.click(within(phone).getByLabelText("IMEI-A"));
+    await u.click(within(phone).getByLabelText("IMEI-B"));
+    await u.click(screen.getByRole("button", { name: /Confirm what arrived/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Tick each Phone that arrived/);
+    expect(sent("POST", "/api/transfers/t1/receive")).toHaveLength(0);
+  });
+
+  it("greys the steps with the reason for a role that can't manage inventory", async () => {
+    render(<TransferDrawer id="t1" canManage={false} onClose={() => {}} onChanged={() => {}} />);
+    const ready = await screen.findByRole("button", { name: /Mark ready to send/ });
+    expect(ready).toBeDisabled();
+    expect(ready.getAttribute("title")).toMatch(/Manage inventory/);
+    expect(screen.getByRole("button", { name: /Cancel transfer/ })).toBeDisabled();
   });
 });
