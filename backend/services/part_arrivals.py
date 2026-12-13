@@ -29,11 +29,12 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 
-from sqlalchemy import event, func, or_, select
+from sqlalchemy import event, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from backend.services.after_commit import current_tx, is_outermost, undone
+from backend.services.dates import now_utc
 
 log = logging.getLogger("tekly.part_arrivals")
 
@@ -101,6 +102,24 @@ def note_reserve(db, part_id: str, location_id: str, delta: float) -> None:
         _key(db, part_id, location_id).res.append((current_tx(db), float(delta)))
 
 
+# ── the shop's switch (Settings > General) ─────────────────────────────────────
+async def enabled(db, org_id: str) -> bool:
+    """Does this shop want "Part arrived" alerts? On unless the shop turned them off."""
+    from backend.models import Organisation
+    return (await db.execute(select(Organisation.part_arrived_alerts).where(
+        Organisation.id == org_id))).scalar_one_or_none() is not False
+
+
+async def clear_all(db, org_id: str, by_id: str | None) -> None:
+    """The shop turned the alerts off: what is showing goes away for good, so turning them on again
+    later starts with new deliveries, not old ones. The caller commits."""
+    from backend.models import PartArrival
+    await db.execute(update(PartArrival).where(
+        PartArrival.org_id == org_id, PartArrival.cleared_at.is_(None))
+        .values(cleared_at=now_utc(), cleared_by_id=by_id, cleared_how="switched_off")
+        .execution_options(synchronize_session=False))
+
+
 # ── reading the shop ───────────────────────────────────────────────────────────
 async def waiting_keys(db, org_id: str) -> set[str]:
     """Work-order statuses that mean "waiting": the default Waiting parts status and any status
@@ -156,8 +175,10 @@ async def _snapshot(db, part_id: str, location_id: str, k: _Key) -> dict | None:
     if not org_id:
         return None
     cache = _state(db).setdefault("waiting", {})      # once per shop per transaction (imports add many)
-    if org_id not in cache:
-        cache[org_id] = await waiting_keys(db, org_id)
+    if org_id not in cache:         # None = this shop has the alerts switched off
+        cache[org_id] = await waiting_keys(db, org_id) if await enabled(db, org_id) else None
+    if cache[org_id] is None:
+        return {"org_id": org_id, "jobs": []}
     needs = await _needs(db, part_id, location_id, org_id=org_id, keys=cache[org_id])
     if not needs:
         return {"org_id": org_id, "jobs": []}

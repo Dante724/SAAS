@@ -33,4 +33,18 @@ describe("GeneralSettings save refusal", () => {
       onSave={async () => {}} rebuilding={false} onRebuild={() => {}} opts={OPTS} />);
     expect((container.firstChild as HTMLElement).className).not.toMatch(/\bpb-/);
   });
+
+  it("has one switch for part arrived alerts, and changing it can be saved", async () => {
+    const co = { name: "Shop", part_arrived_alerts: true };
+    const setCo = vi.fn();
+    const props = { setCo, saved: { current: co }, onSave: async () => {}, rebuilding: false, onRebuild: () => {}, opts: OPTS };
+    const { rerender } = render(<GeneralSettings co={co} {...props} />);
+    const sw = screen.getByRole("switch", { name: "Part arrived alerts" });
+    expect(sw).toHaveAttribute("aria-checked", "true");
+    await userEvent.setup().click(sw);
+    const next = setCo.mock.calls[0][0];
+    expect((typeof next === "function" ? next(co) : next).part_arrived_alerts).toBe(false);
+    rerender(<GeneralSettings co={{ ...co, part_arrived_alerts: false }} {...props} />);
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
+  });
 });

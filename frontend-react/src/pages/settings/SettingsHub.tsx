@@ -343,7 +343,7 @@ export default function SettingsHub() {
       industry_template: co.industry_template,
       prohibit_dup_phone: co.prohibit_dup_phone, prohibit_dup_email: co.prohibit_dup_email,
       require_mfa: co.require_mfa, clock_wo_enabled: co.clock_wo_enabled, clock_attendance_enabled: co.clock_attendance_enabled,
-      clock_labour_billing: co.clock_labour_billing, rounding_enabled: co.rounding_enabled,
+      clock_labour_billing: co.clock_labour_billing, part_arrived_alerts: co.part_arrived_alerts, rounding_enabled: co.rounding_enabled,
       default_comment_visibility: co.default_comment_visibility || "private",
       default_file_visibility: co.default_file_visibility || "private",
     });

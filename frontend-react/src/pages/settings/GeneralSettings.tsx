@@ -29,7 +29,7 @@ type Opts = {
 const SAVED_KEYS = ["name", "company_email", "company_phone", "company_address", "company_details", "company_note", "logo_data",
   "website", "country", "timezone", "currency", "currency_code", "document_language", "industry_template",
   "prohibit_dup_phone", "prohibit_dup_email", "require_mfa", "clock_wo_enabled", "clock_attendance_enabled",
-  "clock_labour_billing", "rounding_enabled", "default_comment_visibility", "default_file_visibility"];
+  "clock_labour_billing", "part_arrived_alerts", "rounding_enabled", "default_comment_visibility", "default_file_visibility"];
 const snap = (co: any) => JSON.stringify(SAVED_KEYS.map((k) => co?.[k] ?? null));
 
 const INDUSTRY_ICON: Record<string, string> = {
@@ -267,6 +267,10 @@ export default function GeneralSettings({ co, setCo, saved, onSave, rebuilding, 
               {sw("require_mfa", "Two-step sign-in for everyone", "Staff can't turn it off for themselves")}
             </Section>
           </div>
+
+          <Section icon="inventory_2" title="Waiting for parts" hint="These alerts are for your team. They don't message the customer.">
+            {sw("part_arrived_alerts", "Part arrived alerts", "Flags the job and tells its technician when the part comes in")}
+          </Section>
 
           {(me?.is_shop_owner || me?.is_owner) && <SenseSettingsSection />}
           <Section icon="chat" title="Comments and files on jobs" hint="What new comments and files start as. Anyone posting can still switch a single one.">
