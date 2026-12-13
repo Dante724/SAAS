@@ -9,7 +9,8 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.db.database import get_db
-from backend.models import Client, CustomField, Directory, DirectoryItem, Employee, Lead, Order, Sale
+from backend.models import (Appointment, Client, CustomField, Directory, DirectoryItem, Employee, Lead,
+                            MarketingSpend, Order, Sale)
 from backend.services.auth import get_current_employee, require_perm
 from backend.core.spreadsheet import MAX_IMPORT_ROWS, safe_row, too_many_rows, unguard_cell
 from backend.services.owned import get_owned_or_404
@@ -49,9 +50,9 @@ MANAGED_ELSEWHERE = {
 # column is the one whose records are counted on the page ("used by N clients").
 VALUE_COLUMNS = {
     "lead_source": [(Client, Client.source), (Lead, Lead.marketing_source), (Order, Order.source),
-                    (Sale, Sale.source)],
+                    (Sale, Sale.source), (Appointment, Appointment.source), (MarketingSpend, MarketingSpend.source)],
     "campaign": [(Client, Client.campaign), (Lead, Lead.campaign), (Order, Order.campaign),
-                 (Sale, Sale.campaign)],
+                 (Sale, Sale.campaign), (Appointment, Appointment.campaign), (MarketingSpend, MarketingSpend.campaign)],
     "cancel_reason": [(Order, Order.cancel_reason)],
 }
 
@@ -125,6 +126,9 @@ async def _remap(db, org_id: str, key: str, old: str, new: str) -> int:
         res = await db.execute(update(model).where(model.org_id == org_id, col == old).values({col.key: new}))
         if model is VALUE_COLUMNS[key][0][0]:
             total += res.rowcount or 0
+    if key in ("lead_source", "campaign"):       # the kiosk buttons and tracking numbers name them too
+        from backend.services import marketing_source as mk
+        await mk.rename_in_settings(db, org_id, key, old, new)
     return total
 
 
