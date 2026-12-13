@@ -3,7 +3,7 @@ import re
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer, selectinload
@@ -558,6 +558,14 @@ class ClientPatch(BaseModel):
     addr_region: Optional[str] = None
     addr_postcode: Optional[str] = None
     addr_country: Optional[str] = None
+
+    @field_validator("name")
+    @classmethod
+    def _name_kept(cls, v: Optional[str]) -> str:
+        # QA H2: the drawer edits the name; a contact always keeps one (the column is NOT NULL)
+        if not (v or "").strip():
+            raise ValueError("Name is required")
+        return v.strip()
 
 
 @router.patch("/{client_id}")

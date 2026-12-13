@@ -17,6 +17,10 @@ const reply = (body: unknown) => ({ ok: true, status: 200, headers: new Headers(
 
 function Where() { const l = useLocation(); return <div data-testid="where">{l.pathname + l.search}</div>; }
 
+// The client form's built-ins as Settings › Forms lists them, all shown.
+const LAYOUT = ["phone", "email", "source", "loyalty_tier", "discount_card", "address", "notes"]
+  .map((key) => ({ kind: "system", key, ref: key, label: key, visible: true, required: false }));
+let patchReply: Response | null = null;
 let calls: { url: string; method: string; body: any }[] = [];
 const patches = () => calls.filter((c) => c.method === "PATCH" && /\/clients\/c1$/.test(c.url)).map((c) => c.body);
 
@@ -24,7 +28,9 @@ function open(extra: Record<string, unknown> = {}) {
   calls = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     calls.push({ url, method: (init?.method || "GET").toUpperCase(), body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    if (init?.method?.toUpperCase() === "PATCH" && patchReply) return patchReply;
     if (/\/clients\/c1$/.test(url)) return reply({ id: "c1", name: "Ana Diaz", balance: 0, order_count: 1, ...extra });
+    if (url.includes("/forms/layout")) return reply({ items: LAYOUT });
     if (url.includes("/orders?client_id=c1")) return reply({ items: [{ id: "o9", order_number: "WO-00009", status: "in_repair", total: 50 }] });
     return reply({ items: [] });
   }));
@@ -33,7 +39,7 @@ function open(extra: Record<string, unknown> = {}) {
   return onClose;
 }
 
-afterEach(() => { vi.unstubAllGlobals(); denied = []; });
+afterEach(() => { vi.unstubAllGlobals(); denied = []; patchReply = null; });
 
 describe("ClientDrawer", () => {
   it("says a contact was created from a call from created_from, not the lead source", async () => {
@@ -92,5 +98,66 @@ describe("ClientDrawer", () => {
     await waitFor(() => expect(patches()).toHaveLength(1));
     expect(patches()[0]).toMatchObject({ tax_id: "GB999", reg_no: null });
     expect(patches()[0]).not.toHaveProperty("billing_address");
+  });
+
+  // QA H2: name, phone, email, loyalty tier, discount card and notes were shown read-only.
+  const PROFILE = { name: "Ana Diaz", phone: "555-0100", email: "ana@shop.test", loyalty_tier: "silver", discount_card: "CARD-1", notes: "Prefers texts" };
+
+  it("edits the customer's name, phone, email, tier, card and notes in one save", async () => {
+    open(PROFILE);
+    const name = await screen.findByRole("textbox", { name: /^Name/ });
+    expect(name).toHaveValue("Ana Diaz");
+    expect(screen.getByRole("textbox", { name: "Phone number" })).toHaveValue("555-0100");
+    expect(screen.getByRole("textbox", { name: "Email address" })).toHaveValue("ana@shop.test");
+    expect(screen.getByRole("combobox", { name: "Loyalty tier" })).toHaveValue("silver");
+    expect(screen.getByRole("textbox", { name: "Discount card or member ID" })).toHaveValue("CARD-1");
+    expect(screen.getByRole("textbox", { name: "Notes" })).toHaveValue("Prefers texts");
+    fireEvent.change(name, { target: { value: "Ana María Díaz" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Phone number" }), { target: { value: "555-0199" } });
+    fireEvent.change(screen.getByRole("combobox", { name: "Loyalty tier" }), { target: { value: "gold" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Notes" }), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(patches()).toHaveLength(1));
+    const body = patches()[0];
+    expect(body).toMatchObject({ name: "Ana María Díaz", phone: "555-0199", loyalty_tier: "gold", notes: null });
+    // untouched fields are not written back
+    expect(body).not.toHaveProperty("email");
+    expect(body).not.toHaveProperty("discount_card");
+  });
+
+  it("an unrelated save sends none of the profile fields", async () => {
+    open(PROFILE);
+    await screen.findByRole("textbox", { name: /^Name/ });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(patches()).toHaveLength(1));
+    for (const k of Object.keys(PROFILE)) expect(patches()[0]).not.toHaveProperty(k);
+  });
+
+  it("won't save a blank name", async () => {
+    open(PROFILE);
+    fireEvent.change(await screen.findByRole("textbox", { name: /^Name/ }), { target: { value: "  " } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Name is required")).toBeInTheDocument();
+    expect(patches()).toHaveLength(0);
+  });
+
+  it("shows the profile read-only without the right to edit customers", async () => {
+    denied = ["can_create_clients"];
+    open(PROFILE);
+    expect(await screen.findByText("555-0100")).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: /^Name/ })).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Phone number" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Loyalty tier" })).toBeNull();
+  });
+
+  it("shows the shop's no-duplicate refusal and stays open", async () => {
+    patchReply = { ok: false, status: 409, headers: new Headers(), json: async () => ({ detail: { message: "Ben Lee already has this number." } }),
+      text: async () => JSON.stringify({ detail: { message: "Ben Lee already has this number." } }) } as Response;
+    const onClose = open(PROFILE);
+    fireEvent.change(await screen.findByRole("textbox", { name: "Phone number" }), { target: { value: "555-0199" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Ben Lee already has this number.")).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 800));
+    expect(onClose).not.toHaveBeenCalled();
   });
 });

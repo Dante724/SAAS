@@ -41,6 +41,7 @@ const COMMS_TAB = 5;
 const CHATS_PERM = "See customer chats";
 const NO_CHATS = needsPermission(CHATS_PERM, "Communications");
 const DELETE_PERM = "Delete and merge clients";
+const TIERS: [string, string][] = [["standard", "Standard"], ["silver", "Silver"], ["gold", "Gold"], ["vip", "VIP"]];
 const LABEL = "text-xs font-medium text-ink-secondary";
 const INPUT = "glass-input rounded-xl px-3 py-2 text-sm";
 const GHOST = "h-9 px-3.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-ink-secondary hover:bg-slate-50 disabled:opacity-50 inline-flex items-center gap-1.5";
@@ -70,9 +71,16 @@ function F({ l, v }: { l: string; v: string }) {
   );
 }
 
+// An editable text field with its label, the same look as the billing details below.
+function Txt({ l, v, on, type = "text" }: { l: React.ReactNode; v?: string; on: (e: { target: { value: string } }) => void; type?: string }) {
+  return <label className="block"><span className={`${LABEL} block mb-1`}>{l}</span>
+    <input type={type} value={v ?? ""} onChange={on} className={`${INPUT} w-full`} /></label>;
+}
+
 export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: { woNum?: string; clientId: string; onClose: () => void; onOpenAsset?: () => void }) {
   const { can } = useMe();
   const mayDelete = can("can_delete_clients");
+  const mayEdit = can("can_create_clients");   // the server's PATCH /clients/{id} needs it
   const nav = useNavigate();
   // Open a work order in the work orders hub (it reads ?open=<id>), and close this drawer.
   const openOrder = (id: string) => { onClose(); nav(`/orders?open=${encodeURIComponent(id)}`); };
@@ -89,6 +97,10 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
   const [disc, setDisc] = useState<any>({});
   const [biz, setBiz] = useState<Texts>({ tax_id: "", reg_no: "", billing_address: "", birthday: "" });
   const [biz0, setBiz0] = useState<Texts>({});
+  // QA H2: the customer's own details, edited here and sent with the same save
+  const [prof, setProf] = useState<Texts>({});
+  const [prof0, setProf0] = useState<Texts>({});
+  const setP = (k: string) => (e: { target: { value: string } }) => setProf((p) => ({ ...p, [k]: e.target.value }));
   const [addr, setAddr] = useState<Address>({});
   const [addr0, setAddr0] = useState<Address>({});
   const [busy, setBusy] = useState(false); const [toast, setToast] = useState<string | null>(null);
@@ -98,6 +110,9 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
     setC(r); setCd(r.custom_data || {}); setSource((r as any).source || ""); setIsSupplier(!!r.is_supplier);
     const b = { tax_id: (r as any).tax_id || "", reg_no: (r as any).reg_no || "", billing_address: (r as any).billing_address || "", birthday: (r as any).birthday || "" };
     setBiz(b); setBiz0(b);
+    const p = { name: r.name || "", phone: r.phone || "", email: r.email || "", loyalty_tier: r.loyalty_tier || "standard",
+      discount_card: r.discount_card || "", notes: (r as any).notes || "" };
+    setProf(p); setProf0(p);
     const parts = Object.fromEntries(ADDRESS_KEYS.map((k) => [k, (r as any)[k] || ""])) as Address;
     setAddr(parts); setAddr0(parts);
     setDisc({
@@ -122,7 +137,9 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
   const layout = useFormLayout("client");
   async function save() {
     // Only what this screen edits is checked here (lead source + custom fields).
-    const m = missingRequired(layout, { source: has(source) }, cd);
+    if (mayEdit && !prof.name?.trim()) { setToast("Name is required"); return; }
+    const m = missingRequired(layout, { source: has(source), ...(mayEdit ? { phone: has(prof.phone), email: has(prof.email),
+      discount_card: has(prof.discount_card), notes: has(prof.notes) } : {}) }, cd);
     if (m) { setToast(m); return; }
     setBusy(true);
     try {
@@ -130,13 +147,14 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
         custom_data: cd,
         is_supplier: isSupplier,
         ...changedTexts(biz, biz0),
+        ...(mayEdit ? changedTexts({ ...prof, name: prof.name.trim() }, prof0) : {}),
         // WS-C: send the address parts only when they were edited, so an old one-line address stays as it is
         ...(JSON.stringify(addressPayload(addr)) !== JSON.stringify(addressPayload(addr0)) ? addressPayload(addr) : {}),
         ...disc,
         disc_services_price_type_id: disc.disc_services_price_type_id || null,
         disc_materials_price_type_id: disc.disc_materials_price_type_id || null,
       });
-      setBiz0(biz);
+      setBiz0(biz); setProf0(prof);
       // Turning on the Supplier role creates the mirrored supplier profile on the server;
       // stay open and reload so the Supplier tab appears instead of bouncing the user out.
       if (isSupplier && !c.supplier?.id) { setToast("Saved. Supplier profile added."); await reload(); setBusy(false); return; }
@@ -222,16 +240,25 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
                 </div>
               </div>
               {/* Built-in and custom fields in the order set in Settings → Forms → Customize. */}
+              {mayEdit ? <label className="block"><span className={`${LABEL} block mb-1`}>Name <span className="text-rose-500">*</span></span>
+                <input value={prof.name ?? ""} onChange={setP("name")} className={`${INPUT} w-full`} /></label>
+                : <F l="Name" v={c.name || ""} />}
               <LayoutFields layout={layout} blocks={{
-                phone: { half: true, el: <F l="Phone number" v={c.phone || ""} /> },
-                email: { half: true, el: <F l="Email address" v={c.email || ""} /> },
+                phone: { half: true, el: mayEdit ? <Txt l={<>Phone number{reqStar(layout, "phone")}</>} v={prof.phone} on={setP("phone")} type="tel" /> : <F l="Phone number" v={c.phone || ""} /> },
+                email: { half: true, el: mayEdit ? <Txt l={<>Email address{reqStar(layout, "email")}</>} v={prof.email} on={setP("email")} type="email" /> : <F l="Email address" v={c.email || ""} /> },
                 // P3-09: one compact field; a change is a logged correction (saved on its own)
                 source: { half: true, el: <SourceField entity="client" id={clientId} firstRight="can_create_clients" label={<>Lead source{reqStar(layout, "source")}</>}
                   value={(c as any).marketing || { source: source || null, campaign: null, medium: null }} onSaved={(m) => setSource(m.source || "")} /> },
-                loyalty_tier: { half: true, el: <F l="Loyalty tier" v={c.loyalty_tier || ""} /> },
-                discount_card: { half: true, el: <F l="Discount card or member ID" v={c.discount_card || ""} /> },
+                loyalty_tier: { half: true, el: mayEdit ? <label className="block"><span className={`${LABEL} block mb-1`}>Loyalty tier</span>
+                  <TeklySelect aria-label="Loyalty tier" value={prof.loyalty_tier || "standard"} onChange={setP("loyalty_tier")} className={`${INPUT} w-full appearance-none`}>
+                    {TIERS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</TeklySelect></label>
+                  : <F l="Loyalty tier" v={c.loyalty_tier || ""} /> },
+                discount_card: { half: true, el: mayEdit ? <Txt l={<>Discount card or member ID{reqStar(layout, "discount_card")}</>} v={prof.discount_card} on={setP("discount_card")} />
+                  : <F l="Discount card or member ID" v={c.discount_card || ""} /> },
                 address: { el: <AddressFields value={addr} onChange={setAddr} legacy={c.address} idPrefix="cd-addr" /> },
-                notes: (c as any).notes ? { el: <F l="Notes" v={(c as any).notes} /> } : null,
+                notes: mayEdit ? { el: <label className="block"><span className={`${LABEL} block mb-1`}>Notes{reqStar(layout, "notes")}</span>
+                  <textarea value={prof.notes ?? ""} onChange={setP("notes")} className={`${INPUT} w-full h-16 resize-none`} /></label> }
+                  : (c as any).notes ? { el: <F l="Notes" v={(c as any).notes} /> } : null,
               }} custom={(ids) => <CustomFields entity="client" only={ids} bare={!!ids} value={cd} onChange={setCd} creating={false} inputSize="sm" />} />
               <div className={`${sectionCard} p-4`}><TeamNotes clientId={clientId} /></div>
               <div className="grid grid-cols-2 gap-3">
