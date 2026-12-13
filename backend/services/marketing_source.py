@@ -178,6 +178,27 @@ async def settings(db: AsyncSession, org_id: str) -> dict:
             "tracking_numbers": nums[:MAX_TRACKING_NUMBERS]}
 
 
+async def rename_in_settings(db: AsyncSession, org_id: str, key: str, old: str, new: str) -> None:
+    """A lead source or campaign was renamed (or merged into another): the capture settings follow,
+    or new customers would keep getting the old name. The caller commits."""
+    from sqlalchemy import select
+
+    from backend.models import AutomationSetting
+    row = (await db.execute(select(AutomationSetting).where(
+        AutomationSetting.org_id == org_id, AutomationSetting.key == SETTINGS_KEY))).scalar_one_or_none()
+    if row is None or not isinstance(row.config, dict):
+        return
+    cfg = dict(row.config)
+    if key == "lead_source" and isinstance(cfg.get("kiosk_sources"), list):
+        cfg["kiosk_sources"] = list(dict.fromkeys(new if v == old else v for v in cfg["kiosk_sources"]))
+    field = "source" if key == "lead_source" else "campaign"
+    if isinstance(cfg.get("tracking_numbers"), list):
+        cfg["tracking_numbers"] = [{**n, field: new} if isinstance(n, dict) and n.get(field) == old else n
+                                   for n in cfg["tracking_numbers"]]
+    if cfg != row.config:
+        row.config = cfg
+
+
 async def kiosk_options(db: AsyncSession, org_id: str) -> list[str]:
     """The four "How did you hear about us?" buttons: the shop's pick, else the first four of its
     Lead sources other than Walk-in and Other (being at the kiosk already says walk-in)."""

@@ -954,6 +954,22 @@ class MergeClientsIn(BaseModel):
 
 
 _MERGE_FILL_FIELDS = ("phone", "email", "address", "notes", "discount_card", "source", "manager_id")
+# P3-06: a source's campaign and medium travel with it, never on their own (services/marketing_source)
+_MERGE_MARKETING = ("campaign", "medium")
+_MERGE_FIELDS = _MERGE_FILL_FIELDS + _MERGE_MARKETING
+
+
+def _merge_fills(current: dict, source: dict) -> dict:
+    """What one merged contact fills in on the kept one: only its empty fields."""
+    out = {f: source.get(f) for f in _MERGE_FILL_FIELDS if not current.get(f) and source.get(f)}
+    have, theirs = (current.get("source") or "").strip().lower(), (source.get("source") or "").strip().lower()
+    if theirs and have in ("", theirs):          # takes their source, or already has the same one
+        out.update({f: source.get(f) for f in _MERGE_MARKETING if not current.get(f) and source.get(f)})
+    return out
+
+
+def _merge_values(c) -> dict:
+    return {f: getattr(c, f, None) for f in _MERGE_FIELDS}
 
 
 async def _resolve_merge(db, org_id: str, data: MergeClientsIn):
@@ -1068,12 +1084,11 @@ async def merge_clients_preview(
         moved["other records"] = other
 
     # Simulate the fill loop (first source with a value wins, target's own value is never overwritten).
-    fills, working = [], {f: getattr(target, f, None) for f in _MERGE_FILL_FIELDS}
+    fills, working = [], _merge_values(target)
     for s in sources:
-        for f in _MERGE_FILL_FIELDS:
-            if not working[f] and getattr(s, f, None):
-                working[f] = getattr(s, f)
-                fills.append({"field": f, "value": getattr(s, f), "from": s.name})
+        got = _merge_fills(working, _merge_values(s))
+        working.update(got)
+        fills += [{"field": f, "value": v, "from": s.name} for f, v in got.items()]
 
     src_balance = sum(float(s.balance or 0) for s in sources)
     return {
@@ -1103,7 +1118,7 @@ async def merge_clients(
     source_ids = {s.id for s in sources}
 
     # What the target looked like before, so undo can put it back.
-    target_before = {f: getattr(target, f, None) for f in _MERGE_FILL_FIELDS}
+    target_before = _merge_values(target)
     target_before["balance"] = float(target.balance or 0)
 
     fk_targets = _client_fk_targets()
@@ -1114,9 +1129,8 @@ async def merge_clients(
     snapshots = []
     for s in sources:
         snapshots.append(_snapshot_client(s))
-        for field in _MERGE_FILL_FIELDS:
-            if not getattr(target, field, None) and getattr(s, field, None):
-                setattr(target, field, getattr(s, field))
+        for field, value in _merge_fills(_merge_values(target), _merge_values(s)).items():
+            setattr(target, field, value)
         target.balance = (target.balance or 0) + (s.balance or 0)
 
         for model, attr in fk_targets:
@@ -1193,12 +1207,12 @@ async def undo_merge(
         restored_balance = sum(float(s.get("balance") or 0) for s in (log.source_snapshots or []))
         target.balance = (target.balance or 0) - restored_balance
         # Recompute what the merge filled (same first-source-wins logic) to know the merged value.
-        working = {f: before.get(f) for f in _MERGE_FILL_FIELDS}
+        working = dict(before)
         for snap in (log.source_snapshots or []):
-            for f in _MERGE_FILL_FIELDS:
-                if not working.get(f) and snap.get(f):
-                    working[f] = snap.get(f)
-        for f in _MERGE_FILL_FIELDS:
+            working.update(_merge_fills(working, snap))
+        for f in _MERGE_FIELDS:
+            if f not in before:
+                continue          # a merge logged before campaign and medium were carried: it never filled them
             orig, merged_val = before.get(f), working.get(f)
             if merged_val != orig and getattr(target, f, None) == merged_val:
                 setattr(target, f, orig)
