@@ -13,7 +13,7 @@ import io
 import re
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile, File
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select
@@ -500,8 +500,23 @@ async def _thumbnails(db, ids: list) -> dict:
 
 
 @router.post("/products", status_code=201)
-async def create_product(data: ProductIn, db: AsyncSession = Depends(get_db),
+async def create_product(data: ProductIn, request: Request, db: AsyncSession = Depends(get_db),
                          current: Employee = Depends(require_perm("can_manage_inventory"))):
+    # QA H5: a double click (or a retry) with the same Idempotency-Key gets the first product back.
+    from backend.services.idempotency import idem_begin
+    claim = await idem_begin(db, current.org_id, request, "catalog.products.create")
+    if claim.replay is not None:
+        return claim.replay
+    try:
+        result = await _create_product(data, db, current)
+    except BaseException:
+        await claim.release(db)
+        raise
+    await claim.finish(db, result)
+    return result
+
+
+async def _create_product(data: ProductIn, db: AsyncSession, current: Employee) -> dict:
     # ii144a: SKU and barcode are always unique; the shop's chosen identifier (name by default) too.
     data.barcode = _checked_barcode(data.barcode_type if data.barcode_type in BARCODE_TYPES else None,
                                     product_codes.clean(data.barcode))

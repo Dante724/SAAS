@@ -1,11 +1,11 @@
 import { humanize } from "../../lib/humanize";
 import TeklySelect from "../../components/TeklySelect";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { M } from "../../components/Shell";
 import Tabs from "../../components/Tabs";
 import EmptyState from "../../components/EmptyState";
 import { useMe, hasFeature } from "../../context/Me";
-import { api } from "../../api/client";
+import { api, idempotencyKey } from "../../api/client";
 import { BARCODE_TYPES, barcodeTypeLabel, sortBarcodes } from "../../lib/barcodes";
 import type { BarcodeType } from "../../lib/barcodes";
 import ScanButton from "../../components/ScanButton";
@@ -134,6 +134,11 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
   const [adjSerials, setAdjSerials] = useState<string[]>([]);   // QA F2: serialized stock comes in with a serial per unit
   const flash = (m: string) => { setToast(m); setTimeout(() => setToast(null), 2000); };
   const editing = !!id;
+  // QA H5: one create at a time (a double click used to make two), and one Idempotency-Key per
+  // create, kept across a retry so the server answers a repeat with the first product / kit.
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const createKey = useRef(idempotencyKey());
   const [codeBusy, setCodeBusy] = useState(false);
   const [showCode, setShowCode] = useState(false);
   // ii144a — a product can answer to several barcodes (a supplier's EAN, a repack's UPC).
@@ -188,6 +193,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
   }
 
   useEffect(() => {
+    createKey.current = idempotencyKey();
     setPtab("details"); setMoves(null); setPos(null); setResv(null); setStock(null); setBatches(null); setUnits(null); setUnitSel(new Set()); setMvFilter("all"); setAdjOpen(false);
     if (kind === "product" && id) api.get<{ product: Product }>(`/catalog/products/${id}`).then((r) => setP(r.product)).catch(loadFailed("the product"));
     else if (initial) setP(initial);
@@ -249,6 +255,11 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
   const layout = useFormLayout("product", kind === "product");
   const star = (k: string) => reqStar(layout, k);
   async function save() {
+    if (savingRef.current) return;
+    savingRef.current = true; setSaving(true);
+    try { await saveNow(); } finally { savingRef.current = false; setSaving(false); }
+  }
+  async function saveNow() {
     try {
       if (kind === "product") {
         const m = missingRequired(layout, { category: has(p.category_id), description: has(p.description), code: has(p.code), sku: has(p.sku), mpn: has(p.mpn) }, p.custom_data);
@@ -265,7 +276,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
           compatibility_json: p.compatibility_json || {}, custom_data: p.custom_data || {} };
         if (seeCost) body.cost_price = Number(p.cost_price) || 0;     // a cost-blind role never sends one
         if (photoDirty) body.image_data = p.image_data || null;
-        if (editing) await api.put(`/catalog/products/${id}`, body); else await api.post("/catalog/products", body);
+        if (editing) await api.put(`/catalog/products/${id}`, body); else await api.postOnce("/catalog/products", body, createKey.current);
       } else if (kind === "service") {
         const body = serviceBody(p);
         if (!body.name) { flash("Service title is required"); return; }
@@ -275,8 +286,9 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
         const components = (p.components || []).map((c: any) => ({ ref_type: c.ref_type, ref_id: c.ref_id, qty: Number(c.qty) || 1, device_variant: !!c.device_variant }));
         if (components.length === 0) { flash("Add at least one service or product"); return; }
         const body = { name: p.name, price_mode: p.price_mode || "sum", price: Number(p.price) || 0, category_id: p.category_id || null, print_mode: p.print_mode || "itemized", components };
-        if (editing) await api.put(`/bundles/${id}`, body); else await api.post("/bundles", body);
+        if (editing) await api.put(`/bundles/${id}`, body); else await api.postOnce("/bundles", body, createKey.current);
       } else { flash("Saved (view only for this type)"); onSaved?.(); return; }
+      if (!editing) createKey.current = idempotencyKey();   // made: the next create is a new one
       flash(editing ? "Saved" : "Created"); onSaved?.(); onClose();
     } catch (e: any) { flash(e.message || (kind === "product" ? "Couldn't save the product" : "Couldn't save")); }
   }
@@ -712,7 +724,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
         </div>
 
         <div className="p-4 border-t border-slate-100 flex items-center justify-start gap-2 bg-slate-50/70">
-          <button onClick={save} className={buttonClass("primary", "md")}>{footerLabel}</button>
+          <button onClick={save} disabled={saving} className={buttonClass("primary", "md")}>{footerLabel}</button>
           <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
         </div>
         {toast && <div className="absolute bottom-20 left-1/2 -translate-x-1/2 bg-ink-primary text-white text-xs font-semibold px-4 py-2 rounded-xl shadow-clay-drawer z-20">{toast}</div>}

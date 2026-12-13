@@ -1,6 +1,6 @@
 """Bundles — catalog kits that explode into components on the order."""
 from typing import Literal, Optional
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -220,11 +220,23 @@ async def delete_bundle_core(db: AsyncSession, b: Bundle) -> None:
 @router.post("", status_code=201)
 async def create_bundle(
     data: BundleIn,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_manage_settings")),
 ):
     await assert_perm(db, current, "can_manage_bundles")
-    return await _ser(db, await create_bundle_core(db, current.org_id, data, actor_id=current.id))
+    # QA H5: a double click (or a retry) with the same Idempotency-Key gets the first kit back.
+    from backend.services.idempotency import idem_begin
+    claim = await idem_begin(db, current.org_id, request, "bundles.create")
+    if claim.replay is not None:
+        return claim.replay
+    try:
+        result = await _ser(db, await create_bundle_core(db, current.org_id, data, actor_id=current.id))
+    except BaseException:
+        await claim.release(db)
+        raise
+    await claim.finish(db, result)
+    return result
 
 
 @router.put("/{bundle_id}")
