@@ -37,6 +37,7 @@ VALID_KINDS = {
     "inventory.reorder", "membership.alert",
     "task.assigned", "task.changed", "task.completed",   # tasks phase 0: tasks reach the bell
     "task.overdue",                                      # tk02: the overdue sweep
+    "inventory.part_arrived",                            # P3-05: a waiting job's part came in
 }
 
 
