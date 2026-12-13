@@ -132,17 +132,28 @@ async def issue(db: AsyncSession, cn: CreditNote, actor_id: str | None) -> None:
     to_ledger = total
     if inv is not None and not oids:
         # QA H3: only the part of the credit that covers money already paid is client credit.
-        to_ledger = min(total, max(d2(0), _jobless_credit_target(inv) - await _jobless_credit_posted(db, inv)))
+        to_ledger = min(total, max(d2(0), await _jobless_credit_target(db, inv) - await _jobless_credit_posted(db, inv)))
     await post_contact_ledger(db, cn.org_id, cn.client_id, "credit_note", float(-to_ledger),
                               note=f"Credit note {cn.number} ({what})", ref_type="credit_note",
                               ref_id=cn.id, created_by_id=actor_id)
 
 
-def _jobless_credit_target(inv: Invoice) -> Decimal:
+async def _jobless_credit_target(db: AsyncSession, inv: Invoice) -> Decimal:
     """How much of a job-less invoice's issued credit is client credit (QA H3): the credit beyond
-    what is still unbilled (total less what was paid, which is all that was billed to the ledger).
-    E.g. total 99.99, paid 50, credited 60: 49.99 is unbilled, so 10.01 is client credit."""
-    return max(d2(0), d2(inv.credited or 0) + d2(inv.amount_paid or 0) - d2(inv.total or 0))
+    what is still unbilled, i.e. beyond its total less what was billed to the client ledger for it.
+    E.g. total 99.99, 50 billed (paid), credited 60: 49.99 is unbilled, so 10.01 is client credit.
+
+    "Billed" is read from the ledger, not from amount_paid: an online payment over the invoice adds
+    the excess to amount_paid, but that excess was never billed (it is client credit already)."""
+    from sqlalchemy import func, or_
+
+    from backend.models import ClientLedgerEntry, Payment
+    L = ClientLedgerEntry
+    billed = (await db.execute(select(func.coalesce(func.sum(L.amount), 0)).where(
+        L.org_id == inv.org_id, L.entry_type == "charge",
+        or_((L.ref_type == "invoice_payment") & L.ref_id.in_(select(Payment.id).where(Payment.invoice_id == inv.id)),
+            (L.ref_type == "invoice") & (L.ref_id == inv.id))))).scalar() or 0
+    return max(d2(0), d2(inv.credited or 0) + d2(billed) - d2(inv.total or 0))
 
 
 async def _jobless_credit_posted(db: AsyncSession, inv: Invoice) -> Decimal:
@@ -203,7 +214,13 @@ async def cancel(db: AsyncSession, cn: CreditNote, actor_id: str | None) -> None
         settle_status(inv)
         if not await invoice_order_ids(db, inv):
             # QA H3: take back only the client credit that the remaining credit no longer covers.
-            back = min(total, max(d2(0), await _jobless_credit_posted(db, inv) - _jobless_credit_target(inv)))
+            # This is settled per invoice, deliberately not capped at what this note itself posted:
+            # with 50 paid on 99.99, note A (30) posts nothing and note B (30) posts 10.01; canceling
+            # A leaves 30 credited and 19.99 due again, so B's 10.01 is no longer backed and must come
+            # back now, though A posted none of it. It is still capped at this note's total. An
+            # invoice's jobs can't change while it has issued notes (invoice_money.assert_no_credit),
+            # so the job-less test here gives the same answer as when the notes were issued.
+            back = min(total, max(d2(0), await _jobless_credit_posted(db, inv) - await _jobless_credit_target(db, inv)))
     await post_contact_ledger(db, cn.org_id, cn.client_id, "credit_note_void", float(back),
                               note=f"Credit note {cn.number} canceled", ref_type="credit_note",
                               ref_id=cn.id, created_by_id=actor_id)

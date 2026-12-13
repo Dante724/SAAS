@@ -182,6 +182,7 @@ describe("FinanceHub payroll drafts (QA H6)", () => {
     renderPayroll();
     const btn = await screen.findByRole("button", { name: "Accrue" }) as HTMLButtonElement;
     expect(btn.disabled).toBe(true);
-    expect(screen.getByText(/once the month is over/)).toBeTruthy();
+    expect(screen.getAllByText(/once the month is over/)).toHaveLength(1);          // said once
+    expect(btn.getAttribute("title")).toBeNull();
   });
 });

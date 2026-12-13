@@ -13,6 +13,7 @@ import { fmtDay, fmtServerTime } from "../../lib/serverTime";
 import { balanceView } from "../../lib/balance";
 import { alertDialog, confirmDialog, promptDialog, selectDialog } from "../../lib/dialog";
 import { isoMonth } from "../../lib/localDate";
+import { shopTodayDate, useShopTz } from "../../lib/shopTime";
 import { useMe, hasFeature } from "../../context/Me";
 import CashPanel from "../cash/CashPanel";
 import VoidableList from "../../components/VoidableList";
@@ -70,7 +71,9 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
   const [runs, setRuns] = useState<any[] | null>(null);
   const [runBusy, setRunBusy] = useState(false);
   // Payroll is run for a month that is over, so the picker starts on last month (QA H6).
-  const [month, setMonth] = useState<string>(() => { const d = new Date(); return isoMonth(new Date(d.getFullYear(), d.getMonth() - 1, 1)); });
+  const shopTz = useShopTz();
+  const [month, setMonth] = useState<string>(() => { const d = shopTodayDate(); return isoMonth(new Date(d.getFullYear(), d.getMonth() - 1, 1)); });
+  const shopMonth = isoMonth(shopTodayDate(shopTz));   // the shop's month, as the server judges "month over"
   const [pack, setPack] = useState<any>(null);
   const [pnl, setPnl] = useState<any>(null);
   const [pnlBusy, setPnlBusy] = useState(false);
@@ -316,7 +319,7 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
                     const voided = r.status === "void";
                     const draft = (r.status || "draft") === "draft";
                     // A month can be accrued once it is over (the server checks it too).
-                    const open = String(r.period_end || "").slice(0, 7) >= isoMonth();
+                    const open = String(r.period_end || "").slice(0, 7) >= shopMonth;
                     return (
                       <tr key={r.id} className="hover:bg-blue-50/30">
                         <td className="py-2.5 px-4 font-semibold text-ink-primary">{r.employee_name || "—"}</td>
@@ -326,7 +329,7 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
                         <td className="py-2.5 px-4 text-ink-tertiary">{r.accrued_at ? fmtServerTime(r.accrued_at, { month: "short", day: "numeric", year: "numeric" }) : "—"}</td>
                         <td className="py-2.5 px-4 text-right space-x-3">
                           {draft && open && <span className="text-ink-tertiary">Can be accrued once the month is over.</span>}
-                          {draft && can("can_accrue_payroll") && <button onClick={() => accrueRun(r.id)} disabled={!!payingId || open} title={open ? "Can be accrued once the month is over." : undefined} className="text-primary font-semibold hover:underline disabled:opacity-50 disabled:no-underline">{payingId === r.id ? "Working…" : "Accrue"}</button>}
+                          {draft && can("can_accrue_payroll") && <button onClick={() => accrueRun(r.id)} disabled={!!payingId || open} className="text-primary font-semibold hover:underline disabled:opacity-50 disabled:no-underline">{payingId === r.id ? "Working…" : "Accrue"}</button>}
                           {draft && can("can_accrue_payroll") && <button onClick={() => discardRun(r.id)} disabled={!!payingId} className="text-rose-600 font-semibold hover:underline disabled:opacity-50 disabled:no-underline">Discard</button>}
                           {!paid && !voided && !draft && <button onClick={() => markPaid(r.id)} disabled={!!payingId} className="text-primary font-semibold hover:underline disabled:opacity-50 disabled:no-underline">{payingId === r.id ? "Marking…" : "Mark paid"}</button>}
                           {!voided && !draft && <button onClick={() => voidRun(r.id)} disabled={!!payingId} className="text-rose-600 font-semibold hover:underline disabled:opacity-50 disabled:no-underline">Void</button>}

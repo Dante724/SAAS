@@ -183,3 +183,59 @@ async def test_accrue_and_discard_need_the_accrue_right_and_not_your_own_pay(cli
     # the manager can accrue someone else's
     assert (await client.post(f"/api/payroll/runs/{run}/accrue", headers=M)).status_code == 200
     assert await _balance(client, H, mgr) == pytest.approx(0)
+
+
+# ── review fixes ──────────────────────────────────────────────────────────────
+async def test_flagged_time_blocks_accruing_a_draft(client, db):
+    from datetime import datetime, timedelta
+
+    from backend.models import TimeEntry
+    H, org, _ = await _register(client)
+    eid, _ = await _person(client, H, "Hal", 1000)
+    run = await _draft(client, H, eid)
+    start = datetime.fromisoformat("2026-06-05T09:00:00")
+    db.add(TimeEntry(org_id=org, employee_id=eid, started_at=start, ended_at=start + timedelta(hours=12),
+                     duration_sec=12 * 3600, cost_rate=20, state="stopped", source="manual", needs_review=True))
+    await db.commit()
+    r = await client.post(f"/api/payroll/runs/{run}/accrue", headers=H)
+    assert r.status_code == 409, r.text
+    detail = r.json()["detail"]
+    assert "Hal" in detail["message"] and detail["flagged"][0]["date"] == "2026-06-05", detail
+    assert await _status(client, H, run) == "draft"
+    assert await _balance(client, H, eid) == pytest.approx(0)
+
+
+async def test_a_bonus_or_penalty_on_the_draft_needs_that_right(client, db):
+    H, org, _ = await _register(client)
+    eid, _ = await _person(client, H, "Ida", 1000)
+    r = await client.post("/api/payroll/run", headers=H, json={
+        "employee_id": eid, "period_start": PAST[0], "period_end": PAST[1],
+        "base_salary": 1000, "bonus": 50, "penalty": 20, "draft": True})
+    assert r.status_code == 201, r.text
+    run = r.json()["id"]
+    _, NB = await _person(client, H, "No bonus", role_id=await _role(
+        client, H, "No bonus", permissions={"can_create_bonuses": False}))
+    _, NP = await _person(client, H, "No penalty", role_id=await _role(
+        client, H, "No penalty", permissions={"can_create_penalties": False}))
+    assert (await client.post(f"/api/payroll/runs/{run}/accrue", headers=NB)).status_code == 403
+    assert (await client.post(f"/api/payroll/runs/{run}/accrue", headers=NP)).status_code == 403
+    assert await _status(client, H, run) == "draft"
+    r = await client.post(f"/api/payroll/runs/{run}/accrue", headers=H)
+    assert r.status_code == 200 and r.json()["gross_total"] == 1030, r.text
+    assert await _balance(client, H, eid) == pytest.approx(1030)
+    await _clean(db, org)
+
+
+async def test_payroll_scope_limits_accrue_and_discard(client, db):
+    H, org, _ = await _register(client)
+    inside, _ = await _person(client, H, "Inside", 100)
+    outside, _ = await _person(client, H, "Outside", 200)
+    _, M = await _person(client, H, "Mgr", role_id=await _role(
+        client, H, "Mgr selected", payroll_scope="selected", payroll_employee_ids=[inside]))
+    theirs, mine = await _draft(client, H, outside), await _draft(client, H, inside)
+    assert (await client.post(f"/api/payroll/runs/{theirs}/accrue", headers=M)).status_code == 403
+    assert (await client.delete(f"/api/payroll/runs/{theirs}", headers=M)).status_code == 403
+    assert await _status(client, H, theirs) == "draft"
+    assert await _balance(client, H, outside) == pytest.approx(0)
+    assert (await client.post(f"/api/payroll/runs/{mine}/accrue", headers=M)).status_code == 200
+    assert await _balance(client, H, inside) == pytest.approx(100)

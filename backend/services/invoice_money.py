@@ -539,8 +539,17 @@ async def sync_order_invoices(db: AsyncSession, order: Order, prev_total: float)
     await apply_order_money(db, order)
 
 
+def assert_no_credit(inv: Invoice) -> None:
+    """QA H3 review: an invoice with issued credit notes keeps its jobs. Whether a note's credit was
+    posted as client credit depends on the invoice billing a job, so changing them would make the
+    note's cancel take back the wrong amount (as delete_invoice refuses for the same reason)."""
+    if q2(float(getattr(inv, "credited", 0) or 0)) > 0:
+        raise HTTPException(409, "This invoice has issued credit notes. Cancel them first, then change its jobs.")
+
+
 async def attach_order(db: AsyncSession, inv: Invoice, order: Order) -> None:
     """Bill one more job on an invoice: link it, add its total, apply its held money."""
+    assert_no_credit(inv)
     n = len(await invoice_orders(db, inv))
     db.add(InvoiceOrder(invoice_id=inv.id, order_id=order.id, sort_order=n))
     if not inv.order_id:
@@ -559,6 +568,7 @@ async def detach_order(db: AsyncSession, inv: Invoice, order_id: str) -> bool:
         InvoiceOrder.invoice_id == inv.id, InvoiceOrder.order_id == order_id))).scalar_one_or_none()
     if not link and inv.order_id != order_id:
         return False
+    assert_no_credit(inv)
     paid = (await db.execute(select(Payment.id).where(
         Payment.invoice_id == inv.id, Payment.order_id == order_id).limit(1))).scalar_one_or_none()
     if paid:

@@ -158,3 +158,59 @@ async def test_another_shop_cannot_issue_or_cancel_the_note(client):
     assert r.status_code == 200, r.text
     assert (await client.post(f"/api/finance/credit-notes/{cn['id']}/cancel", headers=other)).status_code == 404
     assert (await _inv(client, H, iid))["balance_due"] == pytest.approx(81.24)
+
+
+# ── review fixes ──────────────────────────────────────────────────────────────
+async def test_online_overpayment_is_not_billed_twice_by_a_note(client, db):
+    """An online payment over the invoice adds the excess to amount_paid, but that excess was
+    never billed: it is client credit already. A note then cancel must leave it as it was."""
+    from backend.models import PaymentIntent
+    from backend.services import payments
+    H = await _register(client)
+    cid, acc = await _client(client, H), await _account(client, H)
+    iid = await _invoice(client, H, cid, price=100)
+    org = (await client.get("/api/auth/me", headers=H)).json()["org_id"]
+    intent = PaymentIntent(org_id=org, provider="stripe", invoice_id=iid, account_id=acc, amount=120,
+                           currency="usd", status="created")
+    db.add(intent)
+    await db.commit()
+    await payments.mark_succeeded(db, intent)
+    await db.commit()
+    assert await _balance(client, H, cid) == pytest.approx(-20)       # the 20 over is credit
+    cn = await _issue(client, H, iid, 20)
+    assert await _balance(client, H, cid) == pytest.approx(-40)       # paid in full: the note is credit
+    await _clean(client, H, db)
+    await _cancel(client, H, cn)
+    assert await _balance(client, H, cid) == pytest.approx(-20)
+    await _clean(client, H, db)
+
+
+async def _order(client, H, cid, price=40):
+    loc = (await client.get("/api/staff/locations", headers=H)).json()["items"][0]["id"]
+    r = await client.post("/api/orders", headers=H, json={
+        "client_id": cid, "location_id": loc,
+        "lines": [{"line_type": "labour", "description": "Fix", "qty": 1, "unit_price": price}]})
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+async def test_jobs_cannot_change_on_a_credited_invoice(client, db):
+    """Whether a note's credit is client credit depends on the invoice billing a job, so its jobs
+    can't change while it has issued notes (as an invoice with notes can't be deleted)."""
+    H = await _register(client)
+    cid = await _client(client, H)
+    iid = await _invoice(client, H, cid, price=100)
+    cn = await _issue(client, H, iid, 20)
+    oid = await _order(client, H, cid)
+    r = await client.post(f"/api/finance/invoices/{iid}/orders", json={"order_id": oid}, headers=H)
+    assert r.status_code == 409 and "credit note" in r.json()["detail"], r.text
+    await _cancel(client, H, cn)
+    assert (await _inv(client, H, iid))["balance_due"] == pytest.approx(100)
+    assert await _balance(client, H, cid) == pytest.approx(0)            # nobody owes 20 never credited
+    await _clean(client, H, db)
+    # with the note gone the job can be added, and once credited again it can't be taken off
+    r = await client.post(f"/api/finance/invoices/{iid}/orders", json={"order_id": oid}, headers=H)
+    assert r.status_code == 200, r.text
+    await _issue(client, H, iid, 10)
+    r = await client.delete(f"/api/finance/invoices/{iid}/orders/{oid}", headers=H)
+    assert r.status_code == 409 and "credit note" in r.json()["detail"], r.text
