@@ -5,13 +5,13 @@ One row per job per stock arrival that made a waiting job's part available. The 
 status changes. New table only; nothing existing changes.
 
 Revision ID: pa01
-Revises: ch02
+Revises: mk03
 """
 import sqlalchemy as sa
 from alembic import op
 
 revision = "pa01"
-down_revision = "ch02"
+down_revision = "mk03"
 branch_labels = None
 depends_on = None
 

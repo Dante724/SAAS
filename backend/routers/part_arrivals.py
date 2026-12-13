@@ -12,7 +12,7 @@ contact details, no consent, no permission) the offer says why and the screen gr
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.db.database import get_db
@@ -86,8 +86,13 @@ async def pick_channel(db, current: Employee, o: Order) -> tuple[Optional[str], 
 @router.get("/flags")
 async def flags(ids: Optional[str] = None, db: AsyncSession = Depends(get_db),
                 current: Employee = Depends(get_current_employee)):
-    """{items: {order_id: "iPhone 13 screen"}} for the given jobs (at most 200)."""
+    """{items: {order_id: "iPhone 13 screen"}} for the given jobs (at most 200) this person may see."""
+    from backend.services import scoping
     order_ids = [i for i in (ids or "").split(",") if i][:200]
+    if order_ids:
+        q = select(Order.id).where(Order.org_id == current.org_id, Order.id.in_(order_ids))
+        order_ids = list((await db.execute(
+            scoping.scope_orders(q, await scoping.role_for(db, current), current))).scalars().all())
     alerts = await svc.open_alerts(db, current.org_id, order_ids)
     return {"items": {oid: a.parts for oid, a in alerts.items()}}
 
@@ -126,10 +131,30 @@ async def send_text(arrival_id: str, db: AsyncSession = Depends(get_db),
     channel, reason = await pick_channel(db, current, o)
     if reason:
         raise HTTPException(403 if "permission" in reason else 409, reason)
-    text = svc.customer_text(_device(o))
-    from backend.routers.orders import post_customer_message
-    res = await post_customer_message(db, current, o.id, text, channel)
-    if (res.get("delivery") or {}).get("status") == "sent":
-        a.cleared_at, a.cleared_by_id, a.cleared_how = now_utc(), current.id, "sent"
+    text, order_id = svc.customer_text(_device(o)), o.id
+    # Claimed before anything is sent, so a double tap, a second person or a retry after a slow
+    # answer is refused instead of messaging the customer twice.
+    claimed = await db.execute(update(PartArrival).where(
+        PartArrival.id == arrival_id, PartArrival.cleared_at.is_(None))
+        .values(cleared_at=now_utc(), cleared_by_id=current.id, cleared_how="sent")
+        .execution_options(synchronize_session=False))
+    await db.commit()
+    if claimed.rowcount != 1:
+        raise HTTPException(409, "This has already been dealt with")
+
+    async def give_back():
+        await db.execute(update(PartArrival).where(PartArrival.id == arrival_id)
+                         .values(cleared_at=None, cleared_by_id=None, cleared_how=None)
+                         .execution_options(synchronize_session=False))
         await db.commit()
+
+    from backend.routers.orders import post_customer_message
+    try:
+        res = await post_customer_message(db, current, order_id, text, channel)
+    except HTTPException:             # refused before anything went out: it can be tried again
+        await db.rollback()
+        await give_back()
+        raise
+    if (res.get("delivery") or {}).get("status") != "sent":
+        await give_back()
     return res

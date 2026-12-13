@@ -337,6 +337,47 @@ async def test_one_tap_sends_the_ready_made_text(client, tenant, db, twilio):
     assert a.cleared_how == "sent"
 
 
+async def test_two_taps_text_the_customer_once(client, tenant, db, twilio, monkeypatch):
+    """A double tap, two people at once, or a retry after a slow answer: the customer gets one text."""
+    from backend.routers import orders as orders_router
+    loc, pid = await _loc(client, tenant), await _part(client, tenant)
+    oid = await _job(client, tenant, loc, pid)
+    await _adjust_in(client, tenant, loc, pid, 1)
+    aid = (await client.get(f"/api/part-arrivals/order/{oid}", headers=tenant)).json()["alert"]["id"]
+    real, second = orders_router.post_customer_message, []
+
+    async def while_sending(*a, **kw):
+        if not second:                       # the second tap lands while the first is still being sent
+            second.append(None)
+            second[0] = await client.post(f"/api/part-arrivals/{aid}/text", headers=tenant)
+        return await real(*a, **kw)
+
+    monkeypatch.setattr(orders_router, "post_customer_message", while_sending)
+    first = await client.post(f"/api/part-arrivals/{aid}/text", headers=tenant)
+    assert first.status_code == 200, first.text
+    assert second[0].status_code == 409
+    assert len(twilio.sent) == 1
+
+
+async def test_a_text_that_did_not_go_out_can_be_tried_again(client, tenant, db, twilio, monkeypatch):
+    loc, pid = await _loc(client, tenant), await _part(client, tenant)
+    oid = await _job(client, tenant, loc, pid)
+    await _adjust_in(client, tenant, loc, pid, 1)
+    aid = (await client.get(f"/api/part-arrivals/order/{oid}", headers=tenant)).json()["alert"]["id"]
+    ok = twilio.post
+
+    async def refused(self, url, data=None, auth=None):
+        return httpx.Response(400, json={"message": "nope"})
+
+    monkeypatch.setattr(twilio, "post", refused)
+    r = await client.post(f"/api/part-arrivals/{aid}/text", headers=tenant)
+    assert r.json()["delivery"]["status"] == "failed"
+    assert oid in await _flags(client, tenant, oid)                # still there to act on
+    monkeypatch.setattr(twilio, "post", ok)
+    r = await client.post(f"/api/part-arrivals/{aid}/text", headers=tenant)
+    assert r.json()["delivery"]["status"] == "sent" and len(twilio.sent) == 1
+
+
 async def test_no_integration_at_all_greys_the_button_with_the_reason(client, tenant, db, monkeypatch):
     monkeypatch.setattr(settings, "TWILIO_ACCOUNT_SID", "")
     monkeypatch.setattr(settings, "TWILIO_AUTH_TOKEN", "")
@@ -436,6 +477,27 @@ async def test_no_permission_to_message_customers_greys_and_refuses(client, tena
     r = await client.post(f"/api/part-arrivals/{got['alert']['id']}/text", headers=h)
     assert r.status_code == 403
     assert twilio.sent == []
+
+
+async def test_flags_only_for_jobs_the_person_may_see(client, tenant, db):
+    """A role limited to its own jobs can't read another technician's flag by asking for its id."""
+    from backend.models import Role
+    loc, pid = await _loc(client, tenant), await _part(client, tenant)
+    oid = await _job(client, tenant, loc, pid, assignee=await _tech(client, tenant))
+    await _adjust_in(client, tenant, loc, pid, 1)
+    name = f"Own {uuid.uuid4().hex[:6]}"
+    role = (await client.post("/api/staff/roles", json={"name": name, "permissions": {}}, headers=tenant)).json()
+    row = (await db.execute(select(Role).where(Role.id == role["id"]))).scalar_one()
+    row.order_scope = "own"
+    await db.commit()
+    email = f"u-{uuid.uuid4().hex[:6]}@test.dev"
+    await client.post("/api/staff/employees", json={"name": "U", "email": email, "password": "pw-test-12345",
+                                                    "role_id": role["id"]}, headers=tenant)
+    tok = (await client.post("/api/auth/token", data={"username": email, "password": "pw-test-12345"})).json()
+    h = {"Authorization": f"Bearer {tok['access_token']}"}
+    assert (await client.get(f"/api/part-arrivals/order/{oid}", headers=h)).status_code == 403
+    assert await _flags(client, h, oid) == {}
+    assert oid in await _flags(client, tenant, oid)
 
 
 async def test_another_shop_sees_nothing(client, tenant, db):
