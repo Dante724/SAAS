@@ -443,7 +443,7 @@ async def update_employee(
     for k, v in payload.items():
         setattr(emp, k, v)
     if changes.get("active", {}).get("to") is False:
-        await _forget_devices(db, emp)
+        await _end_sessions(db, emp, current)
         from backend.services.apikeys import flag_creator_keys
         await flag_creator_keys(db, emp, actor_id=current.id, why="switched off")
     await audit.record(db, org_id=current.org_id, actor_id=current.id, action="employee.update",
@@ -710,12 +710,11 @@ async def delete_role(
     return {"ok": True}
 
 
-async def _forget_devices(db: AsyncSession, emp: Employee) -> None:
-    """CLI-02: someone who has left gets no more job pushes (order numbers, statuses and the
-    customer's complaint) on their own phone. Their browser subscribes again if they are ever
-    reactivated and sign in."""
-    from backend.services.sessions import forget_push
-    await forget_push(db, emp)
+async def _end_sessions(db: AsyncSession, emp: Employee, current: Employee) -> None:
+    """Switched off: every device is signed out and its tokens stop for good (pushes go too), so
+    switching the person back on later means signing in again, never the old sessions."""
+    from backend.services.sessions import sign_out_everywhere
+    await sign_out_everywhere(db, emp, actor_id=current.id, reason="deactivated")
 
 
 @router.delete("/employees/{emp_id}")
@@ -730,7 +729,7 @@ async def deactivate_employee(
         raise HTTPException(404, "Employee not found")
     await _assert_can_manage(db, current, emp)
     emp.active = False
-    await _forget_devices(db, emp)
+    await _end_sessions(db, emp, current)
     from backend.services.apikeys import flag_creator_keys
     await flag_creator_keys(db, emp, actor_id=current.id, why="switched off")
     await audit.record(db, org_id=current.org_id, actor_id=current.id, action="employee.deactivate",

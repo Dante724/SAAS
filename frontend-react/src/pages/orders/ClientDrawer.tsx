@@ -35,12 +35,15 @@ import { theadRowClass } from "../../components/Table";
 import LockNote from "../../components/LockNote";
 import { needsPermission } from "../../components/permissionText";
 import GiftCardsSection from "./GiftCardsSection";
+import { changedFields, loadedClientFields } from "../../lib/changedFields";
 
 const BASE_TABS = ["Info", "Devices", "Work orders", "Purchases", "Loyalty", "Communications"];
 const COMMS_TAB = 5;
 const CHATS_PERM = "See customer chats";
 const NO_CHATS = needsPermission(CHATS_PERM, "Communications");
 const DELETE_PERM = "Delete and merge clients";
+const INFO_PERM = "View the client info";
+const NO_INFO = needsPermission(INFO_PERM, "This customer's contact details, balance and discounts");
 const LABEL = "text-xs font-medium text-ink-secondary";
 const INPUT = "glass-input rounded-xl px-3 py-2 text-sm";
 const GHOST = "h-9 px-3.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-ink-secondary hover:bg-slate-50 disabled:opacity-50 inline-flex items-center gap-1.5";
@@ -56,12 +59,27 @@ type Client = { id?: string; name?: string; phone?: string; email?: string; addr
   devices?: { id: string; brand?: string; model?: string; serial?: string; imei?: string }[] };
 
 // A read-only value: plain label and text, so it doesn't look like a field you can type in.
-function F({ l, v }: { l: string; v: string }) {
+// `hidden`: the role can't see it (not "Not set", which would claim it is empty).
+function F({ l, v, hidden }: { l: string; v: string; hidden?: boolean }) {
   return (
     <div><div className={`${LABEL} mb-1`}>{l}</div>
-      {v ? <div className="text-sm font-semibold text-ink-primary whitespace-pre-wrap break-words">{v}</div>
+      {hidden ? <div className="text-sm text-ink-tertiary inline-flex items-center gap-1"><M n="lock" c="text-sm" />Hidden</div>
+        : v ? <div className="text-sm font-semibold text-ink-primary whitespace-pre-wrap break-words">{v}</div>
         : <div className="text-sm text-ink-tertiary">Not set</div>}</div>
   );
+}
+
+// The values Save compares: the drawer's state in the shape the server takes.
+function formValues(s: { cd: Record<string, any>; isSupplier: boolean; biz: any; addr: Address; disc: any }) {
+  return {
+    custom_data: s.cd, is_supplier: s.isSupplier,
+    tax_id: s.biz.tax_id || null, reg_no: s.biz.reg_no || null, billing_address: s.biz.billing_address || null,
+    birthday: s.biz.birthday || null,
+    ...addressPayload(s.addr),
+    ...s.disc,
+    disc_services_price_type_id: s.disc.disc_services_price_type_id || null,
+    disc_materials_price_type_id: s.disc.disc_materials_price_type_id || null,
+  } as Record<string, unknown>;
 }
 
 export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: { woNum?: string; clientId: string; onClose: () => void; onOpenAsset?: () => void }) {
@@ -83,20 +101,24 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
   const [disc, setDisc] = useState<any>({});
   const [biz, setBiz] = useState<any>({ tax_id: "", reg_no: "", billing_address: "" });
   const [addr, setAddr] = useState<Address>({});
-  const [addr0, setAddr0] = useState<Address>({});
   const [busy, setBusy] = useState(false); const [toast, setToast] = useState<string | null>(null);
   const [isSupplier, setIsSupplier] = useState(false);   // Build 144am — Supplier role toggle
+  // What was loaded: Save sends only these fields, and only when they changed (null until loaded).
+  const [base, setBase] = useState<{ values: Record<string, unknown>; fields: Set<string> } | null>(null);
   const reload = () => api.get<Client>(`/clients/${clientId}`).then((r) => { setC(r); setIsSupplier(!!r.is_supplier); }).catch(loadFailed("the client"));
-  useEffect(() => { api.get<Client>(`/clients/${clientId}`).then((r) => {
-    setC(r); setCd(r.custom_data || {}); setSource((r as any).source || ""); setIsSupplier(!!r.is_supplier);
-    setBiz({ tax_id: (r as any).tax_id || "", reg_no: (r as any).reg_no || "", billing_address: (r as any).billing_address || "", birthday: (r as any).birthday || "" });
+  useEffect(() => { setBase(null); api.get<Client>(`/clients/${clientId}`).then((r) => {
+    const cd0 = r.custom_data || {};
+    const biz0 = { tax_id: (r as any).tax_id || "", reg_no: (r as any).reg_no || "", billing_address: (r as any).billing_address || "", birthday: (r as any).birthday || "" };
     const parts = Object.fromEntries(ADDRESS_KEYS.map((k) => [k, (r as any)[k] || ""])) as Address;
-    setAddr(parts); setAddr0(parts);
-    setDisc({
+    const disc0 = {
       disc_services_mode: r.disc_services_mode || "none", disc_services_value: r.disc_services_value || 0, disc_services_price_type_id: r.disc_services_price_type_id || "",
       disc_materials_mode: r.disc_materials_mode || "none", disc_materials_value: r.disc_materials_value || 0, disc_materials_price_type_id: r.disc_materials_price_type_id || "",
-    });
+    };
+    setC(r); setCd(cd0); setSource((r as any).source || ""); setIsSupplier(!!r.is_supplier);
+    setBiz(biz0); setAddr(parts); setDisc(disc0);
+    setBase({ values: formValues({ cd: cd0, isSupplier: !!r.is_supplier, biz: biz0, addr: parts, disc: disc0 }), fields: loadedClientFields(r as any) });
   }).catch(loadFailed("the client")); }, [clientId]);
+  const infoHidden = !!(c as any).client_info_hidden || !can("can_view_client_info");
   const initials = (c.name || "C").trim().split(/\s+/).slice(0, 2).map((w) => w[0] || "").join("").toUpperCase() || "C";
   const bal = c.balance || 0;
   const [creditOpen, setCreditOpen] = useState(false);
@@ -113,22 +135,20 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
   }
   const layout = useFormLayout("client");
   async function save() {
-    // Only what this screen edits is checked here (lead source + custom fields).
-    const m = missingRequired(layout, { source: has(source) }, cd);
+    if (!base) return;   // nothing loaded, so nothing to compare a save against
+    // Only what this screen edits is checked here (lead source + custom fields). Custom fields hidden
+    // from this role arrive empty and can't be filled, so they aren't checked.
+    const m = missingRequired(infoHidden ? (layout || []).filter((i) => i.kind !== "custom") : layout, { source: has(source) }, cd);
     if (m) { setToast(m); return; }
+    // Only the loaded fields that were changed: a field the server didn't send, or hid from this
+    // role, is never written back as blank.
+    const body = changedFields(base.values, formValues({ cd, isSupplier, biz, addr, disc }), base.fields);
+    // WS-C: the address parts go together, and only when one was edited, so an old one-line address stays as it is
+    if (ADDRESS_KEYS.some((k) => k in body)) Object.assign(body, addressPayload(addr));
+    if (!Object.keys(body).length) { setToast("Nothing to save"); setTimeout(() => onClose(), 700); return; }
     setBusy(true);
     try {
-      await api.patch(`/clients/${clientId}`, {
-        custom_data: cd,
-        is_supplier: isSupplier,
-        tax_id: biz.tax_id || null, reg_no: biz.reg_no || null, billing_address: biz.billing_address || null,
-        birthday: biz.birthday || null,
-        // WS-C: send the address parts only when they were edited, so an old one-line address stays as it is
-        ...(JSON.stringify(addressPayload(addr)) !== JSON.stringify(addressPayload(addr0)) ? addressPayload(addr) : {}),
-        ...disc,
-        disc_services_price_type_id: disc.disc_services_price_type_id || null,
-        disc_materials_price_type_id: disc.disc_materials_price_type_id || null,
-      });
+      await api.patch(`/clients/${clientId}`, body);
       // Turning on the Supplier role creates the mirrored supplier profile on the server;
       // stay open and reload so the Supplier tab appears instead of bouncing the user out.
       if (isSupplier && !c.supplier?.id) { setToast("Saved. Supplier profile added."); await reload(); setBusy(false); return; }
@@ -198,11 +218,12 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
               </div>
               <div className={`${sectionCard} p-4 space-y-3`}>
                 <div><span className={LABEL}>Account balance</span>
-                  <div className="text-xl font-bold tabular-nums text-ink-primary">{money(balanceView(bal).amount)} <span className={`text-xs font-bold ${balanceView(bal).className}`}>({balanceView(bal).label})</span></div></div>
+                  {infoHidden ? <LockNote testId="client-info-denied" className="mt-1">{NO_INFO}</LockNote>
+                    : <div className="text-xl font-bold tabular-nums text-ink-primary">{money(balanceView(bal).amount)} <span className={`text-xs font-bold ${balanceView(bal).className}`}>({balanceView(bal).label})</span></div>}</div>
                 <div className="flex flex-wrap items-center gap-2">
                   {can("can_create_tickets") && <button onClick={() => setNewWO("order")} className={GHOST}><M n="add" c="text-sm" />New work order</button>}
                   {can("can_create_estimates") && <button onClick={() => setNewWO("estimate")} className={GHOST}><M n="request_quote" c="text-sm" />New estimate</button>}
-                  {!can("can_make_client_payments") ? null : creditOpen ? (
+                  {!can("can_make_client_payments") || infoHidden ? null : creditOpen ? (
                     <div className="flex items-center gap-2">
                       <input autoFocus aria-label="Credit amount" value={creditVal} onChange={(e) => setCreditVal(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") addCredit(); if (e.key === "Escape") { setCreditOpen(false); setCreditVal(""); } }} inputMode="decimal" placeholder="Amount" className="w-28 glass-input rounded-xl px-3 py-2 text-sm tabular-nums" />
                       <button onClick={addCredit} disabled={busy} className={buttonClass("primary", "md")}>Add</button>
@@ -215,16 +236,18 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
               </div>
               {/* Built-in and custom fields in the order set in Settings → Forms → Customize. */}
               <LayoutFields layout={layout} blocks={{
-                phone: { half: true, el: <F l="Phone number" v={c.phone || ""} /> },
-                email: { half: true, el: <F l="Email address" v={c.email || ""} /> },
+                phone: { half: true, el: <F l="Phone number" v={c.phone || ""} hidden={infoHidden} /> },
+                email: { half: true, el: <F l="Email address" v={c.email || ""} hidden={infoHidden} /> },
                 // P3-09: one compact field; a change is a logged correction (saved on its own)
                 source: { half: true, el: <SourceField entity="client" id={clientId} firstRight="can_create_clients" label={<>Lead source{reqStar(layout, "source")}</>}
                   value={(c as any).marketing || { source: source || null, campaign: null, medium: null }} onSaved={(m) => setSource(m.source || "")} /> },
                 loyalty_tier: { half: true, el: <F l="Loyalty tier" v={c.loyalty_tier || ""} /> },
-                discount_card: { half: true, el: <F l="Discount card or member ID" v={c.discount_card || ""} /> },
-                address: { el: <AddressFields value={addr} onChange={setAddr} legacy={c.address} idPrefix="cd-addr" /> },
-                notes: (c as any).notes ? { el: <F l="Notes" v={(c as any).notes} /> } : null,
-              }} custom={(ids) => <CustomFields entity="client" only={ids} bare={!!ids} value={cd} onChange={setCd} creating={false} inputSize="sm" />} />
+                discount_card: { half: true, el: <F l="Discount card or member ID" v={c.discount_card || ""} hidden={infoHidden} /> },
+                // Greyed (a disabled fieldset) when the role can't see them; a save never sends them then.
+                address: { el: infoHidden ? <F l="Address" v="" hidden />
+                  : <AddressFields value={addr} onChange={setAddr} legacy={c.address} idPrefix="cd-addr" /> },
+                notes: infoHidden ? { el: <F l="Notes" v="" hidden /> } : (c as any).notes ? { el: <F l="Notes" v={(c as any).notes} /> } : null,
+              }} custom={(ids) => <fieldset disabled={infoHidden} className="contents disabled:opacity-60"><CustomFields entity="client" only={ids} bare={!!ids} value={cd} onChange={setCd} creating={false} inputSize="sm" /></fieldset>} />
               <div className={`${sectionCard} p-4`}><TeamNotes clientId={clientId} /></div>
               <div className="grid grid-cols-2 gap-3">
                 <F l="Orders" v={String(c.order_count ?? 0)} />
@@ -232,21 +255,23 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
               </div>
               <div className={`${sectionCard} p-4 space-y-2.5`}>
                 <div><div className="text-sm font-semibold text-ink-primary">Billing details</div><p className="text-xs text-ink-tertiary mt-0.5">Printed on this customer's invoices.</p></div>
+                {infoHidden && <LockNote testId="client-info-denied">{NO_INFO}</LockNote>}
                 <div className="grid grid-cols-2 gap-2.5">
                   <label className="block"><span className={`${LABEL} block mb-1`}>Tax ID</span>
-                    <input value={biz.tax_id} onChange={(e) => setBiz({ ...biz, tax_id: e.target.value })} className={`${INPUT} w-full`} /></label>
+                    <input value={biz.tax_id} disabled={infoHidden} onChange={(e) => setBiz({ ...biz, tax_id: e.target.value })} className={`${INPUT} w-full disabled:opacity-60 disabled:cursor-not-allowed`} /></label>
                   <label className="block"><span className={`${LABEL} block mb-1`}>Registration number</span>
-                    <input value={biz.reg_no} onChange={(e) => setBiz({ ...biz, reg_no: e.target.value })} className={`${INPUT} w-full`} /></label>
+                    <input value={biz.reg_no} disabled={infoHidden} onChange={(e) => setBiz({ ...biz, reg_no: e.target.value })} className={`${INPUT} w-full disabled:opacity-60 disabled:cursor-not-allowed`} /></label>
                 </div>
                 <label className="block"><span className={`${LABEL} block mb-1`}>Billing address, if different</span>
-                  <input value={biz.billing_address} onChange={(e) => setBiz({ ...biz, billing_address: e.target.value })} className={`${INPUT} w-full`} /></label>
+                  <input value={biz.billing_address} disabled={infoHidden} onChange={(e) => setBiz({ ...biz, billing_address: e.target.value })} className={`${INPUT} w-full disabled:opacity-60 disabled:cursor-not-allowed`} /></label>
                 <div className="flex items-center gap-2">
                   <span className={`${LABEL} whitespace-nowrap`}>Birthday</span>
-                  <DateField mode="date" label="Birthday" value={biz.birthday || ""} onChange={(v) => setBiz({ ...biz, birthday: v })} />
+                  <DateField mode="date" label="Birthday" value={biz.birthday || ""} disabled={infoHidden} onChange={(v) => setBiz({ ...biz, birthday: v })} />
                   <span className="text-[11px] text-ink-tertiary">Used for birthday messages</span>
                 </div>
               </div>
-              <DiscountMatrix disc={disc} onChange={setDisc} />
+              {infoHidden ? <div className={`${sectionCard} p-4 space-y-2`}><div className="text-sm font-semibold text-ink-primary">Discounts</div><LockNote testId="client-info-denied">{NO_INFO}</LockNote></div>
+                : <DiscountMatrix disc={disc} onChange={setDisc} />}
               <GdprCard clientId={clientId} onErased={onClose} />
             </>
           ) : tab === 1 ? (
@@ -267,7 +292,7 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
           )}
         </div>
         <footer className="px-6 py-3.5 border-t border-slate-200/90 bg-white flex items-center gap-2">
-          <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Save"}</button>
+          <button onClick={save} disabled={busy || !base} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Save"}</button>
           <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
           {/* Without "Delete and merge clients" (the server's DELETE /clients/{id} needs it) the
               button stays, greyed, with the reason underneath (owner rule: grey, don't hide). */}
@@ -374,7 +399,9 @@ function LoyaltyTab({ clientId }: { clientId: string }) {
   function reload() {
     api.get<any>(`/clients/${clientId}/loyalty`).then(setLoy).catch(() => setLoy({}));
     api.get<any>(`/clients/${clientId}/coupons`).then((r) => setCoupons(r.items || [])).catch(() => setCoupons([]));
-    api.get<any>(`/clients/${clientId}/balance`).then(setBal).catch(() => setBal({}));
+    // The balance is client info: without the right it isn't asked for (the card says why).
+    if (can("can_view_client_info")) api.get<any>(`/clients/${clientId}/balance`).then(setBal).catch(() => setBal({}));
+    else setBal({ hidden: true });
   }
   useEffect(reload, [clientId]);
   async function genCoupon() {
@@ -408,8 +435,9 @@ function LoyaltyTab({ clientId }: { clientId: string }) {
             : <div className="text-sm text-ink-tertiary mt-1">Loyalty isn't set up for this shop.</div>}
         </div>
         <div className={`${sectionCard} p-3 flex flex-col`}><div className={LABEL}>Account balance</div>
-          <div className="text-lg font-bold tabular-nums text-ink-primary">{money(bv.amount, sym)} <span className={`text-[11px] font-bold ${bv.className}`}>({bv.label})</span></div>
-          {canCredit && (creditOpen ? (
+          {bal.hidden ? <LockNote testId="client-info-denied" className="mt-1">{NO_INFO}</LockNote>
+            : <div className="text-lg font-bold tabular-nums text-ink-primary">{money(bv.amount, sym)} <span className={`text-[11px] font-bold ${bv.className}`}>({bv.label})</span></div>}
+          {canCredit && !bal.hidden && (creditOpen ? (
             <div className="mt-2 flex items-center gap-1.5">
               <input autoFocus value={creditVal} onChange={(e) => setCreditVal(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") addCredit(); if (e.key === "Escape") { setCreditOpen(false); setCreditVal(""); } }} inputMode="decimal" placeholder="Amount" aria-label="Credit amount" className={`w-24 ${INPUT} tabular-nums`} />
               <button onClick={addCredit} disabled={busy} className={PRIMARY}>Add</button>

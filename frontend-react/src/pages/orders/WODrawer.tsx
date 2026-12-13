@@ -35,6 +35,8 @@ import AuthedImage from "../../components/AuthedImage";
 import ClientDrawer from "./ClientDrawer";
 import AssetDrawer from "./AssetDrawer";
 import { useMe, hasFeature } from "../../context/Me";
+import LockNote from "../../components/LockNote";
+import { needsPermission } from "../../components/permissionText";
 import { useCurrencies } from "../../hooks/useCurrencies";
 import CatalogPicker, { type CatalogItem } from "../../components/CatalogPicker";
 import StatusControl, { type FullStatus } from "../../components/StatusControl";
@@ -2301,7 +2303,7 @@ export function JobNotes({ orderId, filter, onFlash }: { orderId: string; filter
 
 const CHANNEL: Record<string, string> = { sms: "SMS", email: "Email", whatsapp: "WhatsApp", push: "Push", telegram: "Telegram", viber: "Viber", voice: "Call" };
 const channelLabel = (c: string) => CHANNEL[c.toLowerCase()] || humanize(c);
-function ActivityTab({ orderId, clientPhone, onFlash, threadKey, onSent }: { orderId: string; clientName?: string; clientPhone?: string; onFlash: Flash; threadKey?: number; onSent?: () => void }) {
+export function ActivityTab({ orderId, clientPhone, onFlash, threadKey, onSent }: { orderId: string; clientName?: string; clientPhone?: string; onFlash: Flash; threadKey?: number; onSent?: () => void }) {
   const [msg, setMsg] = useState("");
   const [channel, setChannel] = useState<SendChannel>("auto");
   const [busy, setBusy] = useState(false);
@@ -2316,9 +2318,14 @@ function ActivityTab({ orderId, clientPhone, onFlash, threadKey, onSent }: { ord
     try { const r = await api.post<any>(`/ai/orders/${orderId}/summary`, {}); setAiSum(r.summary || r.text || "No summary."); }
     catch (e: any) { onFlash(e.message || "Couldn't summarize this job"); } finally { setAiBusy(false); }
   }
-  // 144jc — real notification delivery log for this order
+  // 144jc — real notification delivery log for this order. It is customer messages, so it needs
+  // "See customer chats" (as the server does): without it the section stays, greyed, with the reason.
+  const { can } = useMe();
+  const canSeeLog = can("can_view_chats");
   const [logs, setLogs] = useState<any[]>([]);
-  const loadLogs = () => api.get<any>(`/notifications/log?order_id=${orderId}`).then((r) => setLogs(r.items || [])).catch(() => setLogs([]));
+  const loadLogs = () => canSeeLog
+    ? api.get<any>(`/notifications/log?order_id=${orderId}`).then((r) => setLogs(r.items || [])).catch(() => setLogs([]))
+    : setLogs([]);
   useEffect(() => { loadLogs(); /* eslint-disable-next-line */ }, [orderId, threadKey]);
   const send = async () => {
     const body = msg.trim(); if (!body || busy) return;
@@ -2354,7 +2361,9 @@ function ActivityTab({ orderId, clientPhone, onFlash, threadKey, onSent }: { ord
       {f !== "Payments" && <JobNotes orderId={orderId} filter={f} onFlash={onFlash} />}
       {f === "Payments" && <p className="text-xs text-ink-tertiary">Payments for this job are on the Invoices &amp; payments tab.</p>}
       {showLogs && <Section title="Notifications & delivery" icon="notifications">
-        {logs.length === 0 ? (
+        {!canSeeLog ? (
+          <LockNote testId="delivery-log-denied">{needsPermission("See customer chats", "The messages sent for this job")}</LockNote>
+        ) : logs.length === 0 ? (
           <EmptyState size="inline" title="No messages sent for this job yet." />
         ) : (
           <div className="relative pl-6 space-y-4 before:absolute before:left-2 before:top-2 before:bottom-2 before:w-[2px] before:bg-slate-200 text-xs">

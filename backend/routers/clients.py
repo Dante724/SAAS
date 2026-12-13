@@ -75,7 +75,32 @@ class DeviceIn(BaseModel):
 _DEVICE_LIGHT = (defer(Device.image_data), defer(Device.passcode_enc))
 
 
-def _ser_client(c: Client, supplier=None, order_count=None) -> dict:
+# "View the client info": without it a contact shows its name and what a job needs (devices,
+# job count, the watch-out note), not how to reach the customer, their money, notes or IDs.
+CLIENT_INFO_PERM = "can_view_client_info"
+HIDDEN_WITHOUT_INFO = (
+    "phone", "email", "address", "addr_street", "addr_city", "addr_region", "addr_postcode",
+    "addr_country", "birthday", "notes", "tax_id", "reg_no", "billing_address", "balance",
+    "discount_card", "disc_services_mode", "disc_services_value", "disc_services_price_type_id",
+    "disc_materials_mode", "disc_materials_value", "disc_materials_price_type_id", "custom_data",
+)
+
+
+def _hide_client_info(row: dict) -> dict:
+    for k in HIDDEN_WITHOUT_INFO:
+        row[k] = None
+    if row.get("supplier"):
+        row["supplier"] = {**row["supplier"], "balance": None}
+    row["client_info_hidden"] = True
+    return row
+
+
+def _ser_client(c: Client, supplier=None, order_count=None, *, show_info: bool = True) -> dict:
+    row = _ser_client_full(c, supplier, order_count)
+    return row if show_info else _hide_client_info(row)
+
+
+def _ser_client_full(c: Client, supplier=None, order_count=None) -> dict:
     return {
         # Build 144am — supplier role facet: the mirrored PO-facing Supplier row (lead
         # time, PO currency, what we owe). None when this contact isn't a supplier. Lets
@@ -93,6 +118,8 @@ def _ser_client(c: Client, supplier=None, order_count=None) -> dict:
         "watch_out": getattr(c, "watch_out", None),
         "is_supplier": c.is_supplier, "manager_id": c.manager_id, "payer_id": c.payer_id,
         "currency_code": c.currency_code,
+        "tax_id": c.tax_id, "reg_no": c.reg_no, "billing_address": c.billing_address,
+        "client_info_hidden": False,
         "discount_card": c.discount_card,
         "disc_services_mode": c.disc_services_mode, "disc_services_value": c.disc_services_value,
         "disc_services_price_type_id": c.disc_services_price_type_id,
@@ -173,7 +200,10 @@ async def list_clients(
     ids = [c.id for c in clients]
     counts = dict((await db.execute(select(Order.client_id, func.count()).where(
         Order.client_id.in_(ids)).group_by(Order.client_id))).all()) if ids else {}
-    return {"total": total, "items": [_ser_client(c, order_count=counts.get(c.id, 0)) for c in clients],
+    from backend.services.auth import has_perm
+    show = await has_perm(db, current, CLIENT_INFO_PERM)
+    return {"total": total, "items": [_ser_client(c, order_count=counts.get(c.id, 0), show_info=show)
+                                      for c in clients],
             "skip": skip, "limit": limit}
 
 async def _guard_duplicates(db: AsyncSession, org, client_type: Optional[str], *, phone=None,
@@ -275,7 +305,7 @@ async def _create_client(data: ClientIn, db: AsyncSession, current: Employee):
 @router.get("/duplicates")
 async def duplicate_phones(
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm(CLIENT_INFO_PERM)),   # lists phone numbers
 ):
     """C: surface clients sharing a phone so staff can merge them. Phone is the
     universal match key; duplicates silently break notifications and call history.
@@ -428,7 +458,9 @@ async def get_client(
     # counted, not every order the client ever had loaded as full rows (PERF-04)
     n_orders = (await db.execute(select(func.count()).select_from(Order).where(
         Order.client_id == client.id, Order.org_id == current.org_id))).scalar_one()
-    return _ser_client(client, supplier=mirror, order_count=n_orders)
+    from backend.services.auth import has_perm
+    return _ser_client(client, supplier=mirror, order_count=n_orders,
+                       show_info=await has_perm(db, current, CLIENT_INFO_PERM))
 
 @router.post("/{client_id}/portal-link")
 async def issue_portal_link(
@@ -500,6 +532,15 @@ async def update_client(
     client = result.scalar_one_or_none()
     if not client:
         raise HTTPException(404, "Client not found")
+    from backend.services.auth import has_perm
+    if not await has_perm(db, current, CLIENT_INFO_PERM):
+        # The form showed these blank: what comes back is not an edit, so the stored values stay.
+        kept = {k: getattr(client, k) for k in HIDDEN_WITHOUT_INFO
+                if k in ClientIn.model_fields and k != "custom_data"}
+        kept.update({k: float(v) for k, v in kept.items() if k.endswith("_value") and v is not None})
+        data = data.model_copy(update=kept)
+        data.custom_data = None
+        data.model_fields_set.difference_update(HIDDEN_WITHOUT_INFO)
     await _guard_edit(db, current, client, phone=data.phone, email=data.email, client_type=data.client_type)
     await _guard_standing_discount(db, current, client, data.model_dump())
     if "address" in data.model_fields_set and not any(k in data.model_fields_set for k in _addr.PARTS):
@@ -571,6 +612,13 @@ async def patch_client(
     if not client:
         raise HTTPException(404, "Client not found")
     fields = data.model_dump(exclude_unset=True)
+    hidden = sorted(set(fields) & set(HIDDEN_WITHOUT_INFO))
+    if hidden:
+        from backend.services.auth import has_perm
+        if not await has_perm(db, current, CLIENT_INFO_PERM):
+            from backend.services.owned import problem
+            raise problem(403, "Your role can't see this customer's details, so it can't change them.",
+                          "Needs the \"View the client info\" right", fields=hidden)
     await _guard_edit(db, current, client, phone=fields.get("phone", client.phone),
                       email=fields.get("email", client.email),
                       client_type=fields.get("client_type") or client.client_type)
@@ -1255,6 +1303,8 @@ async def _export_rows(db: AsyncSession, current: Employee, ids: Optional[list])
 
     from backend.services import scoping
     from backend.services.whole_export import logged_export
+    # A client export is client details too (as in the asset export's owner columns).
+    await assert_perm(db, current, CLIENT_INFO_PERM)
     role = await scoping.role_for(db, current)
     q = select(Client).where(Client.org_id == current.org_id).order_by(Client.name)
     if ids is not None:
@@ -1282,7 +1332,7 @@ async def _export_rows(db: AsyncSession, current: Employee, ids: Optional[list])
 async def client_calls(
     client_id: str,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm(CLIENT_INFO_PERM)),   # the customer's numbers
 ):
     from backend.models import Call
     await get_owned_or_404(db, Client, client_id, current.org_id, "client")
@@ -1322,7 +1372,7 @@ async def client_feedback(
 async def client_balance(
     client_id: str,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm(CLIENT_INFO_PERM)),   # hidden on the contact too
 ):
     from backend.models import ClientLedgerEntry
     c = (await db.execute(select(Client).where(
