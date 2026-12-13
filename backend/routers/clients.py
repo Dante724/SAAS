@@ -522,6 +522,14 @@ async def _guard_standing_discount(db, current: Employee, client: Optional[Clien
         await assert_perm(db, current, "can_discount_no_approval")   # PR C1: the "Yes" level
 
 
+def _required_name(value: Optional[str]) -> str:
+    """A contact always has a name: saved trimmed, never blank."""
+    name = (value or "").strip()
+    if not name:
+        raise HTTPException(422, "Enter the customer's name")
+    return name
+
+
 @router.put("/{client_id}")
 async def update_client(
     client_id: str, data: ClientIn,
@@ -541,6 +549,7 @@ async def update_client(
         data = data.model_copy(update=kept)
         data.custom_data = None
         data.model_fields_set.difference_update(HIDDEN_WITHOUT_INFO)
+    data.name = _required_name(data.name)
     await _guard_edit(db, current, client, phone=data.phone, email=data.email, client_type=data.client_type)
     await _guard_standing_discount(db, current, client, data.model_dump())
     if "address" in data.model_fields_set and not any(k in data.model_fields_set for k in _addr.PARTS):
@@ -612,6 +621,8 @@ async def patch_client(
     if not client:
         raise HTTPException(404, "Client not found")
     fields = data.model_dump(exclude_unset=True)
+    if "name" in fields:
+        fields["name"] = _required_name(fields["name"])
     hidden = sorted(set(fields) & set(HIDDEN_WITHOUT_INFO))
     if hidden:
         from backend.services.auth import has_perm

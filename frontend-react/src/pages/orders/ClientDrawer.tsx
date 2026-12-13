@@ -43,9 +43,12 @@ const CHATS_PERM = "See customer chats";
 const NO_CHATS = needsPermission(CHATS_PERM, "Communications");
 const DELETE_PERM = "Delete and merge clients";
 const INFO_PERM = "View the client info";
+const EDIT_PERM = "Create and edit contacts";
+const NO_EDIT = needsPermission(EDIT_PERM, "Editing this customer");
 const NO_INFO = needsPermission(INFO_PERM, "This customer's contact details, balance and discounts");
 const LABEL = "text-xs font-medium text-ink-secondary";
 const INPUT = "glass-input rounded-xl px-3 py-2 text-sm";
+const OFF = "disabled:opacity-60 disabled:cursor-not-allowed";
 const GHOST = "h-9 px-3.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-ink-secondary hover:bg-slate-50 disabled:opacity-50 inline-flex items-center gap-1.5";
 const CHANNELS: [string, string][] = [["email", "Email"], ["sms", "SMS"], ["whatsapp", "WhatsApp"], ["facebook", "Facebook"], ["instagram", "Instagram"], ["call", "Call"]];
 const channelLabel = (k?: string) => CHANNELS.find(([c]) => c === k)?.[1] || (k ? humanize(k) : "Other");
@@ -70,8 +73,13 @@ function F({ l, v, hidden }: { l: string; v: string; hidden?: boolean }) {
 }
 
 // The values Save compares: the drawer's state in the shape the server takes.
-function formValues(s: { cd: Record<string, any>; isSupplier: boolean; biz: any; addr: Address; disc: any }) {
+type Info = { name: string; phone: string; email: string; notes: string };
+const infoOf = (r: any): Info => ({ name: r.name || "", phone: r.phone || "", email: r.email || "", notes: r.notes || "" });
+
+function formValues(s: { info: Info; cd: Record<string, any>; isSupplier: boolean; biz: any; addr: Address; disc: any }) {
   return {
+    name: s.info.name.trim(), phone: s.info.phone.trim() || null, email: s.info.email.trim() || null,
+    notes: s.info.notes.trim() || null,
     custom_data: s.cd, is_supplier: s.isSupplier,
     tax_id: s.biz.tax_id || null, reg_no: s.biz.reg_no || null, billing_address: s.biz.billing_address || null,
     birthday: s.biz.birthday || null,
@@ -101,6 +109,7 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
   const [disc, setDisc] = useState<any>({});
   const [biz, setBiz] = useState<any>({ tax_id: "", reg_no: "", billing_address: "" });
   const [addr, setAddr] = useState<Address>({});
+  const [info, setInfo] = useState<Info>(infoOf({}));   // name, phone, email, notes: edited here
   const [busy, setBusy] = useState(false); const [toast, setToast] = useState<string | null>(null);
   const [isSupplier, setIsSupplier] = useState(false);   // Build 144am — Supplier role toggle
   // What was loaded: Save sends only these fields, and only when they changed (null until loaded).
@@ -115,10 +124,12 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
       disc_materials_mode: r.disc_materials_mode || "none", disc_materials_value: r.disc_materials_value || 0, disc_materials_price_type_id: r.disc_materials_price_type_id || "",
     };
     setC(r); setCd(cd0); setSource((r as any).source || ""); setIsSupplier(!!r.is_supplier);
-    setBiz(biz0); setAddr(parts); setDisc(disc0);
-    setBase({ values: formValues({ cd: cd0, isSupplier: !!r.is_supplier, biz: biz0, addr: parts, disc: disc0 }), fields: loadedClientFields(r as any) });
+    const info0 = infoOf(r);
+    setBiz(biz0); setAddr(parts); setDisc(disc0); setInfo(info0);
+    setBase({ values: formValues({ info: info0, cd: cd0, isSupplier: !!r.is_supplier, biz: biz0, addr: parts, disc: disc0 }), fields: loadedClientFields(r as any) });
   }).catch(loadFailed("the client")); }, [clientId]);
   const infoHidden = !!(c as any).client_info_hidden || !can("can_view_client_info");
+  const canEdit = can("can_create_clients");
   const initials = (c.name || "C").trim().split(/\s+/).slice(0, 2).map((w) => w[0] || "").join("").toUpperCase() || "C";
   const bal = c.balance || 0;
   const [creditOpen, setCreditOpen] = useState(false);
@@ -136,13 +147,14 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
   const layout = useFormLayout("client");
   async function save() {
     if (!base) return;   // nothing loaded, so nothing to compare a save against
+    if (!info.name.trim()) { setToast("Enter the customer's name"); return; }
     // Only what this screen edits is checked here (lead source + custom fields). Custom fields hidden
     // from this role arrive empty and can't be filled, so they aren't checked.
     const m = missingRequired(infoHidden ? (layout || []).filter((i) => i.kind !== "custom") : layout, { source: has(source) }, cd);
     if (m) { setToast(m); return; }
     // Only the loaded fields that were changed: a field the server didn't send, or hid from this
     // role, is never written back as blank.
-    const body = changedFields(base.values, formValues({ cd, isSupplier, biz, addr, disc }), base.fields);
+    const body = changedFields(base.values, formValues({ info, cd, isSupplier, biz, addr, disc }), base.fields);
     // WS-C: the address parts go together, and only when one was edited, so an old one-line address stays as it is
     if (ADDRESS_KEYS.some((k) => k in body)) Object.assign(body, addressPayload(addr));
     if (!Object.keys(body).length) { setToast("Nothing to save"); setTimeout(() => onClose(), 700); return; }
@@ -234,10 +246,18 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
                   )}
                 </div>
               </div>
+              {/* Name always comes first and is required; the edit right greys these with the reason. */}
+              {!canEdit && <LockNote testId="edit-denied">{NO_EDIT}</LockNote>}
+              <label className="block"><span className={`${LABEL} block mb-1`}>Name <span className="text-rose-500">*</span></span>
+                <input value={info.name} disabled={!canEdit} onChange={(e) => setInfo({ ...info, name: e.target.value })} className={`${INPUT} w-full ${OFF}`} /></label>
               {/* Built-in and custom fields in the order set in Settings → Forms → Customize. */}
               <LayoutFields layout={layout} blocks={{
-                phone: { half: true, el: <F l="Phone number" v={c.phone || ""} hidden={infoHidden} /> },
-                email: { half: true, el: <F l="Email address" v={c.email || ""} hidden={infoHidden} /> },
+                phone: { half: true, el: infoHidden ? <F l="Phone number" v="" hidden />
+                  : <label className="block"><span className={`${LABEL} block mb-1`}>Phone number{reqStar(layout, "phone")}</span>
+                    <input type="tel" value={info.phone} disabled={!canEdit} onChange={(e) => setInfo({ ...info, phone: e.target.value })} className={`${INPUT} w-full tabular-nums ${OFF}`} /></label> },
+                email: { half: true, el: infoHidden ? <F l="Email address" v="" hidden />
+                  : <label className="block"><span className={`${LABEL} block mb-1`}>Email address{reqStar(layout, "email")}</span>
+                    <input type="email" value={info.email} disabled={!canEdit} onChange={(e) => setInfo({ ...info, email: e.target.value })} className={`${INPUT} w-full ${OFF}`} /></label> },
                 // P3-09: one compact field; a change is a logged correction (saved on its own)
                 source: { half: true, el: <SourceField entity="client" id={clientId} firstRight="can_create_clients" label={<>Lead source{reqStar(layout, "source")}</>}
                   value={(c as any).marketing || { source: source || null, campaign: null, medium: null }} onSaved={(m) => setSource(m.source || "")} /> },
@@ -246,7 +266,9 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
                 // Greyed (a disabled fieldset) when the role can't see them; a save never sends them then.
                 address: { el: infoHidden ? <F l="Address" v="" hidden />
                   : <AddressFields value={addr} onChange={setAddr} legacy={c.address} idPrefix="cd-addr" /> },
-                notes: infoHidden ? { el: <F l="Notes" v="" hidden /> } : (c as any).notes ? { el: <F l="Notes" v={(c as any).notes} /> } : null,
+                notes: { el: infoHidden ? <F l="Notes" v="" hidden />
+                  : <label className="block"><span className={`${LABEL} block mb-1`}>Notes{reqStar(layout, "notes")}</span>
+                    <textarea value={info.notes} disabled={!canEdit} onChange={(e) => setInfo({ ...info, notes: e.target.value })} rows={3} className={`${INPUT} w-full resize-y ${OFF}`} /></label> },
               }} custom={(ids) => <fieldset disabled={infoHidden} className="contents disabled:opacity-60"><CustomFields entity="client" only={ids} bare={!!ids} value={cd} onChange={setCd} creating={false} inputSize="sm" /></fieldset>} />
               <div className={`${sectionCard} p-4`}><TeamNotes clientId={clientId} /></div>
               <div className="grid grid-cols-2 gap-3">
