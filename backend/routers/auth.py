@@ -424,7 +424,7 @@ async def login(request: Request, form: OAuth2PasswordRequestForm = Depends(), d
     _today = platform_today()   # platform-set dates: UTC, not the tenant-controlled timezone
     if _org:
         # Same gate as every request (shows the admin's suspend message, if any).
-        assert_org_active(_org, _today)
+        assert_org_active(_org, _today, read_only_ok=True)   # unpaid: signs in read-only
     # Build 144ce: per-employee access window (set from the /admin portal).
     if (employee.access_start and employee.access_start > _today) or \
        (employee.access_end and employee.access_end < _today):
