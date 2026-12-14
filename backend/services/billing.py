@@ -810,6 +810,38 @@ async def _find_org(db: AsyncSession, obj: dict) -> Optional[Organisation]:
     return None
 
 
+_LIVE_SUB_STATUSES = ("active", "trialing", "past_due")
+
+
+def _shows_live_subscription(etype: str, obj: dict) -> bool:
+    """The event shows a subscription that is (or was just) being paid for."""
+    if etype in ("customer.subscription.created", "customer.subscription.updated"):
+        return obj.get("status") in _LIVE_SUB_STATUSES
+    if etype == "checkout.session.completed":
+        return obj.get("status") == "complete" and obj.get("payment_status") in ("paid", "no_payment_required")
+    return _paid_until(etype, obj) is not None
+
+
+async def _note_second_subscription(db: AsyncSession, org: Organisation, sub_id: str,
+                                    event_id: str, etype: str) -> None:
+    """Once per subscription: the admin log records a second live subscription beside the shop's
+    current one, for the platform admin to sort out with the customer."""
+    from backend.models import AdminActionLog
+    from backend.services import admin_log
+    seen = (await db.execute(select(AdminActionLog.id).where(
+        AdminActionLog.org_id == org.id, AdminActionLog.action == "stripe_second_subscription",
+        AdminActionLog.target == sub_id).limit(1))).first()
+    if seen is not None:
+        return
+    log.warning("Stripe billing event %s: shop %s has a second live subscription %s", event_id, org.id, sub_id)
+    await admin_log.write(db, admin=None, action="stripe_second_subscription", org_id=org.id, target=sub_id,
+                          before={"subscription": org.stripe_subscription_id},
+                          after={"subscription": sub_id},
+                          reason=f"Stripe {etype} {event_id}: a second live subscription; the shop keeps "
+                                 "its current one. Check with the customer: they may be paying twice.",
+                          shop_trail=False)      # nothing about the shop changed
+
+
 async def handle_event(db: AsyncSession, event: dict) -> dict:
     """Apply one verified Stripe Billing event, exactly once. The event id is stored in
     billing_events (primary key) in the same transaction as its effect: a redelivery finds it
@@ -850,12 +882,32 @@ async def handle_event(db: AsyncSession, event: dict) -> dict:
     if paid_until is not None and (_mode(org) == "custom" or not await _owned_by(db, org, obj)):
         paid_until = None           # a custom-billed shop's term is the admin's; a foreign event moves nothing
 
+    # Only the shop's current subscription changes its billing. An event about another one (a
+    # second checkout, an old subscription's late events) changes nothing while the current one is
+    # live; with no live one it is a first subscription or a re-subscription, and is taken up.
+    # A second LIVE subscription is noted for the platform admin (the customer may pay twice);
+    # nothing is cancelled or refunded at Stripe.
+    ev_sub = _sub_id(obj)
+    other_sub = bool(ev_sub and org.stripe_subscription_id and ev_sub != org.stripe_subscription_id)
+    foreign = other_sub and _has_live_subscription(org)
+    if foreign:
+        if _shows_live_subscription(etype, obj):
+            await _note_second_subscription(db, org, ev_sub, event_id, etype)
+        paid_until = None
+    if other_sub and etype in ("customer.subscription.deleted", "invoice.payment_failed"):
+        foreign = True              # an old or second subscription ending or failing is not this shop's
+
     created = event.get("created")
     created = int(created) if isinstance(created, (int, float)) else None
     # Stripe doesn't promise order: an event older than the last one applied doesn't change status.
-    stale = created is not None and org.billing_event_at is not None and created < org.billing_event_at
+    # That clock belongs to the current subscription, so it doesn't hold back taking up a new one.
+    taking_up = other_sub and not foreign
+    stale = (created is not None and org.billing_event_at is not None and created < org.billing_event_at
+             and not taking_up)
 
-    if etype == "checkout.session.completed":
+    if foreign:
+        pass
+    elif etype == "checkout.session.completed":
         if obj.get("mode") == "subscription":
             if customer and not org.stripe_customer_id:
                 org.stripe_customer_id = customer
@@ -875,9 +927,9 @@ async def handle_event(db: AsyncSession, event: dict) -> dict:
         if not stale:
             _apply_subscription(org, obj)
     elif etype == "customer.subscription.deleted":
-        # Only the shop's current subscription: deleting an old one after a re-subscribe is not a cancel.
-        current = org.stripe_subscription_id is None or obj.get("id") in (None, org.stripe_subscription_id)
-        if not stale and current:
+        # Only the shop's current subscription (above): deleting an old one after a re-subscribe is
+        # not a cancel.
+        if not stale:
             org.sub_status, org.cancel_at_period_end, org.past_due_since = "churned", False, None
     elif etype == "invoice.payment_failed":
         if not stale and org.sub_status == "active":
@@ -889,8 +941,9 @@ async def handle_event(db: AsyncSession, event: dict) -> dict:
     if paid_until is not None:      # max(current, new): an older event can't move it back
         await _extend_sub_end(db, org, paid_until, event_id, etype)
 
-    # A paid invoice changes no status, so it doesn't advance the clock that orders status changes.
-    if created is not None and not stale and etype not in PAID_INVOICE_EVENTS:
+    # A paid invoice changes no status, so it doesn't advance the clock that orders status changes;
+    # nor does an event about another subscription, which changed nothing.
+    if created is not None and not stale and not foreign and etype not in PAID_INVOICE_EVENTS:
         org.billing_event_at = created
     if was_suspended and org.sub_status != billing_before:
         from backend.services import admin_log
