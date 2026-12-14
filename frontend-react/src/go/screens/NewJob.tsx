@@ -17,7 +17,7 @@ import QuoteSheet from "../components/QuoteSheet";
 import SignatureSheet from "../components/SignatureSheet";
 import JobCreated from "../components/JobCreated";
 import { addPhotosToJob, newKey, shrinkPhoto, uploadPhoto } from "../lib/photos";
-import { addProblem, duePresets, missingFields, orderBody, quoteTotal, splitNamePhone, type IntakeField, type NewDevice, type QuoteLine } from "../lib/newJob";
+import { addProblem, duePresets, missingFields, orderBody, quoteTotal, readDeposit, splitNamePhone, type IntakeField, type NewDevice, type QuoteLine } from "../lib/newJob";
 import { PRIORITY_LABEL } from "../lib/queue";
 import { money } from "../lib/pay";
 import { inferRole, savedRole } from "../lib/role";
@@ -149,7 +149,7 @@ export default function NewJob() {
     if (fileRef.current) fileRef.current.value = "";
   }
 
-  const depositAmount = Number(deposit.replace(",", "."));
+  const { amount: depositAmount, ok: depositOk } = readDeposit(deposit);
   const total = quoteTotal(lines);
 
   async function create() {
@@ -158,6 +158,7 @@ export default function NewJob() {
     const gaps = missingFields(fields, values);
     setMissing(new Set(gaps));
     if (gaps.length) { toast({ title: "A few check-in questions are needed", body: gaps.join(", "), tone: "warn" }); return; }
+    if (!depositOk) { toast({ title: "Check the deposit amount", body: `"${deposit.trim()}" isn't an amount we can read exactly. Use digits, e.g. 1500 or 12.50.`, tone: "warn" }); return; }
     setBusy("Creating…");
     try {
       const body = orderBody({

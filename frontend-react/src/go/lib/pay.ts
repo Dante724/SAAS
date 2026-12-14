@@ -1,4 +1,5 @@
 // Pure helpers for taking payment on the phone (unit-tested).
+import { parseMoneyInput } from "../../lib/moneyInput";
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -20,8 +21,8 @@ export function changeDue(tendered: number, amount: number): number {
 
 /** A part payment may go down, never above what's owed (the server refuses that too). */
 export function clampAmount(raw: string, remaining: number): number | null {
-  const n = Number(String(raw).replace(/[^\d.]/g, ""));
-  if (!isFinite(n) || n <= 0) return null;
+  const n = parseMoneyInput(raw);
+  if (n === null || n <= 0) return null;
   return Math.min(round2(n), round2(remaining));
 }
 

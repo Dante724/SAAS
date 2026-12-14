@@ -65,8 +65,12 @@ def build_lines(cn: CreditNote, lines: list[dict]) -> None:
 
 
 async def lock_invoice(db: AsyncSession, org_id: str, invoice_id: str) -> Invoice:
+    """The invoice, locked, as committed now. populate_existing: this session may already hold the
+    row (issue() reads it before taking the job locks), and without it the lock would wait for
+    another credit note and then hand back the copy from before it, so both pass the cap."""
     inv = (await db.execute(select(Invoice).where(
-        Invoice.id == invoice_id, Invoice.org_id == org_id).with_for_update())).scalar_one_or_none()
+        Invoice.id == invoice_id, Invoice.org_id == org_id).with_for_update()
+        .execution_options(populate_existing=True))).scalar_one_or_none()
     if not inv:
         raise HTTPException(404, "Invoice not found")
     return inv
@@ -102,30 +106,41 @@ async def issue(db: AsyncSession, cn: CreditNote, actor_id: str | None) -> None:
         if await reader_busy(db, inv):
             raise HTTPException(409, "A card reader charge for this invoice is still in progress. "
                                      "Finish or cancel it on the reader before issuing a credit note.")
-        room = creditable(inv)
-        if total > room:
-            raise HTTPException(422, f"This credit note is more than the invoice still allows ({room})")
+        # The job's own cap first: a refund lowers the invoice as well as the job, and "already
+        # refunded" is then the reason worth giving.
         if oids:
             left = await _left_on_jobs(db, oids)
             if total > left:
                 raise HTTPException(422, f"This would credit more than the customer still has on this job "
                                          f"({left}). Part of it was already refunded.")
+        room = creditable(inv)
+        if total > room:
+            raise HTTPException(422, f"This credit note is more than the invoice still allows ({room})")
     elif not cn.client_id:
         raise HTTPException(422, "A credit note needs a client or an invoice")
     cn.number = await next_number(db, cn.org_id, "credit_note")
     cn.status = "issued"
     cn.issued_at = now_utc()
     cn.issued_by_id = actor_id
+    to_ledger = total
     if inv is not None:
+        if not oids:
+            # An invoice billing no job reaches the customer's ledger only as it is paid
+            # (ledger.charge_jobless_invoice_money). The part of the note that lowers what it still
+            # owes is never charged, so it isn't credit as well: only the rest, money already paid
+            # for what is credited, goes to the customer's balance.
+            unpaid = max(d2(inv.total or 0) - d2(inv.amount_paid or 0) - d2(inv.credited or 0), d2(0))
+            to_ledger = max(total - unpaid, d2(0))
         inv.credited = float(d2(inv.credited or 0) + total)
         settle_status(inv)
         from backend.services.order_money import revoke_links_above_balance
         await db.flush()
         await revoke_links_above_balance(db, inv)     # a link for the old amount would overcharge
     what = f"invoice {inv.invoice_number}" if inv is not None else "client credit"
-    await post_contact_ledger(db, cn.org_id, cn.client_id, "credit_note", float(-total),
-                              note=f"Credit note {cn.number} ({what})", ref_type="credit_note",
-                              ref_id=cn.id, created_by_id=actor_id)
+    if to_ledger > 0:
+        await post_contact_ledger(db, cn.org_id, cn.client_id, "credit_note", float(-to_ledger),
+                                  note=f"Credit note {cn.number} ({what})", ref_type="credit_note",
+                                  ref_id=cn.id, created_by_id=actor_id)
 
 
 async def _left_on_jobs(db: AsyncSession, order_ids: list) -> Decimal:
@@ -171,9 +186,18 @@ async def cancel(db: AsyncSession, cn: CreditNote, actor_id: str | None) -> None
         inv = await lock_invoice(db, cn.org_id, cn.invoice_id)
         inv.credited = float(max(d2(inv.credited or 0) - total, d2(0)))
         settle_status(inv)
-    await post_contact_ledger(db, cn.org_id, cn.client_id, "credit_note_void", float(total),
-                              note=f"Credit note {cn.number} canceled", ref_type="credit_note",
-                              ref_id=cn.id, created_by_id=actor_id)
+    # what issuing put on the customer's ledger (less than the total on a job-less invoice that
+    # still owed money, see issue()), not the note's total
+    from sqlalchemy import func
+
+    from backend.models import ClientLedgerEntry
+    gave = -d2((await db.execute(select(func.coalesce(func.sum(ClientLedgerEntry.amount), 0)).where(
+        ClientLedgerEntry.org_id == cn.org_id, ClientLedgerEntry.ref_type == "credit_note",
+        ClientLedgerEntry.ref_id == cn.id, ClientLedgerEntry.entry_type == "credit_note"))).scalar() or 0)
+    if gave > 0:
+        await post_contact_ledger(db, cn.org_id, cn.client_id, "credit_note_void", float(gave),
+                                  note=f"Credit note {cn.number} canceled", ref_type="credit_note",
+                                  ref_id=cn.id, created_by_id=actor_id)
 
 
 async def build_credit_note_pdf(db: AsyncSession, cn: CreditNote, *, org_name: str, lang: str = "en") -> bytes:

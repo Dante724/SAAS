@@ -7,6 +7,7 @@ import { api } from "../../api/client";
 import { useMe } from "../../context/Me";
 import { GoButton, Sheet, goField } from "./ui";
 import { money } from "../lib/pay";
+import { parseMoneyInput } from "../../lib/moneyInput";
 import type { QuoteLine } from "../lib/newJob";
 
 type Hit = { kind: "service" | "product" | "bundle"; ref_id: string; name: string; price?: number; available?: number | null };
@@ -35,8 +36,8 @@ export default function QuoteSheet({ open, onClose, onAdd, deviceId }: {
     return () => clearTimeout(t);
   }, [open, q, type, deviceId]);
 
-  const amount = Number(price.replace(",", "."));
-  const okCustom = desc.trim() && price.trim() && Number.isFinite(amount) && amount >= 0;
+  const amount = parseMoneyInput(price);
+  const okCustom = desc.trim() && amount !== null;
 
   return (
     <Sheet open={open} onClose={onClose} title="Add to the quote" wide>
@@ -81,7 +82,7 @@ export default function QuoteSheet({ open, onClose, onAdd, deviceId }: {
           <div className="flex gap-2">
             <input value={price} onChange={(e) => setPrice(e.target.value)} placeholder="Price" inputMode="decimal" aria-label="Price" className={`${field} flex-1`} />
             <GoButton variant="primary" className="px-5" disabled={!okCustom}
-              onClick={() => { onAdd({ kind: "custom", description: desc.trim(), qty: 1, unit_price: amount }); setDesc(""); setPrice(""); }}>Add</GoButton>
+              onClick={() => { onAdd({ kind: "custom", description: desc.trim(), qty: 1, unit_price: amount ?? 0 }); setDesc(""); setPrice(""); }}>Add</GoButton>
           </div>
         </div>
       </div>

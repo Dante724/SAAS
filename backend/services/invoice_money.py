@@ -683,6 +683,73 @@ async def refund_payments(db: AsyncSession, order: Order, amount: float, **field
     return out
 
 
+async def refund_shares(db: AsyncSession, refund_id: str, take_off: float, *,
+                        include_voided: bool = False) -> tuple[list[tuple[Invoice, float]], float]:
+    """How much of the price a refund takes off comes off each invoice it was paid back from
+    (refund_payments), and what is left over for the job alone. An e-invoice already issued to
+    the tax authority is never changed (a credit note corrects it): its share stays with the job.
+    ``include_voided`` reads a deleted refund's rows (its share is being put back)."""
+    rows = (await db.execute(select(Payment.invoice_id, Payment.amount).where(
+        Payment.refund_id == refund_id, Payment.kind == "refund", Payment.invoice_id.isnot(None))
+        .order_by(Payment.paid_at, Payment.id).execution_options(include_voided=include_voided))).all()
+    left, out = q2(take_off), []
+    for iid, amt in rows:
+        portion = q2(min(left, abs(float(amt or 0))))
+        if portion <= 0:
+            continue
+        inv = (await db.execute(select(Invoice).where(Invoice.id == iid))).scalar_one()
+        if (inv.einvoice_status or "none") in ("issued", "cleared"):
+            continue
+        left = q2(left - portion)
+        out.append((inv, portion))
+    return out, left
+
+
+async def bill_refund_lines(db: AsyncSession, made: list[tuple[Invoice, OrderLine]]) -> None:
+    """Each invoice a refund came off lists its own share's line, when it lists job lines at all
+    (every sent or paid invoice does), so later edits to the job keep the lower price on it."""
+    for inv, line in made:
+        billed = await _billed_rows(db, inv)
+        if billed:
+            db.add(InvoiceLine(invoice_id=inv.id, order_line_id=line.id, kind=(line.kind or "custom")[:16],
+                               sort_order=len(billed), description=(line.description or "")[:500],
+                               qty=line.qty, unit_price=line.unit_price, total=line.total))
+    await db.flush()
+
+
+async def unbill_refund_lines(db: AsyncSession, line_ids: list[str]) -> set[str]:
+    """Deleting a refund: its lines come off the invoices that list them (their ids returned)."""
+    if not line_ids:
+        return set()
+    rows = (await db.execute(select(InvoiceLine).where(InvoiceLine.order_line_id.in_(line_ids)))).scalars().all()
+    for r in rows:
+        await db.delete(r)
+    await db.flush()
+    return {r.invoice_id for r in rows}
+
+
+def snapshot(invoices) -> list[tuple[Invoice, float, float]]:
+    return [(inv, float(inv.subtotal or 0), float(inv.tax or 0)) for inv in invoices]
+
+
+async def shift_for_refund(db: AsyncSession, snaps, shares: dict, rate: float, mode: str, sign: int) -> None:
+    """Move each invoice from its figures before the job was recomputed by its share of a refund:
+    the share's net comes off (sign -1) or goes back on (+1) the subtotal and its tax off the tax,
+    the discount untouched. Sent or not, so the invoice reads settled and deleting the refund
+    restores it exactly; this overrides what sync_order_invoices did to an unsent one."""
+    from backend.services.tax import line_tax
+    for inv, sub0, tax0 in snaps:
+        share = shares[inv.id]
+        tax = line_tax(qty=1, unit_price=share, tax_rate=rate, tax_mode=mode)
+        inv.subtotal = q2(sub0 + sign * (share - tax))
+        inv.tax = q2(tax0 + sign * tax)
+        retotal(inv)
+        settle_status(inv)
+        if inv.status == "paid":
+            await freeze_lines(db, inv)      # as sync_order_invoices does once an invoice is paid
+    await db.flush()
+
+
 async def refund_rows(db: AsyncSession, refund, first: Optional[Payment] = None) -> list[Payment]:
     """The live refund Payment rows a Refund wrote (audit DB-11): every row carrying its id. Rows
     written before payments carried refund_id are found from ``first`` (the refund's own row, by
