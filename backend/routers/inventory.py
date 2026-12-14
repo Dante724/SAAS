@@ -488,9 +488,18 @@ async def _do_posting(db, org_id, created_by_id, location_id, supplier_id, lines
 @router.post("/postings", status_code=201)
 async def create_posting(
     data: PostingIn,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_manage_inventory")),
 ):
+    """A retry with the same Idempotency-Key gets the first answer back instead of moving the
+    stock again."""
+    from backend.services.idempotency import run_once
+    return await run_once(db, current.org_id, request, "inventory.posting", data,
+                          lambda: _create_posting(data, db, current))
+
+
+async def _create_posting(data: PostingIn, db: AsyncSession, current: Employee):
     """Bulk stock inflow (a 'posting'): receive several products at once, each with
     a purchase price and optional markup% that auto-sets the new sell price.
     Updates stock, moving-average cost, and records a movement per line."""
@@ -694,9 +703,18 @@ async def _check_posting_serials(db, current, rows: list, parts: dict, generate:
 @router.post("/postings/commit", status_code=201)
 async def commit_posting(
     data: PostingCommitIn,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_manage_inventory")),
 ):
+    """A retry with the same Idempotency-Key gets the first answer back instead of moving the
+    stock again."""
+    from backend.services.idempotency import run_once
+    return await run_once(db, current.org_id, request, "inventory.posting_commit", data,
+                          lambda: _commit_posting(data, db, current))
+
+
+async def _commit_posting(data: PostingCommitIn, db: AsyncSession, current: Employee):
     """Commit a reviewed bulk posting: create any `new_name` rows as products, then post
     every row through the same WAC engine as a normal posting — one transaction."""
     if not data.location_id:

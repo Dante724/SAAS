@@ -929,7 +929,7 @@ function ActionModal({ kind, products, preselected, onClose, onDone }:
             out.push({ part_id: l.part_id, qty: 1, serialized_item_id: u.id });
           }
         }
-        await api.post("/stock-docs/write-offs", { location_id: fromLoc, reason, note, lines: out });
+        await api.postOnce("/stock-docs/write-offs", { location_id: fromLoc, reason, note, lines: out }, saveKey.current);   // a retry writes off once
       }
       onDone();
     } catch (e: any) { setErr(e.message || "Could not save"); setBusy(false); }
@@ -1288,6 +1288,7 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
   const [mapCols, setMapCols] = useState<PasteField[] | null>(null); const [dataGrid, setDataGrid] = useState<string[][] | null>(null);
   const [fileHeaders, setFileHeaders] = useState<string[] | null>(null);   // set when rows came from an uploaded sheet
   const [genSerials, setGenSerials] = useState(false);
+  const commitKey = useRef(idempotencyKey());     // one per opened posting: a double click or retry posts once
   const fileRef = useRef<HTMLInputElement>(null);
   const sheetRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -1379,7 +1380,7 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
           ? { part_id: r.chosen, qty: Number(r.qty), purchase_price: Number(r.purchase_price) || null, markup_pct: r.markup_pct ? Number(r.markup_pct) : null, ...extras(r) }
           : { new_name: (r.name || r.code || r.mpn || "").trim(), new_sku: r.code || null, new_mpn: r.mpn || null, new_type: r.ptype, qty: Number(r.qty), purchase_price: Number(r.purchase_price) || null, markup_pct: r.markup_pct ? Number(r.markup_pct) : null, ...extras(r) }),
       };
-      await api.post("/inventory/postings/commit", body);
+      await api.postOnce("/inventory/postings/commit", body, commitKey.current);   // a retry posts the stock once
       onDone();
     } catch (e: any) { setErr(e.message || "Could not post"); setBusy(false); }
   }
