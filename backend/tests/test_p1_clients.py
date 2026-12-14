@@ -298,7 +298,7 @@ async def test_export_selected_requires_can_export_clients(client, shop):
 
 
 async def test_export_selected_only_in_scope_rows_and_ignores_other_org_ids(client, shop):
-    h, emp = await shop["staff"]({"can_export_clients": True}, contact_scope="own")
+    h, emp = await shop["staff"]({"can_export_clients": True, "can_view_client_info": True}, contact_scope="own")
     mine = await shop["new_client"]("Mine", manager_id=emp.id)
     theirs = await shop["new_client"]("Theirs")
     await shop["new_client"]("Not selected", manager_id=emp.id)
@@ -312,7 +312,7 @@ async def test_export_selected_only_in_scope_rows_and_ignores_other_org_ids(clie
 
 
 async def test_export_selected_alerts_owner_and_logs(client, shop, db):
-    h, emp = await shop["staff"]({"can_export_clients": True}, name="Sam")
+    h, emp = await shop["staff"]({"can_export_clients": True, "can_view_client_info": True}, name="Sam")
     emp_id = emp.id
     a = await shop["new_client"]("One")
     b = await shop["new_client"]("Two")
