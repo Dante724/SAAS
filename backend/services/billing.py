@@ -526,6 +526,30 @@ def _assert_self_serve(org: Organisation) -> None:
         raise HTTPException(409, "Your plan is managed by Tekly. Contact us to make changes.")
 
 
+async def _expire_open_checkouts(org: Organisation) -> None:
+    """Close this shop's checkout pages that are still open, so only the newest can be paid and a
+    shop never ends up with two subscriptions. Stripe closes a page by itself after 24 hours, so
+    every open one was created within the last day; they are matched on client_reference_id."""
+    since = int(datetime.now(timezone.utc).timestamp()) - 25 * 3600
+    query = f"status=open&limit=100&created[gte]={since}"
+    if org.stripe_customer_id:
+        query += f"&customer={org.stripe_customer_id}"
+    after = None
+    for _ in range(20):   # at most 2,000 open pages read
+        page = await _stripe("GET", f"/checkout/sessions?{query}"
+                             + (f"&starting_after={after}" if after else ""))
+        sessions = page.get("data") or []
+        for s in sessions:
+            if s.get("client_reference_id") == org.id and s.get("mode") == "subscription":
+                try:
+                    await _stripe("POST", f"/checkout/sessions/{s['id']}/expire")
+                except HTTPException:
+                    pass   # completed or expired meanwhile; the webhook handles a completed one
+        if not page.get("has_more") or not sessions:
+            return
+        after = sessions[-1].get("id")
+
+
 async def create_checkout(db: AsyncSession, org: Organisation, plan: str, period: str,
                           email: Optional[str]) -> str:
     _assert_self_serve(org)
@@ -533,6 +557,7 @@ async def create_checkout(db: AsyncSession, org: Organisation, plan: str, period
     if _has_live_subscription(org):
         raise HTTPException(409, "You already have a subscription. Change plan or manage billing instead.")
     qty = await _check_plan_fits(db, org, plan)
+    await _expire_open_checkouts(org)
     seats = extra_seats(plan, await usage(db, org.id))
     data = {
         "mode": "subscription",

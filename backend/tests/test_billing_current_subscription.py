@@ -184,3 +184,63 @@ async def test_a_new_subscription_is_not_held_back_by_the_old_ones_clock(client,
     await _post(client, _event("customer.subscription.deleted", _sub("sub_old", status="canceled"), created=now + 60))
     assert (await _org(db, org_id)).sub_status == "active"
     assert (await client.post("/api/clients", json={"name": "Paid"}, headers=hdr)).status_code == 201
+
+
+# ── A new checkout closes the shop's earlier open checkout pages ────────────
+
+def _open_pages(monkeypatch, pages, fail_expire=()):
+    """A fake Stripe listing `pages` of open checkout sessions; records every call."""
+    from fastapi import HTTPException
+
+    from backend.services import billing
+    calls = []
+
+    async def fake(method, path, data=None):
+        calls.append((method, path))
+        if method == "GET" and path.startswith("/checkout/sessions?"):
+            after = path.split("starting_after=")[1] if "starting_after=" in path else None
+            i = 0 if after is None else next(n for n, p in enumerate(pages) if p[-1]["id"] == after) + 1
+            return {"data": pages[i], "has_more": i + 1 < len(pages)}
+        if path.endswith("/expire"):
+            if path.split("/")[2] in fail_expire:
+                raise HTTPException(502, "x")
+            return {"status": "expired"}
+        if path == "/checkout/sessions":
+            return {"id": "cs_new", "url": "https://checkout.stripe.test/cs_new"}
+        raise AssertionError(path)
+    monkeypatch.setattr(billing, "_stripe", fake)
+    return calls
+
+
+@pytest.mark.asyncio
+async def test_new_checkout_expires_this_shops_open_pages(client, db, stripe_cfg, monkeypatch):
+    hdr, org_id = await _signup(client)
+    page = lambda sid, org, mode="subscription": {"id": sid, "client_reference_id": org, "mode": mode}  # noqa: E731
+    calls = _open_pages(monkeypatch, [
+        [page("cs_a", org_id), page("cs_other", "another-shop"), page("cs_pay", org_id, "payment")],
+        [page("cs_b", org_id)]], fail_expire={"cs_b"})
+    r = await client.post("/api/billing/checkout", json={"plan": "shop", "period": "month"}, headers=hdr)
+    assert r.status_code == 200 and r.json()["url"].endswith("cs_new")
+    expired = [p for m, p in calls if p.endswith("/expire")]
+    assert expired == ["/checkout/sessions/cs_a/expire", "/checkout/sessions/cs_b/expire"]
+    lists = [p for m, p in calls if m == "GET"]
+    assert len(lists) == 2 and "starting_after=cs_pay" in lists[1] and "customer=" not in lists[0]
+    assert calls[-1] == ("POST", "/checkout/sessions")      # the new page is made last
+
+
+@pytest.mark.asyncio
+async def test_checkout_lists_by_customer_when_the_shop_has_one(client, db, stripe_cfg, monkeypatch):
+    hdr, org_id = await _signup(client)
+    await _set(db, org_id, stripe_customer_id="cus_9")
+    calls = _open_pages(monkeypatch, [[]])
+    assert (await client.post("/api/billing/checkout", json={"plan": "pro"}, headers=hdr)).status_code == 200
+    assert "customer=cus_9" in calls[0][1] and "status=open" in calls[0][1]
+
+
+@pytest.mark.asyncio
+async def test_checkout_with_a_live_subscription_touches_nothing(client, db, stripe_cfg, monkeypatch):
+    hdr, org_id = await _signup(client)
+    await _set(db, org_id, sub_status="past_due", stripe_subscription_id="sub_1")
+    calls = _open_pages(monkeypatch, [[]])
+    assert (await client.post("/api/billing/checkout", json={"plan": "pro"}, headers=hdr)).status_code == 409
+    assert calls == []
