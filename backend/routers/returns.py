@@ -703,38 +703,56 @@ async def _sync_charge(db, current, order) -> None:
 
 
 async def _take_off_job(db, current, order, refund, amount: float) -> None:
-    """A negative line for the refunded amount (ref_id = the refund), then the job's totals."""
+    """Negative lines for the refunded amount (ref_id = the refund), then the job's totals. The
+    money also came off the job's invoices (refund_payments): each one's share comes off it too,
+    with its tax, so it bills the lower price instead of showing the refund as owed."""
     from backend.models import OrderLine
     from backend.routers.orders import _recalc_order
-    from backend.services.invoice_money import bill_refund_line, lower_locked_for_refund
+    from backend.services import invoice_money as im
     lines = (await db.execute(select(OrderLine).where(OrderLine.order_id == order.id))).scalars().all()
     rate, mode = _job_tax(lines)
-    line = OrderLine(order_id=order.id, line_type="fee", kind=REFUND_LINE_KIND, ref_id=refund.id,
-                     description=await _refund_line_label(db, refund), qty=1, unit_price=-amount,
-                     tax_rate=rate, tax_mode=mode, total=-amount)
-    db.add(line)
+    label = await _refund_line_label(db, refund)
+
+    def line(part):
+        ln = OrderLine(order_id=order.id, line_type="fee", kind=REFUND_LINE_KIND, ref_id=refund.id,
+                       description=label, qty=1, unit_price=-part, tax_rate=rate, tax_mode=mode, total=-part)
+        db.add(ln)
+        return ln
+    shares, rest = await im.refund_shares(db, refund.id, amount)
+    made = [(inv, line(part)) for inv, part in shares]      # one line per invoice share
+    if rest > 0:
+        line(rest)
     await db.flush()
-    # the money came off the job's invoices too: they bill the lower price, or they'd show it owing
-    locked = await bill_refund_line(db, refund.id, line, amount)
+    await im.bill_refund_lines(db, made)
+    snaps = im.snapshot(inv for inv, _ in shares)
     await _recalc_order(db, order)
-    await lower_locked_for_refund(db, locked)
+    await im.shift_for_refund(db, snaps, {inv.id: part for inv, part in shares}, rate, mode, -1)
     await _sync_charge(db, current, order)
 
 
 async def _put_back_on_job(db, current, order, refund) -> None:
-    """Deleting the refund puts back what it took off the job."""
+    """Deleting the refund puts back what it took off the job, and off its invoices."""
     from sqlalchemy import delete
 
     from backend.models import OrderLine
     from backend.routers.orders import _recalc_order
-    from backend.services.invoice_money import unbill_refund_line
+    from backend.services import invoice_money as im
     mine = (OrderLine.order_id == order.id, OrderLine.ref_id == refund.id, OrderLine.kind == REFUND_LINE_KIND)
-    await unbill_refund_line(db, list((await db.execute(select(OrderLine.id).where(*mine))).scalars().all()))
-    gone = await db.execute(delete(OrderLine).where(*mine))
-    if gone.rowcount:
-        await db.flush()
-        await _recalc_order(db, order)
-        await _sync_charge(db, current, order)
+    rows = (await db.execute(select(OrderLine).where(*mine))).scalars().all()
+    if not rows:
+        return
+    rate, mode = float(rows[0].tax_rate or 0), rows[0].tax_mode or "included"
+    shares, _ = await im.refund_shares(db, refund.id, -sum(float(r.total or 0) for r in rows), include_voided=True)
+    listed = await im.unbill_refund_lines(db, [r.id for r in rows])
+    # An invoice listing job lines was lowered only if it lists this refund's line (refunds made
+    # before that never lowered it); one billing the whole job followed the job either way.
+    back = [(inv, part) for inv, part in shares if inv.id in listed or not await im._billed_rows(db, inv)]
+    snaps = im.snapshot(inv for inv, _ in back)
+    await db.execute(delete(OrderLine).where(*mine))
+    await db.flush()
+    await _recalc_order(db, order)
+    await im.shift_for_refund(db, snaps, {inv.id: part for inv, part in back}, rate, mode, +1)
+    await _sync_charge(db, current, order)
 
 
 async def _atomic_add(db, obj, attr, delta, *, round_to=None):
