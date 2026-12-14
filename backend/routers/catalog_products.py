@@ -33,8 +33,9 @@ from backend.services.owned import get_owned_or_404, require_unique_name
 from backend.services.redact import can_see_costs, drop_cost_fields
 from backend.services import valuation
 from backend.core.spreadsheet import (
-    MAX_IMPORT_ROWS, MAX_XLSX_BYTES, open_xlsx, safe_row, too_many_rows, unguard_cell,
+    MAX_XLSX_BYTES, open_xlsx, parse_off_loop, safe_row, unguard_cell, xlsx_data_rows,
 )
+from backend.services.import_cells import MAX_IMPORT_COLS
 from backend.services.money import Pct, Qty  # NUMERIC input bounds (N3)
 
 router = APIRouter(prefix="/api/catalog", tags=["catalog-products"])
@@ -686,16 +687,24 @@ def _text(v) -> Optional[str]:
     return product_codes.clean(v)
 
 
+def _read_products_sheet(raw: bytes) -> list:
+    """(sheet row number, cell values) of the active sheet's non-blank rows, bounded like every
+    import (core/spreadsheet.xlsx_data_rows). Runs in parse_off_loop's threads."""
+    wb = open_xlsx(raw)
+    try:
+        return list(xlsx_data_rows(wb.active, MAX_IMPORT_COLS))
+    finally:
+        wb.close()
+
+
 @router.post("/products/import")
 async def import_products(file: UploadFile = File(...), db: AsyncSession = Depends(get_db),
                           current: Employee = Depends(require_perm("can_manage_inventory"))):
     """Create / update products from an Excel sheet. Each row is checked on its own: good rows are
     imported, bad ones come back as {row, message} (sheet row numbers). Nothing imports → 409."""
-    wb = open_xlsx(await file.read(MAX_XLSX_BYTES + 1))
-    ws = wb.active
-    if (ws.max_row or 0) - 1 > MAX_IMPORT_ROWS:
-        raise HTTPException(413, too_many_rows(ws.max_row - 1))
-    header = [str(c.value).strip() if c.value is not None else "" for c in next(ws.iter_rows(min_row=1, max_row=1))]
+    sheet = await parse_off_loop(_read_products_sheet, await file.read(MAX_XLSX_BYTES + 1))
+    first = sheet[0][1] if sheet and sheet[0][0] == 1 else ()       # the header is row 1
+    header = [str(v).strip() if v is not None else "" for v in first]
     idx = {name: header.index(name) for name in _COLS if name in header}
     if "Name" not in idx:
         raise HTTPException(400, "Import file must have a 'Name' column")
@@ -703,8 +712,8 @@ async def import_products(file: UploadFile = File(...), db: AsyncSession = Depen
     errors: list[dict] = []
     # Pass 1 — read + check every row on its own (no writes yet).
     rows: list[dict] = []
-    for rownum, row in enumerate(ws.iter_rows(min_row=2), start=2):
-        cells = [unguard_cell(c.value) for c in row]
+    for rownum, row in (sheet[1:] if first else sheet):
+        cells = [unguard_cell(v) for v in row]
 
         def g(col, cells=cells):
             i = idx.get(col)
