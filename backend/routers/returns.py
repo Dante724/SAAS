@@ -706,13 +706,18 @@ async def _take_off_job(db, current, order, refund, amount: float) -> None:
     """A negative line for the refunded amount (ref_id = the refund), then the job's totals."""
     from backend.models import OrderLine
     from backend.routers.orders import _recalc_order
+    from backend.services.invoice_money import bill_refund_line, lower_locked_for_refund
     lines = (await db.execute(select(OrderLine).where(OrderLine.order_id == order.id))).scalars().all()
     rate, mode = _job_tax(lines)
-    db.add(OrderLine(order_id=order.id, line_type="fee", kind=REFUND_LINE_KIND, ref_id=refund.id,
+    line = OrderLine(order_id=order.id, line_type="fee", kind=REFUND_LINE_KIND, ref_id=refund.id,
                      description=await _refund_line_label(db, refund), qty=1, unit_price=-amount,
-                     tax_rate=rate, tax_mode=mode, total=-amount))
+                     tax_rate=rate, tax_mode=mode, total=-amount)
+    db.add(line)
     await db.flush()
+    # the money came off the job's invoices too: they bill the lower price, or they'd show it owing
+    locked = await bill_refund_line(db, refund.id, line, amount)
     await _recalc_order(db, order)
+    await lower_locked_for_refund(db, locked)
     await _sync_charge(db, current, order)
 
 
@@ -722,8 +727,10 @@ async def _put_back_on_job(db, current, order, refund) -> None:
 
     from backend.models import OrderLine
     from backend.routers.orders import _recalc_order
-    gone = await db.execute(delete(OrderLine).where(OrderLine.order_id == order.id, OrderLine.ref_id == refund.id,
-                                                    OrderLine.kind == REFUND_LINE_KIND))
+    from backend.services.invoice_money import unbill_refund_line
+    mine = (OrderLine.order_id == order.id, OrderLine.ref_id == refund.id, OrderLine.kind == REFUND_LINE_KIND)
+    await unbill_refund_line(db, list((await db.execute(select(OrderLine.id).where(*mine))).scalars().all()))
+    gone = await db.execute(delete(OrderLine).where(*mine))
     if gone.rowcount:
         await db.flush()
         await _recalc_order(db, order)

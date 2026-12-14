@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addProblem, orderBody, splitNamePhone } from "./newJob";
+import { addProblem, orderBody, readDeposit, splitNamePhone } from "./newJob";
 import { changeDue, clampAmount, finishTarget, money, quickTender } from "./pay";
 import { fitWithin } from "./photos";
 import { bucket, dueCount, type Task } from "../screens/Tasks";
@@ -119,5 +119,22 @@ describe("messaging links", () => {
     expect(smsSegments("a".repeat(161))).toBe(2);
     expect(smsSegments("Ready 👍")).toBe(1);
     expect(smsSegments("👍".repeat(40))).toBe(2);
+  });
+});
+
+describe("part payment amount typed on the phone", () => {
+  it("reads grouping and decimal commas the same way as every other money field", () => {
+    expect(clampAmount("1,500", 2000)).toBe(1500);
+    expect(clampAmount("12,50", 100)).toBe(12.5);     // not 1250 capped to the balance
+    expect(clampAmount("1.500", 2000)).toBeNull();     // ambiguous: refused, not guessed
+  });
+});
+
+describe("deposit typed on a new job", () => {
+  it("reads it with the shared money reader and flags what it can't read", () => {
+    expect(readDeposit("")).toEqual({ amount: 0, ok: true });
+    expect(readDeposit("1,500")).toEqual({ amount: 1500, ok: true });
+    expect(readDeposit("12,50")).toEqual({ amount: 12.5, ok: true });
+    expect(readDeposit("1.500")).toEqual({ amount: 0, ok: false });
   });
 });

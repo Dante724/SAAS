@@ -58,6 +58,18 @@ def add_months(d: date, n: int) -> date:
     return date(y, m, min(d.day, calendar.monthrange(y, m)[1]))
 
 
+def monthly_period_end(anchor: date, start: date) -> date:
+    """End of the monthly period that starts on ``start``, for billing that began on ``anchor``
+    (the term's start). Months are counted from the anchor, so a member who started on the 31st
+    is billed on 28/29 February and on the 31st again after (stepping from the last period's end
+    clamped them to the 28th for good). A period that doesn't start on the anchor's schedule
+    (dates cut that way before) keeps its own day: nothing guesses the day that was lost."""
+    k = (start.year - anchor.year) * 12 + start.month - anchor.month
+    if k >= 0 and add_months(anchor, k) == start:
+        return add_months(anchor, k + 1)
+    return add_months(start, 1)
+
+
 def _md(s: Optional[str]) -> tuple[int, int]:
     try:
         mm, dd = (int(x) for x in (s or "").split("-"))
@@ -911,7 +923,7 @@ async def _next_period(db: AsyncSession, m: Membership, plan: MembershipPlan, to
         price = plan_offers(plan, m.billing) or m.price  # renewals use today's plan price
     else:
         t_start, t_end, price = m.term_start, m.term_end, m.price
-    end_ = t_end if m.billing == "yearly" else min(add_months(max(start, t_start), 1), t_end)
+    end_ = t_end if m.billing == "yearly" else min(monthly_period_end(t_start, max(start, t_start)), t_end)
     start = max(start, t_start)
     client = (await db.execute(select(Client).where(Client.id == m.client_id))).scalar_one()
     device = (await db.execute(select(Device).where(Device.id == m.device_id))).scalar_one_or_none() \

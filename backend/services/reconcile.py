@@ -48,6 +48,10 @@ and the rest of DB-09's list, wherever the stored value can be re-derived:
   its reversal (ref_type 'payroll_run_void') cancels every leg.
 - ``prepayment``: ``Order.prepayment_total`` = Σ its ``Payment(kind='prepayment')`` amounts (gross:
   refunds don't lower it).
+- ``invoice_job``: an invoice billing one job never shows more owing (total − paid − credited) than
+  the job itself owes (order_money.balances_due). A refund that took money off a job's price but
+  left its invoice billing the old price read as unpaid here (stored = the invoice's balance,
+  derived = the job's).
 
 Left out because nothing stored says what they should be: an invoice's subtotal, discount and tax
 (a whole-job invoice has no lines until it is locked, and a manual subtotal is allowed), coupon uses
@@ -86,6 +90,7 @@ from backend.models import (
     GiftCard,
     GiftCardLedger,
     Invoice,
+    InvoiceLine,
     Location,
     Order,
     OrderLine,
@@ -106,7 +111,7 @@ log = logging.getLogger("tekly.reconcile")
 CHECKS = ("account", "client", "invoice", "stock", "split_leg",
           "giftcard", "supplier", "order", "sale", "po",
           "invoice_total", "invoice_credit", "credit_note", "purchase_return", "write_off",
-          "posting", "reserved", "payroll_run", "prepayment")
+          "posting", "reserved", "payroll_run", "prepayment", "invoice_job")
 _MONEY_EPS = 0.005
 _QTY_EPS = 1e-6
 
@@ -514,13 +519,42 @@ async def _prepayments(db: AsyncSession, org_id: str | None) -> list[Mismatch]:
     return [Mismatch("prepayment", o, i, float(st), float(d)) for o, i, st, d in rows]
 
 
+async def _invoice_jobs(db: AsyncSession, org_id: str | None) -> list[Mismatch]:
+    if org_id is None:          # balances_due reads one shop at a time
+        out: list[Mismatch] = []
+        async for oid in _org_ids(db):
+            out.extend(await _invoice_jobs(db, oid))
+        return out
+    from backend.services.order_money import balances_due, invoice_job_shares
+    sh = invoice_job_shares(org_id=org_id)
+    single = (select(sh.c.invoice_id, func.min(sh.c.order_id).label("order_id"))
+              .group_by(sh.c.invoice_id).having(func.count() == 1).subquery())
+    owed = balances_due(org_id)
+    # from the invoice's parts, not its stored total: a drifted total is invoice_total's to report
+    billed = _clamp0(func.coalesce(Invoice.subtotal, 0) - func.coalesce(Invoice.discount, 0)
+                     + func.coalesce(Invoice.tax, 0))
+    inv_owed = _clamp0(billed - func.coalesce(Invoice.amount_paid, 0)
+                       - func.coalesce(Invoice.credited, 0))
+    # an invoice's own (free) lines are owed on the invoice only, not on the job: left out
+    free = select(InvoiceLine.invoice_id).where(InvoiceLine.order_line_id.is_(None))
+    rows = (await db.execute(
+        select(Invoice.org_id, Invoice.id, inv_owed, func.coalesce(owed.c.owed, 0))
+        .join(single, single.c.invoice_id == Invoice.id)
+        .join(owed, owed.c.order_id == single.c.order_id)
+        .where(Invoice.org_id == org_id, Invoice.id.notin_(free),
+               Invoice.status.notin_(("void", "voided", "cancelled", "canceled")),
+               inv_owed - func.coalesce(owed.c.owed, 0) > _MONEY_EPS)
+        .execution_options(skip_tenant_filter=True))).all()
+    return [Mismatch("invoice_job", o, i, float(st), float(d)) for o, i, st, d in rows]
+
+
 _RUNNERS = {"account": _accounts, "client": _clients, "invoice": _invoices, "stock": _stock,
             "split_leg": _split_legs, "giftcard": _gift_cards, "supplier": _suppliers,
             "order": _orders, "sale": _sales, "po": _purchase_orders,
             "invoice_total": _invoice_totals, "invoice_credit": _invoice_credits,
             "credit_note": _credit_notes, "purchase_return": _purchase_returns,
             "write_off": _write_offs, "posting": _postings, "reserved": _reserved,
-            "payroll_run": _payroll_runs, "prepayment": _prepayments}
+            "payroll_run": _payroll_runs, "prepayment": _prepayments, "invoice_job": _invoice_jobs}
 
 
 async def find_mismatches(db: AsyncSession, *, org_id: str | None = None,
