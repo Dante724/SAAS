@@ -1076,6 +1076,12 @@ async def run(db, current, kind_key: str, headers: list, rows: list, mapping: di
     # undone. A re-commit of an identical (kind, headers, rows, mapping) while the earlier batch is
     # still inside the undo window is refused; the preview only warns.
     content_hash = _content_hash(kind_key, headers, rows, mapping)
+    if commit:
+        # The check below only sees imports that have committed. A retry sent while the first is
+        # still running passed it and imported everything again: the same file's commits now take
+        # turns, so the second sees the first's batch. Held to the end of this transaction, so a
+        # failed (rolled back) import leaves nothing that blocks running the file again.
+        await _lock_identical(db, org.id, kind_key, content_hash)
     earlier = await _recent_identical_batch(db, org.id, kind_key, content_hash)
     if earlier is not None:
         msg = _already_imported(earlier)     # before any rollback expires the batch's columns
@@ -1137,6 +1143,16 @@ def _content_hash(kind_key: str, headers: list, rows: list, mapping: dict) -> st
     as the client sent them."""
     blob = json.dumps([kind_key, headers, rows, mapping], sort_keys=True, default=str, ensure_ascii=False)
     return hashlib.sha256(blob.encode()).hexdigest()
+
+
+async def _lock_identical(db, org_id: str, kind_key: str, content_hash: str) -> None:
+    """Postgres: a transaction-scoped advisory lock on (shop, list, file content). SQLite has one
+    writer at a time already."""
+    if db.get_bind().dialect.name != "postgresql":
+        return
+    from sqlalchemy import text
+    await db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
+                     {"k": f"import:{org_id}:{kind_key}:{content_hash}"})
 
 
 async def _recent_identical_batch(db, org_id: str, kind_key: str, content_hash: str) -> Optional[ImportBatch]:
