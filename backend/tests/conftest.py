@@ -217,6 +217,8 @@ _hang_owner = os.getppid() if _xw else os.getpid()
 _watchdog = hang_guard.Watchdog(hang_guard.hang_timeout_s(), hang_guard.report_path(_hang_owner, _xw or "main"),
                                 diagnostics=_db_sessions)
 
+_watchdog.ensure_running()   # its one watcher thread, started at import, before any test runs
+
 
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_protocol(item, nextitem):

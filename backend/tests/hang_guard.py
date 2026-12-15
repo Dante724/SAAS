@@ -9,11 +9,14 @@ locks forever, and the CI shard prints nothing more until the job timeout.
 
 - `cancel_leftover_tasks` runs at the end of every test, on the test's own loop: every task still
   running is cancelled and awaited, so its session rolls back and its connection closes.
-- `Watchdog` bounds every test (setup + call + teardown). Past the bound it writes a report (the
-  test id, every thread's stack, the database sessions and what they wait on), then ends the
-  process: xdist reports the test as failed ("worker crashed") and starts a fresh worker, and the
-  controller prints the report in its summary. The shard goes red with the culprit named rather
-  than hanging until the job is cancelled.
+- `Watchdog` bounds every test (setup + call + teardown). One long-lived daemon thread per process
+  watches a deadline that each test re-arms with a plain attribute write: arming takes no lock and
+  starts no thread, so it cannot block test startup (a `threading.Timer` per test once did: a GC
+  weakref callback ran inside `Thread.start()`'s wait and the worker never woke). Past the bound it
+  writes a report (the test id, every thread's stack, the database sessions and what they wait on),
+  then ends the process: xdist reports the test as failed ("worker crashed") and starts a fresh
+  worker, and the controller prints the report in its summary. The shard goes red with the culprit
+  named rather than hanging until the job is cancelled.
 
 This module imports nothing from the app (conftest imports it before the app is loaded).
 """
@@ -26,6 +29,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 from typing import Callable
 
 DEFAULT_TIMEOUT_S = 600.0     # the slowest tests (migration runs) take ~75s on a loaded machine
@@ -65,32 +69,68 @@ def reports_for(controller_pid: int) -> list[str]:
 
 
 class Watchdog:
-    """One timer per test. Past the bound it writes the report to `path` (and `stream`), then
-    calls `exit_process`. `diagnostics` adds lines (e.g. the database sessions)."""
+    """One watcher thread per process, re-armed per test. Past the bound it writes the report to
+    `path` (and `stream`), then calls `exit_process`. `diagnostics` adds lines (e.g. the database
+    sessions).
+
+    `start`/`cancel` only replace `self._armed` (None, or a (nodeid, deadline) tuple): one atomic
+    attribute write, no lock, no Event, no new thread, so nothing on the test's own thread can wait.
+    The watcher polls it every `poll_s` seconds and fires only if the same arming is still in place
+    when its deadline has passed."""
 
     def __init__(self, timeout_s: float, path: str, diagnostics: Callable[[], list[str]] | None = None,
-                 exit_process: Callable[[int], None] = os._exit, stream=None):
+                 exit_process: Callable[[int], None] = os._exit, stream=None, poll_s: float = 0.25):
         self.timeout_s = timeout_s
         self.path = path
         self.diagnostics = diagnostics
         self.exit_process = exit_process
         self.stream = stream
+        self.poll_s = poll_s
         self.loop = None          # the running test's event loop, when it has one (set by conftest)
-        self._timer: threading.Timer | None = None
+        self._armed: tuple[str, float] | None = None
+        self._stopped = False
+        self._thread: threading.Thread | None = None
+
+    def ensure_running(self) -> None:
+        """Start the watcher thread if it isn't yet. Call it once outside any test (conftest does,
+        when it is imported); `start` falls back to it, so at most one thread is ever started."""
+        if self.timeout_s <= 0 or self._thread is not None:
+            return
+        self._thread = threading.Thread(target=self._watch, name="hang-guard-watchdog", daemon=True)
+        self._thread.start()
 
     def start(self, nodeid: str) -> None:
-        self.cancel()
         self.loop = None
         if self.timeout_s <= 0:
+            self._armed = None
             return
-        self._timer = threading.Timer(self.timeout_s, self._fire, args=(nodeid,))
-        self._timer.daemon = True
-        self._timer.start()
+        self._armed = (nodeid, time.monotonic() + self.timeout_s)
+        if self._thread is None:
+            self.ensure_running()
 
     def cancel(self) -> None:
-        if self._timer is not None:
-            self._timer.cancel()
-            self._timer = None
+        self._armed = None
+
+    def stop(self) -> None:
+        """End the watcher thread (tests use this; in a test run it lives until the process exits)."""
+        self._armed = None
+        self._stopped = True
+
+    def _watch(self) -> None:
+        while not self._stopped:
+            armed = self._armed
+            if armed is None:
+                time.sleep(self.poll_s)
+                continue
+            nodeid, deadline = armed
+            left = deadline - time.monotonic()
+            if left > 0:
+                time.sleep(min(left, self.poll_s))
+                continue
+            if self._armed is not armed:     # the test ended, or the next one re-armed, meanwhile
+                continue
+            self._armed = None               # fire once per arming (exit_process may return in tests)
+            self._fire(nodeid)
 
     def _fire(self, nodeid: str) -> None:
         worker = os.environ.get("PYTEST_XDIST_WORKER", "main")

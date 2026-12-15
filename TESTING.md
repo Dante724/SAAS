@@ -92,6 +92,17 @@ a `timeout-minutes` of about 2–3× its normal run (backend shards: 45–60 min
 A job that hits it is stuck — a deadlock, a test waiting on a network call, a leaked connection — and
 that is a real bug: find it from the job log before rerunning.
 
+Each test (setup + call + teardown) is also bounded by `backend/tests/hang_guard.py`: 600 s by
+default, set with `TEST_HANG_TIMEOUT_S` (`0` turns it off). Past the bound, the worker writes a HANG report
+and stops with `os._exit`. The report holds the test id, every thread's stack, the test loop's
+asyncio tasks and the database sessions. The run's summary prints it under "HANG report", so the
+shard fails and names the culprit instead of running into the job timeout. The watchdog is one
+long-lived daemon thread per worker, started when conftest loads. Each test re-arms it with a plain
+attribute write: no lock and no new thread. Arming it can therefore never block a test from
+starting. A `threading.Timer` per test once hung workers inside `Thread.start()`. If a HANG report
+shows the harness itself stuck (`hang_guard.py` or `conftest.py` frames, no test body, no database
+sessions), that is a harness bug to fix, not the test's.
+
 **Postgres locally: use `scripts/test_pg.sh`** (or `make test-pg`). It starts a throwaway Postgres 16
 just for this run (fresh data dir, its own socket dir under `/private/tmp/claude-$UID`, its own port, no
 TCP listener), runs the suite with 4 xdist workers, then stops the server and deletes its files.

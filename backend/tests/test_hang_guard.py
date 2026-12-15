@@ -66,7 +66,10 @@ def test_watchdog_names_the_hung_test_dumps_stacks_and_sessions_then_stops(tmp_p
     dog = hang_guard.Watchdog(0.2, str(report), diagnostics=lambda: ["pid=1 state=idle in transaction"],
                               exit_process=stop, stream=stream)
     dog.start("backend/tests/test_x.py::test_stuck")
-    assert fired.wait(10)
+    try:
+        assert fired.wait(10)
+    finally:
+        dog.stop()
     written = report.read_text()
     assert exited == [hang_guard.HANG_EXIT]
     assert "HANG: backend/tests/test_x.py::test_stuck ran over 0s" in written
@@ -78,10 +81,68 @@ def test_watchdog_names_the_hung_test_dumps_stacks_and_sessions_then_stops(tmp_p
 def test_watchdog_does_nothing_for_a_test_that_finishes_in_time(tmp_path):
     exited = []
     dog = hang_guard.Watchdog(0.3, str(tmp_path / "hang.txt"), exit_process=exited.append)
-    dog.start("t")
-    dog.cancel()
-    time.sleep(0.5)
+    try:
+        dog.start("t")
+        dog.cancel()
+        time.sleep(0.5)
+    finally:
+        dog.stop()
     assert exited == [] and not (tmp_path / "hang.txt").exists()
+
+
+def test_arming_the_watchdog_starts_no_thread_per_test(tmp_path, monkeypatch):
+    """A Timer thread per test once hung a CI worker inside Thread.start() (a GC weakref callback
+    ran in its wait). One watcher thread serves every test; re-arming only writes an attribute."""
+    import threading
+    exited = []
+    dog = hang_guard.Watchdog(30, str(tmp_path / "hang.txt"), exit_process=exited.append)
+    try:
+        dog.ensure_running()
+        watcher = dog._thread
+        assert watcher is not None and watcher.is_alive()
+
+        def no_new_threads(self, *a, **kw):
+            raise AssertionError("the watchdog started a thread while arming a test")
+        monkeypatch.setattr(threading.Thread, "start", no_new_threads)
+        for i in range(200):
+            dog.start(f"t{i}")
+            dog.cancel()
+        monkeypatch.undo()
+        assert dog._thread is watcher and watcher.is_alive()
+    finally:
+        dog.stop()
+    assert exited == []
+
+
+def test_rearming_moves_the_deadline_and_the_report_names_the_test_that_hung(tmp_path):
+    import threading
+    exited, fired = [], threading.Event()
+
+    def stop(code):
+        exited.append(code)
+        fired.set()
+    report = tmp_path / "hang.txt"
+    dog = hang_guard.Watchdog(0.6, str(report), exit_process=stop, poll_s=0.05)
+    try:
+        dog.start("t_quick")          # finishes in time: its deadline must not fire later
+        time.sleep(0.3)
+        dog.cancel()
+        dog.start("t_slow")
+        time.sleep(0.4)               # past t_quick's deadline, inside t_slow's
+        assert exited == []
+        assert fired.wait(10)
+    finally:
+        dog.stop()
+    assert exited == [hang_guard.HANG_EXIT]           # fired once, for the test that hung
+    assert "HANG: t_slow ran over" in report.read_text()
+    assert "t_quick" not in report.read_text()
+
+
+def test_the_watcher_thread_is_not_started_when_the_bound_is_off(tmp_path):
+    dog = hang_guard.Watchdog(0, str(tmp_path / "hang.txt"))
+    dog.ensure_running()
+    dog.start("t")
+    assert dog._thread is None
 
 
 def test_the_controller_finds_its_workers_reports():
