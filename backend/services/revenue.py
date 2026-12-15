@@ -41,7 +41,7 @@ is never an expense, even where a path posts it as one against an order, invoice
 from datetime import datetime, timezone
 from typing import Optional
 
-from sqlalchemy import Select, case, func, literal_column, select, union
+from sqlalchemy import Select, case, func, literal_column, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.models import (
@@ -102,11 +102,35 @@ def _in(col, df, dt):
     return conds
 
 
+class IdArray(list):
+    """Job ids sent to Postgres as ONE array parameter (`col = ANY(:ids)`): no parameter limit."""
+
+
 def _ids_cond(col, orders):
-    """`col IN (...)` for a list of orders/ids or an id SELECT (kept in SQL, so no parameter limit)."""
+    """`col IN (...)` for a list of orders/ids or an id SELECT (kept in SQL, so no parameter limit),
+    or `col = ANY(:ids)` for an IdArray."""
     if isinstance(orders, Select):
         return col.in_(orders)
+    if isinstance(orders, IdArray):
+        from sqlalchemy import String, any_, bindparam
+        from sqlalchemy.dialects.postgresql import ARRAY
+        return col == any_(bindparam("job_ids", list(orders), type_=ARRAY(String)))
     return col.in_([getattr(o, "id", o) for o in orders])
+
+
+def resolved_ids(db, orders, ids):
+    """What the statements after the first should filter on, once a job SELECT (`orders`) has been
+    read into `ids`. The SELECT carries the earned-date rule (a CASE over two dates), which the
+    database would work out again inside every statement, and which Postgres can't estimate: it
+    planned for one job and re-checked the rule per row (~80 ms a statement at 10k jobs). On Postgres
+    the ids are the same jobs, as one array parameter. SQLite keeps the SELECT: an id list there
+    would be a parameter per job (test_launch_b8_scale). A list given by the caller is kept as is."""
+    if not isinstance(orders, Select):
+        return orders
+    bind = getattr(db, "bind", None)
+    if bind is not None and bind.dialect.name == "postgresql":
+        return IdArray(ids)
+    return orders
 
 
 # asyncpg refuses a statement with more than 32,767 bind parameters (PERF-15). A Python id list is
@@ -159,6 +183,7 @@ async def _job_figures(db: AsyncSession, orders, dropped: Optional[set] = None) 
         return _finish(out, dropped or set())
     if dropped is None:
         dropped = await _dropped_keys(db, org_of)
+    orders = resolved_ids(db, orders, list(out))     # the same jobs, without re-running the SELECT
 
     is_part = (OrderLine.line_type == "part") | (OrderLine.kind == "product")
     rate = func.coalesce(OrderLine.tax_rate, 0)
@@ -175,8 +200,12 @@ async def _job_figures(db: AsyncSession, orders, dropped: Optional[set] = None) 
         f = fig(oid)
         f["gross"], f["net"], f["parts_cost"] = float(gross or 0), float(net or 0), float(cost or 0)
     # goods that came back to the shelf are no longer a cost of the job (at the job's cost for that item)
+    # Only the jobs with a restocked return (a few) have their part lines' costs read, not every
+    # line of every job: the join below needs a return for the job either way.
+    returned = (select(ClientReturn.order_id).join(ClientReturnLine, ClientReturnLine.return_id == ClientReturn.id)
+                .where(ClientReturnLine.restock == True, _ids_cond(ClientReturn.order_id, orders)))  # noqa: E712
     unit = (select(OrderLine.order_id, OrderLine.ref_id, func.min(OrderLine.cost_price).label("cost"))
-            .where(is_part, OrderLine.ref_id.isnot(None), _ids_cond(OrderLine.order_id, orders))
+            .where(is_part, OrderLine.ref_id.isnot(None), OrderLine.order_id.in_(returned))
             .group_by(OrderLine.order_id, OrderLine.ref_id).subquery())
     for oid, back in (await db.execute(
             select(ClientReturn.order_id, func.sum(func.coalesce(unit.c.cost, 0) * ClientReturnLine.qty))
@@ -198,8 +227,8 @@ async def _job_figures(db: AsyncSession, orders, dropped: Optional[set] = None) 
             f["parts_cost"] = max(0.0, f["parts_cost"] - float(back or 0))
     # credit notes on the invoices billing the job, ex tax and with tax — an invoice billing several
     # jobs shares them out by job total, the same split the job screen uses (order_money)
-    from backend.services.order_money import invoice_job_shares
-    sh = invoice_job_shares(org_id=org_of)
+    from backend.services.order_money import invoice_job_shares, with_credit_note
+    sh = invoice_job_shares(org_id=org_of, only=with_credit_note(org_of))
     for oid, sub, tot in (await db.execute(
             select(sh.c.order_id, func.sum(CreditNote.subtotal * sh.c.share), func.sum(CreditNote.total * sh.c.share))
             .join(Invoice, Invoice.id == sh.c.invoice_id)
@@ -250,8 +279,8 @@ async def average_job_revenue(db: AsyncSession, org_id: str, orders: Select) -> 
                  func.sum(OrderLine.total / (1 + rate / 100.0)).label("net"))
           .where(OrderLine.order_id.in_(orders), func.coalesce(OrderLine.kind, "") != "refund")
           .group_by(OrderLine.order_id).subquery())
-    from backend.services.order_money import invoice_job_shares
-    sh = invoice_job_shares()
+    from backend.services.order_money import invoice_job_shares, with_credit_note
+    sh = invoice_job_shares(only=with_credit_note(org_id))
     cn = (select(sh.c.order_id.label("oid"), func.sum(CreditNote.subtotal * sh.c.share).label("net"),
                  func.sum(CreditNote.total * sh.c.share).label("gross"))
           .join(Invoice, Invoice.id == sh.c.invoice_id)
@@ -292,7 +321,9 @@ def _billed_on(org_id):
     primary or linked job: (order_id, billed_at). The invoice a payment makes on its own is a
     draft that only turns partial/paid; it was never issued, so it doesn't bill the job."""
     live = [Invoice.org_id == org_id, Invoice.sent_at.isnot(None), Invoice.status.notin_(VOID_STATUSES)]
-    jobs = union(
+    # UNION ALL: only the earliest date per job is kept below, so duplicates change nothing and
+    # aren't worth a sort to remove
+    jobs = union_all(
         select(Invoice.order_id.label("order_id"), Invoice.sent_at.label("at"))
         .where(*live, Invoice.order_id.isnot(None)),
         select(InvoiceOrder.order_id.label("order_id"), Invoice.sent_at.label("at"))
@@ -308,7 +339,7 @@ async def earned_jobs_query(db, org_id, df=None, dt=None, location_id=None, cols
     invoice, whichever came first — with the date filter applied in the database. The one date
     rule for every report that counts a job's revenue. Estimates and deleted (archived) jobs never
     count; dropped jobs only with include_dropped (they earn the money they kept, see job_figures).
-    with_date=True returns (Order, earned_at) rows."""
+    with_date=True returns (Order, earned_at) rows, or `cols` + earned_at when cols are given."""
     billed = _billed_on(org_id)
     if dropped is None:
         dropped = await _dropped_keys(db, org_id)
@@ -317,7 +348,10 @@ async def earned_jobs_query(db, org_id, df=None, dt=None, location_id=None, cols
                      *([(Order.status.in_(dropped), Order.closed_at)] if dropped else []),   # the day it was dropped
                      (billed.c.billed_at < Order.closed_at, billed.c.billed_at),
                      else_=Order.closed_at)
-    cols = cols if cols is not None else ((Order, earned_at.label("earned_at")) if with_date else (Order,))
+    if cols is None:
+        cols = (Order, earned_at.label("earned_at")) if with_date else (Order,)
+    elif with_date:
+        cols = (*cols, earned_at.label("earned_at"))
     q = (select(*cols).select_from(Order)
          .outerjoin(billed, billed.c.order_id == Order.id)
          .where(Order.org_id == org_id, Order.is_estimate == False, Order.archived == False,  # noqa: E712
@@ -348,14 +382,18 @@ def _manual_invoice():
 
 async def net_sales(db: AsyncSession, org_id: str, df: Optional[datetime] = None,
                     dt: Optional[datetime] = None, location_id: Optional[str] = None, *,
-                    dropped: Optional[set] = None, jobs: Optional[dict] = None) -> dict:
+                    dropped: Optional[set] = None, jobs: Optional[dict] = None,
+                    earned: Optional[dict] = None) -> dict:
     """Revenue, tax and COGS for a period (None = open-ended), per the definition above.
     `dropped`: the shop's dropped keys when the caller already has them. `jobs`: a dict the
-    figures of the jobs earned in the period are put in (the Home dashboard's average job)."""
+    figures of the jobs earned in the period are put in (the Home dashboard's average job).
+    `earned`: those figures when the caller already has them (job_figures of
+    earned_jobs_query(df, dt, location_id, include_dropped=True)), so they aren't worked out twice."""
     if dropped is None:
         dropped = await _dropped_keys(db, org_id)
-    jf = await job_figures(db, await earned_jobs_query(db, org_id, df, dt, location_id, cols=(Order.id,),
-                                                       include_dropped=True, dropped=dropped), dropped)
+    jf = earned if earned is not None else await job_figures(
+        db, await earned_jobs_query(db, org_id, df, dt, location_id, cols=(Order.id,),
+                                    include_dropped=True, dropped=dropped), dropped)
     if jobs is not None:
         jobs.update(jf)
     # a dropped job adds what it kept (net of its refunds and credit notes already)
@@ -390,8 +428,8 @@ async def net_sales(db: AsyncSession, org_id: str, df: Optional[datetime] = None
             .where(Order.location_id == location_id)
     cn_net, cn_tax = (float(x or 0) for x in (await db.execute(cq)).one())
     if dropped:   # a dropped job's share of its invoices' credit notes is already inside what it kept
-        from backend.services.order_money import invoice_job_shares
-        sh = invoice_job_shares(org_id=org_id)
+        from backend.services.order_money import invoice_job_shares, with_credit_note
+        sh = invoice_job_shares(org_id=org_id, only=with_credit_note(org_id))
         dq = (select(func.coalesce(func.sum(CreditNote.subtotal * sh.c.share), 0),
                      func.coalesce(func.sum(CreditNote.tax_total * sh.c.share), 0))
               .select_from(CreditNote).join(sh, sh.c.invoice_id == CreditNote.invoice_id)
@@ -464,11 +502,13 @@ async def net_sales(db: AsyncSession, org_id: str, df: Optional[datetime] = None
 
 
 async def net_sales_by_location(db: AsyncSession, org_id: str, df: Optional[datetime] = None,
-                                dt: Optional[datetime] = None) -> dict:
+                                dt: Optional[datetime] = None, *, jobs: Optional[dict] = None) -> dict:
     """{location_id: revenue} for every branch at once, each equal to
     net_sales(..., location_id)["revenue"]: the same terms, grouped by location in the database
     instead of one net_sales per branch (PERF-11: ~12 statements per location). Revenue tied to no
-    branch (manual invoices, a sale with no location) is not in any row; callers show it apart."""
+    branch (manual invoices, a sale with no location) is not in any row; callers show it apart.
+    `jobs`: a dict the earned jobs' figures are put in (net_sales(..., earned=) of the same period
+    reuses them)."""
     from collections import defaultdict
     rev: dict = defaultdict(float)
     dropped = await _dropped_keys(db, org_id)
@@ -477,7 +517,10 @@ async def net_sales_by_location(db: AsyncSession, org_id: str, df: Optional[date
     earned = await earned_jobs_query(db, org_id, df, dt, cols=(Order.id,), include_dropped=True, dropped=dropped)
     loc_of = dict((await db.execute(select(Order.id, Order.location_id).where(
         Order.id.in_(earned)))).all())
-    for oid, f in (await job_figures(db, earned, dropped)).items():
+    jf = await job_figures(db, earned, dropped)
+    if jobs is not None:
+        jobs.update(jf)
+    for oid, f in jf.items():
         rev[loc_of.get(oid)] += f["revenue"] if f["dropped"] else f["net"]
 
     # refunds paid in the period on any (not dropped, not deleted) job: their revenue share
@@ -504,8 +547,8 @@ async def net_sales_by_location(db: AsyncSession, org_id: str, df: Optional[date
             .group_by(Order.location_id))).all():
         rev[lid] -= float(net or 0)
     if dropped:
-        from backend.services.order_money import invoice_job_shares
-        sh = invoice_job_shares(org_id=org_id)
+        from backend.services.order_money import invoice_job_shares, with_credit_note
+        sh = invoice_job_shares(org_id=org_id, only=with_credit_note(org_id))
         for lid, net in (await db.execute(
                 select(Order.location_id, func.coalesce(func.sum(CreditNote.subtotal * sh.c.share), 0))
                 .select_from(CreditNote).join(sh, sh.c.invoice_id == CreditNote.invoice_id)

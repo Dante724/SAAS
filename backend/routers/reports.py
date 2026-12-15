@@ -457,8 +457,10 @@ async def _earned_with_profit(db, org, df, dt, kw):
     report uses; dropped jobs left out) with their services/profit.job_figures. Same jobs and
     figures as Job profitability."""
     from backend.services.profit import job_figures
-    q = await money_rules.earned_jobs_query(db, org, df, dt, kw.get("location_id"))
-    orders = (await db.execute(q)).scalars().all()
+    # the columns these reports print (whole Order rows cost ~10x as much to load)
+    q = await money_rules.earned_jobs_query(db, org, df, dt, kw.get("location_id"), cols=(
+        Order.id, Order.order_number, Order.closed_at, Order.client_id, Order.type_id))
+    orders = (await db.execute(q)).all()
     if not orders:
         return [], {}
     return orders, await job_figures(db, org, q.with_only_columns(Order.id))
@@ -519,11 +521,11 @@ async def _rep_wo_profit(db, org, df, dt, **kw):
     # Dropped jobs earned nothing to profit from: they're listed on the Dropped jobs report, and
     # what they kept counts in Total profit (main 28989ec6; test_dropped_jobs).
     dropped = await money_rules.dropped_keys(db, org)
-    _q = _loc_filter(select(Order).where(
+    _q = _loc_filter(select(Order.id, Order.order_number).where(
         Order.org_id == org, Order.is_estimate == False, Order.archived == False,  # noqa: E712
         Order.created_at >= df, Order.created_at <= dt,
         *([Order.status.notin_(dropped)] if dropped else [])), kw)
-    orders = (await db.execute(_q.order_by(Order.created_at.desc()))).scalars().all()
+    orders = (await db.execute(_q.order_by(Order.created_at.desc()))).all()
     figs = await job_figures(db, org, _q.with_only_columns(Order.id))   # sums in SQL, no id list
     cols = ["Order #", "Revenue", "Cost", "Gross profit", "Markup %"]
     data = []
@@ -1818,8 +1820,11 @@ async def job_profitability(
 
     # jobs earned in the window — closed, or first billed on an invoice staff sent: the date rule
     # net sales uses (services/revenue). Dropped jobs are left out here (see Total profit).
-    earned = await money_rules.earned_jobs_query(db, oid, start, end, location_id, allowed_locations=allow)
-    orders = (await db.execute(earned)).scalars().all()
+    # only the columns the rows print (whole Order rows cost ~10x as much to load)
+    earned = await money_rules.earned_jobs_query(
+        db, oid, start, end, location_id, allowed_locations=allow,
+        cols=(Order.id, Order.order_number, Order.client_id, Order.location_id))
+    orders = (await db.execute(earned)).all()
     if not orders:
         return {"rows": [], "by_location": [], "totals": {
             "revenue": 0, "tax": 0, "parts_cost": 0, "labour_cost": 0, "commission": 0, "margin": 0,
@@ -1829,10 +1834,10 @@ async def job_profitability(
     # client + location names
     cids = {o.client_id for o in orders if o.client_id}
     lids = {o.location_id for o in orders if o.location_id}
-    cname = {c.id: c.name for c in (await db.execute(
-        select(Client).where(Client.id.in_(cids), Client.org_id == oid))).scalars().all()} if cids else {}
-    lname = {loc.id: loc.name for loc in (await db.execute(
-        select(Location).where(Location.id.in_(lids), Location.org_id == oid))).scalars().all()} if lids else {}
+    cname = dict((await db.execute(
+        select(Client.id, Client.name).where(Client.id.in_(cids), Client.org_id == oid))).all()) if cids else {}
+    lname = dict((await db.execute(
+        select(Location.id, Location.name).where(Location.id.in_(lids), Location.org_id == oid))).all()) if lids else {}
 
     keys = ("revenue", "tax", "parts_cost", "labour_cost", "commission", "margin")
     rows = []
