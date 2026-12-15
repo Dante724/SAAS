@@ -21,6 +21,7 @@ import { NOT_DRAFT_REASON, isDraftPO, notDraftNote, poMergeBlock } from "./poMer
 import BinsPanel from "./BinsPanel";
 import BinScanField, { ScannedBin } from "../../components/BinScanField";
 import StocktakeDrawer from "./StocktakeDrawer";
+import SupplierReturnModal from "./SupplierReturnModal";
 import AssetDrawer from "../orders/AssetDrawer";
 import { useTerminology, assetNoun } from "../../lib/useTerminology";
 import { assetStatusTone } from "./statusTone";
@@ -55,7 +56,7 @@ const TABS: { id: Tab; label: string; count?: string }[] = [
   { id: "purchase-orders", label: "Purchase orders" }, { id: "postings", label: "Stock postings" },
   { id: "reservations", label: "Reservations" }, { id: "bins", label: "Bins" }, { id: "conversions", label: "Conversions" },
   { id: "transfers", label: "Transfers" }, { id: "stock-takes", label: "Stock takes" },
-  { id: "write-offs", label: "Write-offs" }, { id: "returns", label: "Returns" },
+  { id: "write-offs", label: "Write-offs" }, { id: "returns", label: "Return to supplier" },
 ];
 
 // A set filter reads as active in the primary tint; an unset one stays neutral.
@@ -103,7 +104,7 @@ const AUDIT_EMPTY: Record<string, { why: string; action?: string }> = {
   transfers: { why: "Move stock between locations to keep each branch supplied. Every move is listed here." },
   "stock-takes": { why: "Count what is on the shelf and see the difference from what your stock says, product by product." },
   "write-offs": { why: "Record damaged, lost or expired products so your stock and costs stay accurate." },
-  returns: { why: "Log a product a customer brings back, or one you send back to a supplier, and the stock follows." },
+  returns: { why: "Send faulty or unwanted stock back to a supplier: it leaves the warehouse and the supplier credits you or refunds you. Customer returns are made on the sale." },
 };
 function AuditEmpty({ tab, title, sub, onStart }: { tab: string; title: string; sub: string; onStart?: () => void }) {
   const e = AUDIT_EMPTY[tab];
@@ -281,6 +282,7 @@ export default function InventoryHub() {
     if (tab === "services" && !services) loadServices();
     if (tab === "bundles" && !bundles) api.get<{ items: Bundle[] }>("/bundles").then((r) => setBundles(r.items || [])).catch(() => setBundles([]));
     if (tab === "purchase-orders" && !pos) { api.get<{ items: PO[] }>("/inventory/po").then((r) => setPos(r.items || [])).catch(() => setPos([])); api.get<{ items: Supplier[] }>("/suppliers").then((r) => setSuppliers(r.items || [])).catch(loadFailed("suppliers")); }
+    if (tab === "returns" && !suppliers.length) api.get<{ items: Supplier[] }>("/suppliers").then((r) => setSuppliers(r.items || [])).catch(loadFailed("suppliers"));   // names in the list
     if (AUDIT[tab] && auditRows[tab] === undefined) {
       const url = AUDIT_URL[tab];
       if (url) api.get<any>(url).then((r) => setAuditRows((s) => ({ ...s, [tab]: r.items || r || [] }))).catch(() => setAuditRows((s) => ({ ...s, [tab]: [] })));
@@ -295,14 +297,14 @@ export default function InventoryHub() {
     transfers: { icon: "swap_horiz", title: "Transfers", sub: "Stock moved between locations." },
     "stock-takes": { icon: "fact_check", title: "Stock takes", sub: "Shelf counts, and the differences they corrected." },
     "write-offs": { icon: "delete_sweep", title: "Write-offs", sub: "Damaged, lost or expired stock removed from inventory." },
-    returns: { icon: "assignment_return", title: "Returns", sub: "Products customers brought back, and products sent back to suppliers." },
+    returns: { icon: "assignment_return", title: "Return to supplier", sub: "Stock sent back to suppliers, and how each was settled. Customer returns are made on the sale." },
   };
   // The first step for a history tab whose header has no button of its own.
   const AUDIT_START: Record<string, (() => void) | undefined> = { postings: () => setPostingOpen(true) };
   const AUDIT_URL: Record<string, string> = {
     postings: "/inventory/movements", reservations: "/inventory/reservations",
     conversions: "/conversions", transfers: "/transfers",
-    "stock-takes": "/stocktake", "write-offs": "/stock-docs/write-offs", returns: "/returns",
+    "stock-takes": "/stocktake", "write-offs": "/stock-docs/write-offs", returns: "/stock-docs/returns",
   };
   const av = (o: any, keys: string[], fb = "") => { for (const k of keys) { const v = o?.[k]; if (v !== undefined && v !== null && v !== "") return typeof v === "number" ? String(v) : String(v); } return fb; };
   const dt = (o: any, keys: string[]) => { for (const k of keys) { if (o?.[k]) return dayOf(String(o[k])) || ""; } return ""; };
@@ -316,7 +318,8 @@ export default function InventoryHub() {
       ["Covers", (r) => [r?.bin_code ? `Bin ${r.bin_code}` : r?.by_bin ? "Bin by bin" : "Whole location", r?.category_name, r?.blind ? "blind" : null].filter(Boolean).join(" · ")],
       ["Status", (r) => (r?.status === "posted" ? "Posted" : r?.status === "in_progress" ? "Draft" : lab(r, ["status", "state"]))], ["Counted", (r) => `${r?.counted ?? 0} / ${r?.lines ?? 0}`]],
     "write-offs": [["Date", (r) => dt(r, ["created_at", "date"])], ["Product", (r) => av(r, ["part_name", "part", "product_name"])], ["Qty", (r) => av(r, ["qty", "quantity"])], ["Reason", (r) => av(r, ["reason", "note"])]],
-    returns: [["Date", (r) => dt(r, ["created_at", "date"])], ["Order", (r) => av(r, ["order_number", "order_id"])], ["Client", (r) => av(r, ["client_name", "client"])], ["Amount", (r) => money(r?.amount ?? r?.refund_total ?? r?.total)], ["Status", (r) => lab(r, ["status", "state"])]],
+    returns: [["Date", (r) => dt(r, ["created_at", "date"])], ["Number", (r) => av(r, ["number"])], ["Supplier", (r) => supName[r?.supplier_id || ""] || ""],
+      ["Settlement", (r) => (r?.settlement === "cash" ? "Refunded" : "Credited to balance")], ["Amount", (r) => money(r?.total)]],
   };
 
   const AUDIT_NUM = new Set(["Qty", "Amount", "Items", "Counted"]);   // right-aligned numeric columns
@@ -803,7 +806,7 @@ export default function InventoryHub() {
               <div><h3 className="text-sm font-semibold text-ink-primary">{AUDIT[tab].title}</h3><p className="text-xs text-ink-tertiary">{AUDIT[tab].sub}</p></div>
               {tab === "transfers" && <button onClick={() => setAction({ kind: "transfer" })} className={`${primaryBtn} whitespace-nowrap`}><M n="add" c="text-sm" />New transfer</button>}
               {tab === "write-offs" && <button onClick={() => setAction({ kind: "write-off" })} className={`${primaryBtn} whitespace-nowrap`}><M n="add" c="text-sm" />New write-off</button>}
-              {tab === "returns" && <button onClick={() => setAction({ kind: "return" })} className={`${primaryBtn} whitespace-nowrap`}><M n="add" c="text-sm" />New return</button>}
+              {tab === "returns" && <button onClick={() => setAction({ kind: "return" })} className={`${primaryBtn} whitespace-nowrap`}><M n="add" c="text-sm" />New return to supplier</button>}
               {tab === "conversions" && <button onClick={() => setConv(true)} className={`${primaryBtn} whitespace-nowrap`}><M n="add" c="text-sm" />New conversion</button>}
               {tab === "stock-takes" && <button onClick={() => setStk({})} className={`${primaryBtn} whitespace-nowrap`}><M n="add" c="text-sm" />New stock take</button>}
             </div>
@@ -857,7 +860,9 @@ export default function InventoryHub() {
       {drawer && <InventoryDrawer kind={drawer.kind} id={drawer.id} initial={drawer.initial} onClose={() => setDrawer(null)} onSaved={() => { if (drawer.kind === "product") loadProducts(); if (drawer.kind === "service") loadServices(); }} />}
       {assetOpen && <AssetDrawer assetId={assetOpen} onClose={() => { setAssetOpen(null); ap.reload(); }} />}
       {assetCreate && <AssetDrawer onClose={() => setAssetCreate(false)} onSaved={() => ap.reload()} />}
-      {action && <ActionModal kind={action.kind} products={products || []} preselected={[...psel]}
+      {action?.kind === "return" && <SupplierReturnModal products={products || []} preselected={[...psel]} onClose={() => setAction(null)}
+        onDone={() => { setAction(null); pClear(); loadProducts(); api.get<any>("/stock-docs/returns").then((r) => setAuditRows((s) => ({ ...s, returns: r.items || [] }))).catch(() => setAuditRows((s) => ({ ...s, returns: undefined as any }))); setTab("returns"); }} />}
+      {action && action.kind !== "return" && <ActionModal kind={action.kind} products={products || []} preselected={[...psel]}
         onClose={() => setAction(null)}
         onDone={() => { setAction(null); pClear(); setAuditRows((s) => ({ ...s, transfers: undefined as any, "write-offs": undefined as any, returns: undefined as any })); loadProducts(); setTab(action.kind === "transfer" ? "transfers" : action.kind === "return" ? "returns" : "write-offs"); }} />}
       {stk && <StocktakeDrawer id={stk.id} products={products || []}
@@ -896,7 +901,7 @@ function ActionModal({ kind, products, preselected, onClose, onDone }:
     }).catch(() => setLocations([]));
   }, []);
 
-  const title = kind === "transfer" ? "New stock transfer" : kind === "return" ? "New client return" : "New write-off";
+  const title = kind === "transfer" ? "New stock transfer" : "New write-off";
   const setLine = (i: number, k: string, v: any) => setLines(lines.map((l, j) => j === i ? { ...l, [k]: v } : l));
   const addLine = () => setLines([...lines, { part_id: "", qty: 1 }]);
   const rmLine = (i: number) => setLines(lines.filter((_, j) => j !== i));
@@ -915,8 +920,6 @@ function ActionModal({ kind, products, preselected, onClose, onDone }:
       if (kind === "transfer") {
         if (fromLoc === toLoc) { setErr("Source and destination must differ."); setBusy(false); return; }
         await api.post("/transfers", { from_location_id: fromLoc, to_location_id: toLoc, note, lines: body });
-      } else if (kind === "return") {
-        await api.postOnce("/returns", { reason, lines: body.map((l: any) => ({ ...l, restock: true })) }, saveKey.current);   // a double click restocks once
       } else {
         // a write-off document takes one line per serialized unit, naming it
         const out: any[] = [];
@@ -952,9 +955,6 @@ function ActionModal({ kind, products, preselected, onClose, onDone }:
               <div><label className="block text-[11px] font-semibold text-ink-tertiary mb-1">To location</label>
                 <TeklySelect value={toLoc} onChange={(e) => setToLoc(e.target.value)} className="w-full glass-input rounded-xl px-3 py-2 text-xs">{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>
             </div>
-          ) : kind === "return" ? (
-            <div><label className="block text-[11px] font-semibold text-ink-tertiary mb-1">Reason</label>
-              <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Faulty / wrong item / changed mind" className="w-full glass-input rounded-xl px-3 py-2 text-xs" /></div>
           ) : (
             <div className="grid grid-cols-2 gap-3">
               <div><label className="block text-[11px] font-semibold text-ink-tertiary mb-1">Location</label>
@@ -979,7 +979,7 @@ function ActionModal({ kind, products, preselected, onClose, onDone }:
                 </div>
                 {l.part_id && isSerialized(l.part_id) && (
                   <UnitSerials partId={l.part_id} need={Math.max(0, Math.floor(l.qty))} value={l.serials || []}
-                    status={kind === "return" ? "sold" : "in_stock"}
+                    status="in_stock"
                     label={products.find((p) => p.id === l.part_id)?.name || "this product"}
                     onChange={(v) => setLine(i, "serials", v)} />
                 )}
