@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.core.spreadsheet import MAX_IMPORT_ROWS, MAX_XLSX_BYTES
+from backend.core.spreadsheet import MAX_IMPORT_ROWS, MAX_XLSX_BYTES, parse_off_loop
 from backend.db.database import get_db
 from backend.models import Employee, ImportBatch, ImportMapping, Supplier
 from backend.services import importer
@@ -110,7 +110,7 @@ async def parse(kind: str = Query(...), supplier_id: Optional[str] = None, file:
     await importer.assert_access(db, current, kind)
     supplier_id = await _supplier(db, current.org_id, supplier_id)
     raw = await file.read(MAX_XLSX_BYTES + 1)
-    headers, rows, numbers, enc = read_sheet_ex(raw, file.filename or "")
+    headers, rows, numbers, enc = await parse_off_loop(read_sheet_ex, raw, file.filename or "")
     remembered = await _mapping_row(db, current.org_id, kind, supplier_id)
     if remembered is None and supplier_id:
         remembered = await _mapping_row(db, current.org_id, kind, None)

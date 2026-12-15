@@ -12,7 +12,7 @@ from backend.db.database import get_db
 from backend.models import (Appointment, Client, CustomField, Directory, DirectoryItem, Employee, Lead,
                             MarketingSpend, Order, Sale)
 from backend.services.auth import get_current_employee, require_perm
-from backend.core.spreadsheet import MAX_IMPORT_ROWS, safe_row, too_many_rows, unguard_cell
+from backend.core.spreadsheet import MAX_IMPORT_ROWS, assert_pasted_csv_size, safe_row, too_many_rows, unguard_cell
 from backend.services.owned import get_owned_or_404
 
 router = APIRouter(prefix="/api/directories", tags=["settings"])
@@ -517,6 +517,7 @@ async def import_items(
     existing = {i.value: i for i in (await db.execute(select(DirectoryItem).where(
         DirectoryItem.directory_id == directory_id, DirectoryItem.org_id == current.org_id,
         DirectoryItem.active == True))).scalars().all()}  # noqa: E712
+    assert_pasted_csv_size(data.csv)
     reader = csv.reader(io.StringIO(data.csv))
     added = 0
     rows = [[unguard_cell(c) for c in r] for r in reader]

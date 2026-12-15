@@ -31,7 +31,7 @@ from backend.models import (
 from backend.services import industry as I
 from backend.services.auth import get_current_employee, require_perm
 from backend.services.lookups import decode_hin, decode_imei, decode_vin
-from backend.core.spreadsheet import MAX_IMPORT_ROWS, too_many_rows
+from backend.core.spreadsheet import MAX_IMPORT_ROWS, assert_pasted_csv_size, too_many_rows
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 scan_router = APIRouter(prefix="/api/assets", tags=["assets"])
@@ -437,6 +437,7 @@ async def import_directory_csv(
     Header must include ``brand``; optional ``model`` and ``group`` (group key or
     label). Everything is scoped to the given template — never another."""
     tk = I.normalize_template_key(data.template_key)
+    assert_pasted_csv_size(data.csv)
     reader = csv.DictReader(io.StringIO(data.csv.strip()))
     if not reader.fieldnames or "brand" not in [f.strip().lower() for f in reader.fieldnames]:
         raise HTTPException(422, "CSV must have a 'brand' column")
