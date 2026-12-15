@@ -1862,6 +1862,8 @@ async def job_profitability(
             tot[k] = q2(tot[k] + vals[k])
             la[k] = q2(la[k] + vals[k])
 
+    # equal margins (or revenues, below) in job-number order: the jobs come from SQL in no set order
+    rows.sort(key=lambda r: (r["order_number"] or "", r["order_id"]))
     rows.sort(key=lambda r: r["margin"], reverse=True)
     by_location = [{**la, "margin_pct": round(la["margin"] / la["revenue"] * 100, 1) if la["revenue"] else 0.0}
                    for la in loc_agg.values()]

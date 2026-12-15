@@ -97,3 +97,22 @@ async def test_report_requires_finance_permission(client):
     FH = {"Authorization": f"Bearer {tok['access_token']}"}
     r = await client.get("/api/reports/job-profitability", headers=FH)
     assert r.status_code == 403
+
+
+async def test_equal_margins_list_in_job_number_order(client):
+    """Jobs with the same margin come in job-number order, the same on every load (the jobs are
+    read from SQL in no set order)."""
+    H = await _tenant(client)
+    loc = await _loc(client, H)
+    ids = []
+    for _ in range(3):
+        o = await _order(client, H, loc)
+        await client.post(f"/api/orders/{o['id']}/lines", json={
+            "line_type": "part", "kind": "product", "description": "Screen",
+            "qty": 1, "unit_price": 80, "cost_price": 20}, headers=H)
+        await client.patch(f"/api/orders/{o['id']}/status", json={"status": "closed"}, headers=H)
+        ids.append(o["id"])
+    rows = (await client.get("/api/reports/job-profitability", headers=H)).json()["rows"]
+    mine = [r for r in rows if r["order_id"] in ids]
+    assert len(mine) == 3 and len({r["margin"] for r in mine}) == 1
+    assert [r["order_number"] for r in mine] == sorted(r["order_number"] for r in mine)
