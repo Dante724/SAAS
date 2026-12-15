@@ -1850,12 +1850,19 @@ async def job_profitability(
             tot[k] = q2(tot[k] + vals[k])
             la[k] = q2(la[k] + vals[k])
 
+    # Ties keep a fixed order (order number, then id): the earned-jobs query has no ORDER BY, so
+    # without these tied jobs could come back in a different order on each load.
+    def _job_tiebreak(r):
+        return (str(r["order_number"] or ""), str(r["order_id"]))
+    rows.sort(key=_job_tiebreak)
     rows.sort(key=lambda r: r["margin"], reverse=True)
     by_location = [{**la, "margin_pct": round(la["margin"] / la["revenue"] * 100, 1) if la["revenue"] else 0.0}
                    for la in loc_agg.values()]
+    by_location.sort(key=lambda r: (str(r["name"] or ""), str(r["location_id"] or "")))
     by_location.sort(key=lambda r: r["margin"], reverse=True)
     from backend.services.redact import can_see_costs
     if not await can_see_costs(db, current):
+        rows.sort(key=_job_tiebreak)
         rows.sort(key=lambda r: r["revenue"], reverse=True)
         return _hide_profit_figures({"rows": rows, "by_location": by_location, "totals": {**tot, "jobs": len(rows)},
                                      "range": {"from": start.isoformat(), "to": end.isoformat()}})
