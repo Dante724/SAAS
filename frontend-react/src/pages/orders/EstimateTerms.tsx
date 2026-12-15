@@ -4,6 +4,7 @@ import { M } from "../../components/Shell";
 import DateField from "../../components/DateField";
 import { promptDialog } from "../../lib/dialog";
 import { money } from "./types";
+import { parseMoneyInput } from "../../lib/moneyInput";
 
 // E5 — an estimate's terms and history: valid until, the deposit asked for at approval, the
 // customer's decline reason, and earlier versions (revisions).
@@ -50,8 +51,8 @@ export default function EstimateTerms({ orderId, d, onChanged, onFlash }: {
     catch (e: any) { onFlash(e.message || "Couldn't save the date", "warn"); }
   }
   async function saveDeposit() {
-    const n = Number(dep || 0);
-    if (!Number.isFinite(n) || n < 0) { onFlash("Enter an amount", "warn"); return; }
+    const n = dep.trim() ? parseMoneyInput(dep) : 0;   // "12,50" is 12.5, not 1250
+    if (n === null) { onFlash("Enter the deposit as an amount, like 50.00", "warn"); return; }
     if (n === (d.deposit_amount || 0)) return;
     try { const r = await api.patch<{ deposit_amount: number }>(`/orders/${orderId}/deposit`, { amount: n }); onFlash(r.deposit_amount > 0 ? `Deposit at approval: ${money(r.deposit_amount)}` : "No deposit asked"); onChanged(); }
     catch (e: any) { onFlash(e.message || "Couldn't save the deposit", "warn"); }
@@ -73,7 +74,7 @@ export default function EstimateTerms({ orderId, d, onChanged, onFlash }: {
         </label>
         <label className="flex items-center gap-2">
           <span className="font-medium text-ink-secondary">Deposit at approval</span>
-          <input value={dep} onChange={(e) => setDep(e.target.value.replace(/[^0-9.]/g, ""))} onBlur={saveDeposit}
+          <input value={dep} onChange={(e) => setDep(e.target.value.replace(/[^\d.,\s]/g, ""))} onBlur={saveDeposit}
             onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
             inputMode="decimal" placeholder="None" aria-label="Deposit at approval" className="glass-input w-24 py-1.5 px-2 text-xs rounded-lg tabular-nums" />
         </label>
