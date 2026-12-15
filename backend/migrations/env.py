@@ -19,6 +19,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..",
 from backend.config import settings          # noqa: E402
 from backend.db.database import Base          # noqa: E402
 from backend.db.migration_safety import migration_connect_args, repair_invalid_indexes  # noqa: E402
+from backend.db.skipped_revisions import repair_skipped_revisions  # noqa: E402
 from backend.models import all_models         # noqa: E402,F401 — registers tables
 
 config = context.config
@@ -59,6 +60,14 @@ def run_migrations_offline() -> None:
         context.run_migrations()
 
 
+def _destination():
+    """The revision the command goes to; None for `alembic current` (it raises KeyError there)."""
+    try:
+        return context.get_revision_argument()
+    except KeyError:
+        return None
+
+
 async def _run_async() -> None:
     # Postgres: lock_timeout so a migration waiting on a table lock fails fast instead of queueing
     # live traffic behind it; no statement_timeout so a long backfill/index build isn't cut off.
@@ -71,6 +80,11 @@ async def _run_async() -> None:
     )
     def _do_run(sync_conn):
         _configure(sync_conn)
+        # A database migrated before d1a1 was moved after c1a3 records d1a1 without the revisions now
+        # before it; apply those first. No-op for every database migrated in chain order, and for
+        # commands that only read (`alembic current` has no destination revision).
+        if _destination() is not None:
+            repair_skipped_revisions(context.get_context(), context.script)
         # Alembic must own the transactions (one per migration, see _configure): migrations that
         # need op.get_context().autocommit_block() (CREATE INDEX CONCURRENTLY on Postgres) assert
         # without one.
