@@ -96,9 +96,8 @@ class ServiceIn(BaseModel):
 
 
 def _ser(s: Service, cat_names: Optional[dict] = None) -> dict:
-    margin = 0
-    if s.price > 0:
-        margin = round((s.price - s.cost_price) / s.price * 100)
+    from backend.services.margin import unit_margin_pct
+    margin = unit_margin_pct(s.price, None, s.cost_price)   # a service has no average cost
     return {
         "id": s.id, "name": s.name, "description": getattr(s, "description", "") or "",
         "category": s.category,
