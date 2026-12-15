@@ -1,3 +1,5 @@
+import { useEffect, useRef, useState } from "react";
+import { parseMoneyInput } from "../lib/moneyInput";
 import { M } from "./Shell";
 
 // Building blocks for settings-style forms (see Settings › Memberships):
@@ -30,17 +32,31 @@ export function SettingGroup({ icon, title, children }: { icon?: string; title: 
   );
 }
 
+/** A number with its unit inside. What is typed stays as typed ("12,5" while you type it) and is read
+ *  with the money-input rules, so a decimal comma is a decimal mark: "12,50" is 12.5, never 1250.
+ *  Something it can't read is left alone (marked invalid) and the last good value stands. */
 export function NumField({ id, value, onChange, unit, disabled, max, min = 0, width = "w-28" }: {
   id?: string; value: number | null | undefined; onChange: (v: number) => void; unit: string;
   disabled?: boolean; max?: number; min?: number; width?: string;
 }) {
+  const shown = value == null ? "" : String(value);
+  const [text, setText] = useState(shown);
+  const sent = useRef(value);                 // the last value this field reported
+  useEffect(() => { if (value !== sent.current) { sent.current = value; setText(shown); } }, [value, shown]);
+  const bad = !!text.trim() && parseMoneyInput(text) === null;
   return (
     <div className={`glass-input h-9 ${width} rounded-xl flex items-center pr-3 focus-within:ring-2 focus-within:ring-primary/30 ${disabled ? "opacity-50" : ""}`}>
-      <input id={id} inputMode="numeric" disabled={disabled} value={value ?? ""}
+      <input id={id} inputMode="decimal" disabled={disabled} value={text} aria-invalid={bad || undefined}
         onChange={(e) => {
-          const n = Number(e.target.value.replace(/[^\d.]/g, "")) || 0;
-          onChange(Math.max(min, max != null ? Math.min(n, max) : n));
+          const raw = e.target.value.replace(/[^\d.,\s]/g, "");
+          setText(raw);
+          const p = raw.trim() ? parseMoneyInput(raw) : 0;
+          if (p === null) return;
+          const n = Math.max(min, max != null ? Math.min(p, max) : p);
+          sent.current = n;
+          onChange(n);
         }}
+        onBlur={() => setText(sent.current == null ? "" : String(sent.current))}
         className="w-full min-w-0 bg-transparent pl-3 text-sm font-medium tabular-nums text-ink-primary outline-none disabled:cursor-not-allowed" />
       <span className="text-xs text-ink-tertiary shrink-0">{unit}</span>
     </div>

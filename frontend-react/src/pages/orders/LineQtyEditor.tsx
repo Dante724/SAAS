@@ -2,6 +2,7 @@ import { useState } from "react";
 import { M } from "../../components/Shell";
 import FloatingMenu from "../../components/FloatingMenu";
 import Button from "../../components/Button";
+import { parseMoneyInput } from "../../lib/moneyInput";
 
 // Quantity and discount live on the line, not in an "Add" step: picking from search adds the item
 // with quantity 1, and the rare line that needs 2 or a discount is changed here. The line decides
@@ -18,8 +19,8 @@ export default function LineQtyEditor({ lineId, label, qty, discount, canDiscoun
   const [d, setD] = useState(String(discount || ""));
   function done() {
     const nq = Math.max(1, Math.round(Number(q) || 1));
-    const parsed = Number(d);
-    const nd = Number.isFinite(parsed) ? Math.min(100, Math.max(0, parsed)) : (discount || 0);   // a typo keeps the old discount
+    const parsed = d.trim() ? parseMoneyInput(d) : 0;   // "12,5" is 12.5 %, not 125
+    const nd = parsed !== null ? Math.min(100, Math.max(0, parsed)) : (discount || 0);   // a typo keeps the old discount
     const body: { qty?: number; discount?: number; discount_type?: "pct" } = {};
     if (nq !== qty) body.qty = nq;
     if (canDiscount && nd !== (discount || 0)) { body.discount = nd; body.discount_type = "pct"; }
@@ -44,7 +45,7 @@ export default function LineQtyEditor({ lineId, label, qty, discount, canDiscoun
           <label className="flex items-center justify-between gap-3">
             <span className="text-xs font-medium text-ink-secondary">Discount</span>
             <span className="flex h-10 w-[120px] items-center rounded-xl border border-slate-200 bg-white px-3 focus-within:border-primary/50">
-              <input inputMode="decimal" value={d} placeholder="0" onChange={(e) => setD(e.target.value.replace(/[^\d.]/g, "").replace(/(\..*)\./g, "$1"))} aria-label="Discount percent"
+              <input inputMode="decimal" value={d} placeholder="0" onChange={(e) => setD(e.target.value.replace(/[^\d.,]/g, ""))} aria-label="Discount percent"
                 className="w-full min-w-0 bg-transparent text-right text-sm font-medium tabular-nums text-ink-primary outline-none" />
               <span className="ml-1 text-xs text-ink-tertiary">%</span>
             </span>
