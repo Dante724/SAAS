@@ -1,4 +1,5 @@
 import { humanize } from "../../lib/humanize";
+import { unitMarginPct } from "../../lib/margin";
 import TeklySelect from "../../components/TeklySelect";
 import { useEffect, useState } from "react";
 import { M } from "../../components/Shell";
@@ -232,7 +233,8 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
   }
 
   const set = (k: string, v: any) => setP((s: any) => ({ ...s, [k]: v }));
-  const margin = (() => { const sell = Number(p.sell_price ?? p.price ?? 0), cost = Number(p.cost_price ?? p.avg_cost ?? 0); return sell > 0 ? Math.round((sell - cost) / sell * 100) : 0; })();
+  // As the prices are typed: the average cost while there is one (what the stock cost), else the cost price.
+  const margin = unitMarginPct(p.sell_price ?? p.price, p.avg_cost, p.cost_price);
   const seeCost = can("can_view_purchase_price");
   // Photo: only sent when it was changed here (lists carry a thumbnail, never sent back).
   const [photoDirty, setPhotoDirty] = useState(false);
@@ -430,7 +432,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
               pricing: { el: <>
                 <div className={`${sectionCard} p-4 space-y-3`}>
                   <div className="flex items-center justify-between"><span className="text-[11px] font-bold text-ink-primary">{seeCost ? "Pricing & margin" : "Pricing"}</span>
-                    {seeCost && <Badge tone={margin < 0 ? "danger" : "neutral"} size="sm">Margin {margin}%</Badge>}</div>
+                    {seeCost && <Badge tone={margin != null && margin < 0 ? "danger" : "neutral"} size="sm">{margin == null ? "No sell price, no margin" : `Margin ${margin}%`}</Badge>}</div>
                   <div className="grid grid-cols-2 gap-3">
                     {seeCost && <div><label htmlFor="prod-cost" className={lbl}>Cost price ({currencySymbol()})</label><input id="prod-cost" type="number" min={0} value={p.cost_price ?? 0} onChange={(e) => set("cost_price", e.target.value)} className={`${field} font-mono font-bold bg-white`} /></div>}
                     <div><label htmlFor="prod-sell" className={lbl}>Store price ({currencySymbol()})</label><input id="prod-sell" type="number" min={0} value={p.sell_price ?? 0} onChange={(e) => set("sell_price", e.target.value)} className={`${field} font-mono font-bold bg-white`} /></div>

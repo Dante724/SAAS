@@ -17,6 +17,9 @@ describe("marginOf", () => {
   it("has no margin without a sell price", () => {
     expect(marginOf({ sell_price: 0, cost_price: 5 })).toBeNull();
   });
+  it("prefers the average cost to the cost price, like the server", () => {
+    expect(marginOf({ sell_price: 100, avg_cost: 60, cost_price: 80 })).toBe(40);
+  });
 });
 
 describe("product tiles", () => {

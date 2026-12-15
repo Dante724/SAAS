@@ -1,7 +1,8 @@
 import SkeletonRows from "../../components/SkeletonRows";
 import TeklySelect from "../../components/TeklySelect";
 import PageSummary from "../../components/PageSummary";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useMe } from "../../context/Me";
 import { useVisibleInterval } from "../../hooks/useVisibleInterval";
 import Shell, { M } from "../../components/Shell";
 import Tabs from "../../components/Tabs";
@@ -49,7 +50,15 @@ export function entryNote(e: Entry): string {
   return bits.join(" · ");
 }
 
+/** Whose timesheet opens first: the signed-in person's own; the first in the list only if they
+ *  aren't in it (an owner account with no staff row, say). */
+export function defaultEmployee(emps: { id: string }[], meId?: string | null): string {
+  if (meId && emps.some((e) => e.id === meId)) return meId;
+  return emps[0]?.id || "";
+}
+
 export default function TimesheetsHub() {
+  const { me, can } = useMe();
   const [topTab, setTopTab] = useState<"timesheet" | "hours">("timesheet");
   const [emps, setEmps] = useState<{ id: string; name: string }[]>([]);
   const [empId, setEmpId] = useState("");
@@ -66,7 +75,15 @@ export default function TimesheetsHub() {
   const [review, setReview] = useState<{ key: number; items: Flagged[] } | null>(null);
   const flash = (m: string) => { setToast(m); setTimeout(() => setToast(null), 1800); };
 
-  useEffect(() => { api.get<any>("/staff/employees").then((r) => { const it = r.items || r || []; setEmps(it); if (it[0] && !empId) setEmpId(it[0].id); }).catch(loadFailed("the staff list")); }, []);
+  useEffect(() => { api.get<any>("/staff/employees").then((r) => setEmps(r.items || r || [])).catch(loadFailed("the staff list")); }, []);
+  // Open on the signed-in person (the server shows anyone their own time; someone else's only with
+  // payroll rights). Until they pick someone, a late-arriving "me" still moves the default to them.
+  const picked = useRef(false);
+  useEffect(() => { if (!picked.current) setEmpId(defaultEmployee(emps, me?.id)); }, [emps, me?.id]);
+  const pickEmp = (id: string) => { picked.current = true; setEmpId(id); };
+  // Without payroll rights the server refuses anyone else's timesheet: list only themself.
+  const mayViewOthers = can("can_manage_payroll");
+  const empChoices = !mayViewOthers && me?.id && emps.some((e) => e.id === me.id) ? emps.filter((e) => e.id === me.id) : emps;
   const load = () => { if (empId) api.get<Sheet>(`/timeclock/timesheet?employee_id=${empId}&date_from=${from}&date_to=${to}`).then(setSheet).catch(() => setSheet(null)); };
   const loadRoster = () => api.get<any>("/timeclock/roster").then((r) => setRoster(r.on_shift || [])).catch(() => setRoster([]));
   useEffect(() => { load(); }, [empId, from, to]);
@@ -102,7 +119,7 @@ export default function TimesheetsHub() {
           <button onClick={() => setAdd(true)} className={buttonClass("secondary", "md", "!h-[38px]")}><M n="add" c="text-sm" />Add entry</button>
           <PrintExportMenu from={from} to={to} onError={flash} />
           <div><label className="block text-[11px] font-bold text-ink-tertiary mb-1">Employee</label>
-            <TeklySelect value={empId} onChange={(e) => setEmpId(e.target.value)} className="glass-input rounded-lg px-3 py-2 text-sm font-semibold text-ink-primary">{emps.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</TeklySelect></div>
+            <TeklySelect value={empId} onChange={(e) => pickEmp(e.target.value)} aria-label="Employee" className="glass-input rounded-lg px-3 py-2 text-sm font-semibold text-ink-primary">{empChoices.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</TeklySelect></div>
           <div><label className="block text-[11px] font-bold text-ink-tertiary mb-1">From</label><DateField mode="date" value={from} onChange={setFrom} className="w-40" /></div>
           <div><label className="block text-[11px] font-bold text-ink-tertiary mb-1">To</label><DateField mode="date" value={to} onChange={setTo} className="w-40" /></div>
         </div>

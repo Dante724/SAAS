@@ -1,3 +1,4 @@
+import { parseMoneyInput } from "../../lib/moneyInput";
 import { useEffect, useState } from "react";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
@@ -80,12 +81,14 @@ export default function RecommendationsPanel({ orderId, items, onFlash, onChange
     finally { setBusy(false); }
   }
 
+  // The price as typed ("12,50" is 12.5); null when it can't be read, so nothing different is saved.
+  const priceOf = (raw: string) => (raw.trim() ? parseMoneyInput(raw) : 0);
   async function save() {
-    if (!form || !form.title.trim()) return;
+    if (!form || !form.title.trim() || priceOf(form.price) === null) return;
     await call(async () => {
       await api.post(`/orders/${orderId}/recommendations`, {
         title: form.title.trim(), note: form.note.trim() || null, kind: form.kind,
-        unit_price: Number(form.price) || 0, qty: Number(form.qty) || 1,
+        unit_price: priceOf(form.price) ?? 0, qty: Number(form.qty) || 1,
         urgency: form.urgency || null, media_data: form.photo, order_item_id: form.item || null,
       });
       setForm(null);
@@ -121,7 +124,8 @@ export default function RecommendationsPanel({ orderId, items, onFlash, onChange
       )}
 
       {form && (() => {
-        const total = (Number(form.price) || 0) * (Math.max(1, Number(form.qty) || 1));
+        const price = priceOf(form.price);
+        const total = (price ?? 0) * (Math.max(1, Number(form.qty) || 1));
         const photoInput = <input type="file" accept="image/*" capture="environment" className="hidden" onChange={async (e) => { const f = e.target.files?.[0]; if (f) { const photo = await shrinkPhoto(f); setForm((cur) => cur && { ...cur, photo }); } }} />;
         return (
           <div className="mx-4 mt-4 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(15,23,42,0.12)] focus-within:border-primary/40">
@@ -149,7 +153,8 @@ export default function RecommendationsPanel({ orderId, items, onFlash, onChange
                   <span className="mb-1 block text-[11px] font-medium text-ink-tertiary">Price</span>
                   <span className="flex h-9 w-28 items-center rounded-xl border border-slate-200 bg-white px-3 focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/15">
                     <span className="text-sm text-ink-tertiary">{currencySymbol()}</span>
-                    <input inputMode="decimal" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value.replace(/[^\d.]/g, "") })} placeholder="0" aria-label="Price"
+                    <input inputMode="decimal" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value.replace(/[^\d.,\s]/g, "") })} placeholder="0" aria-label="Price"
+                      aria-invalid={price === null} aria-describedby={price === null ? "rec-price-why" : undefined}
                       className="ml-1 w-full min-w-0 bg-transparent text-sm font-medium tabular-nums text-ink-primary outline-none" />
                   </span>
                 </label>
@@ -179,11 +184,12 @@ export default function RecommendationsPanel({ orderId, items, onFlash, onChange
             <div className="flex items-center gap-2 border-t border-slate-100 bg-slate-50/70 px-5 py-3">
               <div className="min-w-0 text-xs text-ink-tertiary">
                 Customer sees <span className="ml-0.5 text-sm font-semibold tabular-nums text-ink-primary">{money(total)}</span>
-                {(Number(form.qty) || 1) > 1 && <span className="ml-1 tabular-nums">({form.qty} × {money(Number(form.price) || 0)})</span>}
+                {(Number(form.qty) || 1) > 1 && <span className="ml-1 tabular-nums">({form.qty} × {money(price ?? 0)})</span>}
               </div>
               <div className="ml-auto flex gap-2">
                 <button type="button" onClick={() => setForm(null)} className="h-9 px-3.5 rounded-xl text-xs font-semibold text-ink-secondary hover:bg-slate-100">Cancel</button>
-                <button type="button" disabled={busy || !form.title.trim()} onClick={save} className={buttonClass("primary", "md")}>Save draft</button>
+                {price === null && <span id="rec-price-why" role="status" className="self-center text-xs text-rose-600">Type the price like 12.50</span>}
+                <button type="button" disabled={busy || !form.title.trim() || price === null} onClick={save} className={buttonClass("primary", "md")}>Save draft</button>
               </div>
             </div>
           </div>
