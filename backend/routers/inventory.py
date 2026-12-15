@@ -100,7 +100,8 @@ def _ser_part(p: Part, stock: list[StockLevel], image=_FULL_PHOTO) -> dict:
     """`image`: the full photo by default; the list passes a thumbnail (PERF-03)."""
     total_qty = sum(s.qty_available for s in stock if s.part_id == p.id)
     total_res = sum(s.qty_reserved for s in stock if s.part_id == p.id)
-    margin = round((p.sell_price - p.cost_price) / p.sell_price * 100, 1) if p.sell_price else 0
+    from backend.services.margin import unit_margin_pct
+    margin = unit_margin_pct(p.sell_price, p.avg_cost, p.cost_price)
     return {
         "id": p.id, "sku": p.sku, "uom": p.uom, "name": p.name, "brand": p.brand,
         "category": p.category, "category_id": getattr(p, "category_id", None),

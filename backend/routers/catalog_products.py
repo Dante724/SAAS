@@ -233,7 +233,8 @@ def _ser_product(p: Part, qty=0.0, reserved=0.0, variant_count=0, image=_FULL, h
     """`image`: what goes in image_data — the full photo by default; lists pass a small thumbnail
     (and `has_image`) so a catalogue of photos isn't sent whole on every list."""
     img = p.image_data if image is _FULL else image
-    margin = round((p.sell_price - p.avg_cost) / p.avg_cost * 100, 1) if p.avg_cost else None
+    from backend.services.margin import unit_margin_pct
+    margin = unit_margin_pct(p.sell_price, p.avg_cost, p.cost_price)
     return {"id": p.id, "name": p.name, "code": p.code, "sku": p.sku, "mpn": p.mpn, "barcode": p.barcode,
             "barcode_type": p.barcode_type, "brand": p.brand, "category_id": p.category_id,
             "description": p.description, "default_supplier_id": p.default_supplier_id,

@@ -37,6 +37,7 @@ import { type BlockedItem, keptMessage, splitBlocked, writeOffPrompt } from "./a
 import { printHtmlInFrame } from "../../lib/safeHtml";
 import { MoreMenu, inputCls } from "../invoices/billing";
 import { humanize } from "../../lib/humanize";
+import { unitMarginPct } from "../../lib/margin";
 import { fmtDay, fmtServerTime } from "../../lib/serverTime";
 import { productGlyph } from "../sales/SalesPOS";
 import { RowMenu } from "../company/CompanyHub";
@@ -72,10 +73,11 @@ const MERGE_PRODUCTS = "Merge duplicate products", CREATE_POS = "Create purchase
 const bulkBtn = buttonClass("secondary", "sm", "gap-1");
 const bulkDanger = buttonClass("danger", "sm", "gap-1");
 
-// Margin as a percentage: ink when healthy, red only when the part sells below cost.
-export function marginOf(p: Pick<Product, "margin_pct" | "sell_price" | "cost_price">): number | null {
+// Margin as a percentage: ink when healthy, red only when the part sells below cost. The server's
+// figure when it sent one; else the same rule worked out here (lib/margin).
+export function marginOf(p: Pick<Product, "margin_pct" | "sell_price" | "cost_price" | "avg_cost">): number | null {
   if (p.margin_pct != null) return p.margin_pct;
-  return (p.sell_price || 0) > 0 && p.cost_price != null ? Math.round((((p.sell_price || 0) - (p.cost_price || 0)) / (p.sell_price || 1)) * 100) : null;
+  return unitMarginPct(p.sell_price, p.avg_cost, p.cost_price);
 }
 
 // Exception-only stock status: healthy rows show a plain number (returns null),
