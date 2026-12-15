@@ -52,6 +52,8 @@ def stripe_cfg(monkeypatch):
         calls.append((method, path, dict(data or {})))
         if path == "/checkout/sessions":
             return {"id": "cs_test_1", "url": "https://checkout.stripe.test/cs_test_1"}
+        if path.startswith("/checkout/sessions?"):     # open checkout pages: none
+            return {"data": [], "has_more": False}
         if path == "/billing_portal/sessions":
             return {"url": "https://billing.stripe.test/p_1"}
         if path.startswith("/subscriptions/"):
