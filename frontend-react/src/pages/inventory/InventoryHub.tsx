@@ -21,6 +21,7 @@ import { NOT_DRAFT_REASON, isDraftPO, notDraftNote, poMergeBlock } from "./poMer
 import BinsPanel from "./BinsPanel";
 import BinScanField, { ScannedBin } from "../../components/BinScanField";
 import StocktakeDrawer from "./StocktakeDrawer";
+import TransferDrawer, { TRANSFER_STATUS } from "./TransferDrawer";
 import AssetDrawer from "../orders/AssetDrawer";
 import { useTerminology, assetNoun } from "../../lib/useTerminology";
 import { assetStatusTone } from "./statusTone";
@@ -194,6 +195,7 @@ export default function InventoryHub() {
   const [poBusy, setPoBusy] = useState(false);
   const [action, setAction] = useState<null | { kind: "transfer" | "stocktake" | "write-off" | "return" | "conversion" }>(null);
   const [stk, setStk] = useState<null | { id?: string }>(null);
+  const [transferOpen, setTransferOpen] = useState<string | null>(null);   // a transfer's detail: Send / Receive
   const [conv, setConv] = useState(false);
   const [stockMenu, setStockMenu] = useState(false);
   const [navMore, setNavMore] = useState(false);   // Phase 2: overflow menu for secondary tabs
@@ -313,7 +315,7 @@ export default function InventoryHub() {
     postings: [["Date", (r) => dt(r, ["created_at", "date", "posted_at"])], ["Product", (r) => av(r, ["part_name", "part", "product_name"])], ["Type", (r) => lab(r, ["movement_type", "type", "kind"])], ["Qty", (r) => av(r, ["qty", "quantity", "delta"])], ["Note", (r) => av(r, ["note", "reason", "comment"])]],
     reservations: [["Product", (r) => av(r, ["part_name", "part", "product_name"])], ["Qty", (r) => av(r, ["qty", "quantity"])], ["Order", (r) => av(r, ["order_number", "order_id"])], ["Status", (r) => lab(r, ["status", "state"])]],
     conversions: [["Date", (r) => dt(r, ["created_at", "date"])], ["From", (r) => av(r, ["from_name", "source_name", "source", "from"])], ["To", (r) => av(r, ["to_name", "target_name", "target", "to"])], ["Direction", (r) => lab(r, ["direction", "type", "kind"])]],
-    transfers: [["Date", (r) => dt(r, ["created_at", "date"])], ["From", (r) => av(r, ["from_location_name", "from_location", "source"])], ["To", (r) => av(r, ["to_location_name", "to_location", "dest"])], ["Items", (r) => av(r, ["item_count", "lines_count"], String((r?.lines || r?.items || []).length || 0))], ["Status", (r) => lab(r, ["status", "state"])]],
+    transfers: [["Date", (r) => dt(r, ["created_at", "date"])], ["From", (r) => av(r, ["from_location_name", "from_location", "source"])], ["To", (r) => av(r, ["to_location_name", "to_location", "dest"])], ["Items", (r) => av(r, ["item_count", "lines_count"], String((r?.lines || r?.items || []).length || 0))], ["Status", (r) => TRANSFER_STATUS[r?.status] || lab(r, ["status", "state"])]],
     "stock-takes": [["Date", (r) => dt(r, ["created_at", "date", "started_at"])], ["Location", (r) => av(r, ["location_name", "warehouse_name", "warehouse"])],
       ["Covers", (r) => [r?.bin_code ? `Bin ${r.bin_code}` : r?.by_bin ? "Bin by bin" : "Whole location", r?.category_name, r?.blind ? "blind" : null].filter(Boolean).join(" · ")],
       ["Status", (r) => (r?.status === "posted" ? "Posted" : r?.status === "in_progress" ? "Draft" : lab(r, ["status", "state"]))], ["Counted", (r) => `${r?.counted ?? 0} / ${r?.lines ?? 0}`]],
@@ -819,7 +821,7 @@ export default function InventoryHub() {
                   {auditRows[tab] == null && <SkeletonRows cols={8} />}
                   {auditRows[tab]?.length === 0 && <tr><td colSpan={8} className="py-12 px-4"><AuditEmpty tab={tab} title={AUDIT[tab].title} sub={AUDIT[tab].sub} onStart={AUDIT_START[tab]} /></td></tr>}
                   {pageAudit.map((row: any, i: number) => (
-                    <tr key={row?.id || i} {...clickableRow(tab === "stock-takes" && row?.id ? () => setStk({ id: row.id }) : undefined)} className={`hover:bg-blue-50/30 ${tab === "stock-takes" ? "cursor-pointer" : ""}`}>
+                    <tr key={row?.id || i} {...clickableRow(row?.id && tab === "stock-takes" ? () => setStk({ id: row.id }) : row?.id && tab === "transfers" ? () => setTransferOpen(row.id) : undefined)} className={`hover:bg-blue-50/30 ${tab === "stock-takes" || tab === "transfers" ? "cursor-pointer" : ""}`}>
                       {(AUDIT_COLS[tab] || []).map(([h, fn], j) => <td key={h} className={`py-2.5 px-4 ${j === 0 ? "font-semibold text-ink-primary" : ""} ${AUDIT_NUM.has(h) ? "text-right tabular-nums" : ""}`}>{fn(row)}</td>)}
                     </tr>
                   ))}
@@ -862,6 +864,8 @@ export default function InventoryHub() {
       {action && <ActionModal kind={action.kind} products={products || []} preselected={[...psel]}
         onClose={() => setAction(null)}
         onDone={() => { setAction(null); pClear(); setAuditRows((s) => ({ ...s, transfers: undefined as any, "write-offs": undefined as any, returns: undefined as any })); loadProducts(); setTab(action.kind === "transfer" ? "transfers" : action.kind === "return" ? "returns" : "write-offs"); }} />}
+      {transferOpen && <TransferDrawer id={transferOpen} onClose={() => setTransferOpen(null)}
+        onChanged={() => { api.get<any>("/transfers").then((r) => setAuditRows((s) => ({ ...s, transfers: r.items || [] }))).catch(() => { /* the list keeps what it had */ }); loadProducts(); }} />}
       {stk && <StocktakeDrawer id={stk.id} products={products || []}
         onClose={() => setStk(null)}
         onDone={() => { setStk(null); setAuditRows((s) => ({ ...s, "stock-takes": undefined as any })); loadProducts(); setTab("stock-takes"); }} />}
