@@ -93,11 +93,24 @@ def subscription_ended_message() -> str:
     return f"Your Tekly subscription has ended. Please contact Tekly support ({settings.SUPPORT_EMAIL}) to renew."
 
 
-def assert_org_active(org, today=None) -> None:
+def payment_overdue_message() -> str:
+    return ("This shop's Tekly payment is overdue. The owner can pay in Settings → Billing; "
+            "until then the shop is read-only.")
+
+
+def assert_org_active(org, today=None, *, read_only_ok: bool = False) -> None:
     """Suspended orgs, and lapsed ones past their grace (services/org_live, owner decision 7), are
-    locked out of every credential they hold — staff tokens and public-API keys alike."""
+    locked out of every credential they hold — staff tokens and public-API keys alike.
+
+    A shop held for an unpaid Stripe renewal (off_reason "unpaid") is not live, but its staff may
+    still sign in read-only (services/billing.state refuses their writes): staff sign-in and staff
+    tokens pass ``read_only_ok=True``. Every other credential (public-API keys) stays refused."""
     from backend.services.org_live import off_reason
     reason = off_reason(org, today)
+    if reason == "unpaid":
+        if read_only_ok:
+            return
+        raise HTTPException(status_code=403, detail=payment_overdue_message())
     if reason == "suspended":
         # The admin panel can leave the shop a message ("Payment overdue, call us on ..."); without
         # one, the same reply as a disabled person, so it says nothing about which it is.
@@ -188,7 +201,7 @@ async def get_current_employee(
     org = (await db.execute(select(Organisation).where(
         Organisation.id == employee.org_id))).scalar_one_or_none()
     today = platform_today()   # platform-set dates: UTC, not the tenant-controlled timezone
-    assert_org_active(org, today)
+    assert_org_active(org, today, read_only_ok=True)   # an unpaid shop: read-only (below)
     # Subscription: a read-only shop (trial over, cancelled, unpaid) can't write, and Pro
     # routes need Pro — one gate for every staff route (services/billing.py).
     from backend.services.billing import enforce_request
