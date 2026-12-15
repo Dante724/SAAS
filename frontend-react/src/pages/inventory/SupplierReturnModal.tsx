@@ -81,7 +81,7 @@ export default function SupplierReturnModal({ products, preselected, onClose, on
     } catch (e: any) { setErr(e.message || "Couldn't save the return"); setBusy(false); }
   }
 
-  const label = "block text-[11px] font-semibold text-ink-tertiary mb-1";
+  const label = "block text-2xs font-semibold text-ink-tertiary mb-1";
   const sel = "w-full glass-input rounded-xl px-3 py-2 text-xs";
   return (
     <Drawer label="New return to supplier" title="New return to supplier" onClose={onClose}
@@ -131,7 +131,7 @@ export default function SupplierReturnModal({ products, preselected, onClose, on
         <input id="sr-reason" value={f.reason} onChange={(e) => set({ reason: e.target.value })} placeholder="Faulty / wrong item / overstock" className={sel} /></div>
 
       <div>
-        <div className="flex items-center justify-between mb-1"><span className="text-[11px] font-semibold text-ink-tertiary">Products</span>
+        <div className="flex items-center justify-between mb-1"><span className="text-2xs font-semibold text-ink-tertiary">Products</span>
           <button type="button" onClick={() => setLines((ls) => [...ls, { part_id: "", qty: 1, serials: [] }])} className="text-primary text-xs font-semibold flex items-center gap-1"><M n="add" c="text-sm" />Add line</button></div>
         <div className="space-y-2">
           {lines.map((l, i) => (
