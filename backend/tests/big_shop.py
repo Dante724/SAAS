@@ -17,9 +17,28 @@ from datetime import datetime, timedelta
 from sqlalchemy import insert, select, text
 
 from backend.models import (
-    Account, Client, ClientReturn, ClientReturnLine, CreditNote, Employee, EmployeeBalanceLedger,
-    Expense, Invoice, InvoiceLine, InvoiceOrder, Location, Order, OrderLine, OrderStatus, Part, Payment,
-    Refund, Sale, StockLevel, TimeEntry, Transaction,
+    Account,
+    Client,
+    ClientReturn,
+    ClientReturnLine,
+    CreditNote,
+    Employee,
+    EmployeeBalanceLedger,
+    Expense,
+    Invoice,
+    InvoiceLine,
+    InvoiceOrder,
+    Location,
+    Order,
+    OrderLine,
+    OrderStatus,
+    Part,
+    Payment,
+    Refund,
+    Sale,
+    StockLevel,
+    TimeEntry,
+    Transaction,
 )
 
 
@@ -244,14 +263,14 @@ async def seed_big_shop(db, org_id: str, *, jobs: int = 10_000, seed: int = 7,
                                    "amount": -round(total * 0.3, 2), "ref_type": "sale", "ref_id": sid,
                                    "actual_date": when(at, 1), "created_at": when(at, 1), "status": "active"})
     # goods returned at the counter with a cash refund and no job
-    for i in range(60):
+    for _ in range(60):
         rid = uid()
         at = start + timedelta(seconds=rnd.randint(0, 730 * 86400 - 3600))
         R[ClientReturn].append({"id": rid, "org_id": org_id, "location_id": rnd.choice(locs), "created_at": at})
         R[Refund].append({"id": uid(), "org_id": org_id, "return_id": rid, "account_id": acct,
                           "amount": round(rnd.uniform(5, 80), 2), "created_at": at})
     # manual invoices (bill no job), with a costed product line on some
-    for i in range(150):
+    for _ in range(150):
         at = start + timedelta(seconds=rnd.randint(0, 730 * 86400 - 3600))
         sub = round(rnd.uniform(20, 900), 2)
         tx = round(sub * 0.1, 2)

@@ -12,8 +12,7 @@ from typing import Optional
 
 from sqlalchemy import Select, case, func, select, union
 
-from backend.models import (ClientReturn, ClientReturnLine, CreditNote, Invoice, InvoiceOrder, Order,
-                            OrderLine, Payment)
+from backend.models import ClientReturn, ClientReturnLine, CreditNote, Invoice, InvoiceOrder, Order, OrderLine, Payment
 from backend.services import order_money, revenue
 from backend.services.invoicing import VOID_STATUSES
 from backend.services.revenue import MONEY_IN, _dropped_keys, _finish, _ids_cond
