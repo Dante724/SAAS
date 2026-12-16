@@ -1733,9 +1733,9 @@ async def _company_figures(db, oid: str, location_id: Optional[str]) -> dict:
     # listed apart (`unconverted`), never added 1:1. The registry is read only if a till has a
     # currency of its own.
     groups = (await db.execute(
-        select(Account.payment_option == "cash", Account.currency_code,
+        select(Account.payment_option, Account.currency_code,
                func.coalesce(func.sum(Account.balance), 0), ar_q, ap_q).where(*acct)
-        .group_by(Account.payment_option == "cash", Account.currency_code))).all()
+        .group_by(Account.payment_option, Account.currency_code))).all()
     if groups:
         ar, ap = float(groups[0][3] or 0), float(groups[0][4] or 0)
     else:
@@ -1743,11 +1743,11 @@ async def _company_figures(db, oid: str, location_id: Optional[str]) -> dict:
     base, rates = (await _home_rates(db, oid)) if any(g[1] for g in groups) else ("", {})
     cash_bal = cashless_bal = 0.0
     unconverted: dict = {}
-    for is_cash, code, total, _ar, _ap in groups:
+    for option, code, total, _ar, _ap in groups:
         home = _to_home(total, code, base, rates)
         if home is None:
             unconverted[code.upper()] = unconverted.get(code.upper(), 0.0) + float(total or 0)
-        elif is_cash:
+        elif option == "cash":
             cash_bal += float(home)
         else:
             cashless_bal += float(home)
