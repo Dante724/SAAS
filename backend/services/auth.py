@@ -266,7 +266,30 @@ async def assert_perm(db: AsyncSession, employee: Employee, perm_key: str) -> No
     """In-handler variant of require_perm, for permissions that depend on the request
     (e.g. which report is being run)."""
     if not await has_perm(db, employee, perm_key):
-        raise HTTPException(status_code=403, detail=f"Your role does not allow this action ({perm_key})")
+        raise permission_refused(perm_key)
+
+
+def permission_label(perm_key: str) -> str:
+    """The role editor's plain name for a permission code (e.g. "Manage company settings")."""
+    from backend.services.permissions import CATALOG, PENDING_CODES
+    for group in CATALOG.values():
+        for code, label in group:
+            if code == perm_key:
+                return label
+    if perm_key in PENDING_CODES:
+        return PENDING_CODES[perm_key][1]
+    words = perm_key.removeprefix("can_").replace("_", " ").strip()
+    return words[:1].upper() + words[1:]
+
+
+def permission_refused(perm_key: str) -> HTTPException:
+    """QA 12-13 P1: a refusal names the right as the role editor does, never its code. The code
+    rides in a header for API clients and tests."""
+    return HTTPException(
+        status_code=403,
+        detail=f"This needs the \u201c{permission_label(perm_key)}\u201d permission. "
+               "Ask the owner to add it to your role.",
+        headers={"X-Missing-Permission": perm_key})
 
 
 def require_perm(perm_key: str):

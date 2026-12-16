@@ -211,7 +211,7 @@ async def test_my_earnings_needs_own_compensation_too(client, db):
     assert role["permissions"]["can_view_own_payroll"] is True
     _, T = await _person(client, H, "Ned", role["id"])
     r = await client.get("/api/payroll/me", headers=T)
-    assert r.status_code == 403 and "can_view_own_compensation" in r.text
+    assert r.status_code == 403 and r.headers.get("x-missing-permission") == "can_view_own_compensation"
 
 
 def test_migration_grants_own_payroll_only_with_own_compensation(tmp_path):

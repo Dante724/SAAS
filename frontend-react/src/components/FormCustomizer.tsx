@@ -42,9 +42,11 @@ export default function FormCustomizer({ form, typeId, title }: { form: FormKey;
   const [dragOver, setDragOver] = useState<number | null>(null);
   const q = form === "order" ? `form=order&type_id=${typeId}` : `form=${form}`;
 
+  // QA 12-13 bug 17: a job form belongs to a job type. With none there is nothing to load or add to.
+  const noType = form === "order" && !typeId;
   const load = () => api.get<{ items: Item[]; suggestions: Sugg[] }>(`/forms/layout?${q}`)
     .then((r) => { setItems(r.items || []); setSugg(r.suggestions || []); }).catch(() => setItems([]));
-  useEffect(() => { setItems(null); setSel(null); setAddAt(null); load(); /* eslint-disable-next-line */ }, [form, typeId]);
+  useEffect(() => { setItems(null); setSel(null); setAddAt(null); if (!noType) load(); /* eslint-disable-next-line */ }, [form, typeId]);
   useEffect(() => { api.get<any>("/directories").then((r) => setDirs(r.items || [])).catch(loadFailed("lists")); }, []);
 
   async function persist(next: Item[]) {
@@ -72,6 +74,7 @@ export default function FormCustomizer({ form, typeId, title }: { form: FormKey;
   }
 
   async function createField(label: string, field_type: string, options: string[] = [], at = items?.length ?? 0) {
+    if (noType) return;
     const url = form === "order" ? `/forms/types/${typeId}/fields` : "/forms/entity-fields";
     const body: any = { field_label: label, field_type, options, required: false };
     if (form !== "order") body.entity_type = form;
@@ -100,6 +103,12 @@ export default function FormCustomizer({ form, typeId, title }: { form: FormKey;
   const selected = useMemo(() => (items || []).find((i) => i.ref === sel) || null, [items, sel]);
   const hidden = (items || []).filter((i) => !i.visible);
 
+  if (noType) return (
+    <div className="rounded-2xl border border-slate-200 bg-white p-6">
+      <div className="text-sm font-semibold text-ink-primary">Create a job type first</div>
+      <p className="mt-1 text-xs text-ink-tertiary">Each job type has its own form. Add one with “New job type”, then add fields to it here.</p>
+    </div>
+  );
   if (items === null) return <div className="p-6 text-sm text-ink-tertiary">Loading form…</div>;
 
   const addSlot = (at: number) => addAt === at ? (

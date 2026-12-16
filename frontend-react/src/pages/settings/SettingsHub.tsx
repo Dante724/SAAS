@@ -329,8 +329,14 @@ export default function SettingsHub() {
       const seat = extraSeatPrompt(me);
       if (seat && !(await confirmDialog(seat, { confirmLabel: "Send invite" }))) return;
     }
-    if (id && cfg.upd) { if (cfg.updMethod === "patch") await api.patch(cfg.upd(id), v); else await api.put(cfg.upd(id), v); } else await api.post(cfg.create, v);
-    flash("Saved"); setEditing(null); cfg.reload();
+    let res: any = null;
+    if (id && cfg.upd) { if (cfg.updMethod === "patch") await api.patch(cfg.upd(id), v); else await api.put(cfg.upd(id), v); } else res = await api.post(cfg.create, v);
+    setEditing(null); cfg.reload();
+    if (editing.sec === "invites" && res && res.emailed === false) {
+      if (await offerInviteLink(res, v?.email || "")) flash("Invite link copied");
+      return;
+    }
+    flash(editing.sec === "invites" ? "Invite emailed" : "Saved");
   }
 
   // A refusal throws; General shows the server's sentence inline in its Save bar (no toast).
@@ -1125,18 +1131,39 @@ function ToggleRow({ label, on, onToggle }: { label: string; on: boolean; onTogg
   );
 }
 
+/* QA 12-13 bug 20: when no email went out (no email provider), the server returns the invite link
+   once. Offer it to the inviter to send themselves. Returns true when the link was copied. */
+export async function offerInviteLink(res: { emailed?: boolean; invite_url?: string } | null, email: string): Promise<boolean> {
+  if (!res || res.emailed !== false || !res.invite_url) return false;
+  const url = /^https?:\/\//i.test(res.invite_url) ? res.invite_url : `${window.location.origin}${res.invite_url}`;
+  const ok = await confirmDialog(
+    `We couldn't email the invite to ${email || "your teammate"}, because no email service is set up. Copy the invite link and send it to them yourself. It works once and expires in 7 days.`,
+    { title: "Invite not emailed", confirmLabel: "Copy invite link", cancelLabel: "Close" });
+  if (!ok) return false;
+  try { await navigator.clipboard.writeText(url); return true; }
+  catch { await alertDialog(`Copy this link and send it to them:\n\n${url}`, "Invite link"); return false; }
+}
+
 /* ── Customer feedback settings → /feedback/settings ({settings} wrapper, SettingsIn) ── */
-function FeedbackSettingsEditor() {
+// QA 12-13 bug 19: a request is created when a job moves into the status picked here; with none
+// picked nothing is ever sent, so turning requests on needs a status.
+export function FeedbackSettingsEditor() {
   const [c, setC] = useState<any>(null); const [savedC, setSavedC] = useState<any>(null);
   const [busy, setBusy] = useState(false); const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [statuses, setStatuses] = useState<{ id: string; name: string; is_terminal?: boolean }[]>([]);
   useEffect(() => {
     api.get<any>("/feedback/settings")
       .then((r) => { const v = r.settings || { system: "five_point", heading: "How did we do?", question: "How would you rate your experience?", clarify_question: "Tell us more", active: false }; setC(v); setSavedC(v); })
       .catch(() => { setC({}); setSavedC({}); });
+    api.get<any>("/statuses?record_type=work_order").then((r) => setStatuses(r.items || r || [])).catch(loadFailed("statuses"));
   }, []);
   const set = (k: string, v: any) => { setC((s: any) => ({ ...s, [k]: v })); setMsg(null); };
   const dirty = JSON.stringify(c) !== JSON.stringify(savedC);
+  const noTrigger = !!c?.active && !c?.trigger_status_id;
+  // Finished statuses first: that is when a customer can rate the job.
+  const ordered = [...statuses.filter((s) => s.is_terminal), ...statuses.filter((s) => !s.is_terminal)];
   async function save() {
+    if (noTrigger) { setMsg({ ok: false, text: "Pick the status that sends the request" }); return; }
     setBusy(true);
     try {
       await api.put("/feedback/settings", { system: c.system || "five_point", trigger_status_id: c.trigger_status_id || null, heading: c.heading || "How did we do?", subheading: c.subheading || null, question: c.question || "How would you rate your experience?", clarify_question: c.clarify_question || "Tell us more", bands: c.bands || {}, active: !!c.active, google_review_url: c.google_review_url || null });
@@ -1152,6 +1179,13 @@ function FeedbackSettingsEditor() {
           <SettingGroup title="When to ask">
             <SettingRow label="Ask for feedback" help="Send a short rating request after a work order closes.">
               <Switch on={!!c.active} onChange={(v) => set("active", v)} label="Ask customers for feedback after a work order closes" />
+            </SettingRow>
+            <SettingRow label="Send it when the job reaches" htmlFor="fb-trigger" dim={!c.active}
+              help={noTrigger ? "No request is sent until you pick a status." : "Usually the status the customer collects the job in."}>
+              <TeklySelect id="fb-trigger" value={c.trigger_status_id || ""} onChange={(e) => set("trigger_status_id", e.target.value || null)} className={inp}>
+                <option value="">Pick a status</option>
+                {ordered.map((st) => <option key={st.id} value={st.id}>{st.name}</option>)}
+              </TeklySelect>
             </SettingRow>
             <SettingRow label="Rating system" htmlFor="fb-system" dim={!c.active}>
               <TeklySelect id="fb-system" value={c.system || "five_point"} onChange={(e) => set("system", e.target.value)} className={inp}>{[["five_point", "5-point stars"], ["like", "Like / dislike"], ["nps", "NPS (0–10)"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</TeklySelect>

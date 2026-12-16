@@ -48,3 +48,22 @@ describe("whenText", () => {
     expect(whenText("")).toBe("—");
   });
 });
+
+// QA 12-13 P5: Export was grey with no reason when there was nothing to export.
+describe("All changes export", () => {
+  it("says why Export is grey when the dates have no changes", async () => {
+    get.mockImplementation(async (path: string) => (path.startsWith("/reports/run/activity_log") ? { columns: RUN.columns, rows: [] } : []));
+    render(<AllChanges />);
+    const btn = await screen.findByRole("button", { name: /export/i });
+    await vi.waitFor(() => expect(btn).toHaveAttribute("title", "No changes in these dates to export"));
+    expect(btn).toBeDisabled();
+  });
+
+  it("has no reason once there are changes to export", async () => {
+    render(<AllChanges />);
+    await screen.findByText("Status changed: diagnosed → ready");
+    const btn = screen.getByRole("button", { name: /export/i });
+    expect(btn).toBeEnabled();
+    expect(btn).not.toHaveAttribute("title");
+  });
+});

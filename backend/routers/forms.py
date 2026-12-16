@@ -349,11 +349,27 @@ async def sync_order_field_upsells(db, org_id: str, order, actor=None) -> None:
 
 # ── Work order types ─────────────────────────
 
+DEFAULT_TYPE_NAME = "Repair"
+
+
+async def ensure_default_type(db, org_id: str) -> None:
+    """QA 12-13 bug 17: a shop that has never had a job type gets one, so its job form has
+    somewhere to add fields. Only when the shop has no type at all, active or deleted: a shop
+    that deleted its types keeps them deleted."""
+    if (await db.execute(select(WorkOrderType.id).where(WorkOrderType.org_id == org_id).limit(1))).first():
+        return
+    initial = await _valid_initial_status(db, org_id, None)
+    db.add(WorkOrderType(org_id=org_id, name=DEFAULT_TYPE_NAME, initial_status=initial,
+                         is_default=True, sort_order=0))
+    await db.commit()
+
+
 @router.get("/types")
 async def list_types(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
+    await ensure_default_type(db, current.org_id)
     result = await db.execute(
         select(WorkOrderType)
         .where(WorkOrderType.org_id == current.org_id, WorkOrderType.active == True)  # noqa: E712
