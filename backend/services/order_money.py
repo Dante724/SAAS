@@ -96,21 +96,28 @@ async def resync_write_off(db: AsyncSession, order: Order, actor_id: str | None 
                                       ref_type="order", ref_id=order.id, created_by_id=actor_id)
 
 
-def invoice_job_shares(org_id: Optional[str] = None):
+def invoice_job_shares(org_id: Optional[str] = None, only=None):
     """Subquery of (invoice_id, order_id, share): each job an invoice bills (its links plus the
     primary order_id) and its share of that invoice — by job total, equal shares when the totals
     are 0, the whole invoice for a single job. The one rule for splitting an invoice's credit
     notes between its jobs (`credited`, `balances_due`, and the reports in services/revenue).
     `org_id` keeps both branches to that shop's invoices (PERF-08: `invoice_orders` has no
-    org_id, and the unscoped link branch read every shop's links on every revenue query)."""
+    org_id, and the unscoped link branch read every shop's links on every revenue query).
+    `only`: an SQL condition on Invoice keeping just the invoices the caller needs (those with a
+    credit note, say). An invoice's shares depend only on its own jobs, so they are the same with or
+    without it; it spares splitting every invoice the shop ever wrote when a handful are needed."""
     from sqlalchemy import case, union
     from backend.models import InvoiceOrder
     links = select(InvoiceOrder.invoice_id.label("invoice_id"), InvoiceOrder.order_id.label("order_id"))
     primary = (select(Invoice.id.label("invoice_id"), Invoice.order_id.label("order_id"))
                .where(Invoice.order_id.isnot(None)))
+    if org_id is not None or only is not None:
+        links = links.join(Invoice, Invoice.id == InvoiceOrder.invoice_id)
     if org_id is not None:
-        links = links.join(Invoice, Invoice.id == InvoiceOrder.invoice_id).where(Invoice.org_id == org_id)
+        links = links.where(Invoice.org_id == org_id)
         primary = primary.where(Invoice.org_id == org_id)
+    if only is not None:
+        links, primary = links.where(only), primary.where(only)
     inv_jobs = union(links, primary).subquery()
     whole = (select(inv_jobs.c.invoice_id, func.sum(func.coalesce(Order.total, 0)).label("whole"),
                     func.count().label("n"))
@@ -123,14 +130,25 @@ def invoice_job_shares(org_id: Optional[str] = None):
             .join(Order, Order.id == inv_jobs.c.order_id).subquery())
 
 
+def with_credit_note(org_id: str):
+    """SQL condition on Invoice: it has an issued credit note of this shop (the only invoices whose
+    shares the revenue figures read). The shop's notes are read once per statement (a correlated
+    EXISTS made SQLite read them all again for every invoice)."""
+    from backend.models import CreditNote
+    return Invoice.id.in_(select(CreditNote.invoice_id).where(
+        CreditNote.org_id == org_id, CreditNote.status == "issued", CreditNote.invoice_id.isnot(None)))
+
+
 def balances_due(org_id: str):
     """`balance_due` for every order of a shop in one query: a subquery of (order_id, owed). Same
     rules (total − what was written off when the job was dropped − payments net of refunds −
     credit notes, an invoice billing several orders sharing its credit by order total, never
     below 0), so reports agree with the job screen."""
-    from sqlalchemy import case
+    from sqlalchemy import case, literal_column
     void = ("void", "voided", "cancelled", "canceled")
-    sh = invoice_job_shares(org_id=org_id)
+    # only the invoices with something credited are split (the status check is below); inline 0, so
+    # the shares add no bound parameter (test_launch_b8_scale)
+    sh = invoice_job_shares(org_id=org_id, only=Invoice.credited > literal_column("0"))
     credit = (select(sh.c.order_id, func.sum(Invoice.credited * sh.c.share).label("credited"))
               .join(Invoice, Invoice.id == sh.c.invoice_id)
               .where(Invoice.org_id == org_id, Invoice.credited > 0, Invoice.status.notin_(void))

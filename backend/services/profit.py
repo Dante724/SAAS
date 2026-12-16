@@ -43,14 +43,23 @@ FIELDS = ("revenue", "tax", "cogs", "labour_cost", "commission", "profit", "writ
 dropped_keys = money_rules.dropped_keys
 
 
-async def job_figures(db: AsyncSession, org_id: str, orders, dropped: Optional[set[str]] = None) -> dict[str, dict]:
+async def job_figures(db: AsyncSession, org_id: str, orders, dropped: Optional[set[str]] = None, *,
+                      base: Optional[dict] = None) -> dict[str, dict]:
     """{order_id: figures} for these jobs (all of the same org): a list of orders, or a SELECT of
-    order ids (the sums then run in the database, with no per-job parameters)."""
+    order ids (the sums then run in the database, with no per-job parameters). `base`: a dict that
+    gets services/revenue.job_figures' own figures for the same jobs (net sales reuses them)."""
     if not isinstance(orders, Select) and not orders:
         return {}
     if dropped is None:
         dropped = await dropped_keys(db, org_id)
-    base = await money_rules.job_figures(db, orders, dropped)
+    rev = await money_rules.job_figures(db, orders, dropped)
+    if base is not None:
+        base.update(rev)
+    base = rev
+    # the jobs just read, rather than their SELECT again (services/revenue.resolved_ids)
+    orders = money_rules.resolved_ids(db, orders, list(base))
+    if not isinstance(orders, Select) and not orders:
+        return {}
     cond = money_rules._ids_cond
 
     labour: dict = {}
@@ -159,19 +168,27 @@ async def sales_with_figures(db, org_id: str, df: datetime, dt: datetime, **flt)
     return [(s, sale_figures(s, back.get(s.id))) for s in sales]
 
 
+# What a row of Total profit reads of a job (whole Order rows cost ~10x as much to load).
+_JOB_COLS = (Order.id, Order.order_number, Order.location_id, Order.assigned_to_id, Order.client_id,
+             Order.type_id, Order.status, Order.cancel_reason)
+
+
 async def _period(db, org_id, df, dt, **flt) -> tuple[dict, dict, list]:
     """(buckets, totals, rows) for one period: the jobs earned in it (services/revenue's date rule,
     dropped jobs included), counter sales, and the row that reconciles them to net sales."""
     dropped = await dropped_keys(db, org_id)
     eq = await money_rules.earned_jobs_query(db, org_id, df, dt, flt.get("location_id"), include_dropped=True,
                                              technician_id=flt.get("technician_id"),
-                                             allowed_locations=flt.get("allowed_locations"), with_date=True)
+                                             allowed_locations=flt.get("allowed_locations"), with_date=True,
+                                             cols=_JOB_COLS)
     jobs = (await db.execute(eq)).all()
-    figs = await job_figures(db, org_id, eq.with_only_columns(Order.id), dropped)   # sums in SQL, no id list
+    base: dict = {}
+    figs = await job_figures(db, org_id, eq.with_only_columns(Order.id), dropped, base=base)   # sums in SQL
     sales = await sales_with_figures(db, org_id, df, dt, **flt)
     buckets = {"jobs": _zero(), "dropped": _zero(), "sales": _zero(), "other": _zero()}
     rows = []
-    for o, earned_at in jobs:
+    for o in jobs:
+        earned_at = o.earned_at
         f = figs[o.id]
         kind = "dropped" if f["dropped"] else "job"
         _add(buckets["dropped" if f["dropped"] else "jobs"], f)
@@ -184,7 +201,7 @@ async def _period(db, org_id, df, dt, **flt) -> tuple[dict, dict, list]:
         rows.append({"kind": "sale", "id": s.id, "number": s.sale_number, "date": s.created_at.isoformat(),
                      "location_id": s.location_id, "employee_id": s.seller_id, "client_id": s.client_id,
                      "type_id": None, "status": None, "reason": None, **_pick(f)})
-    other = await _reconciling(db, org_id, df, dt, rows, **flt)
+    other = await _reconciling(db, org_id, df, dt, rows, earned=base, **flt)
     if other:
         _add(buckets["other"], other)
         # dated at the period's end, but never after today (an open "to" runs to tomorrow)
@@ -203,7 +220,7 @@ async def _period(db, org_id, df, dt, **flt) -> tuple[dict, dict, list]:
 
 
 async def _reconciling(db, org_id, df, dt, rows, *, location_id=None, technician_id=None,
-                       allowed_locations=None) -> Optional[dict]:
+                       allowed_locations=None, earned: Optional[dict] = None) -> Optional[dict]:
     """What net sales has that the rows don't (see the module docstring), or None when they agree.
     Net sales has no per-technician split, so a technician filter shows the rows alone."""
     if technician_id:
@@ -212,9 +229,12 @@ async def _reconciling(db, org_id, df, dt, rows, *, location_id=None, technician
         scopes = [location_id]
     else:
         scopes = list(allowed_locations)
+    # The rows' jobs are net sales' own earned jobs when no other filter narrowed them: their
+    # figures (`earned`) are passed on instead of being worked out again.
+    same_jobs = earned if allowed_locations is None else None
     rev = tax = cogs = 0.0
     for loc in scopes:
-        ns = await money_rules.net_sales(db, org_id, df, dt, loc)
+        ns = await money_rules.net_sales(db, org_id, df, dt, loc, earned=same_jobs)
         rev, tax, cogs = rev + ns["revenue"], tax + ns["tax"], cogs + ns["cogs"]
     rev = q2(rev - sum(r["revenue"] for r in rows))
     tax = q2(tax - sum(r["tax"] for r in rows))
