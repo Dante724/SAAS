@@ -1657,6 +1657,7 @@ async def appointment_days(slug: str, response: Response, start: Optional[str] =
     days = max(1, min(days, 62))
     dur = await _service_duration(db, org, service_id)
 
+    pool = await _bs.bookable_staff(db, org, service_id)   # once, not per day
     out = []
     for i in range(days):
         d = first + timedelta(days=i)
@@ -1664,7 +1665,7 @@ async def appointment_days(slug: str, response: Response, start: Optional[str] =
             out.append({"date": d.isoformat(), "open": False, "free": 0})
             continue
         busy = await _busy_windows(db, org, location, d, employee_id)
-        staff_busy = await _bs.auto_pick_busy(db, org, d, employee_id, service_id)
+        staff_busy = await _bs.auto_pick_busy(db, org, d, employee_id, service_id, pool)
         s = _day_slots(org, location, d, busy, dur, now, staff_busy)
         out.append({"date": d.isoformat(), "open": bool(s), "free": len(s or [])})
     return {"days": out, "window_days": window_days,

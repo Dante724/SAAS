@@ -397,22 +397,25 @@ async def _ensure_defaults(db: AsyncSession, org_id: str):
     existing = {(t.name or "").lower() for t in rows}
     types = {t.doc_type for t in rows}
     added = False
-    # A job's Print menu needs a Work order and an Invoice. These two are seeded by type, not name:
-    # a shop that already has its own layout of that kind (any name, even removed) gets nothing more.
+    # A job's Print menu needs a Work order and an Invoice; a shop that already has its own layout of
+    # that kind (any name, even removed) gets nothing more. Both are job layouts (doc_type
+    # "work_order"): an "invoice"-type layout is also offered on the Invoices page, where only
+    # {Invoice ...} variables are filled, so a job-based one would print raw {Order ...} text there.
     from backend.services.ai import DOC_PRESETS, _assemble
     job_line = ('<p><strong>Work order {Order Number}</strong> · {Order Created Date}<br/>'
                 'Problem: {Order Complaint}</p>')
-    for doc_type, name, preset, lead in (
-            ("work_order", "Work order", "work_order_full", job_line),
-            ("invoice", "Invoice", "invoice_detailed",
-             '<h2 style="margin:8px 0 0">Invoice</h2><p>Work order {Order Number} · {Today Date}</p>')):
-        if doc_type not in types:
-            # Printed from a job, which may not be invoiced yet: the shop's own header, never
-            # {Invoice Number}/{Invoice Due Date}, which would print as raw text there.
-            blocks = ["header"] + [b for b in DOC_PRESETS[preset]["blocks"] if b not in ("header", "invoice_header")]
-            body = _assemble(blocks[:1]) + lead + _assemble(blocks[1:])
-            db.add(DocumentTemplate(org_id=org_id, name=name, doc_type=doc_type, body_html=body, page_size="a4"))
-            added = True
+    seeds = []
+    if "work_order" not in types and "work order" not in existing:
+        seeds.append(("Work order", "work_order_full", job_line))
+    if "invoice" not in types and "invoice" not in existing:
+        seeds.append(("Invoice", "invoice_detailed",
+                      '<h2 style="margin:8px 0 0">Invoice</h2><p>Work order {Order Number} · {Today Date}</p>'))
+    for name, preset, lead in seeds:
+        # The shop's own header, never {Invoice Number}/{Invoice Due Date}: a job may not be invoiced yet.
+        blocks = ["header"] + [b for b in DOC_PRESETS[preset]["blocks"] if b not in ("header", "invoice_header")]
+        body = _assemble(blocks[:1]) + lead + _assemble(blocks[1:])
+        db.add(DocumentTemplate(org_id=org_id, name=name, doc_type="work_order", body_html=body, page_size="a4"))
+        added = True
     if "estimate" not in existing:
         db.add(DocumentTemplate(org_id=org_id, name="Estimate", doc_type="estimate",
                                 body_html=DEFAULT_ESTIMATE_HTML, is_default=True, page_size="a4"))

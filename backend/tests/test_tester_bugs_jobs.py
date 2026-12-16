@@ -38,18 +38,19 @@ async def test_a_new_shop_can_print_a_work_order_and_invoice_from_a_job(client, 
     """Bug 8: a new shop's job offered only Estimate, Sales receipt and labels, with no Work order or Invoice."""
     o = await _job(client, tenant)
     items = (await client.get(f"/api/documents/templates?order_id={o['id']}", headers=tenant)).json()["items"]
-    by_type = {t["doc_type"]: t for t in items}
-    assert "work_order" in by_type and "invoice" in by_type, sorted(by_type)
-    for kind in ("work_order", "invoice"):
-        r = await client.get(f"/api/documents/render/{o['id']}/{by_type[kind]['id']}", headers=tenant)
-        assert r.status_code == 200, (kind, r.text[:300])
-        assert o["order_number"] in r.text, kind
-        assert "{" not in r.json()["html"].split("</style>")[-1], kind   # no unfilled {Variable}
+    by_name = {t["name"]: t for t in items}
+    assert "Work order" in by_name and "Invoice" in by_name, sorted(by_name)
+    for name in ("Work order", "Invoice"):
+        r = await client.get(f"/api/documents/render/{o['id']}/{by_name[name]['id']}", headers=tenant)
+        assert r.status_code == 200, (name, r.text[:300])
+        assert o["order_number"] in r.text, name
+        assert "{" not in r.json()["html"].split("</style>")[-1], name   # no unfilled {Variable}
 
-    # Seeding is by type and runs once: listing again adds nothing.
+    # Seeding runs once: listing again adds nothing. Both are job layouts, so the Invoices page
+    # (which fills only {Invoice ...} variables) isn't offered a job-based "Invoice".
     again = (await client.get("/api/documents/templates", headers=tenant)).json()["items"]
-    assert sum(t["doc_type"] == "work_order" for t in again) == 1
-    assert sum(t["doc_type"] == "invoice" for t in again) == 1
+    assert sorted(t["name"] for t in again if t["doc_type"] == "work_order") == ["Invoice", "Work order"]
+    assert not [t for t in again if t["doc_type"] == "invoice"]
 
 
 @pytest.mark.asyncio
@@ -152,3 +153,37 @@ async def test_a_brand_and_model_learned_by_another_request_meanwhile_are_reused
     n_m = (await db.execute(select(func.count()).select_from(AssetModel).where(
         AssetModel.org_id == org_id, AssetModel.name == "Z1"))).scalar()
     assert (n_b, n_m) == (1, 1)
+
+
+@pytest.mark.asyncio
+async def test_a_model_learned_by_another_request_meanwhile_is_reused(db, tenant, monkeypatch):
+    """Bug 25, the model half: the brand is known, and another request adds the same new model
+    between this request's model lookup and its insert (uq_asset_model_name)."""
+    from sqlalchemy import func, insert, select
+
+    from backend.models import AssetBrand, AssetModel, Organisation
+    from backend.services import asset_catalog as ac
+    org_id = (await db.execute(select(Organisation.id))).scalars().first()
+    tk = ac.I.normalize_template_key(None)
+    await ac.canonical(db, org_id, None, "Quxel", None)     # the brand already exists
+    await db.commit()
+    bid = (await db.execute(select(AssetBrand.id).where(
+        AssetBrand.org_id == org_id, AssetBrand.name == "Quxel"))).scalar_one()
+
+    real_execute = db.execute
+    calls = {"n": 0}
+
+    async def execute_while_another_request_learns_it(stmt, *a, **k):
+        res = await real_execute(stmt, *a, **k)
+        calls["n"] += 1
+        if calls["n"] == 3:   # brand lookup, brand check, model lookup: all done, model not found
+            await real_execute(insert(AssetModel).values(id="other-request-model-2", org_id=org_id,
+                                                         template_key=tk, brand_id=bid, name="Q9", is_system=False))
+        return res
+
+    monkeypatch.setattr(db, "execute", execute_while_another_request_learns_it)
+    assert await ac.canonical(db, org_id, None, "Quxel", "Q9") == ("Quxel", "Q9")
+    monkeypatch.setattr(db, "execute", real_execute)
+    await db.commit()
+    assert (await db.execute(select(func.count()).select_from(AssetModel).where(
+        AssetModel.org_id == org_id, AssetModel.name == "Q9"))).scalar() == 1

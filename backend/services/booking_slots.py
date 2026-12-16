@@ -214,9 +214,13 @@ async def bookable_staff(db, org, service_id: Optional[str] = None) -> list:
     return ids
 
 
-async def auto_pick_busy(db, org, day: date, employee_id: Optional[str], service_id: Optional[str]):
+async def auto_pick_busy(db, org, day: date, employee_id: Optional[str], service_id: Optional[str],
+                         pool: Optional[list] = None):
     """Busy windows per bookable staff member when the booking will pick one itself (the customer
-    chose no one and the shop assigns appointments to staff), else None (no per-staff limit)."""
+    chose no one and the shop assigns appointments to staff), else None (no per-staff limit).
+    `pool` is `bookable_staff`, when the caller already has it (the calendar asks for many days)."""
     if employee_id or not getattr(org, "book_show_employee_step", True):
         return None
-    return await employee_busy(db, org.id, day, await bookable_staff(db, org, service_id))
+    if pool is None:
+        pool = await bookable_staff(db, org, service_id)
+    return await employee_busy(db, org.id, day, pool)
