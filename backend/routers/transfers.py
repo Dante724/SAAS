@@ -364,7 +364,7 @@ async def create_transfer(
                                  serial_ids=[u.id for u in units] or None))
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "transfer", t.id,
-                           f"Transfer {t.transfer_number} drafted ({len(data.lines)} line(s))")
+                           f"Transfer {t.transfer_number} drafted ({len(data.lines)} line(s))", by=current)
     await db.commit()
     return {"id": t.id, "transfer_number": t.transfer_number, "status": t.status}
 
@@ -460,7 +460,7 @@ async def change_status(
                                      ref_type="transfer_cancel", ref_id=t.id))
         from backend.routers.feed import log_system_event
         await log_system_event(db, current.org_id, "transfer", t.id,
-                               f"Transfer {t.transfer_number} canceled")
+                               f"Transfer {t.transfer_number} canceled", by=current)
         await db.commit()
         return {"ok": True, "status": t.status}
 
@@ -562,7 +562,7 @@ async def change_status(
 
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "transfer", t.id,
-                           f"Transfer {t.transfer_number}: {new.replace('_', ' ')}")
+                           f"Transfer {t.transfer_number}: {new.replace('_', ' ')}", by=current)
     await db.commit()
     return {"ok": True, "status": t.status}
 
