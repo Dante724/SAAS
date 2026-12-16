@@ -123,6 +123,16 @@ class Watchdog:
                       f"The process was stopped so the run fails instead of hanging. ===\n")
             out.flush()
             faulthandler.dump_traceback(file=out, all_threads=True)   # every thread's stack
+            _cmd = os.environ.get("TEST_HANG_DUMP_CMD")   # DIAGNOSTIC ONLY (not for merge)
+            if _cmd:
+                import subprocess
+                try:
+                    r = subprocess.run(_cmd.replace("{pid}", str(os.getpid())), shell=True,
+                                       capture_output=True, text=True, timeout=180)
+                    out.write("--- native dump ---\n" + r.stdout + r.stderr + "\n")
+                except Exception as e:  # noqa: BLE001
+                    out.write(f"(native dump failed: {e})\n")
+                out.flush()
             loop = self.loop
             if loop is not None:   # an await-hang shows only the loop above: show where each task waits
                 try:
