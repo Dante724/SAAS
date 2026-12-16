@@ -15,8 +15,8 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4]
-        cov: [on, off]
-        rep: [1, 2]
+        cov: [on]
+        rep: [1, 2, 3, 4, 5]
     env:
       ENVIRONMENT: test
       SEED_DEMO: "false"
