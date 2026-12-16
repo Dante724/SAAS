@@ -111,3 +111,44 @@ async def test_booking_a_time_one_staff_member_holds_goes_to_another(client, ten
     days = (await client.get(f"/api/public/appointment/{org.id}/days?start={d}&days=1")).json()["days"]
     assert days[0]["free"] == len(slots)
     assert (await _book(client, org, d, t, 3)).status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_a_brand_and_model_learned_by_another_request_meanwhile_are_reused(db, tenant, monkeypatch):
+    """Bug 25: two of a new shop's first jobs for the same new brand, created at once, both saw the
+    brand missing and both inserted it; the loser failed with 409 on the unique index. Here the
+    other request's rows land between this request's check and its insert."""
+    from sqlalchemy import func, select
+
+    from backend.models import AssetBrand, AssetModel, Organisation
+    from backend.services import asset_catalog as ac
+    org_id = (await db.execute(select(Organisation.id))).scalars().first()
+    tk = ac.I.normalize_template_key(None)
+
+    from sqlalchemy import insert
+    real_execute = db.execute
+    calls = {"n": 0}
+
+    async def execute_while_another_request_learns_it(stmt, *a, **k):
+        res = await real_execute(stmt, *a, **k)
+        calls["n"] += 1
+        if calls["n"] == 2:
+            # This request has just looked twice and found no "Zorbix". The other request now
+            # writes the same brand and model before this one inserts.
+            bid = "other-request-brand"
+            await real_execute(insert(AssetBrand).values(id=bid, org_id=org_id, template_key=tk,
+                                                         asset_group_id=None, name="Zorbix", is_system=False))
+            await real_execute(insert(AssetModel).values(id="other-request-model", org_id=org_id,
+                                                         template_key=tk, brand_id=bid, name="Z1", is_system=False))
+        return res
+
+    monkeypatch.setattr(db, "execute", execute_while_another_request_learns_it)
+    brand, model = await ac.canonical(db, org_id, None, "Zorbix", "Z1")
+    monkeypatch.setattr(db, "execute", real_execute)
+    await db.commit()
+    assert (brand, model) == ("Zorbix", "Z1")
+    n_b = (await db.execute(select(func.count()).select_from(AssetBrand).where(
+        AssetBrand.org_id == org_id, AssetBrand.name == "Zorbix"))).scalar()
+    n_m = (await db.execute(select(func.count()).select_from(AssetModel).where(
+        AssetModel.org_id == org_id, AssetModel.name == "Z1"))).scalar()
+    assert (n_b, n_m) == (1, 1)
