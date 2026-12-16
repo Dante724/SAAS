@@ -11,6 +11,9 @@ import { hueText, tint } from "../../lib/tint";
 import { clickableRow } from "../../lib/clickable";
 import { theadRowClass } from "../../components/Table";
 import { TeamNoteEntry } from "../../components/TeamNotes";
+import { newKey } from "../../go/lib/photos";
+import { needsPermission } from "../../components/permissionText";
+import { buttonClass } from "../../components/Button";
 
 export type ChatStatus = "new" | "reply_needed" | "replied" | "completed";
 type Thread = { id: string; channel?: string; contact_phone?: string; contact_name?: string; client_name?: string; last_body?: string; last_message_at?: string; order_id?: string | null; status?: ChatStatus; is_spam?: boolean };
@@ -36,6 +39,11 @@ const EMPTY: Record<Tab, string> = {
   replied: "No replied conversations.", completed: "No completed conversations.", spam: "Spam is empty.",
 };
 const fmt = (iso?: string) => fmtServerTime(iso);
+// QA 12-13 bug 18: with no provider for the channel the server keeps the reply as not delivered.
+const NOT_DELIVERED = "Not delivered: no texting service is set up (Settings › Integrations)";
+const msgStatus = (s?: string) => (s === "not_delivered" ? NOT_DELIVERED : s ? humanize(s) : "");
+const NO_NEW_CHAT = needsPermission("Reply to customers from the inbox", "New chat");
+const NEW_CHANNELS: [string, string][] = [["sms", "SMS"], ["whatsapp", "WhatsApp"]];
 const fieldCls = "glass-input rounded-xl px-3 py-2 text-sm text-ink-primary";
 
 function Pill({ hue, children }: { hue: string; children: React.ReactNode }) {
@@ -56,6 +64,12 @@ function shortReply(q: string, max = 34) {
 export default function ChatsHub() {
   const { can } = useMe();
   const canManage = can("can_manage_chats");
+  const canReply = can("can_reply_customer");
+  // W6: start a conversation (POST /chats/threads). null = form closed.
+  const [newChat, setNewChat] = useState<{ channel: string; phone: string; name: string; busy: boolean; err: string | null } | null>(null);
+  // Bug 18: one send at a time, each with its own idempotency key (kept for a retry of the same text).
+  const [sending, setSending] = useState(false);
+  const sendKey = useRef<{ body: string; tid: string; key: string } | null>(null);
   const [threads, setThreads] = useState<Thread[] | null>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("all");
@@ -131,15 +145,32 @@ export default function ChatsHub() {
     api.get<{ items: Msg[] }>(`/chats/threads/${t.id}/messages`).then((r) => got(r.items || [])).catch(() => got([]));
   }
   async function send(body?: string) {
-    const b = (body ?? text).trim(); if (!b || !sel) return;
+    const b = (body ?? text).trim(); if (!b || !sel || sending) return;
+    if (!sendKey.current || sendKey.current.body !== b || sendKey.current.tid !== sel.id) sendKey.current = { body: b, tid: sel.id, key: newKey() };
+    setSending(true);
     try {
-      const r = await api.post<{ thread_status?: ChatStatus }>(`/chats/threads/${sel.id}/send`, { body: b });
+      const r = await api.postOnce<{ thread_status?: ChatStatus }>(`/chats/threads/${sel.id}/send`, { body: b }, sendKey.current.key);
+      sendKey.current = null;
       setDraft(sel.id, (cur) => (cur.trim() === b ? "" : cur));   // clears the chat it went to
       // The reply may move the chat out of a filtered tab; keep its header status true anyway.
       const now = { ...sel, status: r?.thread_status || sel.status };
       if (selId.current !== sel.id) { load(tab, selId.current); return; }   // moved on to another chat meanwhile
       open(now); load(tab, sel.id);
     } catch (e: any) { flash(`Failed: ${e.message}`); }
+    finally { setSending(false); }
+  }
+  async function startChat() {
+    if (!newChat || newChat.busy) return;
+    const phone = newChat.phone.trim();
+    if (!phone) { setNewChat({ ...newChat, err: "Enter the customer's phone number" }); return; }
+    setNewChat({ ...newChat, busy: true, err: null });
+    try {
+      const t = await api.post<Thread>("/chats/threads", { channel: newChat.channel, contact_phone: phone, contact_name: newChat.name.trim() || null });
+      setNewChat(null); setLayout("split");
+      if (tab !== "all") { setTab("all"); }
+      open(t); load("all", t.id);
+      requestAnimationFrame(() => composerRef.current?.focus());
+    } catch (e: any) { setNewChat((c) => (c ? { ...c, busy: false, err: e?.message || "Couldn't start the chat" } : c)); }
   }
   // A quick reply is a starting point: it lands in the composer so it can be edited before sending.
   function insertQuick(q: string) {
@@ -168,6 +199,8 @@ export default function ChatsHub() {
   return (
     <Shell title="Chats">
       <div className="px-4 md:px-6 pt-3 pb-2 border-b border-slate-200/60 flex items-center gap-2 flex-shrink-0">
+        <button type="button" onClick={() => setNewChat({ channel: "sms", phone: "", name: "", busy: false, err: null })} disabled={!canReply}
+          title={canReply ? undefined : NO_NEW_CHAT} className={buttonClass("primary", "sm")}><M n="add" c="text-sm" />New chat</button>
         <div className="h-9 flex items-center bg-slate-100 p-0.5 rounded-xl border border-slate-200/60 text-xs">
           <button onClick={() => setLayout("split")} className={`h-full px-2.5 rounded-lg font-semibold flex items-center gap-1.5 ${layout === "split" ? "bg-white text-ink-primary shadow-xs" : "text-ink-tertiary hover:text-ink-primary"}`}><M n="chat_bubble" c="text-xs" />Conversation</button>
           <button onClick={() => setLayout("list")} className={`h-full px-2.5 rounded-lg font-semibold flex items-center gap-1.5 ${layout === "list" ? "bg-white text-ink-primary shadow-xs" : "text-ink-tertiary hover:text-ink-primary"}`}><M n="table_rows" c="text-xs" />List</button>
@@ -327,7 +360,7 @@ export default function ChatsHub() {
                   return (
                     <div key={m.id} className={`flex flex-col max-w-[85%] md:max-w-[70%] ${out ? "ml-auto items-end" : "items-start"}`}>
                       <div className={`px-3 py-2 rounded-2xl text-[13px] leading-relaxed ${out ? "bg-primary text-white rounded-br-md" : "bg-white border border-slate-200 text-ink-primary rounded-bl-md shadow-2xs"}`}>{m.body}</div>
-                      <span className="text-[11px] text-ink-tertiary mt-1 tabular-nums">{fmt(m.created_at)}{m.status ? ` · ${humanize(m.status)}` : ""}</span>
+                      <span className={`text-[11px] mt-1 tabular-nums ${m.status === "not_delivered" ? "text-rose-600" : "text-ink-tertiary"}`}>{fmt(m.created_at)}{m.status ? ` · ${msgStatus(m.status)}` : ""}</span>
                     </div>
                   );
                 })}
@@ -340,12 +373,34 @@ export default function ChatsHub() {
               <div className="p-3 md:p-4 pt-2 bg-white flex items-center gap-2">
                 {/* No channel can send images yet, so there is no attach button (it could only ever fail). */}
                 <input ref={composerRef} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === "Enter" && send()} className={`${fieldCls} flex-1 min-w-0 h-10`} placeholder="Message…" />
-                <button onClick={() => send()} disabled={!text.trim()} className="h-10 px-4 rounded-xl bg-primary text-white text-xs font-semibold hover:bg-primary-container disabled:opacity-50 flex items-center gap-1.5"><span>Send</span><M n="send" c="text-sm" /></button>
+                <button onClick={() => send()} disabled={!text.trim() || sending} className="h-10 px-4 rounded-xl bg-primary text-white text-xs font-semibold hover:bg-primary-container disabled:opacity-50 flex items-center gap-1.5"><span>{sending ? "Sending…" : "Send"}</span><M n="send" c="text-sm" /></button>
               </div>
             </>
           )}
         </div>
       </div>
+      )}
+      {newChat && (
+        <div className="fixed inset-0 z-50 grid place-items-center p-4">
+          <div className="absolute inset-0 bg-ink-primary/30" aria-hidden="true" onClick={() => !newChat.busy && setNewChat(null)} />
+          <form role="dialog" aria-modal="true" aria-label="New chat" onSubmit={(e) => { e.preventDefault(); startChat(); }}
+            className="relative w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-menu space-y-3">
+            <h2 className="text-sm font-semibold text-ink-primary">New chat</h2>
+            {newChat.err && <p role="alert" className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{newChat.err}</p>}
+            <div><label htmlFor="nc-channel" className="block text-xs font-medium text-ink-secondary mb-1">Channel</label>
+              <TeklySelect id="nc-channel" value={newChat.channel} onChange={(e) => setNewChat({ ...newChat, channel: e.target.value })} className={`${fieldCls} w-full`}>
+                {NEW_CHANNELS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</TeklySelect></div>
+            <div><label htmlFor="nc-phone" className="block text-xs font-medium text-ink-secondary mb-1">Phone number</label>
+              <input id="nc-phone" type="tel" autoFocus value={newChat.phone} onChange={(e) => setNewChat({ ...newChat, phone: e.target.value })} className={`${fieldCls} w-full`} placeholder="+1 555 555 0123" /></div>
+            <div><label htmlFor="nc-name" className="block text-xs font-medium text-ink-secondary mb-1">Name (optional)</label>
+              <input id="nc-name" value={newChat.name} onChange={(e) => setNewChat({ ...newChat, name: e.target.value })} className={`${fieldCls} w-full`} /></div>
+            <p className="text-[11px] text-ink-tertiary">If the number belongs to a customer, the chat is linked to them.</p>
+            <div className="flex items-center gap-2 pt-1">
+              <button type="submit" disabled={newChat.busy} className={buttonClass("primary", "md")}>{newChat.busy ? "Starting…" : "Start chat"}</button>
+              <button type="button" onClick={() => setNewChat(null)} disabled={newChat.busy} className={buttonClass("ghost", "md")}>Cancel</button>
+            </div>
+          </form>
+        </div>
       )}
       {toast && <div role="status" className="fixed bottom-6 left-1/2 -translate-x-1/2 bg-ink-primary text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-menu z-[70]">{toast}</div>}
     </Shell>

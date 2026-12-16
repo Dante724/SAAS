@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Section from "../../components/Section";
 import { buttonClass } from "../../components/Button";
 import { M } from "../../components/Shell";
@@ -9,6 +9,9 @@ import { confirmDialog } from "../../lib/dialog";
 import { useMe } from "../../context/Me";
 import { fmtDay } from "../../lib/serverTime";
 import { money } from "./types";
+import TeklySelect from "../../components/TeklySelect";
+import { newKey } from "../../go/lib/photos";
+import type { PayAccount } from "../../components/AccountPicker";
 
 // Customer › Loyalty › Gift cards (PR C2). A gift-card code is a bearer token, so staff see it
 // masked ("GC-…1A2B"). A new card's full code is shown once, right after issuing, to copy or write
@@ -40,6 +43,21 @@ export default function GiftCardsSection({ clientId, canIssue, sym }: { clientId
   const [err, setErr] = useState<string | null>(null);
   const [issued, setIssued] = useState<{ code: string; value: number } | null>(null);
   const [copied, setCopied] = useState(false);
+  // QA 12-13 bug 14: "Paid by" — the cashbox the customer's money goes into (a sold card), or ""
+  // for a free promotional card. Selling needs Take payments; a free card needs the settings right.
+  const maySell = can("can_take_payments");
+  const mayGive = can("can_manage_settings");
+  const [accounts, setAccounts] = useState<PayAccount[]>([]);
+  const [paidBy, setPaidBy] = useState<string>("");
+  const issueKey = useRef<{ sent: string; key: string } | null>(null);
+  useEffect(() => {
+    if (!open || !maySell) return;
+    api.get<{ items: PayAccount[] }>("/cash/accounts").then((r) => {
+      const items = r.items || [];
+      setAccounts(items);
+      setPaidBy((cur) => cur || items[0]?.id || "");
+    }).catch(() => setAccounts([]));
+  }, [open, maySell]);
 
   function reload() {
     if (!canSee) return;
@@ -55,7 +73,13 @@ export default function GiftCardsSection({ clientId, canIssue, sym }: { clientId
     const expires_at = exp ? new Date(`${exp}T23:59:59`).toISOString() : null;
     setBusy(true); setErr(null);
     try {
-      const r = await api.post<{ code?: string; code_full?: string }>("/giftcards", { value: v, client_id: clientId, expires_at });
+      if (!paidBy && !mayGive) { setErr(accounts.length ? "Pick the account the customer paid into." : "Add a cashbox in Cash first, so the money has somewhere to go."); setBusy(false); return; }
+      const body = { value: v, client_id: clientId, expires_at, account_id: paidBy || null };
+      // One Idempotency-Key per card: a double-click or a retry can't sell it (or take the money) twice.
+      const sent = JSON.stringify(body);
+      if (issueKey.current?.sent !== sent) issueKey.current = { sent, key: newKey() };
+      const r = await api.postOnce<{ code?: string; code_full?: string }>("/giftcards", body, issueKey.current.key);
+      issueKey.current = null;
       const full = r.code_full || r.code || "";
       if (full) { setIssued({ code: full, value: v }); setCopied(false); }
       setOpen(false); setVal(""); setExp("");
@@ -87,6 +111,11 @@ export default function GiftCardsSection({ clientId, canIssue, sym }: { clientId
         <input autoFocus aria-label="Value" value={val} onChange={(e) => setVal(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void issue(); if (e.key === "Escape") setOpen(false); }} inputMode="decimal" className={`w-24 ${INPUT} tabular-nums`} /></label>
       <span className={LABEL}>Expires</span>
       <DateField mode="date" label="Gift card expiry date" placeholder="Never" value={exp} onChange={setExp} />
+      <label className="flex items-center gap-1.5"><span className={LABEL}>Paid by</span>
+        <TeklySelect aria-label="Paid by" value={paidBy} onChange={(e) => setPaidBy(e.target.value)} className={INPUT}>
+          {maySell && accounts.map((a) => <option key={a.id} value={a.id}>{a.name || "Account"}</option>)}
+          <option value="" disabled={!mayGive}>{mayGive ? "Free (promotional card)" : "Free (promotional): needs “Manage company settings”"}</option>
+        </TeklySelect></label>
       <button type="button" onClick={issue} disabled={busy} className={PRIMARY}>Issue gift card</button>
       <button type="button" onClick={() => { setOpen(false); setVal(""); setExp(""); }} className={GHOST}>Cancel</button>
     </>

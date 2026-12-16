@@ -347,20 +347,33 @@ async def _transport(db: AsyncSession, org_id: str, t: ChatThread, body: str) ->
 
 @router.post("/threads/{tid}/send", status_code=201)
 async def send_message(
-    tid: str, data: SendIn,
+    tid: str, data: SendIn, request: Request,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_reply_customer")),
 ):
+    """QA 12-13 bug 18: the composer sends one Idempotency-Key per message, so a double-click or a
+    retried request gets the first answer back instead of texting the customer twice."""
+    from backend.services.idempotency import run_once
+    return await run_once(db, current.org_id, request, f"chats.send:{tid}", data.model_dump(),
+                          lambda: _send_message(tid, data, db, current))
+
+
+async def _send_message(tid: str, data: SendIn, db: AsyncSession, current: Employee):
     t = await _load(db, current, tid)
     if not data.body.strip():
         raise HTTPException(400, "Message is empty")
     result, simulated = await _transport(db, current.org_id, t, data.body)
     if result.get("capped"):   # daily cap on the operator's shared Twilio account: refuse, record nothing
         raise HTTPException(429, result.get("error"))
+    status = result.get("status") or "sent"
+    if simulated and status == "sent":
+        # QA 12-13 bug 18: no provider is set up for this channel, so nothing left the shop.
+        # Say so on the message instead of "sent".
+        status = "not_delivered"
     m = ChatMessage(thread_id=tid, direction="out", body=data.body,
-                    author_id=current.id, status=result.get("status") or "sent")
+                    author_id=current.id, status=status)
     db.add(m)
-    if m.status == "failed":           # nothing reached the customer: not a reply
+    if m.status in ("failed", "not_delivered"):   # nothing reached the customer: not a reply
         t.last_message_at = now_utc()
     else:
         cs.mark_outbound(t)
