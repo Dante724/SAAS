@@ -1726,6 +1726,12 @@ async def create_public_appointment(slug: str, data: PublicAppointmentIn, reques
     if start_min < open_min or (start_min + dur) > close_min:
         raise HTTPException(409, "That time is outside opening hours — please pick another")
 
+    # One online booking per shop at a time from here to the commit, so two visitors booking the same
+    # time at once can't both pass the free-staff and double-book checks for the same person.
+    if db.bind.dialect.name == "postgresql":
+        from sqlalchemy import text as _text
+        await db.execute(_text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"public-booking:{org.id}"})
+
     # pick an employee: the requested one, else the first active staff.
     # 144dr — when the org hides the employee step, leave the appointment UNASSIGNED
     # (a request to distribute later) instead of forcing a default assignee.

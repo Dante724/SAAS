@@ -2470,6 +2470,8 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
     if not is_closing:
         # Reopened: the job is open again, so Reports' open count, the overdue flag and the
         # closed-jobs report stop treating it as closed. The next close stamps a fresh date.
+        # Revenue follows the same rule on purpose: an unbilled job that is open again is unfinished
+        # work, so it earns on its next close (re-closing always moved it there), not its first.
         order.closed_at = None
     if is_closing:
         order.closed_at = now_utc()
