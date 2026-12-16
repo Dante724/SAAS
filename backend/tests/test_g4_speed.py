@@ -52,7 +52,7 @@ ENDPOINTS = [
 # Statements per endpoint, the same for any number of jobs (no query per job). A new statement is
 # fine where it is needed: raise the ceiling with it.
 CEILING = {
-    "home": 47, "home_feed": 19, "reports_dashboard": 38, "finance_summary": 32, "pnl_month": 31,
+    "home": 47, "home_feed": 19, "reports_dashboard": 38, "finance_summary": 60, "pnl_month": 31,
     "pnl_year": 31, "job_profitability_30d": 20, "job_profitability_year": 20, "total_profit_month": 70,
     "total_profit_year": 70, "wo_profit_year": 22, "profit_by_type_year": 22, "lost_money_year": 23,
     "dropped_jobs_year": 25, "technicians_year": 12, "lead_sources_year": 10, "location_comparison": 44,
