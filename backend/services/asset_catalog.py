@@ -78,7 +78,7 @@ async def canonical(db, org_id: str, template_key: Optional[str], brand: Optiona
         else:
             model = _builtin_models(brand).get(_key(model), model)
             if learn and row is not None:
-                from backend.db.database import insert_ignore   # the same race as the brand's
+                from backend.db.database import insert_ignore  # the same race as the brand's
                 await insert_ignore(db, AssetModel, org_id=org_id, template_key=row.template_key,
                                     brand_id=row.id, name=model, is_system=False)
     return brand, model
