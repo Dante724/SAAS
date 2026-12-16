@@ -4,6 +4,9 @@ SQLAlchemy's asyncio layer runs every ORM call inside a greenlet. Without
 ``concurrency = ["greenlet"]`` coverage.py loses the trace the moment a
 handler awaits the database, so the floor in ``[tool.coverage.report]`` is
 enforced on an under-count (hardening council Q1: cash.py 32% vs 48% on the same tests).
+
+It must NOT also list "thread": that combination made the SQLite CI shards freeze at random
+(see the comment in pyproject.toml and the second test below).
 """
 from pathlib import Path
 
