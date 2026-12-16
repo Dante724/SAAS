@@ -25,7 +25,7 @@ async def test_denied_permission_blocks_the_write(client, db, tenant, perm, meth
     h, _, _ = await _restricted(client, db, [perm])
     r = await getattr(client, method)(path, headers=h, json=body)
     assert r.status_code == 403, (perm, path, r.status_code, r.text[:200])
-    assert perm in r.json()["detail"]
+    assert r.headers.get("x-missing-permission") == perm   # the code rides in a header (QA 12-13 P1)
 
 
 @pytest.mark.asyncio
