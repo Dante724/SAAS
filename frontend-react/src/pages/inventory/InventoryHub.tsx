@@ -868,7 +868,13 @@ export default function InventoryHub() {
         onDone={() => { setAction(null); pClear(); loadProducts(); api.get<any>("/stock-docs/returns").then((r) => setAuditRows((s) => ({ ...s, returns: r.items || [] }))).catch(() => setAuditRows((s) => ({ ...s, returns: undefined as any }))); setTab("returns"); }} />}
       {action && action.kind !== "return" && <ActionModal kind={action.kind} products={products || []} preselected={[...psel]}
         onClose={() => setAction(null)}
-        onDone={() => { setAction(null); pClear(); setAuditRows((s) => ({ ...s, transfers: undefined as any, "write-offs": undefined as any, returns: undefined as any })); loadProducts(); setTab(action.kind === "transfer" ? "transfers" : action.kind === "return" ? "returns" : "write-offs"); }} />}
+        onDone={() => {
+          const next: Tab = action.kind === "transfer" ? "transfers" : action.kind === "return" ? "returns" : "write-offs";
+          setAction(null); pClear(); setAuditRows((s) => ({ ...s, transfers: undefined as any, "write-offs": undefined as any, returns: undefined as any })); loadProducts();
+          // already on that tab: the tab effect won't run again, so load its list here (else it sits on the skeleton)
+          if (next === tab && AUDIT_URL[next]) api.get<any>(AUDIT_URL[next]).then((r) => setAuditRows((s) => ({ ...s, [next]: r.items || r || [] }))).catch(() => setAuditRows((s) => ({ ...s, [next]: [] })));
+          setTab(next);
+        }} />}
       {transferOpen && <TransferDrawer id={transferOpen} onClose={() => setTransferOpen(null)}
         onChanged={() => { api.get<any>("/transfers").then((r) => setAuditRows((s) => ({ ...s, transfers: r.items || [] }))).catch(() => { /* the list keeps what it had */ }); loadProducts(); }} />}
       {stk && <StocktakeDrawer id={stk.id} products={products || []}
