@@ -1517,26 +1517,68 @@ async def finance_summary(
             Invoice.org_id == oid,
             Invoice.order_id.in_(select(Order.id).where(Order.org_id == oid, Order.location_id.in_(locs))))
         )).scalar() or 0
+    # QA 12-13 bug 21: profit is the Profit & loss figure (net revenue − cost of parts − operating
+    # expenses − processing fees) for a stated period, this month so far on the shop's calendar,
+    # not all-time sales minus all-time expenses with no cost of parts.
+    profit, period = await _month_profit(db, oid, None if allow is None else sorted(allow))
     return {
         "total_revenue": q2(total_revenue),
         "total_outstanding": q2(total_outstanding),
         "total_expenses": q2(total_expenses),
-        "gross_profit": q2(dec(total_revenue) - dec(total_expenses)),
+        "profit_before_tax": profit,
+        "profit_period": period,
+        "gross_profit": profit,     # the old key, kept for older screens: the same P&L figure
         "invoice_count": invoice_count,
     }
 
 
-async def _branch_expenses(db, oid: str, locs: list) -> float:
+async def _month_profit(db, oid: str, locs: Optional[list]) -> tuple:
+    """(profit before tax, {date_from, date_to}) for this month so far, as Profit & loss computes it
+    (services/finance_pnl.compute_pnl). For a location-limited role, its branches' sales and cost of
+    parts less their branches' expenses and fees, over the same days."""
+    from backend.services.finance_pnl import compute_pnl
+    tz = await shop_tzname(db, oid)
+    today = today_in(tz)
+    d0, d1 = today.replace(day=1).isoformat(), today.isoformat()
+    period = {"date_from": d0, "date_to": d1}
+    if locs is None:
+        return (await compute_pnl(db, oid, d0, d1))["net_profit"], period
+    gross = 0.0
+    for loc in locs:
+        p = await compute_pnl(db, oid, d0, d1, loc)
+        gross += float(dec(p["revenue"]) - dec(p["cogs"]))
+    df, dt = report_edge(d0, tz, end=False), report_edge(d1, tz, end=True)
+    spent = await _branch_expenses(db, oid, locs, df, dt, tz, with_fees=True)
+    return q2(dec(gross) - dec(spent)), period
+
+
+async def _branch_expenses(db, oid: str, locs: list, df=None, dt=None, tz: Optional[str] = None,
+                           with_fees: bool = False) -> float:
     """services/revenue.operating_expenses for some branches only: their expense records, plus
-    expense transactions on their branches' cashboxes (never a refund to a customer)."""
+    expense transactions on their branches' cashboxes (never a refund to a customer), within the
+    df/dt instants when given (an expense record's date is a shop day). with_fees adds the card and
+    online processing fees taken on those cashboxes, as the P&L does."""
     from backend.models import Account, Transaction
+    from backend.services.dates import zone
     from backend.services.revenue import is_customer_refund
+    txn_date = func.coalesce(Transaction.actual_date, Transaction.created_at)
+    when = [c for c in (txn_date >= df if df is not None else None,
+                        txn_date <= dt if dt is not None else None) if c is not None]
+    kinds = ["expense", "fee"] if with_fees else ["expense"]
     txns = (await db.execute(select(func.coalesce(func.sum(func.abs(Transaction.amount)), 0))
         .join(Account, Account.id == Transaction.account_id).where(
-        Transaction.org_id == oid, Transaction.txn_type == "expense", Transaction.status != "deleted",
-        ~is_customer_refund(), Account.location_id.in_(locs)))).scalar() or 0
-    recs = (await db.execute(select(func.coalesce(func.sum(Expense.amount), 0)).where(
-        Expense.org_id == oid, Expense.location_id.in_(locs)))).scalar() or 0
+        Transaction.org_id == oid, Transaction.txn_type.in_(kinds), Transaction.status != "deleted",
+        ~is_customer_refund(), Account.location_id.in_(locs), *when))).scalar() or 0
+
+    def shop_day(instant):
+        from datetime import timezone as _tz
+        return instant.replace(tzinfo=_tz.utc).astimezone(zone(tz)).date() if tz else instant.date()
+    econds = [Expense.org_id == oid, Expense.location_id.in_(locs)]
+    if df is not None:
+        econds.append(Expense.expense_date >= shop_day(df))
+    if dt is not None:
+        econds.append(Expense.expense_date <= shop_day(dt))
+    recs = (await db.execute(select(func.coalesce(func.sum(Expense.amount), 0)).where(*econds))).scalar() or 0
     return q2(float(txns) + float(recs))
 
 

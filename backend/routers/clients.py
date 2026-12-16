@@ -658,6 +658,10 @@ async def _set_source(db: AsyncSession, current: Employee, client: Client, value
     changing a recorded one is a correction: "Create tickets" right, logged with before and after."""
     from backend.services import marketing_source as mk
     new = (value or "").strip() or None
+    if new:
+        # "google search " is the list's "Google search": store the list entry, so the Marketing
+        # report counts one source, not two spellings of it. A source not on the list stays as typed.
+        new = mk._match(new, await mk.list_values(db, current.org_id, "lead_source")) or new
     old = (client.source or "").strip() or None
     if new == old:
         return

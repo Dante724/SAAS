@@ -22,6 +22,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === "POST") { posts.push(url); keys.push((init.headers as Record<string, string> | undefined)?.["Idempotency-Key"]); bodies.push(JSON.parse(String(init.body || "{}"))); return failPost ? reply(500, "boom") : reply(200, {}); }
     if (url.startsWith("/api/payroll/runs")) return reply(200, { items: [{ id: "r1", period_start: "2026-10-01", period_end: "2026-10-31", status: runStatus }] });
+    if (url.startsWith("/api/finance/reports/summary")) return reply(200, { total_revenue: 900, total_expenses: 700, profit_before_tax: 35, gross_profit: 35, profit_period: { date_from: "2026-12-01", date_to: "2026-12-16" } });
     if (url.startsWith("/api/cash/summary")) return reply(200, { accounts: [{ id: "a1", name: "Main till" }] });
     return reply(200, { items: [] });
   }));
@@ -122,5 +123,14 @@ describe("FinanceHub payroll", () => {
     await vi.waitFor(() => expect(posts).toHaveLength(3));
     expect(keys[2]).toBeTruthy();
     expect(keys[2]).not.toBe(keys[0]);
+  });
+
+  // QA 2026-12-13 bug 21: the Overview profit was all-time sales minus all-time expenses. It is now
+  // the P&L's profit for this month so far, and says which days it covers.
+  it("Overview profit is the P&L figure and names its period", async () => {
+    render(<MemoryRouter><FinanceHub initialTab="overview" /></MemoryRouter>);
+    expect(await screen.findByText("Profit this month")).toBeTruthy();
+    expect(await screen.findByText(/Dec 1 – Dec 16, 2026, as on Profit & loss/)).toBeTruthy();
+    expect(screen.getByText("$35")).toBeTruthy();
   });
 });
