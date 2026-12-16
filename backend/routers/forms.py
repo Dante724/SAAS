@@ -377,10 +377,13 @@ async def list_types(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
-    await ensure_default_type(db, current.org_id)
+    # Read once: if another request seeded the default type first, ensure_default_type rolls back,
+    # which expires `current` (reading it again would fail in an async session).
+    org_id = current.org_id
+    await ensure_default_type(db, org_id)
     result = await db.execute(
         select(WorkOrderType)
-        .where(WorkOrderType.org_id == current.org_id, WorkOrderType.active == True)  # noqa: E712
+        .where(WorkOrderType.org_id == org_id, WorkOrderType.active == True)  # noqa: E712
         .order_by(WorkOrderType.sort_order, WorkOrderType.name)
     )
     types = result.scalars().all()
@@ -395,14 +398,14 @@ async def list_types(
     from backend.models import OrderStatus
     from backend.routers.orders import _default_job_status
     live = set((await db.execute(select(OrderStatus.key).where(
-        OrderStatus.org_id == current.org_id, OrderStatus.record_type == "work_order",
+        OrderStatus.org_id == org_id, OrderStatus.record_type == "work_order",
         OrderStatus.active == True))).scalars().all())  # noqa: E712
     fallback = None
     out = []
     for t in types:
         start = None
         if live and t.initial_status not in live:     # (no pipeline yet: nothing to compare)
-            fallback = fallback or await _default_job_status(db, current.org_id, "work_order")
+            fallback = fallback or await _default_job_status(db, org_id, "work_order")
             start = fallback
         d = _ser_type(t, start=start)
         d["field_count"] = counts.get(t.id, 0)

@@ -117,3 +117,24 @@ async def test_bug17_parallel_first_loads_seed_one_default_type(client, tenant, 
         n = (await s.execute(select(func.count()).select_from(WorkOrderType)
                              .where(WorkOrderType.org_id == org))).scalar()
     assert n == 1
+
+
+async def test_bug17_request_that_loses_the_seed_race_still_answers(client, tenant, db, monkeypatch):
+    """Another load seeds the type between this request's check and its insert: this request
+    skips its insert and still lists the types (it used to answer 500)."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from backend.models import WorkOrderType
+    from backend.routers import forms
+    real = forms._valid_initial_status
+
+    async def another_load_seeds_first(dbx, org_id, x):
+        async with async_sessionmaker(db.bind, expire_on_commit=False)() as other:
+            other.add(WorkOrderType(id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"tekly:default-job-type:{org_id}")),
+                                    org_id=org_id, name="Repair", is_default=True, sort_order=0))
+            await other.commit()
+        return await real(dbx, org_id, x)
+    monkeypatch.setattr(forms, "_valid_initial_status", another_load_seeds_first)
+    r = await client.get("/api/forms/types", headers=tenant)
+    assert r.status_code == 200, r.text
+    assert [t["name"] for t in r.json()["items"]] == ["Repair"]
