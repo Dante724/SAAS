@@ -3,7 +3,7 @@
 name: freeze-diag
 on:
   push:
-    branches: [ claude/ci-freeze-diag-pre319 ]
+    branches: [ claude/ci-freeze-diag-pre319-fix ]
 permissions:
   contents: read
 jobs:
