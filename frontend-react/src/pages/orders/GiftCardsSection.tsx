@@ -49,15 +49,21 @@ export default function GiftCardsSection({ clientId, canIssue, sym }: { clientId
   const mayGive = can("can_manage_settings");
   const [accounts, setAccounts] = useState<PayAccount[]>([]);
   const [paidBy, setPaidBy] = useState<string>("");
+  // Until the accounts are in, "" would mean a free card that nobody chose: Issue waits instead.
+  const [acctState, setAcctState] = useState<"loading" | "ok" | "failed">("loading");
   const issueKey = useRef<{ sent: string; key: string } | null>(null);
+  const ACCOUNTS_FAILED = "Couldn't load the cash accounts, so the card can't be sold yet. Close the form and try again.";
   useEffect(() => {
     if (!open || !maySell) return;
+    setAcctState("loading");
     api.get<{ items: PayAccount[] }>("/cash/accounts").then((r) => {
       const items = r.items || [];
       setAccounts(items);
       setPaidBy((cur) => cur || items[0]?.id || "");
-    }).catch(() => setAccounts([]));
-  }, [open, maySell]);
+      setAcctState("ok");
+    }).catch(() => { setAccounts([]); setAcctState("failed"); setErr(ACCOUNTS_FAILED); });
+  }, [open, maySell]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const waiting = maySell && acctState !== "ok";
 
   function reload() {
     if (!canSee) return;
@@ -69,6 +75,7 @@ export default function GiftCardsSection({ clientId, canIssue, sym }: { clientId
   async function issue() {
     const v = Number(val);
     if (!val || isNaN(v) || v <= 0) { setErr("Enter a gift card value greater than 0."); return; }
+    if (waiting) { if (acctState === "failed") setErr(ACCOUNTS_FAILED); return; }
     // Expiry is optional: blank means it never expires. The code is generated on the server.
     const expires_at = exp ? new Date(`${exp}T23:59:59`).toISOString() : null;
     setBusy(true); setErr(null);
@@ -116,7 +123,7 @@ export default function GiftCardsSection({ clientId, canIssue, sym }: { clientId
           {maySell && accounts.map((a) => <option key={a.id} value={a.id}>{a.name || "Account"}</option>)}
           <option value="" disabled={!mayGive}>{mayGive ? "Free (promotional card)" : "Free (promotional): needs “Manage company settings”"}</option>
         </TeklySelect></label>
-      <button type="button" onClick={issue} disabled={busy} className={PRIMARY}>Issue gift card</button>
+      <button type="button" onClick={issue} disabled={busy || (maySell && acctState === "loading")} className={PRIMARY}>{maySell && acctState === "loading" ? "Loading accounts…" : "Issue gift card"}</button>
       <button type="button" onClick={() => { setOpen(false); setVal(""); setExp(""); }} className={GHOST}>Cancel</button>
     </>
   ) : (

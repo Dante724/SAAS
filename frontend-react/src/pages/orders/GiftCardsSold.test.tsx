@@ -5,7 +5,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("../../components/Shell", () => ({ M: ({ n }: { n: string }) => <i data-icon={n} /> }));
-const who = vi.hoisted(() => ({ denied: [] as string[] }));
+const who = vi.hoisted(() => ({ denied: [] as string[], accounts: "ok" as "ok" | "fail" | "hang" }));
 vi.mock("../../context/Me", () => ({ useMe: () => ({ me: { id: "e1", permissions: {} }, can: (c?: string) => !c || !who.denied.includes(c) }) }));
 
 import GiftCardsSection from "./GiftCardsSection";
@@ -13,9 +13,11 @@ import GiftCardsSection from "./GiftCardsSection";
 const reply = (body: unknown, status = 200) => ({ ok: status < 400, status, statusText: "", headers: new Headers(), json: async () => body, text: async () => JSON.stringify(body) }) as Response;
 let posts: { body: any; key: string | null }[] = [];
 beforeEach(() => {
-  posts = []; who.denied = [];
+  posts = []; who.denied = []; who.accounts = "ok";
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const u = new URL(url, "http://x"); const method = init?.method || "GET";
+    if (u.pathname === "/api/cash/accounts" && who.accounts === "hang") return new Promise<Response>(() => {});
+    if (u.pathname === "/api/cash/accounts" && who.accounts === "fail") return reply({ detail: "Server error" }, 500);
     if (u.pathname === "/api/cash/accounts") return reply({ items: [{ id: "a-cash", name: "Front till", payment_option: "cash" }, { id: "a-card", name: "Card reader", payment_option: "card" }] });
     if (u.pathname === "/api/giftcards" && method === "GET") return reply({ items: [] });
     if (u.pathname === "/api/giftcards" && method === "POST") {
@@ -62,5 +64,23 @@ describe("Selling a gift card", () => {
     await fill(u);
     const free = within(section()).getByRole("option", { name: /free/i }) as HTMLOptionElement;
     expect(free.disabled).toBe(true);
+  });
+
+  it("never falls back to a free card while the accounts are still loading", async () => {
+    who.accounts = "hang";
+    const u = userEvent.setup();
+    await fill(u);
+    await u.click(within(section()).getByRole("button", { name: /Issue gift card|Loading/ }));
+    await u.keyboard("{Enter}");
+    expect(posts).toHaveLength(0);
+  });
+
+  it("if the accounts can't load, says so instead of issuing a free card", async () => {
+    who.accounts = "fail";
+    const u = userEvent.setup();
+    await fill(u);
+    await vi.waitFor(() => expect(within(section()).getByText(/Couldn't load the cash accounts/)).toBeTruthy());
+    await u.click(within(section()).getByRole("button", { name: "Issue gift card" }));
+    expect(posts).toHaveLength(0);
   });
 });
