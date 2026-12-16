@@ -359,9 +359,17 @@ async def ensure_default_type(db, org_id: str) -> None:
     if (await db.execute(select(WorkOrderType.id).where(WorkOrderType.org_id == org_id).limit(1))).first():
         return
     initial = await _valid_initial_status(db, org_id, None)
-    db.add(WorkOrderType(org_id=org_id, name=DEFAULT_TYPE_NAME, initial_status=initial,
+    # A new shop's first page load reads job types from several requests at once. The seeded type
+    # has one fixed id per shop, so a second insert hits the primary key and is skipped.
+    import uuid
+    from sqlalchemy.exc import IntegrityError
+    seeded_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"tekly:default-job-type:{org_id}"))
+    db.add(WorkOrderType(id=seeded_id, org_id=org_id, name=DEFAULT_TYPE_NAME, initial_status=initial,
                          is_default=True, sort_order=0))
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()      # another request seeded it first
 
 
 @router.get("/types")

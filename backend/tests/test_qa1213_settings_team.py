@@ -94,3 +94,24 @@ async def test_p1_permission_refusal_uses_plain_words(client, tenant):
     assert "can_" not in detail
     assert "Manage company settings" in detail
     assert r.headers.get("x-missing-permission") == "can_manage_settings"
+
+
+@pytest.mark.asyncio
+async def test_bug17_parallel_first_loads_seed_one_default_type(client, tenant, db):
+    """Several screens read job types at once on a new shop's first load: one default, not two."""
+    import asyncio
+    from sqlalchemy import func, select
+    from backend.models import WorkOrderType
+    from backend.routers.forms import ensure_default_type
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+    TestSession = async_sessionmaker(db.bind, expire_on_commit=False)
+    org = (await client.get("/api/auth/me", headers=tenant)).json()["org_id"]
+
+    async def one():
+        async with TestSession() as s:
+            await ensure_default_type(s, org)
+    await asyncio.gather(one(), one(), one())
+    async with TestSession() as s:
+        n = (await s.execute(select(func.count()).select_from(WorkOrderType)
+                             .where(WorkOrderType.org_id == org))).scalar()
+    assert n == 1
