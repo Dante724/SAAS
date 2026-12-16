@@ -116,3 +116,9 @@ async def test_equal_margins_list_in_job_number_order(client):
     mine = [r for r in rows if r["order_id"] in ids]
     assert len(mine) == 3 and len({r["margin"] for r in mine}) == 1
     assert [r["order_number"] for r in mine] == sorted(r["order_number"] for r in mine)
+
+
+def test_job_number_key_sorts_digits_as_numbers():
+    from backend.routers.reports import job_number_key
+    nums = ["WO-10", "WO-9", "WO-000011", None, "A-2", "WO-9b"]
+    assert sorted(nums, key=job_number_key) == [None, "A-2", "WO-9", "WO-9b", "WO-10", "WO-000011"]

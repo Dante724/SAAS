@@ -114,7 +114,7 @@ def _ids_cond(col, orders):
     if isinstance(orders, IdArray):
         from sqlalchemy import String, any_, bindparam
         from sqlalchemy.dialects.postgresql import ARRAY
-        return col == any_(bindparam("job_ids", list(orders), type_=ARRAY(String)))
+        return col == any_(bindparam("job_ids", list(orders), type_=ARRAY(String), unique=True))
     return col.in_([getattr(o, "id", o) for o in orders])
 
 

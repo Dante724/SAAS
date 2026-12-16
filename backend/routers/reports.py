@@ -1,4 +1,5 @@
 import asyncio
+import re
 from typing import Optional
 
 from fastapi import APIRouter, Depends
@@ -1788,6 +1789,12 @@ def _allowed_location_ids(role):
     return {i for i in ids if isinstance(i, str) and i} if isinstance(ids, list) else set()
 
 
+def job_number_key(number):
+    """Sort key for job numbers: digit runs compared as numbers, so WO-9 comes before WO-10 when a
+    numbering pattern isn't zero-padded."""
+    return [(0, int(t), "") if t.isdigit() else (1, 0, t) for t in re.findall(r"\d+|\D+", number or "")]
+
+
 @router.get("/job-profitability")
 async def job_profitability(
     from_: Optional[str] = None,
@@ -1863,7 +1870,7 @@ async def job_profitability(
             la[k] = q2(la[k] + vals[k])
 
     # equal margins (or revenues, below) in job-number order: the jobs come from SQL in no set order
-    rows.sort(key=lambda r: (r["order_number"] or "", r["order_id"]))
+    rows.sort(key=lambda r: (job_number_key(r["order_number"]), r["order_id"]))
     rows.sort(key=lambda r: r["margin"], reverse=True)
     by_location = [{**la, "margin_pct": round(la["margin"] / la["revenue"] * 100, 1) if la["revenue"] else 0.0}
                    for la in loc_agg.values()]
