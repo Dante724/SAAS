@@ -872,7 +872,7 @@ export default function InventoryHub() {
           const next: Tab = action.kind === "transfer" ? "transfers" : action.kind === "return" ? "returns" : "write-offs";
           setAction(null); pClear(); setAuditRows((s) => ({ ...s, transfers: undefined as any, "write-offs": undefined as any, returns: undefined as any })); loadProducts();
           // already on that tab: the tab effect won't run again, so load its list here (else it sits on the skeleton)
-          if (next === tab) api.get<any>(AUDIT_URL[next]).then((r) => setAuditRows((s) => ({ ...s, [next]: r.items || r || [] }))).catch(() => setAuditRows((s) => ({ ...s, [next]: [] })));
+          if (next === tab && AUDIT_URL[next]) api.get<any>(AUDIT_URL[next]).then((r) => setAuditRows((s) => ({ ...s, [next]: r.items || r || [] }))).catch(() => setAuditRows((s) => ({ ...s, [next]: [] })));
           setTab(next);
         }} />}
       {transferOpen && <TransferDrawer id={transferOpen} onClose={() => setTransferOpen(null)}

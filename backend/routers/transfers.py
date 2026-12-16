@@ -624,6 +624,10 @@ async def receive_lines(
     if t.status == "in_transit":
         t.status = "received"
         t.received_at = now_utc()
+        from backend.routers.feed import log_system_event
+        short = f" ({discrepancies} line(s) not as sent)" if discrepancies else ""
+        await log_system_event(db, current.org_id, "transfer", t.id,
+                               f"Transfer {t.transfer_number}: received{short}", by=current)
     await db.commit()
     return {"ok": True, "status": t.status, "discrepancies": discrepancies}
 
