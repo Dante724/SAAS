@@ -465,7 +465,7 @@ export default function SalesPOS() {
                     <span className="text-sm font-semibold tabular-nums min-w-[28px] text-center text-ink-primary">{l.qty}</span>
                     <button aria-label="Increase quantity" disabled={locked} onClick={() => setQty(l.key, 1)} className={qtyBtn}><M n="add" c="text-sm" /></button>
                   </div>
-                  <label className="ml-auto mr-3 flex items-center gap-1 text-[11px] text-ink-tertiary">
+                  <label className="ml-auto mr-3 flex items-center gap-1 text-2xs text-ink-tertiary">
                     <input type="number" min={0} max={100} inputMode="decimal" aria-label={`Percent off ${l.description}`}
                       value={l.discount || ""} placeholder="0" onChange={(e) => setLineDiscount(l.key, e.target.value)}
                       disabled={locked || !mayDiscount} title={mayDiscount ? "Percent off this line" : NO_LINE_DISCOUNT}

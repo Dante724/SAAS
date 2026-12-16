@@ -394,7 +394,7 @@ export default function ChatsHub() {
               <input id="nc-phone" type="tel" autoFocus value={newChat.phone} onChange={(e) => setNewChat({ ...newChat, phone: e.target.value })} className={`${fieldCls} w-full`} placeholder="+1 555 555 0123" /></div>
             <div><label htmlFor="nc-name" className="block text-xs font-medium text-ink-secondary mb-1">Name (optional)</label>
               <input id="nc-name" value={newChat.name} onChange={(e) => setNewChat({ ...newChat, name: e.target.value })} className={`${fieldCls} w-full`} /></div>
-            <p className="text-[11px] text-ink-tertiary">If the number belongs to a customer, the chat is linked to them.</p>
+            <p className="text-2xs text-ink-tertiary">If the number belongs to a customer, the chat is linked to them.</p>
             <div className="flex items-center gap-2 pt-1">
               <button type="submit" disabled={newChat.busy} className={buttonClass("primary", "md")}>{newChat.busy ? "Starting…" : "Start chat"}</button>
               <button type="button" onClick={() => setNewChat(null)} disabled={newChat.busy} className={buttonClass("ghost", "md")}>Cancel</button>
