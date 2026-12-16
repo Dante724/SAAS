@@ -2467,6 +2467,10 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
             await log_system_event(db, current.org_id, "order", order.id,
                                    "Plan no longer covers: " + ", ".join(_l.description for _l in _dropped))
         await _mb.record_usage(db, order)
+    if not is_closing:
+        # Reopened: the job is open again, so Reports' open count, the overdue flag and the
+        # closed-jobs report stop treating it as closed. The next close stamps a fresh date.
+        order.closed_at = None
     if is_closing:
         order.closed_at = now_utc()
         # Build 144dr — auto-draft an invoice on close (org opt-in). Never blocks

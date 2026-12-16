@@ -393,9 +393,26 @@ async def _ensure_defaults(db: AsyncSession, org_id: str):
     orgs that already have their own templates) and never duplicated on repeat.
     Checks all rows (incl. soft-deleted) so a user who removes a default isn't re-seeded.
     """
-    existing = {(t.name or "").lower() for t in (await db.execute(select(DocumentTemplate).where(
-        DocumentTemplate.org_id == org_id))).scalars().all()}
+    rows = (await db.execute(select(DocumentTemplate).where(DocumentTemplate.org_id == org_id))).scalars().all()
+    existing = {(t.name or "").lower() for t in rows}
+    types = {t.doc_type for t in rows}
     added = False
+    # A job's Print menu needs a Work order and an Invoice. These two are seeded by type, not name:
+    # a shop that already has its own layout of that kind (any name, even removed) gets nothing more.
+    from backend.services.ai import DOC_PRESETS, _assemble
+    job_line = ('<p><strong>Work order {Order Number}</strong> · {Order Created Date}<br/>'
+                'Problem: {Order Complaint}</p>')
+    for doc_type, name, preset, lead in (
+            ("work_order", "Work order", "work_order_full", job_line),
+            ("invoice", "Invoice", "invoice_detailed",
+             '<h2 style="margin:8px 0 0">Invoice</h2><p>Work order {Order Number} · {Today Date}</p>')):
+        if doc_type not in types:
+            # Printed from a job, which may not be invoiced yet: the shop's own header, never
+            # {Invoice Number}/{Invoice Due Date}, which would print as raw text there.
+            blocks = ["header"] + [b for b in DOC_PRESETS[preset]["blocks"] if b not in ("header", "invoice_header")]
+            body = _assemble(blocks[:1]) + lead + _assemble(blocks[1:])
+            db.add(DocumentTemplate(org_id=org_id, name=name, doc_type=doc_type, body_html=body, page_size="a4"))
+            added = True
     if "estimate" not in existing:
         db.add(DocumentTemplate(org_id=org_id, name="Estimate", doc_type="estimate",
                                 body_html=DEFAULT_ESTIMATE_HTML, is_default=True, page_size="a4"))
