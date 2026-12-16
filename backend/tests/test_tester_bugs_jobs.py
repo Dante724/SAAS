@@ -63,3 +63,51 @@ async def test_a_shop_with_its_own_work_order_layout_gets_no_second_one(client, 
     items = (await client.get("/api/documents/templates", headers=tenant)).json()["items"]
     assert [t["name"] for t in items if t["doc_type"] == "work_order"] == ["Our job sheet"]
     assert [t["name"] for t in items if t["doc_type"] == "invoice"] == ["Our bill"]
+
+
+async def _booking_shop(client, tenant, db):
+    """Online booking on, several bookings per time allowed, the staff step shown, two staff."""
+    from sqlalchemy import select
+
+    from backend.models import Organisation
+    org = (await db.execute(select(Organisation))).scalars().first()
+    org.appointment_enabled = True
+    org.appointment_allow_multiple = True
+    org.book_show_employee_step = True
+    await db.commit()
+    r = await client.post("/api/staff/employees", json={
+        "name": "Second Tech", "email": "second-tech-tb@test.dev", "password": "pw-second-12345"}, headers=tenant)
+    assert r.status_code in (200, 201), r.text
+    # the first day with free times
+    from datetime import date, timedelta
+    for i in range(1, 15):
+        d = (date.today() + timedelta(days=i)).isoformat()
+        slots = (await client.get(f"/api/public/appointment/{org.id}/slots?date={d}")).json().get("slots") or []
+        if slots:
+            return org, d, slots[0]
+    raise AssertionError("no bookable day")
+
+
+async def _book(client, org, d, t, n):
+    return await client.post(f"/api/public/appointment/{org.id}",
+                             json={"name": f"Visitor {n}", "phone": f"+1555010{n}", "date": d, "time": t})
+
+
+@pytest.mark.asyncio
+async def test_booking_a_time_one_staff_member_holds_goes_to_another(client, tenant, db):
+    """Bug 10: booking always took the first staff member, so a time they held was refused
+    ("slot just taken") although someone else was free, and the list kept offering it."""
+    org, d, t = await _booking_shop(client, tenant, db)
+    first = await _book(client, org, d, t, 1)
+    assert first.status_code == 201, first.text
+    second = await _book(client, org, d, t, 2)
+    assert second.status_code == 201, second.text     # the other staff member takes it
+
+    from backend.services.booking_slots import bookable_staff
+    assert len(await bookable_staff(db, org)) == 2
+    # Everyone now holds that time: it's no longer offered, and booking it is refused.
+    slots = (await client.get(f"/api/public/appointment/{org.id}/slots?date={d}")).json()["slots"]
+    assert t not in slots
+    days = (await client.get(f"/api/public/appointment/{org.id}/days?start={d}&days=1")).json()["days"]
+    assert days[0]["free"] == len(slots)
+    assert (await _book(client, org, d, t, 3)).status_code == 409
