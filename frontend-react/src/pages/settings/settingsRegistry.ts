@@ -123,6 +123,10 @@ export function sectionLock(id: string, can: (code?: string) => boolean): string
   return `Needs the ${list} permission. Ask the owner to add it to your role.`;
 }
 
+/** The setup guide is for whoever sets up the shop: its first step opens General, so a role that
+ *  can't open General (a tech who only manages checklists) doesn't get the guide at all. */
+export const canRunSetup = (can: (code?: string) => boolean): boolean => !sectionLock("general", can);
+
 // Setup guide: each step is checked against real data (SetupChecklist loadSetupState), with a
 // rough time to finish. `go` is the settings section to open, or an app route for actions.
 export type SetupStep = { id: string; t: string; d: string; min: number; go: SectionId | `/${string}`; skippable?: boolean };

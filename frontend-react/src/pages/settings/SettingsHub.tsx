@@ -13,7 +13,7 @@ import type { FormKey } from "../../components/FormCustomizer";
 import { resetTerminology } from "../../lib/useTerminology";
 import { confirmDialog, alertDialog, promptDialog } from "../../lib/dialog";
 import { useMe, hasFeature, extraSeatPrompt, type Me } from "../../context/Me";
-import { NAV as ALL_NAV, CATS, SEC_CAT, SEC_FEATURE, searchSections, sectionLock, type SectionId } from "./settingsRegistry";
+import { NAV as ALL_NAV, CATS, SEC_CAT, SEC_FEATURE, searchSections, sectionLock, canRunSetup, type SectionId } from "./settingsRegistry";
 import { FEATURES } from "../../lib/features";
 import { SetupChecklist } from "./SetupChecklist";
 import { Avatar } from "../orders/look";
@@ -423,7 +423,7 @@ export default function SettingsHub() {
           {sec === "overview" && (
             <div className="max-w-3xl space-y-5">
               <p className="text-sm text-ink-secondary">Set up your shop once, change anything later.</p>
-              <SetupChecklist goSection={setSec} navigate={(to) => navigate(to)} />
+              {canRunSetup(can) && <SetupChecklist goSection={setSec} navigate={(to) => navigate(to)} />}
               {/* The second search is for phones only: wider screens have the one above the left menu. */}
               <div className="relative md:hidden">
                 <M n="search" c="absolute left-4 top-3.5 text-lg text-ink-tertiary pointer-events-none" />
