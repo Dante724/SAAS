@@ -106,6 +106,15 @@ class IdArray(list):
     """Job ids sent to Postgres as ONE array parameter (`col = ANY(:ids)`): no parameter limit."""
 
 
+def _at(col, location_id):
+    """SQL condition: `col` is the branch `location_id`, or one of them when it is a list (several
+    branches summed as one, e.g. a role limited to some branches: the same statements, not one
+    set per branch)."""
+    if isinstance(location_id, (list, tuple, set, frozenset)):
+        return col.in_(sorted(location_id))
+    return col == location_id
+
+
 def _ids_cond(col, orders):
     """`col IN (...)` for a list of orders/ids or an id SELECT (kept in SQL, so no parameter limit),
     or `col = ANY(:ids)` for an IdArray."""
@@ -359,7 +368,7 @@ async def earned_jobs_query(db, org_id, df=None, dt=None, location_id=None, cols
     if not include_dropped and dropped:
         q = q.where(Order.status.notin_(dropped))
     if location_id:
-        q = q.where(Order.location_id == location_id)
+        q = q.where(_at(Order.location_id, location_id))
     if allowed_locations is not None:
         q = q.where(Order.location_id.in_(list(allowed_locations) or [""]))
     if technician_id:
@@ -408,7 +417,7 @@ async def net_sales(db: AsyncSession, org_id: str, df: Optional[datetime] = None
                  *([Order.status.notin_(dropped)] if dropped else []))
           .group_by(Payment.order_id))
     if location_id:
-        rq = rq.where(Order.location_id == location_id)
+        rq = rq.where(_at(Order.location_id, location_id))
     in_period = {oid: abs(float(a or 0)) for oid, a in (await db.execute(rq)).all()}
     refund_net = refund_tax = 0.0
     if in_period:
@@ -425,7 +434,7 @@ async def net_sales(db: AsyncSession, org_id: str, df: Optional[datetime] = None
         .where(CreditNote.org_id == org_id, CreditNote.status == "issued", *_in(CreditNote.issued_at, df, dt))
     if location_id:
         cq = cq.join(Invoice, Invoice.id == CreditNote.invoice_id).join(Order, Order.id == Invoice.order_id) \
-            .where(Order.location_id == location_id)
+            .where(_at(Order.location_id, location_id))
     cn_net, cn_tax = (float(x or 0) for x in (await db.execute(cq)).one())
     if dropped:   # a dropped job's share of its invoices' credit notes is already inside what it kept
         from backend.services.order_money import invoice_job_shares, with_credit_note
@@ -437,7 +446,7 @@ async def net_sales(db: AsyncSession, org_id: str, df: Optional[datetime] = None
               .where(CreditNote.org_id == org_id, CreditNote.status == "issued", Order.status.in_(dropped),
                      *_in(CreditNote.issued_at, df, dt)))
         if location_id:
-            dq = dq.where(Order.location_id == location_id)
+            dq = dq.where(_at(Order.location_id, location_id))
         d_net, d_tax = (float(x or 0) for x in (await db.execute(dq)).one())
         cn_net, cn_tax = cn_net - d_net, cn_tax - d_tax
 
@@ -447,7 +456,7 @@ async def net_sales(db: AsyncSession, org_id: str, df: Optional[datetime] = None
     sq = select(func.coalesce(func.sum(Sale.total), 0), func.coalesce(func.sum(Sale.total_cost), 0), sale_tax) \
         .where(Sale.org_id == org_id, Sale.voided_at.is_(None), *_in(Sale.created_at, df, dt))
     if location_id:
-        sq = sq.where(Sale.location_id == location_id)
+        sq = sq.where(_at(Sale.location_id, location_id))
     sales, sales_cost, sales_tax = (float(x or 0) for x in (await db.execute(sq)).one())
     sales -= sales_tax
     # goods brought back to the counter and refunded: a refund tied to no job. A till return
@@ -458,13 +467,13 @@ async def net_sales(db: AsyncSession, org_id: str, df: Optional[datetime] = None
         Refund.org_id == org_id, Refund.order_id.is_(None), Refund.voided_at.is_(None),
         ClientReturn.sale_id.is_(None), *_in(Refund.created_at, df, dt))
     if location_id:
-        cr = cr.where(ClientReturn.location_id == location_id)
+        cr = cr.where(_at(ClientReturn.location_id, location_id))
     counter_returns = float((await db.execute(cr)).scalar() or 0)
     tq = select(func.coalesce(func.sum(ClientReturn.amount), 0), func.coalesce(func.sum(ClientReturn.tax), 0),
                 func.coalesce(func.sum(ClientReturn.cost), 0)).where(
         ClientReturn.org_id == org_id, ClientReturn.sale_id.isnot(None), *_in(ClientReturn.created_at, df, dt))
     if location_id:
-        tq = tq.where(ClientReturn.location_id == location_id)
+        tq = tq.where(_at(ClientReturn.location_id, location_id))
     till_back, till_back_tax, till_back_cost = (float(x or 0) for x in (await db.execute(tq)).one())
     counter_returns += till_back - till_back_tax
     sales_tax -= till_back_tax
@@ -473,7 +482,7 @@ async def net_sales(db: AsyncSession, org_id: str, df: Optional[datetime] = None
         Transaction.org_id == org_id, Transaction.status != "deleted", Transaction.ref_type == "sale",
         Transaction.txn_type.in_(("expense", "refund")), *_in(Transaction.actual_date, df, dt))
     if location_id:
-        srq = srq.where(Transaction.ref_id.in_(select(Sale.id).where(Sale.location_id == location_id)))
+        srq = srq.where(Transaction.ref_id.in_(select(Sale.id).where(_at(Sale.location_id, location_id))))
     sale_refunds = float((await db.execute(srq)).scalar() or 0)
 
     # invoices that bill no job (none for a single branch: they carry no location)
@@ -682,7 +691,7 @@ async def receivables(db: AsyncSession, org_id: str, location_id: Optional[str] 
     if dropped:
         q = q.where(Order.status.notin_(dropped))
     if location_id:
-        q = q.where(Order.location_id == location_id)
+        q = q.where(_at(Order.location_id, location_id))
     if open_only:
         q = q.where(Order.closed_at.is_(None))
     owed = float((await db.execute(q)).scalar() or 0)
@@ -695,10 +704,24 @@ async def receivables(db: AsyncSession, org_id: str, location_id: Optional[str] 
 
 
 async def operating_expenses(db: AsyncSession, org_id: str, df: Optional[datetime] = None,
-                             dt: Optional[datetime] = None, tzname: Optional[str] = None) -> float:
+                             dt: Optional[datetime] = None, tzname: Optional[str] = None,
+                             locations: Optional[list] = None) -> float:
     """Expense records plus expense cash transactions, never a refund to a customer. df/dt are
     naive-UTC instants; an expense record's date is a shop calendar day, so the window is turned
-    into the shop's dates (tzname) before it is compared with it."""
+    into the shop's dates (tzname) before it is compared with it. `locations`: only those
+    branches' (see spending)."""
+    return (await spending(db, org_id, df, dt, tzname, locations))[0]
+
+
+async def spending(db: AsyncSession, org_id: str, df: Optional[datetime] = None,
+                   dt: Optional[datetime] = None, tzname: Optional[str] = None,
+                   locations: Optional[list] = None) -> tuple:
+    """(operating expenses, processing fees) in two statements. Operating expenses: see
+    operating_expenses. Processing fees: the card and online `fee` transactions.
+    `locations` (a list of branch ids) limits both to those branches: expense records tagged to
+    one of them, and transactions on their branches' cashboxes. A shop-wide expense (no branch)
+    or a cashbox with no branch belongs to no branch, as a manual invoice's revenue does."""
+    from backend.models import Account
     from backend.services.dates import zone
 
     def shop_date(instant: datetime):
@@ -706,16 +729,24 @@ async def operating_expenses(db: AsyncSession, org_id: str, df: Optional[datetim
             return instant.date()
         return instant.replace(tzinfo=timezone.utc).astimezone(zone(tzname)).date()
     txn_date = func.coalesce(Transaction.actual_date, Transaction.created_at)
-    txns = (await db.execute(select(func.coalesce(func.sum(func.abs(Transaction.amount)), 0)).where(
-        Transaction.org_id == org_id, Transaction.txn_type == "expense", Transaction.status != "deleted",
-        ~is_customer_refund(), *_in(txn_date, df, dt)))).scalar() or 0
+    spent = func.abs(Transaction.amount)
+    tq = select(
+        func.coalesce(func.sum(case(((Transaction.txn_type == "expense") & ~is_customer_refund(), spent))), 0),
+        func.coalesce(func.sum(case((Transaction.txn_type == "fee", spent))), 0)).where(
+        Transaction.org_id == org_id, Transaction.txn_type.in_(("expense", "fee")),
+        Transaction.status != "deleted", *_in(txn_date, df, dt))
     econds = [Expense.org_id == org_id]
+    if locations is not None:
+        tq = tq.join(Account, Account.id == Transaction.account_id).where(
+            Account.location_id.in_(sorted(locations) or [""]))
+        econds.append(Expense.location_id.in_(sorted(locations) or [""]))
+    txns, fees = (float(x or 0) for x in (await db.execute(tq)).one())
     if df is not None:
         econds.append(Expense.expense_date >= shop_date(df))
     if dt is not None:
         econds.append(Expense.expense_date <= shop_date(dt))
     recs = (await db.execute(select(func.coalesce(func.sum(Expense.amount), 0)).where(*econds))).scalar() or 0
-    return q2(float(txns) + float(recs))
+    return q2(txns + float(recs)), q2(fees)
 
 
 def low_stock_query(org_id: str):

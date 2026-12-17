@@ -37,6 +37,7 @@ beforeEach(() => {
     if (init?.method === "DELETE") { deletes.push(url); return reply(200, { ok: true }); }
     if (init?.method === "POST") { posts.push(url); keys.push((init.headers as Record<string, string> | undefined)?.["Idempotency-Key"]); bodies.push(JSON.parse(String(init.body || "{}"))); return failPost ? reply(500, "boom") : reply(200, {}); }
     if (url.startsWith("/api/payroll/runs")) return reply(200, { items: [{ id: "r1", employee_name: "Asha", period_start: runPeriod[0], period_end: runPeriod[1], status: runStatus, gross_total: 1000 }] });
+    if (url.startsWith("/api/finance/reports/summary")) return reply(200, { total_revenue: 900, total_expenses: 700, profit_before_tax: 35, gross_profit: 35, profit_period: { date_from: "2026-12-01", date_to: "2026-12-16" } });
     if (url.startsWith("/api/cash/summary")) return reply(200, { accounts: [{ id: "a1", name: "Main till", balance: tillBalance, currency_symbol: tillSymbol }] });
     return reply(200, { items: [] });
   }));
@@ -223,5 +224,24 @@ describe("FinanceHub payroll", () => {
     const msg = await screen.findByText(/Mark this payroll run as paid/);
     expect(msg.textContent).toMatch(/Main till has \D*5,000\b/);
     expect(msg.textContent).not.toMatch(/below zero/);
+  });
+
+  // QA 2026-12-13 bug 21: the Overview profit was all-time sales minus all-time expenses. It is now
+  // the P&L's profit for this month so far, and says which days it covers.
+  it("Overview profit is the P&L figure and names its period", async () => {
+    render(<MemoryRouter><FinanceHub initialTab="overview" /></MemoryRouter>);
+    expect(await screen.findByText("Profit this month")).toBeTruthy();
+    expect(await screen.findByText(/Dec 1 – Dec 16, 2026, as on Profit & loss/)).toBeTruthy();
+    expect(screen.getByText("$35")).toBeTruthy();
+  });
+
+  // Review of #318: the month's profit sat under "Since you started" beside all-time cards, as if
+  // sales minus expenses should equal it. The all-time cards now say so, and the heading is gone.
+  it("Overview labels the all-time cards apart from this month's profit", async () => {
+    render(<MemoryRouter><FinanceHub initialTab="overview" /></MemoryRouter>);
+    expect(await screen.findByText("Profit this month")).toBeTruthy();
+    expect(screen.getByText("All time, after returns and refunds")).toBeTruthy();
+    expect(screen.getAllByText("All time").length).toBe(1);        // Expenses
+    expect(screen.queryByText("Since you started")).toBeNull();
   });
 });

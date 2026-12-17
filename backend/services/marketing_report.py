@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.models import MarketingSpend, Order
 from backend.services import revenue as money_rules
 from backend.services.dates import utc_to_wall
+from backend.services.marketing_source import _match, list_values
 from backend.services.money import q2
 from backend.services.profit import job_figures
 
@@ -65,9 +66,14 @@ async def build(db: AsyncSession, org_id: str, start: datetime, end: datetime, *
     figs = await job_figures(db, org_id, earned.with_only_columns(Order.id)) if orders else {}
 
     cells: dict[tuple, dict] = {}
+    # One source however it was spelled: a value that matches a Lead sources entry ("yelp ", "YELP")
+    # is counted under that entry, as the client form now stores it (marketing_source._match).
+    listed = await list_values(db, org_id, "lead_source")
 
     def cell(source: Optional[str], campaign: Optional[str]) -> dict:
-        key = ((source or "").strip() or NOT_RECORDED, ((campaign or "").strip() or None) if source else None)
+        src = (source or "").strip()
+        src = (_match(src, listed) or src) if src else src
+        key = (src or NOT_RECORDED, ((campaign or "").strip() or None) if source else None)
         if key not in cells:
             cells[key] = _blank(*key)
         return cells[key]

@@ -694,6 +694,35 @@ async def _rep_sold_products(db, org, df, dt, **kw):
     return cols, _profit_rows(await _line_sales(db, org, df, dt, "product", kw.get("location_id")))
 
 
+async def _home_rates(db, org) -> tuple:
+    """(home currency code, {code: Decimal rate}) from the shop's currency registry, the source
+    Finance › Overview's "Cash and bank now" uses (Currency.rate = home money per 1 unit)."""
+    from decimal import Decimal
+    from backend.models import Currency
+    from backend.routers.currencies import _base
+    base = ((await _base(db, org))["code"] or "").upper()
+    rates = {(c.code or "").upper(): Decimal(str(c.rate)) for c in (await db.execute(select(Currency).where(
+        Currency.org_id == org, Currency.active == True))).scalars().all() if c.rate}  # noqa: E712
+    return base, rates
+
+
+def _to_home(amount, code: Optional[str], base: str, rates: dict):
+    """An amount in `code` as home money (Decimal), or None when there is no rate for it: such an
+    amount is shown apart, never added to home money 1:1."""
+    from decimal import Decimal
+    code = (code or "").upper()
+    if not code or code == base:
+        return Decimal(str(amount or 0))
+    if code in rates:
+        return Decimal(str(amount or 0)) * rates[code]
+    return None
+
+
+def _no_rate(amount, code: str) -> str:
+    """A foreign amount that can't be converted, as text so a report never sums it."""
+    return f"{(code or '').upper()} {q2(amount):,.2f} (no exchange rate)"
+
+
 async def _rep_cash_flow(db, org, df, dt, **kw):
     """Cash flow statement — income vs expense by cash-flow item. A deleted transaction (a voided
     sale's takings, a deleted refund's payout) is struck through and left out, as in the account.
@@ -702,22 +731,41 @@ async def _rep_cash_flow(db, org, df, dt, **kw):
     expense."""
     from backend.services.scoping import scope_accounts
     # SEC-02 (re-review N3): a cashbox-restricted role sees only its own cashboxes' movements
+    # QA 12-13 bug 22: grouped by the account's currency too. A foreign till's movements are
+    # converted with the stored rate; with no rate they get their own row, the amount as text in
+    # its own currency, so the report's total never adds them in 1:1.
     groups = (await db.execute(scope_accounts(
         select(Transaction.cash_flow_item_id, Transaction.txn_type, Transaction.ref_type,
-               func.sum(Transaction.amount)).where(
+               Account.currency_code, func.sum(Transaction.amount))
+        .join(Account, Account.id == Transaction.account_id).where(
             Transaction.org_id == org, func.coalesce(Transaction.status, "active") != "deleted",
             Transaction.actual_date >= df, Transaction.actual_date <= dt)
-        .group_by(Transaction.cash_flow_item_id, Transaction.txn_type, Transaction.ref_type),
+        .group_by(Transaction.cash_flow_item_id, Transaction.txn_type, Transaction.ref_type,
+                  Account.currency_code),
         db, Transaction.account_id))).all()
     items = dict((await db.execute(select(CashFlowItem.id, CashFlowItem.name).where(
         CashFlowItem.org_id == org))).all())
-    agg = {}
-    for item_id, txn_type, ref_type, amount in groups:
+    base, rates = await _home_rates(db, org)
+    agg, apart, converted = {}, {}, False
+    for item_id, txn_type, ref_type, code, amount in groups:
         kind = "refund" if txn_type == "expense" and ref_type in money_rules.CUSTOMER_REF_TYPES else txn_type
         name = items.get(item_id, kind)
-        agg[name] = agg.get(name, 0) + float(amount or 0)
-    cols = ["Cash flow item", "Net amount"]
+        home = _to_home(amount, code, base, rates)
+        if home is None:
+            k = (name, (code or "").upper())
+            apart[k] = apart.get(k, 0) + float(amount or 0)
+        else:
+            agg[name] = agg.get(name, 0) + float(home)
+            converted = converted or bool(code and code.upper() != base)
     data = [[k, q2(v)] for k, v in sorted(agg.items(), key=lambda x: -x[1])]
+    cols = ["Cash flow item", "Net amount"]
+    if apart:
+        cols = cols + ["Not converted"]
+        data = [r + [""] for r in data]
+        data += [[name, "", _no_rate(v, code)] for (name, code), v in sorted(apart.items())]
+    if converted:
+        # the stored rate is today's: a past movement isn't at the rate of its own day
+        data.append(["Note: amounts in other currencies use the current exchange rate"] + [""] * (len(cols) - 1))
     return cols, data
 
 
@@ -726,8 +774,18 @@ async def _rep_total_money(db, org, df, dt, **kw):
     from backend.services.scoping import scope_accounts
     accts = (await db.execute(scope_accounts(select(Account).where(
         Account.org_id == org, Account.active == True), db, Account.id))).scalars().all()  # noqa: E712
-    cols = ["Account", "Type", "Balance"]
-    data = [[a.name, a.payment_option, q2(a.balance)] for a in accts]
+    # QA 12-13 bug 22: Balance is home money, so the report's total adds like with like. A foreign
+    # till is converted with its stored rate and also shown in its own currency (as text); with no
+    # rate its Balance is left blank and it is named apart, never summed 1:1.
+    base, rates = await _home_rates(db, org)
+    cols = ["Account", "Type", "Balance", "In its own currency"]
+    data = []
+    for a in accts:
+        code = (a.currency_code or "").upper()
+        home = _to_home(a.balance, code, base, rates)
+        own = "" if not code or code == base else (
+            _no_rate(a.balance, code) if home is None else f"{code} {q2(a.balance):,.2f}")
+        data.append([a.name, a.payment_option, "" if home is None else q2(home), own])
     return cols, data
 
 
@@ -1670,15 +1728,33 @@ async def _company_figures(db, oid: str, location_id: Optional[str]) -> dict:
     _allowed = session_allowed_accounts(db)   # SEC-02 (re-review N3): only this role's cashboxes
     if _allowed is not None:
         acct.append(Account.id.in_(sorted(_allowed)))
-    cash_bal, cashless_bal, ar, ap = (float(x or 0) for x in (await db.execute(select(
-        select(func.coalesce(func.sum(Account.balance), 0)).where(
-            *acct, Account.payment_option == "cash").scalar_subquery(),
-        select(func.coalesce(func.sum(Account.balance), 0)).where(
-            *acct, func.coalesce(Account.payment_option, "") != "cash").scalar_subquery(),
-        select(func.coalesce(func.sum(Client.balance), 0)).where(
-            Client.org_id == oid, Client.balance > 0).scalar_subquery(),
-        select(func.coalesce(func.sum(Supplier.balance), 0)).where(
-            Supplier.org_id == oid, Supplier.balance > 0).scalar_subquery()))).one())
+    ar_q = select(func.coalesce(func.sum(Client.balance), 0)).where(
+        Client.org_id == oid, Client.balance > 0).scalar_subquery()
+    ap_q = select(func.coalesce(func.sum(Supplier.balance), 0)).where(
+        Supplier.org_id == oid, Supplier.balance > 0).scalar_subquery()
+    # QA 12-13 bug 22: tills summed per currency in the database (A/R and A/P ride along in the same
+    # statement), then each foreign currency converted with its stored rate; one with no rate is
+    # listed apart (`unconverted`), never added 1:1. The registry is read only if a till has a
+    # currency of its own.
+    groups = (await db.execute(
+        select(Account.payment_option, Account.currency_code,
+               func.coalesce(func.sum(Account.balance), 0), ar_q, ap_q).where(*acct)
+        .group_by(Account.payment_option, Account.currency_code))).all()
+    if groups:
+        ar, ap = float(groups[0][3] or 0), float(groups[0][4] or 0)
+    else:
+        ar, ap = (float(x or 0) for x in (await db.execute(select(ar_q, ap_q))).one())
+    base, rates = (await _home_rates(db, oid)) if any(g[1] for g in groups) else ("", {})
+    cash_bal = cashless_bal = 0.0
+    unconverted: dict = {}
+    for option, code, total, _ar, _ap in groups:
+        home = _to_home(total, code, base, rates)
+        if home is None:
+            unconverted[code.upper()] = unconverted.get(code.upper(), 0.0) + float(total or 0)
+        elif option == "cash":
+            cash_bal += float(home)
+        else:
+            cashless_bal += float(home)
 
     # status mix (open orders only, by group)
     mix = {}
@@ -1730,6 +1806,8 @@ async def _company_figures(db, oid: str, location_id: Optional[str]) -> dict:
             "ar": q2(float(ar)), "ap": q2(float(ap)),
             "total_money": q2(cash_bal + cashless_bal),
             "cash": q2(cash_bal), "cashless": q2(cashless_bal),
+            # foreign tills with no exchange rate, in their own currency, left out of the figures above
+            "unconverted": [{"code": c, "amount": q2(v)} for c, v in sorted(unconverted.items())],
         },
         "status_mix": [{"group": g, "count": c} for g, c in mix.items()],
         "by_assignee": assignee_rows,

@@ -186,6 +186,7 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
   const accounts: Account[] = cash?.accounts || [];
   const unconverted: Unconverted[] = cash?.unconverted || [];
 
+  const profit: number | undefined = fin?.profit_before_tax ?? fin?.gross_profit;
   // Each KPI jumps to the Finance tab that explains it; Outstanding opens the Invoices page.
   const kpiStats: SummaryStat[] = [
     // Foreign tills are converted with their stored rate on the server; one with no rate is
@@ -193,10 +194,15 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
     { label: "Cash and bank now", value: money(cash?.total_cash),
       hint: unconverted.length ? `Not included, no exchange rate: ${unconverted.map((u) => money(u.amount, u.symbol)).join(", ")}. Add a rate in Settings › Currencies.` : undefined,
       onClick: () => setTab(can("can_view_cashbox") ? "cashboxes" : "balances") },
-    { label: "Sales", value: money(fin?.total_revenue), hint: "After returns and refunds", onClick: () => setTab("pnl") },
+    // Sales and expenses are all time, profit is this month: each card says which, so sales minus
+    // expenses isn't read as the profit.
+    { label: "Sales", value: money(fin?.total_revenue), hint: "All time, after returns and refunds", onClick: () => setTab("pnl") },
     { label: "Still owed to you", value: money(fin?.total_outstanding), onClick: () => navigate("/invoices") },
-    { label: "Expenses", value: money(fin?.total_expenses), onClick: () => setTab("pnl") },
-    { label: "Profit before tax", value: money(fin?.gross_profit), tone: (fin?.gross_profit || 0) < 0 ? "bad" : undefined, onClick: () => setTab("pnl") },
+    { label: "Expenses", value: money(fin?.total_expenses), hint: "All time", onClick: () => setTab("pnl") },
+    // The P&L's profit (after cost of parts, expenses and fees) for this month so far, the days named.
+    { label: "Profit this month", value: money(profit), tone: (profit || 0) < 0 ? "bad" : undefined,
+      hint: fin?.profit_period ? `${dayRange(fin.profit_period.date_from, fin.profit_period.date_to)}, as on Profit & loss. Before tax.` : "Before tax",
+      onClick: () => setTab("pnl") },
   ];
 
   return (
@@ -209,7 +215,7 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
         {tab === "overview" && (<>
           {can("can_export_accountant") && (
             <div className="space-y-2.5">
-              <div><h3 className="text-sm font-bold text-ink-primary">Since you started</h3><p className="text-xs text-ink-tertiary">Sales after returns, money still owed and expenses, all time. Pick dates to export a period for your accountant.</p></div>
+              <div><h3 className="text-sm font-bold text-ink-primary">For your accountant</h3><p className="text-xs text-ink-tertiary">Pick dates to export a period.</p></div>
               <div className="flex items-center gap-1.5 flex-wrap">
                 <button onClick={() => { const qs = [exFrom && `date_from=${exFrom}`, exTo && `date_to=${exTo}`].filter(Boolean).join("&"); openAuthedDoc(`/finance/export/accountant.csv${qs ? `?${qs}` : ""}`).catch(() => alertDialog("Could not export.")); }} className={btnGhost}><M n="download" c="text-sm" />Export for accountant</button>
                 <DateField mode="date" value={exFrom} onChange={setExFrom} placeholder="From" className="w-36" />
