@@ -14,7 +14,7 @@ import { balanceView } from "../../lib/balance";
 import { alertDialog, confirmDialog, promptDialog, selectDialog } from "../../lib/dialog";
 import { isoMonth } from "../../lib/localDate";
 import { shopToday, useShopClock } from "../../lib/shopTime";
-import { useMe, hasFeature } from "../../context/Me";
+import { useMe, hasFeature, PAYROLL_PERMS } from "../../context/Me";
 import CashPanel from "../cash/CashPanel";
 import VoidableList from "../../components/VoidableList";
 import PayrollCalcPanel from "./PayrollCalcPanel";
@@ -43,10 +43,24 @@ export function dayRange(from?: string | null, to?: string | null): string {
   return `${from?.slice(0, 4) === to?.slice(0, 4) ? a.replace(/,? \d{4}$/, "") : a} – ${b}`;
 }
 
+/** The Finance tabs this role can use. A role with payroll rights but no finance right (a
+ *  bookkeeper who only runs payroll) gets just Payroll; the rest are left out, as in Settings. */
+export function financeTabs(can: (code?: string) => boolean, payrollOn: boolean): Tab[] {
+  const payroll: Tab[] = payrollOn && (can("can_view_finance") || PAYROLL_PERMS.some((c) => can(c))) ? ["payroll"] : [];
+  if (!can("can_view_finance")) return payroll;
+  return [...(can("can_view_cashbox") ? ["cashboxes" as Tab] : []), "overview", "pnl", "expenses", "reconcile", "balances", "refunds", ...payroll];
+}
+const TAB_LABEL: Record<Tab, string> = { cashboxes: "Cashboxes", overview: "Overview", pnl: "Profit & loss", expenses: "Expenses",
+  reconcile: "Reconcile", balances: "Client balances", refunds: "Refunds", payroll: "Payroll" };
+
 export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
   const { can, me } = useMe();
   const navigate = useNavigate();
-  const [tab, setTab] = useState<Tab>(initialTab || "overview");
+  const tabIds = financeTabs(can, hasFeature(me, "payroll"));
+  const financeOk = can("can_view_finance");
+  const [pickedTab, setTab] = useState<Tab>(initialTab || (financeOk ? "overview" : "payroll"));
+  // A tab this role can't use (an old link, or payroll off on the plan) falls back to the first it can.
+  const tab: Tab = tabIds.includes(pickedTab) ? pickedTab : tabIds[0] ?? pickedTab;
   const [exFrom, setExFrom] = useState("");   // accountant export range (blank = current month)
   const [exTo, setExTo] = useState("");
   const INV_PAGE_SIZE = 50;
@@ -115,7 +129,11 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
     payingRef.current = true;
     try {
       // The pay leaves a real cashbox: it's posted there as a Payroll expense (and shows in the P&L).
-      const tills = accounts.filter((a) => !a.is_virtual);
+      // Someone who runs payroll without the finance right gets the accounts from Payroll, by name
+      // only: the balance is finance data, so the "has ₹…" sentence and the warning are left out.
+      const pool: Account[] = financeOk ? accounts
+        : ((await api.get<{ items: Account[] }>("/payroll/pay-accounts").catch(() => ({ items: [] as Account[] }))).items || []);
+      const tills = pool.filter((a) => !a.is_virtual);
       if (!tills.length) { await alertDialog("Add a cashbox or bank account first. The pay is taken out of it."); return; }
       const labels = tills.map((a, i) => `${a.name || "Account"}${tills.findIndex((b) => b.name === a.name) !== i ? ` (${i + 1})` : ""}`);
       const picked = tills.length === 1 ? labels[0] : await selectDialog("Which account is the pay coming out of?", labels, { title: "Mark paid", confirmLabel: "Next" });
@@ -124,7 +142,7 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
       // Say what's in the account, and warn (not block) when the pay is more than that. Only for an
       // account in the shop's own currency: a foreign till's balance can't be compared with the pay.
       const bal = acct.balance ?? 0, gross = run.gross_total ?? 0;
-      const sameCurrency = !acct.currency_code || acct.currency_code === me?.currency_code;
+      const sameCurrency = acct.balance != null && (!acct.currency_code || acct.currency_code === me?.currency_code);
       const sym = acct.currency_symbol || undefined;
       const has = sameCurrency ? ` ${picked} has ${money(bal, sym)}.` : "";
       const short = sameCurrency && gross > bal ? ` That's more than ${picked} has, so it will be left below zero, at ${money(bal - gross, sym)}.` : "";
@@ -135,7 +153,7 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
       await api.postOnce(`/payroll/runs/${id}/pay`, { account_id: acct.id }, key);
       delete payKeys.current[id];
       loadRuns();
-      api.get<any>("/cash/summary").then(setCash).catch(loadFailed("the cash summary"));
+      if (financeOk) api.get<any>("/cash/summary").then(setCash).catch(loadFailed("the cash summary"));
     } catch (e: any) { await alertDialog(`Could not mark paid: ${e.message}`); } finally { payingRef.current = false; setPayingId(null); }
   }
   // A draft is a preview: Accrue makes it real (and payable), Discard throws it away.
@@ -167,11 +185,12 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
       setPayingId(id);
       await api.post(`/payroll/runs/${id}/void`, { reason: reason.trim() });
       loadRuns();
-      api.get<any>("/cash/summary").then(setCash).catch(loadFailed("the cash summary"));
+      if (financeOk) api.get<any>("/cash/summary").then(setCash).catch(loadFailed("the cash summary"));
     } catch (e: any) { await alertDialog(`Could not void the run: ${e.message}`); } finally { payingRef.current = false; setPayingId(null); }
   }
 
   useEffect(() => {
+    if (!financeOk) return;   // a payroll-only role: these are finance data it may not see
     api.get<any>("/finance/reports/summary").then(setFin).catch(() => setFin({}));
     api.get<any>("/cash/summary").then(setCash).catch(() => setCash({ accounts: [] }));
     api.get<any>("/regions/pack").then(setPack).catch(() => setPack(null));
@@ -180,7 +199,7 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
     if (tab === "pnl" && !pnl) loadPnl();
     if (tab === "reconcile" && !recon) api.get<{ items: any[]; count: number }>("/finance/reconciliation").then(setRecon).catch(() => setRecon({ items: [], count: 0 }));
     if (tab === "balances" && !balances) api.get<{ items: Balance[] }>("/cash/balances").then((r) => setBalances(r.items || [])).catch(() => setBalances([]));
-    if (tab === "payroll" && !runs) loadRuns();
+    if (tab === "payroll" && !runs && tabIds.includes("payroll")) loadRuns();
   }, [tab]);
 
   const accounts: Account[] = cash?.accounts || [];
@@ -208,9 +227,11 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
   return (
     <Shell title="Finance">
       <Tabs label="Finance sections" className="px-6 pt-3 bg-white/40 flex-shrink-0" value={tab} onChange={setTab}
-        tabs={([...(can("can_view_cashbox") ? [["cashboxes", "Cashboxes"]] as [Tab, string][] : []), ["overview", "Overview"], ["pnl", "Profit & loss"], ["expenses", "Expenses"], ["reconcile", "Reconcile"], ["balances", "Client balances"], ["refunds", "Refunds"], ...(hasFeature(me, "payroll") ? [["payroll", "Payroll"]] as [Tab, string][] : [])] as [Tab, string][]).map(([id, label]) => ({ id, label }))} />
+        tabs={tabIds.map((id) => ({ id, label: TAB_LABEL[id] }))} />
 
-      {tab === "cashboxes" ? <CashPanel /> : (
+      {tabIds.length === 0 ? (
+        <div className="flex-1 grid place-items-center p-10 text-sm text-ink-secondary">Payroll isn't on your plan, so there's nothing in Finance for your role yet.</div>
+      ) : tab === "cashboxes" ? <CashPanel /> : (
       <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
         {tab === "overview" && (<>
           {can("can_export_accountant") && (

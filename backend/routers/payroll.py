@@ -1304,6 +1304,32 @@ async def _get_run(db, org_id, run_id) -> PayrollRun:
     return run
 
 
+@router.get("/pay-accounts")
+async def pay_accounts(
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_manage_payroll")),
+):
+    """The accounts pay can come out of, for Mark paid. Someone who runs payroll without the finance
+    right (owner 2026-12-17: Finance opens on Payroll for them) still has to pick one; they get
+    names only, and balances only with the finance right that the cash pages need."""
+    from backend.models import Account
+    from backend.services import scoping
+    rows = (await db.execute(select(Account).where(
+        Account.org_id == current.org_id, Account.active == True,  # noqa: E712
+        Account.is_virtual == False).order_by(Account.name))).scalars().all()  # noqa: E712
+    allowed = scoping.allowed_accounts(await scoping.role_for(db, current))
+    show_balance = await has_perm(db, current, "can_view_finance")
+    items = []
+    for a in rows:
+        if allowed is not None and a.id not in allowed:
+            continue
+        item = {"id": a.id, "name": a.name, "currency_code": a.currency_code}
+        if show_balance:
+            item["balance"] = float(a.balance or 0)
+        items.append(item)
+    return {"items": items}
+
+
 @router.post("/runs/{run_id}/pay")
 async def mark_run_paid(
     run_id: str,
