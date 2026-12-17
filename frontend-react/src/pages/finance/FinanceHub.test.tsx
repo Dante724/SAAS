@@ -9,12 +9,13 @@ vi.mock("../../components/Shell", () => ({ M: ({ n }: { n: string }) => <i data-
 vi.mock("../../components/DateField", () => ({ default: () => <input aria-label="date" /> }));
 // A role that may or may not accrue payroll; every other permission is on.
 let canAccrue = true;
+let canManage = true;   // the server's right for running, accruing and discarding payroll
 // A bookkeeper with payroll rights only (no finance right): Finance opens on Payroll for them.
 let payrollOnly = false;
 vi.mock("../../context/Me", async (orig) => {
   const real = await orig<any>();
   return { ...real, useMe: () => ({ ...real.useMe(),
-    can: (c?: string) => payrollOnly ? ["can_view_payroll", "can_manage_payroll", "can_accrue_payroll"].includes(c || "") : (c !== "can_accrue_payroll" || canAccrue) }) };
+    can: (c?: string) => payrollOnly ? ["can_view_payroll", "can_manage_payroll", "can_accrue_payroll"].includes(c || "") : (c === "can_accrue_payroll" ? canAccrue : c === "can_manage_payroll" ? canManage : true) }) };
 });
 
 // The shop's timezone; null = not loaded yet (the browser's clock is used until then).
@@ -36,7 +37,7 @@ let gets: string[] = [];
 const reply = (status: number, body: unknown) => ({ ok: status < 400, status, statusText: "", headers: new Headers(), json: async () => body, text: async () => (typeof body === "string" ? body : JSON.stringify(body)) }) as Response;
 
 beforeEach(() => {
-  posts = []; bodies = []; keys = []; failPost = false; runStatus = "accrued"; runPeriod = ["2020-10-01", "2020-10-31"]; tillBalance = 5000; tillSymbol = undefined; shopTz = null; deletes = []; canAccrue = true; payrollOnly = false; gets = [];
+  posts = []; bodies = []; keys = []; failPost = false; runStatus = "accrued"; runPeriod = ["2020-10-01", "2020-10-31"]; tillBalance = 5000; tillSymbol = undefined; shopTz = null; deletes = []; canAccrue = true; canManage = true; payrollOnly = false; gets = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === "DELETE") { deletes.push(url); return reply(200, { ok: true }); }
     if (init?.method === "POST") { posts.push(url); keys.push((init.headers as Record<string, string> | undefined)?.["Idempotency-Key"]); bodies.push(JSON.parse(String(init.body || "{}"))); return failPost ? reply(500, "boom") : reply(200, {}); }
@@ -277,4 +278,15 @@ describe("FinanceHub payroll", () => {
     expect(await screen.findByRole("button", { name: "Mark paid" })).toBeTruthy();
     expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Payroll"]);
   });
+
+  // The server runs, accrues and discards payroll only with Manage payroll: Accrue alone can't.
+  it("Accrue payroll without Manage payroll greys Run payroll, Accrue and Discard, with the reason", async () => {
+    canManage = false; runStatus = "draft";
+    render(<MemoryRouter><FinanceHub initialTab="payroll" /></MemoryRouter>);
+    expect(await screen.findByRole("button", { name: "Discard" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Discard" })).toHaveAttribute("title", expect.stringMatching(/Manage payroll/));
+    expect(screen.getByRole("button", { name: "Accrue" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: /Run payroll/ })).toBeNull();
+  });
 });
+
