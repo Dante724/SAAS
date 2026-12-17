@@ -2607,10 +2607,10 @@ async def reorder_list_draft_pos(
     Idempotency-Key gets the first answer, and the "already on a draft" check runs under a lock per
     shop and branch (Postgres advisory lock; SQLite has one writer anyway)."""
     from backend.services import warehouses as _whs
-    from backend.services.auth import has_perm
+    from backend.services.auth import has_perm, permission_refused
     from backend.services.idempotency import run_once
     if not await has_perm(db, current, "can_create_purchase_orders"):
-        raise HTTPException(403, "Your role does not allow this action (can_create_purchase_orders)")
+        raise permission_refused("can_create_purchase_orders")
     loc_id = data.location_id
     await require_location(db, current.org_id, loc_id)
     r = await _whs.reach(db, current)

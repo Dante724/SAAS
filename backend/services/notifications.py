@@ -376,6 +376,12 @@ async def operator_text_cap(db, org_id: str, creds: dict, *, transactional: bool
     return cap - cap * pct // 100
 
 
+def email_provider_configured() -> bool:
+    """Is a real email service set up (not the logging stand-in)? Lets a caller say "no email
+    service is set up" only when that is the reason a send failed."""
+    return not isinstance(_adapter_for("email"), SimulatedAdapter)
+
+
 async def send_direct_email(recipient: str, subject: str, body: str) -> dict:
     """Build 144cb — fire a one-off transactional email (password reset, email
     verification, teammate invite) through the same adapter seam as order

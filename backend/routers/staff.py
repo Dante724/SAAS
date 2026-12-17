@@ -616,17 +616,27 @@ async def create_invite(data: InviteIn, db: AsyncSession = Depends(get_db),
     await db.commit()
     from backend.models import Organisation
     from backend.routers.auth import _link
+    from backend.services import notifications
     from backend.services.notifications import send_direct_email
     org = (await db.execute(select(Organisation).where(
         Organisation.id == current.org_id))).scalar_one_or_none()
     org_name = _shop_name(org)
     url = _link(f"/accept-invite?token={raw}")
-    await send_direct_email(
+    sent = await send_direct_email(
         email, "You're invited to join your team on Tekly",
         f"{(current.name or '')[:SHOP_NAME_IN_EMAIL_MAX]} invited you to join {org_name} on Tekly.\n\n"
         f"Set your password and get started:\n\n{url}\n\n"
         f"This invitation expires in 7 days.")
-    return {"ok": True, "invite_id": inv.id}
+    emailed = (sent or {}).get("status") == "sent"
+    out = {"ok": True, "invite_id": inv.id, "emailed": emailed}
+    if not emailed:
+        # QA 12-13 bug 20: with no email provider the invite went nowhere and nobody was told.
+        # The inviter (can_manage_employees, checked above) gets the link once, to pass on
+        # themselves; it is never stored or listed, so re-inviting issues a fresh one.
+        out["invite_url"] = url
+        # Why it wasn't emailed, so the screen blames a missing email service only when it is one.
+        out["reason"] = "send_failed" if notifications.email_provider_configured() else "no_provider"
+    return out
 
 
 @router.delete("/invites/{invite_id}")
@@ -903,6 +913,9 @@ async def get_company(
         "part_arrived_alerts": org.part_arrived_alerts,
         "require_mfa": bool(getattr(org, "require_mfa", False)),
         "max_sessions_per_login": getattr(org, "max_sessions_per_login", None),
+        # Settings › Finance › Invoices reads these back (QA 12-13 bug 16: they looked unsaved).
+        "auto_draft_invoice_on_close": bool(getattr(org, "auto_draft_invoice_on_close", False)),
+        "default_invoice_display": getattr(org, "default_invoice_display", None) or "detailed",
     }
     if not admin:
         for k in ("account_id", "company_note", "payment_provider", "require_mfa", "max_sessions_per_login"):

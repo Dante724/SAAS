@@ -92,7 +92,8 @@ export default function AllChanges() {
           <p className="text-xs text-ink-tertiary">Every change to work orders, customers, stock and money, newest first.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <ExportMenu onExport={exportRows} disabled={!rows.length} busy={exporting} />
+          <ExportMenu onExport={exportRows} disabled={!rows.length} busy={exporting}
+            disabledReason={!data ? "Loading the changes…" : q.trim() ? "No changes match your search" : "No changes in these dates to export"} />
           <div className="flex flex-wrap items-center gap-1.5">
             {PRESETS.map(([label, fn]) => (
               <button key={label} type="button" aria-pressed={presetOn(fn)} onClick={() => { const [s, e] = fn(); setTouched(true); setFrom(iso(s)); setTo(iso(e)); }}

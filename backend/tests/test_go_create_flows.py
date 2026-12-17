@@ -39,7 +39,7 @@ async def _terminal_status(client, h):
 async def test_estimates_need_their_own_permission(client, db, tenant):
     h, _, _ = await _restricted(client, db, ["can_create_estimates"])
     r = await client.post("/api/orders", headers=h, json={"complaint": "quote", "is_estimate": True})
-    assert r.status_code == 403 and "can_create_estimates" in r.json()["detail"]
+    assert r.status_code == 403 and r.headers.get("x-missing-permission") == "can_create_estimates"
     r = await client.post("/api/orders", headers=h, json={"complaint": "job"})
     assert r.status_code == 201, r.text
 

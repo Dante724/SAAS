@@ -40,3 +40,22 @@ describe("canPerm", () => {
     expect(canPerm({ is_owner: false }, "can_manage_settings")).toBe(true);
   });
 });
+
+// PR 316 review: the menu, command bar and route guard share one rule. Settings opens for any
+// Settings-area permission, so a role with only checklist templates still sees it in the menu.
+import { navAllowed } from "./Me";
+import { SETTINGS_AREA_PERMS } from "../pages/settings/settingsRegistry";
+describe("navAllowed", () => {
+  const only = (code: string) => (c?: string) => !c || c === code;
+  it("Settings shows for a role with only checklist templates", () => {
+    expect(navAllowed(only("can_manage_checklist_templates"), "/settings")).toBe(true);
+  });
+  it("Settings is hidden for a role with no Settings-area permission", () => {
+    expect(navAllowed((c) => !c || !SETTINGS_AREA_PERMS.includes(c), "/settings")).toBe(false);
+  });
+  it("other areas keep their single code", () => {
+    expect(navAllowed(only("can_manage_settings"), "/finance")).toBe(false);
+    expect(navAllowed(only("can_view_finance"), "/finance")).toBe(true);
+    expect(navAllowed(only("x"), "/orders")).toBe(true);
+  });
+});

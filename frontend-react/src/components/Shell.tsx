@@ -8,7 +8,7 @@ import { NavLink, useNavigate } from "react-router-dom";
 import { api, getLocationScope, setLocationScope } from "../api/client";
 import { alertDialog } from "../lib/dialog";
 import { t, getLang, setLang, applyDir } from "../i18n";
-import { useMe, NAV_PERM, NAV_FEATURE, hasFeature, type Billing, type Me } from "../context/Me";
+import { useMe, NAV_PERM, NAV_FEATURE, navAllowed, hasFeature, type Billing, type Me } from "../context/Me";
 import { clearCurrencySymbol } from "../pages/orders/types";
 import {
   Wrench, Mail, MessageSquare, MessageCircle, Calendar, CalendarRange, Users, User,
@@ -272,7 +272,7 @@ export default function Shell({ title, children }: { title: string; children: Re
   const renderNav = (collapsed: boolean, onNavigate?: () => void) => (
     <>
       {NAV_GROUPS.map((group) => {
-        const visible = group.items.filter((it) => can(NAV_PERM[it.to]) && (!NAV_FEATURE[it.to] || hasFeature(me, NAV_FEATURE[it.to])));
+        const visible = group.items.filter((it) => navAllowed(can, it.to) && (!NAV_FEATURE[it.to] || hasFeature(me, NAV_FEATURE[it.to])));
         if (visible.length === 0) return null;
         return (
           <div key={group.name || "home"} className="pb-1">
@@ -565,7 +565,7 @@ function CommandPalette({ onClose }: { onClose: () => void }) {
   useEffect(() => { inputRef.current?.focus(); }, []);
 
   // Respect permissions like the sidebar — don't offer jumps to modules the user can't see.
-  const commands = NAV.filter((n) => can(NAV_PERM[n.to]) && (!NAV_FEATURE[n.to] || hasFeature(me, NAV_FEATURE[n.to]))).map((n) => ({ label: n.l, sub: "Go to " + n.l, to: n.to, icon: n.i }));
+  const commands = NAV.filter((n) => navAllowed(can, n.to) && (!NAV_FEATURE[n.to] || hasFeature(me, NAV_FEATURE[n.to]))).map((n) => ({ label: n.l, sub: "Go to " + n.l, to: n.to, icon: n.i }));
   const filteredCmds = commands.filter((c) => !q || c.label.toLowerCase().includes(q.toLowerCase()));
 
   useEffect(() => {

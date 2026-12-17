@@ -19,6 +19,11 @@ import { theadRowClass } from "../../components/Table";
 import NeedsReviewList, { flaggedFrom, type Flagged } from "./NeedsReviewList";
 import PrintExportMenu from "./PrintExportMenu";
 import { Badge } from "../../components/Card";
+import { needsPermission } from "../../components/permissionText";
+
+// QA 12-13 P2: shown greyed with the reason, not hidden, for someone whose role lacks them.
+const NO_APPROVE = needsPermission("Approve staff hours", "Approving a range");
+const NO_SHIFTS = needsPermission("Manage staff schedules and resources", "Adding shifts and absences");
 
 // Timesheets — React port of legacy timesheets.js. Per-employee grid + approve,
 // manual entry add/void/reopen, and a live "who's on the clock" roster.
@@ -83,6 +88,8 @@ export default function TimesheetsHub() {
   const pickEmp = (id: string) => { picked.current = true; setEmpId(id); };
   // Without payroll rights the server refuses anyone else's timesheet: list only themself.
   const mayViewOthers = can("can_manage_payroll");
+  const mayApprove = can("can_approve_time");
+  const mayPlan = can("can_manage_staff");
   const empChoices = !mayViewOthers && me?.id && emps.some((e) => e.id === me.id) ? emps.filter((e) => e.id === me.id) : emps;
   const load = () => { if (empId) api.get<Sheet>(`/timeclock/timesheet?employee_id=${empId}&date_from=${from}&date_to=${to}`).then(setSheet).catch(() => setSheet(null)); };
   const loadRoster = () => api.get<any>("/timeclock/roster").then((r) => setRoster(r.on_shift || [])).catch(() => setRoster([]));
@@ -115,7 +122,7 @@ export default function TimesheetsHub() {
         {/* controls */}
         <div className="flex flex-wrap items-end gap-3">
           {/* 38px to line up with the date and employee boxes in this row. */}
-          <button onClick={approve} className={buttonClass("primary", "md", "!h-[38px]")}>Approve range</button>
+          <button onClick={approve} disabled={!mayApprove} title={mayApprove ? undefined : NO_APPROVE} className={buttonClass("primary", "md", "!h-[38px]")}>Approve range</button>
           <button onClick={() => setAdd(true)} className={buttonClass("secondary", "md", "!h-[38px]")}><M n="add" c="text-sm" />Add entry</button>
           <PrintExportMenu from={from} to={to} onError={flash} />
           <div><label className="block text-[11px] font-bold text-ink-tertiary mb-1">Employee</label>
@@ -178,7 +185,8 @@ export default function TimesheetsHub() {
         <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
           <div className="p-3.5 border-b border-slate-100 flex items-center justify-between">
             <div><span className="text-xs font-bold text-ink-primary ">Planned shifts</span><span className="text-[11px] text-ink-tertiary ml-2">what actual hours are measured against</span></div>
-            <button onClick={() => setAddSched(true)} className="text-xs font-semibold text-primary flex items-center gap-1"><M n="add" c="text-sm" />Add shift / absence</button>
+            <button onClick={() => setAddSched(true)} disabled={!mayPlan} title={mayPlan ? undefined : NO_SHIFTS}
+              className="text-xs font-semibold text-primary flex items-center gap-1 disabled:text-ink-tertiary disabled:cursor-not-allowed"><M n="add" c="text-sm" />Add shift / absence</button>
           </div>
           {cmp && (
             <div className="grid grid-cols-3 divide-x divide-slate-100 border-b border-slate-100 text-center">
@@ -214,9 +222,18 @@ export default function TimesheetsHub() {
 }
 
 function ManualEntryDrawer({ employees, defaultEmp, onClose, onDone }: { employees: { id: string; name: string }[]; defaultEmp: string; onClose: () => void; onDone: () => void }) {
-  const [f, setF] = useState<any>({ employee_id: defaultEmp, category: "job", started_at: isoDateTimeLocal(), duration_min: 60, billable: true, note: "", reason: "" });
+  // QA 12-13 bug 27: a start of "now" ends in the future and is refused. Start the entry its
+  // duration ago (so it ends now), and keep that true while the start hasn't been picked by hand.
+  const ago = (min: number) => isoDateTimeLocal(new Date(Date.now() - (Number(min) || 0) * 60000));
+  const [f, setF] = useState<any>({ employee_id: defaultEmp, category: "job", started_at: ago(60), duration_min: 60, billable: true, note: "", reason: "" });
+  const startPicked = useRef(false);
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
-  const set = (k: string, v: any) => setF((s: any) => ({ ...s, [k]: v }));
+  const set = (k: string, v: any) => setF((s: any) => {
+    if (k === "started_at") startPicked.current = true;
+    const next = { ...s, [k]: v };
+    if (k === "duration_min" && !startPicked.current) next.started_at = ago(v);
+    return next;
+  });
   async function save() {
     if (!f.started_at) { setErr("Start time is required"); return; }
     setBusy(true); setErr(null);

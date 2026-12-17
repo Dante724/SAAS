@@ -1,6 +1,7 @@
 import { lazy, Suspense } from "react";
 import { Routes, Route } from "react-router-dom";
 import RouteErrorBoundary from "./components/RouteErrorBoundary";
+import RequirePermission from "./components/RequirePermission";
 
 // Each hub is its own chunk: the first page load no longer downloads every screen (the single
 // bundle was ~1.3 MB of JS before any route rendered).
@@ -59,10 +60,10 @@ export default function App() {
         <Route path="/assets" element={<AssetsHub />} />
         <Route path="/inventory" element={<InventoryHub />} />
         <Route path="/sales" element={<SalesPOS />} />
-        <Route path="/finance" element={<FinanceHub />} />
-        <Route path="/cash" element={<CashHub />} />
-        <Route path="/reports" element={<ReportsHub />} />
-        <Route path="/settings" element={<SettingsHub />} />
+        <Route path="/finance" element={<RequirePermission path="/finance"><FinanceHub /></RequirePermission>} />
+        <Route path="/cash" element={<RequirePermission path="/cash"><CashHub /></RequirePermission>} />
+        <Route path="/reports" element={<RequirePermission path="/reports"><ReportsHub /></RequirePermission>} />
+        <Route path="/settings" element={<RequirePermission path="/settings"><SettingsHub /></RequirePermission>} />
         <Route path="/tasks" element={<TasksHub />} />
         <Route path="/my-work" element={<MyWorkHub />} />
         <Route path="/timesheets" element={<TimesheetsHub />} />

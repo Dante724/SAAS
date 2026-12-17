@@ -3,6 +3,7 @@ import { api } from "../api/client";
 import { setCurrencySymbol, symbolFor } from "../pages/orders/types";
 import { getLocale } from "../i18n";
 import { setLaborSpelling } from "../lib/labor";
+import { SETTINGS_AREA_PERMS } from "../pages/settings/settingsRegistry";
 
 // Global signed-in-user context — the React equivalent of legacy `App.me`.
 // Boots once from /api/auth/me and exposes:
@@ -151,5 +152,18 @@ export const NAV_PERM: Record<string, string> = {
   "/invoices": "can_view_invoices",
   "/cash": "can_view_finance",
   "/reports": "can_view_reports",
-  "/settings": "can_manage_settings",
 };
+
+// Areas any one of several permissions opens. Settings holds company settings, team, roles,
+// checklists, card readers and more: someone who may use one part gets in, and the parts their
+// role can't use are greyed there with the reason (settingsRegistry.sectionLock).
+export const NAV_PERM_ANY: Record<string, string[]> = {
+  "/settings": SETTINGS_AREA_PERMS,
+};
+
+/** May this role open the area at `path`? One rule for the menu, the command bar and the route guard. */
+export function navAllowed(can: (code?: string) => boolean, path: string): boolean {
+  const any = NAV_PERM_ANY[path];
+  if (any) return any.some((c) => can(c));
+  return can(NAV_PERM[path]);
+}

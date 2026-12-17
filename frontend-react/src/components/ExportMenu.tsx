@@ -4,8 +4,9 @@ import FloatingMenu from "./FloatingMenu";
 import { buttonClass } from "./Button";
 import { M } from "./Shell";
 
-export default function ExportMenu({ onExport, disabled, busy, size = "sm" }: {
-  onExport: (kind: "xlsx" | "csv") => void; disabled?: boolean; busy?: boolean; size?: "sm" | "md";
+// `disabledReason` says why it's grey (shown as its tooltip); pass it with `disabled`.
+export default function ExportMenu({ onExport, disabled, disabledReason, busy, size = "sm" }: {
+  onExport: (kind: "xlsx" | "csv") => void; disabled?: boolean; disabledReason?: string; busy?: boolean; size?: "sm" | "md";
 }) {
   const [open, setOpen] = useState(false);
   const key = useId().replace(/[^a-zA-Z0-9]/g, "");
@@ -14,6 +15,7 @@ export default function ExportMenu({ onExport, disabled, busy, size = "sm" }: {
   return (
     <>
       <button type="button" data-export-menu={key} aria-haspopup="menu" aria-expanded={open} disabled={disabled || busy}
+        title={disabled && !busy && disabledReason ? disabledReason : undefined}
         onClick={() => setOpen((v) => !v)} className={buttonClass("secondary", size)}>
         {busy ? "Exporting…" : "Export"}<M n="expand_more" c="text-sm" />
       </button>

@@ -349,14 +349,41 @@ async def sync_order_field_upsells(db, org_id: str, order, actor=None) -> None:
 
 # ── Work order types ─────────────────────────
 
+DEFAULT_TYPE_NAME = "Repair"
+
+
+async def ensure_default_type(db, org_id: str) -> None:
+    """QA 12-13 bug 17: a shop that has never had a job type gets one, so its job form has
+    somewhere to add fields. Only when the shop has no type at all, active or deleted: a shop
+    that deleted its types keeps them deleted."""
+    if (await db.execute(select(WorkOrderType.id).where(WorkOrderType.org_id == org_id).limit(1))).first():
+        return
+    initial = await _valid_initial_status(db, org_id, None)
+    # A new shop's first page load reads job types from several requests at once. The seeded type
+    # has one fixed id per shop, so a second insert hits the primary key and is skipped.
+    import uuid
+    from sqlalchemy.exc import IntegrityError
+    seeded_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"tekly:default-job-type:{org_id}"))
+    db.add(WorkOrderType(id=seeded_id, org_id=org_id, name=DEFAULT_TYPE_NAME, initial_status=initial,
+                         is_default=True, sort_order=0))
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()      # another request seeded it first
+
+
 @router.get("/types")
 async def list_types(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
+    # Read once: if another request seeded the default type first, ensure_default_type rolls back,
+    # which expires `current` (reading it again would fail in an async session).
+    org_id = current.org_id
+    await ensure_default_type(db, org_id)
     result = await db.execute(
         select(WorkOrderType)
-        .where(WorkOrderType.org_id == current.org_id, WorkOrderType.active == True)  # noqa: E712
+        .where(WorkOrderType.org_id == org_id, WorkOrderType.active == True)  # noqa: E712
         .order_by(WorkOrderType.sort_order, WorkOrderType.name)
     )
     types = result.scalars().all()
@@ -371,14 +398,14 @@ async def list_types(
     from backend.models import OrderStatus
     from backend.routers.orders import _default_job_status
     live = set((await db.execute(select(OrderStatus.key).where(
-        OrderStatus.org_id == current.org_id, OrderStatus.record_type == "work_order",
+        OrderStatus.org_id == org_id, OrderStatus.record_type == "work_order",
         OrderStatus.active == True))).scalars().all())  # noqa: E712
     fallback = None
     out = []
     for t in types:
         start = None
         if live and t.initial_status not in live:     # (no pipeline yet: nothing to compare)
-            fallback = fallback or await _default_job_status(db, current.org_id, "work_order")
+            fallback = fallback or await _default_job_status(db, org_id, "work_order")
             start = fallback
         d = _ser_type(t, start=start)
         d["field_count"] = counts.get(t.id, 0)

@@ -30,7 +30,7 @@ from backend.models import (
     Payment,
     Transaction,
 )
-from backend.services.auth import assert_perm, get_current_employee, has_perm, require_perm, record_scope
+from backend.services.auth import assert_perm, get_current_employee, has_perm, permission_refused, require_perm, record_scope
 from backend.core import paging as _paging
 from backend.services.money import MAX_MONEY, add_to_column, check_money, claim_status, q2
 from backend.services import scoping
@@ -911,7 +911,7 @@ async def order_payment_context(
     """What the close-order payment window needs: order total, and the accounts
     available per payment method. Open to anyone who can take payments, not only finance."""
     if not (await has_perm(db, current, "can_take_payments") or await has_perm(db, current, "can_view_finance")):
-        raise HTTPException(403, "Your role does not allow this action (can_take_payments)")
+        raise permission_refused("can_take_payments")
     o = (await db.execute(select(Order).where(Order.id == order_id, Order.org_id == current.org_id))).scalar_one_or_none()
     if not o:
         raise HTTPException(404, "Order not found")
