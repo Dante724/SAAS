@@ -526,6 +526,16 @@ describe("SalesPOS split payment", () => {
     expect(sent().payments).toEqual([{ account_id: "till", amount: 20, cash_tendered: 20 }, { account_id: "card", amount: 30 }]);
   });
 
+  it("the rest goes to a card account before a bank account", async () => {
+    accounts = [TILL, { id: "bank", name: "Bank", payment_option: "cashless" }, CARD];
+    const u = userEvent.setup();
+    render(<SalesPOS />);
+    await u.click(await screen.findByText("Screen protector"));
+    await u.type(await screen.findByLabelText("Cash received"), "20");
+    await screen.findByTestId("split-auto");
+    expect(screen.getByLabelText("Pay the rest by")).toHaveValue("card");
+  });
+
   it("a cash-only shop still can't charge too little cash", async () => {
     accounts = [TILL];
     const u = userEvent.setup();

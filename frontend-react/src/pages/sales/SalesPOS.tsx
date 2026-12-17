@@ -237,7 +237,9 @@ export default function SalesPOS() {
   // takes whatever the other payments leave. A one-method sale is sent exactly as before.
   const [splitRows, setSplitRows] = useState<{ key: number; accountId: string; amount: string }[]>([]);
   const [autoAcct, setAutoAcct] = useState("");
-  const nonCash = accounts.filter((a) => a.payment_option !== "cash" && a.id !== accountId);
+  // Card accounts first: the rest of a cash payment is usually taken on the card terminal.
+  const nonCash = accounts.filter((a) => a.payment_option !== "cash" && a.id !== accountId)
+    .sort((a, b) => Number(b.payment_option === "card") - Number(a.payment_option === "card"));
   const autoSplit = splitRows.length === 0 && isCash && quote != null && tendered != null && tendered > 0
     && tendered + 0.005 < quote.due && nonCash.length > 0;
   const autoAcctId = nonCash.some((a) => a.id === autoAcct) ? autoAcct : nonCash[0]?.id || "";
