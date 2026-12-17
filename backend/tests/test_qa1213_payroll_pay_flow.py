@@ -118,7 +118,7 @@ async def test_a_draft_is_not_accrued_over_an_existing_accrual(client):
         "employee_id": emp, "period_start": ps, "period_end": pe, "base_salary": 1000}, headers=H)
     assert r.status_code == 201, r.text
     a = await client.post(f"/api/payroll/runs/{run_id}/accrue", headers=H)
-    assert a.status_code == 409
+    assert a.status_code == 404      # accruing the month threw the stale draft away
     assert await _balance(client, H, emp) == pytest.approx(1000.0)   # paid once, not twice
 
 
@@ -188,3 +188,105 @@ async def test_paying_more_than_the_till_holds_goes_through_and_says_so(client):
     assert paid.status_code == 200, paid.text          # a warning, not a block
     assert paid.json()["overdrawn"] is True
     assert paid.json()["account_balance"] == pytest.approx(-1000.0)
+
+
+# ── PR 315 review fixes ──────────────────────────────────────────────────────
+
+async def _bonus(client, H, emp, ps, amount=200, kind="bonus"):
+    r = await client.post("/api/payroll/adjustment", json={
+        "employee_id": emp, "kind": kind, "amount": amount, "month": ps[:7]}, headers=H)
+    assert r.status_code == 201, r.text
+
+
+@pytest.mark.asyncio
+async def test_accruing_a_draft_counts_manual_bonuses_and_penalties(client):
+    H, emp = await _shop(client)
+    ps, pe = _last_month()
+    await _bonus(client, H, emp, ps, 200)
+    await _bonus(client, H, emp, ps, 50, kind="penalty")
+    run_id = await _draft(client, H, emp, ps, pe)
+    a = await client.post(f"/api/payroll/runs/{run_id}/accrue", headers=H)
+    assert a.status_code == 200, a.text
+    assert a.json()["gross_total"] == pytest.approx(1150.0)
+    row = next(r for r in await _runs(client, H) if r["id"] == run_id)
+    assert row["bonuses_total"] == pytest.approx(200.0) and row["penalties_total"] == pytest.approx(50.0)
+    # the bonus and penalty were on the balance already: accruing posts only the base
+    assert await _balance(client, H, emp) == pytest.approx(1150.0)
+    till = (await client.post("/api/cash/accounts", json={"name": "Till"}, headers=H)).json()["id"]
+    paid = await client.post(f"/api/payroll/runs/{run_id}/pay", json={"account_id": till}, headers=H)
+    assert paid.status_code == 200, paid.text
+    assert await _balance(client, H, emp) == pytest.approx(0.0)
+
+
+@pytest.mark.asyncio
+async def test_run_all_counts_manual_bonuses(client):
+    H, emp = await _shop(client)
+    ps, pe = _last_month()
+    await _bonus(client, H, emp, ps, 200)
+    r = await client.post("/api/payroll/run-all", json={
+        "period_start": ps, "period_end": pe, "employee_ids": [emp]}, headers=H)
+    assert r.status_code == 201, r.text
+    res = r.json()["results"][0]
+    assert res["status"] == "accrued" and res["gross_total"] == pytest.approx(200.0)
+    assert await _balance(client, H, emp) == pytest.approx(200.0)
+
+
+async def _live(client, H, emp):
+    return [r for r in await _runs(client, H) if r["employee_id"] == emp]
+
+
+@pytest.mark.asyncio
+async def test_accruing_with_run_discards_the_stale_draft(client):
+    H, emp = await _shop(client)
+    ps, pe = _last_month()
+    await _draft(client, H, emp, ps, pe)
+    r = await client.post("/api/payroll/run", json={
+        "employee_id": emp, "period_start": ps, "period_end": pe, "base_salary": 1000}, headers=H)
+    assert r.status_code == 201, r.text
+    assert [x["status"] for x in await _live(client, H, emp)] == ["accrued"]
+
+
+@pytest.mark.asyncio
+async def test_accruing_with_run_all_discards_the_stale_draft(client):
+    H, emp = await _shop(client)
+    ps, pe = _last_month()
+    await _draft(client, H, emp, ps, pe)
+    r = await client.post("/api/payroll/run-all", json={
+        "period_start": ps, "period_end": pe, "employee_ids": [emp]}, headers=H)
+    assert r.status_code == 201, r.text
+    assert r.json()["results"][0]["status"] == "accrued"
+    assert [x["status"] for x in await _live(client, H, emp)] == ["accrued"]
+
+
+@pytest.mark.asyncio
+async def test_accruing_from_the_calculation_discards_the_stale_draft(client):
+    H, emp = await _shop(client)
+    ps, pe = _last_month()
+    await _draft(client, H, emp, ps, pe)
+    r = await client.post("/api/payroll/calculation/accrue", json={"employee_id": emp, "month": ps[:7]}, headers=H)
+    assert r.status_code == 201, r.text
+    assert [x["status"] for x in await _live(client, H, emp)] == ["accrued"]
+
+
+@pytest.mark.asyncio
+async def test_accruing_a_draft_locks_the_employee_row_without_breaking(client):
+    # the employee-row lock (SELECT ... FOR KEY SHARE) is a no-op on SQLite and must not error
+    H, emp = await _shop(client)
+    ps, pe = _last_month()
+    run_id = await _draft(client, H, emp, ps, pe)
+    a = await client.post(f"/api/payroll/runs/{run_id}/accrue", headers=H)
+    assert a.status_code == 200, a.text
+
+
+@pytest.mark.asyncio
+async def test_an_expense_sent_twice_with_one_key_is_recorded_once(client):
+    H = await _register(client)
+    key = {"Idempotency-Key": f"exp-{uuid.uuid4()}"}
+    body = {"category": "Rent", "description": "Rent", "amount": 120}
+    a = await client.post("/api/finance/expenses", json=body, headers={**H, **key})
+    b = await client.post("/api/finance/expenses", json=body, headers={**H, **key})
+    assert a.status_code == 201, a.text
+    assert b.status_code == 201, b.text
+    assert a.json()["id"] == b.json()["id"]
+    items = (await client.get("/api/finance/expenses", headers=H)).json()["items"]
+    assert len([e for e in items if e["description"] == "Rent"]) == 1

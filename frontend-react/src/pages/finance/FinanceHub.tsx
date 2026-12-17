@@ -13,6 +13,7 @@ import { fmtDay, fmtServerTime } from "../../lib/serverTime";
 import { balanceView } from "../../lib/balance";
 import { alertDialog, confirmDialog, promptDialog, selectDialog } from "../../lib/dialog";
 import { isoMonth } from "../../lib/localDate";
+import { shopToday, useShopClock } from "../../lib/shopTime";
 import { useMe, hasFeature } from "../../context/Me";
 import CashPanel from "../cash/CashPanel";
 import VoidableList from "../../components/VoidableList";
@@ -71,6 +72,9 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
   const [runs, setRuns] = useState<any[] | null>(null);
   const [runBusy, setRunBusy] = useState(false);
   const [month, setMonth] = useState<string>(() => isoMonth());
+  // "The month is over" goes by the shop's clock (the browser's until the shop's timezone loads).
+  const { tz: shopTz } = useShopClock();
+  const shopMonth = shopTz ? shopToday(shopTz).slice(0, 7) : isoMonth();
   const [pack, setPack] = useState<any>(null);
   const [pnl, setPnl] = useState<any>(null);
   const [pnlBusy, setPnlBusy] = useState(false);
@@ -121,9 +125,10 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
       // account in the shop's own currency: a foreign till's balance can't be compared with the pay.
       const bal = acct.balance ?? 0, gross = run.gross_total ?? 0;
       const sameCurrency = !acct.currency_code || acct.currency_code === me?.currency_code;
-      const has = sameCurrency ? ` ${picked} has ${money(bal, acct.currency_symbol || undefined)}.` : "";
-      const short = sameCurrency && gross > bal ? ` That's more than ${picked} has, so it will be left below zero, at ${money(bal - gross)}.` : "";
-      if (!(await confirmDialog(`Mark this payroll run as paid from ${picked}?${has} This posts the payout and takes ${money(gross)} out of that account.${short}`, { title: "Mark paid", confirmLabel: "Mark paid" }))) return;
+      const sym = acct.currency_symbol || undefined;
+      const has = sameCurrency ? ` ${picked} has ${money(bal, sym)}.` : "";
+      const short = sameCurrency && gross > bal ? ` That's more than ${picked} has, so it will be left below zero, at ${money(bal - gross, sym)}.` : "";
+      if (!(await confirmDialog(`Mark this payroll run as paid from ${picked}?${has} This posts the payout and takes ${money(gross, sym)} out of that account.${short}`, { title: "Mark paid", confirmLabel: "Mark paid" }))) return;
       setPayingId(id);
       // One key per run until it is paid: retrying a failed or timed-out pay posts it once.
       const key = (payKeys.current[id] ||= idempotencyKey());
@@ -321,7 +326,7 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
                     const draft = r.status === "draft";
                     // Greyed with the reason, never hidden: the role can't accrue, or the month isn't over.
                     const accrueWhy = !can("can_accrue_payroll") ? needsPermission("Accrue payroll")
-                      : String(r.period_end || "").slice(0, 7) >= isoMonth() ? "You can accrue this once the month is over." : null;
+                      : String(r.period_end || "").slice(0, 7) >= shopMonth ? "You can accrue this once the month is over." : null;
                     return (
                       <tr key={r.id} className="hover:bg-blue-50/30">
                         <td className="py-2.5 px-4 font-semibold text-ink-primary">{dayRange(r.period_start, r.period_end)}</td>

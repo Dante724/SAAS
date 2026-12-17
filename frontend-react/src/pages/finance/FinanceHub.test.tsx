@@ -14,6 +14,10 @@ vi.mock("../../context/Me", async (orig) => {
   return { ...real, useMe: () => ({ ...real.useMe(), can: (c?: string) => c !== "can_accrue_payroll" || canAccrue }) };
 });
 
+// The shop's timezone; null = not loaded yet (the browser's clock is used until then).
+let shopTz: string | null = null;
+vi.mock("../../lib/shopTime", async (orig) => ({ ...(await orig<any>()), useShopClock: () => ({ tz: shopTz, failed: false, retry: () => {} }) }));
+
 import FinanceHub from "./FinanceHub";
 
 let posts: string[] = [];
@@ -23,20 +27,21 @@ let failPost = false;
 let runStatus = "accrued";
 let runPeriod = ["2020-10-01", "2020-10-31"];
 let tillBalance = 5000;
+let tillSymbol: string | undefined;
 let deletes: string[] = [];
 const reply = (status: number, body: unknown) => ({ ok: status < 400, status, statusText: "", headers: new Headers(), json: async () => body, text: async () => (typeof body === "string" ? body : JSON.stringify(body)) }) as Response;
 
 beforeEach(() => {
-  posts = []; bodies = []; keys = []; failPost = false; runStatus = "accrued"; runPeriod = ["2020-10-01", "2020-10-31"]; tillBalance = 5000; deletes = []; canAccrue = true;
+  posts = []; bodies = []; keys = []; failPost = false; runStatus = "accrued"; runPeriod = ["2020-10-01", "2020-10-31"]; tillBalance = 5000; tillSymbol = undefined; shopTz = null; deletes = []; canAccrue = true;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === "DELETE") { deletes.push(url); return reply(200, { ok: true }); }
     if (init?.method === "POST") { posts.push(url); keys.push((init.headers as Record<string, string> | undefined)?.["Idempotency-Key"]); bodies.push(JSON.parse(String(init.body || "{}"))); return failPost ? reply(500, "boom") : reply(200, {}); }
     if (url.startsWith("/api/payroll/runs")) return reply(200, { items: [{ id: "r1", employee_name: "Asha", period_start: runPeriod[0], period_end: runPeriod[1], status: runStatus, gross_total: 1000 }] });
-    if (url.startsWith("/api/cash/summary")) return reply(200, { accounts: [{ id: "a1", name: "Main till", balance: tillBalance }] });
+    if (url.startsWith("/api/cash/summary")) return reply(200, { accounts: [{ id: "a1", name: "Main till", balance: tillBalance, currency_symbol: tillSymbol }] });
     return reply(200, { items: [] });
   }));
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 const renderPayroll = () => render(<MemoryRouter><FinanceHub initialTab="payroll" /></MemoryRouter>);
 
@@ -166,6 +171,16 @@ describe("FinanceHub payroll", () => {
     expect(accrue.title).toMatch(/month is over/);
   });
 
+  it("'the month is over' goes by the shop's clock, not this computer's", async () => {
+    // 23:30 UTC on 30 Nov is already 1 Dec in Kiritimati (UTC+14), so November is over for the shop
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-30T23:30:00Z"));
+    shopTz = "Pacific/Kiritimati"; runStatus = "draft"; runPeriod = ["2026-11-01", "2026-11-30"];
+    renderPayroll();
+    const accrue = await screen.findByRole("button", { name: "Accrue" }) as HTMLButtonElement;
+    expect(accrue.disabled).toBe(false);
+  });
+
   it("Discard asks first, then deletes the draft", async () => {
     const u = userEvent.setup();
     runStatus = "draft";
@@ -187,6 +202,18 @@ describe("FinanceHub payroll", () => {
     expect(msg.textContent).toMatch(/more than Main till has, so it will be left below zero/);
     await u.click(screen.getAllByRole("button", { name: "Mark paid" }).pop()!);
     await vi.waitFor(() => expect(posts).toEqual(["/api/payroll/runs/r1/pay"]));   // a warning, not a block
+  });
+
+  it("Mark paid shows every amount in the account's currency", async () => {
+    const u = userEvent.setup();
+    tillBalance = 200; tillSymbol = "£";
+    renderPayroll();
+    await u.click(await screen.findByRole("button", { name: "Mark paid" }));
+    const msg = await screen.findByText(/Mark this payroll run as paid/);
+    expect(msg.textContent).toMatch(/Main till has £200\b/);
+    expect(msg.textContent).toMatch(/takes £1,000 out/);
+    expect(msg.textContent).toMatch(/at \D?£800\b/);
+    await u.click(screen.getByRole("button", { name: "Cancel" }));
   });
 
   it("Mark paid gives no warning when the account covers the pay", async () => {

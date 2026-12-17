@@ -1274,9 +1274,18 @@ async def close_shift(
 @router.post("/expenses", status_code=201)
 async def add_expense(
     data: ExpenseIn,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_create_expenses")),
 ):
+    """Record an expense. A retry with the same Idempotency-Key gets the first answer back
+    instead of recording the expense twice."""
+    from backend.services.idempotency import run_once
+    return await run_once(db, current.org_id, request, "finance.expense", data,
+                          lambda: _add_expense(data, db, current))
+
+
+async def _add_expense(data: ExpenseIn, db: AsyncSession, current: Employee):
     expense = Expense(
         org_id=current.org_id,
         location_id=data.location_id,

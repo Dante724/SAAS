@@ -448,9 +448,11 @@ async def create_payroll_run(
             raise HTTPException(409, "A draft or accrual already covers part of this period for this employee. "
                                      "Accrue or discard the draft instead of saving another.")
     else:
+        await _lock_employee(db, data.employee_id)
         if await _overlapping_run(db, current.org_id, data.employee_id, ps, pe):
             raise HTTPException(409, "An accrual already covers part of this period for this employee")
         await _assert_period_reviewed(db, current.org_id, data.employee_id, ps, pe)
+        await _discard_stale_drafts(db, current, data.employee_id, ps, pe)
     # sum commissions already accrued in the window
     commissions = (await db.execute(select(func.coalesce(func.sum(EmployeeBalanceLedger.amount), 0)).where(
         EmployeeBalanceLedger.org_id == current.org_id,
@@ -569,6 +571,8 @@ async def create_payroll_runs_bulk(
             results.append({"employee_id": emp.id, "status": "skipped",
                             "reason": "you can't accrue your own pay; ask the owner or another manager"})
             continue
+        if not data.draft:
+            await _lock_employee(db, emp.id)
         # reuse the duplicate guard: skip anyone already accrued for this period, and when saving
         # drafts, anyone who already has one (running payroll twice must not pile up drafts)
         dupe = await _overlapping_run(db, current.org_id, emp.id, ps, pe, with_drafts=data.draft)
@@ -593,6 +597,8 @@ async def create_payroll_runs_bulk(
             base = float(emp.wage_value or 0) if emp.wage_type == "fixed" else 0.0
             run = await _accrue_one(db, current.org_id, emp.id, ps, pe,
                                     base_salary=base, draft=data.draft)
+            if not data.draft:
+                await _discard_stale_drafts(db, current, emp.id, ps, pe)
             accrued += 1
             await _audit(db, current, "payroll.run_create", "payroll_run", run.id, _run_audit(run))
             results.append({"employee_id": emp.id, "status": run.status,
@@ -623,6 +629,24 @@ async def _overlapping_run(db: AsyncSession, org_id: str, employee_id: str, ps, 
     return (await db.execute(q.order_by(PayrollRun.status))).scalars().first()
 
 
+async def _lock_employee(db: AsyncSession, employee_id: str) -> None:
+    """Two accruals for one person queue up here, so both can't pass the overlap check and pay a
+    month twice (key-share: it doesn't block ordinary writes to other tables that point at them)."""
+    await db.execute(select(Employee.id).where(Employee.id == employee_id).with_for_update(key_share=True))
+
+
+async def _discard_stale_drafts(db: AsyncSession, current, employee_id: str, ps, pe) -> None:
+    """Once a period is accrued, a draft left over for it can never be accrued: throw it away, the
+    same as Discard does, so it doesn't sit on the list."""
+    drafts = (await db.execute(select(PayrollRun).where(
+        PayrollRun.org_id == current.org_id, PayrollRun.employee_id == employee_id,
+        PayrollRun.status == "draft",
+        PayrollRun.period_start <= pe, PayrollRun.period_end >= ps))).scalars().all()
+    for d in drafts:
+        await _audit(db, current, "payroll.run_discard", "payroll_run", d.id, _run_audit(d))
+        await db.delete(d)
+
+
 async def _rollup(db: AsyncSession, org_id: str, employee_id: str, ps, pe) -> tuple:
     """Commissions and hourly wages already on the ledger for the window, as (commissions, hourly)."""
     commissions = (await db.execute(select(func.coalesce(func.sum(EmployeeBalanceLedger.amount), 0)).where(
@@ -651,11 +675,12 @@ async def _rollup(db: AsyncSession, org_id: str, employee_id: str, ps, pe) -> tu
     return _money(commissions), _money(hourly)
 
 
-async def _post_accrual(db: AsyncSession, org_id: str, run: PayrollRun) -> None:
-    """Post a run's base/bonus/penalty to the employee's balance (commissions and wages are already there)."""
+async def _post_accrual(db: AsyncSession, org_id: str, run: PayrollRun, bonus, penalty) -> None:
+    """Post a run's base and its own bonus/penalty to the employee's balance. Commissions, wages and
+    the manual bonuses/penalties from the calculation page are already there, so they aren't posted."""
     eng = CommissionEngine(db, org_id)
     ps, pe = run.period_start, run.period_end
-    base, bon, pen = _money(run.base_salary), _money(run.bonuses_total), _money(run.penalties_total)
+    base, bon, pen = _money(run.base_salary), _money(bonus), _money(penalty)
     if base:
         await eng._post(employee_id=run.employee_id, entry_type="base", amount=base, event=None,
                         rule_id=None, ref_type="payroll_run", ref_id=run.id,
@@ -678,17 +703,20 @@ async def _accrue_one(db: AsyncSession, org_id: str, employee_id: str, ps, pe,
     /run-all path and by accruing a saved draft, so they can never drift apart."""
     commissions, hourly = await _rollup(db, org_id, employee_id, ps, pe)
     base, bon, pen = _money(base_salary), _money(bonus), _money(penalty)
-    gross = _money(base + commissions + hourly + bon - pen)
+    # an accrual counts the manual bonuses/penalties too, as /calculation/accrue does; a draft holds
+    # only its own and picks them up when it is accrued
+    mb, mp = (_money(0), _money(0)) if draft else await _manual_adjust_totals(db, org_id, employee_id, ps, pe)
+    gross = _money(base + commissions + hourly + bon + mb - pen - mp)
     run = PayrollRun(
         org_id=org_id, employee_id=employee_id, period_start=ps, period_end=pe,
         base_salary=base, commissions_total=commissions, hourly_total=hourly,
-        bonuses_total=bon, penalties_total=pen, gross_total=gross,
+        bonuses_total=_money(bon + mb), penalties_total=_money(pen + mp), gross_total=gross,
         status="draft" if draft else "accrued",
         accrued_at=None if draft else now_utc())
     db.add(run)
     await db.flush()
     if not draft:
-        await _post_accrual(db, org_id, run)
+        await _post_accrual(db, org_id, run, bon, pen)
     return run
 
 
@@ -1062,6 +1090,7 @@ async def accrue_calculation(
         raise HTTPException(404, "Employee not found")
     await assert_payroll_scope(db, current, emp.id)
     await assert_not_self(db, current, emp.id, "accrue your own pay")
+    await _lock_employee(db, emp.id)
     dupe = (await db.execute(select(PayrollRun).where(
         PayrollRun.org_id == current.org_id, PayrollRun.employee_id == data.employee_id,
         PayrollRun.status.notin_(_NOT_ACCRUED),
@@ -1069,6 +1098,7 @@ async def accrue_calculation(
     if dupe:
         raise HTTPException(409, "An accrual already covers part of this period for this employee")
     await _assert_period_reviewed(db, current.org_id, data.employee_id, ps, pe)
+    await _discard_stale_drafts(db, current, data.employee_id, ps, pe)
 
     commissions = (await db.execute(select(func.coalesce(func.sum(EmployeeBalanceLedger.amount), 0)).where(
         EmployeeBalanceLedger.org_id == current.org_id, EmployeeBalanceLedger.employee_id == data.employee_id,
@@ -1259,17 +1289,22 @@ async def accrue_draft_run(
     today = await shop_today(db, current.org_id)
     if (pe.year, pe.month) >= (today.year, today.month):
         raise HTTPException(400, "Can't accrue payroll for the current or a future month; accrue it once the month is over")
+    await _lock_employee(db, run.employee_id)
     if await _overlapping_run(db, current.org_id, run.employee_id, ps, pe, exclude_id=run.id):
         raise HTTPException(409, "An accrual already covers part of this period for this employee. "
                                  "Discard this draft instead.")
     await _assert_period_reviewed(db, current.org_id, run.employee_id, ps, pe)
     commissions, hourly = await _rollup(db, current.org_id, run.employee_id, ps, pe)
+    # the draft holds only its own bonus/penalty; the manual ones from the calculation page count too
+    own_bonus, own_penalty = _money(run.bonuses_total), _money(run.penalties_total)
+    mb, mp = await _manual_adjust_totals(db, current.org_id, run.employee_id, ps, pe)
     run.commissions_total, run.hourly_total = commissions, hourly
+    run.bonuses_total, run.penalties_total = _money(own_bonus + mb), _money(own_penalty + mp)
     run.gross_total = _money(_money(run.base_salary) + commissions + hourly
                              + _money(run.bonuses_total) - _money(run.penalties_total))
     run.status = "accrued"
     run.accrued_at = now_utc()
-    await _post_accrual(db, current.org_id, run)
+    await _post_accrual(db, current.org_id, run, own_bonus, own_penalty)
     await _audit(db, current, "payroll.run_accrue", "payroll_run", run.id, _run_audit(run))
     await db.commit()
     return {"id": run.id, "status": run.status, "gross_total": float(run.gross_total),
