@@ -69,6 +69,26 @@ async def test_bug20_invite_not_emailed_returns_link_to_copy(client, tenant, mon
     body = r.json()
     assert body["emailed"] is False
     assert "/accept-invite?token=" in body["invite_url"]
+    assert body["reason"] == "no_provider"
+
+
+@pytest.mark.asyncio
+async def test_bug20_invite_send_failed_with_a_provider_says_so(client, tenant, monkeypatch):
+    """PR 316 review: with an email service set up but the send failing, the inviter must not be
+    told no email service is set up."""
+    import backend.services.notifications as n
+
+    async def failed(*a, **k):
+        return {"status": "failed", "error": "SMTP 550 mailbox unavailable"}
+    monkeypatch.setattr(n, "send_direct_email", failed)
+    monkeypatch.setattr(n, "email_provider_configured", lambda: True)
+    r = await client.post("/api/staff/invites", json={"email": f"z-{uuid.uuid4().hex[:6]}@t.dev", "name": "Z",
+                                                      "role_id": await _role(client, tenant)}, headers=tenant)
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["emailed"] is False
+    assert body["reason"] == "send_failed"
+    assert "/accept-invite?token=" in body["invite_url"]
 
 
 @pytest.mark.asyncio

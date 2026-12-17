@@ -12,7 +12,7 @@ from backend.config import settings
 from backend.db.database import get_db
 from backend.models import Employee, Location, PaymentTerminal, TerminalCharge
 from backend.services import terminal as svc
-from backend.services.auth import assert_perm, get_current_employee, has_perm, require_perm
+from backend.services.auth import assert_perm, get_current_employee, has_perm, permission_refused, require_perm
 
 def _card_readers_on() -> None:
     """Card readers are switched off (settings.CARD_READERS_ENABLED): every route here is a 404."""
@@ -28,7 +28,7 @@ async def _readers_viewer(db: AsyncSession = Depends(get_db),
     """Cashiers see readers to charge on; managers see them to manage."""
     if not (await has_perm(db, current, "can_take_card_payments")
             or await has_perm(db, current, "can_manage_terminals")):
-        raise HTTPException(403, "Your role does not allow this action (can_take_card_payments)")
+        raise permission_refused("can_take_card_payments")
     return current
 
 

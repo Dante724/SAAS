@@ -13,7 +13,7 @@ import type { FormKey } from "../../components/FormCustomizer";
 import { resetTerminology } from "../../lib/useTerminology";
 import { confirmDialog, alertDialog, promptDialog } from "../../lib/dialog";
 import { useMe, hasFeature, extraSeatPrompt, type Me } from "../../context/Me";
-import { NAV as ALL_NAV, CATS, SEC_CAT, SEC_FEATURE, searchSections, type SectionId } from "./settingsRegistry";
+import { NAV as ALL_NAV, CATS, SEC_CAT, SEC_FEATURE, searchSections, sectionLock, type SectionId } from "./settingsRegistry";
 import { FEATURES } from "../../lib/features";
 import { SetupChecklist } from "./SetupChecklist";
 import { Avatar } from "../orders/look";
@@ -61,7 +61,7 @@ const WebhooksSettings = lazy(() => import("./WebhooksSettings"));
 const sectionLoading = <div className="text-xs text-ink-tertiary py-6">Loading…</div>;
 
 // Full section set = the registry sections + a few that have no nav entry of their own.
-type Section = SectionId | "overview" | "automation" | "payroll-rules";
+type Section = SectionId | "overview" | "automation" | "payroll-rules" | "locked";
 // What one row of each settings list is called, for the drawer title ("New price level", not "New Pricing").
 const EDIT_NOUN: Record<string, string> = {
   automation: "automation", notifications: "notification rule", templates: "template", invites: "invite", forms: "form",
@@ -168,15 +168,23 @@ const sectionsFor = (me: Me | null) => ALL_NAV.filter((n) => !SEC_FEATURE[n.id] 
 
 export default function SettingsHub() {
   const navigate = useNavigate();
-  const { me } = useMe();
+  const { me, can } = useMe();
   const NAV = sectionsFor(me);
+  // A section the role can't use stays in the menu, greyed, with the reason (owner rule: grey,
+  // don't hide). Opened anyway (a link, the setup guide) it shows the reason instead of a page.
+  const lockOf = (id: string) => sectionLock(id, can);
   const proOk = (f: Parameters<typeof hasFeature>[1]) => hasFeature(me, f);
   // ?section=… deep-links a section (e.g. "Manage options" in a directory dropdown). Old links to
   // sections that moved (or are switched off) open their new home instead of a blank page.
   const [movedFrom] = useState(() => { const raw = new URLSearchParams(window.location.search).get("section") || ""; return Object.prototype.hasOwnProperty.call(MOVED_SECTIONS, raw) ? raw : ""; });
   // Settings › Documents opens on Brand & details; "All templates" shows every template.
   const [docsView, setDocsView] = useState<"brand" | "all">("brand");
-  const [sec, setSec] = useState<Section>(() => { const raw = new URLSearchParams(window.location.search).get("section") || "overview"; return Object.prototype.hasOwnProperty.call(MOVED_SECTIONS, raw) ? MOVED_SECTIONS[raw].to : (raw as Section); });
+  const [secPicked, setSec] = useState<Section>(() => { const raw = new URLSearchParams(window.location.search).get("section") || "overview"; return Object.prototype.hasOwnProperty.call(MOVED_SECTIONS, raw) ? MOVED_SECTIONS[raw].to : (raw as Section); });
+  const secLock = secPicked === "overview" ? null : lockOf(secPicked);
+  const sec: Section = secLock ? "locked" : secPicked;
+  const lockedLabel = ALL_NAV.find((n) => n.id === secPicked)?.label || "This section";
+  const lockCls = "disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-transparent";
+  const lockIcon = (id: string) => lockOf(id) ? <M n="lock" c="ml-auto text-sm text-ink-tertiary" /> : null;
   const [q, setQ] = useState("");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [co, setCo] = useState<any>(null);
@@ -385,7 +393,7 @@ export default function SettingsHub() {
             const hits = searchSections(q).filter((n) => NAV.includes(n));
             if (!hits.length) return <div className="text-xs text-ink-tertiary px-2.5 py-3">No settings match “{q}”.</div>;
             return hits.map((n) => (
-              <button key={n.id} onClick={() => { setSec(n.id); setQ(""); }} className="w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2.5 mb-0.5 text-ink-secondary hover:bg-slate-100"><M n={n.icon} c="text-base" />{n.label}<span className="ml-auto text-[11px] text-ink-tertiary font-medium">{CATS.find((c) => c.id === SEC_CAT[n.id])?.label}</span></button>
+              <button key={n.id} onClick={() => { setSec(n.id); setQ(""); }} disabled={!!lockOf(n.id)} title={lockOf(n.id) || undefined} className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2.5 mb-0.5 text-ink-secondary hover:bg-slate-100 ${lockCls}`}><M n={n.icon} c="text-base" />{n.label}<span className="ml-auto text-[11px] text-ink-tertiary font-medium">{CATS.find((c) => c.id === SEC_CAT[n.id])?.label}</span>{lockOf(n.id) && <M n="lock" c="text-sm text-ink-tertiary" />}</button>
             ));
           })() : CATS.map((cat) => {
             const items = NAV.filter((n) => SEC_CAT[n.id] === cat.id);
@@ -397,7 +405,7 @@ export default function SettingsHub() {
                   {cat.label}<M n="expand_more" c={`text-sm ml-auto transition-transform ${col ? "-rotate-90" : ""}`} />
                 </button>
                 {!col && items.map((n) => (
-                  <button key={n.id} onClick={() => setSec(n.id)} className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2.5 mb-0.5 ${sec === n.id ? "bg-blue-50/80 text-primary" : "text-ink-secondary hover:bg-slate-100"}`}><M n={n.icon} c="text-base" />{n.label}</button>
+                  <button key={n.id} onClick={() => setSec(n.id)} disabled={!!lockOf(n.id)} title={lockOf(n.id) || undefined} className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2.5 mb-0.5 ${sec === n.id ? "bg-blue-50/80 text-primary" : "text-ink-secondary hover:bg-slate-100"} ${lockCls}`}><M n={n.icon} c="text-base" />{n.label}{lockIcon(n.id)}</button>
                 ))}
               </div>
             );
@@ -433,10 +441,10 @@ export default function SettingsHub() {
                       </div>
                       <div className="flex flex-col">
                         {items.map((n) => (
-                          <button key={n.id} onClick={() => setSec(n.id)} className="group flex items-center gap-2.5 px-2 py-1.5 -mx-1 rounded-lg text-left hover:bg-slate-50">
+                          <button key={n.id} onClick={() => setSec(n.id)} disabled={!!lockOf(n.id)} title={lockOf(n.id) || undefined} className={`group flex items-center gap-2.5 px-2 py-1.5 -mx-1 rounded-lg text-left hover:bg-slate-50 ${lockCls}`}>
                             <M n={n.icon} c="text-[15px] text-ink-tertiary group-hover:text-primary" />
                             <span className="text-xs text-ink-secondary group-hover:text-ink-primary">{n.label}</span>
-                            <M n="chevron_right" c="ml-auto text-sm text-ink-tertiary opacity-0 group-hover:opacity-100" />
+                            {lockIcon(n.id) || <M n="chevron_right" c="ml-auto text-sm text-ink-tertiary opacity-0 group-hover:opacity-100" />}
                           </button>
                         ))}
                       </div>
@@ -444,6 +452,12 @@ export default function SettingsHub() {
                   );
                 })}
               </div>
+            </div>
+          )}
+          {sec === "locked" && secLock && (
+            <div className="max-w-xl rounded-2xl border border-slate-200 bg-white p-5">
+              <div className="flex items-center gap-2 text-sm font-semibold text-ink-primary"><M n="lock" c="text-base text-ink-tertiary" />{lockedLabel} isn't open to your role</div>
+              <p className="mt-1.5 text-sm text-ink-secondary">{secLock}</p>
             </div>
           )}
           {sec === "general" && co && (
@@ -1131,13 +1145,18 @@ function ToggleRow({ label, on, onToggle }: { label: string; on: boolean; onTogg
   );
 }
 
-/* QA 12-13 bug 20: when no email went out (no email provider), the server returns the invite link
-   once. Offer it to the inviter to send themselves. Returns true when the link was copied. */
-export async function offerInviteLink(res: { emailed?: boolean; invite_url?: string } | null, email: string): Promise<boolean> {
+/* QA 12-13 bug 20: when no email went out, the server returns the invite link once, and why
+   (reason "no_provider": no email service is set up; "send_failed": the service didn't take it).
+   Offer the link to the inviter to send themselves. Returns true when the link was copied. */
+export async function offerInviteLink(res: { emailed?: boolean; invite_url?: string; reason?: string } | null, email: string): Promise<boolean> {
   if (!res || res.emailed !== false || !res.invite_url) return false;
   const url = /^https?:\/\//i.test(res.invite_url) ? res.invite_url : `${window.location.origin}${res.invite_url}`;
+  const who = email || "your teammate";
+  const why = res.reason === "no_provider" ? `We couldn't email the invite to ${who}, because no email service is set up.`
+    : res.reason === "send_failed" ? `We tried to email the invite to ${who}, but the email didn't go through.`
+    : `We couldn't email the invite to ${who}.`;
   const ok = await confirmDialog(
-    `We couldn't email the invite to ${email || "your teammate"}, because no email service is set up. Copy the invite link and send it to them yourself. It works once and expires in 7 days.`,
+    `${why} Copy the invite link and send it to them yourself. It works once and expires in 7 days.`,
     { title: "Invite not emailed", confirmLabel: "Copy invite link", cancelLabel: "Close" });
   if (!ok) return false;
   try { await navigator.clipboard.writeText(url); return true; }

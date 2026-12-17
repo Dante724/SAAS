@@ -616,6 +616,7 @@ async def create_invite(data: InviteIn, db: AsyncSession = Depends(get_db),
     await db.commit()
     from backend.models import Organisation
     from backend.routers.auth import _link
+    from backend.services import notifications
     from backend.services.notifications import send_direct_email
     org = (await db.execute(select(Organisation).where(
         Organisation.id == current.org_id))).scalar_one_or_none()
@@ -633,6 +634,8 @@ async def create_invite(data: InviteIn, db: AsyncSession = Depends(get_db),
         # The inviter (can_manage_employees, checked above) gets the link once, to pass on
         # themselves; it is never stored or listed, so re-inviting issues a fresh one.
         out["invite_url"] = url
+        # Why it wasn't emailed, so the screen blames a missing email service only when it is one.
+        out["reason"] = "send_failed" if notifications.email_provider_configured() else "no_provider"
     return out
 
 

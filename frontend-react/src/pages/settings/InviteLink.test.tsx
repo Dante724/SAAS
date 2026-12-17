@@ -27,6 +27,24 @@ describe("offerInviteLink", () => {
     expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/accept-invite?token=abc`);
   });
 
+  // PR 316 review: only blame a missing email service when the server says that's the reason.
+  it("says no email service is set up only when that's why", async () => {
+    await offerInviteLink({ emailed: false, reason: "no_provider", invite_url: "/x" }, "a@b.co");
+    expect(confirmDialog.mock.calls[0][0]).toContain("no email service is set up");
+  });
+
+  it("says sending failed, without blaming the setup, when a provider is set up", async () => {
+    await offerInviteLink({ emailed: false, reason: "send_failed", invite_url: "/x" }, "a@b.co");
+    const text = String(confirmDialog.mock.calls[0][0]);
+    expect(text).not.toContain("no email service");
+    expect(text).toContain("the email didn't go through");
+  });
+
+  it("stays neutral when the server gives no reason", async () => {
+    await offerInviteLink({ emailed: false, invite_url: "/x" }, "a@b.co");
+    expect(String(confirmDialog.mock.calls[0][0])).not.toContain("no email service");
+  });
+
   it("keeps a full link as it is", async () => {
     await offerInviteLink({ emailed: false, invite_url: "https://app.tekly.test/accept-invite?token=x" }, "a@b.co");
     expect(writeText).toHaveBeenCalledWith("https://app.tekly.test/accept-invite?token=x");

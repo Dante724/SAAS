@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import Shell, { M } from "./Shell";
-import { useMe, NAV_PERM } from "../context/Me";
+import { useMe, NAV_PERM, NAV_PERM_ANY, navAllowed } from "../context/Me";
 import { needsPermission } from "./permissionText";
 import { buttonClass } from "./Button";
 
@@ -19,10 +19,10 @@ const AREAS: Record<string, { area: string; perm: string }> = {
 
 export default function RequirePermission({ path, children }: { path: string; children: ReactNode }) {
   const { me, loading, can } = useMe();
-  const code = NAV_PERM[path];
+  const code = NAV_PERM[path] ?? NAV_PERM_ANY[path]?.[0];
   if (!code) return <>{children}</>;
   if (!me && loading) return <div className="p-10 text-ink-tertiary text-sm">Loading…</div>;
-  if (can(code)) return <>{children}</>;
+  if (navAllowed(can, path)) return <>{children}</>;
   const a = AREAS[path] || { area: "this page", perm: code };
   return (
     <Shell title={a.area}>

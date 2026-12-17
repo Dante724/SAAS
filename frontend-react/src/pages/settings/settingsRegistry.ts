@@ -4,6 +4,7 @@
 // and so the one data model drives nav + search without duplication.
 
 import { FEATURES } from "../../lib/features";
+import { permName } from "../../components/permissionText";
 
 export type SectionId =
   | "general" | "billing" | "team" | "locations" | "statuses" | "checklists" | "forms"
@@ -86,6 +87,41 @@ export const SEC_KW: Record<SectionId, string> = {
 export const SEC_FEATURE: Partial<Record<SectionId, "sso" | "inventory" | "notification_rules">> = {
   sso: "sso", warehouses: "inventory", notifications: "notification_rules",
 };
+
+// Permission each section needs (any one of them opens it), the same codes its API checks.
+// Everything not listed needs "Manage company settings". A section the role can't use stays in
+// the menu, greyed, with the reason (owner rule: grey, don't hide).
+const SEC_PERM: Partial<Record<SectionId, string[]>> = {
+  team: ["can_manage_employees", "can_manage_roles", "can_manage_payroll"],   // people, roles, commissions
+  checklists: ["can_manage_checklist_templates"],
+  memberships: ["can_manage_membership_plans"],
+  integrations: ["can_manage_settings", "can_manage_terminals"],             // card readers live here
+};
+const DEFAULT_PERM = ["can_manage_settings"];
+/** The names the role editor shows for these codes. */
+const PERM_LABEL: Record<string, string> = {
+  can_manage_settings: "Manage company settings",
+  can_manage_employees: "Manage employees",
+  can_manage_roles: "Manage roles and permissions",
+  can_manage_payroll: "Manage payroll runs and schedules",
+  can_manage_checklist_templates: "Manage checklist templates",
+  can_manage_membership_plans: "Set up membership plans and settings",
+  can_manage_terminals: "Add and remove card readers",
+};
+
+export const sectionPerms = (id: string): string[] => SEC_PERM[id as SectionId] ?? DEFAULT_PERM;
+
+/** Every permission that opens some part of Settings: holding any one of them lets you in. */
+export const SETTINGS_AREA_PERMS: string[] = [...new Set([...DEFAULT_PERM, ...Object.values(SEC_PERM).flat()])];
+
+/** Why a section is greyed for this role, or null when the role can use it. */
+export function sectionLock(id: string, can: (code?: string) => boolean): string | null {
+  const codes = sectionPerms(id);
+  if (codes.some((c) => can(c))) return null;
+  const names = codes.map((c) => permName(PERM_LABEL[c] || c));
+  const list = names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}`;
+  return `Needs the ${list} permission. Ask the owner to add it to your role.`;
+}
 
 // Setup guide: each step is checked against real data (SetupChecklist loadSetupState), with a
 // rough time to finish. `go` is the settings section to open, or an app route for actions.

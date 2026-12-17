@@ -13,6 +13,7 @@ vi.mock("../context/Me", async (orig) => ({
 }));
 
 import RequirePermission from "./RequirePermission";
+import { SETTINGS_AREA_PERMS } from "../pages/settings/settingsRegistry";
 
 const at = (path: string) => render(<MemoryRouter><RequirePermission path={path}><div>The page</div></RequirePermission></MemoryRouter>);
 beforeEach(() => { state = { me: { id: "e1" }, loading: false, deny: new Set() }; });
@@ -24,17 +25,38 @@ describe("RequirePermission", () => {
   });
 
   it.each([
-    ["/settings", "can_manage_settings", "Settings", "“Manage company settings”"],
+    ["/settings", "every Settings permission", "Settings", "“Manage company settings”"],
     ["/finance", "can_view_finance", "Finance", "“Use finance: invoices, payments, cash shifts”"],
     ["/cash", "can_view_finance", "Cash", "“Use finance: invoices, payments, cash shifts”"],
     ["/reports", "can_view_reports", "Reports", "“Run and export reports (incl. custom reports)”"],
   ])("%s without %s shows a no-access page, not the page", (path, code, area, perm) => {
-    state.deny = new Set([code]);
+    state.deny = new Set(path === "/settings" ? SETTINGS_AREA_PERMS : [code]);
     at(path);
     expect(screen.queryByText("The page")).toBeNull();
     expect(screen.getByRole("heading", { name: `You don't have access to ${area}` })).toBeInTheDocument();
     expect(screen.getByText((t) => t.includes(perm))).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Go to Home" })).toHaveAttribute("href", "/");
+  });
+
+  // PR 316 review: Settings holds more than company settings. A technician sent to
+  // "Settings › Checklists" (only can_manage_checklist_templates) must get in.
+  it("lets in a role with only one Settings-area permission (checklist templates)", () => {
+    state.deny = new Set(SETTINGS_AREA_PERMS.filter((c) => c !== "can_manage_checklist_templates"));
+    at("/settings");
+    expect(screen.getByText("The page")).toBeInTheDocument();
+  });
+
+  it.each(["can_manage_employees", "can_manage_roles", "can_manage_terminals"])("lets in a role with only %s", (code) => {
+    state.deny = new Set(SETTINGS_AREA_PERMS.filter((c) => c !== code));
+    at("/settings");
+    expect(screen.getByText("The page")).toBeInTheDocument();
+  });
+
+  it("a role with no Settings-area permission gets the no-access page", () => {
+    state.deny = new Set(SETTINGS_AREA_PERMS);
+    at("/settings");
+    expect(screen.queryByText("The page")).toBeNull();
+    expect(screen.getByRole("heading", { name: "You don't have access to Settings" })).toBeInTheDocument();
   });
 
   it("waits for who's signed in before deciding (no flash of a page that then 403s)", () => {
