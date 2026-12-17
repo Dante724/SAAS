@@ -9,9 +9,12 @@ vi.mock("../../components/Shell", () => ({ M: ({ n }: { n: string }) => <i data-
 vi.mock("../../components/DateField", () => ({ default: () => <input aria-label="date" /> }));
 // A role that may or may not accrue payroll; every other permission is on.
 let canAccrue = true;
+// A bookkeeper with payroll rights only (no finance right): Finance opens on Payroll for them.
+let payrollOnly = false;
 vi.mock("../../context/Me", async (orig) => {
   const real = await orig<any>();
-  return { ...real, useMe: () => ({ ...real.useMe(), can: (c?: string) => c !== "can_accrue_payroll" || canAccrue }) };
+  return { ...real, useMe: () => ({ ...real.useMe(),
+    can: (c?: string) => payrollOnly ? ["can_view_payroll", "can_manage_payroll", "can_accrue_payroll"].includes(c || "") : (c !== "can_accrue_payroll" || canAccrue) }) };
 });
 
 // The shop's timezone; null = not loaded yet (the browser's clock is used until then).
@@ -29,13 +32,16 @@ let runPeriod = ["2020-10-01", "2020-10-31"];
 let tillBalance = 5000;
 let tillSymbol: string | undefined;
 let deletes: string[] = [];
+let gets: string[] = [];
 const reply = (status: number, body: unknown) => ({ ok: status < 400, status, statusText: "", headers: new Headers(), json: async () => body, text: async () => (typeof body === "string" ? body : JSON.stringify(body)) }) as Response;
 
 beforeEach(() => {
-  posts = []; bodies = []; keys = []; failPost = false; runStatus = "accrued"; runPeriod = ["2020-10-01", "2020-10-31"]; tillBalance = 5000; tillSymbol = undefined; shopTz = null; deletes = []; canAccrue = true;
+  posts = []; bodies = []; keys = []; failPost = false; runStatus = "accrued"; runPeriod = ["2020-10-01", "2020-10-31"]; tillBalance = 5000; tillSymbol = undefined; shopTz = null; deletes = []; canAccrue = true; payrollOnly = false; gets = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === "DELETE") { deletes.push(url); return reply(200, { ok: true }); }
     if (init?.method === "POST") { posts.push(url); keys.push((init.headers as Record<string, string> | undefined)?.["Idempotency-Key"]); bodies.push(JSON.parse(String(init.body || "{}"))); return failPost ? reply(500, "boom") : reply(200, {}); }
+    gets.push(url);
+    if (url.startsWith("/api/payroll/pay-accounts")) return reply(200, { items: [{ id: "a1", name: "Main till" }] });
     if (url.startsWith("/api/payroll/runs")) return reply(200, { items: [{ id: "r1", employee_name: "Asha", period_start: runPeriod[0], period_end: runPeriod[1], status: runStatus, gross_total: 1000 }] });
     if (url.startsWith("/api/finance/reports/summary")) return reply(200, { total_revenue: 900, total_expenses: 700, profit_before_tax: 35, gross_profit: 35, profit_period: { date_from: "2026-12-01", date_to: "2026-12-16" } });
     if (url.startsWith("/api/cash/summary")) return reply(200, { accounts: [{ id: "a1", name: "Main till", balance: tillBalance, currency_symbol: tillSymbol }] });
@@ -108,6 +114,9 @@ describe("FinanceHub payroll", () => {
     await u.click(await screen.findByRole("button", { name: "Run payroll (draft)" }));
     expect(await screen.findByText(/Could not run payroll/)).toBeTruthy();
     expect(posts).toEqual(["/api/payroll/run-all"]);
+    // close it: dialogs queue, so an open one would hold up the next test's dialogs
+    await u.click(screen.getAllByRole("button", { name: "OK" }).pop()!);
+    await vi.waitFor(() => expect(screen.queryByText(/Could not run payroll/)).toBeNull());
   });
 
   it("Record payout keeps one Idempotency-Key per payout until it goes through", async () => {
@@ -224,6 +233,8 @@ describe("FinanceHub payroll", () => {
     const msg = await screen.findByText(/Mark this payroll run as paid/);
     expect(msg.textContent).toMatch(/Main till has \D*5,000\b/);
     expect(msg.textContent).not.toMatch(/below zero/);
+    await u.click(screen.getByRole("button", { name: "Cancel" }));   // dialogs queue: don't hold up the next test
+    await vi.waitFor(() => expect(screen.queryByText(/Mark this payroll run as paid/)).toBeNull());
   });
 
   // QA 2026-12-13 bug 21: the Overview profit was all-time sales minus all-time expenses. It is now
@@ -243,5 +254,27 @@ describe("FinanceHub payroll", () => {
     expect(screen.getByText("All time, after returns and refunds")).toBeTruthy();
     expect(screen.getAllByText("All time").length).toBe(1);        // Expenses
     expect(screen.queryByText("Since you started")).toBeNull();
+  });
+
+  // Owner 2026-12-17: someone who only runs payroll opens Finance on Payroll and can pay a run.
+  it("a payroll-only role opens on Payroll, loads no finance data, and can mark a run paid", async () => {
+    payrollOnly = true;
+    const u = userEvent.setup();
+    render(<MemoryRouter><FinanceHub /></MemoryRouter>);
+    await u.click(await screen.findByRole("button", { name: "Mark paid" }));
+    const msg = await screen.findByText(/Mark this payroll run as paid/);
+    expect(msg.textContent).toContain("Main till");
+    expect(msg.textContent).not.toContain(" has ");          // no balance: that's finance data
+    await u.click(screen.getAllByRole("button", { name: "Mark paid" }).pop()!);
+    await vi.waitFor(() => expect(posts).toEqual(["/api/payroll/runs/r1/pay"]));
+    expect(bodies[0]).toEqual({ account_id: "a1" });
+    expect(gets.some((g) => g.startsWith("/api/finance/") || g.startsWith("/api/cash/"))).toBe(false);
+  });
+
+  it("a payroll-only role sent to another Finance tab lands on Payroll, with only that tab", async () => {
+    payrollOnly = true;
+    render(<MemoryRouter><FinanceHub initialTab="overview" /></MemoryRouter>);
+    expect(await screen.findByRole("button", { name: "Mark paid" })).toBeTruthy();
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Payroll"]);
   });
 });

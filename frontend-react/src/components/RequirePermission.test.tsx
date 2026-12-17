@@ -14,6 +14,7 @@ vi.mock("../context/Me", async (orig) => ({
 
 import RequirePermission from "./RequirePermission";
 import { SETTINGS_AREA_PERMS } from "../pages/settings/settingsRegistry";
+import { PAYROLL_PERMS } from "../context/Me";
 
 const at = (path: string) => render(<MemoryRouter><RequirePermission path={path}><div>The page</div></RequirePermission></MemoryRouter>);
 beforeEach(() => { state = { me: { id: "e1" }, loading: false, deny: new Set() }; });
@@ -26,11 +27,12 @@ describe("RequirePermission", () => {
 
   it.each([
     ["/settings", "every Settings permission", "Settings", "“Manage company settings”"],
-    ["/finance", "can_view_finance", "Finance", "“Use finance: invoices, payments, cash shifts”"],
+    ["/finance", "can_view_finance and payroll rights", "Finance", "“Use finance: invoices, payments, cash shifts”"],
     ["/cash", "can_view_finance", "Cash", "“Use finance: invoices, payments, cash shifts”"],
     ["/reports", "can_view_reports", "Reports", "“Run and export reports (incl. custom reports)”"],
   ])("%s without %s shows a no-access page, not the page", (path, code, area, perm) => {
-    state.deny = new Set(path === "/settings" ? SETTINGS_AREA_PERMS : [code]);
+    // Finance also opens for payroll rights alone (owner 2026-12-17), so those are denied too.
+    state.deny = new Set(path === "/settings" ? SETTINGS_AREA_PERMS : path === "/finance" ? ["can_view_finance", ...PAYROLL_PERMS] : [code]);
     at(path);
     expect(screen.queryByText("The page")).toBeNull();
     expect(screen.getByRole("heading", { name: `You don't have access to ${area}` })).toBeInTheDocument();
