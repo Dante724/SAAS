@@ -199,7 +199,7 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
     if (tab === "pnl" && !pnl) loadPnl();
     if (tab === "reconcile" && !recon) api.get<{ items: any[]; count: number }>("/finance/reconciliation").then(setRecon).catch(() => setRecon({ items: [], count: 0 }));
     if (tab === "balances" && !balances) api.get<{ items: Balance[] }>("/cash/balances").then((r) => setBalances(r.items || [])).catch(() => setBalances([]));
-    if (tab === "payroll" && !runs) loadRuns();
+    if (tab === "payroll" && !runs && tabIds.includes("payroll")) loadRuns();
   }, [tab]);
 
   const accounts: Account[] = cash?.accounts || [];

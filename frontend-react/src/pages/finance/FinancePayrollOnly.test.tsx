@@ -8,10 +8,13 @@ import { financeTabs } from "./FinanceHub";
 const only = (...codes: string[]) => (c?: string) => !!c && codes.includes(c);
 
 describe("payroll-only role and Finance", () => {
-  it("can open Finance with any payroll right", () => {
-    for (const code of ["can_view_payroll", "can_manage_payroll", "can_accrue_payroll"]) {
-      expect(navAllowed(only(code), "/finance")).toBe(true);
-    }
+  it("can open Finance with the right to manage payroll", () => {
+    expect(navAllowed(only("can_manage_payroll"), "/finance")).toBe(true);
+  });
+  it("view or accrue alone doesn't open it: the Payroll tab's data needs Manage payroll", () => {
+    expect(navAllowed(only("can_view_payroll"), "/finance")).toBe(false);
+    expect(navAllowed(only("can_accrue_payroll"), "/finance")).toBe(false);
+    expect(financeTabs(only("can_view_payroll", "can_accrue_payroll"), true)).toEqual([]);
   });
   it("still can't open Finance with no finance or payroll right", () => {
     expect(navAllowed(only("can_create_tickets"), "/finance")).toBe(false);

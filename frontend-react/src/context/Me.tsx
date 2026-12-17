@@ -157,7 +157,8 @@ export const NAV_PERM: Record<string, string> = {
 // Areas any one of several permissions opens. Settings holds company settings, team, roles,
 // checklists, card readers and more: someone who may use one part gets in, and the parts their
 // role can't use are greyed there with the reason (settingsRegistry.sectionLock).
-export const PAYROLL_PERMS = ["can_view_payroll", "can_manage_payroll", "can_accrue_payroll"];
+// The right the Payroll tab's data needs (the server refuses its calculation and runs without it).
+export const PAYROLL_PERMS = ["can_manage_payroll"];
 export const NAV_PERM_ANY: Record<string, string[]> = {
   "/settings": SETTINGS_AREA_PERMS,
   // Owner 2026-12-17: someone with only payroll rights opens Finance and sees just its Payroll tab.
