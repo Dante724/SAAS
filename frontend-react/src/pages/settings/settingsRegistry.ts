@@ -123,6 +123,12 @@ export function sectionLock(id: string, can: (code?: string) => boolean): string
   return `Needs the ${list} permission. Ask the owner to add it to your role.`;
 }
 
+/** The sections this role can open. Owner 2026-12-17: the rest are left out of Settings rather
+ *  than shown locked; a direct link to one still explains why it won't open. */
+export function openSections<T extends { id: string }>(nav: T[], can: (code?: string) => boolean): T[] {
+  return nav.filter((n) => !sectionLock(n.id, can));
+}
+
 /** The setup guide is for whoever sets up the shop: its first step opens General, so a role that
  *  can't open General (a tech who only manages checklists) doesn't get the guide at all. */
 export const canRunSetup = (can: (code?: string) => boolean): boolean => !sectionLock("general", can);

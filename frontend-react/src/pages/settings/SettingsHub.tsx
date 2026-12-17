@@ -13,7 +13,7 @@ import type { FormKey } from "../../components/FormCustomizer";
 import { resetTerminology } from "../../lib/useTerminology";
 import { confirmDialog, alertDialog, promptDialog } from "../../lib/dialog";
 import { useMe, hasFeature, extraSeatPrompt, type Me } from "../../context/Me";
-import { NAV as ALL_NAV, CATS, SEC_CAT, SEC_FEATURE, searchSections, sectionLock, canRunSetup, type SectionId } from "./settingsRegistry";
+import { NAV as ALL_NAV, CATS, SEC_CAT, SEC_FEATURE, searchSections, sectionLock, canRunSetup, openSections, type SectionId } from "./settingsRegistry";
 import { FEATURES } from "../../lib/features";
 import { SetupChecklist } from "./SetupChecklist";
 import { Avatar } from "../orders/look";
@@ -169,9 +169,9 @@ const sectionsFor = (me: Me | null) => ALL_NAV.filter((n) => !SEC_FEATURE[n.id] 
 export default function SettingsHub() {
   const navigate = useNavigate();
   const { me, can } = useMe();
-  const NAV = sectionsFor(me);
-  // A section the role can't use stays in the menu, greyed, with the reason (owner rule: grey,
-  // don't hide). Opened anyway (a link, the setup guide) it shows the reason instead of a page.
+  // Only the sections this role can open are listed (owner 2026-12-17: leave them out rather than
+  // show them locked). Opened anyway by a link, a locked one shows the reason instead of a page.
+  const NAV = openSections(sectionsFor(me), can);
   const lockOf = (id: string) => sectionLock(id, can);
   const proOk = (f: Parameters<typeof hasFeature>[1]) => hasFeature(me, f);
   // ?section=… deep-links a section (e.g. "Manage options" in a directory dropdown). Old links to

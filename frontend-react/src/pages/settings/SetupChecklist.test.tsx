@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { SetupChecklist } from "./SetupChecklist";
-import { SETUP, canRunSetup } from "./settingsRegistry";
+import { SETUP, canRunSetup, NAV, openSections } from "./settingsRegistry";
 
 const none = () => Promise.resolve({});
 const some = () => Promise.resolve({ shop: true, team: true });
@@ -59,5 +59,17 @@ describe("canRunSetup", () => {
   });
   it("is false for a role that only manages checklists", () => {
     expect(canRunSetup((c) => c === "can_manage_checklist_templates")).toBe(false);
+  });
+});
+
+// Owner 2026-12-17: sections a role can't open are left out of Settings, not shown locked.
+describe("openSections", () => {
+  it("leaves out every section the role can't open", () => {
+    const ids = openSections(NAV, (c) => c === "can_manage_checklist_templates").map((n) => n.id);
+    expect(ids).toEqual(["checklists"]);
+  });
+  it("keeps every section for a role with company settings and staff rights", () => {
+    const all = () => true;
+    expect(openSections(NAV, all)).toEqual(NAV);
   });
 });
