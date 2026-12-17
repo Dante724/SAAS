@@ -398,14 +398,16 @@ async def test_audit_log_hides_pay_without_right(client, db, two_branches):
     _, NP, _ = await _person(client, db, s["org"], s["l1"], no_pay, "Nopay")
     _, WP, _ = await _person(client, db, s["org"], s["l1"], with_pay, "Withpay")
     r = await client.patch(f"/api/staff/employees/{s['t_id']}", headers=s["H"],
-                           json={"wage_type": "hourly", "wage_value": 98765})
+                           json={"wage_type": "hourly", "wage_value": 7654.32})
     assert r.status_code == 200, r.text
+    # The amount has a decimal point so it can't turn up by chance inside a random id or number
+    # elsewhere in the log (CI once matched "98765" inside "269058798765").
     for path in ("/api/compliance/audit", "/api/siem/audit.ndjson"):
         r = await client.get(path, headers=NP)
         assert r.status_code == 200, r.text
-        assert "98765" not in r.text
+        assert "7654.32" not in r.text
         r = await client.get(path, headers=WP)
-        assert "98765" in r.text
+        assert "7654.32" in r.text
 
 
 # 13 ─ M3/E8 (location filter built by PR L): a branch manager doesn't see the other branch's rows
