@@ -13,6 +13,7 @@ import { fmtDay, fmtServerTime } from "../../lib/serverTime";
 import { balanceView } from "../../lib/balance";
 import { alertDialog, confirmDialog, promptDialog, selectDialog } from "../../lib/dialog";
 import { isoMonth } from "../../lib/localDate";
+import { shopToday, useShopClock } from "../../lib/shopTime";
 import { useMe, hasFeature } from "../../context/Me";
 import CashPanel from "../cash/CashPanel";
 import VoidableList from "../../components/VoidableList";
@@ -21,6 +22,7 @@ import ExpensesPanel from "./ExpensesPanel";
 import { loadFailed } from "../../lib/notice";
 import { Badge } from "../../components/Card";
 import { theadRowClass } from "../../components/Table";
+import { needsPermission } from "../../components/permissionText";
 
 type Tab = "cashboxes" | "overview" | "pnl" | "expenses" | "reconcile" | "balances" | "refunds" | "payroll";
 type Account = { id: string; name?: string; balance?: number; payment_option?: string; is_virtual?: boolean; currency_code?: string | null; currency_symbol?: string | null };
@@ -70,6 +72,9 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
   const [runs, setRuns] = useState<any[] | null>(null);
   const [runBusy, setRunBusy] = useState(false);
   const [month, setMonth] = useState<string>(() => isoMonth());
+  // "The month is over" goes by the shop's clock (the browser's until the shop's timezone loads).
+  const { tz: shopTz } = useShopClock();
+  const shopMonth = shopTz ? shopToday(shopTz).slice(0, 7) : isoMonth();
   const [pack, setPack] = useState<any>(null);
   const [pnl, setPnl] = useState<any>(null);
   const [pnlBusy, setPnlBusy] = useState(false);
@@ -104,7 +109,8 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
   }
   const [payingId, setPayingId] = useState<string | null>(null); const payingRef = useRef(false);
   const payKeys = useRef<Record<string, string>>({});   // Idempotency-Key per payroll run being paid
-  async function markPaid(id: string) {
+  async function markPaid(run: { id: string; gross_total?: number }) {
+    const id = run.id;
     if (payingRef.current) return;
     payingRef.current = true;
     try {
@@ -115,7 +121,14 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
       const picked = tills.length === 1 ? labels[0] : await selectDialog("Which account is the pay coming out of?", labels, { title: "Mark paid", confirmLabel: "Next" });
       if (!picked) return;
       const acct = tills[labels.indexOf(picked)];
-      if (!(await confirmDialog(`Mark this payroll run as paid from ${picked}? This posts the payout and takes the money out of that account.`, { title: "Mark paid", confirmLabel: "Mark paid" }))) return;
+      // Say what's in the account, and warn (not block) when the pay is more than that. Only for an
+      // account in the shop's own currency: a foreign till's balance can't be compared with the pay.
+      const bal = acct.balance ?? 0, gross = run.gross_total ?? 0;
+      const sameCurrency = !acct.currency_code || acct.currency_code === me?.currency_code;
+      const sym = acct.currency_symbol || undefined;
+      const has = sameCurrency ? ` ${picked} has ${money(bal, sym)}.` : "";
+      const short = sameCurrency && gross > bal ? ` That's more than ${picked} has, so it will be left below zero, at ${money(bal - gross, sym)}.` : "";
+      if (!(await confirmDialog(`Mark this payroll run as paid from ${picked}?${has} This posts the payout and takes ${money(gross, sym)} out of that account.${short}`, { title: "Mark paid", confirmLabel: "Mark paid" }))) return;
       setPayingId(id);
       // One key per run until it is paid: retrying a failed or timed-out pay posts it once.
       const key = (payKeys.current[id] ||= idempotencyKey());
@@ -124,6 +137,26 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
       loadRuns();
       api.get<any>("/cash/summary").then(setCash).catch(loadFailed("the cash summary"));
     } catch (e: any) { await alertDialog(`Could not mark paid: ${e.message}`); } finally { payingRef.current = false; setPayingId(null); }
+  }
+  // A draft is a preview: Accrue makes it real (and payable), Discard throws it away.
+  async function accrueRun(id: string) {
+    if (payingRef.current) return;
+    payingRef.current = true;
+    try {
+      setPayingId(id);
+      await api.post(`/payroll/runs/${id}/accrue`, {});
+      loadRuns();
+    } catch (e: any) { await alertDialog(`Could not accrue the run: ${e.message}`); } finally { payingRef.current = false; setPayingId(null); }
+  }
+  async function discardRun(id: string) {
+    if (payingRef.current) return;
+    payingRef.current = true;
+    try {
+      if (!(await confirmDialog("Discard this draft? Nothing was posted from it, so no balance or account changes.", { title: "Discard draft", confirmLabel: "Discard draft", danger: true }))) return;
+      setPayingId(id);
+      await api.del(`/payroll/runs/${id}`);
+      loadRuns();
+    } catch (e: any) { await alertDialog(`Could not discard the draft: ${e.message}`); } finally { payingRef.current = false; setPayingId(null); }
   }
   async function voidRun(id: string) {
     if (payingRef.current) return;
@@ -282,23 +315,30 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
               <div className="p-3.5 border-b border-slate-100 text-xs font-bold text-ink-primary ">Payroll runs</div>
               <table className="w-full text-left border-collapse text-xs">
                 <thead><tr className={theadRowClass}>
-                  <th className="py-3 px-4">Period</th><th className="py-3 px-4">Status</th><th className="py-3 px-4 text-right">Gross</th><th className="py-3 px-4">Accrued</th><th className="py-3 px-4 text-right">Action</th>
+                  <th className="py-3 px-4">Period</th><th className="py-3 px-4">Employee</th><th className="py-3 px-4">Status</th><th className="py-3 px-4 text-right">Gross</th><th className="py-3 px-4">Accrued</th><th className="py-3 px-4 text-right">Action</th>
                 </tr></thead>
                 <tbody className="divide-y divide-slate-100 font-medium text-ink-secondary">
-                  {!runs && <SkeletonRows cols={5} />}
-                  {runs?.length === 0 && <tr><td colSpan={5} className="py-6 px-4 text-ink-tertiary">No payroll runs yet — use “Run payroll (draft)”.</td></tr>}
+                  {!runs && <SkeletonRows cols={6} />}
+                  {runs?.length === 0 && <tr><td colSpan={6} className="py-6 px-4 text-ink-tertiary">No payroll runs yet — use “Run payroll (draft)”.</td></tr>}
                   {runs?.map((r) => {
                     const paid = r.status === "paid";
                     const voided = r.status === "void";
+                    const draft = r.status === "draft";
+                    // Greyed with the reason, never hidden: the role can't accrue, or the month isn't over.
+                    const accrueWhy = !can("can_accrue_payroll") ? needsPermission("Accrue payroll")
+                      : String(r.period_end || "").slice(0, 7) >= shopMonth ? "You can accrue this once the month is over." : null;
                     return (
                       <tr key={r.id} className="hover:bg-blue-50/30">
                         <td className="py-2.5 px-4 font-semibold text-ink-primary">{dayRange(r.period_start, r.period_end)}</td>
+                        <td className="py-2.5 px-4">{r.employee_name || "—"}</td>
                         <td className="py-2.5 px-4"><span title={voided ? r.void_reason || undefined : undefined}><Badge tone={paid ? "success" : voided ? "neutral" : "warning"} size="sm">{voided ? "Voided" : sentence(r.status || "draft")}</Badge></span></td>
                         <td className="py-2.5 px-4 text-right tabular-nums font-bold text-ink-primary">{money(r.totals?.gross_total ?? r.gross_total)}</td>
                         <td className="py-2.5 px-4 text-ink-tertiary">{r.accrued_at ? fmtServerTime(r.accrued_at, { month: "short", day: "numeric", year: "numeric" }) : "—"}</td>
                         <td className="py-2.5 px-4 text-right space-x-3">
-                          {!paid && !voided && <button onClick={() => markPaid(r.id)} disabled={!!payingId} className="text-primary font-semibold hover:underline disabled:opacity-50 disabled:no-underline">{payingId === r.id ? "Marking…" : "Mark paid"}</button>}
-                          {!voided && r.status !== "draft" && <button onClick={() => voidRun(r.id)} disabled={!!payingId} className="text-rose-600 font-semibold hover:underline disabled:opacity-50 disabled:no-underline">Void</button>}
+                          {draft && <button onClick={() => accrueRun(r.id)} disabled={!!payingId || !!accrueWhy} title={accrueWhy || undefined} className="text-primary font-semibold hover:underline disabled:text-ink-placeholder disabled:no-underline disabled:cursor-not-allowed">{payingId === r.id ? "Accruing…" : "Accrue"}</button>}
+                          {draft && <button onClick={() => discardRun(r.id)} disabled={!!payingId || !can("can_accrue_payroll")} title={can("can_accrue_payroll") ? undefined : needsPermission("Accrue payroll")} className="text-ink-secondary font-semibold hover:underline disabled:text-ink-placeholder disabled:no-underline disabled:cursor-not-allowed">Discard</button>}
+                          {!draft && !paid && !voided && <button onClick={() => markPaid(r)} disabled={!!payingId} className="text-primary font-semibold hover:underline disabled:opacity-50 disabled:no-underline">{payingId === r.id ? "Marking…" : "Mark paid"}</button>}
+                          {!draft && !voided && <button onClick={() => voidRun(r.id)} disabled={!!payingId} className="text-rose-600 font-semibold hover:underline disabled:opacity-50 disabled:no-underline">Void</button>}
                         </td>
                       </tr>
                     );

@@ -484,6 +484,9 @@ async def issue_portal_link(
     if not client:
         raise HTTPException(404, "Client not found")
     raw = await portal_links.issue(db, client, replace=replace)
+    from backend.services import audit
+    await audit.record(db, org_id=current.org_id, actor_id=current.id, action="client.portal_link_issue",
+                       entity_type="client", entity_id=client.id, diff={"replace": replace})   # never the token
     await db.commit()
     # `token` mirrors the track link's field name; `portal_token` stays for existing callers.
     return {"portal_token": raw, "token": raw, "portal_url": f"/portal/{raw}",
@@ -1549,6 +1552,7 @@ async def client_communication(
     } for m in msgs]
     # C4: conversations from Chats (texts, WhatsApp, Meta, inbound email) belong here too.
     from backend.models import ChatMessage, ChatThread
+    from backend.services.chat_status import UNDELIVERED
     chats = dict((await db.execute(select(ChatThread.id, ChatThread.channel).where(
         ChatThread.org_id == current.org_id, ChatThread.client_id == client_id))).all())
     if chats:
@@ -1561,7 +1565,7 @@ async def client_communication(
                                        org_col=Emp.org_id, org_id=current.org_id))
         items += [{"id": m.id, "channel": chats.get(m.thread_id),
                    "direction": "inbound" if m.direction == "in" else "outbound", "body": m.body,
-                   "author": names.get(m.author_id), "delivered": m.status != "failed",
+                   "author": names.get(m.author_id), "delivered": m.status not in UNDELIVERED,
                    "created_at": m.created_at.isoformat() if m.created_at else None} for m in cmsgs]
         items = sorted(items, key=lambda i: i["created_at"] or "", reverse=True)[:200]
     return {"items": items}

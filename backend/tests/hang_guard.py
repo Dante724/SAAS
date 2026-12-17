@@ -26,6 +26,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 from typing import Callable
 
 DEFAULT_TIMEOUT_S = 600.0     # the slowest tests (migration runs) take ~75s on a loaded machine
@@ -65,8 +66,12 @@ def reports_for(controller_pid: int) -> list[str]:
 
 
 class Watchdog:
-    """One timer per test. Past the bound it writes the report to `path` (and `stream`), then
-    calls `exit_process`. `diagnostics` adds lines (e.g. the database sessions)."""
+    """Bounds each test. Past the bound it writes the report to `path` (and `stream`), then calls
+    `exit_process`. `diagnostics` adds lines (e.g. the database sessions).
+
+    One watcher thread per process serves every test: `start`/`cancel` only set and clear a
+    deadline. Starting a fresh timer thread per test (about 1,500 per CI shard) once froze inside
+    threading.Thread.start itself, before the test body ran, so no thread is started per test."""
 
     def __init__(self, timeout_s: float, path: str, diagnostics: Callable[[], list[str]] | None = None,
                  exit_process: Callable[[int], None] = os._exit, stream=None):
@@ -76,21 +81,40 @@ class Watchdog:
         self.exit_process = exit_process
         self.stream = stream
         self.loop = None          # the running test's event loop, when it has one (set by conftest)
-        self._timer: threading.Timer | None = None
+        self._cond = threading.Condition()
+        self._deadline: float | None = None     # time.monotonic() bound of the running test
+        self._nodeid = ""
+        self._thread: threading.Thread | None = None
 
     def start(self, nodeid: str) -> None:
-        self.cancel()
         self.loop = None
         if self.timeout_s <= 0:
+            self.cancel()
             return
-        self._timer = threading.Timer(self.timeout_s, self._fire, args=(nodeid,))
-        self._timer.daemon = True
-        self._timer.start()
+        with self._cond:
+            self._nodeid = nodeid
+            self._deadline = time.monotonic() + self.timeout_s
+            self._cond.notify()
+        if self._thread is None:      # once per process (the first test), never per test
+            self._thread = threading.Thread(target=self._watch, name="hang-guard", daemon=True)
+            self._thread.start()
 
     def cancel(self) -> None:
-        if self._timer is not None:
-            self._timer.cancel()
-            self._timer = None
+        with self._cond:
+            self._deadline = None
+            self._cond.notify()
+
+    def _watch(self) -> None:
+        while True:
+            with self._cond:
+                while self._deadline is None:
+                    self._cond.wait()
+                left = self._deadline - time.monotonic()
+                if left > 0:
+                    self._cond.wait(left)     # woken early by start/cancel: look again
+                    continue
+                nodeid, self._deadline = self._nodeid, None
+            self._fire(nodeid)
 
     def _fire(self, nodeid: str) -> None:
         worker = os.environ.get("PYTEST_XDIST_WORKER", "main")

@@ -1,7 +1,8 @@
 import { humanize } from "../../lib/humanize";
 import { unitMarginPct } from "../../lib/margin";
 import TeklySelect from "../../components/TeklySelect";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { newKey } from "../../go/lib/photos";
 import { M } from "../../components/Shell";
 import Tabs from "../../components/Tabs";
 import EmptyState from "../../components/EmptyState";
@@ -250,7 +251,22 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
 
   const layout = useFormLayout("product", kind === "product");
   const star = (k: string) => reqStar(layout, k);
+  // QA 12-13 bug 5: one create at a time, and each create carries an Idempotency-Key for this opened
+  // form, so a double-click or a retried request can't make a second product or kit. The key is
+  // kept while the request is the same (a retry), and replaced once the form is changed.
+  const [saving, setSaving] = useState(false);
+  const createKey = useRef<{ sent: string; key: string } | null>(null);
+  const createOnce = (url: string, body: unknown) => {
+    const sent = `${url} ${JSON.stringify(body)}`;
+    if (createKey.current?.sent !== sent) createKey.current = { sent, key: newKey() };
+    return api.postOnce(url, body, createKey.current.key);
+  };
   async function save() {
+    if (saving) return;
+    setSaving(true);
+    try { await saveNow(); } finally { setSaving(false); }
+  }
+  async function saveNow() {
     try {
       if (kind === "product") {
         const m = missingRequired(layout, { category: has(p.category_id), description: has(p.description), code: has(p.code), sku: has(p.sku), mpn: has(p.mpn) }, p.custom_data);
@@ -267,7 +283,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
           compatibility_json: p.compatibility_json || {}, custom_data: p.custom_data || {} };
         if (seeCost) body.cost_price = Number(p.cost_price) || 0;     // a cost-blind role never sends one
         if (photoDirty) body.image_data = p.image_data || null;
-        if (editing) await api.put(`/catalog/products/${id}`, body); else await api.post("/catalog/products", body);
+        if (editing) await api.put(`/catalog/products/${id}`, body); else await createOnce("/catalog/products", body);
       } else if (kind === "service") {
         const body = serviceBody(p);
         if (!body.name) { flash("Service title is required"); return; }
@@ -277,14 +293,14 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
         const components = (p.components || []).map((c: any) => ({ ref_type: c.ref_type, ref_id: c.ref_id, qty: Number(c.qty) || 1, device_variant: !!c.device_variant }));
         if (components.length === 0) { flash("Add at least one service or product"); return; }
         const body = { name: p.name, price_mode: p.price_mode || "sum", price: Number(p.price) || 0, category_id: p.category_id || null, print_mode: p.print_mode || "itemized", components };
-        if (editing) await api.put(`/bundles/${id}`, body); else await api.post("/bundles", body);
+        if (editing) await api.put(`/bundles/${id}`, body); else await createOnce("/bundles", body);
       } else { flash("Saved (view only for this type)"); onSaved?.(); return; }
       flash(editing ? "Saved" : "Created"); onSaved?.(); onClose();
     } catch (e: any) { flash(e.message || (kind === "product" ? "Couldn't save the product" : "Couldn't save")); }
   }
 
   const footerLabel = editing ? "Save changes"
-    : kind === "product" ? "Create product & add stock"
+    : kind === "product" ? "Create product"   // W3: it never added stock; stock goes in on the Stock tab
     : kind === "service" ? "Create service"
     : kind === "bundle" ? "Create job kit" : "Register asset";
 
@@ -714,7 +730,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
         </div>
 
         <div className="p-4 border-t border-slate-100 flex items-center justify-start gap-2 bg-slate-50/70">
-          <button onClick={save} className={buttonClass("primary", "md")}>{footerLabel}</button>
+          <button onClick={save} disabled={saving} className={buttonClass("primary", "md")}>{saving ? (editing ? "Saving…" : "Creating…") : footerLabel}</button>
           <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
         </div>
         {toast && <div className="absolute bottom-20 left-1/2 -translate-x-1/2 bg-ink-primary text-white text-xs font-semibold px-4 py-2 rounded-xl shadow-clay-drawer z-20">{toast}</div>}

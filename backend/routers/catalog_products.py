@@ -13,7 +13,7 @@ import io
 import re
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile, File
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select
@@ -502,8 +502,16 @@ async def _thumbnails(db, ids: list) -> dict:
 
 
 @router.post("/products", status_code=201)
-async def create_product(data: ProductIn, db: AsyncSession = Depends(get_db),
+async def create_product(data: ProductIn, request: Request, db: AsyncSession = Depends(get_db),
                          current: Employee = Depends(require_perm("can_manage_inventory"))):
+    """QA 12-13 bug 5: the drawer sends one Idempotency-Key per opened form, so a double-click
+    (or a retried request) gets the first product back instead of a second one."""
+    from backend.services.idempotency import run_once
+    return await run_once(db, current.org_id, request, "catalog.products.create", data.model_dump(),
+                          lambda: _create_product(data, db, current))
+
+
+async def _create_product(data: ProductIn, db: AsyncSession, current: Employee):
     # ii144a: SKU and barcode are always unique; the shop's chosen identifier (name by default) too.
     data.barcode = _checked_barcode(data.barcode_type if data.barcode_type in BARCODE_TYPES else None,
                                     product_codes.clean(data.barcode))

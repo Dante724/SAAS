@@ -7,6 +7,16 @@ import { MemoryRouter } from "react-router-dom";
 
 vi.mock("../../components/Shell", () => ({ M: ({ n }: { n: string }) => <i data-icon={n} />, default: ({ children }: any) => <div>{children}</div> }));
 vi.mock("../../components/DateField", () => ({ default: () => <input aria-label="date" /> }));
+// A role that may or may not accrue payroll; every other permission is on.
+let canAccrue = true;
+vi.mock("../../context/Me", async (orig) => {
+  const real = await orig<any>();
+  return { ...real, useMe: () => ({ ...real.useMe(), can: (c?: string) => c !== "can_accrue_payroll" || canAccrue }) };
+});
+
+// The shop's timezone; null = not loaded yet (the browser's clock is used until then).
+let shopTz: string | null = null;
+vi.mock("../../lib/shopTime", async (orig) => ({ ...(await orig<any>()), useShopClock: () => ({ tz: shopTz, failed: false, retry: () => {} }) }));
 
 import FinanceHub from "./FinanceHub";
 
@@ -14,19 +24,24 @@ let posts: string[] = [];
 let bodies: unknown[] = [];
 let keys: (string | undefined)[] = [];
 let failPost = false;
-let runStatus = "draft";
+let runStatus = "accrued";
+let runPeriod = ["2020-10-01", "2020-10-31"];
+let tillBalance = 5000;
+let tillSymbol: string | undefined;
+let deletes: string[] = [];
 const reply = (status: number, body: unknown) => ({ ok: status < 400, status, statusText: "", headers: new Headers(), json: async () => body, text: async () => (typeof body === "string" ? body : JSON.stringify(body)) }) as Response;
 
 beforeEach(() => {
-  posts = []; bodies = []; keys = []; failPost = false; runStatus = "draft";
+  posts = []; bodies = []; keys = []; failPost = false; runStatus = "accrued"; runPeriod = ["2020-10-01", "2020-10-31"]; tillBalance = 5000; tillSymbol = undefined; shopTz = null; deletes = []; canAccrue = true;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "DELETE") { deletes.push(url); return reply(200, { ok: true }); }
     if (init?.method === "POST") { posts.push(url); keys.push((init.headers as Record<string, string> | undefined)?.["Idempotency-Key"]); bodies.push(JSON.parse(String(init.body || "{}"))); return failPost ? reply(500, "boom") : reply(200, {}); }
-    if (url.startsWith("/api/payroll/runs")) return reply(200, { items: [{ id: "r1", period_start: "2026-10-01", period_end: "2026-10-31", status: runStatus }] });
-    if (url.startsWith("/api/cash/summary")) return reply(200, { accounts: [{ id: "a1", name: "Main till" }] });
+    if (url.startsWith("/api/payroll/runs")) return reply(200, { items: [{ id: "r1", employee_name: "Asha", period_start: runPeriod[0], period_end: runPeriod[1], status: runStatus, gross_total: 1000 }] });
+    if (url.startsWith("/api/cash/summary")) return reply(200, { accounts: [{ id: "a1", name: "Main till", balance: tillBalance, currency_symbol: tillSymbol }] });
     return reply(200, { items: [] });
   }));
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 const renderPayroll = () => render(<MemoryRouter><FinanceHub initialTab="payroll" /></MemoryRouter>);
 
@@ -122,5 +137,91 @@ describe("FinanceHub payroll", () => {
     await vi.waitFor(() => expect(posts).toHaveLength(3));
     expect(keys[2]).toBeTruthy();
     expect(keys[2]).not.toBe(keys[0]);
+  });
+
+  // QA 2026-12-13 bug 6: "Run payroll" saves drafts, and a draft could only be "Mark paid", which the
+  // server refused. A draft now offers Accrue (and Discard); Mark paid waits for the accrual.
+  it("a draft offers Accrue and Discard, not Mark paid", async () => {
+    const u = userEvent.setup();
+    runStatus = "draft";
+    renderPayroll();
+    const accrue = await screen.findByRole("button", { name: "Accrue" });
+    expect(screen.queryByRole("button", { name: "Mark paid" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Discard" })).toBeTruthy();
+    await u.click(accrue);
+    await vi.waitFor(() => expect(posts).toEqual(["/api/payroll/runs/r1/accrue"]));
+  });
+
+  it("Accrue is greyed with a reason when the role can't accrue payroll", async () => {
+    runStatus = "draft"; canAccrue = false;
+    renderPayroll();
+    const accrue = await screen.findByRole("button", { name: "Accrue" }) as HTMLButtonElement;
+    expect(accrue.disabled).toBe(true);
+    expect(accrue.title).toMatch(/“Accrue payroll” permission/);
+    expect((screen.getByRole("button", { name: "Discard" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("a draft for the month still running can't be accrued yet, and says why", async () => {
+    runStatus = "draft";
+    const now = new Date(); const m = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+    runPeriod = [`${m}-01`, `${m}-28`];
+    renderPayroll();
+    const accrue = await screen.findByRole("button", { name: "Accrue" }) as HTMLButtonElement;
+    expect(accrue.disabled).toBe(true);
+    expect(accrue.title).toMatch(/month is over/);
+  });
+
+  it("'the month is over' goes by the shop's clock, not this computer's", async () => {
+    // 23:30 UTC on 30 Nov is already 1 Dec in Kiritimati (UTC+14), so November is over for the shop
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-30T23:30:00Z"));
+    shopTz = "Pacific/Kiritimati"; runStatus = "draft"; runPeriod = ["2026-11-01", "2026-11-30"];
+    renderPayroll();
+    const accrue = await screen.findByRole("button", { name: "Accrue" }) as HTMLButtonElement;
+    expect(accrue.disabled).toBe(false);
+  });
+
+  it("Discard asks first, then deletes the draft", async () => {
+    const u = userEvent.setup();
+    runStatus = "draft";
+    renderPayroll();
+    await u.click(await screen.findByRole("button", { name: "Discard" }));
+    await screen.findByText(/Discard this draft/);
+    await u.click(screen.getAllByRole("button", { name: "Discard draft" }).pop()!);
+    await vi.waitFor(() => expect(deletes).toEqual(["/api/payroll/runs/r1"]));
+  });
+
+  // QA 2026-12-13 bug 26: paying could take a till below zero without a word.
+  it("Mark paid shows what's in the account and warns when the pay is more than that", async () => {
+    const u = userEvent.setup();
+    tillBalance = 200;
+    renderPayroll();
+    await u.click(await screen.findByRole("button", { name: "Mark paid" }));
+    const msg = await screen.findByText(/Mark this payroll run as paid/);
+    expect(msg.textContent).toMatch(/Main till has \D*200\b/);
+    expect(msg.textContent).toMatch(/more than Main till has, so it will be left below zero/);
+    await u.click(screen.getAllByRole("button", { name: "Mark paid" }).pop()!);
+    await vi.waitFor(() => expect(posts).toEqual(["/api/payroll/runs/r1/pay"]));   // a warning, not a block
+  });
+
+  it("Mark paid shows every amount in the account's currency", async () => {
+    const u = userEvent.setup();
+    tillBalance = 200; tillSymbol = "£";
+    renderPayroll();
+    await u.click(await screen.findByRole("button", { name: "Mark paid" }));
+    const msg = await screen.findByText(/Mark this payroll run as paid/);
+    expect(msg.textContent).toMatch(/Main till has £200\b/);
+    expect(msg.textContent).toMatch(/takes £1,000 out/);
+    expect(msg.textContent).toMatch(/at \D?£800\b/);
+    await u.click(screen.getByRole("button", { name: "Cancel" }));
+  });
+
+  it("Mark paid gives no warning when the account covers the pay", async () => {
+    const u = userEvent.setup();
+    renderPayroll();
+    await u.click(await screen.findByRole("button", { name: "Mark paid" }));
+    const msg = await screen.findByText(/Mark this payroll run as paid/);
+    expect(msg.textContent).toMatch(/Main till has \D*5,000\b/);
+    expect(msg.textContent).not.toMatch(/below zero/);
   });
 });

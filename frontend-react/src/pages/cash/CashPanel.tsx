@@ -20,6 +20,7 @@ import { clickable } from "../../lib/clickable";
 import { Badge } from "../../components/Card";
 import { theadRowClass } from "../../components/Table";
 import TransactionDrawer from "./TransactionDrawer";
+import { needsPermission } from "../../components/permissionText";
 
 const ROW_TIME: Intl.DateTimeFormatOptions = { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" };
 type TxnSummary = { count: number; income: number; expense: number; today_in?: number; today_out?: number; today_net?: number };
@@ -37,7 +38,9 @@ const KIND_LABEL: Record<string, string> = { income: "Income", expense: "Expense
 const iconFor = (a: Account) => a.icon || (a.payment_option === "cash" ? "payments" : a.payment_option === "card" ? "credit_card" : "account_balance");
 
 export default function CashPanel() {
-  const { can } = useMe();
+  const { can, me } = useMe();
+  // Greyed with the reason, never hidden: creating a cashbox needs this permission (P6).
+  const newBoxWhy = can("can_manage_accounts") ? null : needsPermission("Create, edit and delete accounts");
   // The server counts "today" on the shop's clock, so the day asked for and each row's date are
   // on the shop's clock too (the browser's put a late-evening row on the wrong day).
   const { tz } = useShopClock();
@@ -72,7 +75,12 @@ export default function CashPanel() {
   function openTxn(kind: "income" | "expense") { entryKey.current = idempotencyKey(); setForm({ amount: "", cash_flow_item_id: "", comment: "" }); setMenu(null); setModal(kind); }
   function openTransfer() { entryKey.current = idempotencyKey(); setForm({ to_account_id: accounts.find((a) => a.id !== sel?.id)?.id || "", amount: "", comment: "" }); setMenu(null); setModal("transfer"); }
 
+  // One entry at a time: a double-click must not send it twice or say "recorded" twice (S4).
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   async function submit() {
+    if (savingRef.current) return;
+    savingRef.current = true; setSaving(true);
     try {
       if (modal === "transfer") {
         await api.postOnce("/cash/transfer", { from_account_id: sel!.id, to_account_id: form.to_account_id, amount: parseFloat(form.amount), comment: form.comment || null }, entryKey.current);
@@ -82,7 +90,7 @@ export default function CashPanel() {
       entryKey.current = idempotencyKey();
       flash(`${KIND_LABEL[modal || ""] || "Entry"} recorded`); setModal(null);
       const items = await loadAccounts(); const cur = (items as Account[]).find((a) => a.id === sel!.id); if (cur) setSel(cur); tp.reload();
-    } catch (e: any) { flash(`Failed: ${e.message}`); }
+    } catch (e: any) { flash(`Failed: ${e.message}`); } finally { savingRef.current = false; setSaving(false); }
   }
 
   const sym = accountSymbol(sel?.currency_code);   // F12: any currency, not a 5-entry map
@@ -160,7 +168,8 @@ export default function CashPanel() {
               </div>
             );
           })}
-          <button onClick={() => setDrawer({ edit: null })} className="w-full rounded-2xl border-2 border-dashed border-slate-300 text-ink-tertiary hover:border-primary/60 hover:text-primary hover:bg-blue-50/20 py-3 flex items-center justify-center gap-1.5 text-xs font-bold transition-all"><M n="add" c="text-base" />Cashbox</button>
+          <button onClick={() => setDrawer({ edit: null })} disabled={!!newBoxWhy} title={newBoxWhy || undefined} className="w-full rounded-2xl border-2 border-dashed border-slate-300 text-ink-tertiary hover:border-primary/60 hover:text-primary hover:bg-blue-50/20 py-3 flex items-center justify-center gap-1.5 text-xs font-bold transition-all disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:border-slate-300 disabled:hover:text-ink-tertiary disabled:hover:bg-transparent"><M n="add" c="text-base" />Cashbox</button>
+          {newBoxWhy && accounts.length > 0 && <p className="text-2xs text-ink-tertiary px-1">{newBoxWhy}</p>}
         </aside>
 
         {/* RIGHT: hero + drawer controls + activity */}
@@ -170,7 +179,8 @@ export default function CashPanel() {
               <div className="w-14 h-14 rounded-2xl bg-primary text-white flex items-center justify-center shadow-clay-sm mb-3"><M n="point_of_sale" c="text-3xl" /></div>
               <h3 className="text-base font-bold text-ink-primary">Add your first cashbox</h3>
               <p className="text-xs text-ink-tertiary max-w-sm mt-1">A cashbox is where money lands — your till, a card account, UPI, petty cash. Create one to start taking payments and tracking the drawer.</p>
-              <button onClick={() => setDrawer({ edit: null })} className={`${btnPrimary} mt-4`}><M n="add" c="text-sm" />New cashbox</button>
+              <button onClick={() => setDrawer({ edit: null })} disabled={!!newBoxWhy} className={`${btnPrimary} mt-4`}><M n="add" c="text-sm" />New cashbox</button>
+              {newBoxWhy && <p className="text-xs text-ink-tertiary max-w-sm mt-2">{newBoxWhy}</p>}
             </div>
           ) : (
           <>
@@ -192,7 +202,7 @@ export default function CashPanel() {
 
           {/* Drawer (shift) controls — only cash boxes have a physical till to open/close/count */}
           {sel?.payment_option === "cash"
-            ? <CashDrawer sym={sym} currencyCode={sel?.currency_code} />
+            ? <CashDrawer sym={sym} currencyCode={sel?.currency_code || me?.currency_code} />
             : <div className="bg-slate-50/70 rounded-2xl border border-dashed border-slate-200 p-3.5 flex items-center gap-2.5 text-xs text-ink-tertiary"><M n="info" c="text-base" />No physical drawer on a {sel?.payment_option === "card" ? "card" : "cashless"} account — record income, expenses, and transfers below.</div>}
 
           {/* ACTIVITY: command bar + ledger */}
@@ -275,7 +285,7 @@ export default function CashPanel() {
               <div><label className="block text-[11px] font-bold text-ink-tertiary mb-1">Category</label><TeklySelect value={form.cash_flow_item_id} onChange={(e) => setForm({ ...form, cash_flow_item_id: e.target.value })} className="glass-input w-full py-2 px-3 text-xs font-semibold rounded-xl"><option value="">— None —</option>{flow.filter((f) => !f.direction || f.direction === modal).map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}</TeklySelect></div>
             )}
             <div><label className="block text-[11px] font-bold text-ink-tertiary mb-1">Comment</label><input value={form.comment} onChange={(e) => setForm({ ...form, comment: e.target.value })} className="glass-input w-full py-2 px-3 text-xs rounded-xl" placeholder="Optional…" /></div>
-            <div className="flex justify-start gap-2 pt-1"><button onClick={submit} className={btnPrimary}>{KIND_LABEL[modal]}</button><button onClick={() => setModal(null)} className={btnGhost}>Cancel</button></div>
+            <div className="flex justify-start gap-2 pt-1"><button onClick={submit} disabled={saving} className={btnPrimary}>{KIND_LABEL[modal]}</button><button onClick={() => setModal(null)} className={btnGhost}>Cancel</button></div>
           </div>
         </div>
       )}
