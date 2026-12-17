@@ -290,3 +290,21 @@ async def test_an_expense_sent_twice_with_one_key_is_recorded_once(client):
     assert a.json()["id"] == b.json()["id"]
     items = (await client.get("/api/finance/expenses", headers=H)).json()["items"]
     assert len([e for e in items if e["description"] == "Rent"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_run_for_one_person_counts_manual_bonuses_and_penalties(client):
+    H, emp = await _shop(client)
+    ps, pe = _last_month()
+    await _bonus(client, H, emp, ps, 200)
+    await _bonus(client, H, emp, ps, 50, kind="penalty")
+    r = await client.post("/api/payroll/run", json={
+        "employee_id": emp, "period_start": ps, "period_end": pe, "base_salary": 1000}, headers=H)
+    assert r.status_code == 201, r.text
+    assert r.json()["gross_total"] == pytest.approx(1150.0)
+    assert r.json()["bonuses_total"] == pytest.approx(200.0) and r.json()["penalties_total"] == pytest.approx(50.0)
+    assert await _balance(client, H, emp) == pytest.approx(1150.0)
+    till = (await client.post("/api/cash/accounts", json={"name": "Till"}, headers=H)).json()["id"]
+    paid = await client.post(f"/api/payroll/runs/{r.json()['id']}/pay", json={"account_id": till}, headers=H)
+    assert paid.status_code == 200, paid.text
+    assert await _balance(client, H, emp) == pytest.approx(0.0)

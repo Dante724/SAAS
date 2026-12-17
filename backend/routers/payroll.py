@@ -453,62 +453,10 @@ async def create_payroll_run(
             raise HTTPException(409, "An accrual already covers part of this period for this employee")
         await _assert_period_reviewed(db, current.org_id, data.employee_id, ps, pe)
         await _discard_stale_drafts(db, current, data.employee_id, ps, pe)
-    # sum commissions already accrued in the window
-    commissions = (await db.execute(select(func.coalesce(func.sum(EmployeeBalanceLedger.amount), 0)).where(
-        EmployeeBalanceLedger.org_id == current.org_id,
-        EmployeeBalanceLedger.employee_id == data.employee_id,
-        EmployeeBalanceLedger.entry_type.in_(["commission", "clawback"]),
-        *await _shop_days(db, current.org_id, ps, pe)))).scalar() or 0
-    # sum hourly wages whose approved timesheet period overlaps this run's window.
-    # The timesheet approval posts a ledger row with ref_type='timesheet' and
-    # ref_id='{employee}:{from}:{to}', so wages are attributed to the period worked
-    # rather than the date the manager happened to approve them.
-    hourly_rows = (await db.execute(select(EmployeeBalanceLedger).where(
-        EmployeeBalanceLedger.org_id == current.org_id,
-        EmployeeBalanceLedger.employee_id == data.employee_id,
-        EmployeeBalanceLedger.entry_type == "hourly_wage"))).scalars().all()
-    hourly = 0
-    for row in hourly_rows:
-        ref = row.ref_id or ""
-        parts = ref.split(":")
-        if len(parts) >= 3:
-            try:
-                ts_from = date.fromisoformat(parts[-2])
-                ts_to = date.fromisoformat(parts[-1])
-            except ValueError:
-                continue
-            if ts_from <= pe and ts_to >= ps:   # period overlap
-                hourly += row.amount
-        else:
-            # no parseable period — fall back to posting date
-            if ps <= row.created_at.date() <= pe:
-                hourly += row.amount
-    base = _money(data.base_salary)
-    bonus = _money(data.bonus)
-    penalty = _money(data.penalty)
-    gross = _money(base + _money(commissions) + _money(hourly) + bonus - penalty)
-    run = PayrollRun(
-        org_id=current.org_id, employee_id=data.employee_id, period_start=ps, period_end=pe,
-        base_salary=base, commissions_total=_money(commissions), hourly_total=_money(hourly),
-        bonuses_total=bonus, penalties_total=penalty, gross_total=gross,
-        status="draft" if data.draft else "accrued",
-        accrued_at=None if data.draft else now_utc())
-    db.add(run)
-    await db.flush()
-    if not data.draft:
-        eng = CommissionEngine(db, current.org_id)
-        if base:
-            await eng._post(employee_id=data.employee_id, entry_type="base", amount=base, event=None,
-                            rule_id=None, ref_type="payroll_run", ref_id=run.id,
-                            idempotency_key=f"base:{run.id}", note=f"Base salary {ps}–{pe}")
-        if bonus:
-            await eng._post(employee_id=data.employee_id, entry_type="bonus", amount=bonus, event=None,
-                            rule_id=None, ref_type="payroll_run", ref_id=run.id,
-                            idempotency_key=f"bonus:{run.id}", note="Bonus")
-        if penalty:
-            await eng._post(employee_id=data.employee_id, entry_type="penalty", amount=-penalty, event=None,
-                            rule_id=None, ref_type="payroll_run", ref_id=run.id,
-                            idempotency_key=f"penalty:{run.id}", note="Penalty")
+    # Same core as /run-all and accruing a draft: commissions and hourly wages already on the ledger
+    # for the window, plus base/bonus/penalty, plus (for an accrual) the manual bonuses/penalties.
+    run = await _accrue_one(db, current.org_id, data.employee_id, ps, pe, base_salary=data.base_salary,
+                            bonus=data.bonus, penalty=data.penalty, draft=data.draft)
     await _audit(db, current, "payroll.run_create", "payroll_run", run.id, _run_audit(run))
     await db.commit()
     await db.refresh(run)
