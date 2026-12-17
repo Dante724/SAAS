@@ -137,6 +137,17 @@ async def test_cash_flow_converts_foreign_movements(client, db):
     rep = await _run(client, H, "cash_flow")
     net = rep["columns"].index("Net amount")
     assert sum(r[net] for r in rep["rows"] if isinstance(r[net], (int, float))) == pytest.approx(10 + 110)
+    # past movements are converted at today's stored rate, and the report says so
+    notes = [r[0] for r in rep["rows"] if r[net] in ("", None)]
+    assert notes == ["Note: amounts in other currencies use the current exchange rate"]
+
+
+@pytest.mark.asyncio
+async def test_cash_flow_in_home_money_only_has_no_rate_note(client, db):
+    H, fx, till, abroad = await _fx_shop(client, db, rate=True)
+    await _income(client, H, till, 10)
+    rep = await _run(client, H, "cash_flow")
+    assert not [r for r in rep["rows"] if "exchange rate" in str(r[0])]
 
 
 @pytest.mark.asyncio
@@ -204,3 +215,75 @@ async def test_editing_a_client_with_an_older_spelling_of_a_list_source_is_not_a
     assert c.source.strip().lower() == "yelp"
     logs = (await db.execute(select(AuditLog).where(AuditLog.entity_id == cid))).scalars().all()
     assert not [a for a in logs if "source" in (a.action or "")], [a.action for a in logs]
+
+
+# ── Review of #318: Overview and P&L agree for a branch-limited user, and stay lean ─────────────
+async def _branch_setup(client, tenant, db, *, branches=1, tz="America/New_York"):
+    """A main-branch job (1000) and expense (300), `branches` extra branches (in `tz`, not the
+    shop's clock) each with a 100 job and a 25 expense, and a login limited to those branches."""
+    import uuid
+
+    from backend.models import Location
+    from backend.tests.test_w4_reports_scope import REPORT_PERMS, _branch, _loc, _me, _scoped_login
+    from backend.tests.test_w4_reports_scope import _job as _loc_job
+    me = await _me(client, tenant)
+    main = await _loc(client, tenant)
+    await _loc_job(client, tenant, main, 1000)
+    period = (await client.get("/api/finance/reports/summary", headers=tenant)).json()["profit_period"]
+    r = await client.post("/api/finance/expenses", headers=tenant, json={
+        "description": "Main rent", "amount": 300, "location_id": main, "expense_date": period["date_to"]})
+    assert r.status_code == 201, r.text
+    locs = []
+    for i in range(branches):
+        b = await _branch(db, me["org_id"], name=f"Branch {i}")
+        await db.execute(update(Location).where(Location.id == b).values(timezone=tz))
+        await db.commit()
+        await _loc_job(client, tenant, b, 100)
+        r = await client.post("/api/finance/expenses", headers=tenant, json={
+            "description": f"Rent {i}", "amount": 25, "location_id": b, "expense_date": period["date_to"]})
+        assert r.status_code == 201, r.text
+        locs.append(b)
+    ids = ",".join(f'"{x}"' for x in locs)
+    H, _e, _r = await _scoped_login(client, db, me["org_id"], email=f"br-{uuid.uuid4().hex[:6]}@x.dev",
+                                     permissions=REPORT_PERMS, perms_explicit=True,
+                                     location_scope="selected", location_ids=f"[{ids}]")
+    return H, locs
+
+
+@pytest.mark.asyncio
+async def test_branch_overview_profit_equals_the_branch_pnl(client, tenant, db):
+    H, (b,) = await _branch_setup(client, tenant, db)
+    s = (await client.get("/api/finance/reports/summary", headers=H)).json()
+    period = s["profit_period"]
+    params = {**period, "location_id": b}
+    mine = (await client.get("/api/finance/pnl", headers=H, params=params)).json()
+    owners = (await client.get("/api/finance/pnl", headers=tenant, params=params)).json()
+    assert mine["opex"] == pytest.approx(25)             # the branch's own expense, not the shop's 325
+    assert mine["net_profit"] == pytest.approx(75)       # 100 − 25
+    assert s["profit_before_tax"] == pytest.approx(mine["net_profit"])
+    assert owners["net_profit"] == pytest.approx(mine["net_profit"])
+    # the whole-shop P&L still has every expense
+    shop = (await client.get("/api/finance/pnl", headers=tenant, params=period)).json()
+    assert shop["opex"] == pytest.approx(325)
+
+
+async def _summary_statements(client, db, H) -> int:
+    from backend.tests.test_g4_speed import _Count
+    await client.get("/api/finance/reports/summary", headers=H)       # warm
+    with _Count(db.bind.sync_engine) as c:
+        r = await client.get("/api/finance/reports/summary", headers=H)
+    assert r.status_code == 200, r.text
+    return c.n
+
+
+@pytest.mark.asyncio
+async def test_branch_summary_statements_do_not_grow_per_branch(client, tenant, db):
+    H1, _ = await _branch_setup(client, tenant, db, branches=1)
+    H3, locs = await _branch_setup(client, tenant, db, branches=3)
+    one, three = await _summary_statements(client, db, H1), await _summary_statements(client, db, H3)
+    # the same statements over a list of branches (it was 46 for one branch, 110 for three)
+    assert three <= one, (one, three)
+    s = (await client.get("/api/finance/reports/summary", headers=H3)).json()
+    assert s["total_revenue"] == pytest.approx(300)
+    assert s["total_expenses"] == pytest.approx(75)
+    assert s["profit_before_tax"] == pytest.approx(300 - 75)

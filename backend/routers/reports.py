@@ -746,7 +746,7 @@ async def _rep_cash_flow(db, org, df, dt, **kw):
     items = dict((await db.execute(select(CashFlowItem.id, CashFlowItem.name).where(
         CashFlowItem.org_id == org))).all())
     base, rates = await _home_rates(db, org)
-    agg, apart = {}, {}
+    agg, apart, converted = {}, {}, False
     for item_id, txn_type, ref_type, code, amount in groups:
         kind = "refund" if txn_type == "expense" and ref_type in money_rules.CUSTOMER_REF_TYPES else txn_type
         name = items.get(item_id, kind)
@@ -756,12 +756,16 @@ async def _rep_cash_flow(db, org, df, dt, **kw):
             apart[k] = apart.get(k, 0) + float(amount or 0)
         else:
             agg[name] = agg.get(name, 0) + float(home)
+            converted = converted or bool(code and code.upper() != base)
     data = [[k, q2(v)] for k, v in sorted(agg.items(), key=lambda x: -x[1])]
-    if not apart:
-        return ["Cash flow item", "Net amount"], data
-    cols = ["Cash flow item", "Net amount", "Not converted"]
-    data = [r + [""] for r in data]
-    data += [[name, "", _no_rate(v, code)] for (name, code), v in sorted(apart.items())]
+    cols = ["Cash flow item", "Net amount"]
+    if apart:
+        cols = cols + ["Not converted"]
+        data = [r + [""] for r in data]
+        data += [[name, "", _no_rate(v, code)] for (name, code), v in sorted(apart.items())]
+    if converted:
+        # the stored rate is today's: a past movement isn't at the rate of its own day
+        data.append(["Note: amounts in other currencies use the current exchange rate"] + [""] * (len(cols) - 1))
     return cols, data
 
 

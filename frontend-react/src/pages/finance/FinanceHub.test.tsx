@@ -133,4 +133,14 @@ describe("FinanceHub payroll", () => {
     expect(await screen.findByText(/Dec 1 – Dec 16, 2026, as on Profit & loss/)).toBeTruthy();
     expect(screen.getByText("$35")).toBeTruthy();
   });
+
+  // Review of #318: the month's profit sat under "Since you started" beside all-time cards, as if
+  // sales minus expenses should equal it. The all-time cards now say so, and the heading is gone.
+  it("Overview labels the all-time cards apart from this month's profit", async () => {
+    render(<MemoryRouter><FinanceHub initialTab="overview" /></MemoryRouter>);
+    expect(await screen.findByText("Profit this month")).toBeTruthy();
+    expect(screen.getByText("All time, after returns and refunds")).toBeTruthy();
+    expect(screen.getAllByText("All time").length).toBe(1);        // Expenses
+    expect(screen.queryByText("Since you started")).toBeNull();
+  });
 });

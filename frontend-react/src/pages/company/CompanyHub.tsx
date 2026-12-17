@@ -11,6 +11,7 @@ import { TableEmpty } from "../../components/EmptyState";
 import { api } from "../../api/client";
 import { AgentDraftsCard, MorningBriefCard, WatchdogPanel } from "../../components/sense/Sense";
 import { Product, Service, Bundle, money } from "../inventory/types";
+import { accountSymbol } from "../orders/types";
 import { shopTodayDate, useShopTz } from "../../lib/shopTime";
 import CategoryManager from "../../components/CategoryManager";
 import Pager from "../../components/Pager";
@@ -74,6 +75,8 @@ type Dash = {
   kpis?: {
     new?: number; urgent?: number; overdue?: number; receivables?: number;
     ar?: number; ap?: number; total_money?: number; cash?: number; cashless?: number;
+    // foreign tills with no exchange rate, in their own currency: left out of the figures above
+    unconverted?: { code: string; amount: number }[];
   };
   status_mix?: { group: string; count: number }[];
   monthly?: {
@@ -157,6 +160,8 @@ function Dashboard() {
     info: "bg-blue-50 text-primary border-blue-100",
   };
   const k = d?.kpis ?? {}, t = d?.today ?? {}, m = d?.monthly ?? {};
+  // A foreign till with no exchange rate isn't in "In your accounts": named apart, as on Finance.
+  const unconverted = k.unconverted ?? [];
   const isZero = (n?: number) => !n;
   // A role that can't see money gets null for it from the server; those tiles are left out.
   const has = (v: unknown) => v !== null && v !== undefined;
@@ -174,7 +179,7 @@ function Dashboard() {
     { label: "Late", value: val(String(k.overdue ?? 0)), tone: "bad", zero: isZero(k.overdue), onClick: () => navigate("/orders") },
     ...(loading || has(k.receivables) ? [{ label: "To collect", value: val(money(k.receivables)), onClick: () => navigate("/invoices") }] : []),
     ...(loading || has(k.total_money) ? [{ label: "In your accounts", value: val(money(k.total_money)),
-      hint: loading ? <span className="sk inline-block h-3 w-24 align-middle" aria-hidden /> : `${money(k.cash)} cash · ${money(k.cashless)} bank`, onClick: () => navigate("/finance") }] : []),
+      hint: loading ? <span className="sk inline-block h-3 w-24 align-middle" aria-hidden /> : `${money(k.cash)} cash · ${money(k.cashless)} bank${unconverted.length ? `. Not included, no exchange rate: ${unconverted.map((u) => money(u.amount, accountSymbol(u.code))).join(", ")}. Add a rate in Settings › Currencies.` : ""}`, onClick: () => navigate("/finance") }] : []),
   ];
   return (
     <div className="space-y-6">

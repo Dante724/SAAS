@@ -1498,29 +1498,23 @@ async def finance_summary(
     # branch ticked = none, a 403)
     allow = await _allowed_for(db, current)
     _require_some(allow)
-    if allow is None:
-        total_revenue = (await money_rules.net_sales(db, oid))["revenue"]
-        total_outstanding = await money_rules.receivables(db, oid)
-        total_expenses = await money_rules.operating_expenses(db, oid)
-        invoice_count = (await db.execute(
-            select(func.count()).select_from(Invoice).where(Invoice.org_id == oid)
-        )).scalar() or 0
-    else:
-        locs = sorted(allow)
-        dropped = await money_rules.dropped_keys(db, oid)
-        total_revenue = total_outstanding = 0.0
-        for loc in locs:
-            total_revenue += (await money_rules.net_sales(db, oid, None, None, loc, dropped=dropped))["revenue"]
-            total_outstanding += await money_rules.receivables(db, oid, loc, dropped=dropped)
-        total_expenses = await _branch_expenses(db, oid, locs)
-        invoice_count = (await db.execute(select(func.count()).select_from(Invoice).where(
-            Invoice.org_id == oid,
-            Invoice.order_id.in_(select(Order.id).where(Order.org_id == oid, Order.location_id.in_(locs))))
-        )).scalar() or 0
+    # one set of statements whatever the number of branches: the revenue helpers take a list of
+    # branches and sum them in the database (it was ~30 statements per branch)
+    locs = None if allow is None else sorted(allow)
+    dropped = await money_rules.dropped_keys(db, oid)
+    every_job: dict = {}      # each earned job's figures (all time per job): this month's reuse them
+    total_revenue = (await money_rules.net_sales(db, oid, None, None, locs, dropped=dropped,
+                                                 jobs=every_job))["revenue"]
+    total_outstanding = await money_rules.receivables(db, oid, locs, dropped=dropped)
+    total_expenses = await money_rules.operating_expenses(db, oid, locations=locs)
+    iq = select(func.count()).select_from(Invoice).where(Invoice.org_id == oid)
+    if locs is not None:
+        iq = iq.where(Invoice.order_id.in_(select(Order.id).where(Order.org_id == oid, Order.location_id.in_(locs))))
+    invoice_count = (await db.execute(iq)).scalar() or 0
     # QA 12-13 bug 21: profit is the Profit & loss figure (net revenue − cost of parts − operating
     # expenses − processing fees) for a stated period, this month so far on the shop's calendar,
     # not all-time sales minus all-time expenses with no cost of parts.
-    profit, period = await _month_profit(db, oid, None if allow is None else sorted(allow))
+    profit, period = await _month_profit(db, oid, locs, dropped, every_job)
     return {
         "total_revenue": q2(total_revenue),
         "total_outstanding": q2(total_outstanding),
@@ -1532,54 +1526,27 @@ async def finance_summary(
     }
 
 
-async def _month_profit(db, oid: str, locs: Optional[list]) -> tuple:
-    """(profit before tax, {date_from, date_to}) for this month so far, as Profit & loss computes it
-    (services/finance_pnl.compute_pnl). For a location-limited role, its branches' sales and cost of
-    parts less their branches' expenses and fees, over the same days."""
-    from backend.services.finance_pnl import compute_pnl
-    tz = await shop_tzname(db, oid)
+async def _month_profit(db, oid: str, locs: Optional[list], dropped: set, every_job: dict) -> tuple:
+    """(profit before tax, {date_from, date_to}) for this month so far: the P&L's money lines
+    (services/finance_pnl.pnl_core, the same function /pnl uses), without the P&L's extras.
+    A role limited to branches gets those branches' P&L: their sales and cost of parts less the
+    expenses and fees that belong to them. The clock is the one /pnl reads for the same request:
+    one branch's own clock (as /pnl?location_id=), else the shop's. `every_job`: the figures of
+    every job earned so far (net_sales(jobs=) of all time); a job's figures don't depend on the
+    period, so this month's jobs are picked from them instead of being worked out again."""
+    from backend.services.finance_pnl import pnl_core
+    from backend.services.revenue import earned_jobs_query
+    tz = await shop_tzname(db, oid, locs[0] if locs and len(locs) == 1 else None)
     today = today_in(tz)
     d0, d1 = today.replace(day=1).isoformat(), today.isoformat()
-    period = {"date_from": d0, "date_to": d1}
-    if locs is None:
-        return (await compute_pnl(db, oid, d0, d1))["net_profit"], period
-    gross = 0.0
-    for loc in locs:
-        p = await compute_pnl(db, oid, d0, d1, loc)
-        gross += float(dec(p["revenue"]) - dec(p["cogs"]))
     df, dt = report_edge(d0, tz, end=False), report_edge(d1, tz, end=True)
-    spent = await _branch_expenses(db, oid, locs, df, dt, tz, with_fees=True)
-    return q2(dec(gross) - dec(spent)), period
-
-
-async def _branch_expenses(db, oid: str, locs: list, df=None, dt=None, tz: Optional[str] = None,
-                           with_fees: bool = False) -> float:
-    """services/revenue.operating_expenses for some branches only: their expense records, plus
-    expense transactions on their branches' cashboxes (never a refund to a customer), within the
-    df/dt instants when given (an expense record's date is a shop day). with_fees adds the card and
-    online processing fees taken on those cashboxes, as the P&L does."""
-    from backend.models import Account, Transaction
-    from backend.services.dates import zone
-    from backend.services.revenue import is_customer_refund
-    txn_date = func.coalesce(Transaction.actual_date, Transaction.created_at)
-    when = [c for c in (txn_date >= df if df is not None else None,
-                        txn_date <= dt if dt is not None else None) if c is not None]
-    kinds = ["expense", "fee"] if with_fees else ["expense"]
-    txns = (await db.execute(select(func.coalesce(func.sum(func.abs(Transaction.amount)), 0))
-        .join(Account, Account.id == Transaction.account_id).where(
-        Transaction.org_id == oid, Transaction.txn_type.in_(kinds), Transaction.status != "deleted",
-        ~is_customer_refund(), Account.location_id.in_(locs), *when))).scalar() or 0
-
-    def shop_day(instant):
-        from datetime import timezone as _tz
-        return instant.replace(tzinfo=_tz.utc).astimezone(zone(tz)).date() if tz else instant.date()
-    econds = [Expense.org_id == oid, Expense.location_id.in_(locs)]
-    if df is not None:
-        econds.append(Expense.expense_date >= shop_day(df))
-    if dt is not None:
-        econds.append(Expense.expense_date <= shop_day(dt))
-    recs = (await db.execute(select(func.coalesce(func.sum(Expense.amount), 0)).where(*econds))).scalar() or 0
-    return q2(float(txns) + float(recs))
+    month = (await db.execute(await earned_jobs_query(db, oid, df, dt, locs, cols=(Order.id,),
+                                                      include_dropped=True, dropped=dropped))).scalars().all()
+    earned = {j: every_job[j] for j in month if j in every_job}
+    if len(earned) != len(month):      # a job earned between the two reads: work them all out afresh
+        earned = None
+    core = await pnl_core(db, oid, df, dt, tz, locs, dropped=dropped, earned=earned)
+    return q2(core["net_profit"]), {"date_from": d0, "date_to": d1}
 
 
 # ── 144bk: accountant export ──────────────────────────────────────────

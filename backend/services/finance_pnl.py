@@ -14,6 +14,11 @@ the same revenue as the dashboards and every report.
 - **Operating expenses** = expense records + expense cash transactions (never a refund to a
   customer). This is cash-basis while revenue is accrual — a pragmatic owner view; labelled as
   such in the UI.
+- **One branch** (location_id): its sales and cost of parts, and only the expenses and fees that
+  belong to it (expense records tagged to it, transactions on its cashboxes); a shop-wide expense
+  belongs to no branch. Its days are the branch's clock (shop_tzname with the branch).
+  Finance › Overview's "Profit this month" is pnl_core, so for a branch-limited role it is the
+  P&L of that branch to the cent.
 """
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -33,6 +38,26 @@ def _shop_date(instant: datetime, tz: str) -> str:
     return instant.replace(tzinfo=timezone.utc).astimezone(zone(tz)).strftime("%Y-%m-%d")
 
 
+async def pnl_core(db: AsyncSession, org_id: str, df: datetime, dt: datetime, tz: str,
+                   locations: Optional[list] = None, *, dropped: Optional[set] = None,
+                   earned: Optional[dict] = None) -> dict:
+    """The money lines of the P&L for naive-UTC instants df..dt (tz = the clock an expense record's
+    day is read on): revenue, tax, gross sales, cost of parts, operating expenses, processing fees
+    and the profits. `locations`: a list of branches summed as one (None = the whole shop), in the
+    same statements as one branch. `dropped`: the shop's dropped status keys, when the caller
+    already has them; `earned`: the figures of the jobs earned in the period, when the caller
+    already has them (see net_sales). Shared by compute_pnl and Finance › Overview, so the two can't drift."""
+    from backend.services.revenue import net_sales, spending
+    ns = await net_sales(db, org_id, df, dt, locations, dropped=dropped, earned=earned)
+    # 144ba — payment-processing fees are real money the shop loses, posted as their own `fee`
+    # transaction (not `expense`): reported separately AND subtracted from net profit.
+    opex, fees = await spending(db, org_id, df, dt, tz, locations)
+    revenue, cogs = ns["revenue"], ns["cogs"]
+    gross_profit = revenue - cogs
+    return {"revenue": revenue, "tax": ns["tax"], "gross": ns["gross"], "cogs": cogs, "opex": opex,
+            "fees": fees, "gross_profit": gross_profit, "net_profit": gross_profit - opex - fees}
+
+
 async def compute_pnl(db: AsyncSession, org_id: str, date_from: Optional[str],
                       date_to: Optional[str], location_id: Optional[str] = None) -> dict:
     # A date-only range is the shop's day, as on Total profit and every other report: read as UTC
@@ -46,21 +71,10 @@ async def compute_pnl(db: AsyncSession, org_id: str, date_from: Optional[str],
         Invoice.org_id == org_id, Invoice.status.notin_(_EXCLUDED_INVOICE),
         inv_date >= df, inv_date <= dt))).scalar() or 0)
 
-    from backend.services.revenue import net_sales, operating_expenses
-    ns = await net_sales(db, org_id, df, dt, location_id)
-    revenue, tax_collected, gross_sales, cogs = ns["revenue"], ns["tax"], ns["gross"], ns["cogs"]
-    opex = await operating_expenses(db, org_id, df, dt, tz)
-
+    core = await pnl_core(db, org_id, df, dt, tz, [location_id] if location_id else None)
+    revenue, tax_collected, gross_sales, cogs = core["revenue"], core["tax"], core["gross"], core["cogs"]
+    opex, fees = core["opex"], core["fees"]
     txn_date = func.coalesce(Transaction.actual_date, Transaction.created_at)
-    # 144ba — payment-processing fees are real money the shop loses, posted as their own `fee`
-    # transaction (not `expense`). They were previously excluded from the P&L, which overstated
-    # profit for any card-taking shop. Report them separately AND subtract from net profit.
-    fee_row = (await db.execute(
-        select(func.coalesce(func.sum(func.abs(Transaction.amount)), 0.0))
-        .where(Transaction.org_id == org_id, Transaction.txn_type == "fee",
-               Transaction.status != "deleted", txn_date >= df, txn_date <= dt)
-    )).scalar_one()
-    fees = float(fee_row or 0.0)
 
     # P2-07: sale income moved to another income category in the period. Revenue here comes from the
     # jobs and sales themselves, so the figure doesn't move; the P&L marks it so the owner knows the
@@ -80,8 +94,7 @@ async def compute_pnl(db: AsyncSession, org_id: str, date_from: Optional[str],
             f"{'were' if rc_n != 1 else 'was'} moved to another income category by hand. "
             "Revenue is unchanged: it comes from the jobs and sales themselves.")})
 
-    gross_profit = revenue - cogs
-    net_profit = gross_profit - opex - fees
+    gross_profit, net_profit = core["gross_profit"], core["net_profit"]
     pct = lambda n: round(n / revenue * 100, 1) if revenue else 0.0
 
     return {
