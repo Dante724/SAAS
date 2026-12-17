@@ -665,6 +665,10 @@ async def _set_source(db: AsyncSession, current: Employee, client: Client, value
     old = (client.source or "").strip() or None
     if new == old:
         return
+    if old and new and mk._norm(new) == mk._norm(old):
+        # the same source in another spelling (an older "yelp " vs the list's "Yelp"): an ordinary
+        # save, not a correction, so it needs no extra right, keeps the campaign and logs nothing.
+        return
     if not old:
         client.source = new
         return

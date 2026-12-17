@@ -180,3 +180,27 @@ async def test_marketing_report_groups_spellings_of_one_list_source(client, tena
     assert _src(rep, "Yelp")["jobs"] == 2
     assert not [s for s in rep["sources"] if s["source"] != "Yelp" and s["source"].strip().lower() == "yelp"]
     assert a
+
+
+# Review of #318: snapping must not turn an unchanged older spelling into a "correction". A client saved
+# before snapping as "yelp " with a campaign, edited (phone only) by someone without "Create tickets",
+# must save, keep its campaign, and log no source change.
+@pytest.mark.asyncio
+async def test_editing_a_client_with_an_older_spelling_of_a_list_source_is_not_a_correction(client, tenant, db):
+    from backend.models import AuditLog
+    from backend.tests.test_flow_comms_fixes import _limited
+    await client.get("/api/directories", headers=tenant)
+    me = (await client.get("/api/auth/me", headers=tenant)).json()
+    cid = (await client.post("/api/clients", json={"name": "Old Yelp"}, headers=tenant)).json()["id"]
+    await db.execute(update(Client).where(Client.id == cid).values(source="yelp ", campaign="Spring promo"))
+    await db.commit()
+    H2 = await _limited(client, db, me["org_id"], can_create_tickets=False)
+    for method in ("patch", "put"):
+        body = {"name": "Old Yelp", "phone": "+15555550100", "source": "yelp "}
+        r = await getattr(client, method)(f"/api/clients/{cid}", json=body, headers=H2)
+        assert r.status_code == 200, (method, r.text)
+    c = (await db.execute(select(Client).where(Client.id == cid).execution_options(populate_existing=True))).scalar_one()
+    assert c.campaign == "Spring promo"
+    assert c.source.strip().lower() == "yelp"
+    logs = (await db.execute(select(AuditLog).where(AuditLog.entity_id == cid))).scalars().all()
+    assert not [a for a in logs if "source" in (a.action or "")], [a.action for a in logs]
