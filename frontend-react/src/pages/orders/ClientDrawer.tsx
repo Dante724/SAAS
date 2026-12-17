@@ -46,6 +46,7 @@ const INFO_PERM = "View the client info";
 const EDIT_PERM = "Create and edit contacts";
 const NO_EDIT = needsPermission(EDIT_PERM, "Editing this customer");
 const NO_INFO = needsPermission(INFO_PERM, "Seeing this customer's details");
+const NO_PORTAL = needsPermission(INFO_PERM, "Copy portal link");
 const LABEL = "text-xs font-medium text-ink-secondary";
 const INPUT = "glass-input rounded-xl px-3 py-2 text-sm";
 const OFF = "disabled:opacity-60 disabled:cursor-not-allowed";
@@ -134,6 +135,18 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
   const bal = c.balance || 0;
   const [creditOpen, setCreditOpen] = useState(false);
   const [creditVal, setCreditVal] = useState("");
+  // QA 12-13 W2: the customer's portal link (POST /clients/{id}/portal-link), to paste into a message.
+  // Links they already have keep working; a new one is issued each time.
+  async function copyPortalLink() {
+    setBusy(true);
+    try {
+      const r = await api.post<{ portal_url: string; expires_in_days?: number }>(`/clients/${clientId}/portal-link`, {});
+      const url = /^https?:\/\//i.test(r.portal_url) ? r.portal_url : `${window.location.origin}${r.portal_url}`;
+      try { await navigator.clipboard.writeText(url); setToast(`Portal link copied. It works for ${r.expires_in_days || 30} days.`); }
+      catch { setToast(`Couldn't copy. The link is ${url}`); }
+    } catch (e: any) { setToast(e.message || "Couldn't make the portal link. Try again."); }
+    finally { setBusy(false); }
+  }
   async function addCredit() {
     const amt = Number(creditVal);
     if (!creditVal || isNaN(amt) || amt <= 0) { setToast("Enter an amount greater than 0"); return; }
@@ -235,6 +248,8 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
                 <div className="flex flex-wrap items-center gap-2">
                   {can("can_create_tickets") && <button onClick={() => setNewWO("order")} className={GHOST}><M n="add" c="text-sm" />New work order</button>}
                   {can("can_create_estimates") && <button onClick={() => setNewWO("estimate")} className={GHOST}><M n="request_quote" c="text-sm" />New estimate</button>}
+                  <button onClick={copyPortalLink} disabled={busy || !can("can_view_client_info")} title={can("can_view_client_info") ? "The customer sees their jobs, estimates and invoices without signing in" : NO_PORTAL}
+                    className={GHOST}><M n="link" c="text-sm" />Copy portal link</button>
                   {!can("can_make_client_payments") || infoHidden ? null : creditOpen ? (
                     <div className="flex items-center gap-2">
                       <input autoFocus aria-label="Credit amount" value={creditVal} onChange={(e) => setCreditVal(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") addCredit(); if (e.key === "Escape") { setCreditOpen(false); setCreditVal(""); } }} inputMode="decimal" placeholder="Amount" className="w-28 glass-input rounded-xl px-3 py-2 text-sm tabular-nums" />
@@ -408,7 +423,8 @@ function LoyaltyTab({ clientId }: { clientId: string }) {
   const canCredit = can("can_make_client_payments");
   const canCoupon = can("can_set_discount");
   // BE-8: this issues a promotional card (no money behind it), an owner-level act on the server
-  const canGift = can("can_view_finance") && can("can_manage_settings");
+  // Bug 14: selling a card needs Take payments; giving one free needs the settings right (server: BE-8).
+  const canGift = can("can_view_finance") && (can("can_take_payments") || can("can_manage_settings"));
   const [loy, setLoy] = useState<any>(null);
   const [coupons, setCoupons] = useState<any[] | null>(null);
   const [bal, setBal] = useState<any>(null);

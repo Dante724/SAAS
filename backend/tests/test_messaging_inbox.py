@@ -57,10 +57,10 @@ async def test_inbound_meta_creates_thread_and_reply_dispatches(client, tenant):
     assert fb and fb[0]["contact_phone"] == "fbuser1" and fb[0]["status"] == "new"
     tid = fb[0]["id"]
 
-    # replying dispatches through the (simulated) Meta provider and records outbound
+    # with no Meta provider set up the reply is recorded, as not delivered (QA 12-13 bug 18)
     res = (await client.post(f"/api/chats/threads/{tid}/send", json={"body": "We can fix that today."},
                              headers=tenant)).json()
-    assert res["simulated"] is True and res["status"] == "sent" and res["thread_status"] == "replied"
+    assert res["simulated"] is True and res["status"] == "not_delivered" and res["thread_status"] != "replied"
     msgs = (await client.get(f"/api/chats/threads/{tid}/messages", headers=tenant)).json()["items"]
     assert any(m["direction"] == "out" and "fix that today" in m["body"] for m in msgs)
 
