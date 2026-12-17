@@ -526,6 +526,18 @@ describe("SalesPOS split payment", () => {
     expect(sent().payments).toEqual([{ account_id: "till", amount: 20, cash_tendered: 20 }, { account_id: "card", amount: 30 }]);
   });
 
+  it("an added payment starts on a card account, and Cash received hints the cash part", async () => {
+    accounts = [{ id: "bank", name: "Bank", payment_option: "cashless" }, CARD, TILL];
+    const u = userEvent.setup();
+    render(<SalesPOS />);
+    await u.click(await screen.findByText("Screen protector"));
+    await u.selectOptions(await screen.findByLabelText("Take payment into"), "till");
+    await u.click(screen.getByRole("button", { name: "Split payment" }));
+    expect(screen.getByLabelText("Also paid by")).toHaveValue("card");
+    await u.type(screen.getByLabelText("Amount of this payment"), "15");
+    await waitFor(() => expect(screen.getByLabelText("Cash received")).toHaveAttribute("placeholder", "$35.00"));
+  });
+
   it("the rest goes to a card account before a bank account", async () => {
     accounts = [TILL, { id: "bank", name: "Bank", payment_option: "cashless" }, CARD];
     const u = userEvent.setup();

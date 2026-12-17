@@ -253,7 +253,8 @@ export default function SalesPOS() {
   const splitChange = splitOn && isCash && tendered != null && tendered > rest ? round2(tendered - rest) : null;
   function addSplitRow() {
     const used = new Set([accountId, ...splitRows.map((r) => r.accountId)]);
-    const next = accounts.find((a) => !used.has(a.id) && a.payment_option !== "cash") || accounts.find((a) => !used.has(a.id)) || accounts.find((a) => a.id !== accountId);
+    const next = accounts.find((a) => !used.has(a.id) && a.payment_option === "card") || accounts.find((a) => !used.has(a.id) && a.payment_option !== "cash")
+      || accounts.find((a) => !used.has(a.id)) || accounts.find((a) => a.id !== accountId);
     setSplitRows((rs) => [...rs, { key: Date.now() + rs.length, accountId: next?.id || "", amount: "" }]);
   }
   // Phones: the cart is a full-screen sheet opened from the bottom bar instead of a side column.
@@ -571,7 +572,7 @@ export default function SalesPOS() {
               {accounts.length === 0 && <div className="mt-2"><SetUpCashbox option="cash" onCreated={(a) => cashboxCreated(a, setAccountId)} /></div>}
             </div>
             {/* B5: cash — what the customer handed over, and the change to give back */}
-            {isCash && <div className="flex items-center justify-between gap-3 text-xs"><label htmlFor="pos-cash" className="text-ink-secondary">Cash received</label><div className="w-28"><input id="pos-cash" type="number" min={0} inputMode="decimal" value={cashGiven} onChange={(e) => setCashGiven(e.target.value)} placeholder={cash(due)} className={`${inputCls} text-right tabular-nums`} /></div></div>}
+            {isCash && <div className="flex items-center justify-between gap-3 text-xs"><label htmlFor="pos-cash" className="text-ink-secondary">Cash received</label><div className="w-28"><input id="pos-cash" type="number" min={0} inputMode="decimal" value={cashGiven} onChange={(e) => setCashGiven(e.target.value)} placeholder={cash(splitOn ? Math.max(rest, 0) : due)} className={`${inputCls} text-right tabular-nums`} /></div></div>}
             {autoSplit && (
               <div data-testid="split-auto" className="flex items-center justify-between gap-3 text-xs">
                 <span className="text-ink-secondary tabular-nums">{cash(extras[0]?.amount || 0)} left, pay by</span>
