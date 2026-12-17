@@ -555,7 +555,14 @@ export default function SalesPOS() {
             <div className="flex items-baseline justify-between pt-3 border-t border-slate-200"><span className="text-sm font-semibold text-ink-primary">Total</span><span className="text-2xl font-semibold tabular-nums text-ink-primary">{cash(quote?.total ?? Math.max(subtotal - discount, 0))}</span></div>
             {!!quote?.gift_card && <>{row("Paid by gift card", `−${cash(quote.gift_card)}`)}{row("To pay", cash(quote.due), true)}</>}
             <div><label htmlFor="pos-account" className="block text-xs font-semibold text-ink-tertiary mb-1">Take payment into</label>
-              <TeklySelect id="pos-account" value={accountId} onChange={(e) => { setAccountId(e.target.value); if (!e.target.value) setSplitRows([]); }} className={inputCls}>
+              <TeklySelect id="pos-account" value={accountId} onChange={(e) => {
+                const id = e.target.value;
+                setAccountId(id);
+                // Pay later drops the split; a row on the newly picked account moves to another one, so
+                // what each row shows is always what is sent.
+                setSplitRows((rs) => !id ? [] : rs.map((r) => r.accountId !== id ? r
+                  : { ...r, accountId: (accounts.find((a) => a.id !== id && a.payment_option !== "cash") || accounts.find((a) => a.id !== id))?.id || "" }));
+              }} className={inputCls}>
                 <option value="">Pay later (save the sale)</option>
                 {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
               </TeklySelect>
@@ -588,7 +595,7 @@ export default function SalesPOS() {
               <button onClick={addSplitRow} className="text-xs font-semibold text-primary hover:underline">{splitRows.length ? "Add another payment" : "Split payment"}</button>)}
             {!splitOn && quote?.change_due != null && !short && <div data-testid="change-due">{row("Change due", cash(quote.change_due), true)}</div>}
             {splitChange != null && !short && <div data-testid="change-due">{row("Change due", cash(splitChange), true)}</div>}
-            {short && <p role="alert" className="text-[11px] text-rose-700">Cash received is less than the total.</p>}
+            {short && <p role="alert" className="text-[11px] text-rose-700">{splitOn ? `Cash received is less than the cash part (${cash(rest)}).` : "Cash received is less than the total."}</p>}
             {quoteErr && <p role="alert" className="text-[11px] text-rose-700">{quoteErr}</p>}
             <button onClick={() => charge()} disabled={busy || !quote || blocked || short || splitBad} className="w-full h-11 rounded-xl bg-primary text-white text-sm font-semibold hover:bg-primary-container disabled:opacity-50 flex items-center justify-center gap-2 tabular-nums">{busy ? "Processing…" : cart.length === 0 ? "Charge" : quote ? `Charge ${cash(quote.due)}` : quoteErr ? "Can't price this sale" : "Pricing…"}</button>
             {quote?.approval?.needed && !quote.approval.denied && <p className="text-2xs text-ink-tertiary text-center">Needs a manager's PIN</p>}

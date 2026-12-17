@@ -366,7 +366,7 @@ async def _post_payments(db, current, sale: Sale, parts: list) -> None:
 
 
 def _paid_by_words(pays: list) -> str:
-    return ", ".join(f"{p['account_name']} {p['amount']:g}" for p in pays)
+    return ", ".join(f"{p['account_name']} {p['amount']:.2f}" for p in pays)
 
 
 async def _sale_location(db, current) -> str:
@@ -905,7 +905,7 @@ async def _pay_sale(sale_id: str, data: SalePayIn, db: AsyncSession, current: Em
         sale.paid = True
         from backend.routers.feed import log_system_event
         await log_system_event(db, current.org_id, "sale", sale.id, f"Sale {sale.sale_number} paid {due:g}: "
-                               + ", ".join(f"{a:g} into {acc.name}" for acc, a in parts))
+                               + ", ".join(f"{a:.2f} into {acc.name}" for acc, a in parts))
         await db.commit()
         return {"id": sale.id, "paid": True, "due": due, "change_due": change}
     if not data.account_id:

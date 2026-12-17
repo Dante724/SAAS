@@ -555,6 +555,24 @@ describe("SalesPOS split payment", () => {
     expect(sent().payments).toEqual([{ account_id: "card", amount: 35 }, { account_id: "card2", amount: 15 }]);
   });
 
+  it("moving the main account onto a split row's account moves that row off it", async () => {
+    accounts = [CARD, CARD2, TILL];
+    const u = userEvent.setup();
+    render(<SalesPOS />);
+    await u.click(await screen.findByText("Screen protector"));
+    await u.selectOptions(await screen.findByLabelText("Take payment into"), "card");
+    await u.click(screen.getByRole("button", { name: "Split payment" }));
+    await u.selectOptions(screen.getByLabelText("Also paid by"), "card2");
+    await u.type(screen.getByLabelText("Amount of this payment"), "15");
+    await u.selectOptions(screen.getByLabelText("Take payment into"), "card2");
+    await waitFor(() => expect(charge()).toBeEnabled());
+    const shown = (screen.getByLabelText("Also paid by") as HTMLSelectElement).value;
+    expect(shown).not.toBe("card2");
+    await u.click(charge());
+    await waitFor(() => expect(calls.some((c) => c.path === "/api/sales" && c.method === "POST")).toBe(true));
+    expect(sent().payments).toEqual([{ account_id: "card2", amount: 35 }, { account_id: shown, amount: 15 }]);
+  });
+
   it("a payment that covers the whole total can't be charged, and says why", async () => {
     accounts = [CARD, CARD2];
     const u = userEvent.setup();
