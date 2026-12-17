@@ -25,7 +25,7 @@ from backend.models import (
 from backend.services.auth import assert_perm, get_current_employee, require_perm
 from backend.services import product_codes, stock_rows
 from backend.services.numbering import next_number
-from backend.services.money import add_to_column, d2, dec, q2, q4
+from backend.services.money import MAX_MONEY, add_to_column, d2, dec, q2, q4
 from backend.core.spreadsheet import MAX_IMPORT_ROWS, safe_row
 from backend.services.dates import now_utc
 from backend.services.money import Points, Qty  # NUMERIC input bounds (N3)
@@ -80,9 +80,18 @@ class SaleLineIn(BaseModel):
         return v
 
 
+class SalePaymentIn(BaseModel):
+    """One part of a split payment: this much into this cashbox. A cash part may carry the cash
+    handed over (more than the part gives change, from the cash part only)."""
+    account_id: str = Field(min_length=1, max_length=64)
+    amount: float = Field(gt=0, le=MAX_MONEY)
+    cash_tendered: Optional[float] = Field(None, ge=0, le=MAX_MONEY)
+
+
 class SaleIn(BaseModel):
     client_id: Optional[str] = None
     account_id: Optional[str] = None  # cashbox to take payment into
+    payments: Optional[list[SalePaymentIn]] = Field(None, max_length=10)   # split payment: instead of account_id
     discount: float = 0               # whole-sale flat amount
     lines: list[SaleLineIn] = []
     coupon_code: Optional[str] = None     # 144bb — POS rewards
@@ -277,6 +286,87 @@ async def sale_amount_due(db, sale: Sale) -> float:
     if sale.paid or sale.voided_at:
         return 0.0
     return q2(max(float(sale.total or 0) - await sale_gift_card_paid(db, sale.id), 0))
+
+
+async def sale_payments(db, sale: Sale) -> list[dict]:
+    """How a sale was paid, one row per cashbox in the order taken (its takings legs), with what
+    has gone back to that cashbox since (till returns and card reader refunds) and what still can.
+    A single-method sale has one row; a split payment one per method."""
+    from backend.models import Account, ClientReturn, Refund, Transaction
+    legs = (await db.execute(
+        select(Transaction.account_id, Transaction.txn_type, Transaction.amount, Account.name, Account.payment_option)
+        .join(Account, Account.id == Transaction.account_id)
+        .where(Transaction.org_id == sale.org_id, Transaction.ref_type == "sale", Transaction.ref_id == sale.id,
+               Transaction.txn_type.in_(("income", "expense")),
+               func.coalesce(Transaction.status, "active") != "deleted")
+        .order_by(Transaction.created_at, Transaction.id))).all()
+    out: dict[str, dict] = {}
+    for aid, kind, amount, name, opt in legs:
+        row = out.setdefault(aid, {"account_id": aid, "account_name": name, "payment_option": opt or "cash",
+                                   "amount": 0.0, "refunded": 0.0})
+        if kind == "income":
+            row["amount"] += float(amount or 0)
+        else:                                    # a card reader refund of this sale
+            row["refunded"] += abs(float(amount or 0))
+    for aid, back in (await db.execute(
+            select(Refund.account_id, func.coalesce(func.sum(Refund.amount), 0.0))
+            .join(ClientReturn, Refund.return_id == ClientReturn.id)
+            .where(ClientReturn.sale_id == sale.id, Refund.voided_at.is_(None))
+            .group_by(Refund.account_id))).all():
+        if aid in out:
+            out[aid]["refunded"] += float(back or 0)
+    rows = [r for r in out.values() if r["amount"] > 0]
+    for r in rows:
+        r["amount"], r["refunded"] = q2(r["amount"]), q2(r["refunded"])
+        r["room"] = q2(max(r["amount"] - r["refunded"], 0))
+    return rows
+
+
+async def _check_payments(db, current, payments: list, due: float) -> tuple[list, float]:
+    """Split payment, checked before anything is written: each part's cashbox is this shop's, one
+    this role may use and held in the shop's currency; cash handed over only on a cash part (its
+    change comes from that part alone); and the parts add up to exactly what is due.
+    Returns [(account, amount)] and the change to give."""
+    from backend.models import Account
+    from backend.routers.cash import _org_base_code
+    from backend.services import refunds, scoping
+    base = (await _org_base_code(db, current.org_id)).upper()
+    parts, change = [], 0.0
+    for p in payments:
+        acc = (await db.execute(select(Account).where(
+            Account.id == p.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
+        if acc is None:
+            raise HTTPException(404, "Cashbox not found")
+        scoping.assert_account_allowed(db, acc.id)
+        if acc.currency_code and acc.currency_code.upper() != base:
+            raise HTTPException(422, f"“{acc.name}” holds {acc.currency_code}, but this sale is in {base}. "
+                                     f"Take the payment into a {base} account.")
+        amount = q2(p.amount)
+        if p.cash_tendered is not None:
+            if refunds.tender_of(acc) != "cash":
+                raise HTTPException(400, f"Cash received can only be entered on a cash payment, not on “{acc.name}”.")
+            if p.cash_tendered + 0.005 < amount:
+                raise HTTPException(400, f"Cash received ({p.cash_tendered:.2f}) is less than the "
+                                         f"{amount:.2f} paid in cash.")
+            change += p.cash_tendered - amount
+        parts.append((acc, amount))
+    total = q2(sum(a for _, a in parts))
+    if abs(total - due) > 0.005:
+        raise HTTPException(400, f"The payments add up to {total:.2f}, but {due:.2f} is due. Make them match.")
+    return parts, q2(change)
+
+
+async def _post_payments(db, current, sale: Sale, parts: list) -> None:
+    """Each part of a split payment into its own cashbox (signed ledger legs linked to the sale)."""
+    from backend.routers.cash import post_transaction
+    for acc, amount in parts:
+        await post_transaction(db, current.org_id, acc.id, "income", amount, comment=f"Sale {sale.sale_number}",
+                               ref_type="sale", ref_id=sale.id, employee_id=current.id)
+    sale.account_id = parts[0][0].id      # the first part stands for the sale where one account is shown
+
+
+def _paid_by_words(pays: list) -> str:
+    return ", ".join(f"{p['account_name']} {p['amount']:g}" for p in pays)
 
 
 async def _sale_location(db, current) -> str:
@@ -556,6 +646,11 @@ async def _create_sale(data: SaleIn, db: AsyncSession, current: Employee):
         raise HTTPException(pre["_status"][field], pre["problems"][field])
     if data.expected_due is not None and abs(pre["due"] - data.expected_due) > 0.005:
         raise HTTPException(409, f"The total changed to {pre['due']:.2f}. Check the sale and charge again.")
+    parts, split_change = None, None
+    if data.payments:
+        if data.account_id or data.cash_tendered is not None:
+            raise HTTPException(422, "Send one account or a list of payments, not both.")
+        parts, split_change = await _check_payments(db, current, data.payments, pre["due"])
     if data.account_id and data.cash_tendered is not None and data.cash_tendered + 0.005 < pre["due"]:
         raise HTTPException(400, f"Cash received ({data.cash_tendered:.2f}) is less than the "
                                  f"{pre['due']:.2f} due.")
@@ -678,13 +773,18 @@ async def _create_sale(data: SaleIn, db: AsyncSession, current: Employee):
         ln.tax_rate, ln.tax_mode, ln.tax = tx["rate"], tx["mode"], tx["amount"]
     sale.total_cost = q2(total_cost)
 
-    # Payment straight into a cashbox (signed ledger entry linked to the sale)
-    if data.account_id and priced["due"] > 0:
+    # Payment straight into a cashbox (signed ledger entry linked to the sale), or one per part of
+    # a split payment.
+    if parts:
+        if abs(sum(a for _, a in parts) - priced["due"]) > 0.005:   # priced the same as above; never posts a different sum
+            raise HTTPException(409, f"The total changed to {priced['due']:.2f}. Check the sale and charge again.")
+        await _post_payments(db, current, sale, parts)
+    elif data.account_id and priced["due"] > 0:
         from backend.routers.cash import post_transaction
         await post_transaction(db, current.org_id, data.account_id, "income", priced["due"],
                                comment=f"Sale {sale.sale_number}", ref_type="sale",
                                ref_id=sale.id, employee_id=current.id)
-    sale.paid = bool(data.account_id) or priced["due"] <= 0
+    sale.paid = bool(data.account_id) or bool(parts) or priced["due"] <= 0
 
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "sale", sale.id,
@@ -694,7 +794,8 @@ async def _create_sale(data: SaleIn, db: AsyncSession, current: Employee):
     return {"id": sale.id, "sale_number": sale.sale_number, "total": sale.total, "tax": sale.tax,
             "total_cost": sale.total_cost, "profit": q2(sale.total - (sale.tax or 0) - sale.total_cost),   # tax is owed on, not earned
             "paid": sale.paid, "redeemed": redeemed, "due": priced["due"], "gift_card": priced["gift_card"],
-            "tax_total": priced["tax_total"], "change_due": priced["change_due"] if sale.paid else None}
+            "tax_total": priced["tax_total"],
+            "change_due": split_change if parts else (priced["change_due"] if sale.paid else None)}
 
 
 @router.get("/{sale_id}")
@@ -714,6 +815,7 @@ async def get_sale(
         "voided_at": sale.voided_at.isoformat() if sale.voided_at else None,
         "created_at": sale.created_at.isoformat() if sale.created_at else None,
         "gift_card": await sale_gift_card_paid(db, sale.id), "due": await sale_amount_due(db, sale),
+        "payments": await sale_payments(db, sale),     # one per method (split payment)
         "lines": [{"id": ln.id, "kind": ln.kind, "ref_id": ln.ref_id, "description": ln.description,
                    "qty": ln.qty, "unit_price": ln.unit_price, "total": ln.total, "returned": _returned(ln),
                    "returnable": q4(max((ln.qty or 0) - _returned(ln), 0)),
@@ -765,8 +867,9 @@ def _returned(ln: SaleLine) -> float:
 
 
 class SalePayIn(BaseModel):
-    account_id: str
+    account_id: Optional[str] = None
     cash_tendered: Optional[float] = None
+    payments: Optional[list[SalePaymentIn]] = Field(None, max_length=10)   # split payment: instead of account_id
 
 
 @router.post("/{sale_id}/pay")
@@ -793,6 +896,20 @@ async def _pay_sale(sale_id: str, data: SalePayIn, db: AsyncSession, current: Em
     from backend.services.terminal import open_sale_charge
     if await open_sale_charge(db, sale.id):
         raise HTTPException(409, "A card reader is still waiting for this sale's payment. Cancel that charge first.")
+    if data.payments:
+        if data.account_id or data.cash_tendered is not None:
+            raise HTTPException(422, "Send one account or a list of payments, not both.")
+        due = await sale_amount_due(db, sale)
+        parts, change = await _check_payments(db, current, data.payments, due)
+        await _post_payments(db, current, sale, parts)
+        sale.paid = True
+        from backend.routers.feed import log_system_event
+        await log_system_event(db, current.org_id, "sale", sale.id, f"Sale {sale.sale_number} paid {due:g}: "
+                               + ", ".join(f"{a:g} into {acc.name}" for acc, a in parts))
+        await db.commit()
+        return {"id": sale.id, "paid": True, "due": due, "change_due": change}
+    if not data.account_id:
+        raise HTTPException(422, "Choose the cashbox the payment goes into")
     acc = (await db.execute(select(Account).where(
         Account.id == data.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
     if not acc:
@@ -819,9 +936,17 @@ class SaleReturnLineIn(BaseModel):
     serials: Optional[list[str]] = Field(None, max_length=500)   # QA F2: which sold units came back
 
 
+class SaleRefundPartIn(BaseModel):
+    account_id: str = Field(min_length=1, max_length=64)
+    amount: float = Field(gt=0, le=MAX_MONEY)
+
+
 class SaleReturnIn(BaseModel):
     lines: list[SaleReturnLineIn]
     account_id: Optional[str] = None   # the cashbox the money goes back out of
+    # A sale paid by several methods: how much goes back to each (only cashboxes the sale was paid
+    # into, never more than each took). Left out on a split sale, each gets back its share.
+    refunds: Optional[list[SaleRefundPartIn]] = Field(None, max_length=10)
     reason: Optional[str] = Field(default=None, max_length=300)
     approval_id: Optional[str] = Field(None, max_length=64)   # PR C1: cash back for a sale paid another way
 
@@ -927,7 +1052,19 @@ async def _return_sale_items(sale_id: str, data: SaleReturnIn, db: AsyncSession,
         money_back = kept
     acc = None
     tender_ok = None
-    if money_back > 0:
+    legs: list = []        # [(account, amount)]: where the money goes back
+    pays = await sale_payments(db, sale)
+    if data.refunds and data.account_id:
+        raise HTTPException(422, "Send one account or a list of refunds, not both.")
+    if money_back > 0 and (len(pays) > 1 or data.refunds):
+        # Split payment: each method gets back what it paid (card back to card), never more than
+        # that method took and hasn't given back yet.
+        legs = await _refund_parts(db, current, pays, money_back, data)
+        from backend.services import refunds
+        for leg_acc, _amt in legs:
+            await refunds.assert_refund_right(db, current, leg_acc)
+            await refunds.require_drawer(db, current.org_id, leg_acc, sale.location_id)
+    elif money_back > 0:
         if not data.account_id:
             raise HTTPException(422, "Choose the cashbox the refund comes out of")
         acc = (await db.execute(select(Account).where(
@@ -942,6 +1079,7 @@ async def _return_sale_items(sale_id: str, data: SaleReturnIn, db: AsyncSession,
         tender_ok = await refunds.check_sale_tender(db, current, sale, acc, money_back,
                                                     [{"line_id": r.line_id, "qty": r.qty} for r in data.lines],
                                                     data.approval_id)
+        legs = [(acc, money_back)]
     reason = (data.reason or "").strip()
 
     # C-6: what came back, so net sales takes it off revenue, tax and cost of goods (revenue.py)
@@ -976,24 +1114,27 @@ async def _return_sale_items(sale_id: str, data: SaleReturnIn, db: AsyncSession,
                                  ref_id=ret.id, created_by_id=current.id))
         ln.stock_draws = draws
     refund = None
-    if money_back > 0:
-        refund = Refund(org_id=current.org_id, return_id=ret.id, account_id=acc.id, amount=money_back,
-                        reason=ret.reason, created_by_id=current.id)
-        db.add(refund)
+    made = []
+    for leg_acc, amt in legs:
+        r_ = Refund(org_id=current.org_id, return_id=ret.id, account_id=leg_acc.id, amount=amt,
+                    reason=ret.reason, created_by_id=current.id)
+        db.add(r_)
         await db.flush()
+        refund = refund or r_
+        made.append({"refund_id": r_.id, "account_id": leg_acc.id, "amount": amt})
         from backend.routers.cash import open_drawer_shift, post_transaction
-        txn = await post_transaction(db, current.org_id, acc.id, "refund", -money_back,
+        txn = await post_transaction(db, current.org_id, leg_acc.id, "refund", -amt,
                                      comment=f"Refund for sale {sale.sale_number}", ref_type="refund",
-                                     ref_id=refund.id, employee_id=current.id)
+                                     ref_id=r_.id, employee_id=current.id)
         # Cash handed back from a till comes out of its open drawer, like the sale's money went in
         # (post_transaction links income/expense only): without the link every close after a cash
         # return read short by the refund (B3 recheck / M9).
-        txn.shift_id = await open_drawer_shift(db, current.org_id, acc)
-        if tender_ok is not None:
-            from backend.services import till_rights
-            await till_rights.link(db, tender_ok, "refund", refund.id, actor_id=current.id,
-                                   action="refund.other_tender_approved",
-                                   after={"amount": money_back, "sale_number": sale.sale_number})
+        txn.shift_id = await open_drawer_shift(db, current.org_id, leg_acc)
+    if refund is not None and tender_ok is not None:
+        from backend.services import till_rights
+        await till_rights.link(db, tender_ok, "refund", refund.id, actor_id=current.id,
+                               action="refund.other_tender_approved",
+                               after={"amount": money_back, "sale_number": sale.sale_number})
     if gift_back > 0:
         leg = (await db.execute(select(GiftCardLedger).where(
             GiftCardLedger.ref_type == "sale", GiftCardLedger.ref_id == sale.id))).scalars().first()
@@ -1008,7 +1149,46 @@ async def _return_sale_items(sale_id: str, data: SaleReturnIn, db: AsyncSession,
                            + (" (the rest was already refunded to the card)" if capped else ""))
     await db.commit()
     return {"return_id": ret.id, "refund_id": refund.id if refund else None,
-            "refunded": money_back, "gift_card": gift_back}
+            "refunded": money_back, "gift_card": gift_back, "refunds": made}
+
+
+async def _refund_parts(db, current, pays: list, money_back: float, data: "SaleReturnIn") -> list:
+    """Where a split sale's money goes back: the cashier's parts when sent (an old one-account body
+    is one part), else each method its share of what it can still give back. Only cashboxes the
+    sale was paid into, never more than each took and hasn't given back, adding up to the refund."""
+    from backend.models import Account
+    room = {p["account_id"]: p for p in pays}
+    if data.refunds:
+        want = [(r.account_id, q2(r.amount)) for r in data.refunds]
+    elif data.account_id:
+        want = [(data.account_id, money_back)]
+    else:
+        total = sum(p["room"] for p in pays)
+        amts = [min(q2(money_back * p["room"] / total), p["room"]) if total else 0.0 for p in pays]
+        diff = q2(money_back - sum(amts))
+        for i in reversed(range(len(pays))):     # rounding pennies onto a method that still has room
+            give = max(min(diff, pays[i]["room"] - amts[i]), -amts[i])
+            amts[i] = q2(amts[i] + give)
+            diff = q2(diff - give)
+        want = [(p["account_id"], a) for p, a in zip(pays, amts) if a > 0]
+    got = q2(sum(a for _, a in want))
+    if abs(got - money_back) > 0.005:
+        raise HTTPException(400, f"The refund parts add up to {got:.2f}, but {money_back:.2f} goes back. "
+                                 "Make them match.")
+    per: dict[str, float] = {}
+    for aid, a in want:
+        per[aid] = q2(per.get(aid, 0) + a)
+    for aid, a in per.items():
+        p = room.get(aid)
+        if p is None:
+            raise HTTPException(400, "This sale was paid " + _paid_by_words(pays) + ". Refund each part "
+                                     "to where it was paid.")
+        if a > p["room"] + 0.005:
+            raise HTTPException(400, f"Only {p['room']:.2f} can go back to {p['account_name']}: that's what it "
+                                     f"took and hasn't given back yet. Put the rest on the other payment.")
+    accs = {a.id: a for a in (await db.execute(select(Account).where(
+        Account.id.in_(list(per)), Account.org_id == current.org_id))).scalars().all()}
+    return [(accs[aid], a) for aid, a in want if aid in accs]
 
 
 async def _units_coming_back(db, org_id: str, ln: SaleLine, r: SaleReturnLineIn) -> list:
@@ -1163,7 +1343,8 @@ async def shop_tax_id(db, org) -> Optional[dict]:
 
 def receipt_text(org_name: str, sale: Sale, lines: list, sym: str, tz: Optional[str] = None,
                  serials: Optional[dict] = None, gift_card: float = 0,
-                 taxes: Optional[list] = None, tax_id: Optional[dict] = None) -> str:
+                 taxes: Optional[list] = None, tax_id: Optional[dict] = None,
+                 payments: Optional[list] = None) -> str:
     """The customer's receipt in plain words — what was bought and what was paid. Never cost
     or profit (that's the shop's business, not the customer's)."""
     def m(v):
@@ -1198,6 +1379,9 @@ def receipt_text(org_name: str, sale: Sale, lines: list, sym: str, tz: Optional[
             out.append(f"Includes {t['name']} {t['rate']:g}%  {m(t['amount'])}")
     if gift_card:
         out.append(f"Gift card  −{m(gift_card)}")
+    if payments and len(payments) > 1:        # split payment: each method and what it paid
+        for p in payments:
+            out.append(f"Paid by {p['account_name']}  {m(p['amount'])}")
     out += ["Paid" if sale.paid else "Not paid yet", "", "Thank you!"]
     return "\n".join(out)
 
@@ -1222,7 +1406,10 @@ async def sale_receipt(
     gift = await sale_gift_card_paid(db, sale.id)
     taxes = await receipt_taxes(db, org, lines)
     tax_id = await shop_tax_id(db, org)
+    pays = [{"account_name": p["account_name"], "payment_option": p["payment_option"], "amount": p["amount"]}
+            for p in await sale_payments(db, sale)]
     return {
+        "payments": pays,
         "sale_number": sale.sale_number, "shop_name": org.name if org else "",
         "total": sale.total, "discount": sale.discount, "paid": sale.paid,
         "tax": sale_tax_added(sale, lines), "gift_card": gift,
@@ -1232,7 +1419,7 @@ async def sale_receipt(
                    "serials": serials.get(ln.id, [])} for ln in lines],
         "client_email": client.email if client else None, "client_phone": client.phone if client else None,
         "text": receipt_text(org.name if org else "", sale, lines, sym, getattr(org, "timezone", None),
-                             serials=serials, gift_card=gift, taxes=taxes, tax_id=tax_id),
+                             serials=serials, gift_card=gift, taxes=taxes, tax_id=tax_id, payments=pays),
     }
 
 

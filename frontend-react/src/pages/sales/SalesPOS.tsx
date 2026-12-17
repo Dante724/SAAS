@@ -47,6 +47,7 @@ const qtyBtn = "w-9 h-9 flex items-center justify-center text-ink-secondary hove
 
 // Payment goes into the account used last on this device, else the cash drawer, else the first.
 const LAST_ACCT = "pos_last_account";
+const round2 = (n: number) => Math.round(n * 100) / 100;
 function defaultAccount(items: Account[]): string {
   let last = "";
   try { last = localStorage.getItem(LAST_ACCT) || ""; } catch { /* ignore */ }
@@ -231,7 +232,28 @@ export default function SalesPOS() {
   const problems = quote?.problems || {};
   const blocked = Object.keys(problems).length > 0;
   const due = quote ? quote.due : Math.max(subtotal - discount, 0);
-  const short = quote != null && tendered != null && tendered + 0.005 < quote.due;
+  // Owner 2026-12-17, split payment. Cash short of the total, with a card account set up, offers the
+  // rest by card in the same Charge; "Split payment" adds payments by hand. The account picked above
+  // takes whatever the other payments leave. A one-method sale is sent exactly as before.
+  const [splitRows, setSplitRows] = useState<{ key: number; accountId: string; amount: string }[]>([]);
+  const [autoAcct, setAutoAcct] = useState("");
+  const nonCash = accounts.filter((a) => a.payment_option !== "cash" && a.id !== accountId);
+  const autoSplit = splitRows.length === 0 && isCash && quote != null && tendered != null && tendered > 0
+    && tendered + 0.005 < quote.due && nonCash.length > 0;
+  const autoAcctId = nonCash.some((a) => a.id === autoAcct) ? autoAcct : nonCash[0]?.id || "";
+  const extras = splitRows.length ? splitRows.map((r) => ({ accountId: r.accountId, amount: round2(Number(r.amount) || 0) }))
+    : autoSplit ? [{ accountId: autoAcctId, amount: round2(due - (tendered || 0)) }] : [];
+  const splitOn = extras.length > 0 && !!accountId;
+  const rest = round2(due - extras.reduce((s, e) => s + e.amount, 0));          // what the picked account takes
+  const splitCovered = splitOn && rest <= 0.004;
+  const splitBad = splitOn && (splitCovered || extras.some((e) => !(e.amount > 0) || !e.accountId));
+  const short = quote != null && tendered != null && tendered + 0.005 < (splitOn ? rest : quote.due);
+  const splitChange = splitOn && isCash && tendered != null && tendered > rest ? round2(tendered - rest) : null;
+  function addSplitRow() {
+    const used = new Set([accountId, ...splitRows.map((r) => r.accountId)]);
+    const next = accounts.find((a) => !used.has(a.id) && a.payment_option !== "cash") || accounts.find((a) => !used.has(a.id)) || accounts.find((a) => a.id !== accountId);
+    setSplitRows((rs) => [...rs, { key: Date.now() + rs.length, accountId: next?.id || "", amount: "" }]);
+  }
   // Phones: the cart is a full-screen sheet opened from the bottom bar instead of a side column.
   const [cartOpen, setCartOpen] = useState(false);
 
@@ -244,7 +266,7 @@ export default function SalesPOS() {
 
   function clearSale() {
     setCart([]); setCartOpen(false); setDiscount(0); setCoupon(""); setGiftCard(""); setRedeemPts(0); setShowRewards(false);
-    setClient(null); setClientQ(""); setCashGiven("");
+    setClient(null); setClientQ(""); setCashGiven(""); setSplitRows([]);
     loadProducts();
   }
   // Paid (or saved to pay later): clear the cart if the sale came from it, and offer the receipt.
@@ -272,6 +294,11 @@ export default function SalesPOS() {
     const body: Record<string, unknown> = {
       ...quoteBody, account_id: onReader ? null : (accountId || null), cash_tendered: onReader ? null : tendered,
       expected_due: quote.due,
+      // Split payment: each part into its own account; cash handed over only on the cash part.
+      ...(splitOn && !onReader ? { account_id: null, cash_tendered: null, payments: [
+        { account_id: accountId, amount: rest, ...(isCash && tendered != null ? { cash_tendered: tendered } : {}) },
+        ...extras.map((e) => ({ account_id: e.accountId, amount: e.amount })),
+      ] } : {}),
       lines: cart.map((l) => ({ kind: l.kind, ref_id: l.ref_id, description: l.description, qty: l.qty, unit_price: l.unit_price, discount: l.discount,
         ...(l.serialized ? { serials: l.serials || [] } : {}) })),
     };
@@ -528,7 +555,7 @@ export default function SalesPOS() {
             <div className="flex items-baseline justify-between pt-3 border-t border-slate-200"><span className="text-sm font-semibold text-ink-primary">Total</span><span className="text-2xl font-semibold tabular-nums text-ink-primary">{cash(quote?.total ?? Math.max(subtotal - discount, 0))}</span></div>
             {!!quote?.gift_card && <>{row("Paid by gift card", `−${cash(quote.gift_card)}`)}{row("To pay", cash(quote.due), true)}</>}
             <div><label htmlFor="pos-account" className="block text-xs font-semibold text-ink-tertiary mb-1">Take payment into</label>
-              <TeklySelect id="pos-account" value={accountId} onChange={(e) => setAccountId(e.target.value)} className={inputCls}>
+              <TeklySelect id="pos-account" value={accountId} onChange={(e) => { setAccountId(e.target.value); if (!e.target.value) setSplitRows([]); }} className={inputCls}>
                 <option value="">Pay later (save the sale)</option>
                 {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
               </TeklySelect>
@@ -536,12 +563,36 @@ export default function SalesPOS() {
             </div>
             {/* B5: cash — what the customer handed over, and the change to give back */}
             {isCash && <div className="flex items-center justify-between gap-3 text-xs"><label htmlFor="pos-cash" className="text-ink-secondary">Cash received</label><div className="w-28"><input id="pos-cash" type="number" min={0} inputMode="decimal" value={cashGiven} onChange={(e) => setCashGiven(e.target.value)} placeholder={cash(due)} className={`${inputCls} text-right tabular-nums`} /></div></div>}
-            {quote?.change_due != null && !short && <div data-testid="change-due">{row("Change due", cash(quote.change_due), true)}</div>}
+            {autoSplit && (
+              <div data-testid="split-auto" className="flex items-center justify-between gap-3 text-xs">
+                <span className="text-ink-secondary tabular-nums">{cash(extras[0]?.amount || 0)} left, pay by</span>
+                <div className="w-36"><TeklySelect aria-label="Pay the rest by" value={autoAcctId} onChange={(e) => setAutoAcct(e.target.value)} className={inputCls}>
+                  {nonCash.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                </TeklySelect></div>
+              </div>)}
+            {splitRows.length > 0 && (
+              <div className="space-y-2">
+                <div data-testid="split-rest" className="flex items-center justify-between text-xs"><span className="text-ink-secondary">{account?.name || "This account"} takes the rest</span><span className="font-semibold tabular-nums text-ink-primary">{cash(Math.max(rest, 0))}</span></div>
+                {splitRows.map((r) => (
+                  <div key={r.key} className="flex items-center gap-2">
+                    <div className="flex-1 min-w-0"><TeklySelect aria-label="Also paid by" value={r.accountId} onChange={(e) => setSplitRows((rs) => rs.map((x) => x.key === r.key ? { ...x, accountId: e.target.value } : x))} className={inputCls}>
+                      {accounts.filter((a) => a.id !== accountId).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                    </TeklySelect></div>
+                    <div className="w-24"><input aria-label="Amount of this payment" type="number" min={0} inputMode="decimal" value={r.amount} placeholder="0.00"
+                      onChange={(e) => setSplitRows((rs) => rs.map((x) => x.key === r.key ? { ...x, amount: e.target.value } : x))} className={`${inputCls} text-right tabular-nums`} /></div>
+                    <button aria-label="Remove this payment" onClick={() => setSplitRows((rs) => rs.filter((x) => x.key !== r.key))} className="w-9 h-9 rounded-lg grid place-items-center text-ink-tertiary hover:text-ink-primary hover:bg-slate-100"><M n="close" c="text-base" /></button>
+                  </div>))}
+                {splitCovered && <p role="alert" className="text-[11px] text-rose-700">The other payments already cover the total. Lower one or remove it, so {account?.name || "this account"} takes the rest.</p>}
+              </div>)}
+            {accountId && accounts.length > 1 && !autoSplit && cart.length > 0 && (!quote || quote.due > 0) && (
+              <button onClick={addSplitRow} className="text-xs font-semibold text-primary hover:underline">{splitRows.length ? "Add another payment" : "Split payment"}</button>)}
+            {!splitOn && quote?.change_due != null && !short && <div data-testid="change-due">{row("Change due", cash(quote.change_due), true)}</div>}
+            {splitChange != null && !short && <div data-testid="change-due">{row("Change due", cash(splitChange), true)}</div>}
             {short && <p role="alert" className="text-[11px] text-rose-700">Cash received is less than the total.</p>}
             {quoteErr && <p role="alert" className="text-[11px] text-rose-700">{quoteErr}</p>}
-            <button onClick={() => charge()} disabled={busy || !quote || blocked || short} className="w-full h-11 rounded-xl bg-primary text-white text-sm font-semibold hover:bg-primary-container disabled:opacity-50 flex items-center justify-center gap-2 tabular-nums">{busy ? "Processing…" : cart.length === 0 ? "Charge" : quote ? `Charge ${cash(quote.due)}` : quoteErr ? "Can't price this sale" : "Pricing…"}</button>
+            <button onClick={() => charge()} disabled={busy || !quote || blocked || short || splitBad} className="w-full h-11 rounded-xl bg-primary text-white text-sm font-semibold hover:bg-primary-container disabled:opacity-50 flex items-center justify-center gap-2 tabular-nums">{busy ? "Processing…" : cart.length === 0 ? "Charge" : quote ? `Charge ${cash(quote.due)}` : quoteErr ? "Can't price this sale" : "Pricing…"}</button>
             {quote?.approval?.needed && !quote.approval.denied && <p className="text-2xs text-ink-tertiary text-center">Needs a manager's PIN</p>}
-            {readerOk && <button onClick={() => charge(true)} disabled={busy || !quote || blocked || quote.due <= 0} className="w-full h-9 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50 disabled:opacity-50 flex items-center justify-center gap-2"><M n="contactless" c="text-base text-ink-tertiary" />Charge on reader</button>}
+            {readerOk && <button onClick={() => charge(true)} disabled={busy || !quote || blocked || quote.due <= 0 || splitOn} title={splitOn ? "A split payment is taken at the counter. Charge the card part on your own terminal." : undefined} className="w-full h-9 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50 disabled:opacity-50 flex items-center justify-center gap-2"><M n="contactless" c="text-base text-ink-tertiary" />Charge on reader</button>}
             <div className="flex justify-center"><AutoPrintPicker event="sale" /></div>
             </>)}
           </div>
@@ -674,6 +725,7 @@ function ReceiptSheet({ saleId, change, paid = true, onClose, onFlash }: { saleI
 
 type SaleDetail = {
   id: string; sale_number: string; total: number; account_id?: string | null; gift_card: number;
+  payments?: { account_id: string; account_name: string; amount: number; room: number }[];   // one per method
   lines: { id: string; kind: string; description: string; qty: number; total: number; returnable: number; serials_out?: string[] }[];
 };
 
@@ -711,11 +763,14 @@ export function ReturnSheet({ saleId, accounts, onClose, onDone }: { saleId: str
   const gift = sale && sale.total ? value * sale.gift_card / sale.total : 0;
   const refund = Math.round((value - gift) * 100) / 100;
   const picked = Object.values(qty).some((n) => n > 0);
+  // A split payment (cash + card): the money goes back the way it was paid, each method its share,
+  // card back to card. The server works out the shares; there is no account to pick.
+  const split = (sale?.payments?.length || 0) > 1;
 
   async function submit() {
     if (!sale) return;
     setBusy(true); setErr(null);
-    const body: Record<string, unknown> = { account_id: acct || null, reason: reason.trim() || null,
+    const body: Record<string, unknown> = { account_id: split ? null : (acct || null), reason: reason.trim() || null,
       lines: Object.entries(qty).filter(([, n]) => n > 0).map(([line_id, n]) => ({ line_id, qty: n, ...(units[line_id]?.length ? { serials: units[line_id] } : {}) })) };
     try {
       let r: { refunded: number; gift_card: number };
@@ -768,15 +823,18 @@ export function ReturnSheet({ saleId, accounts, onClose, onDone }: { saleId: str
             ))}
           </div>
           <div className="mt-3 space-y-2">
+            {split ? (
+              <p className="text-xs text-ink-secondary tabular-nums">Goes back the way it was paid: {sale.payments!.map((p) => `${p.account_name} ${cash(p.amount)}`).join(", ")}. Each gets its share back.</p>
+            ) : (
             <div><label htmlFor="pos-return-account" className="block text-xs font-semibold text-ink-tertiary mb-1">Refund from</label>
               <TeklySelect id="pos-return-account" value={acct} onChange={(e) => setAcct(e.target.value)} className={inputCls}>
                 {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-              </TeklySelect></div>
+              </TeklySelect></div>)}
             <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} placeholder="Reason (optional)" aria-label="Reason" className={inputCls} />
             {gift > 0.005 && <p className="text-[11px] text-ink-tertiary tabular-nums">{cash(gift)} goes back onto the gift card.</p>}
             {err && <p role="alert" className="text-[11px] text-rose-700">{err}</p>}
           </div>
-          <button onClick={submit} disabled={busy || !picked || (refund > 0 && !acct)} className="mt-3 w-full h-11 rounded-xl bg-primary text-white text-sm font-semibold hover:bg-primary-container disabled:opacity-50 tabular-nums">{busy ? "Returning…" : `Return and refund ${cash(refund)}`}</button>
+          <button onClick={submit} disabled={busy || !picked || (refund > 0 && !acct && !split)} className="mt-3 w-full h-11 rounded-xl bg-primary text-white text-sm font-semibold hover:bg-primary-container disabled:opacity-50 tabular-nums">{busy ? "Returning…" : `Return and refund ${cash(refund)}`}</button>
         </>)}
       </div>
     </div>
