@@ -594,13 +594,13 @@ export default function SalesPOS() {
                       onChange={(e) => setSplitRows((rs) => rs.map((x) => x.key === r.key ? { ...x, amount: e.target.value } : x))} className={`${inputCls} text-right tabular-nums`} /></div>
                     <button aria-label="Remove this payment" onClick={() => setSplitRows((rs) => rs.filter((x) => x.key !== r.key))} className="w-9 h-9 rounded-lg grid place-items-center text-ink-tertiary hover:text-ink-primary hover:bg-slate-100"><M n="close" c="text-base" /></button>
                   </div>))}
-                {splitCovered && <p role="alert" className="text-[11px] text-rose-700">The other payments already cover the total. Lower one or remove it, so {account?.name || "this account"} takes the rest.</p>}
+                {splitCovered && <p role="alert" className="text-2xs text-rose-700">The other payments already cover the total. Lower one or remove it, so {account?.name || "this account"} takes the rest.</p>}
               </div>)}
             {accountId && accounts.length > 1 && !autoSplit && cart.length > 0 && (!quote || quote.due > 0) && (
               <button onClick={addSplitRow} className="text-xs font-semibold text-primary hover:underline">{splitRows.length ? "Add another payment" : "Split payment"}</button>)}
             {!splitOn && quote?.change_due != null && !short && <div data-testid="change-due">{row("Change due", cash(quote.change_due), true)}</div>}
             {splitChange != null && !short && <div data-testid="change-due">{row("Change due", cash(splitChange), true)}</div>}
-            {short && <p role="alert" className="text-[11px] text-rose-700">{splitOn ? `Cash received is less than the cash part (${cash(rest)}).` : "Cash received is less than the total."}</p>}
+            {short && <p role="alert" className="text-2xs text-rose-700">{splitOn ? `Cash received is less than the cash part (${cash(rest)}).` : "Cash received is less than the total."}</p>}
             {quoteErr && <p role="alert" className="text-[11px] text-rose-700">{quoteErr}</p>}
             <button onClick={() => charge()} disabled={busy || !quote || blocked || short || splitBad} className="w-full h-11 rounded-xl bg-primary text-white text-sm font-semibold hover:bg-primary-container disabled:opacity-50 flex items-center justify-center gap-2 tabular-nums">{busy ? "Processing…" : cart.length === 0 ? "Charge" : quote ? `Charge ${cash(quote.due)}` : quoteErr ? "Can't price this sale" : "Pricing…"}</button>
             {quote?.approval?.needed && !quote.approval.denied && <p className="text-2xs text-ink-tertiary text-center">Needs a manager's PIN</p>}
