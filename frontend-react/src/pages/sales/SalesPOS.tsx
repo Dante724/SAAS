@@ -251,6 +251,8 @@ export default function SalesPOS() {
   const splitBad = splitOn && (splitCovered || extras.some((e) => !(e.amount > 0) || !e.accountId));
   const short = quote != null && tendered != null && tendered + 0.005 < (splitOn ? rest : quote.due);
   const splitChange = splitOn && isCash && tendered != null && tendered > rest ? round2(tendered - rest) : null;
+  // An empty cart (Clear, or the last item removed) drops the split with it.
+  useEffect(() => { if (cart.length === 0) setSplitRows([]); }, [cart.length]);
   function addSplitRow() {
     const used = new Set([accountId, ...splitRows.map((r) => r.accountId)]);
     const next = accounts.find((a) => !used.has(a.id) && a.payment_option === "card") || accounts.find((a) => !used.has(a.id) && a.payment_option !== "cash")
