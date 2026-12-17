@@ -287,3 +287,50 @@ async def test_branch_summary_statements_do_not_grow_per_branch(client, tenant, 
     assert s["total_revenue"] == pytest.approx(300)
     assert s["total_expenses"] == pytest.approx(75)
     assert s["profit_before_tax"] == pytest.approx(300 - 75)
+
+
+# Coordinator follow-up on #318: /pnl with no location_id gave a branch-limited role the whole
+# shop's P&L (a scoping leak, already on roadmap/orderry-parity). It now covers the caller's
+# branches only, the same figures as their Overview; another branch is refused like elsewhere.
+@pytest.mark.asyncio
+@pytest.mark.parametrize("branches", [1, 2])
+async def test_branch_pnl_without_a_location_covers_only_the_callers_branches(client, tenant, db, branches):
+    H, locs = await _branch_setup(client, tenant, db, branches=branches)
+    s = (await client.get("/api/finance/reports/summary", headers=H)).json()
+    period = s["profit_period"]
+    r = await client.get("/api/finance/pnl", headers=H, params=period)
+    assert r.status_code == 200, r.text
+    mine = r.json()
+    assert mine["revenue"] == pytest.approx(100 * branches)        # not the main branch's 1000
+    assert mine["opex"] == pytest.approx(25 * branches)            # not the main branch's 300
+    assert mine["net_profit"] == pytest.approx(s["profit_before_tax"])
+    assert mine["invoice_count"] == 0       # the main branch's invoices aren't counted
+    # the owner's P&L is still the whole shop
+    shop = (await client.get("/api/finance/pnl", headers=tenant, params=period)).json()
+    assert shop["revenue"] == pytest.approx(1000 + 100 * branches)
+    assert shop["opex"] == pytest.approx(300 + 25 * branches)
+
+
+@pytest.mark.asyncio
+async def test_branch_pnl_for_another_branch_is_refused(client, tenant, db):
+    from backend.tests.test_w4_reports_scope import _loc
+    H, _ = await _branch_setup(client, tenant, db)
+    main = await _loc(client, tenant)
+    r = await client.get("/api/finance/pnl", headers=H, params={"location_id": main})
+    assert r.status_code == 403, r.text
+
+
+@pytest.mark.asyncio
+async def test_pnl_invoice_count_follows_the_branch(client, tenant, db):
+    from backend.models import Invoice
+    H, (b,) = await _branch_setup(client, tenant, db)
+    # an invoice on the branch job, one on the main job
+    org = (await client.get("/api/auth/me", headers=tenant)).json()["org_id"]
+    for i, o in enumerate((await db.execute(select(Order).where(Order.org_id == org))).scalars().all()):
+        db.add(Invoice(org_id=org, order_id=o.id, invoice_number=f"T-{i}", status="issued", total=1, subtotal=1))
+    await db.commit()
+    period = (await client.get("/api/finance/reports/summary", headers=H)).json()["profit_period"]
+    mine = (await client.get("/api/finance/pnl", headers=H, params=period)).json()
+    one = (await client.get("/api/finance/pnl", headers=tenant, params={**period, "location_id": b})).json()
+    shop = (await client.get("/api/finance/pnl", headers=tenant, params=period)).json()
+    assert mine["invoice_count"] == one["invoice_count"] == shop["invoice_count"] - 1

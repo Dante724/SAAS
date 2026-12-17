@@ -59,19 +59,26 @@ async def pnl_core(db: AsyncSession, org_id: str, df: datetime, dt: datetime, tz
 
 
 async def compute_pnl(db: AsyncSession, org_id: str, date_from: Optional[str],
-                      date_to: Optional[str], location_id: Optional[str] = None) -> dict:
+                      date_to: Optional[str], location_id=None) -> dict:
+    """location_id: one branch, a list of branches (a branch-limited role's own, summed as one;
+    one branch's clock when there is one, else the shop's), or None for the whole shop."""
+    locations = None if not location_id else (
+        sorted(location_id) if isinstance(location_id, (list, tuple, set, frozenset)) else [location_id])
     # A date-only range is the shop's day, as on Total profit and every other report: read as UTC
     # days the P&L for "today" missed the shop's evening and counted the next morning.
-    tz = await shop_tzname(db, org_id, location_id)
+    tz = await shop_tzname(db, org_id, locations[0] if locations and len(locations) == 1 else None)
     df = report_edge(date_from, tz, end=False) if date_from else now_utc() - timedelta(days=30)
     dt = report_edge(date_to, tz, end=True) if date_to else now_utc() + timedelta(days=1)
 
     inv_date = func.coalesce(Invoice.issued_at, Invoice.created_at)
-    inv_count = int((await db.execute(select(func.count()).where(
-        Invoice.org_id == org_id, Invoice.status.notin_(_EXCLUDED_INVOICE),
-        inv_date >= df, inv_date <= dt))).scalar() or 0)
+    iconds = [Invoice.org_id == org_id, Invoice.status.notin_(_EXCLUDED_INVOICE), inv_date >= df, inv_date <= dt]
+    if locations is not None:     # a branch's invoices are its jobs' (a manual invoice has no branch)
+        from backend.models import Order
+        iconds.append(Invoice.order_id.in_(select(Order.id).where(
+            Order.org_id == org_id, Order.location_id.in_(locations))))
+    inv_count = int((await db.execute(select(func.count()).where(*iconds))).scalar() or 0)
 
-    core = await pnl_core(db, org_id, df, dt, tz, [location_id] if location_id else None)
+    core = await pnl_core(db, org_id, df, dt, tz, locations)
     revenue, tax_collected, gross_sales, cogs = core["revenue"], core["tax"], core["gross"], core["cogs"]
     opex, fees = core["opex"], core["fees"]
     txn_date = func.coalesce(Transaction.actual_date, Transaction.created_at)

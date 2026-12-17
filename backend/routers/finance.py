@@ -1478,11 +1478,18 @@ async def profit_and_loss(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_see_profit")),
 ):
-    """Owner P&L: net revenue − parts COGS − operating expenses, org-scoped."""
+    """Owner P&L: net revenue − parts COGS − operating expenses, org-scoped. A role limited to
+    some branches sees only theirs: with no location_id, those branches together (the same
+    figures as its Finance › Overview); another branch is refused (403, as check_location_access
+    refuses everywhere)."""
+    from backend.routers.reports import _allowed_for, _require_some
     from backend.services.auth import check_location_access
     from backend.services.finance_pnl import compute_pnl
+    allow = await _allowed_for(db, current)
+    _require_some(allow)
     await check_location_access(db, current, location_id)
-    return await compute_pnl(db, current.org_id, date_from, date_to, location_id)
+    scope = location_id or (None if allow is None else sorted(allow))
+    return await compute_pnl(db, current.org_id, date_from, date_to, scope)
 
 
 @router.get("/reports/summary")
