@@ -1504,6 +1504,7 @@ from backend.services.booking_slots import (  # noqa: E402
     slot_is_free as _slot_is_free,  # noqa: F401
     slots_for_day as _slots_for_day,
 )
+from backend.services import booking_slots as _bs  # noqa: E402
 from backend.services.dates import location_tz as _location_tz  # noqa: E402
 
 
@@ -1624,7 +1625,7 @@ async def appointment_slots(slug: str, date: str, response: Response, employee_i
         raise HTTPException(400, "Bad date")
 
     ans = await _slots_for_day(db, org, day, location_id=location_id, employee_id=employee_id,
-                               service_id=service_id)
+                               service_id=service_id, pick_staff=True)
     if ans["reason"]:
         return {"date": date, "step": ans["step"], "slots": [], "reason": ans["reason"]}
     location = ans["location"]
@@ -1656,6 +1657,7 @@ async def appointment_days(slug: str, response: Response, start: Optional[str] =
     days = max(1, min(days, 62))
     dur = await _service_duration(db, org, service_id)
 
+    pool = await _bs.bookable_staff(db, org, service_id)   # once, not per day
     out = []
     for i in range(days):
         d = first + timedelta(days=i)
@@ -1663,7 +1665,8 @@ async def appointment_days(slug: str, response: Response, start: Optional[str] =
             out.append({"date": d.isoformat(), "open": False, "free": 0})
             continue
         busy = await _busy_windows(db, org, location, d, employee_id)
-        s = _day_slots(org, location, d, busy, dur, now)
+        staff_busy = await _bs.auto_pick_busy(db, org, d, employee_id, service_id, pool)
+        s = _day_slots(org, location, d, busy, dur, now, staff_busy)
         out.append({"date": d.isoformat(), "open": bool(s), "free": len(s or [])})
     return {"days": out, "window_days": window_days,
             "location_id": location.id if location else None}
@@ -1723,16 +1726,28 @@ async def create_public_appointment(slug: str, data: PublicAppointmentIn, reques
     if start_min < open_min or (start_min + dur) > close_min:
         raise HTTPException(409, "That time is outside opening hours — please pick another")
 
+    # One online booking per shop at a time from here to the commit, so two visitors booking the same
+    # time at once can't both pass the free-staff and double-book checks for the same person.
+    if db.bind.dialect.name == "postgresql":
+        from sqlalchemy import text as _text
+        await db.execute(_text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"public-booking:{org.id}"})
+
     # pick an employee: the requested one, else the first active staff.
     # 144dr — when the org hides the employee step, leave the appointment UNASSIGNED
     # (a request to distribute later) instead of forcing a default assignee.
+    # Tester bug 10: the first staff member who is free for the whole time, not simply the first
+    # one (who may already hold it while a colleague is free).
     emp_id = data.employee_id
     if not emp_id and getattr(org, "book_show_employee_step", True):
-        emp = (await db.execute(select(Employee).where(
-            Employee.org_id == org.id, Employee.active == True))).scalars().first()  # noqa: E712
-        emp_id = emp.id if emp else None
-        if not emp_id:
+        pool = await _bs.bookable_staff(db, org, data.service_id)
+        if not pool:
             raise HTTPException(409, "No staff available to take the appointment")
+        for cand in pool:
+            if not await _bs.employee_clash(db, org.id, cand, start, end):
+                emp_id = cand
+                break
+        if not emp_id:
+            raise HTTPException(409, "That time slot was just taken — please pick another")
 
     # 144ek — only staff allowed to perform this service may take its appointment.
     if emp_id and data.service_id:

@@ -11,7 +11,7 @@ from typing import Optional
 
 from sqlalchemy import select
 
-from backend.models import Appointment, Location, Order, Service
+from backend.models import Appointment, Employee, Location, Order, Service
 
 WEEKDAY_KEYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 # Statuses that hold a slot. "booked" is the app's own; "confirmed" is what API v1 creates.
@@ -97,8 +97,11 @@ def slot_is_free(cur, slot_end, busy, allow_multiple):
     return not any(cur < be and bs < slot_end for bs, be in busy)
 
 
-def day_slots(org, location, day, busy, dur, now):
-    """List of 'HH:MM' start times bookable on `day` for a job of `dur` mins."""
+def day_slots(org, location, day, busy, dur, now, staff_busy=None):
+    """List of 'HH:MM' start times bookable on `day` for a job of `dur` mins.
+
+    `staff_busy` (staff id -> their busy windows) is given when the booking picks a staff member
+    itself: a time is then offered only while at least one of them is free for all of it."""
     win = day_window(location, day)
     if win is None:
         return None  # closed
@@ -111,7 +114,9 @@ def day_slots(org, location, day, busy, dur, now):
     win_end = datetime.combine(day, dt_time(0, 0)) + timedelta(minutes=close_min)
     while cur + timedelta(minutes=dur) <= win_end:
         slot_end = cur + timedelta(minutes=dur)
-        if cur >= earliest and slot_is_free(cur, slot_end, busy, org.appointment_allow_multiple):
+        if cur >= earliest and slot_is_free(cur, slot_end, busy, org.appointment_allow_multiple) and (
+                staff_busy is None
+                or any(slot_is_free(cur, slot_end, w, False) for w in staff_busy.values())):
             out.append(cur.strftime("%H:%M"))
         cur += timedelta(minutes=step)
     return out
@@ -128,10 +133,12 @@ async def service_duration(db, org, service_id):
 
 async def slots_for_day(db, org, day: date, *, location_id: Optional[str] = None,
                         employee_id: Optional[str] = None, service_id: Optional[str] = None,
-                        duration_min: Optional[int] = None) -> dict:
+                        duration_min: Optional[int] = None, pick_staff: bool = False) -> dict:
     """The booking page's answer for one day: {location, now, step, window_days, duration_min,
     slots: ['HH:MM', ...], reason: None | 'in the past' | 'beyond the N-day appointment window' |
-    'closed'}. `duration_min`, when given, replaces the service's (API v2 only)."""
+    'closed'}. `duration_min`, when given, replaces the service's (API v2 only). `pick_staff` (the
+    public booking page) offers a time only while a staff member the booking can pick is free; API v2
+    lists every time with its free staff instead."""
     location = await resolve_location(db, org, location_id)
     from backend.services.dates import location_tz
     now = local_now(location_tz(location, org))
@@ -148,7 +155,8 @@ async def slots_for_day(db, org, day: date, *, location_id: Optional[str] = None
     dur = duration_min or await service_duration(db, org, service_id)
     out["duration_min"] = dur
     busy = await busy_windows(db, org, location, day, employee_id)
-    slots = day_slots(org, location, day, busy, dur, now)
+    staff_busy = await auto_pick_busy(db, org, day, employee_id, service_id) if pick_staff else None
+    slots = day_slots(org, location, day, busy, dur, now, staff_busy)
     if slots is None:
         out["reason"] = "closed"
         return out
@@ -189,3 +197,30 @@ async def employee_clash(db, org_id: str, employee_id: Optional[str], start: dat
         if start < o.scheduled_for + timedelta(minutes=o.duration_min or 60):
             return o
     return None
+
+
+async def bookable_staff(db, org, service_id: Optional[str] = None) -> list:
+    """Active staff who can take an appointment (for this service, if it names who may do it),
+    in a stable order: the same pool the booking picks from when the customer chooses no one."""
+    ids = list((await db.execute(select(Employee.id).where(
+        Employee.org_id == org.id, Employee.active == True)  # noqa: E712
+        .order_by(Employee.created_at, Employee.id))).scalars().all())
+    if service_id:
+        svc = (await db.execute(select(Service).where(
+            Service.id == service_id, Service.org_id == org.id))).scalar_one_or_none()
+        allowed = (getattr(svc, "allowed_employee_ids", None) or []) if svc else []
+        if allowed:
+            ids = [i for i in ids if i in allowed]
+    return ids
+
+
+async def auto_pick_busy(db, org, day: date, employee_id: Optional[str], service_id: Optional[str],
+                         pool: Optional[list] = None):
+    """Busy windows per bookable staff member when the booking will pick one itself (the customer
+    chose no one and the shop assigns appointments to staff), else None (no per-staff limit).
+    `pool` is `bookable_staff`, when the caller already has it (the calendar asks for many days)."""
+    if employee_id or not getattr(org, "book_show_employee_step", True):
+        return None
+    if pool is None:
+        pool = await bookable_staff(db, org, service_id)
+    return await employee_busy(db, org.id, day, pool)

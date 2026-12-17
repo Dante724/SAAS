@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { needsPermission } from "../../components/permissionText";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
 import Shell, { M } from "../../components/Shell";
@@ -88,6 +89,9 @@ type SaleRow = { id: string; sale_number: string; total: number; due?: number; p
 // Money at the till always shows cents: "Charge $58.20", never "$58.2".
 const cash = (n?: number | null) => money(n ?? 0, undefined, true);
 
+// One reason for both discount boxes on the till (per line "% off" and the whole sale).
+const NO_DISCOUNT = needsPermission("Give discounts (jobs, the till, coupons)", "Discounts");
+
 export default function SalesPOS() {
   const [mode, setMode] = useState<"products" | "services">("products");
   const [products, setProducts] = useState<Product[]>([]);
@@ -109,6 +113,7 @@ export default function SalesPOS() {
   const [toast, setToast] = useState<string | null>(null);
   const flash = (m: string) => { setToast(m); setTimeout(() => setToast(null), 2600); };
   const { can } = useMe();
+  const mayDiscount = can("can_set_discount");
   // Card readers switched off on the server: no "Charge on reader", no reader payments list.
   const readerOk = useCardReaders() && can("can_take_card_payments");
   const [recent, setRecent] = useState(false);
@@ -183,6 +188,12 @@ export default function SalesPOS() {
     if (l.key !== key) return l;
     const qty = Math.max(1, l.qty + d);
     return { ...l, qty, serials: (l.serials || []).slice(0, qty) };
+  }));
+  // Bug 15 (part): a percent off one line (0–100), priced by the server like every cart change.
+  const setLineDiscount = (key: string, v: string) => setCart((c) => c.map((l) => {
+    if (l.key !== key) return l;
+    const n = Number(v);
+    return { ...l, discount: Number.isFinite(n) ? Math.min(100, Math.max(0, n)) : 0 };
   }));
   const setSerials = (key: string, serials: string[]) => setCart((c) => c.map((l) => l.key === key ? { ...l, serials } : l));
   const remove = (key: string) => setCart((c) => c.filter((l) => l.key !== key));
@@ -455,6 +466,12 @@ export default function SalesPOS() {
                     <span className="text-sm font-semibold tabular-nums min-w-[28px] text-center text-ink-primary">{l.qty}</span>
                     <button aria-label="Increase quantity" disabled={locked} onClick={() => setQty(l.key, 1)} className={qtyBtn}><M n="add" c="text-sm" /></button>
                   </div>
+                  <label className="ml-auto mr-3 flex items-center gap-1 text-2xs text-ink-tertiary">
+                    <input type="number" min={0} max={100} inputMode="decimal" aria-label={`Percent off ${l.description}`}
+                      value={l.discount || ""} placeholder="0" onChange={(e) => setLineDiscount(l.key, e.target.value)}
+                      disabled={locked || !mayDiscount} title={mayDiscount ? "Percent off this line" : NO_DISCOUNT}
+                      className={`${inputCls} !w-14 !px-2 !py-1 text-right tabular-nums disabled:opacity-60`} />% off
+                  </label>
                   <span className="text-sm font-semibold tabular-nums text-ink-primary">{money(l.unit_price * l.qty * (1 - l.discount / 100))}</span>
                 </div>
                 {l.serialized && <UnitSerials partId={l.ref_id} need={l.qty} value={l.serials || []} label={l.description} onChange={(v) => setSerials(l.key, v)} disabled={locked} />}
@@ -488,7 +505,8 @@ export default function SalesPOS() {
               </div>
             ) : (<>
             {row("Subtotal", cash(quote?.subtotal ?? subtotal), true)}
-            <div className="flex items-center justify-between gap-3 text-xs"><label htmlFor="pos-discount" className="text-ink-secondary">Discount ({currencySymbol()})</label><div className="w-28"><input id="pos-discount" type="number" min={0} inputMode="decimal" value={discount} onChange={(e) => setDiscount(Math.max(0, Number(e.target.value) || 0))} className={`${inputCls} text-right tabular-nums`} /></div></div>
+            <div className="flex items-center justify-between gap-3 text-xs"><label htmlFor="pos-discount" className="text-ink-secondary">Discount ({currencySymbol()})</label><div className="w-28"><input id="pos-discount" type="number" min={0} inputMode="decimal" value={discount} onChange={(e) => setDiscount(Math.max(0, Number(e.target.value) || 0))}
+              disabled={!mayDiscount} title={mayDiscount ? undefined : NO_DISCOUNT} className={`${inputCls} text-right tabular-nums disabled:opacity-60`} /></div></div>
             {!!quote?.coupon && row("Coupon", `−${cash(quote.coupon)}`)}
             {!!quote?.loyalty && row("Loyalty points", `−${cash(quote.loyalty)}`)}
             {quote?.taxes.map((t) => <div key={`${t.name}-${t.rate}-${t.mode}`}>{row(`${t.name} ${t.rate}%${t.mode === "included" ? " (included)" : ""}`, cash(t.amount))}</div>)}
