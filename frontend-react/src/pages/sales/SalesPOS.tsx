@@ -89,7 +89,8 @@ type SaleRow = { id: string; sale_number: string; total: number; due?: number; p
 // Money at the till always shows cents: "Charge $58.20", never "$58.2".
 const cash = (n?: number | null) => money(n ?? 0, undefined, true);
 
-const NO_LINE_DISCOUNT = needsPermission("Give discounts (jobs, the till, coupons)", "Line discounts");
+// One reason for both discount boxes on the till (per line "% off" and the whole sale).
+const NO_DISCOUNT = needsPermission("Give discounts (jobs, the till, coupons)", "Discounts");
 
 export default function SalesPOS() {
   const [mode, setMode] = useState<"products" | "services">("products");
@@ -468,7 +469,7 @@ export default function SalesPOS() {
                   <label className="ml-auto mr-3 flex items-center gap-1 text-2xs text-ink-tertiary">
                     <input type="number" min={0} max={100} inputMode="decimal" aria-label={`Percent off ${l.description}`}
                       value={l.discount || ""} placeholder="0" onChange={(e) => setLineDiscount(l.key, e.target.value)}
-                      disabled={locked || !mayDiscount} title={mayDiscount ? "Percent off this line" : NO_LINE_DISCOUNT}
+                      disabled={locked || !mayDiscount} title={mayDiscount ? "Percent off this line" : NO_DISCOUNT}
                       className={`${inputCls} !w-14 !px-2 !py-1 text-right tabular-nums disabled:opacity-60`} />% off
                   </label>
                   <span className="text-sm font-semibold tabular-nums text-ink-primary">{money(l.unit_price * l.qty * (1 - l.discount / 100))}</span>
@@ -504,7 +505,8 @@ export default function SalesPOS() {
               </div>
             ) : (<>
             {row("Subtotal", cash(quote?.subtotal ?? subtotal), true)}
-            <div className="flex items-center justify-between gap-3 text-xs"><label htmlFor="pos-discount" className="text-ink-secondary">Discount ({currencySymbol()})</label><div className="w-28"><input id="pos-discount" type="number" min={0} inputMode="decimal" value={discount} onChange={(e) => setDiscount(Math.max(0, Number(e.target.value) || 0))} className={`${inputCls} text-right tabular-nums`} /></div></div>
+            <div className="flex items-center justify-between gap-3 text-xs"><label htmlFor="pos-discount" className="text-ink-secondary">Discount ({currencySymbol()})</label><div className="w-28"><input id="pos-discount" type="number" min={0} inputMode="decimal" value={discount} onChange={(e) => setDiscount(Math.max(0, Number(e.target.value) || 0))}
+              disabled={!mayDiscount} title={mayDiscount ? undefined : NO_DISCOUNT} className={`${inputCls} text-right tabular-nums disabled:opacity-60`} /></div></div>
             {!!quote?.coupon && row("Coupon", `−${cash(quote.coupon)}`)}
             {!!quote?.loyalty && row("Loyalty points", `−${cash(quote.loyalty)}`)}
             {quote?.taxes.map((t) => <div key={`${t.name}-${t.rate}-${t.mode}`}>{row(`${t.name} ${t.rate}%${t.mode === "included" ? " (included)" : ""}`, cash(t.amount))}</div>)}

@@ -14,7 +14,7 @@ import TeklySelect from "./TeklySelect";
 import { api } from "../api/client";
 import { useMe } from "../context/Me";
 
-export type PayAccount = { id: string; name?: string; payment_option?: string; location_id?: string | null; is_company?: boolean };
+export type PayAccount = { id: string; name?: string; payment_option?: string; location_id?: string | null; is_company?: boolean; currency_code?: string | null };
 export type PaymentOption = "cash" | "card" | "cashless";
 
 /** Accounts that take this payment option (or any of several, e.g. card + cashless on mobile). */

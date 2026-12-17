@@ -310,14 +310,33 @@ async def create_thread(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_reply_customer")),
 ):
-    client = await cs.link_client(db, current.org_id, data.contact_phone)
-    t = ChatThread(org_id=current.org_id, channel=data.channel,
-                   contact_phone=data.contact_phone,
-                   contact_name=data.contact_name or (client.name if client else None),
-                   client_id=client.id if client else None, status="new", is_spam=False,
-                   last_message_at=now_utc())
-    db.add(t)
-    await db.flush()
+    """Open a conversation, or return the one this shop already has with that number on that
+    channel. Phone numbers are stored in E.164 (the shop's country for local numbers), the form
+    provider webhooks post, so the customer's reply lands in this thread and not a second one."""
+    handle = (data.contact_phone or "").strip()
+    if data.channel in cs.PHONE_CHANNELS:
+        from backend.models import Organisation
+        from backend.services.phones import to_e164
+        country = (await db.execute(select(Organisation.country).where(
+            Organisation.id == current.org_id))).scalar()
+        handle = to_e164(handle, country) or handle
+    handle = handle[:160]
+    t = (await db.execute(select(ChatThread).where(
+        ChatThread.org_id == current.org_id, ChatThread.channel == data.channel,
+        ChatThread.contact_phone == handle).order_by(ChatThread.created_at.desc()))).scalars().first()
+    client = None
+    if t is None:
+        client = await cs.link_client(db, current.org_id, handle)
+        t = ChatThread(org_id=current.org_id, channel=data.channel,
+                       contact_phone=handle,
+                       contact_name=data.contact_name or (client.name if client else None),
+                       client_id=client.id if client else None, status="new", is_spam=False,
+                       last_message_at=now_utc())
+        db.add(t)
+        await db.flush()
+    elif t.client_id:
+        from backend.models import Client
+        client = await db.get(Client, t.client_id)
     if data.first_message:
         db.add(ChatMessage(thread_id=t.id, direction="in", body=data.first_message,
                            status="received"))
@@ -373,7 +392,7 @@ async def _send_message(tid: str, data: SendIn, db: AsyncSession, current: Emplo
     m = ChatMessage(thread_id=tid, direction="out", body=data.body,
                     author_id=current.id, status=status)
     db.add(m)
-    if m.status in ("failed", "not_delivered"):   # nothing reached the customer: not a reply
+    if m.status in cs.UNDELIVERED:   # nothing reached the customer: not a reply
         t.last_message_at = now_utc()
     else:
         cs.mark_outbound(t)

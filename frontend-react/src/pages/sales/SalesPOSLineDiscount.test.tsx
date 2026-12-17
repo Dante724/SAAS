@@ -60,4 +60,22 @@ describe("Till line discount", () => {
     expect(box).toBeDisabled();
     expect(box.getAttribute("title")).toMatch(/Give discounts/);
   });
+
+  it("greys the whole-sale Discount box with the same reason without the discount right", async () => {
+    who.denied = ["can_set_discount"];
+    const u = userEvent.setup();
+    render(<SalesPOS />);
+    await u.click(await screen.findByRole("button", { name: /USB-C cable/ }));
+    const line = within((await screen.findAllByTestId("cart-line"))[0]).getByLabelText(/Percent off/);
+    const sale = screen.getByLabelText(/^Discount/);
+    expect(sale).toBeDisabled();
+    expect(sale.getAttribute("title")).toBe(line.getAttribute("title"));
+  });
+
+  it("leaves the whole-sale Discount box open with the right", async () => {
+    const u = userEvent.setup();
+    render(<SalesPOS />);
+    await u.click(await screen.findByRole("button", { name: /USB-C cable/ }));
+    expect(screen.getByLabelText(/^Discount/)).toBeEnabled();
+  });
 });

@@ -8,7 +8,7 @@ vi.mock("../../components/Shell", () => ({ M: ({ n }: { n: string }) => <i data-
 let deny = new Set<string>();
 vi.mock("../../context/Me", () => ({ useMe: () => ({ can: (c?: string) => !c || !deny.has(c), me: null, loading: false }) }));
 
-import ChatsHub from "./ChatsHub";
+import ChatsHub, { notDeliveredText } from "./ChatsHub";
 
 const reply = (body: unknown, status = 200) => ({ ok: status < 400, status, headers: new Headers(), json: async () => body, text: async () => JSON.stringify(body) }) as Response;
 const ana = { id: "t1", channel: "sms", contact_phone: "+1555", contact_name: "Ana", status: "new", is_spam: false, last_body: "hi" };
@@ -17,7 +17,7 @@ let msgs: any[] = [];
 let releaseSend: () => void = () => {};
 
 beforeEach(() => {
-  calls = []; deny = new Set();
+  calls = []; deny = new Set(); ana.channel = "sms";
   msgs = [{ id: "m1", direction: "in", body: "hi", status: "received" }];
   vi.stubGlobal("matchMedia", () => ({ matches: true }));
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
@@ -51,6 +51,19 @@ describe("Chat send", () => {
     releaseSend();
     expect(await screen.findByText(/not delivered/i)).toBeInTheDocument();
     expect(sends()).toHaveLength(1);
+  });
+
+  it("names what isn't set up for the thread's channel", async () => {
+    expect(notDeliveredText("sms")).toMatch(/no texting service is set up/);
+    expect(notDeliveredText("whatsapp")).toMatch(/no texting service is set up/);
+    expect(notDeliveredText("email")).toMatch(/no email service is set up/);
+    expect(notDeliveredText("facebook")).toMatch(/this channel isn't connected/);
+    expect(notDeliveredText("instagram")).not.toMatch(/texting/);
+    ana.channel = "email";
+    msgs = [...msgs, { id: "m4", direction: "out", body: "Invoice attached", status: "not_delivered" }];
+    render(<ChatsHub />);
+    expect(await screen.findByText(/not delivered: no email service is set up/i)).toBeInTheDocument();
+    expect(screen.queryByText(/texting service/i)).toBeNull();
   });
 
   it("says plainly when a reply wasn't delivered", async () => {

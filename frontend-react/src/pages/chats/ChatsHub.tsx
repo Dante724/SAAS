@@ -40,8 +40,14 @@ const EMPTY: Record<Tab, string> = {
 };
 const fmt = (iso?: string) => fmtServerTime(iso);
 // QA 12-13 bug 18: with no provider for the channel the server keeps the reply as not delivered.
-const NOT_DELIVERED = "Not delivered: no texting service is set up (Settings › Integrations)";
-const msgStatus = (s?: string) => (s === "not_delivered" ? NOT_DELIVERED : s ? humanize(s) : "");
+// Worded by channel: texts and WhatsApp need a texting service, email an email service, and
+// Facebook / Instagram a connected page.
+export function notDeliveredText(channel?: string | null): string {
+  const why = channel === "sms" || channel === "whatsapp" ? "no texting service is set up"
+    : channel === "email" ? "no email service is set up" : "this channel isn't connected";
+  return `Not delivered: ${why} (Settings › Integrations)`;
+}
+const msgStatus = (s?: string, channel?: string | null) => (s === "not_delivered" ? notDeliveredText(channel) : s ? humanize(s) : "");
 const NO_NEW_CHAT = needsPermission("Reply to customers from the inbox", "New chat");
 const NEW_CHANNELS: [string, string][] = [["sms", "SMS"], ["whatsapp", "WhatsApp"]];
 const fieldCls = "glass-input rounded-xl px-3 py-2 text-sm text-ink-primary";
@@ -360,7 +366,7 @@ export default function ChatsHub() {
                   return (
                     <div key={m.id} className={`flex flex-col max-w-[85%] md:max-w-[70%] ${out ? "ml-auto items-end" : "items-start"}`}>
                       <div className={`px-3 py-2 rounded-2xl text-[13px] leading-relaxed ${out ? "bg-primary text-white rounded-br-md" : "bg-white border border-slate-200 text-ink-primary rounded-bl-md shadow-2xs"}`}>{m.body}</div>
-                      <span className={`text-[11px] mt-1 tabular-nums ${m.status === "not_delivered" ? "text-rose-600" : "text-ink-tertiary"}`}>{fmt(m.created_at)}{m.status ? ` · ${msgStatus(m.status)}` : ""}</span>
+                      <span className={`text-[11px] mt-1 tabular-nums ${m.status === "not_delivered" ? "text-rose-600" : "text-ink-tertiary"}`}>{fmt(m.created_at)}{m.status ? ` · ${msgStatus(m.status, sel.channel)}` : ""}</span>
                     </div>
                   );
                 })}

@@ -55,6 +55,7 @@ describe("GiftCardsSection", () => {
     await within(section()).findByText("GC-…9F3C");
     await u.click(within(section()).getByRole("button", { name: /Issue gift card/ }));
     await u.type(within(section()).getByLabelText("Value"), "25");
+    await u.selectOptions(within(section()).getByLabelText("Paid by"), "");   // nothing is chosen for the user
     await u.click(within(section()).getByRole("button", { name: "Issue gift card" }));
     const panel = await within(section()).findByRole("region", { name: "New gift card code" });
     expect(within(panel).getByText(FULL)).toBeInTheDocument();
@@ -109,6 +110,7 @@ describe("GiftCardsSection", () => {
     render(<GiftCardsSection clientId="c1" canIssue />);
     await u.click(await within(section()).findByRole("button", { name: /Issue gift card/ }));
     await u.type(within(section()).getByLabelText("Value"), "99999");
+    await u.selectOptions(within(section()).getByLabelText("Paid by"), "");
     await u.click(within(section()).getByRole("button", { name: "Issue gift card" }));
     expect(await within(section()).findByRole("alert")).toHaveTextContent("Gift card value must be more than 0 and at most 10,000");
   });

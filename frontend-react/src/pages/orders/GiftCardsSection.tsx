@@ -23,6 +23,20 @@ const INPUT = "glass-input rounded-xl px-3 py-2 text-sm";
 const GHOST = buttonClass("secondary");
 const PRIMARY = buttonClass("primary");
 
+/** The cash account to preselect for a sold card: the one cash account in the shop's base currency
+ * (no currency of its own = base). None, or several, and the user must pick: never the first
+ * account in the list, which could be a bank or a foreign-currency till. */
+export function defaultPaidInto(accounts: PayAccount[], baseCurrency?: string | null): string {
+  const base = (baseCurrency || "").toUpperCase();
+  const cash = (accounts || []).filter((a) => a.payment_option === "cash"
+    && (!a.currency_code || !base || a.currency_code.toUpperCase() === base));
+  return cash.length === 1 ? cash[0].id : "";
+}
+
+// "Paid by" before anyone chose: not an account and not a free card.
+const PICK = "__pick";
+export const PICK_ACCOUNT = "Pick which account was paid";
+
 type Card = { id: string; code?: string; code_last4?: string | null; balance?: number; initial_value?: number; client_id?: string | null; active?: boolean; expires_at?: string | null };
 
 /** What staff see for a card: always the last 4 only. */
@@ -48,22 +62,30 @@ export default function GiftCardsSection({ clientId, canIssue, sym }: { clientId
   const maySell = can("can_take_payments");
   const mayGive = can("can_manage_settings");
   const [accounts, setAccounts] = useState<PayAccount[]>([]);
-  const [paidBy, setPaidBy] = useState<string>("");
+  // Nothing is chosen for the user unless one cash account is the obvious one (defaultPaidInto);
+  // someone who can't sell starts on Free, the only choice they have.
+  const [paidBy, setPaidBy] = useState<string>(maySell ? PICK : "");
   // Until the accounts are in, "" would mean a free card that nobody chose: Issue waits instead.
   const [acctState, setAcctState] = useState<"loading" | "ok" | "failed">("loading");
   const issueKey = useRef<{ sent: string; key: string } | null>(null);
-  const ACCOUNTS_FAILED = "Couldn't load the cash accounts, so the card can't be sold yet. Close the form and try again.";
+  const ACCOUNTS_FAILED = mayGive
+    ? "Couldn't load the cash accounts, so the card can't be sold yet. You can still issue a free card, or close the form and try again."
+    : "Couldn't load the cash accounts, so the card can't be sold yet. Close the form and try again.";
   useEffect(() => {
     if (!open || !maySell) return;
     setAcctState("loading");
     api.get<{ items: PayAccount[] }>("/cash/accounts").then((r) => {
       const items = r.items || [];
       setAccounts(items);
-      setPaidBy((cur) => cur || items[0]?.id || "");
+      const pick = defaultPaidInto(items, me?.currency_code);
+      setPaidBy((cur) => (cur === PICK && pick ? pick : cur));
       setAcctState("ok");
     }).catch(() => { setAccounts([]); setAcctState("failed"); setErr(ACCOUNTS_FAILED); });
   }, [open, maySell]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const waiting = maySell && acctState !== "ok";
+  // Selling waits for the accounts; a free card never does (it needs no account).
+  const waiting = maySell && paidBy !== "" && acctState !== "ok";
+  const blockReason = maySell && acctState === "loading" && paidBy !== "" ? "Loading accounts…"
+    : paidBy === PICK ? (acctState === "failed" ? ACCOUNTS_FAILED : PICK_ACCOUNT) : null;
 
   function reload() {
     if (!canSee) return;
@@ -73,9 +95,11 @@ export default function GiftCardsSection({ clientId, canIssue, sym }: { clientId
   useEffect(reload, [clientId, canSee]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   async function issue() {
+    if (busy) return;
     const v = Number(val);
     if (!val || isNaN(v) || v <= 0) { setErr("Enter a gift card value greater than 0."); return; }
     if (waiting) { if (acctState === "failed") setErr(ACCOUNTS_FAILED); return; }
+    if (paidBy === PICK) { setErr(PICK_ACCOUNT + "."); return; }
     // Expiry is optional: blank means it never expires. The code is generated on the server.
     const expires_at = exp ? new Date(`${exp}T23:59:59`).toISOString() : null;
     setBusy(true); setErr(null);
@@ -120,10 +144,11 @@ export default function GiftCardsSection({ clientId, canIssue, sym }: { clientId
       <DateField mode="date" label="Gift card expiry date" placeholder="Never" value={exp} onChange={setExp} />
       <label className="flex items-center gap-1.5"><span className={LABEL}>Paid by</span>
         <TeklySelect aria-label="Paid by" value={paidBy} onChange={(e) => setPaidBy(e.target.value)} className={INPUT}>
+          {maySell && <option value={PICK} disabled>Pick an account</option>}
           {maySell && accounts.map((a) => <option key={a.id} value={a.id}>{a.name || "Account"}</option>)}
           <option value="" disabled={!mayGive}>{mayGive ? "Free (promotional card)" : "Free (promotional): needs “Manage company settings”"}</option>
         </TeklySelect></label>
-      <button type="button" onClick={issue} disabled={busy || (maySell && acctState === "loading")} className={PRIMARY}>{maySell && acctState === "loading" ? "Loading accounts…" : "Issue gift card"}</button>
+      <button type="button" onClick={issue} disabled={busy || !!blockReason} title={blockReason || undefined} className={PRIMARY}>{blockReason === "Loading accounts…" ? blockReason : "Issue gift card"}</button>
       <button type="button" onClick={() => { setOpen(false); setVal(""); setExp(""); }} className={GHOST}>Cancel</button>
     </>
   ) : (

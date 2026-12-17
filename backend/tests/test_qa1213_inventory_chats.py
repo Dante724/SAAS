@@ -68,3 +68,61 @@ async def test_bug18_send_twice_with_one_key_stores_one_message(client, tenant):
     assert a.json()["id"] == b.json()["id"]
     msgs = (await client.get(f"/api/chats/threads/{t['id']}/messages", headers=tenant)).json()["items"]
     assert len([m for m in msgs if m["direction"] == "out"]) == 1
+
+
+# ── PR 317 review fixes ──────────────────────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_not_delivered_reply_is_not_delivered_on_the_customer_timeline(client, tenant):
+    from backend.services import chat_status as cs
+    assert {"failed", "not_delivered"} <= set(cs.UNDELIVERED)
+    cid = (await client.post("/api/clients", json={"name": "Timeline Tess", "phone": "+15550107777"},
+                             headers=tenant)).json()["id"]
+    t = (await client.post("/api/chats/threads", json={"channel": "sms", "contact_phone": "+15550107777"},
+                           headers=tenant)).json()
+    assert t["client_id"] == cid
+    r = await client.post(f"/api/chats/threads/{t['id']}/send", json={"body": "Your phone is ready"},
+                          headers=tenant)
+    assert r.json()["status"] == "not_delivered"
+    items = (await client.get(f"/api/clients/{cid}/communication", headers=tenant)).json()["items"]
+    out = [i for i in items if i["body"] == "Your phone is ready"]
+    assert out and out[0]["delivered"] is False
+
+
+@pytest.mark.asyncio
+async def test_new_chat_number_is_stored_e164_and_inbound_reply_joins_it(client, tenant, db):
+    from backend.services import chat_status as cs
+    org = (await client.get("/api/auth/me", headers=tenant)).json()["org_id"]
+    t = (await client.post("/api/chats/threads", json={"channel": "sms", "contact_phone": "+1 555 555 0123"},
+                           headers=tenant)).json()
+    assert t["contact_phone"] == "+15555550123"
+    thread, msg = await cs.ingest_inbound(db, org, channel="sms", handle="+15555550123", body="Thanks!")
+    await db.commit()
+    assert msg is not None and thread.id == t["id"]
+
+
+@pytest.mark.asyncio
+async def test_new_chat_twice_for_one_number_returns_the_same_thread(client, tenant):
+    a = (await client.post("/api/chats/threads", json={"channel": "whatsapp", "contact_phone": "+1 555 555 0144"},
+                           headers=tenant)).json()
+    b = (await client.post("/api/chats/threads", json={"channel": "whatsapp", "contact_phone": "+15555550144"},
+                           headers=tenant)).json()
+    assert a["id"] == b["id"]
+    other = (await client.post("/api/chats/threads", json={"channel": "sms", "contact_phone": "+15555550144"},
+                               headers=tenant)).json()
+    assert other["id"] != a["id"]        # a different channel is a different conversation
+
+
+@pytest.mark.asyncio
+async def test_issuing_a_portal_link_is_logged(client, tenant, db):
+    from sqlalchemy import select
+
+    from backend.models import AuditLog
+    org = (await client.get("/api/auth/me", headers=tenant)).json()["org_id"]
+    cid = (await client.post("/api/clients", json={"name": "Portal Pat"}, headers=tenant)).json()["id"]
+    r = await client.post(f"/api/clients/{cid}/portal-link", headers=tenant)
+    assert r.status_code == 200, r.text
+    rows = (await db.execute(select(AuditLog).where(AuditLog.org_id == org,
+                                                    AuditLog.action == "client.portal_link_issue"))).scalars().all()
+    assert len(rows) == 1 and rows[0].entity_id == cid
+    assert r.json()["portal_token"] not in str(rows[0].diff or "")     # the token itself is never logged
