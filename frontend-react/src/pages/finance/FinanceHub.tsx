@@ -336,7 +336,7 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
         {tab === "payroll" && (
           <div className="space-y-3">
             <PayrollCalcPanel month={month} onMonth={setMonth}
-              headerAction={can("can_accrue_payroll") && <button onClick={runPayroll} disabled={runBusy} className={btnPrimary}><M n="save" c="text-sm" />{runBusy ? "Running…" : "Run payroll (draft)"}</button>} />
+              headerAction={can("can_accrue_payroll") && can("can_manage_payroll") && <button onClick={runPayroll} disabled={runBusy} className={btnPrimary}><M n="save" c="text-sm" />{runBusy ? "Running…" : "Run payroll (draft)"}</button>} />
 
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
               <div className="p-3.5 border-b border-slate-100 text-xs font-bold text-ink-primary ">Payroll runs</div>
@@ -353,6 +353,7 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
                     const draft = r.status === "draft";
                     // Greyed with the reason, never hidden: the role can't accrue, or the month isn't over.
                     const accrueWhy = !can("can_accrue_payroll") ? needsPermission("Accrue payroll")
+                      : !can("can_manage_payroll") ? needsPermission("Manage payroll")
                       : String(r.period_end || "").slice(0, 7) >= shopMonth ? "You can accrue this once the month is over." : null;
                     return (
                       <tr key={r.id} className="hover:bg-blue-50/30">
@@ -363,7 +364,7 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
                         <td className="py-2.5 px-4 text-ink-tertiary">{r.accrued_at ? fmtServerTime(r.accrued_at, { month: "short", day: "numeric", year: "numeric" }) : "—"}</td>
                         <td className="py-2.5 px-4 text-right space-x-3">
                           {draft && <button onClick={() => accrueRun(r.id)} disabled={!!payingId || !!accrueWhy} title={accrueWhy || undefined} className="text-primary font-semibold hover:underline disabled:text-ink-placeholder disabled:no-underline disabled:cursor-not-allowed">{payingId === r.id ? "Accruing…" : "Accrue"}</button>}
-                          {draft && <button onClick={() => discardRun(r.id)} disabled={!!payingId || !can("can_accrue_payroll")} title={can("can_accrue_payroll") ? undefined : needsPermission("Accrue payroll")} className="text-ink-secondary font-semibold hover:underline disabled:text-ink-placeholder disabled:no-underline disabled:cursor-not-allowed">Discard</button>}
+                          {draft && <button onClick={() => discardRun(r.id)} disabled={!!payingId || !can("can_accrue_payroll") || !can("can_manage_payroll")} title={!can("can_accrue_payroll") ? needsPermission("Accrue payroll") : !can("can_manage_payroll") ? needsPermission("Manage payroll") : undefined} className="text-ink-secondary font-semibold hover:underline disabled:text-ink-placeholder disabled:no-underline disabled:cursor-not-allowed">Discard</button>}
                           {!draft && !paid && !voided && <button onClick={() => markPaid(r)} disabled={!!payingId} className="text-primary font-semibold hover:underline disabled:opacity-50 disabled:no-underline">{payingId === r.id ? "Marking…" : "Mark paid"}</button>}
                           {!draft && !voided && <button onClick={() => voidRun(r.id)} disabled={!!payingId} className="text-rose-600 font-semibold hover:underline disabled:opacity-50 disabled:no-underline">Void</button>}
                         </td>
