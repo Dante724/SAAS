@@ -193,7 +193,7 @@ async def test_deny_role_gets_discount_denied_with_a_plain_message(client, db):
     H, org, loc, pid, acc, S, _ = await _setup(client, db, DENY)
     r = await client.post("/api/sales", json=_sale(pid, discount=5, acc=acc), headers=S)
     assert r.status_code == 403 and C.code_of(r) == "discount_denied", r.text
-    assert r.json()["detail"]["message"] == "Your role can't give discounts. Ask a manager to ring up this sale."
+    assert r.json()["detail"]["message"] == "A discount needs the “Give discounts (jobs, the till, coupons)” permission, and a price below the list price is a discount. Ask a manager to ring up this sale."
     assert (await client.post("/api/sales", json=_sale(pid, acc=acc), headers=S)).status_code == 201
 
 

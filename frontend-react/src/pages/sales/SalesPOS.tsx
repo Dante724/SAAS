@@ -98,7 +98,7 @@ type SaleRow = { id: string; sale_number: string; total: number; due?: number; p
 const cash = (n?: number | null) => money(n ?? 0, undefined, true);
 
 // One reason for both discount boxes on the till (per line "% off" and the whole sale).
-const NO_DISCOUNT = needsPermission("Give discounts (jobs, the till, coupons)", "Discounts");
+const NO_DISCOUNT = needsPermission("Give discounts (jobs, the till, coupons)", "A discount");
 // QA 17 Dec 2026 (H1/H2): taking the money is its own right, as on jobs; without it the sale is saved unpaid.
 const NO_TAKE = needsPermission("Take payments at the till and on jobs (cash, card, pay link)", "Taking the payment");
 

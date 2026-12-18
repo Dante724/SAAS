@@ -58,7 +58,7 @@ describe("Till line discount", () => {
     await u.click(await screen.findByRole("button", { name: /USB-C cable/ }));
     const box = within((await screen.findAllByTestId("cart-line"))[0]).getByLabelText(/Percent off/);
     expect(box).toBeDisabled();
-    expect(box.getAttribute("title")).toMatch(/Give discounts/);
+    expect(box.getAttribute("title")).toBe("A discount needs the “Give discounts (jobs, the till, coupons)” permission. Ask the owner to add it to your role.");
   });
 
   it("greys the whole-sale Discount box with the same reason without the discount right", async () => {

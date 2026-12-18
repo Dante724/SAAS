@@ -134,11 +134,11 @@ describe("Till: over the limit", () => {
   });
 
   it("a role at No: the server's sentence as a toast, never a dialog", async () => {
-    approval = { needed: true, denied: true, code: "discount_denied", message: "Your role can't give discounts. Ask a manager to ring up this sale." };
+    approval = { needed: true, denied: true, code: "discount_denied", message: "A discount needs the “Give discounts (jobs, the till, coupons)” permission, and a price below the list price is a discount. Ask a manager to ring up this sale." };
     const u = userEvent.setup();
     await cartWithDiscount(u, "30");
     await u.click(charge());
-    expect(await screen.findByRole("status")).toHaveTextContent("Your role can't give discounts. Ask a manager to ring up this sale.");
+    expect(await screen.findByRole("status")).toHaveTextContent("A discount needs the “Give discounts (jobs, the till, coupons)” permission, and a price below the list price is a discount. Ask a manager to ring up this sale.");
     expect(pinDialog()).toBeNull();
     expect(salePosts()).toHaveLength(0);
   });
