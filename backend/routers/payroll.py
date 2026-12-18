@@ -1220,6 +1220,12 @@ async def list_runs(
         "voided_at": r.voided_at.isoformat() if r.voided_at else None,
         "void_reason": r.void_reason,
     } for r in rows]
+    # QA low #2: a draft's gross leaves out the manual bonuses and fines from the calculation page
+    # (they are added when pay is confirmed); say how much is still to come so the page can explain.
+    for i, r in zip(items, rows):
+        if r.status == "draft":
+            mb, mp = await _manual_adjust_totals(db, current.org_id, r.employee_id, r.period_start, r.period_end)
+            i["pending_bonuses"], i["pending_fines"] = float(mb), float(mp)
     live = [i for i in items if i["status"] != "void"]
     totals = {k: float(_money(sum(i[k] for i in live))) for k in
               ("base_salary", "commissions_total", "hourly_total", "bonuses_total",

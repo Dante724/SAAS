@@ -279,5 +279,9 @@ describe("CashPanel new cashbox permission", { timeout: 15000 }, () => {
     render(<CashPanel />);
     const add = await screen.findByRole("button", { name: "Cashbox" }, LOAD) as HTMLButtonElement;
     expect(add.disabled).toBe(false);
+    // QA Dec 2026 (low #9): the panel it opens is titled for what it makes, not "New account".
+    await userEvent.setup().click(add);
+    expect(await screen.findByRole("heading", { name: "New cashbox" })).toBeInTheDocument();
+    expect(screen.queryByText("New account")).not.toBeInTheDocument();
   });
 });

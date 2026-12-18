@@ -69,7 +69,7 @@ async def test_only_chosen_people_see_the_brief_and_money_follows_their_rights(c
                    due_at=datetime.utcnow() - timedelta(days=2)))
     await db.commit()
     T = await _staff(client, H, {"can_view_finance": False, "can_create_tickets": True})
-    assert (await client.get("/api/sense/brief", headers=T)).status_code == 403
+    assert (await client.get("/api/sense/brief", headers=T)).json() == {"enabled": False}   # QA low #10: off, not a 403
 
     tid = await _emp_id(client, T)
     r = await client.put("/api/sense/settings", json={"brief": {"recipients": [tid]}}, headers=H)

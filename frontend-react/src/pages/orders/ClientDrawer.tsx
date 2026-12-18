@@ -554,17 +554,20 @@ function CommsTab({ clientId }: { clientId: string }) {
 
 // Privacy & GDPR — export / consent / erase. Gated to can_manage_settings (matches the backend). Erase is destructive → double-confirm.
 function GdprCard({ clientId, onErased }: { clientId: string; onErased: () => void }) {
-  const { can } = useMe();
+  const { can, me } = useMe();
   const [consent, setConsent] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState(false);
   const [confirmErase, setConfirmErase] = useState(false);
+  // QA low #10: read only once the role is known and allows it (a 403 nobody saw otherwise)
+  const mayRead = !!me && can("can_manage_settings");
   useEffect(() => {
+    if (!mayRead) return;
     api.get<any>(`/compliance/gdpr/client/${clientId}/consent`).then((r) => {
       const latest: Record<string, boolean> = {};
       (r.items || []).forEach((it: any) => { if (!(it.channel in latest)) latest[it.channel] = it.granted; }); // items newest-first
       setConsent(latest);
     }).catch(loadFailed("consent records"));
-  }, [clientId]);
+  }, [clientId, mayRead]);
   if (!can("can_manage_settings")) return null;
   async function setC(channel: string, granted: boolean) {
     setConsent((c) => ({ ...c, [channel]: granted }));

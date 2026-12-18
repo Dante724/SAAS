@@ -140,6 +140,11 @@ async def post_transaction(db, org_id, account_id, txn_type, amount, *,
         # till, the single org-wide open shift. 2+ candidate drawers → leave unlinked.
         if txn_type in ("income", "expense"):
             txn.shift_id = await open_drawer_shift(db, org_id, acc)
+    # QA low #5: Home and Reports keep the shop's figures for a few seconds; money just moved,
+    # so drop them and the next visit shows it.
+    from backend.routers.reports import bust_dash, bust_dash_after_commit
+    await bust_dash(org_id)
+    bust_dash_after_commit(db, org_id)      # and again once saved (a read in between re-caches)
     return txn
 
 
@@ -566,6 +571,8 @@ async def delete_transaction(
             # reverse; do NOT touch other rows' balance_after
             await add_to_column(db, acc, "balance", -float(leg.amount or 0))
     await db.commit()
+    from backend.routers.reports import bust_dash
+    await bust_dash(current.org_id)          # QA low #5: Home/Reports show it at once
     return {"ok": True, "voided": len(legs)}
 
 
@@ -673,6 +680,8 @@ async def restore_transaction(
         if acc:
             await add_to_column(db, acc, "balance", float(leg.amount or 0))
     await db.commit()
+    from backend.routers.reports import bust_dash
+    await bust_dash(current.org_id)          # QA low #5: Home/Reports show it at once
     return {"ok": True, "restored": len(legs)}
 
 
@@ -1254,7 +1263,9 @@ async def refund_overpayment(
     data: PrepayIn,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_view_finance")),
+    # QA low #8: the same rights as a till refund ("Create returns" + the refund right for the
+    # payment type, checked below), not "Use finance".
+    current: Employee = Depends(require_perm("can_create_returns")),
 ):
     """Audit FIN-01: a retry with the same Idempotency-Key gets the first answer back instead of
     paying out again; without a key, the same refund again within a few seconds is refused."""
@@ -1413,6 +1424,9 @@ async def void_document_legs(db, org_id, ref_type, ref_id, reason, actor_id) -> 
         leg.status = "deleted"
         leg.void_reason = reason
         leg.voided_by_id = actor_id
+    if legs:
+        from backend.routers.reports import bust_dash
+        await bust_dash(org_id)              # QA low #5
     return len(legs)
 
 

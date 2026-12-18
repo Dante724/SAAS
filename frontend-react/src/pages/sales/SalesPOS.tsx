@@ -85,13 +85,20 @@ type Quote = {
 };
 // A saved sale that still needs paying: a declined card (the cart stays) or one picked from Recent sales.
 type Pending = { id: string; number: string; due: number; fromCart: boolean };
-type SaleRow = { id: string; sale_number: string; total: number; due?: number; paid: boolean; voided_at?: string | null };
+// QA low #4: a sale that went back (all or part) says so, with what the customer got back.
+function saleState(s: SaleRow): string {
+  if (!s.paid) return `Not paid · ${cash(s.due)} to pay`;
+  const back = s.refunded || 0;
+  if (back <= 0) return "Paid";
+  return back >= (s.total || 0) - 0.005 ? `Refunded ${cash(back)}` : `Partly refunded · ${cash(back)}`;
+}
+type SaleRow = { id: string; sale_number: string; total: number; due?: number; paid: boolean; refunded?: number; voided_at?: string | null };
 
 // Money at the till always shows cents: "Charge $58.20", never "$58.2".
 const cash = (n?: number | null) => money(n ?? 0, undefined, true);
 
 // One reason for both discount boxes on the till (per line "% off" and the whole sale).
-const NO_DISCOUNT = needsPermission("Give discounts (jobs, the till, coupons)", "Discounts");
+const NO_DISCOUNT = needsPermission("Give discounts (jobs, the till, coupons)", "A discount");
 // QA 17 Dec 2026 (H1/H2): taking the money is its own right, as on jobs; without it the sale is saved unpaid.
 const NO_TAKE = needsPermission("Take payments at the till and on jobs (cash, card, pay link)", "Taking the payment");
 
@@ -416,7 +423,7 @@ export default function SalesPOS() {
                 deletePath={(id) => `/sales/${id}`}
                 load={() => api.get<{ items: SaleRow[] }>("/sales").then((r) => (r.items || []).map((s: any) => {
                   saleRows.current[s.id] = s;
-                  return { id: s.id, title: s.sale_number, sub: s.paid ? "Paid" : `Not paid · ${cash(s.due)} to pay`, amount: s.total,
+                  return { id: s.id, title: s.sale_number, sub: saleState(s), amount: s.total,
                     created_at: s.created_at, voided_at: s.voided_at, void_reason: s.void_reason };
                 }))}
                 actions={(r) => {

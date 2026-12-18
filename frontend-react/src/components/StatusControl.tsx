@@ -97,10 +97,14 @@ export function StatusStepper({ statuses, currentKey }: { statuses: FullStatus[]
 
 // ── compact pill + SLA + smart picker ──────────────────────────────────────
 export default function StatusControl({
-  statuses, currentKey, elapsedMin, isEstimate, onChange,
+  statuses, currentKey, elapsedMin, isEstimate, onChange, closedLock,
 }: {
   statuses: FullStatus[]; currentKey?: string; elapsedMin?: number | null;
   isEstimate?: boolean; onChange: (key: string) => void;
+  // Set (to the reason) when the job is closed and the role lacks "Edit the closed ticket":
+  // statuses that would reopen it are greyed with this reason. Moving on between closed
+  // statuses stays allowed, as on the server.
+  closedLock?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
@@ -114,21 +118,29 @@ export default function StatusControl({
   );
   const cur = ordered.find((s) => s.key === currentKey) || ordered.find((s) => s.is_default) || ordered[0];
   const nextRec = nextStep(ordered, cur?.key);
+  // A final status counts as closed too, as on the server (orders.py _is_closed).
+  const lockedOut = (s: FullStatus) => !!closedLock && s.status_group !== "closed" && !s.is_terminal;
+  const pillLocked = !!closedLock && !ordered.some((s) => s.key !== cur?.key && !lockedOut(s));
 
   const overdue = cur?.time_limit_min && elapsedMin != null && elapsedMin > cur.time_limit_min;
   const nearing = cur?.time_limit_min && elapsedMin != null && !overdue && elapsedMin > cur.time_limit_min * 0.75;
 
   const filtered = q ? ordered.filter((s) => s.name.toLowerCase().includes(q.toLowerCase())) : ordered;
+  // The suggested next status sits on top only while not searching; a search lists it
+  // in its group like every other match.
+  const showNext = !!nextRec && !q;
   const grouped = GROUP_ORDER
-    .map((g) => ({ g, items: filtered.filter((s) => s.status_group === g && s.id !== nextRec?.id) }))
+    .map((g) => ({ g, items: filtered.filter((s) => s.status_group === g && !(showNext && s.id === nextRec?.id)) }))
     .filter((x) => x.items.length);
 
   const Row = ({ s, recommended }: { s: FullStatus; recommended?: boolean }) => {
     const h = hint(s, isEstimate);
+    const off = lockedOut(s);
     return (
       <button
-        type="button" onClick={() => { onChange(s.key); close(); }}
-        className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left transition-colors ${recommended ? "" : "hover:bg-slate-50"}`}
+        type="button" disabled={off} title={off ? closedLock : undefined}
+        onClick={() => { onChange(s.key); close(); }}
+        className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left transition-colors ${off ? "opacity-50 cursor-not-allowed" : recommended ? "" : "hover:bg-slate-50"}`}
         style={recommended ? { background: tintBg(s.color), border: `0.5px solid ${tintBorder(s.color)}` } : undefined}
       >
         <span className="flex items-center gap-2 min-w-0">
@@ -145,8 +157,9 @@ export default function StatusControl({
     <div className="relative flex items-center gap-2">
       <button
         type="button" data-status-anchor={anchorId} aria-haspopup="menu" aria-expanded={open}
+        disabled={pillLocked} title={pillLocked ? closedLock : undefined}
         onClick={() => (open ? close() : setOpen(true))}
-        className="inline-flex items-center gap-1.5 text-xs font-semibold py-1 pl-2.5 pr-2 rounded-full border shadow-2xs cursor-pointer focus:outline-none"
+        className={`inline-flex items-center gap-1.5 text-xs font-semibold py-1 pl-2.5 pr-2 rounded-full border shadow-2xs focus:outline-none ${pillLocked ? "opacity-60 cursor-not-allowed" : "cursor-pointer"}`}
         style={{ background: tintBg(cur?.color), borderColor: tintBorder(cur?.color), color: hueText(cur?.color || DEFAULT_COLOR) }}
       >
         <span className="w-1.5 h-1.5 rounded-full" style={{ background: cur?.color || DEFAULT_COLOR }} />
@@ -168,14 +181,14 @@ export default function StatusControl({
               className="w-full text-xs pl-7 pr-2 py-1.5 rounded-lg border border-slate-200 focus:outline-none focus:border-primary/50" />
           </div>
           <div className="max-h-72 overflow-y-auto space-y-0.5">
-            {nextRec && !q && <Row s={nextRec} recommended />}
+            {showNext && nextRec && <Row s={nextRec} recommended />}
             {grouped.map(({ g, items }) => (
               <div key={g}>
                 <p className="text-[11px] font-bold text-ink-tertiary px-2.5 pt-2 pb-0.5">{GROUP_LABEL[g]}</p>
                 {items.map((s) => <Row key={s.id} s={s} />)}
               </div>
             ))}
-            {!filtered.length && <p className="text-xs text-ink-tertiary px-2.5 py-3 text-center">No match</p>}
+            {!showNext && !grouped.length && <p className="text-xs text-ink-tertiary px-2.5 py-3 text-center">No match</p>}
           </div>
         </FloatingMenu>
       )}
