@@ -485,13 +485,35 @@ async def list_sales(
     gift = dict((await db.execute(select(GiftCardLedger.ref_id, func.sum(GiftCardLedger.amount)).where(
         GiftCardLedger.ref_type == "sale", GiftCardLedger.ref_id.in_(unpaid))
         .group_by(GiftCardLedger.ref_id))).all()) if unpaid else {}
+    back = await _refunded_by_sale(db, [s.id for s in rows if s.paid])
     return {"items": [{
         "id": s.id, "sale_number": s.sale_number, "client_id": s.client_id,
         "total": s.total, "total_cost": s.total_cost, "profit": q2(s.total - (s.tax or 0) - s.total_cost),
         "due": q2(max(float(s.total or 0) + float(gift.get(s.id) or 0), 0)) if s.id in unpaid else 0.0,
         "paid": s.paid, "created_at": s.created_at.isoformat() if s.created_at else None,
         "voided_at": s.voided_at.isoformat() if s.voided_at else None, "void_reason": s.void_reason,
+        "refunded": back.get(s.id, 0.0),     # QA low #4: what went back to the customer
     } for s in rows]}
+
+
+async def _refunded_by_sale(db, sale_ids: list) -> dict:
+    """Per sale, what has gone back to the customer: till returns (cash or card out of a cashbox),
+    the gift-card part put back on the card, and card reader refunds."""
+    if not sale_ids:
+        return {}
+    from backend.models import ClientReturn, GiftCardLedger, Refund, TerminalCharge
+    out: dict = {}
+    for q in (
+        select(ClientReturn.sale_id, func.sum(Refund.amount)).join(ClientReturn, Refund.return_id == ClientReturn.id)
+        .where(ClientReturn.sale_id.in_(sale_ids), Refund.voided_at.is_(None)).group_by(ClientReturn.sale_id),
+        select(GiftCardLedger.ref_id, func.sum(GiftCardLedger.amount)).where(
+            GiftCardLedger.ref_type == "sale_return", GiftCardLedger.ref_id.in_(sale_ids)).group_by(GiftCardLedger.ref_id),
+        select(TerminalCharge.sale_id, func.sum(TerminalCharge.refunded_amount)).where(
+            TerminalCharge.sale_id.in_(sale_ids), TerminalCharge.status == "succeeded").group_by(TerminalCharge.sale_id),
+    ):
+        for sid, amt in (await db.execute(q)).all():
+            out[sid] = out.get(sid, 0.0) + float(amt or 0)
+    return {k: q2(v) for k, v in out.items() if v}
 
 
 @router.delete("/{sale_id}")
