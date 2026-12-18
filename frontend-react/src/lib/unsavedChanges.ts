@@ -51,7 +51,7 @@ function mark(id: string, on: boolean) {
 export function confirmLeave(): Promise<boolean> {
   if (!dirty.size) return Promise.resolve(true);
   if (!asking) {
-    asking = confirmDialog(LEAVE_MESSAGE, { confirmLabel: "Leave", cancelLabel: "Stay" }).then((ok) => {
+    asking = confirmDialog(LEAVE_MESSAGE, { confirmLabel: "Leave", cancelLabel: "Stay", safeFirst: true }).then((ok) => {
       asking = null;
       if (ok) { dirty.clear(); listen(false); }
       return ok;

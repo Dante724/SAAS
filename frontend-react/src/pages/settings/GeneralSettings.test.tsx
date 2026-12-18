@@ -108,7 +108,10 @@ describe("Settings › General: leaving with unsaved changes", () => {
     await u.click(screen.getByRole("link", { name: "Orders" }));
     expect(await screen.findByText(LEAVE)).toBeInTheDocument();
     expect(followed).toHaveBeenCalledTimes(1);               // held until answered
-    await u.click(screen.getByRole("button", { name: "Stay" }));
+    const stay = screen.getByRole("button", { name: "Stay" });
+    expect(stay).toHaveFocus();                              // safe choice is the main, focused one
+    expect(stay.compareDocumentPosition(screen.getByRole("button", { name: "Leave" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await u.click(stay);
     expect(followed).toHaveBeenCalledTimes(1);
     expect(screen.queryByText(LEAVE)).toBeNull();
 
