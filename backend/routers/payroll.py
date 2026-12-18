@@ -856,9 +856,18 @@ class AdjustmentIn(BaseModel):
 @router.post("/adjustment", status_code=201)
 async def add_adjustment(
     data: AdjustmentIn,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_manage_payroll")),
 ):
+    """A manual bonus or penalty. A retry with the same Idempotency-Key (a double Enter, a request
+    that timed out after it landed) gets the first entry back instead of adding a second."""
+    from backend.services.idempotency import run_once
+    return await run_once(db, current.org_id, request, "payroll.adjustment", data.model_dump(),
+                          lambda: _add_adjustment(data, db, current))
+
+
+async def _add_adjustment(data: AdjustmentIn, db: AsyncSession, current: Employee):
     if data.kind not in ("penalty", "bonus"):
         raise HTTPException(400, "kind must be penalty|bonus")
     await assert_perm(db, current, "can_create_bonuses" if data.kind == "bonus" else "can_create_penalties")
