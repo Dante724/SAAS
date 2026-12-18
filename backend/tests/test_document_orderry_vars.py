@@ -118,7 +118,7 @@ async def test_tax_inclusive_price_without_taxes(client, tenant):
         "name": "Inc", "doc_type": "work_order", "body_html": body}, headers=tenant)).json()["id"]
     html = (await client.get(f"/api/documents/render/{oid}/{tpl}", headers=tenant)).json()["html"]
     assert "100.00" in html and "8.00" in html
-    assert "sub 100.00" in html and "tax 8.00" in html
+    assert "sub $100.00" in html and "tax $8.00" in html   # amounts carry the shop currency
 
 
 @pytest.mark.asyncio

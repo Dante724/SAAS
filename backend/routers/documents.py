@@ -718,7 +718,8 @@ async def _guard_invoices(db, current) -> None:
         raise HTTPException(403, "You don't have permission to view invoices")
 
 
-def _row_vars(i: int, line: OrderLine, part, tech, serials: str = "", bins: str = "") -> dict:
+def _row_vars(i: int, line: OrderLine, part, tech, serials: str = "", bins: str = "", money=None) -> dict:
+    _money = money or globals()["_money"]      # the document's own currency formatter, when given
     n = _line_numbers(line)
     return {
         "{Row Number}": i,
@@ -859,7 +860,8 @@ async def _resolve(db, org_id, order: Order, current=None, *, itemised: bool = F
     _is_foreign = bool(_disp_code and _base_code and _disp_code != _base_code and _fx)
 
     def _money(n):                                       # noqa: F811 — intentional doc-currency shadow
-        return f"{float(n or 0) * _fx:,.2f}"
+        # The shop's money format with its currency ("₹1,234.50"), as everywhere else in the app.
+        return _cur.format_money(float(n or 0) * _fx, _disp_sym, _disp_code)
 
     # resolve referenced catalog parts (for product-row attributes) & line techs
     # Tekly line types: "part" (product), "labour"/"fee" (service).
@@ -897,7 +899,7 @@ async def _resolve(db, org_id, order: Order, current=None, *, itemised: bool = F
             if names:
                 lt = _types.SimpleNamespace(name=" + ".join(names),
                                             phone=getattr(lt, "phone", ""), position=getattr(lt, "position", ""))
-        row = _row_vars(i, l, p, lt, line_serials.get(l.ref_id, ""), line_bins.get(l.ref_id, ""))
+        row = _row_vars(i, l, p, lt, line_serials.get(l.ref_id, ""), line_bins.get(l.ref_id, ""), money=_money)
         rows.append(_hide_line_prices(row) if hide_prices else row)
         n = _line_numbers(l)
         subtotal += n["base"]; tax_total += n["tax"]; total += n["amount"]
@@ -1059,7 +1061,7 @@ async def _resolve(db, org_id, order: Order, current=None, *, itemised: bool = F
         "{Legal Entity Director}": g(legal, "director"),
         # Interactive (144hk)
         "{Approve Button}": _cta("Approve online", "Review &amp; approve this estimate"),
-        "{Pay Now Button}": _cta("Pay online", f"Balance due {_disp_sym}{_money(balance)}"),
+        "{Pay Now Button}": _cta("Pay online", f"Balance due {_money(balance)}"),
         "{Sign Here}": sign_here,
         "{Verify Badge}": verify_badge,
         "{Work Summary}": work_summary,
@@ -1285,6 +1287,73 @@ async def _no_record_doc(db, org_id: str) -> dict:
     return {_BRAND_KEY: _brand_color(org)}
 
 
+# QA Dec 2026: a blank field used to print as "—" ("Device: — — · SN —" on a job with no device).
+# Now a line whose fields are all blank is left out (its label too), and a blank field in a line
+# that stays takes its separator and short label with it ("Apple iPhone · SN —" -> "Apple iPhone").
+_BLANK_VALUES = {"", "—"}
+_LEAF_TAGS = r"p|li|div|h[1-6]"
+_LEAF_RE = re.compile(rf"<({_LEAF_TAGS})\b([^>]*)>((?:(?!<(?:{_LEAF_TAGS})\b)(?!</(?:{_LEAF_TAGS})>).)*?)</\1>", re.S | re.I)
+_BR_RE = re.compile(r"(<br\s*/?>)", re.I)
+_VAR_RE = re.compile(r"\{[A-Za-z][^{}]*\}")
+_TAG_RE = re.compile(r"<[^>]*>")
+_SEP = r"[·•|,/–—-]"
+
+
+def _drop_blank(body: str, doc: dict) -> str:
+    """Leave blank fields (and lines made only of them) out of a document, before substitution."""
+    blank = {k for k, v in doc.items() if k != _BRAND_KEY and str(v).strip() in _BLANK_VALUES}
+    if not blank:
+        return body
+
+    def segment(s: str):
+        found = [v for v in _VAR_RE.findall(s) if v in doc]
+        if not found:
+            return s
+        if all(v in blank for v in found):
+            text = _VAR_RE.sub("", _TAG_RE.sub("", s))
+            if not re.search(r"[.!?]", text):      # a label line, not a sentence: leave it out
+                return None
+        for v in dict.fromkeys(v for v in found if v in blank):
+            ev = re.escape(v)
+            s, n = re.subn(rf"\s*{_SEP}\s*(?:[A-Za-z]{{1,6}}:?\s+)?{ev}", "", s)
+            if not n:
+                s = re.sub(rf"{ev}\s*{_SEP}\s*", "", s)
+            s = s.replace(v, "")
+        return s
+
+    def leaf(m):
+        tag, attrs, inner = m.group(1), m.group(2), m.group(3)
+        parts = _BR_RE.split(inner)
+        segs, brs = parts[0::2], parts[1::2]
+        kept = [r for r in (segment(x) for x in segs) if r is not None]
+        if not kept or (len(kept) < len(segs) and not any(_TAG_RE.sub("", k).strip() for k in kept)):
+            return ""
+        return f"<{tag}{attrs}>" + (brs[0] if brs else "").join(kept) + f"</{tag}>"
+
+    body = _LEAF_RE.sub(leaf, body)
+    for v in blank:                     # anywhere else (a table cell…): print nothing, not a dash
+        body = body.replace(v, "")
+    return body
+
+
+_CUR_BEFORE_RE = re.compile(r"\{Currency(?: Code)?\}\s?(\{[^{}]+\})")
+_CUR_AFTER_RE = re.compile(r"(\{[^{}]+\})\s?\{Currency(?: Code)?\}")
+
+
+def _one_currency(body: str, doc: dict) -> str:
+    """Amounts now carry the currency themselves: a template written as "{Currency}{Order Total}"
+    (from when they didn't) prints it once, not "₹₹1,000.00"."""
+    sym = str(doc.get("{Currency}") or "").strip()
+    if not sym:
+        return body
+
+    def keep_amount(m):
+        v = doc.get(m.group(1))
+        return m.group(1) if isinstance(v, str) and v.startswith(sym) else m.group(0)
+    body = re.sub(r"\{Currency(?: Code)?\}\s?(?=" + re.escape(_esc(sym)) + ")", "", body)   # table rows, already filled
+    return _CUR_AFTER_RE.sub(keep_amount, _CUR_BEFORE_RE.sub(keep_amount, body))
+
+
 def _render(body: str, doc: dict, rows: list) -> str:
     """Expand repeating product rows, then substitute document-level variables."""
     # Every print / preview / PDF goes through here, so templates saved before server-side
@@ -1315,6 +1384,7 @@ def _render(body: str, doc: dict, rows: list) -> str:
 
     body = _conditionals(body, doc)    # 144id — resolve {#if}/{#unless} before expansion
     body = _TBODY_RE.sub(repeat, body)
+    body = _drop_blank(_one_currency(body, doc), doc)
     for k, v in doc.items():
         if k != _BRAND_KEY:
             body = body.replace(k, _sub(v))
@@ -1708,8 +1778,12 @@ async def _resolve_invoice(db, org_id, inv: Invoice, *, itemised: bool = False, 
         legal = (await db.execute(select(LegalEntity).where(
             LegalEntity.org_id == org_id, LegalEntity.is_default == True))).scalars().first()  # noqa: E712
 
-    def m(n):
-        return f"{float(n or 0):,.2f}"
+    from backend.services import currency as _cur
+    _code = (org.currency_code if org else "") or ""
+    _sym = (org.currency if org else None) or _cur.symbol_for(_code, "")
+
+    def m(n):                     # the shop's money format with its currency, as on job documents
+        return _cur.format_money(n, _sym, _code)
 
     def g(o, a):
         return (getattr(o, a, None) if o else "") or "—"
