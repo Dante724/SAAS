@@ -41,7 +41,7 @@ const cardToOrder = (c: BoardCard): Order => ({
   assigned_to: c.assigned_to_name ? { name: c.assigned_to_name } : null,
   scheduled_for: c.scheduled_for,
 });
-const WO_PAGE_SIZE = 50;
+const WO_PAGE_SIZE = 25;
 
 // Toggleable table columns (the checkbox column is always shown)
 const COLS: { key: string; label: string }[] = [
