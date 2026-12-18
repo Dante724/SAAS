@@ -19,14 +19,16 @@ from backend.models import (
     Employee,
     Organisation,
 )
-from backend.services.auth import require_perm
+from backend.services.auth import get_current_employee, has_perm, require_perm
 from backend.services.currency import rate_at_scale
 from backend.services.dates import now_utc
 from backend.services.money import Rate  # NUMERIC input bounds (N3)
 
 router = APIRouter(prefix="/api/finance/currencies", tags=["currencies"])
-# F10: reading the list and the rate history needs "view finance"; adding, editing, deleting and
-# looking up a rate need "Manage currencies and rates" (follows "Create, edit and delete accounts").
+# F10: the rate history needs "view finance"; adding, editing, deleting and looking up a rate need
+# "Manage currencies and rates" (follows "Create, edit and delete accounts"). QA low #10: the list
+# itself (codes, symbols, rates) is read by every signed-in person, since the job and customer
+# forms price in it; which currencies the cashboxes hold stays with "view finance".
 
 
 async def _base(db, org_id: str) -> dict:
@@ -72,9 +74,14 @@ def _validate_rate(rate: float):
 
 @router.get("")
 async def list_currencies(db: AsyncSession = Depends(get_db),
-                          current: Employee = Depends(require_perm("can_view_finance"))):
+                          current: Employee = Depends(get_current_employee)):
     rows = (await db.execute(select(Currency).where(
         Currency.org_id == current.org_id, Currency.active == True))).scalars().all()  # noqa: E712
+    if not await has_perm(db, current, "can_view_finance"):
+        items = [_ser(c) for c in rows]
+        for i in items:
+            i.pop("in_use")
+        return {"base": await _base(db, current.org_id), "items": items}
     used = set((await db.execute(select(Account.currency_code).where(
         Account.org_id == current.org_id))).scalars().all())
     return {"base": await _base(db, current.org_id),

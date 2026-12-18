@@ -597,8 +597,9 @@ const AGENT_LABEL: Record<string, string> = { collections: "Collections", quote_
 
 /** Today page: customer messages the agents drafted, waiting for an OK. */
 export function AgentDraftsCard() {
-  const { can } = useMe();
-  const allowed = can("can_approve_agent_sends");
+  const { can, me } = useMe();
+  // QA low #10: before the role is known can() says yes, and a role without the right got a 403
+  const allowed = !!me && can("can_approve_agent_sends");
   const [items, setItems] = useState<Draft[] | null>(null);
   const [busy, setBusy] = useState(false);
   const load = () => api.get<any>("/sense/agents/drafts").then((r) => setItems(r.items || [])).catch(() => setItems(null));
