@@ -51,6 +51,12 @@ function fmtDay(iso: string) {
   const d = new Date(iso + "T00:00:00");
   return { dow: d.toLocaleDateString("en", { weekday: "short" }), num: d.getDate() };
 }
+// "2026-12-21", "10:00" → "Mon 21 Dec at 10 AM": day first, as on the confirmation, same clock as the times.
+export function fmtWhen(iso: string, hhmm: string) {
+  const d = new Date(iso + "T00:00:00");
+  if (Number.isNaN(d.getTime())) return `${iso} at ${clock(hhmm)}`;
+  return `${d.toLocaleDateString("en", { weekday: "short" })} ${d.getDate()} ${d.toLocaleDateString("en", { month: "short" })} at ${clock(hhmm)}`;
+}
 function slotGroup(t: string) { const h = +t.split(":")[0]; return h < 12 ? "Morning" : h < 17 ? "Afternoon" : "Evening"; }
 function icsFor(shop: string, svc: string, date: string, time: string, durMin: number, address?: string | null) {
   const pad = (n: number) => String(n).padStart(2, "0");
@@ -461,7 +467,7 @@ export default function PublicAppointment() {
         <>
           <h2 className="text-title font-semibold text-ink-primary">Almost done</h2>
           <div className="mt-1 text-sm text-ink-tertiary">
-            {[svc?.name || (catchAll ? "Repair visit" : null), date && time ? `${date} at ${time}` : null].filter(Boolean).join(" · ")}
+            {[svc?.name || (catchAll ? "Repair visit" : null), date && time ? fmtWhen(date, time) : null].filter(Boolean).join(" · ")}
           </div>
           <label htmlFor="ap-phone" className={lbl}>Phone</label>
           <input id="ap-phone" value={phone} onChange={(e) => setPhone(e.target.value)} onBlur={checkHello} inputMode="tel" className={input} placeholder="So we can confirm your appointment" autoFocus />
