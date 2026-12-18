@@ -63,7 +63,7 @@ export default function NewAccountDrawer({ edit, onClose, onSaved }: Props) {
       <div className="relative h-full w-full max-w-[540px] bg-white shadow-clay-drawer flex flex-col border-l border-slate-200/90 animate-[slideIn_.3s_cubic-bezier(.16,1,.3,1)]">
         <style>{`@keyframes slideIn{from{transform:translateX(100%)}to{transform:translateX(0)}}`}</style>
         <header className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
-          <h3 className="text-lg font-bold text-ink-primary">{edit ? "Configure account" : "New account"}</h3>
+          <h3 className="text-lg font-bold text-ink-primary">{edit ? "Configure cashbox" : "New cashbox"}</h3>
           <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-100 flex items-center justify-center text-ink-tertiary hover:text-ink-primary"><M n="close" c="text-lg" /></button>
         </header>
         <Tabs look="underline" label="Account sections" className="px-6" value={tab} onChange={setTab}
