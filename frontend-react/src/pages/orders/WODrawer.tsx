@@ -179,6 +179,9 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   // under the header, instead of failing with a message the drawer gave no way to fix.
   const [gate, setGate] = useState<null | { key: string; name: string; reason?: string; kind: "comment" | "unpaid"; message?: string; canOverride?: boolean }>(null);
   const [gateText, setGateText] = useState("");
+  // QA 18 Dec 2026 (M7): a status set to "Ask for payment" opens the Invoices tab's take-payment
+  // window when money is owed, as the mobile app prompts. Cleared once the tab has asked.
+  const [askPay, setAskPay] = useState(false);
   async function changeStatus(key: string, extra: { reason?: string; comment?: string; allow_unpaid?: boolean } = {}) {
     let reason: string | null = extra.reason ?? null;
     if (reason === null) { const ds = droppedStatus(statuses as any[], key); if (ds) { reason = await askCancelReason(ds.name); if (reason === null) return; } }
@@ -192,6 +195,10 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
       const r = await api.patch<any>(`/orders/${order.id}/status`, { status: key, reason: reason || undefined, comment: extra.comment, allow_unpaid: extra.allow_unpaid || undefined });
       rememberOrderVersion(order.id, r?.updated_at);   // N6: our own status change isn't someone else's save
       setGate(null); flash("Status updated"); void autoPrintIfClosed(order.id, r); onChanged?.(); reload(); loadLabor();
+      if (r?.triggers_payment && !(order as any).is_estimate) {
+        if (can("can_view_invoices_tab") && can("can_take_payments")) { setTab("invoices"); setAskPay(true); }
+        else if ((d as any).payment_due) flash(`${name} asks for payment. Ask someone who takes payments to take it.`);
+      }
     } catch (e: any) {
       setD({ ...d, status: prev });
       let detail: any = null; try { detail = JSON.parse(e?.body || "null")?.detail; } catch { /* not JSON */ }
@@ -786,7 +793,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
             </div>
           )}
           {tab === "checklists" && <ChecklistsTab orderId={order.id} typeId={(d as any).type_id} />}
-          {tab === "invoices" && <InvoicesTab onChanged={reload} orderId={order.id} total={d.total} writtenOff={(d as any).written_off || 0} nothingDone={!!(d as any).nothing_done} deposit={(d as any).deposit_amount} currencyCode={(d as any).currency_code} fxRate={(d as any).fx_rate} currencySymbol={(d as any).currency_symbol} onCurrencyChange={(code, rate, symbol) => setD({ ...d, currency_code: code, fx_rate: rate, currency_symbol: symbol } as any)} onFlash={flash} />}
+          {tab === "invoices" && <InvoicesTab askPay={askPay} onAsked={() => setAskPay(false)} onChanged={reload} orderId={order.id} total={d.total} writtenOff={(d as any).written_off || 0} nothingDone={!!(d as any).nothing_done} deposit={(d as any).deposit_amount} currencyCode={(d as any).currency_code} fxRate={(d as any).fx_rate} currencySymbol={(d as any).currency_symbol} onCurrencyChange={(code, rate, symbol) => setD({ ...d, currency_code: code, fx_rate: rate, currency_symbol: symbol } as any)} onFlash={flash} />}
           {/* G3 — one customer conversation: ActivityTab shows the shared thread and its message box */}
           {tab === "activity" && (
             <ActivityTab orderId={order.id} clientName={c.name} clientPhone={c.phone} onFlash={flash}
@@ -1935,7 +1942,8 @@ const ctxAccounts = (c: PayCtx | null): PayAccount[] =>
 const PAY_PERM = "Take payments at the till and on jobs (cash, card, pay link)";
 const DISCOUNT_PERM = "Give discounts without a manager's PIN (up to the max discount)";
 
-export function InvoicesTab({ orderId, total, writtenOff = 0, nothingDone = false, deposit, currencyCode, fxRate, currencySymbol, onCurrencyChange, onFlash, onChanged }: { orderId: string; total?: number; writtenOff?: number; nothingDone?: boolean; deposit?: number; currencyCode?: string; fxRate?: number; currencySymbol?: string; onCurrencyChange?: (code: string, rate: number, symbol: string) => void; onFlash: Flash; onChanged?: () => void }) {
+export function InvoicesTab({ orderId, total, writtenOff = 0, nothingDone = false, deposit, currencyCode, fxRate, currencySymbol, onCurrencyChange, onFlash, onChanged, askPay, onAsked }: { orderId: string; total?: number; writtenOff?: number; nothingDone?: boolean; deposit?: number; currencyCode?: string; fxRate?: number; currencySymbol?: string; onCurrencyChange?: (code: string, rate: number, symbol: string) => void; onFlash: Flash; onChanged?: () => void;
+  /** The job just moved to an "Ask for payment" status: open Take payment if money is owed. */ askPay?: boolean; onAsked?: () => void }) {
   const { base, opts: curOpts, multi: multiCurrency } = useCurrencies();
   const { can } = useMe();
   const changeCurrency = async (code: string) => {
@@ -2006,12 +2014,16 @@ export function InvoicesTab({ orderId, total, writtenOff = 0, nothingDone = fals
     catch (e: any) { onFlash(e.message || "That didn't go through. Try again."); }
   };
 
-  const openPay = async (kind: "pay" | "prepay") => {
-    try { const c = await api.get<PayCtx>(`/cash/orders/${orderId}/payment-context`); setCtx(c);
+  const openPay = async (kind: "pay" | "prepay", onlyIfOwed = false) => {
+    try { const c = await api.get<PayCtx>(`/cash/orders/${orderId}/payment-context`);
+      if (onlyIfOwed && !(Number(c.remaining) > 0.005)) return;   // paid up: nothing to ask for
+      setCtx(c);
       setAccount(pickDefaultAccount(accountsFor(ctxAccounts(c), method as PaymentOption), c.location_id)); setAmount(String(kind === "pay" ? c.remaining : "")); setModal(kind);
       payKey.current = idempotencyKey();   // a new payment gets a new key; retries of it reuse this one
     } catch (e: any) { onFlash(`Cannot open payment: ${e.message}`); }
   };
+  // M7: asked once per status change; Cancel or the close button leaves it unpaid.
+  useEffect(() => { if (askPay) { onAsked?.(); if (mayPay) void openPay("pay", true); } /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [askPay]);
   // Busy guard: the ref blocks a second click landing before React re-renders the disabled button,
   // so a double-click can never post the same payment twice.
   const [payBusy, setPayBusy] = useState(false); const payBusyRef = useRef(false);

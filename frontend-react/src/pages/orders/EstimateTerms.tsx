@@ -89,7 +89,7 @@ export default function EstimateTerms({ orderId, d, onChanged, onFlash }: {
           {items.length > 0 && <M n={showHist ? "expand_less" : "expand_more"} c="text-sm" />}
         </button>
       </div>
-      {!mayPay && <p id={`est-dep-lock-${orderId}`} className="flex items-center gap-1.5 text-[11px] text-ink-tertiary"><M n="lock" c="text-xs" />{needsPermission("Take payments at the till and on jobs (cash, card, pay link)")}</p>}
+      {!mayPay && <p id={`est-dep-lock-${orderId}`} className="flex items-center gap-1.5 text-2xs text-ink-tertiary"><M n="lock" c="text-xs" />{needsPermission("Take payments at the till and on jobs (cash, card, pay link)")}</p>}
       {showHist && items.length > 0 && (
         <ol className="rounded-xl border border-slate-200 bg-slate-50/70 divide-y divide-slate-200/70">
           {[...items].reverse().map((r) => (
