@@ -85,6 +85,16 @@ describe("New chat", () => {
     expect(post?.body).toEqual(expect.objectContaining({ channel: "sms", contact_phone: "+1777", contact_name: "Cy" }));
   });
 
+  // QA Dec 2026 (low #9): the placeholder was a US number in an Indian shop. No country's number.
+  it("asks for the number without suggesting any one country's", async () => {
+    const u = userEvent.setup();
+    render(<ChatsHub />);
+    await u.click(await screen.findByRole("button", { name: "New chat" }));
+    const ph = screen.getByLabelText("Phone number").getAttribute("placeholder") || "";
+    expect(ph).not.toMatch(/\d/);
+    expect(ph).toMatch(/country code/i);
+  });
+
   it("is greyed with the reason for someone who can't reply to customers", async () => {
     deny = new Set(["can_reply_customer"]);
     render(<ChatsHub />);
