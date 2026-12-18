@@ -50,7 +50,7 @@ CATALOG = {
         ("can_change_kit_price", "Change a fixed kit price on a job"),
         ("can_print_itemised_copy", "Print an itemised copy for the customer"),
         ("can_close_tickets", "Finish (close) jobs"),
-        ("can_take_payments", "Take payments on jobs (cash, card, pay link)"),
+        ("can_take_payments", "Take payments at the till and on jobs (cash, card, pay link)"),
         ("can_use_sense_suggestions", "See Tekly Sense suggestions on jobs"),
         ("can_approve_agent_sends", "Approve automatic customer messages (Tekly Sense)"),
     ],

@@ -374,7 +374,7 @@ async def issue_giftcard(
     data: GiftCardIn,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_view_finance")),
+    current: Employee = Depends(get_current_employee),
 ):
     """Sell a gift card into a cashbox (account_id) or issue a promotional one (no account).
 

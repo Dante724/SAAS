@@ -114,4 +114,11 @@ describe("GiftCardsSection", () => {
     await u.click(within(section()).getByRole("button", { name: "Issue gift card" }));
     expect(await within(section()).findByRole("alert")).toHaveTextContent("Gift card value must be more than 0 and at most 10,000");
   });
+
+  it("someone who can't issue cards sees the button greyed with the reason (QA 17 Dec 2026)", () => {
+    render(<GiftCardsSection clientId="c1" canIssue={false} />);
+    const b = screen.getByRole("button", { name: "Issue gift card" });
+    expect(b).toBeDisabled();
+    expect(b.getAttribute("title")).toContain("Take payments");
+  });
 });

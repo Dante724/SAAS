@@ -1314,9 +1314,14 @@ async def pay_accounts(
     names only, and balances only with the finance right that the cash pages need."""
     from backend.models import Account
     from backend.services import scoping
+    from backend.routers.cash import _org_base_code
     rows = (await db.execute(select(Account).where(
         Account.org_id == current.org_id, Account.active == True,  # noqa: E712
         Account.is_virtual == False).order_by(Account.name))).scalars().all()  # noqa: E712
+    # QA 17 Dec 2026 (H3): pay is in the shop's currency, so only accounts held in it are offered
+    # (Orderry: a payment to someone offers only accounts in their currency, with no conversion).
+    base = (await _org_base_code(db, current.org_id)).upper()
+    rows = [a for a in rows if not a.currency_code or a.currency_code.upper() == base]
     allowed = scoping.allowed_accounts(await scoping.role_for(db, current))
     show_balance = await has_perm(db, current, "can_view_finance")
     items = []
@@ -1369,6 +1374,11 @@ async def _mark_run_paid(run_id: str, data: Optional[PayIn], db: AsyncSession, c
     allowed = scoping.allowed_accounts(await scoping.role_for(db, current))
     if allowed is not None and acct.id not in allowed:
         raise HTTPException(403, "You can't pay out of this account")
+    from backend.routers.cash import _org_base_code
+    base = (await _org_base_code(db, current.org_id)).upper()
+    if acct.currency_code and acct.currency_code.upper() != base:   # QA 17 Dec 2026 (H3)
+        raise HTTPException(422, f"“{acct.name}” holds {acct.currency_code}, but pay is in {base}. "
+                                 f"Pay out of a {base} account.")
     gross = _money(run.gross_total)
     eng = CommissionEngine(db, current.org_id)
     await eng._post(employee_id=run.employee_id, entry_type="payout", amount=-gross,

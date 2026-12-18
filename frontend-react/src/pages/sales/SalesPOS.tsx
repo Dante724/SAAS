@@ -29,7 +29,7 @@ import { fmtServerTime } from "../../lib/serverTime";
 type Product = { id: string; name?: string; sku?: string; sell_price?: number; qty_available?: number; image_data?: string | null; low_stock?: boolean; serialized?: boolean };
 type Service = { id: string; name?: string; price?: number; duration_min?: number };
 type ClientLite = { id: string; name?: string; phone?: string };
-type Account = { id: string; name?: string; payment_option?: string };
+type Account = { id: string; name?: string; payment_option?: string; currency_code?: string | null };
 // F1: what GET /sales/lookup returns for a scanned code.
 type Match = { id: string; name: string; sku?: string | null; barcode?: string | null; code?: string | null; mpn?: string | null; sell_price: number; qty_available: number; matched_on?: string | null;
   serialized?: boolean; serial?: string | null };   // QA F2: a scanned IMEI names the unit
@@ -92,6 +92,8 @@ const cash = (n?: number | null) => money(n ?? 0, undefined, true);
 
 // One reason for both discount boxes on the till (per line "% off" and the whole sale).
 const NO_DISCOUNT = needsPermission("Give discounts (jobs, the till, coupons)", "Discounts");
+// QA 17 Dec 2026 (H1/H2): taking the money is its own right, as on jobs; without it the sale is saved unpaid.
+const NO_TAKE = needsPermission("Take payments at the till and on jobs (cash, card, pay link)", "Taking the payment");
 
 export default function SalesPOS() {
   const [mode, setMode] = useState<"products" | "services">("products");
@@ -104,7 +106,7 @@ export default function SalesPOS() {
   const [giftCard, setGiftCard] = useState("");
   const [redeemPts, setRedeemPts] = useState(0);
   const [showRewards, setShowRewards] = useState(false);
-  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [allAccounts, setAccounts] = useState<Account[]>([]);   // what returns can refund from
   const [accountId, setAccountId] = useState("");
   const [cashGiven, setCashGiven] = useState("");
   const [client, setClient] = useState<ClientLite | null>(null);
@@ -113,10 +115,16 @@ export default function SalesPOS() {
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const flash = (m: string) => { setToast(m); setTimeout(() => setToast(null), 2600); };
-  const { can } = useMe();
+  const { can, me } = useMe();
   const mayDiscount = can("can_set_discount");
+  const mayTake = can("can_take_payments");
+  // Taking money uses the list only with Take payments; a finance role without it still refunds
+  // returns from it (review of PR 324). A sale is in the shop's currency, so a till held in another
+  // currency is never offered (the server refuses it: it used to be the default "Dollar till").
+  const accounts = useMemo(() => (mayTake ? allAccounts : []), [mayTake, allAccounts]);
+  const mayList = mayTake || can("can_view_finance");
   // Card readers switched off on the server: no "Charge on reader", no reader payments list.
-  const readerOk = useCardReaders() && can("can_take_card_payments");
+  const readerOk = useCardReaders() && can("can_take_card_payments") && can("can_take_payments");
   const [recent, setRecent] = useState(false);
   const [recentKey, setRecentKey] = useState(0);   // bumped after a charge so the list re-reads
   const saleRows = useRef<Record<string, SaleRow>>({});
@@ -124,7 +132,15 @@ export default function SalesPOS() {
   const loadProducts = () => api.get<{ items: Product[] }>("/catalog/products").then((r) => setProducts(r.items || [])).catch(loadFailed("products"));
   useEffect(() => { loadProducts(); }, []);
   useEffect(() => { api.get<{ items: Service[] }>("/catalog/services").then((r) => setServices(r.items || [])).catch(loadFailed("services")); }, []);
-  useEffect(() => { api.get<{ items: Account[] }>("/cash/accounts").then((r) => { setAccounts(r.items || []); setAccountId(defaultAccount(r.items || [])); }).catch(loadFailed("cash accounts")); }, []);
+  useEffect(() => {
+    if (!mayList) return;
+    const base = (me?.currency_code || "").toUpperCase();
+    api.get<{ items: Account[] }>("/cash/accounts").then((r) => {
+      const items = (r.items || []).filter((a) => !base || !a.currency_code || a.currency_code.toUpperCase() === base);
+      setAccounts(items);
+      if (mayTake) setAccountId(defaultAccount(items));
+    }).catch(loadFailed("cash accounts"));
+  }, [mayList, mayTake, me?.currency_code]);   // eslint-disable-line react-hooks/exhaustive-deps
   const [receiptFor, setReceiptFor] = useState<{ id: string; change: number | null; paid: boolean } | null>(null);   // the after-sale receipt choices
   const [returnFor, setReturnFor] = useState<string | null>(null);
   const [cOpen, setCOpen] = useState(false);
@@ -521,14 +537,15 @@ export default function SalesPOS() {
                 </div>
                 <div className="flex items-baseline justify-between"><span className="text-sm font-semibold text-ink-primary">To pay</span><span className="text-2xl font-semibold tabular-nums text-ink-primary">{cash(pending.due)}</span></div>
                 <div><label htmlFor="pos-pay-account" className="block text-xs font-semibold text-ink-tertiary mb-1">Take payment into</label>
-                  {accounts.length === 0 ? <SetUpCashbox option="cash" onCreated={(a) => cashboxCreated(a, setPayAcct)} /> : (
+                  {!mayTake ? <p data-testid="no-take" className="text-2xs text-ink-tertiary">{NO_TAKE}</p>
+                  : accounts.length === 0 ? <SetUpCashbox option="cash" onCreated={(a) => cashboxCreated(a, setPayAcct)} /> : (
                   <TeklySelect id="pos-pay-account" value={payAccount?.id || ""} onChange={(e) => setPayAcct(e.target.value)} className={inputCls}>
                     {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
                   </TeklySelect>)}
                 </div>
                 {payAccount?.payment_option === "cash" && <div className="flex items-center justify-between gap-3 text-xs"><label htmlFor="pos-pay-cash" className="text-ink-secondary">Cash received</label><div className="w-28"><input id="pos-pay-cash" type="number" min={0} inputMode="decimal" value={payCash} onChange={(e) => setPayCash(e.target.value)} className={`${inputCls} text-right tabular-nums`} /></div></div>}
                 {payTendered != null && payTendered >= pending.due && row("Change due", cash(payTendered - pending.due), true)}
-                <button onClick={payPending} disabled={busy || !payAccount || (payTendered != null && payTendered + 0.005 < pending.due)} className={buttonClass("primary", "lg", "w-full tabular-nums")}>Take payment {cash(pending.due)}</button>
+                <button onClick={payPending} disabled={busy || !mayTake || !payAccount || (payTendered != null && payTendered + 0.005 < pending.due)} title={mayTake ? undefined : NO_TAKE} className={buttonClass("primary", "lg", "w-full tabular-nums")}>Take payment {cash(pending.due)}</button>
                 <div className="flex gap-2">
                   {readerOk && pending.due > 0 && <button onClick={() => setReaderFor(pending)} disabled={busy} className="flex-1 h-9 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50 disabled:opacity-50 flex items-center justify-center gap-1.5"><M n="contactless" c="text-sm text-ink-tertiary" />Try the card again</button>}
                   {can("can_delete_sales") && <button onClick={deletePending} disabled={busy} className={buttonClass("secondary", "md", "text-rose-700")}>Delete sale</button>}
@@ -571,7 +588,8 @@ export default function SalesPOS() {
                 <option value="">Pay later (save the sale)</option>
                 {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
               </TeklySelect>
-              {accounts.length === 0 && <div className="mt-2"><SetUpCashbox option="cash" onCreated={(a) => cashboxCreated(a, setAccountId)} /></div>}
+              {!mayTake ? <p data-testid="no-take" className="mt-2 text-2xs text-ink-tertiary">{NO_TAKE} The sale is saved, and someone who takes payments charges it.</p>
+                : accounts.length === 0 && <div className="mt-2"><SetUpCashbox option="cash" onCreated={(a) => cashboxCreated(a, setAccountId)} /></div>}
             </div>
             {/* B5: cash — what the customer handed over, and the change to give back */}
             {isCash && <div className="flex items-center justify-between gap-3 text-xs"><label htmlFor="pos-cash" className="text-ink-secondary">Cash received</label><div className="w-28"><input id="pos-cash" type="number" min={0} inputMode="decimal" value={cashGiven} onChange={(e) => setCashGiven(e.target.value)} placeholder={cash(splitOn ? Math.max(rest, 0) : due)} className={`${inputCls} text-right tabular-nums`} /></div></div>}
@@ -621,7 +639,7 @@ export default function SalesPOS() {
           else { flash(`Sale ${p.number} wasn't paid. Try the card again or take payment another way.`); setRecentKey((k) => k + 1); }
         }} />}
       {receiptFor && <ReceiptSheet saleId={receiptFor.id} change={receiptFor.change} paid={receiptFor.paid} onClose={() => setReceiptFor(null)} onFlash={flash} />}
-      {returnFor && <ReturnSheet saleId={returnFor} accounts={accounts} onClose={() => setReturnFor(null)}
+      {returnFor && <ReturnSheet saleId={returnFor} accounts={allAccounts} onClose={() => setReturnFor(null)}
         onDone={(m) => { flash(m); setReturnFor(null); setRecentKey((k) => k + 1); loadProducts(); }} />}
       {newClient && <NewClientDrawer prefillName={clientQ.trim()} onClose={() => setNewClient(false)} onCreated={(c) => { setClient(c); setNewClient(false); setClientQ(""); flash(`Client "${c.name}" created & attached`); }} />}
     </Shell>

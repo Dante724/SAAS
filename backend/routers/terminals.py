@@ -168,6 +168,7 @@ async def _charge_start(data: ChargeIn, db: AsyncSession, current: Employee):
         await assert_perm(db, current, "can_view_finance")   # same gate as taking any order payment
     if data.sale_id:
         await assert_perm(db, current, "can_create_sales")
+        await assert_perm(db, current, "can_take_payments")   # QA 17 Dec 2026 (H2): money in, as at the till
     ch = await svc.start_charge(db, org_id=current.org_id, actor_id=current.id, terminal_id=data.terminal_id,
                                 amount=data.amount, order_id=data.order_id, sale_id=data.sale_id,
                                 account_id=data.account_id)
