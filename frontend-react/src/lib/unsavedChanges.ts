@@ -7,7 +7,7 @@
 import { useEffect, useId } from "react";
 import { confirmDialog } from "./dialog";
 
-export const LEAVE_MESSAGE = "You have unsaved changes. Leave without saving?";
+export const LEAVE_MESSAGE = "You have unsaved changes.";
 
 const dirty = new Set<string>();
 let asking: Promise<boolean> | null = null;
@@ -47,11 +47,11 @@ function mark(id: string, on: boolean) {
   listen(dirty.size > 0);
 }
 
-/** True when it's fine to leave: nothing unsaved, or the user chose Leave (the edits are dropped). */
+/** True when it's fine to leave: nothing unsaved, or the user chose Discard changes. */
 export function confirmLeave(): Promise<boolean> {
   if (!dirty.size) return Promise.resolve(true);
   if (!asking) {
-    asking = confirmDialog(LEAVE_MESSAGE, { confirmLabel: "Leave", cancelLabel: "Stay", safeFirst: true }).then((ok) => {
+    asking = confirmDialog(LEAVE_MESSAGE, { confirmLabel: "Discard changes", cancelLabel: "Keep editing", safeFirst: true }).then((ok) => {
       asking = null;
       if (ok) { dirty.clear(); listen(false); }
       return ok;

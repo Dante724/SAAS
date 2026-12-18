@@ -15,7 +15,7 @@ import { confirmLeave } from "../../lib/unsavedChanges";
 
 const OPTS = { countries: [], timezones: [], currencies: [["INR", "₹"], ["CHF", "CHF"]] as [string, string][], docLangs: [], industries: [] } as any;
 const MSG = "Home currency can't change once invoices exist, because past amounts are in USD. Contact support if it was set up wrong.";
-const LEAVE = "You have unsaved changes. Leave without saving?";
+const LEAVE = "You have unsaved changes.";
 
 /** The hub owns `co` and the last-saved copy; this stands in for it. */
 function Host({ initial, onSave, children }: { initial: any; onSave: (patch: any) => Promise<unknown>; children?: any }) {
@@ -96,7 +96,7 @@ describe("Settings › General: a Save per section", () => {
 });
 
 describe("Settings › General: leaving with unsaved changes", () => {
-  it("asks before following a link while a section is unsaved, and stays on Stay", async () => {
+  it("asks before following a link while a section is unsaved, and stays on Keep editing", async () => {
     const u = userEvent.setup();
     const followed = vi.fn((e: any) => e.preventDefault());
     render(<Host initial={{ name: "Shop" }} onSave={async () => {}}><a href="/orders" onClick={followed}>Orders</a></Host>);
@@ -108,15 +108,15 @@ describe("Settings › General: leaving with unsaved changes", () => {
     await u.click(screen.getByRole("link", { name: "Orders" }));
     expect(await screen.findByText(LEAVE)).toBeInTheDocument();
     expect(followed).toHaveBeenCalledTimes(1);               // held until answered
-    const stay = screen.getByRole("button", { name: "Stay" });
+    const stay = screen.getByRole("button", { name: "Keep editing" });
     expect(stay).toHaveFocus();                              // safe choice is the main, focused one
-    expect(stay.compareDocumentPosition(screen.getByRole("button", { name: "Leave" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(stay.compareDocumentPosition(screen.getByRole("button", { name: "Discard changes" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await u.click(stay);
     expect(followed).toHaveBeenCalledTimes(1);
     expect(screen.queryByText(LEAVE)).toBeNull();
 
     await u.click(screen.getByRole("link", { name: "Orders" }));
-    await u.click(await screen.findByRole("button", { name: "Leave" }));
+    await u.click(await screen.findByRole("button", { name: "Discard changes" }));
     expect(followed).toHaveBeenCalledTimes(2);
   });
 
@@ -126,7 +126,7 @@ describe("Settings › General: leaving with unsaved changes", () => {
     await expect(confirmLeave()).resolves.toBe(true);
     await u.type(within(section("Shop details")).getByLabelText("Phone"), "5");
     const answer = confirmLeave();
-    await u.click(await screen.findByRole("button", { name: "Stay" }));
+    await u.click(await screen.findByRole("button", { name: "Keep editing" }));
     await expect(answer).resolves.toBe(false);
   });
 
