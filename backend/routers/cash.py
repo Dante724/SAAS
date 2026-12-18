@@ -1254,7 +1254,9 @@ async def refund_overpayment(
     data: PrepayIn,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_view_finance")),
+    # QA low #8: the same rights as a till refund ("Create returns" + the refund right for the
+    # payment type, checked below), not "Use finance".
+    current: Employee = Depends(require_perm("can_create_returns")),
 ):
     """Audit FIN-01: a retry with the same Idempotency-Key gets the first answer back instead of
     paying out again; without a key, the same refund again within a few seconds is refused."""
