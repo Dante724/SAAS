@@ -195,9 +195,15 @@ async def list_accounts(
     payment_option: Optional[str] = None,
     location_id: Optional[str] = None,        # build 139: scope to a branch
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_view_finance")),
+    current: Employee = Depends(get_current_employee),
 ):
+    """QA 17 Dec 2026 (H1): the till and gift-card sale list cashboxes from here, so "Take payments"
+    reads it too, as Orderry keeps viewing Finance and taking money apart. Without the finance
+    right it gets the cashboxes this role may use and no balances: money taken, not money held."""
     from sqlalchemy import or_
+    finance = await has_perm(db, current, "can_view_finance")
+    if not (finance or await has_perm(db, current, "can_take_payments")):
+        raise permission_refused("can_view_finance")
     q = select(Account).where(Account.org_id == current.org_id, Account.active == True)  # noqa: E712
     if payment_option:
         q = q.where(Account.payment_option == payment_option)
@@ -208,7 +214,11 @@ async def list_accounts(
     # C: per-account (cashbox) ACL — a role restricted to specific accounts only
     # sees those (role rights still gate the whole finance area).
     rows = [a for a in rows if scoping.account_allowed(db, a.id)]
-    return {"items": [_ser_account(a) for a in rows]}
+    items = [_ser_account(a) for a in rows]
+    if not finance:
+        for it in items:
+            it.pop("balance", None)
+    return {"items": items}
 
 
 @router.get("/total-money")

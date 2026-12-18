@@ -92,6 +92,8 @@ const cash = (n?: number | null) => money(n ?? 0, undefined, true);
 
 // One reason for both discount boxes on the till (per line "% off" and the whole sale).
 const NO_DISCOUNT = needsPermission("Give discounts (jobs, the till, coupons)", "Discounts");
+// QA 17 Dec 2026 (H1/H2): taking the money is its own right, as on jobs; without it the sale is saved unpaid.
+const NO_TAKE = needsPermission("Take payments at the till and on jobs (cash, card, pay link)", "Taking the payment");
 
 export default function SalesPOS() {
   const [mode, setMode] = useState<"products" | "services">("products");
@@ -115,6 +117,7 @@ export default function SalesPOS() {
   const flash = (m: string) => { setToast(m); setTimeout(() => setToast(null), 2600); };
   const { can } = useMe();
   const mayDiscount = can("can_set_discount");
+  const mayTake = can("can_take_payments");
   // Card readers switched off on the server: no "Charge on reader", no reader payments list.
   const readerOk = useCardReaders() && can("can_take_card_payments");
   const [recent, setRecent] = useState(false);
@@ -124,7 +127,7 @@ export default function SalesPOS() {
   const loadProducts = () => api.get<{ items: Product[] }>("/catalog/products").then((r) => setProducts(r.items || [])).catch(loadFailed("products"));
   useEffect(() => { loadProducts(); }, []);
   useEffect(() => { api.get<{ items: Service[] }>("/catalog/services").then((r) => setServices(r.items || [])).catch(loadFailed("services")); }, []);
-  useEffect(() => { api.get<{ items: Account[] }>("/cash/accounts").then((r) => { setAccounts(r.items || []); setAccountId(defaultAccount(r.items || [])); }).catch(loadFailed("cash accounts")); }, []);
+  useEffect(() => { if (!mayTake) return; api.get<{ items: Account[] }>("/cash/accounts").then((r) => { setAccounts(r.items || []); setAccountId(defaultAccount(r.items || [])); }).catch(loadFailed("cash accounts")); }, [mayTake]);
   const [receiptFor, setReceiptFor] = useState<{ id: string; change: number | null; paid: boolean } | null>(null);   // the after-sale receipt choices
   const [returnFor, setReturnFor] = useState<string | null>(null);
   const [cOpen, setCOpen] = useState(false);
@@ -521,14 +524,15 @@ export default function SalesPOS() {
                 </div>
                 <div className="flex items-baseline justify-between"><span className="text-sm font-semibold text-ink-primary">To pay</span><span className="text-2xl font-semibold tabular-nums text-ink-primary">{cash(pending.due)}</span></div>
                 <div><label htmlFor="pos-pay-account" className="block text-xs font-semibold text-ink-tertiary mb-1">Take payment into</label>
-                  {accounts.length === 0 ? <SetUpCashbox option="cash" onCreated={(a) => cashboxCreated(a, setPayAcct)} /> : (
+                  {!mayTake ? <p data-testid="no-take" className="text-2xs text-ink-tertiary">{NO_TAKE}</p>
+                  : accounts.length === 0 ? <SetUpCashbox option="cash" onCreated={(a) => cashboxCreated(a, setPayAcct)} /> : (
                   <TeklySelect id="pos-pay-account" value={payAccount?.id || ""} onChange={(e) => setPayAcct(e.target.value)} className={inputCls}>
                     {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
                   </TeklySelect>)}
                 </div>
                 {payAccount?.payment_option === "cash" && <div className="flex items-center justify-between gap-3 text-xs"><label htmlFor="pos-pay-cash" className="text-ink-secondary">Cash received</label><div className="w-28"><input id="pos-pay-cash" type="number" min={0} inputMode="decimal" value={payCash} onChange={(e) => setPayCash(e.target.value)} className={`${inputCls} text-right tabular-nums`} /></div></div>}
                 {payTendered != null && payTendered >= pending.due && row("Change due", cash(payTendered - pending.due), true)}
-                <button onClick={payPending} disabled={busy || !payAccount || (payTendered != null && payTendered + 0.005 < pending.due)} className={buttonClass("primary", "lg", "w-full tabular-nums")}>Take payment {cash(pending.due)}</button>
+                <button onClick={payPending} disabled={busy || !mayTake || !payAccount || (payTendered != null && payTendered + 0.005 < pending.due)} title={mayTake ? undefined : NO_TAKE} className={buttonClass("primary", "lg", "w-full tabular-nums")}>Take payment {cash(pending.due)}</button>
                 <div className="flex gap-2">
                   {readerOk && pending.due > 0 && <button onClick={() => setReaderFor(pending)} disabled={busy} className="flex-1 h-9 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50 disabled:opacity-50 flex items-center justify-center gap-1.5"><M n="contactless" c="text-sm text-ink-tertiary" />Try the card again</button>}
                   {can("can_delete_sales") && <button onClick={deletePending} disabled={busy} className={buttonClass("secondary", "md", "text-rose-700")}>Delete sale</button>}
@@ -571,7 +575,8 @@ export default function SalesPOS() {
                 <option value="">Pay later (save the sale)</option>
                 {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
               </TeklySelect>
-              {accounts.length === 0 && <div className="mt-2"><SetUpCashbox option="cash" onCreated={(a) => cashboxCreated(a, setAccountId)} /></div>}
+              {!mayTake ? <p data-testid="no-take" className="mt-2 text-2xs text-ink-tertiary">{NO_TAKE} The sale is saved, and someone who takes payments charges it.</p>
+                : accounts.length === 0 && <div className="mt-2"><SetUpCashbox option="cash" onCreated={(a) => cashboxCreated(a, setAccountId)} /></div>}
             </div>
             {/* B5: cash — what the customer handed over, and the change to give back */}
             {isCash && <div className="flex items-center justify-between gap-3 text-xs"><label htmlFor="pos-cash" className="text-ink-secondary">Cash received</label><div className="w-28"><input id="pos-cash" type="number" min={0} inputMode="decimal" value={cashGiven} onChange={(e) => setCashGiven(e.target.value)} placeholder={cash(splitOn ? Math.max(rest, 0) : due)} className={`${inputCls} text-right tabular-nums`} /></div></div>}

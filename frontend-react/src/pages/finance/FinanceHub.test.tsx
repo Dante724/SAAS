@@ -32,12 +32,13 @@ let runStatus = "accrued";
 let runPeriod = ["2020-10-01", "2020-10-31"];
 let tillBalance = 5000;
 let tillSymbol: string | undefined;
+let usdTill = false;   // a second till held in USD
 let deletes: string[] = [];
 let gets: string[] = [];
 const reply = (status: number, body: unknown) => ({ ok: status < 400, status, statusText: "", headers: new Headers(), json: async () => body, text: async () => (typeof body === "string" ? body : JSON.stringify(body)) }) as Response;
 
 beforeEach(() => {
-  posts = []; bodies = []; keys = []; failPost = false; runStatus = "accrued"; runPeriod = ["2020-10-01", "2020-10-31"]; tillBalance = 5000; tillSymbol = undefined; shopTz = null; deletes = []; canAccrue = true; canManage = true; payrollOnly = false; gets = [];
+  posts = []; bodies = []; keys = []; failPost = false; runStatus = "accrued"; runPeriod = ["2020-10-01", "2020-10-31"]; tillBalance = 5000; tillSymbol = undefined; usdTill = false; shopTz = null; deletes = []; canAccrue = true; canManage = true; payrollOnly = false; gets = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === "DELETE") { deletes.push(url); return reply(200, { ok: true }); }
     if (init?.method === "POST") { posts.push(url); keys.push((init.headers as Record<string, string> | undefined)?.["Idempotency-Key"]); bodies.push(JSON.parse(String(init.body || "{}"))); return failPost ? reply(500, "boom") : reply(200, {}); }
@@ -45,7 +46,8 @@ beforeEach(() => {
     if (url.startsWith("/api/payroll/pay-accounts")) return reply(200, { items: [{ id: "a1", name: "Main till" }] });
     if (url.startsWith("/api/payroll/runs")) return reply(200, { items: [{ id: "r1", employee_name: "Asha", period_start: runPeriod[0], period_end: runPeriod[1], status: runStatus, gross_total: 1000 }] });
     if (url.startsWith("/api/finance/reports/summary")) return reply(200, { total_revenue: 900, total_expenses: 700, profit_before_tax: 35, gross_profit: 35, profit_period: { date_from: "2026-12-01", date_to: "2026-12-16" } });
-    if (url.startsWith("/api/cash/summary")) return reply(200, { accounts: [{ id: "a1", name: "Main till", balance: tillBalance, currency_symbol: tillSymbol }] });
+    if (url.startsWith("/api/cash/summary")) return reply(200, { accounts: [{ id: "a1", name: "Main till", balance: tillBalance, currency_symbol: tillSymbol },
+      ...(usdTill ? [{ id: "a2", name: "USD till", balance: 100, currency_code: "USD", currency_symbol: "$" }] : [])] });
     return reply(200, { items: [] });
   }));
 });
@@ -61,6 +63,18 @@ describe("FinanceHub payroll", () => {
     await u.click(await screen.findByRole("button", { name: "Cancel" }));
     await new Promise((r) => setTimeout(r, 0));
     expect(posts).toHaveLength(0);
+  });
+
+  it("Mark paid never offers a till in another currency (QA 17 Dec 2026)", async () => {
+    usdTill = true;
+    const u = userEvent.setup();
+    renderPayroll();
+    await u.click(await screen.findByRole("button", { name: "Mark paid" }));
+    // only Main till is left, so there's no account question: straight to the confirmation
+    const msg = await screen.findByText(/Mark this payroll run as paid/);
+    expect(msg.textContent).toMatch(/paid from Main till\?/);
+    expect(msg.textContent).not.toMatch(/USD till/);
+    await u.click(screen.getByRole("button", { name: "Cancel" }));
   });
 
   it("Mark paid posts once after confirming, even on a double-click", async () => {

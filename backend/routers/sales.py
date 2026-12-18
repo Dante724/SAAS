@@ -646,6 +646,10 @@ async def _create_sale(data: SaleIn, db: AsyncSession, current: Employee):
         raise HTTPException(pre["_status"][field], pre["problems"][field])
     if data.expected_due is not None and abs(pre["due"] - data.expected_due) > 0.005:
         raise HTTPException(409, f"The total changed to {pre['due']:.2f}. Check the sale and charge again.")
+    if data.account_id or data.payments:
+        # QA 17 Dec 2026 (H2): putting money into a cashbox is "Take payments", not "create sales":
+        # a role that only rings sales up could post a paid sale into any till through the API.
+        await assert_perm(db, current, "can_take_payments")
     parts, split_change = None, None
     if data.payments:
         if data.account_id or data.cash_tendered is not None:
@@ -888,6 +892,7 @@ async def pay_sale(
 
 async def _pay_sale(sale_id: str, data: SalePayIn, db: AsyncSession, current: Employee):
     from backend.models import Account
+    await assert_perm(db, current, "can_take_payments")     # QA 17 Dec 2026 (H2): money in needs the right
     sale = await _load_sale(db, current, sale_id, lock=True)
     if sale.voided_at:
         raise HTTPException(409, "This sale was deleted")

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { needsPermission } from "../../components/permissionText";
 import Section from "../../components/Section";
 import { buttonClass } from "../../components/Button";
 import { M } from "../../components/Shell";
@@ -43,6 +44,9 @@ type Card = { id: string; code?: string; code_last4?: string | null; balance?: n
 export function maskedGiftCode(g: Card): string {
   return g.code_last4 ? `GC-…${g.code_last4}` : (g.code || "GC-…");
 }
+
+// QA 17 Dec 2026 (H1): greyed with the reason, never hidden (owner rule).
+const NO_ISSUE = needsPermission("Take payments at the till and on jobs (cash, card, pay link)", "Issue gift card");
 
 export default function GiftCardsSection({ clientId, canIssue, sym }: { clientId: string; canIssue: boolean; sym?: string }) {
   const { me, can } = useMe();
@@ -153,7 +157,7 @@ export default function GiftCardsSection({ clientId, canIssue, sym }: { clientId
     </>
   ) : (
     <>
-      {canIssue && <button type="button" onClick={() => setOpen(true)} disabled={busy} className={GHOST}><M n="add" c="text-sm" />Issue gift card</button>}
+      <button type="button" onClick={() => setOpen(true)} disabled={busy || !canIssue} title={canIssue ? undefined : NO_ISSUE} className={GHOST}><M n="add" c="text-sm" />Issue gift card</button>
       {canSee && exportBtn}
     </>
   );
