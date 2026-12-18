@@ -389,7 +389,9 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
                         <td className="py-2.5 px-4 font-semibold text-ink-primary">{dayRange(r.period_start, r.period_end)}</td>
                         <td className="py-2.5 px-4">{r.employee_name || "—"}</td>
                         <td className="py-2.5 px-4"><span title={voided ? r.void_reason || undefined : undefined}><Badge tone={paid ? "success" : voided ? "neutral" : "warning"} size="sm">{voided ? "Voided" : sentence(r.status || "draft")}</Badge></span></td>
-                        <td className="py-2.5 px-4 text-right tabular-nums font-bold text-ink-primary">{money(r.totals?.gross_total ?? r.gross_total)}</td>
+                        <td className="py-2.5 px-4 text-right tabular-nums font-bold text-ink-primary">{money(r.totals?.gross_total ?? r.gross_total)}
+                          {/* QA low #2: the manual bonuses and fines join the total at Confirm pay */}
+                          {draft && ((r.pending_bonuses || 0) > 0 || (r.pending_fines || 0) > 0) && <div className="mt-0.5 text-2xs font-normal text-ink-tertiary">Bonuses and fines are added when you confirm pay.</div>}</td>
                         <td className="py-2.5 px-4 text-ink-tertiary">{r.accrued_at ? fmtServerTime(r.accrued_at, { month: "short", day: "numeric", year: "numeric" }) : "—"}</td>
                         <td className="py-2.5 px-4 text-right space-x-3">
                           {draft && <button onClick={() => accrueRun(r.id)} disabled={!!payingId || !!accrueWhy} title={accrueWhy || undefined} className="text-primary font-semibold hover:underline disabled:text-ink-placeholder disabled:no-underline disabled:cursor-not-allowed">{payingId === r.id ? "Confirming…" : "Confirm pay"}</button>}
