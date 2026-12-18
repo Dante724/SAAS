@@ -60,3 +60,61 @@ async def test_preview_ignores_another_shops_customer(client, tenant):
     theirs = await _neha(client, other, disc_materials_mode="percent", disc_materials_value=50)
     r = await client.post("/api/orders/price-preview", json={"client_id": theirs["id"], "lines": LINES}, headers=tenant)
     assert r.status_code == 404
+
+
+async def test_preview_shows_a_price_level_above_list(client, tenant):
+    # a customer on a price level above list pays more: the preview's total is that, not the list sum
+    pt = (await client.post("/api/pricing/types", json={"name": "Premium", "markup_pct": 200}, headers=tenant)).json()
+    prod = (await client.post("/api/catalog/products", json={"name": "Cable", "cost_price": 100, "sell_price": 150},
+                              headers=tenant)).json()
+    c = await _neha(client, tenant, disc_materials_mode="price_type", disc_materials_price_type_id=pt["id"])
+    p = (await client.post("/api/orders/price-preview", json={"client_id": c["id"], "lines": [
+        {"description": "Cable", "kind": "product", "ref_id": prod["id"], "qty": 1, "unit_price": 150}]},
+        headers=tenant)).json()
+    assert p["subtotal"] == 150 and p["total"] == 300 and p["discount"] == -150
+
+
+async def test_preview_reads_the_customer_once(client, tenant, db):
+    from sqlalchemy import event
+    c = await _neha(client, tenant, disc_materials_mode="percent", disc_materials_value=10)
+    seen = []
+
+    def hit(_conn, _cur, stmt, *_a, **_k):
+        if "FROM clients" in stmt:
+            seen.append(stmt)
+    engine = db.bind.sync_engine
+    event.listen(engine, "before_cursor_execute", hit)
+    try:
+        r = await client.post("/api/orders/price-preview", json={"client_id": c["id"], "lines": LINES * 10}, headers=tenant)
+    finally:
+        event.remove(engine, "before_cursor_execute", hit)
+    assert r.status_code == 200, r.text
+    assert len(seen) == 1, seen
+
+
+async def test_preview_caps_the_lines(client, tenant):
+    one = {"description": "x", "kind": "service", "qty": 1, "unit_price": 1}
+    ok = await client.post("/api/orders/price-preview", json={"client_id": None, "lines": [one] * 200}, headers=tenant)
+    assert ok.status_code == 200, ok.text
+    too = await client.post("/api/orders/price-preview", json={"client_id": None, "lines": [one] * 201}, headers=tenant)
+    assert too.status_code == 422
+
+
+async def test_preview_open_to_estimates_only_role(client, tenant):
+    import uuid
+    roles = (await client.get("/api/settings/rbac/roles", headers=tenant)).json()["items"]
+    r = await client.post("/api/settings/rbac/roles", json={"name": f"Quoter {uuid.uuid4().hex[:4]}",
+                          "permissions": {"can_create_estimates": True, "can_create_tickets": False}}, headers=tenant)
+    assert r.status_code in (200, 201), r.text
+    role_id = r.json()["id"]
+    email = f"q-{uuid.uuid4().hex[:6]}@test.dev"
+    e = await client.post("/api/staff/employees", json={"name": "Quinn", "email": email, "password": "pw-emp-12345",
+                                                        "role_id": role_id}, headers=tenant)
+    assert e.status_code == 201, e.text
+    tok = (await client.post("/api/auth/token", data={"username": email, "password": "pw-emp-12345"})).json()
+    h = {"Authorization": f"Bearer {tok['access_token']}"}
+    neha = await _neha(client, tenant, disc_materials_mode="percent", disc_materials_value=10)
+    ok = await client.post("/api/orders/price-preview", json={"client_id": neha["id"], "lines": LINES}, headers=h)
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["total"] == 2020
+    assert roles is not None

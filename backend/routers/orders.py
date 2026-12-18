@@ -216,13 +216,18 @@ async def job_number(db, org_id: str, is_estimate: bool) -> str:
 def _order_number(org_id: str, seq: int, is_estimate: bool = False) -> str:
     return f"{'E' if is_estimate else 'WO-'}{seq:05d}"
 
-async def _apply_client_discount(db, org_id: str, client_id, li):
+_NOT_LOADED = object()
+
+
+async def _apply_client_discount(db, org_id: str, client_id, li, client=_NOT_LOADED):
     """Orderry contact discounts: before pricing a line, apply the client's
     discount matrix — services vs materials, each a fixed percent OR a price
-    type (personal price level). Manual discounts always win (never stomped)."""
+    type (personal price level). Manual discounts always win (never stomped).
+    `client`: the customer already loaded (or None), so pricing many lines reads it once."""
     if not client_id or (getattr(li, "discount", 0) or 0) > 0:
         return
-    client = (await db.execute(select(Client).where(Client.id == client_id))).scalar_one_or_none()
+    if client is _NOT_LOADED:
+        client = (await db.execute(select(Client).where(Client.id == client_id))).scalar_one_or_none()
     if not client:
         return
     if li.kind == "product":
@@ -1447,28 +1452,32 @@ async def _queue_created_messages(db, current, order) -> list:
 
 class PricePreviewIn(BaseModel):
     client_id: Optional[str] = None
-    lines: list[LineIn] = Field(default_factory=list, max_length=500)
+    lines: list[LineIn] = Field(default_factory=list, max_length=200)
 
 
 @router.post("/price-preview")
 async def price_preview(
     data: PricePreviewIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_create_tickets")),
+    current: Employee = Depends(get_current_employee),
 ):
     """QA 12-18 M8: the new-job form's lines priced as creating the job will price them, before
     tax: the customer's standing discount (services vs materials, percent or price level) through
     the same helper, then the same line maths. Nothing is saved. The form shows `discount` as its
-    own line so its total is the one the saved job will have."""
+    own line so its total is the one the saved job will have. A price level above list makes
+    `discount` negative (the customer pays more). Open to whoever may create a job or an estimate."""
+    if not (await has_perm(db, current, "can_create_tickets") or await has_perm(db, current, "can_create_estimates")):
+        await assert_perm(db, current, "can_create_tickets")      # the usual "needs the … permission" 403
+    cust = None
     if data.client_id:
-        own = (await db.execute(select(Client.id).where(
+        cust = (await db.execute(select(Client).where(
             Client.id == data.client_id, Client.org_id == current.org_id))).scalar_one_or_none()
-        if not own:
+        if not cust:
             raise HTTPException(404, "Customer not found")
     out, subtotal, total = [], 0.0, 0.0
     for li in data.lines:
         before = q2((li.qty or 0) * (li.unit_price or 0))
-        await _apply_client_discount(db, current.org_id, data.client_id, li)
+        await _apply_client_discount(db, current.org_id, data.client_id, li, client=cust)
         after = _calc_line(li.model_copy(update={"tax_rate": 0.0, "tax_mode": "imposed"}))
         out.append({"subtotal": before, "total": after})
         subtotal += before

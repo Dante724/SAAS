@@ -16,15 +16,16 @@ import CreateOrderDrawer from "./CreateOrderDrawer";
 
 const reply = (body: unknown) => ({ ok: true, status: 200, headers: new Headers(), json: async () => body, text: async () => JSON.stringify(body) }) as Response;
 let previews: any[] = [];
+let priceLevel = false;   // the customer's price level is above list: the server's discount is negative
 
 beforeEach(() => {
-  previews = [];
+  previews = []; priceLevel = false;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === "POST" && url === "/api/orders/price-preview") {
       const body = JSON.parse(String(init.body));
       previews.push(body);
       const sub = body.lines.reduce((s: number, l: any) => s + l.unit_price, 0);
-      const disc = sub >= 2200 ? 180 : 0;
+      const disc = priceLevel ? -300 : sub >= 2200 ? 180 : 0;
       return reply({ subtotal: sub, discount: disc, total: sub - disc, lines: [] });
     }
     return reply({ items: [] });
@@ -63,5 +64,14 @@ describe("CreateOrderDrawer total with the customer's discount", () => {
     await waitFor(() => expect(within(totals()).getAllByText(/2,200/)).toHaveLength(2));
     expect(within(totals()).queryByText("Customer discount")).not.toBeInTheDocument();
     expect(previews).toEqual([]);
+  });
+
+  it("a price level above list shows as its own line and the higher total the job will save with", async () => {
+    priceLevel = true;
+    await twoLines({ id: "c1", name: "Neha" });
+    await waitFor(() => expect(within(totals()).getByText("Customer price level")).toBeInTheDocument());
+    expect(within(totals()).getByText(/\+.*300/)).toBeInTheDocument();
+    expect(within(totals()).getByText(/2,500/)).toBeInTheDocument();
+    expect(within(totals()).queryByText("Customer discount")).not.toBeInTheDocument();
   });
 });

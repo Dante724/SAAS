@@ -135,6 +135,8 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   // applied by the server when the job is saved. The server prices the lines the same way here
   // (/orders/price-preview) so the form's total is the saved job's; the discount gets its own
   // line. Kits are priced when they are added to the job, so they count at their list price.
+  // A price level above list makes the server's discount negative: the customer pays more, and
+  // the form shows that as "Customer price level" so its total is still the saved job's.
   // Taxes are still added on save: this stays a before-tax total.
   const [custDiscount, setCustDiscount] = useState(0);
   const previewSeq = useRef(0);
@@ -146,7 +148,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
     if (!clientId || !priced.length) { setCustDiscount(0); return; }
     const t = setTimeout(() => {
       api.post<{ discount: number }>("/orders/price-preview", { client_id: clientId, lines: priced.map(lineBody) })
-        .then((r) => { if (seq === previewSeq.current) setCustDiscount(Math.max(0, Number(r.discount) || 0)); })
+        .then((r) => { if (seq === previewSeq.current) setCustDiscount(Number(r.discount) || 0); })
         .catch(() => { if (seq === previewSeq.current) setCustDiscount(0); });
     }, 250);
     return () => clearTimeout(t);
@@ -552,7 +554,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
                   </div>
                 )}
                 <div className="flex justify-between text-xs text-ink-secondary"><span>Subtotal</span><span className="tabular-nums font-semibold text-ink-primary">{money(subtotal)}</span></div>
-                {custDiscount > 0 && <div className="flex justify-between text-xs text-ink-secondary"><span>Customer discount</span><span className="tabular-nums font-semibold text-ink-primary">−{money(custDiscount)}</span></div>}
+                {custDiscount !== 0 && <div className="flex justify-between text-xs text-ink-secondary"><span>{custDiscount > 0 ? "Customer discount" : "Customer price level"}</span><span className="tabular-nums font-semibold text-ink-primary">{custDiscount > 0 ? "−" : "+"}{money(Math.abs(custDiscount))}</span></div>}
                 <div className="pt-2 border-t border-slate-200 flex justify-between items-baseline"><span className="text-sm font-semibold text-ink-primary">Total <span className="text-xs font-normal text-ink-tertiary">before tax</span></span><span className="text-xl font-semibold tabular-nums tracking-tight text-ink-primary">{money(total)}</span></div>
                 {showConv && docCur && (
                   <div className="pt-2 border-t border-dashed border-slate-200 flex justify-between items-baseline">
