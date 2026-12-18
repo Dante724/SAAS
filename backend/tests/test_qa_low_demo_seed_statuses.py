@@ -4,7 +4,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from backend.models import Organisation, OrderStatus
+from backend.models import OrderStatus, Organisation
 
 RULES = ("name", "status_group", "is_default", "triggers_invoice", "triggers_notification",
          "triggers_payment", "is_terminal", "locks_edits", "require_comment", "require_payment",
