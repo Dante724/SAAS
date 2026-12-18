@@ -25,12 +25,42 @@ router = APIRouter(prefix="/api/reports", tags=["reports"])
 
 # Short per-org cache for the dashboard tiles: every reports visit (and every tab) used to
 # re-run all of these aggregates. Shop-wide numbers, the same for everyone allowed to see
-# them, so a few seconds of staleness is harmless (no invalidation: up to _DASH_TTL_S stale).
+# them, so a few seconds of staleness is harmless. Recording money drops the shop's entries
+# (bust_dash, QA low #5), so Home and Reports show a payment at once instead of up to
+# _DASH_TTL_S later.
 # With REDIS_URL set the entry lives in Redis (`dash:{org_id}`), shared by every worker;
 # without Redis, or while it is unreachable, the bounded in-process dict below is used and
 # the request never fails because of the cache.
 _DASH_TTL_S = 30
 _dash_cache: dict = {}   # org_id -> (expires_at, payload)
+
+
+def _dash_org(key) -> Optional[str]:
+    """The shop an in-process entry belongs to: the org id, or the 2nd item of a tuple key."""
+    return key if isinstance(key, str) else (key[1] if isinstance(key, tuple) and len(key) > 1 else None)
+
+
+async def _dash_gen_key(r, oid: str, redis_key: str) -> str:
+    """The Redis key under the shop's current generation: bust_dash bumps `dashgen:{oid}`, so
+    every older entry of the shop is never read again (and expires on its own)."""
+    gen = await r.get(f"dashgen:{oid}")
+    if isinstance(gen, bytes):
+        gen = gen.decode()
+    return f"{redis_key}:g{gen}" if gen else redis_key
+
+
+async def bust_dash(oid: str) -> None:
+    """Drop a shop's cached dashboard figures (Reports tiles, Home): called when money is
+    recorded. Never fails the caller."""
+    for k in [k for k in list(_dash_cache) if _dash_org(k) == oid]:
+        _dash_cache.pop(k, None)
+    from backend.services import ratelimit
+    r = await ratelimit.get_aredis()
+    if r is not None:
+        try:
+            await r.incr(f"dashgen:{oid}")
+        except Exception:   # noqa: BLE001 — Redis down: its entries lapse within _DASH_TTL_S
+            ratelimit.aredis_failed()
 
 
 async def _dash_get(oid: str, *, key=None, redis_key=None):
@@ -41,7 +71,7 @@ async def _dash_get(oid: str, *, key=None, redis_key=None):
     r = await ratelimit.get_aredis()
     if r is not None:
         try:
-            raw = await r.get(redis_key or f"dash:{oid}")
+            raw = await r.get(await _dash_gen_key(r, oid, redis_key or f"dash:{oid}"))
             return json.loads(raw) if raw else None
         except Exception:   # noqa: BLE001 — Redis down or bad entry: fall back in-process
             ratelimit.aredis_failed()
@@ -57,7 +87,7 @@ async def _dash_put(oid: str, out: dict, *, key=None, redis_key=None, ttl: int =
     r = await ratelimit.get_aredis()
     if r is not None:
         try:
-            await r.set(redis_key or f"dash:{oid}", json_dumps(out), ex=ttl)
+            await r.set(await _dash_gen_key(r, oid, redis_key or f"dash:{oid}"), json_dumps(out), ex=ttl)
             return
         except Exception:   # noqa: BLE001 — fall back in-process
             ratelimit.aredis_failed()

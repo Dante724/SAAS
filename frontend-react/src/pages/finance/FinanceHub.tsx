@@ -202,12 +202,22 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
     } catch (e: any) { await alertDialog(`Could not void the run: ${e.message}`); } finally { payingRef.current = false; setPayingId(null); }
   }
 
-  useEffect(() => {
-    if (!financeOk) return;   // a payroll-only role: these are finance data it may not see
+  const loadOverview = () => {
     api.get<any>("/finance/reports/summary").then(setFin).catch(() => setFin({}));
     api.get<any>("/cash/summary").then(setCash).catch(() => setCash({ accounts: [] }));
+  };
+  useEffect(() => {
+    if (!financeOk) return;   // a payroll-only role: these are finance data it may not see
+    loadOverview();
     api.get<any>("/regions/pack").then(setPack).catch(() => setPack(null));
   }, []);
+  // QA low #5: money recorded on another tab (Cashboxes, Expenses, Payroll) shows when Overview
+  // is opened again, not only after a page reload.
+  const tabMounted = useRef(false);
+  useEffect(() => {
+    if (!tabMounted.current) { tabMounted.current = true; return; }   // the first load is above
+    if (tab === "overview" && financeOk) loadOverview();
+  }, [tab]);
   useEffect(() => {
     if (tab === "reconcile" && !recon) api.get<{ items: any[]; count: number }>("/finance/reconciliation").then(setRecon).catch(() => setRecon({ items: [], count: 0 }));
     if (tab === "balances" && !balances) api.get<{ items: Balance[] }>("/cash/balances").then((r) => setBalances(r.items || [])).catch(() => setBalances([]));
