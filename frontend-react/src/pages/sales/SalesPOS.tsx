@@ -26,7 +26,8 @@ import { approvalNeeded, managerApprovalDialog } from "../../lib/dialog";
 import { SetUpCashbox, type PayAccount } from "../../components/AccountPicker";
 import { fmtServerTime } from "../../lib/serverTime";
 
-type Product = { id: string; name?: string; sku?: string; sell_price?: number; qty_available?: number; image_data?: string | null; low_stock?: boolean; serialized?: boolean };
+type Product = { id: string; name?: string; sku?: string; sell_price?: number; qty_available?: number; image_data?: string | null; low_stock?: boolean; serialized?: boolean; category_id?: string | null };
+type Category = { id: string; name: string; parent_id?: string | null };
 type Service = { id: string; name?: string; price?: number; duration_min?: number };
 type ClientLite = { id: string; name?: string; phone?: string };
 type Account = { id: string; name?: string; payment_option?: string; currency_code?: string | null };
@@ -99,6 +100,10 @@ export default function SalesPOS() {
   const [mode, setMode] = useState<"products" | "services">("products");
   const [products, setProducts] = useState<Product[]>([]);
   const [services, setServices] = useState<Service[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [catFilter, setCatFilter] = useState<string | null>(null);
+  const [showAll, setShowAll] = useState(false);
+  const GRID_LIMIT = 24;
   const [q, setQ] = useState("");
   const [cart, setCart] = useState<CartLine[]>([]);
   const [discount, setDiscount] = useState(0);
@@ -132,6 +137,7 @@ export default function SalesPOS() {
   const loadProducts = () => api.get<{ items: Product[] }>("/catalog/products").then((r) => setProducts(r.items || [])).catch(loadFailed("products"));
   useEffect(() => { loadProducts(); }, []);
   useEffect(() => { api.get<{ items: Service[] }>("/catalog/services").then((r) => setServices(r.items || [])).catch(loadFailed("services")); }, []);
+  useEffect(() => { api.get<{ items: Category[] }>("/catalog/categories?entity_type=product").then((r) => setCategories(r.items || [])).catch(() => {}); }, []);
   useEffect(() => {
     if (!mayList) return;
     const base = (me?.currency_code || "").toUpperCase();
@@ -146,11 +152,31 @@ export default function SalesPOS() {
   const [cOpen, setCOpen] = useState(false);
   const clientResults = useClientSearch<ClientLite>(clientQ, cOpen && !client, 6);
 
-  const grid = useMemo(() => {
+  const isSearching = q.trim().length > 0;
+  const filtered = useMemo(() => {
     const term = q.trim().toLowerCase();
-    if (mode === "products") return products.filter((p) => !term || (p.name || "").toLowerCase().includes(term) || (p.sku || "").toLowerCase().includes(term));
+    if (mode === "products") {
+      let items = products;
+      if (catFilter) items = items.filter((p) => p.category_id === catFilter);
+      if (term) items = items.filter((p) => (p.name || "").toLowerCase().includes(term) || (p.sku || "").toLowerCase().includes(term));
+      return items;
+    }
     return services.filter((s) => !term || (s.name || "").toLowerCase().includes(term));
-  }, [mode, q, products, services]);
+  }, [mode, q, products, services, catFilter]);
+  const grid = useMemo(() => {
+    if (mode === "services" || isSearching || catFilter || showAll) return filtered;
+    return filtered.slice(0, GRID_LIMIT);
+  }, [filtered, mode, isSearching, catFilter, showAll]);
+  const hasMore = mode === "products" && !isSearching && !catFilter && !showAll && filtered.length > GRID_LIMIT;
+  // Reset "show all" when search or category changes
+  useEffect(() => { setShowAll(false); }, [q, catFilter, mode]);
+  // Categories that actually have products in the current list
+  const usedCats = useMemo(() => {
+    if (mode !== "products") return [];
+    const counts = new Map<string, number>();
+    for (const p of products) if (p.category_id) counts.set(p.category_id, (counts.get(p.category_id) || 0) + 1);
+    return categories.filter((c) => counts.has(c.id)).map((c) => ({ ...c, count: counts.get(c.id) || 0 }));
+  }, [mode, products, categories]);
 
   // B5: a sale that is saved but not paid. While it came from this cart, the cart is kept (nothing
   // is lost if the card is declined) and locked, so it can't drift from what was saved.
@@ -410,6 +436,14 @@ export default function SalesPOS() {
             <ScanButton onScan={(c) => scan(c)} title="Scan barcode" />
             <button onClick={() => setRecent((v) => !v)} aria-label="Recent sales" title="Recent sales" aria-expanded={recent} className={`h-9 px-3.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 ${recent ? "bg-primary/10 text-primary border-primary/30" : "bg-white text-ink-secondary border-slate-200 hover:bg-slate-50"}`}><M n="receipt_long" c="text-sm" /><span className="hidden sm:inline">Recent sales</span></button>
           </div>
+          {mode === "products" && usedCats.length > 1 && (
+            <div className="px-6 pb-2 flex gap-1.5 overflow-x-auto flex-shrink-0 scrollbar-none">
+              <button onClick={() => setCatFilter(null)} className={`h-8 px-3 rounded-lg text-xs font-semibold whitespace-nowrap border transition-colors ${!catFilter ? "bg-primary/10 text-primary border-primary/30" : "bg-white text-ink-secondary border-slate-200 hover:bg-slate-50"}`}>All</button>
+              {usedCats.map((c) => (
+                <button key={c.id} onClick={() => setCatFilter(catFilter === c.id ? null : c.id)} className={`h-8 px-3 rounded-lg text-xs font-semibold whitespace-nowrap border transition-colors ${catFilter === c.id ? "bg-primary/10 text-primary border-primary/30" : "bg-white text-ink-secondary border-slate-200 hover:bg-slate-50"}`}>{c.name}</button>
+              ))}
+            </div>
+          )}
           {recent && (
             <div className="mx-6 mb-3 rounded-2xl border border-slate-200 bg-white max-h-72 overflow-y-auto flex-shrink-0">
               <VoidableList key={recentKey} perm="can_delete_sales" noun="sale" empty="No sales yet." onFlash={flash}
@@ -455,9 +489,14 @@ export default function SalesPOS() {
               ))}
               {grid.length === 0 && (
                 <div className="col-span-full py-12 text-center">
-                  <div className="text-sm font-semibold text-ink-primary">{q.trim() ? `No ${mode} match "${q.trim()}"` : `No ${mode} yet`}</div>
-                  <div className="text-xs text-ink-tertiary mt-1">{q.trim() ? "Check the spelling, or scan the barcode instead." : mode === "products" ? "Add products in Catalog to sell them here." : "Add services in Catalog to sell them here."}</div>
+                  <div className="text-sm font-semibold text-ink-primary">{q.trim() ? `No ${mode} match "${q.trim()}"` : catFilter ? "No products in this category" : `No ${mode} yet`}</div>
+                  <div className="text-xs text-ink-tertiary mt-1">{q.trim() ? "Check the spelling, or scan the barcode instead." : catFilter ? "Try another category or search by name." : mode === "products" ? "Add products in Catalog to sell them here." : "Add services in Catalog to sell them here."}</div>
                 </div>
+              )}
+              {hasMore && (
+                <button onClick={() => setShowAll(true)} className="col-span-full h-11 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-ink-secondary hover:bg-slate-50 hover:text-ink-primary transition-colors flex items-center justify-center gap-1.5">
+                  <M n="expand_more" c="text-base" />Show all {filtered.length} products
+                </button>
               )}
             </div>
           </div>
