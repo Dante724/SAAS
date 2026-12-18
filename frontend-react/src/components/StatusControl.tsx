@@ -119,8 +119,11 @@ export default function StatusControl({
   const nearing = cur?.time_limit_min && elapsedMin != null && !overdue && elapsedMin > cur.time_limit_min * 0.75;
 
   const filtered = q ? ordered.filter((s) => s.name.toLowerCase().includes(q.toLowerCase())) : ordered;
+  // The suggested next status sits on top only while not searching; a search lists it
+  // in its group like every other match.
+  const showNext = !!nextRec && !q;
   const grouped = GROUP_ORDER
-    .map((g) => ({ g, items: filtered.filter((s) => s.status_group === g && s.id !== nextRec?.id) }))
+    .map((g) => ({ g, items: filtered.filter((s) => s.status_group === g && !(showNext && s.id === nextRec?.id)) }))
     .filter((x) => x.items.length);
 
   const Row = ({ s, recommended }: { s: FullStatus; recommended?: boolean }) => {
@@ -168,14 +171,14 @@ export default function StatusControl({
               className="w-full text-xs pl-7 pr-2 py-1.5 rounded-lg border border-slate-200 focus:outline-none focus:border-primary/50" />
           </div>
           <div className="max-h-72 overflow-y-auto space-y-0.5">
-            {nextRec && !q && <Row s={nextRec} recommended />}
+            {showNext && nextRec && <Row s={nextRec} recommended />}
             {grouped.map(({ g, items }) => (
               <div key={g}>
                 <p className="text-[11px] font-bold text-ink-tertiary px-2.5 pt-2 pb-0.5">{GROUP_LABEL[g]}</p>
                 {items.map((s) => <Row key={s.id} s={s} />)}
               </div>
             ))}
-            {!filtered.length && <p className="text-xs text-ink-tertiary px-2.5 py-3 text-center">No match</p>}
+            {!showNext && !grouped.length && <p className="text-xs text-ink-tertiary px-2.5 py-3 text-center">No match</p>}
           </div>
         </FloatingMenu>
       )}
