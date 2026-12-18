@@ -118,6 +118,16 @@ def _ser(s: OrderStatus) -> dict:
     }
 
 
+def default_work_order_rows() -> list[dict]:
+    """A new shop's job statuses with their rules (the demo seed uses these too, QA low #3).
+    B11: a device can't be handed back with money owed unless a manager says so. "Done" stays
+    closable unpaid, so a finished job can still be invoiced and paid later."""
+    return [dict(key=key, name=name, status_group=grp, color=color, sort_order=i, is_default=dflt,
+                 triggers_invoice=t_inv, triggers_notification=False, triggers_payment=t_pay,
+                 is_terminal=term, record_type="work_order", require_payment=key == "delivered")
+            for i, (key, name, grp, color, dflt, t_inv, t_not, t_pay, term) in enumerate(DEFAULT_STATUSES)]
+
+
 async def ensure_seeded(db: AsyncSession, org_id: str):
     """Create the default status set for an org if it has none. Safe to run concurrently: a
     new shop's first page load calls this from several requests at once, so every insert is
@@ -141,12 +151,7 @@ async def ensure_seeded(db: AsyncSession, org_id: str):
         select(OrderStatus.record_type).where(OrderStatus.org_id == org_id).distinct()))}
     rows: list[dict] = []
     if "work_order" not in have:
-        # B11: a device can't be handed back with money owed unless a manager says so. "Done" stays
-        # closable unpaid, so a finished job can still be invoiced and paid later.
-        rows += [dict(key=key, name=name, status_group=grp, color=color, sort_order=i, is_default=dflt,
-                      triggers_invoice=t_inv, triggers_notification=False, triggers_payment=t_pay,
-                      is_terminal=term, record_type="work_order", require_payment=key == "delivered")
-                 for i, (key, name, grp, color, dflt, t_inv, t_not, t_pay, term) in enumerate(DEFAULT_STATUSES)]
+        rows += default_work_order_rows()
     if "estimate" not in have:
         rows += [dict(key=key, name=name, status_group=grp, color=color, sort_order=i, is_estimate=True,
                       record_type="estimate", shows_accept=accept, converts_to_order=conv,

@@ -245,12 +245,11 @@ async def seed_demo_data():
         await db.flush()
 
         # Work-order statuses (configurable, grouped, with triggers)
-        from backend.routers.statuses import DEFAULT_STATUSES, ESTIMATE_STATUSES
+        # Same rows and rules as a real new shop (QA low #3: Delivered must be paid).
+        from backend.routers.statuses import ESTIMATE_STATUSES, default_work_order_rows
         from backend.models import OrderStatus
-        for i, (skey, sname, grp, color, dflt, t_inv, t_not, t_pay, term) in enumerate(DEFAULT_STATUSES):
-            db.add(OrderStatus(id=uid(), org_id=org.id, key=skey, name=sname, status_group=grp,
-                               color=color, sort_order=i, is_default=dflt, triggers_invoice=t_inv,
-                               triggers_notification=t_not, triggers_payment=t_pay, is_terminal=term))
+        for row in default_work_order_rows():
+            db.add(OrderStatus(id=uid(), org_id=org.id, **row))
         # Estimate statuses (separate set; est_converted auto-converts to a work order)
         for i, (skey, sname, grp, color, accept, conv) in enumerate(ESTIMATE_STATUSES):
             db.add(OrderStatus(id=uid(), org_id=org.id, key=skey, name=sname, status_group=grp,
