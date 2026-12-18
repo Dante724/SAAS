@@ -12,6 +12,7 @@ import { api } from "../../api/client";
 import type { FormKey } from "../../components/FormCustomizer";
 import { resetTerminology } from "../../lib/useTerminology";
 import { confirmDialog, alertDialog, promptDialog } from "../../lib/dialog";
+import { confirmLeave } from "../../lib/unsavedChanges";
 import { useMe, hasFeature, extraSeatPrompt, type Me } from "../../context/Me";
 import { NAV as ALL_NAV, CATS, SEC_CAT, SEC_FEATURE, searchSections, sectionLock, canRunSetup, openSections, type SectionId } from "./settingsRegistry";
 import { FEATURES } from "../../lib/features";
@@ -179,7 +180,7 @@ export default function SettingsHub() {
   const [movedFrom] = useState(() => { const raw = new URLSearchParams(window.location.search).get("section") || ""; return Object.prototype.hasOwnProperty.call(MOVED_SECTIONS, raw) ? raw : ""; });
   // Settings › Documents opens on Brand & details; "All templates" shows every template.
   const [docsView, setDocsView] = useState<"brand" | "all">("brand");
-  const [secPicked, setSec] = useState<Section>(() => { const raw = new URLSearchParams(window.location.search).get("section") || "overview"; return Object.prototype.hasOwnProperty.call(MOVED_SECTIONS, raw) ? MOVED_SECTIONS[raw].to : (raw as Section); });
+  const [secPicked, setSecNow] = useState<Section>(() => { const raw = new URLSearchParams(window.location.search).get("section") || "overview"; return Object.prototype.hasOwnProperty.call(MOVED_SECTIONS, raw) ? MOVED_SECTIONS[raw].to : (raw as Section); });
   const secLock = secPicked === "overview" ? null : lockOf(secPicked);
   const sec: Section = secLock ? "locked" : secPicked;
   const lockedLabel = ALL_NAV.find((n) => n.id === secPicked)?.label || "This section";
@@ -205,7 +206,16 @@ export default function SettingsHub() {
   const flash = (m: string) => { setToast(m); setTimeout(() => setToast(null), 2200); };
   useEffect(() => { if (movedFrom) flash(MOVED_SECTIONS[movedFrom].note); }, [movedFrom]);  // eslint-disable-line react-hooks/exhaustive-deps
 
-  const coSaved = useRef<any>(null);   // last saved company settings (General shows a save bar when they differ)
+  const coSaved = useRef<any>(null);   // last saved company settings (General's sections compare against it)
+  // Another settings page while General has unsaved changes: ask first; leaving drops the edits.
+  const setSec = (next: Section) => {
+    if (next === secPicked) return;
+    void confirmLeave().then((ok) => {
+      if (!ok) return;
+      if (coSaved.current) setCo(coSaved.current);
+      setSecNow(next);
+    });
+  };
   useEffect(() => { api.get<any>("/staff/company").then((c) => { coSaved.current = c; setCo(c); }).catch(() => setCo({})); }, []);
   useEffect(() => {
     if (sec === "statuses" || sec === "team") {
@@ -347,27 +357,16 @@ export default function SettingsHub() {
     flash(editing.sec === "invites" ? "Invite emailed" : "Saved");
   }
 
-  // A refusal throws; General shows the server's sentence inline in its Save bar (no toast).
-  async function saveCompany() {
-    await api.put("/staff/company", {
-      name: co.name, company_email: co.company_email, company_phone: co.company_phone, company_address: co.company_address,
-      company_details: co.company_details, company_note: co.company_note, logo_data: co.logo_data,
-      website: co.website, country: co.country, timezone: co.timezone,
-      currency: co.currency, currency_code: co.currency_code, document_language: co.document_language,
-      industry_template: co.industry_template,
-      prohibit_dup_phone: co.prohibit_dup_phone, prohibit_dup_email: co.prohibit_dup_email,
-      require_mfa: co.require_mfa, clock_wo_enabled: co.clock_wo_enabled, clock_attendance_enabled: co.clock_attendance_enabled,
-      clock_labour_billing: co.clock_labour_billing, part_arrived_alerts: co.part_arrived_alerts, rounding_enabled: co.rounding_enabled,
-      default_comment_visibility: co.default_comment_visibility || "private",
-      default_file_visibility: co.default_file_visibility || "private",
-    });
+  // General saves one section at a time: `patch` holds only that section's fields (the server
+  // leaves the rest alone). A refusal throws; General shows the server's sentence by that Save.
+  async function saveCompany(patch: Record<string, unknown>) {
+    await api.put("/staff/company", patch);
     // Switching industry also seeds its starter brands/models and refreshes the app's wording.
-    const prevInd = coSaved.current?.industry_template;
-    if (co.industry_template && co.industry_template !== prevInd) {
-      await api.put("/settings/industry-template", { template_key: co.industry_template });
+    const ind = patch.industry_template as string | undefined;
+    if (ind && ind !== coSaved.current?.industry_template) {
+      await api.put("/settings/industry-template", { template_key: ind });
       resetTerminology();
     }
-    flash("Settings saved");
   }
   const [rebuilding, setRebuilding] = useState(false);
   async function rebuildBalances() {

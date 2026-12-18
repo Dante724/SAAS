@@ -177,18 +177,18 @@ export function ReadyWhy({ sampleN, typicalMin, fmt }: { sampleN: number; typica
   );
 }
 
-const FEATURE_ROWS: { group: string; rows: { k: SenseFeature; label: string; hint: string }[] }[] = [
+const FEATURE_ROWS: { group: string; rows: { k: SenseFeature; label: string; hint?: string }[] }[] = [
   { group: "At the counter", rows: [
-    { k: "job_suggestions", label: "Job suggestions on new jobs", hint: "Lines your shop usually adds for a complaint like this" },
-    { k: "added_together", label: "Usually added together", hint: "Lines your jobs often have alongside the ones already on this job" },
-    { k: "deferred", label: "Work deferred last time", hint: "What the customer said \"not now\" to on an earlier visit" },
-    { k: "service_due", label: "Service due", hint: "Regular services this item is due for, learned from how often you repeat them" },
-    { k: "ready_time_why", label: "Explain the ready-time estimate", hint: "Shows what the estimate is based on" },
+    { k: "job_suggestions", label: "Job suggestions on new jobs", hint: "Lines you usually add for the same complaint" },
+    { k: "added_together", label: "Usually added together" },
+    { k: "deferred", label: "Work deferred last time" },
+    { k: "service_due", label: "Service due" },
+    { k: "ready_time_why", label: "Explain the ready-time estimate" },
   ] },
   { group: "For you", rows: [
-    { k: "morning_brief", label: "Morning brief", hint: "Yesterday, today and what needs you, on your Today page" },
-    { k: "margin_check", label: "Margin check", hint: "A note when a job makes far less than your usual margin" },
-    { k: "watchdog", label: "Watchdog and team scorecard", hint: "Unusual discounts, refunds, voids and cash shortfalls, for your eyes only" },
+    { k: "morning_brief", label: "Morning brief", hint: "On your Today page" },
+    { k: "margin_check", label: "Margin check", hint: "Flags jobs far below your usual margin" },
+    { k: "watchdog", label: "Watchdog and team scorecard", hint: "Unusual discounts, refunds, voids and cash gaps" },
   ] },
 ];
 
@@ -233,9 +233,9 @@ function WatchdogControls({ s, busy, save }: { s: SenseSettings; busy: boolean; 
 }
 
 const AGENT_ROWS: { k: AgentKey; label: string; hint: string; wait: "wait_days" | "months" }[] = [
-  { k: "collections", label: "Collections", hint: "Reminds customers about overdue invoices", wait: "wait_days" },
-  { k: "quote_followup", label: "Quote follow-up", hint: "Nudges customers who haven't answered a quote", wait: "wait_days" },
-  { k: "win_back", label: "Win-back", hint: "Invites back customers who gave marketing consent and haven't been in a while", wait: "months" },
+  { k: "collections", label: "Collections", hint: "Overdue invoices", wait: "wait_days" },
+  { k: "quote_followup", label: "Quote follow-up", hint: "Unanswered quotes", wait: "wait_days" },
+  { k: "win_back", label: "Win-back", hint: "Customers who haven't been in a while", wait: "months" },
 ];
 
 /** Customers: the follow-up agents. Off, and asking before every send, until the owner says otherwise. */
@@ -349,7 +349,7 @@ export function SenseSettingsSection() {
         <span className="w-9 h-9 rounded-xl bg-primary/10 text-primary grid place-items-center flex-shrink-0"><M n="lightbulb" c="text-base" /></span>
         <div className="min-w-0 flex-1">
           <h3 className="text-sm font-semibold text-ink-primary">Tekly Sense</h3>
-          <p className="text-xs text-ink-tertiary">Learns from your own jobs. Suggests, never acts, and every hint shows why. Only you see these settings.</p>
+          <p className="text-xs text-ink-tertiary">Learns from your jobs. Suggests, never acts.</p>
         </div>
         <Switch on={s.enabled} label="Tekly Sense" onChange={() => save({ enabled: !s.enabled })} />
       </div>
@@ -366,7 +366,7 @@ export function SenseSettingsSection() {
               <div className="pt-2 text-xs font-semibold text-ink-tertiary">{g.group}</div>
               {g.rows.map((r) => (
                 <div key={r.k} className="flex items-center gap-3 py-2.5 border-t border-slate-100 first:border-0">
-                  <span className="min-w-0 flex-1"><span className="block text-sm font-medium text-ink-primary">{r.label}</span><span className="block text-xs text-ink-tertiary">{r.hint}</span></span>
+                  <span className="min-w-0 flex-1"><span className="block text-sm font-medium text-ink-primary">{r.label}</span>{r.hint && <span className="block text-xs text-ink-tertiary">{r.hint}</span>}</span>
                   <Switch on={s.features[r.k]} label={r.label} disabled={!s.enabled} onChange={() => save({ features: { [r.k]: !s.features[r.k] } })} />
                 </div>
               )).flatMap((el, i) => g.rows[i].k === "morning_brief" && s.enabled && s.features.morning_brief
@@ -377,7 +377,7 @@ export function SenseSettingsSection() {
           ))}
         </div>
         {s.agents && <AgentControls s={s} busy={busy} save={save} />}
-        <p className="text-xs text-ink-tertiary">Staff see suggestions when their role has "See Tekly Sense suggestions on jobs" (Settings → Team).</p>
+        <p className="text-xs text-ink-tertiary">Staff need "See Tekly Sense suggestions on jobs" in their role.</p>
         {err && <p className="text-xs font-semibold text-status-overdue-ink">{err}</p>}
       </div>
     </section>
