@@ -13,6 +13,9 @@ import { btnGhost } from "../invoices/billing";
 import { clickableRow } from "../../lib/clickable";
 import { Badge, type BadgeTone } from "../../components/Card";
 import { theadRowClass } from "../../components/Table";
+import { needsPermissions } from "../../components/permissionText";
+import { buttonClass } from "../../components/Button";
+import AdjustmentDialog from "./AdjustmentDialog";
 
 /* Finance › Payroll calculation: the month's live pay per person, narrowed by location, role
    and employee. A row opens to the commissions behind it (rule → job → line item) plus the
@@ -48,7 +51,7 @@ const ACCRUAL: Record<string, [string, BadgeTone]> = {
 };
 
 export default function PayrollCalcPanel({ month, onMonth, headerAction }: { month: string; onMonth: (m: string) => void; headerAction?: React.ReactNode }) {
-  const { can } = useMe();
+  const { can, me } = useMe();
   const [filters, setFilters] = useState<PayrollFilters>({ location_id: "", role_id: "", employee_id: "" });
   const [rows, setRows] = useState<PayrollRow[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -58,6 +61,12 @@ export default function PayrollCalcPanel({ month, onMonth, headerAction }: { mon
   const [open, setOpen] = useState<string | null>(null);
   const [details, setDetails] = useState<Record<string, Detail | "error">>({});
   const [exporting, setExporting] = useState(false);
+  const [adjusting, setAdjusting] = useState<PayrollRow | null>(null);
+  // The server refuses a bonus or penalty on your own pay unless you own the shop (assert_not_self).
+  const ownPay = (id: string) => !!me && me.id === id && !me.is_owner && !me.is_shop_owner ? "You can't change your own pay. Ask the owner." : undefined;
+  const mayBonus = can("can_create_bonuses"), mayPenalty = can("can_create_penalties");
+  const noAdjust = !mayBonus && !mayPenalty ? needsPermissions([
+    { name: "Create bonuses", what: ["Adding a bonus"] }, { name: "Create penalties", what: ["adding a penalty"] }]) : undefined;
 
   useEffect(() => {
     api.get<any>("/staff/locations").then((r) => setLocations((r.items || r || []).map((l: any) => ({ id: l.id, name: l.name })))).catch(() => setLocations([]));
@@ -86,6 +95,12 @@ export default function PayrollCalcPanel({ month, onMonth, headerAction }: { mon
     setDetails((x) => { const n = { ...x }; delete n[id]; return n; });
     try { const d = await api.get<Detail>(`/payroll/calculation/detail?employee_id=${id}&month=${month}`); setDetails((x) => ({ ...x, [id]: d })); }
     catch { setDetails((x) => ({ ...x, [id]: "error" })); }
+  }
+  // After a bonus or penalty: the row's totals and its open breakdown, without closing it.
+  async function refreshRow(id: string) {
+    loadDetail(id);
+    try { const r = await api.get<{ items: PayrollRow[] }>(`/payroll/calculation?${filterQuery(month, filters)}`); setRows(r.items || []); }
+    catch { /* the old figures stay until the next load */ }
   }
   function toggle(id: string) {
     if (open === id) { setOpen(null); return; }
@@ -173,7 +188,10 @@ export default function PayrollCalcPanel({ month, onMonth, headerAction }: { mon
                           <div className="grid lg:grid-cols-[2fr_1fr] gap-0 lg:divide-x divide-slate-100 border-t border-slate-100">
                             <div><div className="px-4 pt-3 text-xs font-semibold text-ink-secondary">Commissions</div><EarningsBreakdown rules={d.breakdown} /></div>
                             <div className="px-4 py-3">
-                              <div className="text-xs font-semibold text-ink-secondary mb-1.5">Bonuses and penalties</div>
+                              <div className="flex items-center justify-between gap-2 mb-1.5">
+                                <span className="text-xs font-semibold text-ink-secondary">Bonuses and penalties</span>
+                                <button type="button" onClick={() => setAdjusting(p)} disabled={!!(noAdjust || ownPay(p.employee_id))} title={noAdjust || ownPay(p.employee_id)} className={buttonClass("secondary", "sm")}><M n="add" c="text-sm" />Add bonus or penalty</button>
+                              </div>
                               {d.bonuses.length + d.penalties.length === 0 ? <div className="text-xs text-ink-tertiary">None this month.</div> : (
                                 <ul className="space-y-1">
                                   {d.bonuses.map((b) => <li key={b.id} className="flex justify-between gap-2"><span className="truncate">{b.note || "Bonus"}</span><span className="tabular-nums text-emerald-700">+{money(b.amount)}</span></li>)}
@@ -192,6 +210,11 @@ export default function PayrollCalcPanel({ month, onMonth, headerAction }: { mon
           </tbody>
         </table>
       </div>
+      {adjusting && (
+        <AdjustmentDialog employeeId={adjusting.employee_id} name={adjusting.name || "this person"} month={month}
+          mayBonus={mayBonus} mayPenalty={mayPenalty} onClose={() => setAdjusting(null)}
+          onDone={() => { const id = adjusting.employee_id; setAdjusting(null); void refreshRow(id); }} />
+      )}
     </div>
   );
 }

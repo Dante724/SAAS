@@ -29,6 +29,8 @@ const btnGhost = buttonClass("secondary");
 const btnMain = (danger?: boolean) => buttonClass(danger ? "dangerSolid" : "primary");
 // Footers: the main button comes first, on the left (the app's rule for every drawer and pop-up).
 const footer = "flex flex-wrap gap-2";
+/** The same frame for a small form dialog that lives in a screen (overlay, scrim, card, footer). */
+export const dialogLook = { overlay, scrim, card, footer };
 
 export function confirmDialog(message: string, opts: ConfirmOpts = {}): Promise<boolean> {
   return new Promise((resolve) => {

@@ -1604,6 +1604,12 @@ def _booking_id_note(org, raw: Optional[str]) -> Optional[str]:
     return f"{_BOOKING_ID[kind][0].split(' (')[0]}: {v}" if v else None
 
 
+async def _require_bookable_person(db, org, employee_id: Optional[str]) -> None:
+    """A chosen person must be one of this shop's active staff (the ones the booking page lists)."""
+    if employee_id and employee_id not in await _bs.bookable_staff(db, org):
+        raise HTTPException(422, "That staff member can't take bookings here. Please pick another")
+
+
 @router.get("/appointment/{slug}/slots")
 async def appointment_slots(slug: str, date: str, response: Response, employee_id: Optional[str] = None,
                         location_id: Optional[str] = None, service_id: Optional[str] = None,
@@ -1623,6 +1629,7 @@ async def appointment_slots(slug: str, date: str, response: Response, employee_i
         day = datetime.fromisoformat(date).date()
     except ValueError:
         raise HTTPException(400, "Bad date")
+    await _require_bookable_person(db, org, employee_id)
 
     ans = await _slots_for_day(db, org, day, location_id=location_id, employee_id=employee_id,
                                service_id=service_id, pick_staff=True)
@@ -1646,6 +1653,7 @@ async def appointment_days(slug: str, response: Response, start: Optional[str] =
     # Same rationale as /slots: the calendar reflects the whole shop's live
     # appointments, so it is never cached/shared. Indexed reads keep it cheap.
     response.headers["Cache-Control"] = "no-store"
+    await _require_bookable_person(db, org, employee_id)
     location = await _resolve_location(db, org, location_id)
     now = _local_now(_location_tz(location, org))
     try:
@@ -1664,7 +1672,7 @@ async def appointment_days(slug: str, response: Response, start: Optional[str] =
         if d < now.date() or d > horizon:
             out.append({"date": d.isoformat(), "open": False, "free": 0})
             continue
-        busy = await _busy_windows(db, org, location, d, employee_id)
+        busy = await _busy_windows(db, org, location, d, None)
         staff_busy = await _bs.auto_pick_busy(db, org, d, employee_id, service_id, pool)
         s = _day_slots(org, location, d, busy, dur, now, staff_busy)
         out.append({"date": d.isoformat(), "open": bool(s), "free": len(s or [])})
@@ -1700,6 +1708,7 @@ async def create_public_appointment(slug: str, data: PublicAppointmentIn, reques
         raise HTTPException(404, "Online appointment is disabled")
     if not data.name.strip():
         raise HTTPException(400, "Name is required")
+    await _require_bookable_person(db, org, data.employee_id)
     try:
         start = datetime.fromisoformat(f"{data.date}T{data.time}")
     except ValueError:
@@ -1759,14 +1768,9 @@ async def create_public_appointment(slug: str, data: PublicAppointmentIn, reques
     # an employee is never double-booked, even when the org allows multiple
     # concurrent appointments across different staff/resources. (Unassigned
     # appointments are only bounded by location capacity, checked below.)
-    if emp_id:
-        others = (await db.execute(select(Appointment).where(
-            Appointment.org_id == org.id, Appointment.employee_id == emp_id,
-            Appointment.status == "booked"))).scalars().all()
-        for o in others:
-            o_end = o.scheduled_for + timedelta(minutes=o.duration_min or 60)
-            if start < o_end and o.scheduled_for < end:
-                raise HTTPException(409, "That time slot was just taken — please pick another")
+    # Same rule as the slot list (booking_slots.employee_busy): any location, booked or confirmed.
+    if emp_id and await _bs.employee_clash(db, org.id, emp_id, start, end):
+        raise HTTPException(409, "That time slot was just taken — please pick another")
 
     # location-level capacity: when double-appointment is off, the location itself
     # can only hold one appointment per overlapping window

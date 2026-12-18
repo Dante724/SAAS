@@ -12,7 +12,7 @@ import { btnGhost, btnPrimary } from "../invoices/billing";
 import { fmtDay, fmtServerTime } from "../../lib/serverTime";
 import { balanceView } from "../../lib/balance";
 import { alertDialog, confirmDialog, promptDialog, selectDialog } from "../../lib/dialog";
-import { isoMonth } from "../../lib/localDate";
+import { isoDate, isoMonth } from "../../lib/localDate";
 import { shopToday, useShopClock } from "../../lib/shopTime";
 import { useMe, hasFeature, PAYROLL_PERMS } from "../../context/Me";
 import CashPanel from "../cash/CashPanel";
@@ -87,7 +87,7 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
   const [runBusy, setRunBusy] = useState(false);
   const [month, setMonth] = useState<string>(() => isoMonth());
   // "The month is over" goes by the shop's clock (the browser's until the shop's timezone loads).
-  const { tz: shopTz } = useShopClock();
+  const { tz: shopTz, failed: shopClockFailed } = useShopClock();
   const shopMonth = shopTz ? shopToday(shopTz).slice(0, 7) : isoMonth();
   const [pack, setPack] = useState<any>(null);
   const [pnl, setPnl] = useState<any>(null);
@@ -98,14 +98,23 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
   useEffect(() => { setFinPage(1); }, [tab]);
   const balPages = Math.max(1, Math.ceil((balances?.length ?? 0) / INV_PAGE_SIZE));
   const pageBal = (balances || []).slice((Math.min(finPage, balPages) - 1) * INV_PAGE_SIZE, Math.min(finPage, balPages) * INV_PAGE_SIZE);
-  const isoLocal = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  const [pFrom, setPFrom] = useState(() => isoLocal(new Date(new Date().getFullYear(), new Date().getMonth(), 1)));
-  const [pTo, setPTo] = useState(() => isoLocal(new Date()));
+  // QA 2026-12-18 M2: Profit & loss opens on this month so far on the shop's clock (the browser's
+  // only if the shop's timezone can't be loaded), as soon as that clock is known. When Overview's
+  // period from the server arrives and differs, it moves to that, unless dates were picked.
+  const [pFromPick, setPFrom] = useState("");
+  const [pToPick, setPTo] = useState("");
+  const shopNow = shopTz ? shopToday(shopTz) : isoDate();
+  const pFrom = pFromPick || fin?.profit_period?.date_from || `${shopNow.slice(0, 7)}-01`;
+  const pTo = pToPick || fin?.profit_period?.date_to || shopNow;
+  const pnlDefaultsReady = !!fin?.profit_period || !!shopTz || shopClockFailed;
+  const pnlLoaded = useRef<string | null>(null);   // the range last asked for; a newer ask wins
   const cur = (n?: number) => money(n, undefined, true);   // same formatter as Overview
   async function loadPnl() {
+    const range = `date_from=${pFrom}&date_to=${pTo}`;
+    pnlLoaded.current = range;
     setPnlBusy(true);
-    try { setPnl(await api.get<any>(`/finance/pnl?date_from=${pFrom}&date_to=${pTo}`)); }
-    catch { setPnl(null); } finally { setPnlBusy(false); }
+    try { const r = await api.get<any>(`/finance/pnl?${range}`); if (pnlLoaded.current === range) setPnl(r); }
+    catch { if (pnlLoaded.current === range) setPnl(null); } finally { if (pnlLoaded.current === range) setPnlBusy(false); }
   }
   const loadRuns = () => api.get<{ items: any[] }>("/payroll/runs").then((r) => setRuns(r.items || [])).catch(() => setRuns([]));
   // Refs block a second click that lands before React re-renders the disabled button.
@@ -200,11 +209,17 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
     api.get<any>("/regions/pack").then(setPack).catch(() => setPack(null));
   }, []);
   useEffect(() => {
-    if (tab === "pnl" && !pnl) loadPnl();
     if (tab === "reconcile" && !recon) api.get<{ items: any[]; count: number }>("/finance/reconciliation").then(setRecon).catch(() => setRecon({ items: [], count: 0 }));
     if (tab === "balances" && !balances) api.get<{ items: Balance[] }>("/cash/balances").then((r) => setBalances(r.items || [])).catch(() => setBalances([]));
     if (tab === "payroll" && !runs && tabIds.includes("payroll")) loadRuns();
   }, [tab]);
+  // Profit & loss on its default dates: first load, and again only if those dates move (Overview's
+  // period arriving and differing) while none were picked.
+  const pnlDefaultRange = pFromPick || pToPick ? null : `date_from=${pFrom}&date_to=${pTo}`;
+  useEffect(() => {
+    if (tab !== "pnl" || !pnlDefaultsReady) return;
+    if (pnlLoaded.current === null || (pnlDefaultRange && pnlDefaultRange !== pnlLoaded.current)) loadPnl();
+  }, [tab, pnlDefaultsReady, pnlDefaultRange]);
 
   const accounts: Account[] = cash?.accounts || [];
   const unconverted: Unconverted[] = cash?.unconverted || [];
