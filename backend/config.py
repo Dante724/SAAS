@@ -43,7 +43,9 @@ def _is_temp_dir(path: str) -> bool:
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    # hide_input_in_errors: a refused config must never echo its input (SECRET_KEY and the other
+    # keys) into the startup error or logs; the messages below say what to fix.
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
 
     # -- Core --
     APP_NAME: str = "Tekly"
