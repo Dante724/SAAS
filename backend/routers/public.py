@@ -1664,7 +1664,7 @@ async def appointment_days(slug: str, response: Response, start: Optional[str] =
         if d < now.date() or d > horizon:
             out.append({"date": d.isoformat(), "open": False, "free": 0})
             continue
-        busy = await _busy_windows(db, org, location, d, employee_id)
+        busy = await _busy_windows(db, org, location, d, None)
         staff_busy = await _bs.auto_pick_busy(db, org, d, employee_id, service_id, pool)
         s = _day_slots(org, location, d, busy, dur, now, staff_busy)
         out.append({"date": d.isoformat(), "open": bool(s), "free": len(s or [])})
@@ -1759,14 +1759,9 @@ async def create_public_appointment(slug: str, data: PublicAppointmentIn, reques
     # an employee is never double-booked, even when the org allows multiple
     # concurrent appointments across different staff/resources. (Unassigned
     # appointments are only bounded by location capacity, checked below.)
-    if emp_id:
-        others = (await db.execute(select(Appointment).where(
-            Appointment.org_id == org.id, Appointment.employee_id == emp_id,
-            Appointment.status == "booked"))).scalars().all()
-        for o in others:
-            o_end = o.scheduled_for + timedelta(minutes=o.duration_min or 60)
-            if start < o_end and o.scheduled_for < end:
-                raise HTTPException(409, "That time slot was just taken — please pick another")
+    # Same rule as the slot list (booking_slots.employee_busy): any location, booked or confirmed.
+    if emp_id and await _bs.employee_clash(db, org.id, emp_id, start, end):
+        raise HTTPException(409, "That time slot was just taken — please pick another")
 
     # location-level capacity: when double-appointment is off, the location itself
     # can only hold one appointment per overlapping window

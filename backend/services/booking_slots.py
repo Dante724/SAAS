@@ -90,8 +90,9 @@ async def busy_windows(db, org, location, day, employee_id):
 
 
 def slot_is_free(cur, slot_end, busy, allow_multiple):
-    """When multiple appointments per slot are allowed the window is never 'full'
-    (capacity is unbounded); otherwise any overlap makes it busy."""
+    """Whether [cur, slot_end) is free of `busy`. `allow_multiple` is the shop-wide rule: when the
+    location takes several appointments at a time it is never 'full'. A person is never
+    double-booked, so per-person windows are always checked with allow_multiple=False."""
     if allow_multiple:
         return True
     return not any(cur < be and bs < slot_end for bs, be in busy)
@@ -100,8 +101,10 @@ def slot_is_free(cur, slot_end, busy, allow_multiple):
 def day_slots(org, location, day, busy, dur, now, staff_busy=None):
     """List of 'HH:MM' start times bookable on `day` for a job of `dur` mins.
 
-    `staff_busy` (staff id -> their busy windows) is given when the booking picks a staff member
-    itself: a time is then offered only while at least one of them is free for all of it."""
+    `busy` is the location's busy windows (they only count when the shop takes one appointment at
+    a time). `staff_busy` (staff id -> their busy windows) is given when the booking is for a person:
+    the one the customer chose, or the pool the booking picks from itself. A time is then offered
+    only while at least one of them is free for all of it — the same rule the booking checks."""
     win = day_window(location, day)
     if win is None:
         return None  # closed
@@ -154,8 +157,9 @@ async def slots_for_day(db, org, day: date, *, location_id: Optional[str] = None
         return out
     dur = duration_min or await service_duration(db, org, service_id)
     out["duration_min"] = dur
-    busy = await busy_windows(db, org, location, day, employee_id)
-    staff_busy = await auto_pick_busy(db, org, day, employee_id, service_id) if pick_staff else None
+    busy = await busy_windows(db, org, location, day, None)
+    staff_busy = (await auto_pick_busy(db, org, day, employee_id, service_id)
+                  if pick_staff or employee_id else None)
     slots = day_slots(org, location, day, busy, dur, now, staff_busy)
     if slots is None:
         out["reason"] = "closed"
@@ -216,10 +220,13 @@ async def bookable_staff(db, org, service_id: Optional[str] = None) -> list:
 
 async def auto_pick_busy(db, org, day: date, employee_id: Optional[str], service_id: Optional[str],
                          pool: Optional[list] = None):
-    """Busy windows per bookable staff member when the booking will pick one itself (the customer
-    chose no one and the shop assigns appointments to staff), else None (no per-staff limit).
-    `pool` is `bookable_staff`, when the caller already has it (the calendar asks for many days)."""
-    if employee_id or not getattr(org, "book_show_employee_step", True):
+    """Busy windows of the person the booking will go to: {employee_id: windows} when one was
+    chosen, else one entry per bookable staff member when the booking picks one itself (the shop
+    assigns appointments to staff), else None (no per-staff limit). `pool` is `bookable_staff`,
+    when the caller already has it (the calendar asks for many days)."""
+    if employee_id:
+        return await employee_busy(db, org.id, day, [employee_id])
+    if not getattr(org, "book_show_employee_step", True):
         return None
     if pool is None:
         pool = await bookable_staff(db, org, service_id)
