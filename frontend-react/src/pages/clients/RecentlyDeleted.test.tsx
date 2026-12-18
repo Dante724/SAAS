@@ -86,7 +86,7 @@ describe("Contacts › Recently deleted", () => {
     render(<MemoryRouter><ClientsHub /></MemoryRouter>);
     await screen.findByText("Ada");
     await userEvent.click(screen.getByRole("button", { name: /Recently deleted/ }));
-    expect((await screen.findByTestId("deleted-denied")).textContent).toContain("Delete and merge clients");
+    expect((await screen.findByTestId("deleted-denied")).textContent).toContain("Delete and merge contacts");
     expect(calls.some((c) => c.url.includes("/clients/recently-deleted"))).toBe(false);
   });
 });

@@ -12,7 +12,7 @@ const labels = (html: string) => sections(parse(html)).map((s) => s.getAttribute
 
 describe("sections", () => {
   it("finds the page's sections, inside the receipt's wrapper too", () => {
-    expect(labels(invoice)).toEqual(["Header", "Client", "Line items", "Totals", "Terms & notes"]);
+    expect(labels(invoice)).toEqual(["Header", "Customer", "Line items", "Totals", "Terms & notes"]);
     const r = parse(receipt);
     expect(contentRoot(r.body).tagName).toBe("DIV");
     expect(sections(r).map((s) => s.tagName)).toEqual(["P", "P", "P", "TABLE", "TABLE", "P"]);
@@ -35,7 +35,7 @@ describe("click-to-edit", () => {
   });
   it("Move up / Move down swap sections and round-trip", () => {
     const moved = moveSection(invoice, 4, -1);
-    expect(labels(moved)).toEqual(["Header", "Client", "Line items", "Terms & notes", "Totals"]);
+    expect(labels(moved)).toEqual(["Header", "Customer", "Line items", "Terms & notes", "Totals"]);
     expect(sameTemplate(moveSection(moved, 3, 1), invoice)).toBe(true);
     expect(moveSection(invoice, 0, -1)).toBe(invoice);                 // nothing above the first: unchanged
   });

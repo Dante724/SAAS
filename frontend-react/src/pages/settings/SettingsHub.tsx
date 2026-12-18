@@ -84,7 +84,7 @@ const OPT_LABELS: Record<string, string> = {
   status_change: "Status changes", status_changed: "Status changes", order_created: "Order created", order_closed: "Order closed",
   payment_received: "Payment received", appointment_created: "Appointment booked", created: "Created", closed: "Closed", reminder: "Reminder",
   sms: "SMS",
-  order: "Orders", client: "Clients", lead: "Inquiries", appointment: "Appointments", invoice: "Invoices",
+  order: "Orders", client: "Contacts", lead: "Inquiries", appointment: "Appointments", invoice: "Invoices",
   email: "Email", push: "In-app / push", chat: "Chat",
   estimate: "Estimate", receipt: "Receipt", work_order: "Work order", label: "Label", other: "Other",
   a4: "A4", letter: "Letter", product: "Products", asset: "Assets", location: "One location", company: "Whole company",
@@ -371,7 +371,7 @@ export default function SettingsHub() {
   const [rebuilding, setRebuilding] = useState(false);
   async function rebuildBalances() {
     setRebuilding(true);
-    try { const r = await api.post<any>("/staff/ledger/rebuild", {}); flash(`Balances rebuilt${r?.clients != null ? ` · ${r.clients} clients` : ""}`); }
+    try { const r = await api.post<any>("/staff/ledger/rebuild", {}); flash(`Balances rebuilt${r?.clients != null ? ` · ${r.clients} contacts` : ""}`); }
     catch (e: any) { flash(`Failed: ${e.message}`); } finally { setRebuilding(false); }
   }
 
@@ -719,7 +719,7 @@ function NotificationsSettings({ fixedView, rules, templates, automations, reloa
 
       {/* External / Internal / Automations */}
       {!fixedView && <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1">
-        {([["external", "External (clients)"], ["internal", "Internal (staff)"], ["automations", "Automations"]] as const).map(([v, label]) => (
+        {([["external", "External (customers)"], ["internal", "Internal (staff)"], ["automations", "Automations"]] as const).map(([v, label]) => (
           <button key={v} onClick={() => setView(v)}
             className={"px-4 py-1.5 rounded-lg text-xs font-semibold transition-colors " + (view === v ? "bg-white text-ink-primary shadow-clay-sm" : "text-ink-tertiary hover:text-ink-secondary")}>
             {label}
@@ -760,14 +760,14 @@ function NotificationsSettings({ fixedView, rules, templates, automations, reloa
             <p className="px-3.5 pt-3 text-[11px] text-ink-tertiary">
               {isInternal
                 ? "Keep your team informed — the assigned technician and the order's manager get these."
-                : "Clients receive notifications only if they've given consent (set per contact, or defaulted in Settings › General)."}
+                : "Customers receive notifications only if they've given consent (set per contact, or defaulted in Settings › General)."}
             </p>
             <SecTable rows={eventRules} onRowClick={(r) => setRuleEdit(r)} onDelete={delRule} cols={ruleCols} />
           </SectionCard>
 
           {remindersAllowed && (
             <SectionCard title="Reminders" count={reminderRules.length} onAdd={() => setRuleEdit({ __reminder: true })}>
-              <p className="px-3.5 pt-3 text-[11px] text-ink-tertiary">Remind clients ahead of a scheduled appointment.</p>
+              <p className="px-3.5 pt-3 text-[11px] text-ink-tertiary">Remind customers ahead of a scheduled appointment.</p>
               <SecTable rows={reminderRules} onRowClick={(r) => setRuleEdit(r)} onDelete={delRule}
                 cols={[["Before", (r) => `${r.reminder_offset_min || 0} min`], ["Send via", (r) => String(r.channel || "—").toUpperCase()], ["Template", (r) => tplName(r.template_id)], ["Location", (r) => (r.location_id ? "Selected" : "All")], ["Status", (r) => (r?.active ? "Active" : "Off")]]} />
             </SectionCard>
@@ -929,7 +929,7 @@ function NotifRuleDrawer({ module, internal, recordType, forceReminder, rule, te
               </TeklySelect></div>
           )}
           <ToggleRow label="Only send during working hours" on={f.working_hours_only} onToggle={() => set("working_hours_only", !f.working_hours_only)} />
-          {!internal && <ToggleRow label="Try the client's latest chat first" on={f.chat_first} onToggle={() => set("chat_first", !f.chat_first)} />}
+          {!internal && <ToggleRow label="Try the customer's latest chat first" on={f.chat_first} onToggle={() => set("chat_first", !f.chat_first)} />}
           <ToggleRow label="Active" on={f.active} onToggle={() => set("active", !f.active)} />
         </div>
         <div className="px-5 py-4 border-t border-slate-200 flex items-center gap-2">
@@ -1289,7 +1289,7 @@ function IntegrationsHub({ data, goSection, reload, pro = { accounting: true, ap
         badge: keyBadge("twilio"), action: keyAction("twilio") },
       { name: "Calls / VoIP", desc: "Click-to-call and an inbound-call feed through your Twilio account.",
         badge: telOn ? { text: telProv === "simulated" ? "Practice mode" : telProv === "twilio" && data.tel?.twilio?.test_mode ? "Twilio: test mode" : `Live: ${telProv}`, tone: "on" } : { text: "Off", tone: "off" }, hint: telOn ? undefined : "Set up below in Calls & telephony" },
-      { name: "Chat inbox (Messenger / Instagram / WhatsApp)", desc: "Meta channels land in one inbox, linked to clients & jobs.",
+      { name: "Chat inbox (Messenger / Instagram / WhatsApp)", desc: "Meta channels land in one inbox, linked to contacts & jobs.",
         badge: keyBadge("meta"), action: keyAction("meta") } ] },
     { group: "E-commerce", cards: [
       { name: "Shopify / WooCommerce", desc: "Sync products, orders and customers from your store.",
@@ -2604,8 +2604,8 @@ function CloseRules({ type, onChanged, inline }: { type: any; onChanged?: () => 
 type FormGroup = "order" | "client" | "device" | "product" | "lead";
 const FORM_GROUPS: { id: FormGroup; label: string; icon: string; note: string }[] = [
   { id: "order", label: "Work orders and estimates", icon: "build", note: "" },
-  { id: "client", label: "Clients", icon: "person", note: "Used when you add or edit a client, at the desk or on Tekly Go." },
-  { id: "device", label: "Devices", icon: "devices", note: "Used for every device or asset a client brings in." },
+  { id: "client", label: "Contacts", icon: "person", note: "Used when you add or edit a contact, at the desk or on Tekly Go." },
+  { id: "device", label: "Devices", icon: "devices", note: "Used for every device or asset a customer brings in." },
   { id: "product", label: "Products", icon: "inventory_2", note: "Used when you add or edit a product in Inventory." },
   { id: "lead", label: "Inquiries", icon: "mail", note: "Used for walk-ins, calls and web inquiries before they become jobs." },
 ];

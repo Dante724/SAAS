@@ -44,6 +44,6 @@ describe("ClientDrawer portal link", () => {
     open();
     const b = await screen.findByRole("button", { name: "Copy portal link" });
     expect(b).toBeDisabled();
-    expect(b.getAttribute("title")).toMatch(/View the client info/);
+    expect(b.getAttribute("title")).toMatch(/View the contact info/);
   });
 });

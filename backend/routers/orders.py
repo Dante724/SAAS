@@ -3803,7 +3803,7 @@ async def _notify_order_customer(order_id: str, data: NotifyIn, db: AsyncSession
     if channel_consented(client, data.channel):
         log.status = "scheduled"
     else:
-        log.status, log.error = "skipped", f"No client consent for {data.channel}"
+        log.status, log.error = "skipped", f"No customer consent for {data.channel}"
     db.add(log)
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "order", o.id, f"{data.channel.upper()} message to customer")

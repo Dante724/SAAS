@@ -289,7 +289,7 @@ async def sell(db: AsyncSession, *, org_id: str, actor: Employee, plan_id: str, 
     client = (await db.execute(select(Client).where(
         Client.id == client_id, Client.org_id == org_id))).scalar_one_or_none()
     if not client:
-        raise HTTPException(404, "Client not found")
+        raise HTTPException(404, "Contact not found")
     device = None
     if device_id:
         device = (await db.execute(select(Device).where(
@@ -297,7 +297,7 @@ async def sell(db: AsyncSession, *, org_id: str, actor: Employee, plan_id: str, 
         if not device:
             raise HTTPException(404, "Asset not found")
         if device.client_id and device.client_id != client_id:
-            raise HTTPException(409, "That asset belongs to another client")
+            raise HTTPException(409, "That asset belongs to another customer")
         if not eligible(plan, device):
             raise HTTPException(409, f"{plan.name} isn't for this kind of asset")
         if any(m.plan_id == plan.id for m in await live_on_device(db, org_id, device.id)):
@@ -858,9 +858,9 @@ async def tell_client(db: AsyncSession, org_id: str, client: Client, key: str, s
                           send_at=now_utc())
     db.add(row)
     if not recipient:
-        row.status, row.error = "skipped", "Client has no phone or email on file"
+        row.status, row.error = "skipped", "Customer has no phone or email on file"
     elif not channel_consented(client, channel):
-        row.status, row.error = "skipped", f"No client consent for {channel}"
+        row.status, row.error = "skipped", f"No customer consent for {channel}"
     else:
         try:
             res = await _send(db, org_id, channel, recipient=recipient, subject=subject, body=body)

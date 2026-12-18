@@ -653,7 +653,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
               <div><label className={lbl}>Device / model</label><div className="glass-input w-full px-3 py-2 rounded-xl text-ink-primary text-xs font-semibold">{[p.brand, p.model].filter(Boolean).join(" ") || "—"}</div></div>
               <div className="grid grid-cols-2 gap-3">
                 <div><label className={lbl}>Serial / IMEI</label><div className="glass-input w-full px-3 py-2 rounded-xl font-mono text-[11px]">{p.imei || p.serial || "—"}</div></div>
-                <div><label className={lbl}>Ownership</label><div className="glass-input w-full px-3 py-2 rounded-xl text-xs font-semibold">{sentence(p.owner_type || "client")}</div></div>
+                <div><label className={lbl}>Ownership</label><div className="glass-input w-full px-3 py-2 rounded-xl text-xs font-semibold">{p.owner_type && p.owner_type !== "client" ? sentence(p.owner_type) : "Customer"}</div></div>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div><label className={lbl}>Condition</label><div className="glass-input w-full px-3 py-2 rounded-xl text-xs">{p.condition || "—"}</div></div>

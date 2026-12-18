@@ -345,7 +345,7 @@ async def _rep_work_orders_created(db, org, df, dt, **kw):
     rows = (await db.execute(_q
         .options(selectinload(Order.client), selectinload(Order.assigned_to))
         .order_by(Order.created_at.desc()))).scalars().all()
-    cols = ["Order #", "Created", "Client", "Status", "Technician", "Total"]
+    cols = ["Order #", "Created", "Customer", "Status", "Technician", "Total"]
     data = [[o.order_number, _local(o.created_at, kw),
              o.client.name if o.client else "—", o.status,
              o.assigned_to.name if o.assigned_to else "—", q2(o.total or 0)] for o in rows]
@@ -360,7 +360,7 @@ async def _rep_work_orders_closed(db, org, df, dt, **kw):
     rows = (await db.execute(_q
         .options(selectinload(Order.client), selectinload(Order.assigned_to))
         .order_by(Order.closed_at.desc()))).scalars().all()
-    cols = ["Order #", "Closed", "Client", "Technician", "Total"]
+    cols = ["Order #", "Closed", "Customer", "Technician", "Total"]
     data = [[o.order_number, _local(o.closed_at, kw),
              o.client.name if o.client else "—",
              o.assigned_to.name if o.assigned_to else "—", q2(o.total or 0)] for o in rows]
@@ -389,7 +389,7 @@ async def _rep_lead_source_revenue(db, org, df, dt, **kw):
                  money_rules.money_in_payment()).group_by(src))
     paid = dict((await db.execute(pq)).all())
     keys = sorted(set(new_clients) | set(orders) | set(paid), key=lambda k: -float(paid.get(k, 0) or 0))
-    cols = ["Lead source", "New clients", "Work orders", "Order value", "Paid", "Avg paid / new client"]
+    cols = ["Lead source", "New customers", "Work orders", "Order value", "Paid", "Avg paid / new customer"]
     data = []
     for k in keys:
         n_new = new_clients.get(k, 0)
@@ -423,7 +423,7 @@ async def _rep_dropped_jobs(db, org, df, dt, **kw):
     """Dropped jobs: one row per job dropped in the period — what was paid, what was
     written off, and the profit after costs, tax and commission (services/profit)."""
     from backend.services.profit import closed_jobs_query, dropped_keys, job_figures
-    cols = ["Job #", "Dropped", "Client", "Technician", "Type", "Status", "Reason", "Job total",
+    cols = ["Job #", "Dropped", "Customer", "Technician", "Type", "Status", "Reason", "Job total",
             "Paid and kept (incl. tax)", "Written off", "Tax", "Parts cost", "Labour cost", "Commission", "Profit"]
     dropped = await dropped_keys(db, org)
     if kw.get("status"):
@@ -470,7 +470,7 @@ async def _earned_with_profit(db, org, df, dt, kw):
 async def _rep_lost_money_jobs(db, org, df, dt, **kw):
     """Jobs that lost money: earned in the period, profit below zero, biggest loss first."""
     from backend.models import WorkOrderType
-    cols = ["Order #", "Closed", "Client", "Type", "Price", "Parts cost", "Labour cost", "Commission", "Profit"]
+    cols = ["Order #", "Closed", "Customer", "Type", "Price", "Parts cost", "Labour cost", "Commission", "Profit"]
     orders, figs = await _earned_with_profit(db, org, df, dt, kw)
     losers = [o for o in orders if figs[o.id]["profit"] < 0]
     if not losers:

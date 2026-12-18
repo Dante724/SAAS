@@ -31,7 +31,7 @@ export type ApiKey = {
 // What a key can be limited to (services/apikeys.py RESOURCES). Webhooks is never part of
 // "Read only" / "Read and write": it has to be picked here on its own.
 export const RESOURCES: [string, string][] = [
-  ["inquiries", "Inquiries"], ["contacts", "Customers"], ["orders", "Jobs"], ["estimates", "Estimates"],
+  ["inquiries", "Inquiries"], ["contacts", "Contacts"], ["orders", "Jobs"], ["estimates", "Estimates"],
   ["products", "Products"], ["services", "Services"], ["bundles", "Bundles"], ["tags", "Tags"],
   ["appointments", "Appointments"], ["invoices", "Invoices"], ["credit_notes", "Credit notes"],
   ["time_entries", "Time entries"], ["locations", "Locations"], ["employees", "Staff directory"],

@@ -196,7 +196,7 @@ async def update_appointment(
             when = b.scheduled_for.strftime("%b %d %H:%M") if b.scheduled_for else ""
             await notify(db, org_id=current.org_id, employee_id=b.employee_id,
                          kind="appointment.cancelled", title="Appointment cancelled",
-                         body=f"{b.client_name or 'Client'} · {when}".strip(" ·"),
+                         body=f"{b.client_name or 'Customer'} · {when}".strip(" ·"),
                          deep_link="/tech#/dashboard")
         except Exception:
             pass

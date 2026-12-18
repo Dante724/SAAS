@@ -212,7 +212,7 @@ async def fleet_detail(
         Client.id == client_id, Client.org_id == current.org_id))).scalar_one_or_none()
     if not cl:
         from fastapi import HTTPException
-        raise HTTPException(404, "Client not found")
+        raise HTTPException(404, "Contact not found")
     terminal = await _terminal_keys(db, current.org_id)
     devices = (await db.execute(select(Device).where(Device.client_id == client_id))).scalars().all()
 
@@ -331,7 +331,7 @@ async def fleet_statement(
         Client.id == client_id, Client.org_id == current.org_id))).scalar_one_or_none()
     if not cl:
         from fastapi import HTTPException
-        raise HTTPException(404, "Client not found")
+        raise HTTPException(404, "Contact not found")
     start, _end, tz = await _shop_window(db, current.org_id, days)
     terminal = await _terminal_keys(db, current.org_id)
     devices = {d.id: d for d in (await db.execute(select(Device).where(

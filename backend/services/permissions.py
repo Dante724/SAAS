@@ -10,7 +10,7 @@ before (see make_explicit), so existing roles don't change.
 # module -> [(code, label), ...]. Codes are stable; labels are for the UI.
 CATALOG = {
     "General": [
-        ("can_make_client_payments", "Make payments due to client's balance"),
+        ("can_make_client_payments", "Make payments from the customer's balance"),
         ("can_view_purchase_price", "View the purchase price of products"),
         ("can_set_discount", "Give discounts (jobs, the till, coupons)"),
         ("can_set_discount_type", "Set the discount type"),
@@ -33,7 +33,7 @@ CATALOG = {
         ("can_delete_tickets", "Delete tickets"),
         ("can_assign_staff", "Assign managers and technicians"),
         ("can_create_clients", "Create and edit contacts (incl. from outbound calls)"),
-        ("can_view_client_info", "View the client info"),
+        ("can_view_client_info", "View the contact info"),
         ("can_view_asset_info", "View the asset info"),
         ("can_view_item_prices", "View prices of labors, services, products"),
         ("can_view_invoices_tab", "View the Invoices and payments tab"),
@@ -150,8 +150,8 @@ CATALOG = {
     # (rbac._validate rejected them), plus reports/client-data codes.
     "Reports & data": [
         ("can_view_reports", "Run and export reports (incl. custom reports)"),
-        ("can_export_clients", "Export the client list"),
-        ("can_delete_clients", "Delete and merge clients"),
+        ("can_export_clients", "Export the contact list"),
+        ("can_delete_clients", "Delete and merge contacts"),
         ("can_export_whole_shop", "Export all shop data"),        # PR E enforces it (al1a1 stored it)
     ],
     "Administration": [
@@ -160,7 +160,7 @@ CATALOG = {
         ("can_manage_staff", "Manage staff schedules and resources"),
         ("can_delete_orders", "Delete and archive work orders"),
         ("can_recommend", "Create recommendations on work orders"),
-        ("can_publish_recommend", "Send recommendations to clients"),
+        ("can_publish_recommend", "Send recommendations to customers"),
         ("can_approve_rec_for_customer", "Approve recommendations on the customer's behalf (by phone)"),
         ("can_reply_customer", "Reply to customers from the inbox"),
     ],

@@ -62,7 +62,7 @@ async def gdpr_export(
     cl = (await db.execute(select(Client).where(
         Client.id == client_id, Client.org_id == current.org_id))).scalar_one_or_none()
     if not cl:
-        raise HTTPException(404, "Client not found")
+        raise HTTPException(404, "Contact not found")
     from backend.models import (Appointment, Call, ChatMessage, ChatThread, Feedback, InboxMessage,
                                 InboxThread, Invoice, Lead, LoyaltyLedger, NotificationLog, Payment)
     devices = (await db.execute(select(Device).where(Device.client_id == client_id))).scalars().all()
@@ -171,7 +171,7 @@ async def gdpr_erase(
         # P2-14: a deleted contact may still have a copy in "Recently deleted". Erasure purges it
         # (another shop's copy, like another shop's contact, is "not found").
         if not await recently_deleted.has_copy(db, current.org_id, client_id):
-            raise HTTPException(404, "Client not found")
+            raise HTTPException(404, "Contact not found")
         await recently_deleted.purge_for(db, current.org_id, client_id)
         # its tags still name the deleted contact: they go too (nothing else is left to erase)
         from sqlalchemy import delete as _delete
@@ -330,7 +330,7 @@ async def set_consent(
     cl = (await db.execute(select(Client).where(
         Client.id == client_id, Client.org_id == current.org_id))).scalar_one_or_none()
     if not cl:
-        raise HTTPException(404, "Client not found")
+        raise HTTPException(404, "Contact not found")
     # keep the live flag and the permanent log in sync
     if data.channel == "email" and hasattr(cl, "consent_email"):
         cl.consent_email = data.granted

@@ -77,7 +77,7 @@ SOURCES: dict[str, dict] = {
         },
     },
     "clients": {
-        "label": "Clients", "model": Client, "date_field": "created_at", "has_location": False,
+        "label": "Contacts", "model": Client, "date_field": "created_at", "has_location": False,
         "fields": {
             "name": _f("Name", "text"), "client_type": _f("Type", "text"),
             "phone": _f("Phone", "text", "contact"), "email": _f("Email", "text", "contact"),

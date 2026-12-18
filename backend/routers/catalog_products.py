@@ -611,12 +611,15 @@ async def bulk_products(data: BulkProductsIn, db: AsyncSession = Depends(get_db)
 # ── Excel export / import ────────────────────────────────────────────────────
 # MPN (opa) goes last so existing sheets keep their column positions; import matches by header.
 _COLS = ["Code", "SKU", "Barcode", "Name", "Category", "UoM", "Cost price",
-         "Sell price", "Min stock", "Client warranty (days)", "Serialized", "MPN"]
+         "Sell price", "Min stock", "Customer warranty (days)", "Serialized", "MPN"]
 
+
+# Old header -> current header, so sheets exported before a rename still import.
+_OLD_COLS = {"Client warranty (days)": "Customer warranty (days)"}
 
 _FIELD_COL = {"code": "Code", "sku": "SKU", "barcode": "Barcode", "category_id": "Category", "uom": "UoM",
               "cost_price": "Cost price", "sell_price": "Sell price", "min_stock": "Min stock",
-              "warranty_days": "Client warranty (days)", "serialized": "Serialized"}
+              "warranty_days": "Customer warranty (days)", "serialized": "Serialized"}
 
 
 class ProductExportIn(BaseModel):
@@ -715,6 +718,9 @@ async def import_products(file: UploadFile = File(...), db: AsyncSession = Depen
     first = sheet[0][1] if sheet and sheet[0][0] == 1 else ()       # the header is row 1
     header = [str(v).strip() if v is not None else "" for v in first]
     idx = {name: header.index(name) for name in _COLS if name in header}
+    for old, new in _OLD_COLS.items():      # a sheet exported before a column was renamed
+        if new not in idx and old in header:
+            idx[new] = header.index(old)
     if "Name" not in idx:
         raise HTTPException(400, "Import file must have a 'Name' column")
     created = updated = 0
@@ -748,7 +754,7 @@ async def import_products(file: UploadFile = File(...), db: AsyncSession = Depen
                           cost_price=_num(g("Cost price"), "Cost price"),
                           sell_price=_num(g("Sell price"), "Sell price"),
                           min_stock=_num(g("Min stock"), "Min stock", integer=True),
-                          warranty_days=_num(g("Client warranty (days)"), "Client warranty", integer=True),
+                          warranty_days=_num(g("Customer warranty (days)"), "Customer warranty", integer=True),
                           serialized=str(g("Serialized") or "no").strip().lower() in ("yes", "true", "1"))
             mpn = None
             if "MPN" in idx:          # an older sheet without the column leaves MPNs alone

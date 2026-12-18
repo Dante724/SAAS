@@ -752,7 +752,7 @@ LAYOUT_FORMS = {"order", "client", "device", "product", "lead"}
 
 # Built-in fields per form that the form actually renders and that can move / hide / be required.
 SYSTEM_FIELDS: dict[str, list[tuple[str, str]]] = {
-    "order": [("client", "Client"), ("asset", "Device / asset"), ("complaint", "Fault reported / complaint"),
+    "order": [("client", "Customer"), ("asset", "Device / asset"), ("complaint", "Fault reported / complaint"),
               ("priority", "Priority"), ("manager", "Manager"), ("assignee", "Technician"),
               ("scheduled_for", "Scheduled for")],
     # Name always comes first on these forms and is always required, so it isn't listed.

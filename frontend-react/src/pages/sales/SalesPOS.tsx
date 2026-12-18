@@ -481,18 +481,18 @@ export default function SalesPOS() {
             ) : (
               <div className="flex items-center gap-2">
                 <div className="relative flex-1"><M n="search" c="absolute left-3 top-1/2 -translate-y-1/2 text-ink-tertiary text-sm pointer-events-none" /><input value={clientQ} onChange={(e) => { setClientQ(e.target.value); setCOpen(true); }} onFocus={() => setCOpen(true)} onClick={() => setCOpen(true)}
-                    onKeyDown={(e) => { if (e.key === "Escape") setCOpen(false); }} autoComplete="off" disabled={locked} className={`${inputCls} pl-9`} placeholder="Attach client (optional)…" />
+                    onKeyDown={(e) => { if (e.key === "Escape") setCOpen(false); }} autoComplete="off" disabled={locked} className={`${inputCls} pl-9`} placeholder="Attach customer (optional)…" />
                   {cOpen && (<>
                     <div className="fixed inset-0 z-[9]" aria-hidden="true" onClick={() => setCOpen(false)} />
                     <div className="absolute z-10 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-clay-drawer p-1.5 max-h-72 overflow-y-auto">
-                      {!clientQ.trim() && clientResults.length > 0 && <div className="px-2.5 pt-1 pb-0.5 text-[11px] text-ink-tertiary">Recent clients</div>}
-                      {clientQ.trim() && clientResults.length === 0 && <div className="px-2.5 py-2 text-xs text-ink-tertiary">No client matches "{clientQ.trim()}"</div>}
+                      {!clientQ.trim() && clientResults.length > 0 && <div className="px-2.5 pt-1 pb-0.5 text-[11px] text-ink-tertiary">Recent contacts</div>}
+                      {clientQ.trim() && clientResults.length === 0 && <div className="px-2.5 py-2 text-xs text-ink-tertiary">No contact matches "{clientQ.trim()}"</div>}
                       {clientResults.map((r) => <button key={r.id} onClick={() => { setClient(r); setCOpen(false); }} className="flex items-center gap-2.5 w-full text-left px-2.5 py-2 rounded-lg hover:bg-slate-50 text-xs"><Avatar name={r.name} size={24} /><span className="font-semibold text-ink-primary truncate">{r.name}</span><span className="ml-auto text-ink-tertiary tabular-nums">{r.phone}</span></button>)}
-                      <button onClick={() => setNewClient(true)} className="flex items-center gap-2 w-full text-left px-2.5 py-2 rounded-lg hover:bg-slate-50 text-xs text-primary font-semibold border-t border-slate-100 mt-1"><M n="person_add" c="text-sm" />Create new client{clientQ.trim() ? ` "${clientQ.trim()}"` : ""}</button>
+                      <button onClick={() => setNewClient(true)} className="flex items-center gap-2 w-full text-left px-2.5 py-2 rounded-lg hover:bg-slate-50 text-xs text-primary font-semibold border-t border-slate-100 mt-1"><M n="person_add" c="text-sm" />New customer{clientQ.trim() ? ` "${clientQ.trim()}"` : ""}</button>
                     </div>
                   </>)}
                 </div>
-                <button aria-label="New client" onClick={() => setNewClient(true)} disabled={locked} title="New client" className="w-9 h-9 flex-shrink-0 rounded-lg bg-white text-ink-secondary border border-slate-200 flex items-center justify-center hover:bg-slate-50 hover:text-primary disabled:opacity-50"><M n="person_add" c="text-base" /></button>
+                <button aria-label="New customer" onClick={() => setNewClient(true)} disabled={locked} title="New customer" className="w-9 h-9 flex-shrink-0 rounded-lg bg-white text-ink-secondary border border-slate-200 flex items-center justify-center hover:bg-slate-50 hover:text-primary disabled:opacity-50"><M n="person_add" c="text-base" /></button>
               </div>
             )}
           </div>
@@ -570,7 +570,7 @@ export default function SalesPOS() {
                 {problem(problems.gift_card)}
                 <div className="flex items-center justify-between gap-3"><label htmlFor="pos-points" className="text-xs text-ink-secondary flex-shrink-0">Loyalty points</label><div className="w-36"><input id="pos-points" type="number" min={0} value={redeemPts} onChange={(e) => setRedeemPts(Math.max(0, Number(e.target.value) || 0))} disabled={!client} className={`${inputCls} text-right tabular-nums disabled:opacity-50`} /></div></div>
                 {problem(problems.loyalty)}
-                {!client && <p className="text-xs text-ink-tertiary">Attach a client to redeem loyalty points.</p>}
+                {!client && <p className="text-xs text-ink-tertiary">Attach a customer to redeem loyalty points.</p>}
               </div>
             )}
 
@@ -641,7 +641,7 @@ export default function SalesPOS() {
       {receiptFor && <ReceiptSheet saleId={receiptFor.id} change={receiptFor.change} paid={receiptFor.paid} onClose={() => setReceiptFor(null)} onFlash={flash} />}
       {returnFor && <ReturnSheet saleId={returnFor} accounts={allAccounts} onClose={() => setReturnFor(null)}
         onDone={(m) => { flash(m); setReturnFor(null); setRecentKey((k) => k + 1); loadProducts(); }} />}
-      {newClient && <NewClientDrawer prefillName={clientQ.trim()} onClose={() => setNewClient(false)} onCreated={(c) => { setClient(c); setNewClient(false); setClientQ(""); flash(`Client "${c.name}" created & attached`); }} />}
+      {newClient && <NewClientDrawer prefillName={clientQ.trim()} onClose={() => setNewClient(false)} onCreated={(c) => { setClient(c); setNewClient(false); setClientQ(""); flash(`Customer "${c.name}" added to the sale`); }} />}
     </Shell>
   );
 }

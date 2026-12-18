@@ -52,7 +52,7 @@ describe("Client drawer › Communications tab", () => {
   });
 });
 
-// Owner rule: grey, don't hide. Without "Delete and merge clients" the drawer's Delete stays,
+// Owner rule: grey, don't hide. Without "Delete and merge contacts" the drawer's Delete stays,
 // greyed, with the reason in visible text.
 describe("Client drawer › Delete", () => {
   it("is greyed with the reason without the permission", async () => {
@@ -60,7 +60,7 @@ describe("Client drawer › Delete", () => {
     drawer();
     const del = await screen.findByRole("button", { name: /Delete customer/ });
     expect(del).toBeDisabled();
-    expect(screen.getByTestId("delete-denied")).toHaveTextContent("Needs the “Delete and merge clients” permission. Ask the owner to add it to your role.");
+    expect(screen.getByTestId("delete-denied")).toHaveTextContent("Needs the “Delete and merge contacts” permission. Ask the owner to add it to your role.");
   });
 
   it("is usable with the permission", async () => {

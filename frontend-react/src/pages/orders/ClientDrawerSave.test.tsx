@@ -78,7 +78,7 @@ describe("ClientDrawer save", () => {
     expect(screen.getByLabelText("Tax ID")).toBeDisabled();
     expect(screen.getByLabelText("Registration number")).toBeDisabled();
     expect(screen.getAllByTestId("client-info-denied").length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/View the client info/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/View the contact info/).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await screen.findByText("Nothing to save");
     expect(patches).toHaveLength(0);

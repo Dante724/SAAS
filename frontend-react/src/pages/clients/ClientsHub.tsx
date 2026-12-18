@@ -29,7 +29,7 @@ import { needsPermission, needsPermissions, needsPermissionShort } from "../../c
 import RecentlyDeletedDrawer from "./RecentlyDeletedDrawer";
 
 type BulkDeleteOut = { deleted: string[]; skipped: { id: string; name?: string | null; reason: string; message?: string }[] };
-const EXPORT_PERM = "Export the client list", DELETE_PERM = "Delete and merge clients";
+const EXPORT_PERM = "Export the contact list", DELETE_PERM = "Delete and merge contacts";
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const andList = (xs: string[]) => xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`;
@@ -84,6 +84,7 @@ export function deletedText(names: string[]): string {
 
 type Client = { id: string; name?: string; phone?: string; email?: string; loyalty_tier?: string; balance?: number; devices?: any[]; order_count?: number };
 type Tab = "clients" | "memberships" | "suppliers";
+const TAB_LABEL: Record<Tab, string> = { clients: "Contacts", memberships: "Memberships", suppliers: "Suppliers" };
 
 /* Tier is an exception worth seeing (VIP, gold, silver), so it only shows when a client has
    one; "standard" or no tier reads as a quiet dash. */
@@ -239,7 +240,7 @@ export default function ClientsHub() {
           {tabs.map((t) => (
             <button key={t} onClick={() => { setTab(t); clearSel(); }}
               className={`px-3 py-2 text-sm font-semibold rounded-t-lg -mb-px border-b-2 capitalize ${tab === t ? "text-primary border-primary" : "text-ink-tertiary border-transparent hover:text-ink-primary"}`}>
-              {t}
+              {TAB_LABEL[t]}
             </button>
           ))}
         </div>
@@ -248,7 +249,7 @@ export default function ClientsHub() {
           <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm p-3.5 flex flex-wrap items-center justify-between gap-3">
             {tab === "clients"
               ? <div className="flex items-center gap-2">
-                  {can("can_create_clients") && <button onClick={() => setNewClient(true)} className={`${btnPrimary} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />New client</button>}
+                  {can("can_create_clients") && <button onClick={() => setNewClient(true)} className={`${btnPrimary} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />New contact</button>}
                   {can("can_create_clients") && <button onClick={() => setImporting("clients")} className={`${btnGhost} bg-white`}><M n="upload" c="text-sm" />Import</button>}
                 </div>
               : tab === "suppliers" ? <div className="flex items-center gap-2">
@@ -313,7 +314,7 @@ export default function ClientsHub() {
               <table className="w-full min-w-[860px] text-left border-collapse text-xs">
                 <thead><tr className={theadRowClass}>
                   <th className="py-3 pl-4 pr-1 w-8"><input type="checkbox" aria-label="Select all" checked={allSel} onChange={toggleAll} className="accent-primary cursor-pointer" /></th>
-                  <th className="py-3 px-4">Client</th><th className="py-3 px-4">Phone</th><th className="py-3 px-4">Email</th>
+                  <th className="py-3 px-4">Contact</th><th className="py-3 px-4">Phone</th><th className="py-3 px-4">Email</th>
                   <th className="py-3 px-4">Tier</th><th className="py-3 px-4 text-right">Balance</th><th className="py-3 px-4 text-right tabular-nums">{term.assets}</th><th className="py-3 px-4 text-right tabular-nums">Orders</th><th className="py-3 pl-2 pr-3 w-12"><span className="sr-only">Actions</span></th>
                 </tr></thead>
                 <tbody className="divide-y divide-slate-100 font-medium text-ink-secondary">
@@ -321,10 +322,10 @@ export default function ClientsHub() {
                   {!rows && !err && <SkeletonRows cols={9} />}
                   {rows && !err && cRows.length === 0 && (
                     <tr><td colSpan={9} className="py-10 px-4 text-center">
-                      {tagId || dq ? <p className="text-ink-tertiary">{tagId ? "No clients with this tag." : "No clients found."}</p> : (
+                      {tagId || dq ? <p className="text-ink-tertiary">{tagId ? "No contacts with this tag." : "No contacts found."}</p> : (
                         <div className="space-y-3">
-                          <p className="text-ink-secondary">No clients yet. Add one or import a CSV to start.</p>
-                          {can("can_create_clients") && <button onClick={() => setNewClient(true)} className={`${btnPrimary} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />New client</button>}
+                          <p className="text-ink-secondary">No contacts yet. Add one or import a CSV to start.</p>
+                          {can("can_create_clients") && <button onClick={() => setNewClient(true)} className={`${btnPrimary} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />New contact</button>}
                         </div>
                       )}
                     </td></tr>
@@ -340,7 +341,7 @@ export default function ClientsHub() {
                       <td className="py-3 px-4 text-right tabular-nums font-semibold text-ink-primary">{c.devices?.length ?? 0}</td>
                       <td className="py-3 px-4 text-right tabular-nums font-semibold text-ink-primary">{c.order_count ?? 0}</td>
                       <td className="py-1.5 pl-2 pr-3" onClick={(e) => e.stopPropagation()}>
-                        <MoreMenu label={`More actions for ${c.name || "client"}`} items={[
+                        <MoreMenu label={`More actions for ${c.name || "contact"}`} items={[
                           { label: "Open", icon: "open_in_new", onClick: () => setOpenClient(c.id) },
                           { label: "Print label", icon: "print", onClick: () => { setPrintIds([c.id]); setPrintDlg(true); } },
                           { label: "Delete", icon: "delete", danger: true, onClick: () => deleteOne(c), disabled: !canDelete, title: canDelete ? undefined : needsPermission(DELETE_PERM), note: canDelete ? undefined : needsPermissionShort(DELETE_PERM) },
@@ -351,7 +352,7 @@ export default function ClientsHub() {
                 </tbody>
               </table>
               </div>
-              {rows && cRows.length > 0 && <Pager total={cp.total} page={cp.page} pageSize={cp.pageSize} onPage={cp.setPage} noun="clients" />}
+              {rows && cRows.length > 0 && <Pager total={cp.total} page={cp.page} pageSize={cp.pageSize} onPage={cp.setPage} noun="contacts" />}
             </div>
           )}
 
@@ -388,10 +389,10 @@ export default function ClientsHub() {
       </div>
 
       {openClient && <ClientDrawer clientId={openClient} onClose={() => { setOpenClient(null); loadClients(); if (tab === "suppliers") loadSuppliers(); }} onOpenAsset={() => {}} />}
-      {newClient && <NewClientDrawer onClose={() => setNewClient(false)} onCreated={() => { setNewClient(false); loadClients(); }} />}
+      {newClient && <NewClientDrawer noun="contact" onClose={() => setNewClient(false)} onCreated={() => { setNewClient(false); loadClients(); }} />}
       {newSupplier && <NewSupplierDrawer onClose={() => setNewSupplier(false)} onCreated={() => { setNewSupplier(false); loadSuppliers(); }} />}
       {openSupplier && <SupplierDrawer supplier={openSupplier} onClose={() => setOpenSupplier(null)} onSaved={loadSuppliers} />}
-      <BulkPrintDialog open={printDlg} onClose={() => { setPrintDlg(false); setPrintIds(null); }} ids={printIds ?? [...sel]} noun="client"
+      <BulkPrintDialog open={printDlg} onClose={() => { setPrintDlg(false); setPrintIds(null); }} ids={printIds ?? [...sel]} noun="contact"
         endpoint="/documents/render-client-labels" idKey="client_ids"
         docTypes={["client_label", "label", "contact_card"]} />
       {showDeleted && <RecentlyDeletedDrawer canRestore={canDelete} onClose={() => setShowDeleted(false)}

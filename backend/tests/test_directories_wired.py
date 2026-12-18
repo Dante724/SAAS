@@ -29,7 +29,7 @@ async def test_only_wired_lists_are_listed_with_defaults_and_uses(client, tenant
     assert not keys & {"asset_type", "manufacturer", "payment_method"}
     assert {e["name"] for e in body["managed_elsewhere"]} == {"Asset types", "Manufacturers", "Payment methods"}
     ls = await _dir(client, tenant, "lead_source")
-    assert ls["item_count"] >= 5 and any("New client" in u for u in ls["used_in"])
+    assert ls["item_count"] >= 5 and any("New contact" in u for u in ls["used_in"])
     assert "Yelp" in [i["value"] for i in await _items(client, tenant, ls["id"])]
 
 

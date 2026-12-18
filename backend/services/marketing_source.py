@@ -33,7 +33,7 @@ CHANNEL_SOURCE = {"instagram": "Instagram", "facebook": "Facebook", "web": "Webs
 CHANNEL_CODES = ("call", "appointment", "phone", "walk_in", "whatsapp", "sms", "email", "api", "other",
                  "telegram", "instagram", "facebook", "web")
 
-ENTITY = {"client": "Client", "lead": "Lead", "order": "Order", "sale": "Sale"}
+ENTITY = {"client": "Contact", "lead": "Lead", "order": "Order", "sale": "Sale"}
 
 
 def columns(obj) -> tuple[str, str, str]:

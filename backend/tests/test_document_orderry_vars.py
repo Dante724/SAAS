@@ -7,7 +7,7 @@ async def test_full_orderry_variable_catalog(client, tenant):
     d = (await client.get("/api/documents/templates", headers=tenant)).json()
     groups = {g["group"]: g["items"] for g in d["variable_groups"]}
     # every Orderry group is present, in a sensible order
-    for grp in ("Company", "Legal entity", "Client", "Payer", "Ticket", "Device",
+    for grp in ("Company", "Legal entity", "Customer", "Payer", "Ticket", "Device",
                 "Tables", "Employees", "Finance", "Date", "Other"):
         assert grp in groups, grp
     flat = set(d["variables"])

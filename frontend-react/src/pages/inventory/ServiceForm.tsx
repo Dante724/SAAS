@@ -97,7 +97,7 @@ export default function ServiceForm({ p, set }: { p: any; set: (k: string, v: an
       <div className="p-4 rounded-xl bg-white border border-slate-200 space-y-3.5">
         <div className="text-sm font-semibold text-ink-primary">Online booking</div>
         <div className="flex items-center justify-between gap-3">
-          <span className="text-ink-secondary font-medium">Show on online booking page<span className="block text-xs text-ink-tertiary font-normal">Clients can pick this service when they book online.</span></span>
+          <span className="text-ink-secondary font-medium">Show on online booking page<span className="block text-xs text-ink-tertiary font-normal">Customers can pick this service when they book online.</span></span>
           <Switch on={p.bookable !== false} onChange={(v) => set("bookable", v)} label="Show on online booking page" />
         </div>
         <div>

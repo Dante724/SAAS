@@ -323,7 +323,7 @@ def _doc_section(key: str, label: str, inner: str) -> str:
 _DOC_BLOCKS = {
     "header": ("Header", '<div style="display:flex;justify-content:space-between;align-items:flex-start">{Company Logo}<div style="text-align:right"><h1 style="margin:0">{Company Name}</h1><div>{Company Address}</div></div></div>'),
     "invoice_header": ("Header", '<div style="display:flex;justify-content:space-between;align-items:flex-start">{Company Logo}<div style="text-align:right"><h1 style="margin:0">Invoice</h1><div>{Invoice Number}</div><div>Due {Invoice Due Date}</div></div></div>'),
-    "client": ("Client", '<p><strong>For:</strong> {Client Name}<br/>{Client Phone} · {Client Email}<br/>{Client Address}</p>'),
+    "client": ("Customer", '<p><strong>For:</strong> {Client Name}<br/>{Client Phone} · {Client Email}<br/>{Client Address}</p>'),
     "device": ("Device / asset", '<p><strong>Device:</strong> {Asset Brand} {Asset Model} · SN {Asset Serial Number}</p>'),
     # Forms → Customize → "Shows on: Printed receipt" decides which fields this lists.
     "custom_fields": ("Form details", '<div>{Custom Fields}</div>'),

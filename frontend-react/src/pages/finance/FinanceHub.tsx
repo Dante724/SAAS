@@ -51,7 +51,7 @@ export function financeTabs(can: (code?: string) => boolean, payrollOn: boolean)
   return [...(can("can_view_cashbox") ? ["cashboxes" as Tab] : []), "overview", "pnl", "expenses", "reconcile", "balances", "refunds", ...payroll];
 }
 const TAB_LABEL: Record<Tab, string> = { cashboxes: "Cashboxes", overview: "Overview", pnl: "Profit & loss", expenses: "Expenses",
-  reconcile: "Reconcile", balances: "Client balances", refunds: "Refunds", payroll: "Payroll" };
+  reconcile: "Reconcile", balances: "Customer balances", refunds: "Refunds", payroll: "Payroll" };
 
 export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
   const { can, me } = useMe();
@@ -410,7 +410,7 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
           <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
             <table className="w-full text-left border-collapse text-xs">
               <thead><tr className={theadRowClass}>
-                <th className="py-3 px-4">Client</th><th className="py-3 px-4">Phone</th><th className="py-3 px-4 text-right">Balance</th>
+                <th className="py-3 px-4">Customer</th><th className="py-3 px-4">Phone</th><th className="py-3 px-4 text-right">Balance</th>
               </tr></thead>
               <tbody className="divide-y divide-slate-100 font-medium text-ink-secondary">
                 {!balances && <SkeletonRows cols={3} />}
@@ -424,7 +424,7 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
                 ))}
               </tbody>
             </table>
-            {balances && balances.length > 0 && <Pager total={balances.length} page={Math.min(finPage, balPages)} pageSize={INV_PAGE_SIZE} onPage={setFinPage} noun="client balances" />}
+            {balances && balances.length > 0 && <Pager total={balances.length} page={Math.min(finPage, balPages)} pageSize={INV_PAGE_SIZE} onPage={setFinPage} noun="customer balances" />}
           </div>
         )}
       </div>

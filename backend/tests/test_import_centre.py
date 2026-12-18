@@ -157,7 +157,7 @@ async def test_template_round_trip_products(client, tenant):
     a = got["iPhone 13 Screen"]
     assert a["SKU"] == "0012-SCR" and a["Barcode"] == "0012345678905" and a["Category"] == "Screens"
     assert float(a["Sell price"]) == 99.5 and float(a["Cost price"]) == 40 and a["Min stock"] == 2
-    assert a["Client warranty (days)"] == 90
+    assert a["Customer warranty (days)"] == 90
     assert got["Galaxy S22 Battery"]["SKU"] == "BAT-S22"
     # the export re-imports onto the same products, not duplicates — unchanged rows are skipped
     again = await _import(client, tenant, "products", None, raw=ex.content, name="products.xlsx")
@@ -418,7 +418,7 @@ async def test_other_shops_products_are_invisible(client, tenant, db):
     await db.commit()
     parsed = await _parse(client, tenant, "assets", _xlsx([["Brand", "Serial", "Owner phone"], ["A", "Z1", "5559999"]]))
     pre = (await _run(client, tenant, "assets", parsed)).json()
-    assert pre["rows"][0]["action"] == "error" and "client" in pre["rows"][0]["errors"][0].lower()
+    assert pre["rows"][0]["action"] == "error" and "contact" in pre["rows"][0]["errors"][0].lower()
 
 
 async def test_undo_is_per_shop(client, tenant):

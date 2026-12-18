@@ -201,7 +201,7 @@ async def _price_sale(db, org_id, data: SaleIn, *, location_id, sale: Optional[S
             bal = float((await db.execute(select(func.coalesce(func.sum(LoyaltyLedger.points), 0.0)).where(
                 LoyaltyLedger.org_id == org_id, LoyaltyLedger.client_id == data.client_id))).scalar_one())
             if data.redeem_points > bal:
-                refuse("loyalty", (400, f"Client has only {bal:.0f} points"))
+                refuse("loyalty", (400, f"Customer has only {bal:.0f} points"))
             else:
                 # 144bc — cap the value at what's still owed so points past the bill aren't burned.
                 loyalty = q2(data.redeem_points * org.loyalty_point_value)

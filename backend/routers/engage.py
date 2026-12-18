@@ -411,7 +411,7 @@ async def _issue_giftcard(data: GiftCardIn, db: AsyncSession, current: Employee)
     client = (await db.execute(select(Client).where(
         Client.id == data.client_id, Client.org_id == current.org_id))).scalar_one_or_none()
     if not client:
-        raise HTTPException(404, "Client not found")
+        raise HTTPException(404, "Contact not found")
     # Always generate a fresh, guaranteed-unique code (retry on the rare collision). PR C1: 80 bits,
     # stored only as its hash, last 4 and an encrypted copy (services/giftcards).
     from backend.services import giftcards
@@ -806,7 +806,7 @@ async def generate_client_coupon(
     cl = (await db.execute(select(_Client).where(
         _Client.id == client_id, _Client.org_id == current.org_id))).scalar_one_or_none()
     if not cl:
-        raise HTTPException(404, "Client not found")
+        raise HTTPException(404, "Contact not found")
     from backend.services.coupons import check_coupon_value
     check_coupon_value(data.kind, data.value)
     if not 1 <= data.max_uses <= 100:
@@ -936,7 +936,7 @@ async def client_loyalty(
     cl = (await db.execute(select(Client).where(
         Client.id == client_id, Client.org_id == current.org_id))).scalar_one_or_none()
     if not cl:
-        raise HTTPException(404, "Client not found")
+        raise HTTPException(404, "Contact not found")
     org = (await db.execute(select(Organisation).where(Organisation.id == current.org_id))).scalar_one()
     bal = await loyalty_balance(db, current.org_id, client_id)
     earned = (await db.execute(select(func.coalesce(func.sum(LoyaltyLedger.points), 0.0)).where(
@@ -960,7 +960,7 @@ async def redeem_loyalty(
 ):
     order = await _editable_order(db, current, order_id)
     if not order.client_id:
-        raise HTTPException(400, "Order has no client to redeem points for")
+        raise HTTPException(400, "Order has no customer to redeem points for")
     org = (await db.execute(select(Organisation).where(Organisation.id == current.org_id))).scalar_one()
     if org.loyalty_point_value <= 0:
         raise HTTPException(400, "Loyalty redemption is not configured (loyalty_point_value)")
@@ -972,7 +972,7 @@ async def redeem_loyalty(
     await db.execute(select(_Client.id).where(_Client.id == order.client_id).with_for_update())
     bal = await loyalty_balance(db, current.org_id, order.client_id)
     if data.points > bal:
-        raise HTTPException(400, f"Client has only {bal:.0f} points")
+        raise HTTPException(400, f"Customer has only {bal:.0f} points")
     # 144bc — cap redeemed value at the order balance so points past what's owed aren't burned.
     from backend.services.order_money import balance_due
     order_balance = await balance_due(db, order)

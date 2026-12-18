@@ -20,12 +20,13 @@ export function placeholders(html: string): string[] {
   return (html || "").match(PLACEHOLDER_RE) || [];
 }
 
-/** What a chip shows for a placeholder: "Client Name", "if Paid", "end if", "component: Footer". */
+/** What a chip shows for a placeholder: "Customer Name", "if Paid", "end if", "component: Footer".
+ *  The token keeps its key ({Client Name}); only the label says "Customer", the word the app uses. */
 export function chipLabel(tok: string): string {
   if (/^\{\{/.test(tok)) return tok.replace(/^\{\{\s*|\s*\}\}$/g, "");
   if (/^\{\/(if|unless)/.test(tok)) return "end " + tok.slice(2, -1).trim();
-  if (/^\{#/.test(tok)) return tok.slice(2, -1).trim();
-  return tok.slice(1, -1);
+  if (/^\{#/.test(tok)) return tok.slice(2, -1).trim().replace(/\bClient\b/g, "Customer");
+  return tok.slice(1, -1).replace(/\bClient\b/g, "Customer");
 }
 export function isLogicToken(tok: string): boolean { return MARKER_RE.test(tok); }
 

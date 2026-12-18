@@ -447,7 +447,7 @@ async def get_client(
     )
     client = result.scalar_one_or_none()
     if not client:
-        raise HTTPException(404, "Client not found")
+        raise HTTPException(404, "Contact not found")
     from backend.services import scoping
     if not await scoping.can_view_client(db, current, client):
         raise HTTPException(403, "You can only open contacts you manage")
@@ -482,7 +482,7 @@ async def issue_portal_link(
         select(Client).where(Client.id == client_id, Client.org_id == current.org_id)
     )).scalar_one_or_none()
     if not client:
-        raise HTTPException(404, "Client not found")
+        raise HTTPException(404, "Contact not found")
     raw = await portal_links.issue(db, client, replace=replace)
     from backend.services import audit
     await audit.record(db, org_id=current.org_id, actor_id=current.id, action="client.portal_link_issue",
@@ -505,7 +505,7 @@ async def revoke_portal_links(
         select(Client).where(Client.id == client_id, Client.org_id == current.org_id)
     )).scalar_one_or_none()
     if not client:
-        raise HTTPException(404, "Client not found")
+        raise HTTPException(404, "Contact not found")
     await portal_links.revoke_all(db, client.id)
     await db.commit()
     return {"ok": True}
@@ -542,7 +542,7 @@ async def update_client(
     result = await db.execute(select(Client).where(Client.id == client_id, Client.org_id == current.org_id))
     client = result.scalar_one_or_none()
     if not client:
-        raise HTTPException(404, "Client not found")
+        raise HTTPException(404, "Contact not found")
     from backend.services.auth import has_perm
     if not await has_perm(db, current, CLIENT_INFO_PERM):
         # The form showed these blank: what comes back is not an edit, so the stored values stay.
@@ -622,7 +622,7 @@ async def patch_client(
     client = (await db.execute(select(Client).where(
         Client.id == client_id, Client.org_id == current.org_id))).scalar_one_or_none()
     if not client:
-        raise HTTPException(404, "Client not found")
+        raise HTTPException(404, "Contact not found")
     fields = data.model_dump(exclude_unset=True)
     if "name" in fields:
         fields["name"] = _required_name(fields["name"])
@@ -632,7 +632,7 @@ async def patch_client(
         if not await has_perm(db, current, CLIENT_INFO_PERM):
             from backend.services.owned import problem
             raise problem(403, "Your role can't see this customer's details, so it can't change them.",
-                          "Needs the \"View the client info\" right", fields=hidden)
+                          "Needs the \"View the contact info\" right", fields=hidden)
     await _guard_edit(db, current, client, phone=fields.get("phone", client.phone),
                       email=fields.get("email", client.email),
                       client_type=fields.get("client_type") or client.client_type)
@@ -723,7 +723,7 @@ async def delete_client(
     # caller's scope answers exactly as one that doesn't exist.
     from backend.services import scoping
     if not client or not scoping.client_visible(await scoping.scope_for(db, current), client):
-        raise HTTPException(404, "Client not found")
+        raise HTTPException(404, "Contact not found")
     # 144aw: a contact with any history (orders, invoices, payments, devices, ledger, …) must not
     # be hard-deleted — doing so would orphan or cascade financial history and, under enforced FKs,
     # crash with an IntegrityError. Discover every table that references clients.id from the mapper
@@ -826,7 +826,7 @@ async def add_device(
 ):
     result = await db.execute(select(Client).where(Client.id == client_id, Client.org_id == current.org_id))
     if not result.scalar_one_or_none():
-        raise HTTPException(404, "Client not found")
+        raise HTTPException(404, "Contact not found")
     from backend.models import Organisation
     from backend.services import industry as _ind
     org = (await db.execute(select(Organisation).where(Organisation.id == current.org_id))).scalar_one_or_none()
@@ -876,7 +876,7 @@ async def client_purchases(
     client = (await db.execute(select(Client).where(
         Client.id == client_id, Client.org_id == current.org_id))).scalar_one_or_none()
     if not client:
-        raise HTTPException(404, "Client not found")
+        raise HTTPException(404, "Contact not found")
 
     from backend.models import Order, Sale, SaleLine
     from backend.services import scoping
@@ -1342,7 +1342,7 @@ async def _export_rows(db: AsyncSession, current: Employee, ids: Optional[list])
                              c.source or "", c.balance or 0, c.notes or ""]))
     # F17: every client export is logged and tells the owner (the selection and the whole list)
     await logged_export(db, current, action="client.export", entity_type="client",
-                        what="selected clients" if ids is not None else "clients",
+                        what="selected contacts" if ids is not None else "contacts",
                         counts={"clients": len(rows)})
     return StreamingResponse(
         iter([buf.getvalue()]), media_type="text/csv",
@@ -1471,7 +1471,7 @@ async def _move_balance(client_id: str, data: BalanceMoveIn, db: AsyncSession, c
         delta = amt if data.kind == "advance" else -amt   # advance → + into account; payout → −
         await post_transaction(db, current.org_id, data.account_id,
                                "income" if data.kind == "advance" else "expense", delta,
-                               comment=f"Client {data.kind}", ref_type="client", ref_id=client_id,
+                               comment=f"Customer {data.kind}", ref_type="client", ref_id=client_id,
                                employee_id=current.id)
     # Atomic UPDATE like post_contact_ledger (and after the cashbox, keeping the Account → Client
     # lock order): `c.balance = c.balance + signed` lost concurrent movements and left the

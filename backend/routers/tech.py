@@ -306,7 +306,7 @@ async def client_history(
     client = (await db.execute(select(Client).where(
         Client.id == client_id, Client.org_id == current.org_id))).scalar_one_or_none()
     if not client:
-        raise HTTPException(404, "Client not found")
+        raise HTTPException(404, "Contact not found")
 
     orders = (await db.execute(select(Order).where(
         Order.org_id == current.org_id, Order.client_id == client_id)

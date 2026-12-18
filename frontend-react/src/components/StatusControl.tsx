@@ -40,7 +40,7 @@ function hint(s: FullStatus, isEstimate?: boolean): string {
   if (s.converts_to_order) parts.push("converts to work order");
   if (s.triggers_invoice) parts.push("invoices");
   if (s.triggers_payment) parts.push("needs payment");
-  if (s.shows_accept) parts.push(isEstimate ? "client sign-off" : "client accept");
+  if (s.shows_accept) parts.push(isEstimate ? "customer sign-off" : "customer accept");
   if (s.moves_asset_to) parts.push("moves asset");
   if (s.locks_edits) parts.push("locks edits");
   if (!parts.length && s.time_limit_min) parts.push(`SLA ${fmtDur(s.time_limit_min)}`);

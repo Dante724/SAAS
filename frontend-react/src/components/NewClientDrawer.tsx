@@ -13,7 +13,8 @@ export type NewClient = { id: string; name?: string; phone?: string; email?: str
 const lbl = "block font-semibold text-ink-secondary mb-1";
 const field = "glass-input w-full px-3 py-2 rounded-lg text-ink-primary text-xs";
 
-export default function NewClientDrawer({ prefillName, onClose, onCreated }: { prefillName?: string; onClose: () => void; onCreated: (c: NewClient) => void }) {
+/* noun: "customer" when adding the person a job or sale is for; "contact" from the Contacts list. */
+export default function NewClientDrawer({ prefillName, onClose, onCreated, noun = "customer" }: { prefillName?: string; onClose: () => void; onCreated: (c: NewClient) => void; noun?: "customer" | "contact" }) {
   const [f, setF] = useState<any>({ name: prefillName || "", client_type: "person", loyalty_tier: "standard" });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -36,7 +37,7 @@ export default function NewClientDrawer({ prefillName, onClose, onCreated }: { p
         currency_code: f.currency_code || null,
       });
       onCreated(c);
-    } catch (e: any) { setErr(e.message || "Failed to create client"); } finally { setBusy(false); }
+    } catch (e: any) { setErr(e.message || `Couldn't add the ${noun}`); } finally { setBusy(false); }
   }
 
   return (
@@ -45,7 +46,7 @@ export default function NewClientDrawer({ prefillName, onClose, onCreated }: { p
       <div className="relative h-full w-full max-w-[480px] bg-white shadow-clay-drawer flex flex-col border-l border-slate-200/90 animate-[slideIn_.3s_cubic-bezier(.16,1,.3,1)]">
         <style>{`@keyframes slideIn{from{transform:translateX(100%)}to{transform:translateX(0)}}`}</style>
         <div className="px-6 py-5 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
-          <div><span className="text-[11px] font-bold text-primary block">Contacts › New</span><h3 className="text-base font-bold text-ink-primary">New client</h3></div>
+          <div><span className="text-[11px] font-bold text-primary block">Contacts › New</span><h3 className="text-base font-bold text-ink-primary">New {noun}</h3></div>
           <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary hover:text-ink-primary"><M n="close" c="text-base" /></button>
         </div>
 
@@ -77,7 +78,7 @@ export default function NewClientDrawer({ prefillName, onClose, onCreated }: { p
         </div>
 
         <div className="p-4 border-t border-slate-100 flex items-center justify-start gap-2 bg-slate-50/70">
-          <button onClick={save} disabled={busy} className="px-5 py-2 rounded-lg bg-primary text-white font-bold text-xs shadow-clay-sm hover:brightness-110 disabled:opacity-50">{busy ? "Creating…" : "Create client"}</button>
+          <button onClick={save} disabled={busy} className="px-5 py-2 rounded-lg bg-primary text-white font-bold text-xs shadow-clay-sm hover:brightness-110 disabled:opacity-50">{busy ? "Creating…" : `Add ${noun}`}</button>
           <button onClick={onClose} className="px-4 py-2 rounded-lg border border-slate-200 text-ink-secondary hover:bg-slate-100 font-semibold text-xs">Cancel</button>
         </div>
       </div>

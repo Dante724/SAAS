@@ -34,9 +34,9 @@ DEFAULT_ITEMS = {
 }
 # Where each built-in list shows up, so the page can say what editing it changes.
 BUILT_IN_USES = {
-    "lead_source": ["New client → Lead source", "Client, inquiry, job and sale → Source",
+    "lead_source": ["New contact → Lead source", "Contact, inquiry, job and sale → Source",
                     "Report: Revenue by lead source", "Report: Marketing"],
-    "campaign": ["Client, inquiry, job and sale → Source", "Report: Marketing"],
+    "campaign": ["Contact, inquiry, job and sale → Source", "Report: Marketing"],
     "cancel_reason": ["Cancelling a work order", "Report: Cancellations by reason"],
 }
 # Earlier seeds that duplicated a real home elsewhere. Their rows are kept (a custom field may be

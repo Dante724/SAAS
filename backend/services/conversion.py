@@ -103,7 +103,7 @@ async def product_to_asset(db: AsyncSession, org_id: str, employee_id: str, *,
             409, "This product is on an open work order. Close the order or remove the "
                  "product from it before converting.")
     if owner_type == "client" and not client_id:
-        raise HTTPException(400, "A client-owned asset needs client_id")
+        raise HTTPException(400, "A customer-owned asset needs client_id")
 
     # ── create the asset ──────────────────────────────────────────────────────
     ident = unit.serial_number

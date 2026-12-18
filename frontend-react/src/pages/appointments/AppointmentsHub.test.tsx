@@ -82,7 +82,7 @@ describe("AppointmentsHub scheduler", () => {
     // The date is pre-filled, so open slots load straight away; the exact time hides behind "Custom time".
     await userEvent.click(await screen.findByRole("button", { name: "10:00–11:00" }));
     expect(screen.getByRole("button", { name: "Custom time" })).toBeInTheDocument();
-    await userEvent.type(screen.getByRole("combobox", { name: "Client" }), "Dan");
+    await userEvent.type(screen.getByRole("combobox", { name: "Customer" }), "Dan");
     await userEvent.click(await screen.findByRole("option", { name: /Dana Fix/ }));
     await userEvent.click(screen.getByRole("button", { name: "Create appointment" }));
     await waitFor(() => expect(calls.some((c) => c.m === "POST")).toBe(true));

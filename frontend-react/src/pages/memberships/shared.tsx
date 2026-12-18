@@ -178,7 +178,7 @@ export function SellPlanDialog({ clientId, deviceId, devices, orderId, presetPla
     if (!devices) api.get<any>(`/clients/${clientId}`).then((c) => {
       setAssets(c.devices || []);
       if (!deviceId && c.devices?.length === 1) setDevice(c.devices[0].id);
-    }).catch(loadFailed("the client's devices"));
+    }).catch(loadFailed("the customer's devices"));
   }, [clientId]);   // eslint-disable-line react-hooks/exhaustive-deps
   const plan = plans?.find((p) => p.id === planId);
   useEffect(() => { if (plan && !plan[billing === "yearly" ? "price_yearly" : "price_monthly"]) setBilling(plan.price_yearly ? "yearly" : "monthly"); }, [plan]);  // eslint-disable-line react-hooks/exhaustive-deps

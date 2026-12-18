@@ -301,9 +301,9 @@ async def spend_credit(db: AsyncSession, org_id: str, client_id: str, amount: fl
             target = await credit_spent_target(db, o) if o else 0.0
             early = q2(min(amt, max(0.0, target - await order_charge_net(db, client_id, oid))))
             if early > 0:
-                rows.append(("order", oid, early, f"Paid from client credit: {o.order_number}"))
+                rows.append(("order", oid, early, f"Paid from customer credit: {o.order_number}"))
         elif invoice_id:
-            rows.append(("invoice", invoice_id, amt, f"Paid from client credit: invoice {label}"))
+            rows.append(("invoice", invoice_id, amt, f"Paid from customer credit: invoice {label}"))
     held = await _held_rows(db, org_id, client_id, order_id)
     earmarked = q2(await credit_paid(db, order_id) - share)        # paid from credit before this one
     delta = q2(sum(r[2] for r in rows))
@@ -315,7 +315,7 @@ async def spend_credit(db: AsyncSession, org_id: str, client_id: str, amount: fl
     if res.rowcount != 1:
         credit = q2(max(0.0, -(float((await db.execute(select(Client.balance).where(
             Client.id == client_id))).scalar() or 0) - held) - earmarked))
-        raise HTTPException(400, f"This client has only {credit:.2f} of credit to pay from. "
+        raise HTTPException(400, f"This customer has only {credit:.2f} of credit to pay from. "
                                  "Take the rest in cash or by card.")
     for ref_type, ref_id, amt, note in rows:
         db.add(ClientLedgerEntry(org_id=org_id, client_id=client_id, entry_type="charge", amount=amt,

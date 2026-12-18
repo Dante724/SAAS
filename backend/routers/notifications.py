@@ -401,11 +401,11 @@ async def provider_status(
 # A module absent here (or module=None) gets the full catalog.
 MODULE_VAR_GROUPS = {
     "order":   None,  # Workflows — everything applies
-    "lead":    ["Company", "Legal entity", "Client", "Asset", "Employees",
+    "lead":    ["Company", "Legal entity", "Customer", "Asset", "Employees",
                 "Date", "Links", "Other", "Custom fields"],
-    "appointment": ["Company", "Legal entity", "Client", "Date", "Links", "Other", "Custom fields"],
+    "appointment": ["Company", "Legal entity", "Customer", "Date", "Links", "Other", "Custom fields"],
     "task":    ["Company", "Employees", "Date", "Other"],  # internal / staff-facing
-    "contact": ["Message", "Company", "Legal entity", "Client", "Date", "Links", "Other", "Custom fields"],
+    "contact": ["Message", "Company", "Legal entity", "Customer", "Date", "Links", "Other", "Custom fields"],
 }
 
 
@@ -574,7 +574,7 @@ async def variable_library(
         groups = {k: v for k, v in groups.items() if k in allow}
 
     # Preserve group order for the picker (dicts keep insertion order in py3.7+).
-    order = ["Message", "Company", "Legal entity", "Client", "Payer", "Order", "Asset",
+    order = ["Message", "Company", "Legal entity", "Customer", "Payer", "Order", "Asset",
              "Employees", "Finance", "Date", "Links", "Other", "Custom fields"]
     ordered = {k: groups[k] for k in order if k in groups}
     for k in groups:                    # any group not in the explicit order
