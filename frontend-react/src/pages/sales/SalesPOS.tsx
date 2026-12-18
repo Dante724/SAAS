@@ -29,7 +29,7 @@ import { fmtServerTime } from "../../lib/serverTime";
 type Product = { id: string; name?: string; sku?: string; sell_price?: number; qty_available?: number; image_data?: string | null; low_stock?: boolean; serialized?: boolean };
 type Service = { id: string; name?: string; price?: number; duration_min?: number };
 type ClientLite = { id: string; name?: string; phone?: string };
-type Account = { id: string; name?: string; payment_option?: string };
+type Account = { id: string; name?: string; payment_option?: string; currency_code?: string | null };
 // F1: what GET /sales/lookup returns for a scanned code.
 type Match = { id: string; name: string; sku?: string | null; barcode?: string | null; code?: string | null; mpn?: string | null; sell_price: number; qty_available: number; matched_on?: string | null;
   serialized?: boolean; serial?: string | null };   // QA F2: a scanned IMEI names the unit
@@ -106,7 +106,7 @@ export default function SalesPOS() {
   const [giftCard, setGiftCard] = useState("");
   const [redeemPts, setRedeemPts] = useState(0);
   const [showRewards, setShowRewards] = useState(false);
-  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [allAccounts, setAccounts] = useState<Account[]>([]);   // what returns can refund from
   const [accountId, setAccountId] = useState("");
   const [cashGiven, setCashGiven] = useState("");
   const [client, setClient] = useState<ClientLite | null>(null);
@@ -115,11 +115,16 @@ export default function SalesPOS() {
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const flash = (m: string) => { setToast(m); setTimeout(() => setToast(null), 2600); };
-  const { can } = useMe();
+  const { can, me } = useMe();
   const mayDiscount = can("can_set_discount");
   const mayTake = can("can_take_payments");
+  // Taking money uses the list only with Take payments; a finance role without it still refunds
+  // returns from it (review of PR 324). A sale is in the shop's currency, so a till held in another
+  // currency is never offered (the server refuses it: it used to be the default "Dollar till").
+  const accounts = useMemo(() => (mayTake ? allAccounts : []), [mayTake, allAccounts]);
+  const mayList = mayTake || can("can_view_finance");
   // Card readers switched off on the server: no "Charge on reader", no reader payments list.
-  const readerOk = useCardReaders() && can("can_take_card_payments");
+  const readerOk = useCardReaders() && can("can_take_card_payments") && can("can_take_payments");
   const [recent, setRecent] = useState(false);
   const [recentKey, setRecentKey] = useState(0);   // bumped after a charge so the list re-reads
   const saleRows = useRef<Record<string, SaleRow>>({});
@@ -127,7 +132,15 @@ export default function SalesPOS() {
   const loadProducts = () => api.get<{ items: Product[] }>("/catalog/products").then((r) => setProducts(r.items || [])).catch(loadFailed("products"));
   useEffect(() => { loadProducts(); }, []);
   useEffect(() => { api.get<{ items: Service[] }>("/catalog/services").then((r) => setServices(r.items || [])).catch(loadFailed("services")); }, []);
-  useEffect(() => { if (!mayTake) return; api.get<{ items: Account[] }>("/cash/accounts").then((r) => { setAccounts(r.items || []); setAccountId(defaultAccount(r.items || [])); }).catch(loadFailed("cash accounts")); }, [mayTake]);
+  useEffect(() => {
+    if (!mayList) return;
+    const base = (me?.currency_code || "").toUpperCase();
+    api.get<{ items: Account[] }>("/cash/accounts").then((r) => {
+      const items = (r.items || []).filter((a) => !base || !a.currency_code || a.currency_code.toUpperCase() === base);
+      setAccounts(items);
+      if (mayTake) setAccountId(defaultAccount(items));
+    }).catch(loadFailed("cash accounts"));
+  }, [mayList, mayTake, me?.currency_code]);   // eslint-disable-line react-hooks/exhaustive-deps
   const [receiptFor, setReceiptFor] = useState<{ id: string; change: number | null; paid: boolean } | null>(null);   // the after-sale receipt choices
   const [returnFor, setReturnFor] = useState<string | null>(null);
   const [cOpen, setCOpen] = useState(false);
@@ -626,7 +639,7 @@ export default function SalesPOS() {
           else { flash(`Sale ${p.number} wasn't paid. Try the card again or take payment another way.`); setRecentKey((k) => k + 1); }
         }} />}
       {receiptFor && <ReceiptSheet saleId={receiptFor.id} change={receiptFor.change} paid={receiptFor.paid} onClose={() => setReceiptFor(null)} onFlash={flash} />}
-      {returnFor && <ReturnSheet saleId={returnFor} accounts={accounts} onClose={() => setReturnFor(null)}
+      {returnFor && <ReturnSheet saleId={returnFor} accounts={allAccounts} onClose={() => setReturnFor(null)}
         onDone={(m) => { flash(m); setReturnFor(null); setRecentKey((k) => k + 1); loadProducts(); }} />}
       {newClient && <NewClientDrawer prefillName={clientQ.trim()} onClose={() => setNewClient(false)} onCreated={(c) => { setClient(c); setNewClient(false); setClientQ(""); flash(`Client "${c.name}" created & attached`); }} />}
     </Shell>

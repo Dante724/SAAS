@@ -14,7 +14,7 @@ let canManage = true;   // the server's right for running, accruing and discardi
 let payrollOnly = false;
 vi.mock("../../context/Me", async (orig) => {
   const real = await orig<any>();
-  return { ...real, useMe: () => ({ ...real.useMe(),
+  return { ...real, useMe: () => ({ ...real.useMe(), me: { ...(real.useMe().me || {}), currency_code: "INR" },
     can: (c?: string) => payrollOnly ? ["can_view_payroll", "can_manage_payroll", "can_accrue_payroll"].includes(c || "") : (c === "can_accrue_payroll" ? canAccrue : c === "can_manage_payroll" ? canManage : true) }) };
 });
 

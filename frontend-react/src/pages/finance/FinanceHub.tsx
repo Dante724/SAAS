@@ -135,7 +135,8 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
         : ((await api.get<{ items: Account[] }>("/payroll/pay-accounts").catch(() => ({ items: [] as Account[] }))).items || []);
       // QA 17 Dec 2026 (H3): pay is in the shop's currency, so only accounts held in it are offered
       // (a USD till took "$9,500" for a ₹9,500 run). The server refuses any other.
-      const home = (c?: string | null) => !c || c.toUpperCase() === (me?.currency_code || "").toUpperCase();
+      const base = (me?.currency_code || "").toUpperCase();   // "" = not set: the server decides
+      const home = (c?: string | null) => !base || !c || c.toUpperCase() === base;
       const tills = pool.filter((a) => !a.is_virtual && home(a.currency_code));
       if (!tills.length) { await alertDialog(`Add a cashbox or bank account${me?.currency_code ? ` in ${me.currency_code}` : ""} first. The pay is taken out of it.`); return; }
       const labels = tills.map((a, i) => `${a.name || "Account"}${tills.findIndex((b) => b.name === a.name) !== i ? ` (${i + 1})` : ""}`);

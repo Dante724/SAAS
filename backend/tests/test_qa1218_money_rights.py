@@ -118,7 +118,26 @@ async def test_mark_paid_refuses_a_foreign_currency_till(client, db):
         "employee_id": emp, "period_start": "2026-08-01", "period_end": "2026-08-31", "base_salary": 9500})).json()
     r = await client.post(f"/api/payroll/runs/{run['id']}/pay", json={"account_id": fx}, headers=H)
     assert r.status_code == 422, r.text
-    assert "USD" in r.text or "EUR" in r.text
+    assert "but pay is in" in r.text                   # refused up front, in payroll's own words
     assert await C.balance(client, H, fx) == 0
+    from sqlalchemy import select
+    from backend.models import EmployeeBalanceLedger
+    db.expire_all()
+    payouts = (await db.execute(select(EmployeeBalanceLedger).where(
+        EmployeeBalanceLedger.employee_id == emp, EmployeeBalanceLedger.entry_type == "payout"))).scalars().all()
+    assert payouts == []
     r = await client.post(f"/api/payroll/runs/{run['id']}/pay", json={"account_id": home}, headers=H)
     assert r.status_code == 200, r.text            # nothing half-written by the refused attempt
+
+
+@pytest.mark.asyncio
+async def test_card_reader_charge_for_a_sale_needs_take_payments(client, db, monkeypatch):
+    """Review of PR 324: the reader was a second way to put a sale's money in a cashbox."""
+    from backend.config import settings
+    monkeypatch.setattr(settings, "CARD_READERS_ENABLED", True)
+    H, org, loc, pid, acc, S = await _setup(client, db, {**BENCH, "can_take_card_payments": True})
+    sale = (await client.post("/api/sales", json=_sale(pid), headers=S)).json()
+    r = await client.post("/api/payments/terminal/charge", json={"sale_id": sale["id"], "amount": 30.0, "account_id": acc,
+                                                         "terminal_id": "none"}, headers=S)
+    assert r.status_code == 403, r.text
+    assert r.headers.get("X-Missing-Permission") == "can_take_payments"
