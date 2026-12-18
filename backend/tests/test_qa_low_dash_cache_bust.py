@@ -69,3 +69,22 @@ async def test_other_shops_cache_is_kept(monkeypatch):
     await reports.bust_dash("org-a")
     assert await reports._dash_get("org-a") is None
     assert await reports._dash_get("org-b", key=("home", "org-b", ""), redis_key="home:org-b:") == {"x": 2}
+
+
+@pytest.mark.asyncio
+async def test_a_read_between_posting_and_commit_doesnt_stay_cached(client, tenant, db, monkeypatch):
+    # Review fix: the cache was cleared before the commit, so a dashboard read in that gap stored
+    # the old figures again for the whole TTL. It is cleared once more after the commit.
+    monkeypatch.setattr(settings, "REDIS_URL", "")
+    monkeypatch.setattr(ratelimit, "_aredis", None)
+    reports._dash_cache.clear()
+    from sqlalchemy import select
+    from backend.models import Account, Employee
+    from backend.routers.cash import post_transaction
+    acc = (await client.post("/api/cash/accounts", json={"name": "Till", "payment_option": "cash"},
+                             headers=tenant)).json()["id"]
+    org_id = (await db.execute(select(Account.org_id).where(Account.id == acc))).scalar_one()
+    await post_transaction(db, org_id, acc, "income", 200)
+    await reports._dash_put(org_id, {"stale": True})          # a read racing the commit
+    await db.commit()
+    assert await reports._dash_get(org_id) is None

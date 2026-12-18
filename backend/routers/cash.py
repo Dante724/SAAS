@@ -142,8 +142,9 @@ async def post_transaction(db, org_id, account_id, txn_type, amount, *,
             txn.shift_id = await open_drawer_shift(db, org_id, acc)
     # QA low #5: Home and Reports keep the shop's figures for a few seconds; money just moved,
     # so drop them and the next visit shows it.
-    from backend.routers.reports import bust_dash
+    from backend.routers.reports import bust_dash, bust_dash_after_commit
     await bust_dash(org_id)
+    bust_dash_after_commit(db, org_id)      # and again once saved (a read in between re-caches)
     return txn
 
 

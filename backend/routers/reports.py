@@ -63,6 +63,28 @@ async def bust_dash(oid: str) -> None:
             ratelimit.aredis_failed()
 
 
+def bust_dash_after_commit(db, oid: str) -> None:
+    """Clear the shop's figures again once this session commits: a dashboard read between the
+    money being posted and the commit would otherwise store the old figures for the whole TTL."""
+    from sqlalchemy import event
+    s = db.sync_session
+    pending = s.info.setdefault("dash_bust", set())
+    if not pending:
+        def _after_commit(sess):
+            oids = sess.info.pop("dash_bust", set())
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                loop = None
+            for o in oids:
+                for k in [k for k in list(_dash_cache) if _dash_org(k) == o]:
+                    _dash_cache.pop(k, None)
+                if loop is not None:
+                    loop.create_task(bust_dash(o))      # Redis: bump the shop's generation
+        event.listen(s, "after_commit", _after_commit, once=True)
+    pending.add(oid)
+
+
 async def _dash_get(oid: str, *, key=None, redis_key=None):
     import json
     import time
