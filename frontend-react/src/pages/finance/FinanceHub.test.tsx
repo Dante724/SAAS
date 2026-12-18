@@ -35,17 +35,19 @@ let tillSymbol: string | undefined;
 let usdTill = false;   // a second till held in USD
 let deletes: string[] = [];
 let gets: string[] = [];
+let profitPeriod: { date_from: string; date_to: string } | undefined = { date_from: "2026-12-01", date_to: "2026-12-16" };
 const reply = (status: number, body: unknown) => ({ ok: status < 400, status, statusText: "", headers: new Headers(), json: async () => body, text: async () => (typeof body === "string" ? body : JSON.stringify(body)) }) as Response;
 
 beforeEach(() => {
   posts = []; bodies = []; keys = []; failPost = false; runStatus = "accrued"; runPeriod = ["2020-10-01", "2020-10-31"]; tillBalance = 5000; tillSymbol = undefined; usdTill = false; shopTz = null; deletes = []; canAccrue = true; canManage = true; payrollOnly = false; gets = [];
+  profitPeriod = { date_from: "2026-12-01", date_to: "2026-12-16" };
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === "DELETE") { deletes.push(url); return reply(200, { ok: true }); }
     if (init?.method === "POST") { posts.push(url); keys.push((init.headers as Record<string, string> | undefined)?.["Idempotency-Key"]); bodies.push(JSON.parse(String(init.body || "{}"))); return failPost ? reply(500, "boom") : reply(200, {}); }
     gets.push(url);
     if (url.startsWith("/api/payroll/pay-accounts")) return reply(200, { items: [{ id: "a1", name: "Main till" }] });
     if (url.startsWith("/api/payroll/runs")) return reply(200, { items: [{ id: "r1", employee_name: "Asha", period_start: runPeriod[0], period_end: runPeriod[1], status: runStatus, gross_total: 1000 }] });
-    if (url.startsWith("/api/finance/reports/summary")) return reply(200, { total_revenue: 900, total_expenses: 700, profit_before_tax: 35, gross_profit: 35, profit_period: { date_from: "2026-12-01", date_to: "2026-12-16" } });
+    if (url.startsWith("/api/finance/reports/summary")) return reply(200, { total_revenue: 900, total_expenses: 700, profit_before_tax: 35, gross_profit: 35, profit_period: profitPeriod });
     if (url.startsWith("/api/cash/summary")) return reply(200, { accounts: [{ id: "a1", name: "Main till", balance: tillBalance, currency_symbol: tillSymbol },
       ...(usdTill ? [{ id: "a2", name: "USD till", balance: 100, currency_code: "USD", currency_symbol: "$" }] : [])] });
     return reply(200, { items: [] });
@@ -259,6 +261,29 @@ describe("FinanceHub payroll", () => {
     expect(await screen.findByText("Profit this month")).toBeTruthy();
     expect(await screen.findByText(/Dec 1 – Dec 16, 2026, as on Profit & loss/)).toBeTruthy();
     expect(screen.getByText("$35")).toBeTruthy();
+  });
+
+  // QA 2026-12-18 M2: Profit & loss took "this month" from the browser's clock while Overview uses
+  // the shop's, so with the browser in another timezone the two disagreed.
+  it("Profit & loss opens on the same period as Overview's profit", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2027-01-01T05:00:00Z"));   // the browser's month is long past Overview's
+    render(<MemoryRouter><FinanceHub initialTab="pnl" /></MemoryRouter>);
+    await vi.waitFor(() => expect(gets.filter((u) => u.startsWith("/api/finance/pnl"))).toEqual(
+      ["/api/finance/pnl?date_from=2026-12-01&date_to=2026-12-16"]));
+  });
+
+  it("with no period from Overview, Profit & loss opens on this month on the shop's clock", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-01T05:00:00Z"));
+    // 1 Dec 19:00 in Kiritimati (UTC+14), 30 Nov 18:00 in Pago Pago (UTC-11): pick the shop whose
+    // date isn't this computer's, whatever timezone the tests run in.
+    const here = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, "0")}-${String(new Date().getDate()).padStart(2, "0")}`;
+    const [tz, from, to] = here === "2026-12-01" ? ["Pacific/Pago_Pago", "2026-11-01", "2026-11-30"] : ["Pacific/Kiritimati", "2026-12-01", "2026-12-01"];
+    shopTz = tz; profitPeriod = undefined;
+    render(<MemoryRouter><FinanceHub initialTab="pnl" /></MemoryRouter>);
+    await vi.waitFor(() => expect(gets.filter((u) => u.startsWith("/api/finance/pnl"))).toEqual(
+      [`/api/finance/pnl?date_from=${from}&date_to=${to}`]));
   });
 
   // Review of #318: the month's profit sat under "Since you started" beside all-time cards, as if
