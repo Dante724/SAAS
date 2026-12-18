@@ -178,7 +178,7 @@ export default function CashPanel() {
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card p-12 flex flex-col items-center text-center">
               <div className="w-14 h-14 rounded-2xl bg-primary text-white flex items-center justify-center shadow-clay-sm mb-3"><M n="point_of_sale" c="text-3xl" /></div>
               <h3 className="text-base font-bold text-ink-primary">Add your first cashbox</h3>
-              <p className="text-xs text-ink-tertiary max-w-sm mt-1">A cashbox is where money lands — your till, a card account, UPI, petty cash. Create one to start taking payments and tracking the drawer.</p>
+              <p className="text-xs text-ink-tertiary max-w-sm mt-1">Your till, a card terminal, UPI, petty cash — create one to start.</p>
               <button onClick={() => setDrawer({ edit: null })} disabled={!!newBoxWhy} className={`${btnPrimary} mt-4`}><M n="add" c="text-sm" />New cashbox</button>
               {newBoxWhy && <p className="text-xs text-ink-tertiary max-w-sm mt-2">{newBoxWhy}</p>}
             </div>
@@ -203,7 +203,7 @@ export default function CashPanel() {
           {/* Drawer (shift) controls — only cash boxes have a physical till to open/close/count */}
           {sel?.payment_option === "cash"
             ? <CashDrawer sym={sym} currencyCode={sel?.currency_code || me?.currency_code} />
-            : <div className="bg-slate-50/70 rounded-2xl border border-dashed border-slate-200 p-3.5 flex items-center gap-2.5 text-xs text-ink-tertiary"><M n="info" c="text-base" />No physical drawer on a {sel?.payment_option === "card" ? "card" : "cashless"} account — record income, expenses, and transfers below.</div>}
+            : <div className="bg-slate-50/70 rounded-2xl border border-dashed border-slate-200 p-3.5 flex items-center gap-2.5 text-xs text-ink-tertiary"><M n="info" c="text-base" />No physical drawer on a {sel?.payment_option === "card" ? "card" : "cashless"} account.</div>}
 
           {/* ACTIVITY: command bar + ledger */}
           <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
@@ -226,7 +226,7 @@ export default function CashPanel() {
               <tbody className="divide-y divide-slate-100 font-medium text-ink-secondary">
                 {!txns && <SkeletonRows cols={7} />}
                 {txns?.length === 0 && (
-                  <tr><td colSpan={7} className="py-16 px-4 text-center"><div className="flex flex-col items-center gap-2"><M n="account_balance_wallet" c="text-3xl text-ink-placeholder" /><div className="text-sm font-bold text-ink-secondary">Nothing here yet</div><div className="text-xs text-ink-tertiary">Add income or expenses to track your transactions.</div></div></td></tr>
+                  <tr><td colSpan={7} className="py-16 px-4 text-center"><div className="flex flex-col items-center gap-2"><M n="account_balance_wallet" c="text-3xl text-ink-placeholder" /><div className="text-sm font-bold text-ink-secondary">No transactions yet</div></div></td></tr>
                 )}
                 {pageTxns.map((t) => {
                   const inc = txnDirection(t) === "in";

@@ -238,7 +238,7 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
                   <button type="button" onClick={() => setIsSupplier((v) => !v)}
                     className={`px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition-colors ${isSupplier ? "bg-blue-50 text-blue-700 border-blue-200" : "bg-white text-ink-tertiary border-slate-200 hover:bg-slate-50"}`}>
                     <M n={isSupplier ? "check_circle" : "add_circle"} c="text-sm" />Supplier</button>
-                  <span className="text-[11px] text-ink-tertiary">{isSupplier ? "Also a supplier, so they show in Purchasing too." : "Turn on to buy from this customer with purchase orders and a price list."}</span>
+                  {isSupplier && <span className="text-[11px] text-ink-tertiary">Shows in Purchasing too.</span>}
                 </div>
               </div>
               <div className={`${sectionCard} p-4 space-y-3`}>
@@ -304,7 +304,6 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
                 <div className="flex items-center gap-2">
                   <span className={`${LABEL} whitespace-nowrap`}>Birthday</span>
                   <DateField mode="date" label="Birthday" value={biz.birthday || ""} disabled={infoHidden} onChange={(v) => setBiz({ ...biz, birthday: v })} />
-                  <span className="text-[11px] text-ink-tertiary">Used for birthday messages</span>
                 </div>
               </div>
               {infoHidden ? <div className={`${sectionCard} p-4 space-y-2`}><div className="text-sm font-semibold text-ink-primary">Discounts</div><LockNote testId="client-info-denied">{NO_INFO}</LockNote></div>

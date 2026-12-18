@@ -407,9 +407,7 @@ export default function SettingsHub() {
           })}
         </aside>
 
-        {/* pb-80: scroll room below the last card so dropdowns near the bottom
-            (e.g. the Public-pages status pickers) have space to open downward. */}
-        <div className="flex-1 min-w-0 overflow-y-auto p-6 pb-80">
+        <div className="flex-1 min-w-0 overflow-y-auto p-6 pb-20">
           <Suspense fallback={sectionLoading}>
           {/* Narrow screens hide the section list; the Overview's category cards are the menu. */}
           {sec !== "overview" && (
@@ -417,7 +415,6 @@ export default function SettingsHub() {
           )}
           {sec === "overview" && (
             <div className="max-w-3xl space-y-5">
-              <p className="text-sm text-ink-secondary">Set up your shop once, change anything later.</p>
               {canRunSetup(can) && <SetupChecklist goSection={setSec} navigate={(to) => navigate(to)} />}
               {/* The second search is for phones only: wider screens have the one above the left menu. */}
               <div className="relative md:hidden">
@@ -726,7 +723,6 @@ function NotificationsSettings({ fixedView, rules, templates, automations, reloa
       {view === "automations" ? (
         <>
           <SectionCard title="Automation rules" count={automations?.length} onAdd={() => onEditAutomation(null)}>
-            <p className="px-3.5 pt-3 text-[11px] text-ink-tertiary">Trigger an action when something happens — create a task, assign a tech, add a tag, call a webhook, or fire a notification. Also runs on overdue orders and low stock.</p>
             <SecTable rows={automations} onRowClick={(r) => onEditAutomation(r)} onDelete={onDeleteAutomation}
               cols={[["Rule", (r) => r.name || "—"], ["Event", (r) => (r.event ? optLabel(r.event) : "—")], ["Action", (r) => (r.action_type ? ACTION_LABELS[r.action_type] || humanize(r.action_type) : "—")], ["Status", (r) => (r?.active ? "Active" : "Off")]]} />
           </SectionCard>
@@ -763,7 +759,6 @@ function NotificationsSettings({ fixedView, rules, templates, automations, reloa
 
           {remindersAllowed && (
             <SectionCard title="Reminders" count={reminderRules.length} onAdd={() => setRuleEdit({ __reminder: true })}>
-              <p className="px-3.5 pt-3 text-[11px] text-ink-tertiary">Remind customers ahead of a scheduled appointment.</p>
               <SecTable rows={reminderRules} onRowClick={(r) => setRuleEdit(r)} onDelete={delRule}
                 cols={[["Before", (r) => `${r.reminder_offset_min || 0} min`], ["Send via", (r) => String(r.channel || "—").toUpperCase()], ["Template", (r) => tplName(r.template_id)], ["Location", (r) => (r.location_id ? "Selected" : "All")], ["Status", (r) => (r?.active ? "Active" : "Off")]]} />
             </SectionCard>
@@ -1309,7 +1304,6 @@ function IntegrationsHub({ data, goSection, reload, pro = { accounting: true, ap
     <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
       <div className="px-5 pt-4 pb-1">
         <h3 className="text-sm font-semibold text-ink-primary">Integrations</h3>
-        <p className="text-xs text-ink-tertiary mt-0.5">Connect Tekly to the tools you already use. Each one starts working as soon as it's set up.</p>
       </div>
       <div className="p-4 space-y-5">
         {groups.map((g) => (

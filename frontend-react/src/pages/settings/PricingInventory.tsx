@@ -106,14 +106,13 @@ export function PricingPage({ types, currency, onAdd, onEdit, onDelete, tiers }:
     <div className="max-w-3xl space-y-5 pb-20">
       <div>
         <h2 className="text-base font-semibold text-ink-primary">Pricing</h2>
-        <p className="text-xs text-ink-tertiary">How parts are priced from their cost, and the guardrails that stop a job from losing money.</p>
       </div>
       {msg && <div className={`text-xs ${msg === "Saved" ? "text-emerald-700" : "text-rose-600"}`}>{msg}</div>}
 
-      <Card icon="sell" title="Price levels" hint="Each level adds a markup on cost. Use them for retail, trade, insurance customers…"
+      <Card icon="sell" title="Price levels"
         actions={<button onClick={onAdd} className={addBtn}><M n="add" c="text-sm" />Add level</button>}>
         {types == null ? <div className="text-xs text-ink-tertiary">Loading…</div> : list.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-slate-300 p-5 text-center text-xs text-ink-tertiary">No price levels yet. Parts sell at the price you set on each one.</div>
+          <div className="rounded-xl border border-dashed border-slate-300 p-5 text-center text-xs text-ink-tertiary">No price levels yet.</div>
         ) : (
           <div className="grid sm:grid-cols-2 gap-2.5">
             {list.map((t) => {
@@ -142,7 +141,7 @@ export function PricingPage({ types, currency, onAdd, onEdit, onDelete, tiers }:
       </Card>
 
       {list.length > 0 && (
-        <Card icon="percent" title="Try a price" hint="See what a part sells for at each level, and whether it clears your margin floor.">
+        <Card icon="percent" title="Try a price">
           <div className="flex items-center gap-2 mb-3">
             <span className="text-xs text-ink-secondary">Part costs</span>
             <span className="relative"><span className="absolute left-3 top-2 text-sm text-ink-tertiary">{cur}</span>
@@ -173,7 +172,7 @@ export function PricingPage({ types, currency, onAdd, onEdit, onDelete, tiers }:
           </div>
         </Card>
 
-        <Card icon="verified_user" title="Protect your margin" hint="Stop discounts and low prices from turning a job into a loss.">
+        <Card icon="verified_user" title="Protect your margin">
           <div className="space-y-4">
             <div>
               <div className="text-sm font-medium text-ink-primary mb-1.5">When a line's margin is below the floor</div>
@@ -258,11 +257,10 @@ export function InventoryPage({ warehouses, currency, onAdd, onEdit, onDelete }:
     <div className="max-w-3xl space-y-5 pb-20">
       <div>
         <h2 className="text-base font-semibold text-ink-primary">Inventory</h2>
-        <p className="text-xs text-ink-tertiary">Where parts and customers' items are kept, and how stock is tracked.</p>
       </div>
       {msg && <div className={`text-xs ${msg === "Saved" ? "text-emerald-700" : "text-rose-600"}`}>{msg}</div>}
 
-      <Card icon="warehouse" title="Where things are kept" hint="Parts you sell, and the customers' items you're repairing, each have their own places."
+      <Card icon="warehouse" title="Where things are kept"
         actions={<button onClick={onAdd} className={addBtn}><M n="add" c="text-sm" />Add place</button>}>
         {warehouses == null ? <div className="text-xs text-ink-tertiary">Loading…</div> : (
           <div className="grid md:grid-cols-2 gap-4">
@@ -280,8 +278,8 @@ export function InventoryPage({ warehouses, currency, onAdd, onEdit, onDelete }:
 
       {c && (<>
         <Card icon="inventory_2" title="Tracking stock">
-          {sw("enable_bins", "Shelf and bin locations", "Record exactly where each part sits.")}
-          {sw("enable_reservations", "Hold parts for a job", "A part added to a job is set aside so it isn't sold.")}
+          {sw("enable_bins", "Shelf and bin locations")}
+          {sw("enable_reservations", "Hold parts for a job")}
           {c.enable_reservations && (
             <div className="py-3 border-t border-slate-100">
               <SettingRow htmlFor="inv-hold-days" label="Release held parts after" help="A held part goes back on sale if the job hasn't used it by then.">
@@ -308,7 +306,7 @@ export function InventoryPage({ warehouses, currency, onAdd, onEdit, onDelete }:
           </div>
         </Card>
 
-        <Card icon="qr_code_2" title="Product codes" hint="How products are identified and how new codes are made. Codes you already have are never changed.">
+        <Card icon="qr_code_2" title="Product codes" hint="Existing codes are never changed.">
           <div className="space-y-4">
             <div>
               <div className="text-sm font-medium text-ink-primary mb-1.5">Each product is unique by</div>
@@ -333,7 +331,7 @@ export function InventoryPage({ warehouses, currency, onAdd, onEdit, onDelete }:
                     <input value={c.sku_template || ""} onChange={(e) => set("sku_template", e.target.value)} placeholder="{CAT}-{C:5}" maxLength={40} className={`${inp} font-mono`} /></Field>
                   <Field label="Serial number pattern" hint="For units that arrive without a serial. {C:6} = a 6-digit counter.">
                     <input value={c.product_serial_template || ""} onChange={(e) => set("product_serial_template", e.target.value)} placeholder="SN{C:6}" maxLength={40} className={`${inp} font-mono`} /></Field>
-                  <Field label="Bin code pattern" hint="The code printed on a new shelf or bin label.">
+                  <Field label="Bin code pattern">
                     <input value={c.bin_template || ""} onChange={(e) => set("bin_template", e.target.value)} placeholder="BIN-{C:4}" maxLength={40} className={`${inp} font-mono`} /></Field>
                 </div>
               )}
@@ -341,7 +339,7 @@ export function InventoryPage({ warehouses, currency, onAdd, onEdit, onDelete }:
           </div>
         </Card>
 
-        <Card icon="devices" title="Customers' items" hint="Defaults when an item is checked in without these details.">
+        <Card icon="devices" title="Customers' items">
           <div className="grid sm:grid-cols-2 gap-3">
             <Field label="Default item type"><input value={c.default_vehicle_type || "Car"} onChange={(e) => set("default_vehicle_type", e.target.value)} className={inp} /></Field>
             <Field label="Serial number pattern" hint="For items checked in without a serial. {T} = first letters of the item type.">

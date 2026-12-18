@@ -98,7 +98,7 @@ export default function FinanceNumbering({ currency, shop }: { currency: string;
       {toast && <div className="fixed bottom-6 left-1/2 -translate-x-1/2 bg-ink-primary text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-clay-drawer z-[70]">{toast}</div>}
       <div className="mb-5">
         <h2 className="text-base font-semibold text-ink-primary">Finance & numbering</h2>
-        <p className="text-xs text-ink-tertiary">Your document numbers, the tax you charge, and who the invoice is from. The invoice on the right updates as you change things.</p>
+        <p className="text-xs text-ink-tertiary">The invoice on the right updates as you change things.</p>
       </div>
 
       <div className="grid sm:grid-cols-3 gap-3 mb-5">
@@ -161,7 +161,7 @@ function Numbering({ rows, onSaved }: { rows: any[] | null; onSaved: (m: string)
   const [open, setOpen] = useState<string | null>(null);
   const editing = (rows || []).find((r) => `${r.doc_type}:${r.scope_key}` === open);
   return (
-    <Card icon="tag" title="Document numbers" hint="Each new document takes the next number. Pick one to change how it looks.">
+    <Card icon="tag" title="Document numbers">
       {!rows && <div className="text-xs text-ink-tertiary">Loading…</div>}
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
         {(rows || []).map((r) => {
@@ -395,7 +395,7 @@ function Entities({ ents, shopName, onChanged }: { ents: any[] | null; shopName?
   const list = ents || [];
   async function makeDefault(e: any) { try { await api.put(`/settings/legal-entities/${e.id}`, { ...e, is_default: true }); onChanged("Default updated"); } catch (er: any) { onChanged(er?.message); } }
   return (
-    <Card icon="badge" title="Who the invoice is from" hint="The registered business, tax number and bank details printed on invoices.">
+    <Card icon="badge" title="Who the invoice is from">
       {ents == null ? <div className="text-xs text-ink-tertiary">Loading…</div> : (<>
         {list.length === 0 && !edit && (
           <div className="flex items-center gap-3 rounded-xl bg-slate-50 px-4 py-3.5">

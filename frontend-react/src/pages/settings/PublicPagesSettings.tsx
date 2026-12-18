@@ -105,11 +105,11 @@ export default function PublicPagesSettings({ shopName, logo, StatusPicker }: { 
     const acc = prefix === "oe" ? "oe_estimate_accept_status" : "oe_wo_accept_status";
     const dec = prefix === "oe" ? "oe_estimate_decline_status" : "oe_wo_decline_status";
     return (
-      <Card icon={prefix === "oe" ? "request_quote" : "assignment_late"} title={`Customers approve ${noun}s`} hint={`Adds Approve and Decline buttons to the ${noun} link.`}
+      <Card icon={prefix === "oe" ? "request_quote" : "assignment_late"} title={`Customers approve ${noun}s`}
         onEnter={() => setPage("estimate")} control={bigSwitch(on, `Customers approve ${noun}s`)}>
         {cfg[on] && (
           <div className="space-y-4">
-            {sw(sig, "Ask for a signature", "They sign with a finger or mouse before approving.", "estimate")}
+            {sw(sig, "Ask for a signature", undefined, "estimate")}
             {prefix === "oe" && sw("oe_estimate_line_choice", "Let them leave lines out", "They can untick lines they don't want before approving. You see what they left out on the job.", "estimate")}
             <div>
               <span className="block text-sm font-medium text-ink-primary mb-1.5">Only while the {noun} is in</span>
@@ -136,7 +136,6 @@ export default function PublicPagesSettings({ shopName, logo, StatusPicker }: { 
       {toast && <div className="fixed bottom-6 left-1/2 -translate-x-1/2 bg-ink-primary text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-clay-drawer z-[70]">{toast}</div>}
       <div className="mb-5">
         <h2 className="text-base font-semibold text-ink-primary">Customer pages</h2>
-        <p className="text-xs text-ink-tertiary">The pages your customers open from a link: booking a visit, tracking a repair, and approving an estimate.</p>
       </div>
       {err && <div className="mb-4 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
 
@@ -159,7 +158,7 @@ export default function PublicPagesSettings({ shopName, logo, StatusPicker }: { 
             </div>
           </Card>
 
-          <Card icon="calendar_month" title="Online booking" hint="Customers pick a time and tell you what's wrong." onEnter={() => setPage("booking")}
+          <Card icon="calendar_month" title="Online booking" onEnter={() => setPage("booking")}
             control={bigSwitch("appointment_enabled", "Online booking")}>
             <div className={cfg.appointment_enabled ? "" : "opacity-60"}>
               <div className="flex items-center gap-2 mb-4">
@@ -192,7 +191,7 @@ export default function PublicPagesSettings({ shopName, logo, StatusPicker }: { 
             </div>
           </Card>
 
-          <Card icon="visibility" title="Repair tracking page" hint="Every job gets a private link the customer can open any time." onEnter={() => setPage("tracking")}>
+          <Card icon="visibility" title="Repair tracking page" onEnter={() => setPage("tracking")}>
             {sw("oe_allow_messages", "Customers can message you", "Each status can allow or block it too (Statuses).", "tracking")}
             {cfg.oe_allow_messages !== false && (
               <div className="py-3 border-t border-slate-100" onBlur={() => save({ oe_msg_days_after_close: Number(cfg.oe_msg_days_after_close) || 0 })}>

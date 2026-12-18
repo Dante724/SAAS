@@ -8,7 +8,7 @@ import { M } from "./Shell";
 const PAPER = "#ffffff";
 const INK = "#18254a";
 
-export default function SignaturePad({ title = "Customer signature", hint = "Ask the customer to sign in the box.", busy, onSave, onClose }: {
+export default function SignaturePad({ title = "Customer signature", hint, busy, onSave, onClose }: {
   title?: string; hint?: string; busy?: boolean; onSave: (dataUrl: string, note: string) => void; onClose: () => void;
 }) {
   const ref = useRef<HTMLCanvasElement | null>(null);
@@ -55,7 +55,7 @@ export default function SignaturePad({ title = "Customer signature", hint = "Ask
           <h4 className="text-sm font-bold text-ink-primary">{title}</h4>
           <button aria-label="Close" onClick={onClose} className="text-ink-tertiary hover:text-ink-primary"><M n="close" c="text-lg" /></button>
         </div>
-        <p className="text-xs text-ink-secondary">{hint}</p>
+        {hint && <p className="text-xs text-ink-secondary">{hint}</p>}
         <canvas ref={ref} aria-label="Signature box" style={{ background: PAPER }}
           onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerLeave={up} onPointerCancel={up}
           className="block h-[180px] w-full touch-none rounded-xl border-[1.5px] border-dashed border-primary/40 cursor-crosshair" />

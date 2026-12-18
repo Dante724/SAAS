@@ -495,7 +495,6 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                     <M n="link" c="text-base text-ink-tertiary" />
                     <span className="flex-1 min-w-0">
                       <span className="block text-sm text-ink-primary">Copy staff link</span>
-                      <span className="block text-xs text-ink-tertiary">Opens this job for your team</span>
                     </span>
                   </button>
                   <button role="menuitem" type="button" onClick={() => { setMenuOpen(false); copyTrackingLink(); }} className={menuRow}>
@@ -691,7 +690,6 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                     <div className="w-10 h-10 rounded-xl bg-slate-100 text-ink-tertiary flex items-center justify-center border border-slate-200"><M n="smartphone" c="text-xl" /></div>
                     <div>
                       <h4 className="text-sm font-semibold text-ink-secondary">No device on this job</h4>
-                      <p className="text-xs text-ink-tertiary">Estimates and non-device jobs don't need one.</p>
                     </div>
                   </div>
                 </div>
@@ -819,7 +817,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
 
         {toast && <div role="status" className={`absolute bottom-20 left-1/2 -translate-x-1/2 max-w-[90%] text-xs font-semibold px-4 py-2 rounded-xl shadow-clay-drawer z-20 ${toast.tone === "warn" ? "bg-amber-50 text-amber-900 border border-amber-300 flex items-start gap-1.5" : "bg-ink-primary text-white"}`}>{toast.tone === "warn" && <M n="info" c="text-sm" />}{toast.m}</div>}
         {sigOpen && <SignaturePad busy={sigBusy} onSave={saveSignature} onClose={() => setSigOpen(false)}
-          hint={d.signature ? "This replaces the signature already on the job." : "Ask the customer to sign in the box."} />}
+          hint={d.signature ? "This replaces the existing signature." : undefined} />}
       </div>
 
       {sub === "client" && c.id && <ClientDrawer woNum={woNum} clientId={String(c.id)} onClose={() => { setSub(null); reload(); }} onOpenAsset={() => setSub("asset")} />}
@@ -1269,7 +1267,7 @@ function IntakePhotos({ orderId, photos, onChanged, onFlash }: {
         </label>
       }>
       {list.length === 0 ? (
-        <p className="text-xs text-ink-tertiary">No photos yet. Snap how the device arrived to protect against disputes.</p>
+        <p className="text-xs text-ink-tertiary">No photos yet.</p>
       ) : (
         <div className="flex flex-wrap gap-3 pt-2 pr-2">
           {list.map((p) => {
@@ -1725,7 +1723,7 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
       </div>
 
       {!locked && <TogetherChips orderId={orderId} linesKey={(lines || []).map((l) => l.description).join("|")} onFlash={onFlash} onChanged={onChanged} />}
-      {shown.length === 0 && <p className="text-xs text-ink-tertiary">{(lines || []).length === 0 ? "No line items yet. Add a service or product above."
+      {shown.length === 0 && <p className="text-xs text-ink-tertiary">{(lines || []).length === 0 ? "No line items yet."
         : filter === "Kits" ? "No kits on this job." : `No ${filter.toLowerCase()} on this job.`}</p>}
       {Object.entries(groups).map(([tech, ls], gi) => (
         <div key={tech || "all"} className={`${sectionCard} overflow-hidden`}>
@@ -2378,7 +2376,7 @@ export function ActivityTab({ orderId, clientPhone, onFlash, threadKey, onSent }
   const showThread = f === "All" || f === "Messages";
   return (
     <div className="space-y-5">
-      <Section title="Job summary" icon="summarize" description={aiSum ? undefined : "What has happened on this job so far, in a few lines."}
+      <Section title="Job summary" icon="summarize"
         actions={<button onClick={aiSummary} disabled={aiBusy} className={btnSecondary}>{aiBusy ? "Summarizing…" : aiSum ? "Regenerate" : "Summarize"}</button>}>
         {aiSum ? <p className="text-sm text-ink-secondary leading-relaxed">{aiSum}</p> : null}
       </Section>
