@@ -1604,6 +1604,12 @@ def _booking_id_note(org, raw: Optional[str]) -> Optional[str]:
     return f"{_BOOKING_ID[kind][0].split(' (')[0]}: {v}" if v else None
 
 
+async def _require_bookable_person(db, org, employee_id: Optional[str]) -> None:
+    """A chosen person must be one of this shop's active staff (the ones the booking page lists)."""
+    if employee_id and employee_id not in await _bs.bookable_staff(db, org):
+        raise HTTPException(422, "That staff member can't take bookings here. Please pick another")
+
+
 @router.get("/appointment/{slug}/slots")
 async def appointment_slots(slug: str, date: str, response: Response, employee_id: Optional[str] = None,
                         location_id: Optional[str] = None, service_id: Optional[str] = None,
@@ -1623,6 +1629,7 @@ async def appointment_slots(slug: str, date: str, response: Response, employee_i
         day = datetime.fromisoformat(date).date()
     except ValueError:
         raise HTTPException(400, "Bad date")
+    await _require_bookable_person(db, org, employee_id)
 
     ans = await _slots_for_day(db, org, day, location_id=location_id, employee_id=employee_id,
                                service_id=service_id, pick_staff=True)
@@ -1646,6 +1653,7 @@ async def appointment_days(slug: str, response: Response, start: Optional[str] =
     # Same rationale as /slots: the calendar reflects the whole shop's live
     # appointments, so it is never cached/shared. Indexed reads keep it cheap.
     response.headers["Cache-Control"] = "no-store"
+    await _require_bookable_person(db, org, employee_id)
     location = await _resolve_location(db, org, location_id)
     now = _local_now(_location_tz(location, org))
     try:
@@ -1700,6 +1708,7 @@ async def create_public_appointment(slug: str, data: PublicAppointmentIn, reques
         raise HTTPException(404, "Online appointment is disabled")
     if not data.name.strip():
         raise HTTPException(400, "Name is required")
+    await _require_bookable_person(db, org, data.employee_id)
     try:
         start = datetime.fromisoformat(f"{data.date}T{data.time}")
     except ValueError:

@@ -65,3 +65,24 @@ async def test_one_booking_per_time_hides_a_time_someone_else_holds_for_the_chos
     slots = (await client.get(f"/api/public/appointment/{org.id}/slots?date={d}&employee_id={ben}")).json()["slots"]
     assert t not in slots
     assert (await _book(client, org, d, t, 2, ben)).status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_a_person_who_isnt_this_shops_bookable_staff_is_refused(client, tenant, db):
+    """Review of M1: an unknown or another shop's employee_id showed every time free and the
+    booking saved it on the appointment."""
+    from backend.models import Appointment, Employee
+    org, ben, d, t = await _shop(client, tenant, db)
+    stranger = "not-a-real-employee-id"
+    gone = (await db.execute(select(Employee).where(Employee.id == ben))).scalar_one()
+    gone.active = False
+    await db.commit()
+    for emp in (stranger, ben):
+        r = await client.get(f"/api/public/appointment/{org.id}/slots?date={d}&employee_id={emp}")
+        assert r.status_code == 422, r.text
+        r = await client.get(f"/api/public/appointment/{org.id}/days?start={d}&days=1&employee_id={emp}")
+        assert r.status_code == 422, r.text
+        r = await _book(client, org, d, t, 4, emp)
+        assert r.status_code == 422, r.text
+    held = (await db.execute(select(Appointment).where(Appointment.employee_id.in_([stranger, ben])))).scalars().all()
+    assert held == []
