@@ -131,9 +131,27 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   const results = useClientSearch<ClientLite>(q, cOpen && !client);
 
   const subtotal = lines.reduce((s, l) => s + (l.price || 0), 0);
-  // Taxes/discounts are applied server-side from the org's tax rules when the order is created;
-  // don't fabricate a flat tax here (this is a pre-tax items estimate).
-  const total = subtotal;
+  // QA 12-18 M8: the customer's standing discount (parts vs labour, percent or price level) is
+  // applied by the server when the job is saved. The server prices the lines the same way here
+  // (/orders/price-preview) so the form's total is the saved job's; the discount gets its own
+  // line. Kits are priced when they are added to the job, so they count at their list price.
+  // Taxes are still added on save: this stays a before-tax total.
+  const [custDiscount, setCustDiscount] = useState(0);
+  const previewSeq = useRef(0);
+  const clientId = client?.id || null;
+  const priced = lines.filter((l) => l.kind !== "bundle");
+  const pricedKey = JSON.stringify(priced.map((l) => [l.kind, l.ref_id || null, l.price || 0]));
+  useEffect(() => {
+    const seq = ++previewSeq.current;
+    if (!clientId || !priced.length) { setCustDiscount(0); return; }
+    const t = setTimeout(() => {
+      api.post<{ discount: number }>("/orders/price-preview", { client_id: clientId, lines: priced.map(lineBody) })
+        .then((r) => { if (seq === previewSeq.current) setCustDiscount(Math.max(0, Number(r.discount) || 0)); })
+        .catch(() => { if (seq === previewSeq.current) setCustDiscount(0); });
+    }, 250);
+    return () => clearTimeout(t);
+  }, [clientId, pricedKey]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const total = subtotal - custDiscount;
 
   // Document display currency (optional override; blank = client preference / base).
   const { base, items: curItems, opts: curOpts, multi: multiCurrency } = useCurrencies();
@@ -524,7 +542,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
                 </button>}
               </div>
 
-              <div className="rounded-xl bg-slate-50 p-4 ring-1 ring-slate-200/70 space-y-2">
+              <div role="group" aria-label="Totals" className="rounded-xl bg-slate-50 p-4 ring-1 ring-slate-200/70 space-y-2">
                 {multiCurrency && (
                   <div className="flex items-center justify-between pb-2 mb-1 border-b border-slate-200">
                     <span className="text-xs font-medium text-ink-secondary">Document currency</span>
@@ -534,6 +552,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
                   </div>
                 )}
                 <div className="flex justify-between text-xs text-ink-secondary"><span>Subtotal</span><span className="tabular-nums font-semibold text-ink-primary">{money(subtotal)}</span></div>
+                {custDiscount > 0 && <div className="flex justify-between text-xs text-ink-secondary"><span>Customer discount</span><span className="tabular-nums font-semibold text-ink-primary">−{money(custDiscount)}</span></div>}
                 <div className="pt-2 border-t border-slate-200 flex justify-between items-baseline"><span className="text-sm font-semibold text-ink-primary">Total <span className="text-xs font-normal text-ink-tertiary">before tax</span></span><span className="text-xl font-semibold tabular-nums tracking-tight text-ink-primary">{money(total)}</span></div>
                 {showConv && docCur && (
                   <div className="pt-2 border-t border-dashed border-slate-200 flex justify-between items-baseline">

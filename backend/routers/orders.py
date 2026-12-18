@@ -1445,6 +1445,38 @@ async def _queue_created_messages(db, current, order) -> list:
     return pushes
 
 
+class PricePreviewIn(BaseModel):
+    client_id: Optional[str] = None
+    lines: list[LineIn] = Field(default_factory=list, max_length=500)
+
+
+@router.post("/price-preview")
+async def price_preview(
+    data: PricePreviewIn,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_create_tickets")),
+):
+    """QA 12-18 M8: the new-job form's lines priced as creating the job will price them, before
+    tax: the customer's standing discount (services vs materials, percent or price level) through
+    the same helper, then the same line maths. Nothing is saved. The form shows `discount` as its
+    own line so its total is the one the saved job will have."""
+    if data.client_id:
+        own = (await db.execute(select(Client.id).where(
+            Client.id == data.client_id, Client.org_id == current.org_id))).scalar_one_or_none()
+        if not own:
+            raise HTTPException(404, "Customer not found")
+    out, subtotal, total = [], 0.0, 0.0
+    for li in data.lines:
+        before = q2((li.qty or 0) * (li.unit_price or 0))
+        await _apply_client_discount(db, current.org_id, data.client_id, li)
+        after = _calc_line(li.model_copy(update={"tax_rate": 0.0, "tax_mode": "imposed"}))
+        out.append({"subtotal": before, "total": after})
+        subtotal += before
+        total += after
+    subtotal, total = q2(subtotal), q2(total)
+    return {"subtotal": subtotal, "discount": q2(subtotal - total), "total": total, "lines": out}
+
+
 @router.post("", status_code=201)
 async def create_order(
     data: OrderIn,
