@@ -303,6 +303,9 @@ _NOT_FOR_STAFF = {
     "can_refund_cash": False, "can_refund_cashless": False, "can_override_fx_rate": False,
     "can_make_client_payments": False,
     "can_take_payments": False, "can_create_payment_links": False,
+    # QA 18 Dec 2026: the job's Invoices and payments tab showed money controls while its
+    # invoice list refused them (the seeded technician role already hid it). New roles only.
+    "can_view_invoices_tab": False,
 }
 TEMPLATES = {
     "Full access": {"can_use_sense_suggestions": True, "can_approve_agent_sends": True},   # nothing denied

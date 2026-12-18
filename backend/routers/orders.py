@@ -2975,6 +2975,8 @@ async def set_deposit(
     order = await _order_for_header_edit(db, current, order_id, if_match)
     await _guard_order_access(db, current, order)
     await _guard_editable(db, order, current)   # a closed job changes only with "Edit the closed ticket"
+    # QA 18 Dec 2026: what the customer is asked to pay is money on the job, like taking it.
+    await assert_perm(db, current, "can_take_payments")
     if data.percent is not None:
         if data.percent < 0 or data.percent > 100:
             raise HTTPException(400, "percent must be 0–100")

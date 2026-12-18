@@ -626,10 +626,13 @@ async def redeem_giftcard(
     data: RedeemGiftIn,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_discount_no_approval")),
+    current: Employee = Depends(get_current_employee),
 ):
     """Spend a gift card on a job. BE-6: a retry with the same Idempotency-Key gets the first
-    answer back instead of redeeming again."""
+    answer back instead of redeeming again. QA 18 Dec 2026: a gift card is a way to pay (as at
+    the till), so "Take payments" is enough; discount rights still work (nobody loses it)."""
+    if not (await has_perm(db, current, "can_take_payments") or await has_perm(db, current, "can_discount_no_approval")):
+        raise HTTPException(403, "Your role can't take gift cards on a job. Ask someone who takes payments.")
     from backend.services.idempotency import run_once
     return await run_once(db, current.org_id, request, "giftcards.redeem",
                           {"order_id": order_id, "body": data},

@@ -36,7 +36,7 @@ import ClientDrawer from "./ClientDrawer";
 import AssetDrawer from "./AssetDrawer";
 import { useMe, hasFeature } from "../../context/Me";
 import LockNote from "../../components/LockNote";
-import { needsPermission } from "../../components/permissionText";
+import { needsPermission, needsPermissions } from "../../components/permissionText";
 import { useCurrencies } from "../../hooks/useCurrencies";
 import CatalogPicker, { type CatalogItem } from "../../components/CatalogPicker";
 import StatusControl, { type FullStatus } from "../../components/StatusControl";
@@ -1931,6 +1931,10 @@ type PayCtx = { order_total: number; already_paid: number; prepaid: number; rema
 // Every account from the payment context in one list, each tagged with the method it sits under.
 const ctxAccounts = (c: PayCtx | null): PayAccount[] =>
   c ? Object.entries(c.accounts_by_method || {}).flatMap(([k, list]) => (list || []).map((a) => ({ ...a, payment_option: a.payment_option || k }))) : [];
+// The role editor's names for the rights the Invoices and payments tab checks.
+const PAY_PERM = "Take payments at the till and on jobs (cash, card, pay link)";
+const DISCOUNT_PERM = "Give discounts without a manager's PIN (up to the max discount)";
+
 export function InvoicesTab({ orderId, total, writtenOff = 0, nothingDone = false, deposit, currencyCode, fxRate, currencySymbol, onCurrencyChange, onFlash, onChanged }: { orderId: string; total?: number; writtenOff?: number; nothingDone?: boolean; deposit?: number; currencyCode?: string; fxRate?: number; currencySymbol?: string; onCurrencyChange?: (code: string, rate: number, symbol: string) => void; onFlash: Flash; onChanged?: () => void }) {
   const { base, opts: curOpts, multi: multiCurrency } = useCurrencies();
   const { can } = useMe();
@@ -1945,11 +1949,17 @@ export function InvoicesTab({ orderId, total, writtenOff = 0, nothingDone = fals
   const isForeign = !!(currencyCode && base && currencyCode !== base.code && fxRate);
   const conv = (amt: number) => (isForeign && fxRate ? amt * fxRate : amt);
   const [data, setData] = useState<{ invoices: any[]; payments: any[] } | null>(null);
+  // QA 18 Dec 2026: the list needs "View invoices" too; without it, say so rather than "No invoices yet".
+  const seeInvoices = can("can_view_invoices");
+  // Money rights, as the server checks them: a deposit asks for money and a gift card pays (Take
+  // payments; discount rights still cover the gift card); points and coupons are discounts.
+  const mayPay = can("can_take_payments"), mayDiscount = can("can_discount_no_approval");
+  const mayGift = mayPay || mayDiscount;
   const [ctx, setCtx] = useState<PayCtx | null>(null);
   const [modal, setModal] = useState<null | "pay" | "prepay">(null);
   const [amount, setAmount] = useState(""); const [account, setAccount] = useState(""); const [method, setMethod] = useState("cash");
   const load = () => api.get<any>(`/cash/orders/${orderId}/invoices`).then(setData).catch(() => setData({ invoices: [], payments: [] }));
-  useEffect(() => { load(); }, [orderId]);
+  useEffect(() => { if (seeInvoices) load(); else setData({ invoices: [], payments: [] }); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [orderId, seeInvoices]);
   // I6 — email or text the invoice to the customer; show what really happened.
   const [sendingInv, setSendingInv] = useState<string | null>(null);
   async function sendInv(id: string, way?: SendWay) {
@@ -2104,22 +2114,26 @@ export function InvoicesTab({ orderId, total, writtenOff = 0, nothingDone = fals
         description={`The customer pays this through the payment link or portal.${total ? ` Total ${money(conv(total))}.` : ""}`}>
         <div className="flex flex-wrap items-center gap-2">
           <input value={depInput} onChange={(e) => setDepInput(e.target.value)} inputMode="decimal" placeholder="Amount" aria-label="Deposit amount"
-            className={`${houseInput} w-28 tabular-nums`} />
-          <button type="button" disabled={depBusy || !depInput || isNaN(Number(depInput))} onClick={() => requestDeposit({ amount: Number(depInput) })} className={btnPrimary}>Set</button>
+            disabled={!mayPay} className={`${houseInput} w-28 tabular-nums disabled:opacity-50`} />
+          <button type="button" disabled={!mayPay || depBusy || !depInput || isNaN(Number(depInput))} onClick={() => requestDeposit({ amount: Number(depInput) })} className={btnPrimary}>Set</button>
           {[25, 50, 100].map((pct) => (
-            <button key={pct} type="button" disabled={depBusy} onClick={() => requestDeposit({ percent: pct })} className={btnSecondary}>{pct}%</button>
+            <button key={pct} type="button" disabled={!mayPay || depBusy} onClick={() => requestDeposit({ percent: pct })} className={btnSecondary}>{pct}%</button>
           ))}
-          {dep > 0 && <button type="button" disabled={depBusy} onClick={() => requestDeposit({ amount: 0 })} className="h-9 px-3 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-50">Clear</button>}
+          {dep > 0 && <button type="button" disabled={!mayPay || depBusy} onClick={() => requestDeposit({ amount: 0 })} className="h-9 px-3 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-50">Clear</button>}
         </div>
+        {!mayPay && <LockNote className="mt-3">{needsPermission(PAY_PERM, "Setting a deposit")}</LockNote>}
       </Section>}
 
       {due > 0 && (
         <Section title="Rewards & credits">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-            <div className="flex gap-1.5"><input value={rwPts} onChange={(e) => setRwPts(e.target.value)} type="number" placeholder="Points" aria-label="Loyalty points" className={`${houseInput} flex-1 min-w-0 tabular-nums`} /><button disabled={rwBusy} onClick={() => redeem("loyalty")} className={btnSecondary}>Redeem</button></div>
-            <div className="flex gap-1.5"><input value={rwCoupon} onChange={(e) => setRwCoupon(e.target.value)} placeholder="Coupon code" aria-label="Coupon code" className={`${houseInput} flex-1 min-w-0 font-mono`} /><button disabled={rwBusy} onClick={() => redeem("coupon")} className={btnSecondary}>Apply</button></div>
-            <div className="flex gap-1.5"><input value={rwGift} onChange={(e) => setRwGift(e.target.value)} placeholder="Gift card" aria-label="Gift card" className={`${houseInput} flex-1 min-w-0 tabular-nums`} /><button disabled={rwBusy} onClick={() => redeem("gift")} className={btnSecondary}>Redeem</button></div>
+            <div className="flex gap-1.5"><input value={rwPts} onChange={(e) => setRwPts(e.target.value)} type="number" placeholder="Points" aria-label="Loyalty points" disabled={!mayDiscount} className={`${houseInput} flex-1 min-w-0 tabular-nums disabled:opacity-50`} /><button disabled={!mayDiscount || rwBusy} onClick={() => redeem("loyalty")} aria-label="Redeem points" className={btnSecondary}>Redeem</button></div>
+            <div className="flex gap-1.5"><input value={rwCoupon} onChange={(e) => setRwCoupon(e.target.value)} placeholder="Coupon code" aria-label="Coupon code" disabled={!mayDiscount} className={`${houseInput} flex-1 min-w-0 font-mono disabled:opacity-50`} /><button disabled={!mayDiscount || rwBusy} onClick={() => redeem("coupon")} aria-label="Apply coupon" className={btnSecondary}>Apply</button></div>
+            <div className="flex gap-1.5"><input value={rwGift} onChange={(e) => setRwGift(e.target.value)} placeholder="Gift card" aria-label="Gift card" disabled={!mayGift} className={`${houseInput} flex-1 min-w-0 tabular-nums disabled:opacity-50`} /><button disabled={!mayGift || rwBusy} onClick={() => redeem("gift")} aria-label="Redeem gift card" className={btnSecondary}>Redeem</button></div>
           </div>
+          {/* No gift card means no discount right either (either one unlocks it). */}
+          {!mayGift ? <LockNote className="mt-3">{needsPermissions([{ name: PAY_PERM, what: ["A gift card"] }, { name: DISCOUNT_PERM, what: ["points", "coupons"] }])}</LockNote>
+            : !mayDiscount && <LockNote className="mt-3">{needsPermission(DISCOUNT_PERM, ["Points", "coupons"])}</LockNote>}
         </Section>
       )}
 
@@ -2154,7 +2168,8 @@ export function InvoicesTab({ orderId, total, writtenOff = 0, nothingDone = fals
 
       <CardPaymentsList orderId={orderId} reloadKey={data?.payments.length} onChanged={load} />
 
-      {data && data.invoices.length === 0 && data.payments.length === 0 && <EmptyState size="inline" title="No invoices or payments yet." />}
+      {!seeInvoices ? <LockNote>{needsPermission("View invoices", "The invoices and payments on this job")}</LockNote>
+        : data && data.invoices.length === 0 && data.payments.length === 0 && <EmptyState size="inline" title="No invoices or payments yet." />}
 
       {/* Portaled to <body>: inside the drawer the header (z-20) painted over the scrim as a white strip. */}
       {modal && ctx && createPortal(

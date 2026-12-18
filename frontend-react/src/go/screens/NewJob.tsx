@@ -10,6 +10,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { CalendarClock, Camera, Check, ChevronLeft, Loader2, PenLine, Plus, Search, Smartphone, User, UserPlus, X } from "lucide-react";
 import { api } from "../../api/client";
 import { useMe } from "../../context/Me";
+import { needsPermission } from "../../components/permissionText";
 import { Card, GoButton, IconButton, Page, PrimaryButton, goArea, goField } from "../components/ui";
 import Chip from "../components/Chip";
 import IntakeFields, { intakeFieldsFrom } from "../components/IntakeFields";
@@ -80,6 +81,7 @@ export default function NewJob() {
   const [who, setWho] = useState<string>("");
   useEffect(() => { if (me?.id && role === "tech") setWho(me.id); }, [me?.id, role]);
   const mayAssign = can("can_assign_staff");
+  const mayDeposit = can("can_take_payments");   // QA 18 Dec 2026: the server wants it for a deposit
   // drop-off signature (on by default on a tablet at the counter)
   const [wantSign, setWantSign] = useState(wide);
   const [terms, setTerms] = useState<{ terms: string; shop: string } | null>(null);
@@ -176,7 +178,7 @@ export default function NewJob() {
         if (ids.length) await addPhotosToJob(o.id, ids, "intake").catch(() => { /* silent: the job is already created; the photo count warning below covers the rest */ });
         if (ids.length < photos.length) toast({ title: `${photos.length - ids.length} photo(s) didn't upload`, body: "Add them again from the job.", tone: "warn" });
       }
-      if (depositAmount > 0) {
+      if (mayDeposit && depositAmount > 0) {
         await api.patch(`/orders/${encodeURIComponent(o.id)}/deposit`, { amount: depositAmount })
           .catch((e: any) => toast({ title: "The deposit wasn't saved", body: e?.message, tone: "warn" }));
       }
@@ -389,8 +391,10 @@ export default function NewJob() {
         </Card>
         <div className="mt-3 flex items-center gap-3">
           <label htmlFor="deposit" className="flex-1 px-1 text-go-body text-ink-secondary">Ask for a deposit</label>
-          <input id="deposit" value={deposit} onChange={(e) => setDeposit(e.target.value)} placeholder="0" inputMode="decimal" className={goField("!w-36 text-right tabular-nums")} />
+          <input id="deposit" value={deposit} onChange={(e) => setDeposit(e.target.value)} placeholder="0" inputMode="decimal" disabled={!mayDeposit}
+            aria-describedby={mayDeposit ? undefined : "deposit-lock"} className={goField("!w-36 text-right tabular-nums disabled:opacity-50")} />
         </div>
+        {!mayDeposit && <p id="deposit-lock" className="mt-1 px-1 text-go-caption text-ink-tertiary">{needsPermission("Take payments at the till and on jobs (cash, card, pay link)")}</p>}
       </section>
 
       <section className="mb-5">

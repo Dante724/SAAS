@@ -5,6 +5,8 @@ import DateField from "../../components/DateField";
 import { promptDialog } from "../../lib/dialog";
 import { money } from "./types";
 import { parseMoneyInput } from "../../lib/moneyInput";
+import { useMe } from "../../context/Me";
+import { needsPermission } from "../../components/permissionText";
 
 // E5 — an estimate's terms and history: valid until, the deposit asked for at approval, the
 // customer's decline reason, and earlier versions (revisions).
@@ -40,6 +42,8 @@ export default function EstimateTerms({ orderId, d, onChanged, onFlash }: {
   orderId: string; d: EstimateInfo; onChanged: () => void; onFlash: (m: string, tone?: "warn") => void;
 }) {
   const { items } = useRevisions(orderId, d.estimate_revision);
+  // QA 18 Dec 2026: asking for a deposit is money on the job; the server wants "Take payments".
+  const mayPay = useMe().can("can_take_payments");
   const [showHist, setShowHist] = useState(false);
   const [dep, setDep] = useState(String(d.deposit_amount || ""));
   useEffect(() => { setDep(d.deposit_amount ? String(d.deposit_amount) : ""); }, [d.deposit_amount]);
@@ -76,7 +80,8 @@ export default function EstimateTerms({ orderId, d, onChanged, onFlash }: {
           <span className="font-medium text-ink-secondary">Deposit at approval</span>
           <input value={dep} onChange={(e) => setDep(e.target.value.replace(/[^\d.,\s]/g, ""))} onBlur={saveDeposit}
             onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
-            inputMode="decimal" placeholder="None" aria-label="Deposit at approval" className="glass-input w-24 py-1.5 px-2 text-xs rounded-lg tabular-nums" />
+            inputMode="decimal" placeholder="None" aria-label="Deposit at approval" disabled={!mayPay}
+            aria-describedby={mayPay ? undefined : `est-dep-lock-${orderId}`} className="glass-input w-24 py-1.5 px-2 text-xs rounded-lg tabular-nums disabled:opacity-50" />
         </label>
         <button type="button" onClick={() => setShowHist((v) => !v)} disabled={!items.length}
           className="flex items-center gap-1 text-ink-secondary hover:text-ink-primary disabled:opacity-60 disabled:hover:text-ink-secondary">
@@ -84,6 +89,7 @@ export default function EstimateTerms({ orderId, d, onChanged, onFlash }: {
           {items.length > 0 && <M n={showHist ? "expand_less" : "expand_more"} c="text-sm" />}
         </button>
       </div>
+      {!mayPay && <p id={`est-dep-lock-${orderId}`} className="flex items-center gap-1.5 text-[11px] text-ink-tertiary"><M n="lock" c="text-xs" />{needsPermission("Take payments at the till and on jobs (cash, card, pay link)")}</p>}
       {showHist && items.length > 0 && (
         <ol className="rounded-xl border border-slate-200 bg-slate-50/70 divide-y divide-slate-200/70">
           {[...items].reverse().map((r) => (
