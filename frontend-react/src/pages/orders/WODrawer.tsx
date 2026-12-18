@@ -398,6 +398,10 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   const devTitle = deviceName(d.device) !== "—" ? deviceName(d.device) : (dev.asset_label || "Device");
   const isClosed = !!statuses.find((st) => st.key === d.status && ["closed", "dropped"].includes(st.status_group || ""));
   const due = dueText(d.due_at, !isClosed);
+  // Reopening a closed job needs "Edit the closed ticket" (server: orders.py _is_closed — a closed
+  // group or terminal status). Grey the status menu up front instead of refusing after the click.
+  const closedForEdit = !!statuses.find((st) => st.key === d.status && (st.status_group === "closed" || st.is_terminal));
+  const closedLock = closedForEdit && !can("can_edit_closed_ticket") ? "You can't change a closed job" : undefined;
   const showTiming = !!timing && !timing.is_terminal && (timing.stalled || timing.typical_min != null || !!timing.predicted_ready_at);
   const hasWatch = watchEditing || !!(d.device?.watch_out || d.client?.watch_out);
   // P3-05: the job's part came in while it was waiting. Re-checked when the status changes (moving on clears it).
@@ -430,7 +434,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
             <span className="tabular-nums text-[11px] font-semibold px-2 py-1 rounded-lg bg-slate-100 text-ink-secondary whitespace-nowrap">{woNum}</span>
             <h3 className="text-base font-semibold text-ink-primary tracking-tight">{hasDevice ? devTitle : (c.name || "Work order")}</h3>
             <StatusControl statuses={statuses} currentKey={d.status} elapsedMin={timing?.elapsed_min}
-              isEstimate={isEst} onChange={changeStatus} />
+              isEstimate={isEst} onChange={changeStatus} closedLock={closedLock} />
             {urgent && (
               <Badge tone="danger" size="sm" dot>
                 {(d.priority ?? 0) >= 2 ? "Urgent" : "High priority"}

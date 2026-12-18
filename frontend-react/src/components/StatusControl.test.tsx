@@ -36,3 +36,37 @@ describe("StatusControl search", () => {
     expect(screen.getByText("No match")).toBeInTheDocument();
   });
 });
+
+// A closed job, for a role without "Edit the closed ticket": the menu is greyed with the reason
+// before any click. Moving it on between closed statuses stays open, as on the server.
+describe("StatusControl on a closed job the role can't reopen", () => {
+  const closed = [
+    ...statuses,
+    { id: "s5", key: "collected", name: "Collected", status_group: "closed", sort_order: 5, is_terminal: true },
+  ];
+
+  it("greys the pill with the reason when there's nowhere it may go", () => {
+    const onChange = vi.fn();
+    render(<StatusControl statuses={statuses} currentKey="done" closedLock="You can't change a closed job" onChange={onChange} />);
+    const pill = screen.getByRole("button", { name: /^Delivered/ });
+    expect(pill).toBeDisabled();
+    expect(pill).toHaveAttribute("title", "You can't change a closed job");
+  });
+
+  it("greys statuses that would reopen it, and keeps other closed statuses", async () => {
+    const onChange = vi.fn();
+    const u = userEvent.setup();
+    render(<StatusControl statuses={closed} currentKey="done" closedLock="You can't change a closed job" onChange={onChange} />);
+    await u.click(screen.getByRole("button", { name: /^Delivered/ }));
+    const ready = screen.getByRole("button", { name: /^Ready/ });
+    expect(ready).toBeDisabled();
+    expect(ready).toHaveAttribute("title", "You can't change a closed job");
+    await u.click(screen.getByRole("button", { name: /^Collected/ }));
+    expect(onChange).toHaveBeenCalledWith("collected");
+  });
+
+  it("leaves the menu open to roles with the right", () => {
+    render(<StatusControl statuses={statuses} currentKey="done" onChange={() => {}} />);
+    expect(screen.getByRole("button", { name: /^Delivered/ })).toBeEnabled();
+  });
+});
