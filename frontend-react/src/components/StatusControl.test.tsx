@@ -70,3 +70,19 @@ describe("StatusControl on a closed job the role can't reopen", () => {
     expect(screen.getByRole("button", { name: /^Delivered/ })).toBeEnabled();
   });
 });
+
+// Review fix: the server counts a final status as closed whatever its group, so "Not collected"
+// (group "dropped", final) stays open from a closed job.
+describe("StatusControl closed lock and final statuses", () => {
+  it("keeps a final status in another group open", async () => {
+    const withDropped = [
+      ...statuses,
+      { id: "s6", key: "dropped", name: "Not collected", status_group: "dropped", sort_order: 6, is_terminal: true },
+    ];
+    const u = userEvent.setup();
+    render(<StatusControl statuses={withDropped} currentKey="done" closedLock="You can't change a closed job" onChange={() => {}} />);
+    await u.click(screen.getByRole("button", { name: /^Delivered/ }));
+    expect(screen.getByRole("button", { name: /^Not collected/ })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /^Ready/ })).toBeDisabled();
+  });
+});

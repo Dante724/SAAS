@@ -1311,7 +1311,9 @@ def _drop_blank(body: str, doc: dict) -> str:
             return s
         if all(v in blank for v in found):
             text = _VAR_RE.sub("", _TAG_RE.sub("", s))
-            if not re.search(r"[.!?]", text):      # a label line, not a sentence: leave it out
+            # Only a bare label line ("Device:", "SN") goes; a sentence or the shop's own words
+            # (a signature line "____", "Warranty covers ...") stay, without the blank field.
+            if not re.search(r"[.!?_]", text) and len(text.split()) <= 3:
                 return None
         for v in dict.fromkeys(v for v in found if v in blank):
             ev = re.escape(v)

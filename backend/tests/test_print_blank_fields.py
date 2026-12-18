@@ -97,3 +97,11 @@ async def test_an_invoice_document_carries_the_currency(client):
     sym = me.get("currency") or "$"
     assert f"Total {sym}50.00" in html
     assert "Note:" not in html and "—" not in html
+
+
+def test_a_line_with_the_shops_own_words_is_kept_when_its_field_is_blank():
+    # Review fix: a handover / signature line must not vanish just because its date is blank.
+    out = _render("<p>Received by: ____________ on {Order Done Date}</p>", {"{Order Done Date}": "—"}, [])
+    assert "Received by: ____________" in out and "—" not in out
+    out = _render("<p>Warranty covers parts and labour from {Order Done Date}</p>", {"{Order Done Date}": ""}, [])
+    assert "Warranty covers parts and labour" in out

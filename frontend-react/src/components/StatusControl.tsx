@@ -118,7 +118,8 @@ export default function StatusControl({
   );
   const cur = ordered.find((s) => s.key === currentKey) || ordered.find((s) => s.is_default) || ordered[0];
   const nextRec = nextStep(ordered, cur?.key);
-  const lockedOut = (s: FullStatus) => !!closedLock && s.status_group !== "closed";
+  // A final status counts as closed too, as on the server (orders.py _is_closed).
+  const lockedOut = (s: FullStatus) => !!closedLock && s.status_group !== "closed" && !s.is_terminal;
   const pillLocked = !!closedLock && !ordered.some((s) => s.key !== cur?.key && !lockedOut(s));
 
   const overdue = cur?.time_limit_min && elapsedMin != null && elapsedMin > cur.time_limit_min;
