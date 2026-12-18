@@ -17,9 +17,13 @@ export type SummaryStat = {
   active?: boolean;
 };
 
-export default function PageSummary({ title, subtitle, actions, stats, className = "" }: {
+export default function PageSummary({ title, subtitle, actions, stats, className = "", fill = false }: {
   title?: ReactNode; subtitle?: ReactNode; actions?: ReactNode; stats: SummaryStat[]; className?: string;
+  /** The tiles shown vary (Home leaves out what a role can't see): tiles stretch to fill the
+      last row instead of leaving empty cells. Same sizes otherwise. */
+  fill?: boolean;
 }) {
+  const many = stats.length > 5;
   return (
     <section className={`bg-white rounded-2xl border border-slate-200/90 ${className}`}>
       {(title || subtitle || actions) && (
@@ -33,7 +37,9 @@ export default function PageSummary({ title, subtitle, actions, stats, className
       )}
       {/* Seven-plus tiles in one row squeeze a big money value until it clips, so long rows stay
           a grid until there's room (1400px), and their figures are one step smaller. */}
-      <div className={`grid grid-cols-2 sm:grid-cols-3 ${stats.length > 5 ? "lg:grid-cols-4 min-[1400px]:flex min-[1400px]:divide-x" : "lg:flex lg:divide-x"} lg:divide-slate-100`}>
+      <div className={fill
+        ? `flex flex-wrap ${many ? "min-[1400px]:flex-nowrap min-[1400px]:divide-x" : "lg:flex-nowrap lg:divide-x"} divide-slate-100`
+        : `grid grid-cols-2 sm:grid-cols-3 ${many ? "lg:grid-cols-4 min-[1400px]:flex min-[1400px]:divide-x" : "lg:flex lg:divide-x"} lg:divide-slate-100`}>
         {stats.map((s) => {
           const tone = s.zero ? "text-ink-primary" : s.tone === "bad" ? "text-rose-600" : s.tone === "good" ? "text-emerald-700" : "text-ink-primary";
           const body = (
@@ -43,7 +49,8 @@ export default function PageSummary({ title, subtitle, actions, stats, className
               {s.hint && <span className="block mt-0.5 text-xs text-ink-tertiary line-clamp-2">{s.hint}</span>}
             </>
           );
-          const cls = `${stats.length > 5 ? "min-[1400px]:flex-1" : "lg:flex-1"} min-w-0 text-left px-5 py-4 flex flex-col justify-start ${s.active ? "shadow-[inset_0_-2px_0] shadow-primary" : ""}`;
+          const fit = fill ? `grow basis-1/2 sm:basis-1/3 ${many ? "lg:basis-1/4 min-[1400px]:basis-0" : "lg:basis-0"} ` : "";
+          const cls = `${fit}${many ? "min-[1400px]:flex-1" : "lg:flex-1"} min-w-0 text-left px-5 py-4 flex flex-col justify-start ${s.active ? "shadow-[inset_0_-2px_0] shadow-primary" : ""}`;
           return s.onClick ? (
             <button key={s.label} type="button" onClick={s.onClick} aria-pressed={s.active}
               className={`${cls} hover:bg-slate-50/80 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 first:rounded-bl-2xl last:rounded-br-2xl`}>{body}</button>
