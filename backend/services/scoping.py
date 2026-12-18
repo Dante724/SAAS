@@ -192,7 +192,7 @@ async def guard_record_scope(request, db, current: Employee) -> None:
             Client.id == pp["client_id"], Client.org_id == current.org_id))).scalar_one_or_none()
         if client is not None and not await can_view_client(db, current, client):
             from fastapi import HTTPException
-            raise HTTPException(403, "You can only act on clients within your access")
+            raise HTTPException(403, "You can only act on contacts within your access")
 
 
 # ── Security fix wave, PR E: one access scope per request ──────────────────────────────────────
@@ -419,7 +419,7 @@ async def require_client(db, current, client_id: Optional[str]):
         c = (await db.execute(select(Client).where(
             Client.id == client_id, Client.org_id == current.org_id))).scalar_one_or_none()
     if c is None:
-        raise HTTPException(404, "Client not found")
+        raise HTTPException(404, "Contact not found")
     if not client_visible(await scope_for(db, current), c):
         raise forbid(OUT_OF_SCOPE_CLIENT)
     return c

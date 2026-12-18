@@ -34,7 +34,7 @@ export default function CreditNotesList() {
           {FILTERS.map((f) => <button key={f.key} role="tab" aria-selected={status === f.key} onClick={() => setStatus(f.key)}
             className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${status === f.key ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>{f.label}</button>)}
         </div>
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search number, client, invoice" aria-label="Search credit notes"
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search number, customer, invoice" aria-label="Search credit notes"
           className={`${inputCls} basis-full sm:basis-auto sm:!w-auto flex-1 min-w-[180px] sm:max-w-xs`} />
       </div>
       <div className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden mt-3">
@@ -42,7 +42,7 @@ export default function CreditNotesList() {
         <ul className="sm:hidden divide-y divide-slate-100" aria-label="Credit notes">
           {!rows && !p.err && <li className="p-4 text-xs text-ink-tertiary">Loading credit notes…</li>}
           {p.err && <li className="p-4 text-xs text-rose-600">{p.err}</li>}
-          {rows?.length === 0 && <li className="p-4 text-xs text-ink-tertiary">{status || search ? "No credit notes match." : "No credit notes yet. Create one from an invoice, or here for a client's goodwill credit."}</li>}
+          {rows?.length === 0 && <li className="p-4 text-xs text-ink-tertiary">{status || search ? "No credit notes match." : "No credit notes yet. Create one from an invoice, or here for a customer's goodwill credit."}</li>}
           {rows?.map((c) => (
             <li key={c.id}><button onClick={() => setOpen(c.id)} className="w-full text-left px-4 py-3 flex flex-col gap-1 hover:bg-slate-50/80">
               <span className="flex items-center gap-2">
@@ -61,12 +61,12 @@ export default function CreditNotesList() {
         <div className="hidden sm:block overflow-x-auto">
         <table className="w-full text-left border-collapse text-xs min-w-[640px]">
           <thead><tr className={theadRowClass}>
-            <th className="py-3 px-4">Number</th><th className="py-3 px-4">Client</th><th className="py-3 px-4">Invoice</th><th className="py-3 px-4">Date</th><th className="py-3 px-4">Status</th><th className="py-3 px-4 text-right">Total</th><th className="py-3 px-4"><span className="sr-only">PDF</span></th>
+            <th className="py-3 px-4">Number</th><th className="py-3 px-4">Customer</th><th className="py-3 px-4">Invoice</th><th className="py-3 px-4">Date</th><th className="py-3 px-4">Status</th><th className="py-3 px-4 text-right">Total</th><th className="py-3 px-4"><span className="sr-only">PDF</span></th>
           </tr></thead>
           <tbody className="divide-y divide-slate-100 text-ink-secondary">
             {!rows && !p.err && <SkeletonRows cols={7} />}
             {p.err && <tr><td colSpan={7} className="py-6 px-4 text-rose-600">{p.err}</td></tr>}
-            {rows?.length === 0 && <tr><td colSpan={7} className="py-6 px-4 text-ink-tertiary">{status || search ? "No credit notes match." : "No credit notes yet. Create one from an invoice, or here for a client's goodwill credit."}</td></tr>}
+            {rows?.length === 0 && <tr><td colSpan={7} className="py-6 px-4 text-ink-tertiary">{status || search ? "No credit notes match." : "No credit notes yet. Create one from an invoice, or here for a customer's goodwill credit."}</td></tr>}
             {rows?.map((c) => (
               <tr key={c.id} {...clickableRow(() => setOpen(c.id))} className="hover:bg-slate-50/80 cursor-pointer">
                 <td className="py-2.5 px-4 tabular-nums font-semibold text-primary">{c.number || <span className="font-sans font-semibold text-ink-tertiary">Draft</span>}</td>
@@ -107,11 +107,11 @@ export function ClientCreditNotes({ clientId }: { clientId: string }) {
       </div>
       {p.err ? <div className="text-xs text-rose-600">{p.err}</div>
         : !p.rows ? <div className="text-xs text-ink-tertiary">Loading…</div>
-        : p.rows.length === 0 ? <div className="text-xs text-ink-tertiary">No credit notes for this client.</div>
+        : p.rows.length === 0 ? <div className="text-xs text-ink-tertiary">No credit notes for this customer.</div>
         : p.rows.map((c) => (
           <button key={c.id} onClick={() => setOpen(c.id)} className="w-full bg-white rounded-xl border border-slate-200/90 p-3 flex items-center gap-2 text-left hover:border-slate-300 hover:bg-slate-50/60">
             <span className="tabular-nums font-semibold text-primary text-xs">{c.number || "Draft"}</span>
-            <span className="text-xs text-ink-secondary truncate">{c.invoice_number ? `Invoice ${c.invoice_number}` : "Client credit"}{c.reason ? ` · ${c.reason}` : ""}</span>
+            <span className="text-xs text-ink-secondary truncate">{c.invoice_number ? `Invoice ${c.invoice_number}` : "Customer credit"}{c.reason ? ` · ${c.reason}` : ""}</span>
             <span className="flex-1" />
             <StatusPill status={c.status} label={humanize(c.status)} />
             <span className={`text-xs font-semibold tabular-nums ${c.status === "canceled" ? "line-through text-ink-tertiary" : "text-ink-primary"}`}>{cash(c.total)}</span>

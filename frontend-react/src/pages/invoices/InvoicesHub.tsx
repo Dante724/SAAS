@@ -212,7 +212,7 @@ function NewInvoiceDrawer({ onClose, onCreated }: { onClose: () => void; onCreat
   const [discount, setDiscount] = useState(0); const [tax, setTax] = useState(0); // percentages; the invoice stores the amounts
   const [mode, setMode] = useState("detailed");   // starts at the shop's default (Settings › Finance)
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
-  useEffect(() => { api.get<{ items: any[] }>("/clients?limit=200").then((r) => setClients(r.items || [])).catch(loadFailed("clients")); }, []);
+  useEffect(() => { api.get<{ items: any[] }>("/clients?limit=200").then((r) => setClients(r.items || [])).catch(loadFailed("contacts")); }, []);
   useEffect(() => { api.get<any>("/staff/company").then((c) => { if (c?.default_invoice_display) setMode(c.default_invoice_display); }).catch(() => { /* silent: defaults to the standard layout */ }); }, []);
   // B4: start at the shop's default tax when it is added on top (sales tax). A VAT-inclusive default
   // stays at 0%: these prices already contain it.
@@ -238,7 +238,7 @@ function NewInvoiceDrawer({ onClose, onCreated }: { onClose: () => void; onCreat
       footer={<><button onClick={save} disabled={busy} className={btnPrimary}>{busy ? "Saving…" : "Create invoice"}</button><button onClick={onClose} className={btnGhost}>Cancel</button></>}>
       <ErrorNote msg={err} />
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div><label htmlFor="ni-client" className={labelCls}>Client</label>
+        <div><label htmlFor="ni-client" className={labelCls}>Customer</label>
           <TeklySelect id="ni-client" value={clientId} onChange={(e) => setClientId(e.target.value)} className={inputCls}><option value="">Walk-in / none</option>{clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</TeklySelect></div>
         <div><span className={labelCls}>Due date</span>
           <DateField mode="date" value={due} onChange={setDue} /></div>

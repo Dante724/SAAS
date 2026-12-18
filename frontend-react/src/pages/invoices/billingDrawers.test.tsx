@@ -71,7 +71,7 @@ describe("RecordPaymentDrawer", () => {
     const amount = screen.getByLabelText("Amount");
     await u.clear(amount); await u.type(amount, "75.5");
     expect(screen.getByText(/15\.50 more than the balance due/)).toBeTruthy();
-    expect((screen.getByRole("radio", { name: /Keep as client balance/ }) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByRole("radio", { name: /Keep as customer balance/ }) as HTMLInputElement).checked).toBe(true);
     await u.click(screen.getByRole("radio", { name: /Refund the difference/ }));
     await u.click(screen.getByRole("button", { name: /Record/ }));
     await vi.waitFor(() => expect(onPaid).toHaveBeenCalled());
@@ -108,7 +108,7 @@ describe("RecordPaymentDrawer", () => {
     render(<RecordPaymentDrawer invoice={inv({ client_id: null })} onClose={() => {}} onPaid={() => {}} />);
     const amount = screen.getByLabelText("Amount");
     await u.clear(amount); await u.type(amount, "80");
-    expect((screen.getByRole("radio", { name: /Keep as client balance/ }) as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByRole("radio", { name: /Keep as customer balance/ }) as HTMLInputElement).disabled).toBe(true);
     expect((screen.getByRole("radio", { name: /Refund the difference/ }) as HTMLInputElement).disabled).toBe(true);
     expect((screen.getByRole("button", { name: /Record/ }) as HTMLButtonElement).disabled).toBe(true);
   });
@@ -164,7 +164,7 @@ describe("CreditNoteDrawer", () => {
     render(<CreditNoteDrawer onClose={() => {}} />);
     await u.type(screen.getByLabelText("Line 1 description"), "Goodwill");
     await u.click(screen.getByRole("button", { name: "Save draft" }));
-    expect(screen.getByRole("alert").textContent).toMatch(/Pick the client/);
+    expect(screen.getByRole("alert").textContent).toMatch(/Pick the customer/);
     expect(posted("/finance/credit-notes")).toHaveLength(0);
   });
 });

@@ -76,7 +76,7 @@ export default function CurrencyManager() {
         <h3 className="text-sm font-semibold text-ink-primary">Additional currencies</h3>
         <p className="text-xs text-ink-tertiary">
           {/* One text run, so a screen reader reads it as one sentence (an inline <span> split it). */}
-          {`Work in more than your home currency${base ? ` (${base.code} ${base.symbol})` : ""}. The rate is what 1 unit is worth in ${base?.code || "your home currency"}. Every change is kept in a history trail.`}
+          {`The rate is what 1 unit is worth in ${base?.code || "your home currency"}.`}
         </p>
         {!adding && <button onClick={() => setAdding(true)} disabled={!mayEdit} title={noRight} className={buttonClass("primary", "sm", "mt-3")}><M n="add" c="text-sm" />Add currency</button>}
       </div>

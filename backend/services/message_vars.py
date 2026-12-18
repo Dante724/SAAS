@@ -21,10 +21,10 @@ from backend.config import settings
 
 # (token, picker label) — the order here is the order the editor shows them.
 SHORT_VARS: list[tuple[str, str]] = [
-    ("{client_name}", "Client name"),
+    ("{client_name}", "Customer name"),
     ("{client_first_name}", "First name"),
     ("{client_last_name}", "Last name"),
-    ("{client_phone}", "Client phone"),
+    ("{client_phone}", "Customer phone"),
     ("{client_birthday}", "Birthday"),
     ("{client_age}", "Age"),
     ("{order_number}", "Job number"),

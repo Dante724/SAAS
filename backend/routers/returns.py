@@ -128,7 +128,7 @@ async def _create_return(data: ReturnIn, db: AsyncSession, current: Employee):
             restocked += 1
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "return", ret.id,
-                           f"Client return: {len(data.lines)} line(s), {restocked} restocked")
+                           f"Customer return: {len(data.lines)} line(s), {restocked} restocked")
     await db.commit()
     return {"id": ret.id, "restocked": restocked}
 

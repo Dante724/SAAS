@@ -41,8 +41,8 @@ const BASE_TABS = ["Info", "Devices", "Work orders", "Purchases", "Loyalty", "Co
 const COMMS_TAB = 5;
 const CHATS_PERM = "See customer chats";
 const NO_CHATS = needsPermission(CHATS_PERM, "Communications");
-const DELETE_PERM = "Delete and merge clients";
-const INFO_PERM = "View the client info";
+const DELETE_PERM = "Delete and merge contacts";
+const INFO_PERM = "View the contact info";
 const EDIT_PERM = "Create and edit contacts";
 const NO_EDIT = needsPermission(EDIT_PERM, "Editing this customer");
 const NO_INFO = needsPermission(INFO_PERM, "Seeing this customer's details");
@@ -115,7 +115,7 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
   const [isSupplier, setIsSupplier] = useState(false);   // Build 144am — Supplier role toggle
   // What was loaded: Save sends only these fields, and only when they changed (null until loaded).
   const [base, setBase] = useState<{ values: Record<string, unknown>; fields: Set<string> } | null>(null);
-  const reload = () => api.get<Client>(`/clients/${clientId}`).then((r) => { setC(r); setIsSupplier(!!r.is_supplier); }).catch(loadFailed("the client"));
+  const reload = () => api.get<Client>(`/clients/${clientId}`).then((r) => { setC(r); setIsSupplier(!!r.is_supplier); }).catch(loadFailed("the contact"));
   useEffect(() => { setBase(null); api.get<Client>(`/clients/${clientId}`).then((r) => {
     const cd0 = r.custom_data || {};
     const biz0 = { tax_id: (r as any).tax_id || "", reg_no: (r as any).reg_no || "", billing_address: (r as any).billing_address || "", birthday: (r as any).birthday || "" };
@@ -128,7 +128,7 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
     const info0 = infoOf(r);
     setBiz(biz0); setAddr(parts); setDisc(disc0); setInfo(info0);
     setBase({ values: formValues({ info: info0, cd: cd0, isSupplier: !!r.is_supplier, biz: biz0, addr: parts, disc: disc0 }), fields: loadedClientFields(r as any) });
-  }).catch(loadFailed("the client")); }, [clientId]);
+  }).catch(loadFailed("the contact")); }, [clientId]);
   const infoHidden = !!(c as any).client_info_hidden || !can("can_view_client_info");
   const canEdit = can("can_create_clients");
   const initials = (c.name || "C").trim().split(/\s+/).slice(0, 2).map((w) => w[0] || "").join("").toUpperCase() || "C";

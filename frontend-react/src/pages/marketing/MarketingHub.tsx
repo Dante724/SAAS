@@ -18,7 +18,7 @@ import { theadRowClass } from "../../components/Table";
 
 // Marketing: campaigns (SMS/email blasts by segment) + call log — legacy /comms surface.
 const CHANNEL: Record<string, string> = { sms: "SMS", email: "Email" };
-const SEGMENT: Record<string, string> = { all: "All clients", loyalty: "Loyalty members", lapsed: "Lapsed clients" };
+const SEGMENT: Record<string, string> = { all: "All customers", loyalty: "Loyalty members", lapsed: "Lapsed customers" };
 const MISSED = ["missed", "no-answer", "no_answer", "failed", "busy", "canceled"];
 const d = (iso?: string) => fmtServerTime(iso) || "—";
 
@@ -72,7 +72,7 @@ export default function MarketingHub() {
                 <thead><tr className={theadRowClass}><th className="py-3 px-4">Name</th><th className="py-3 px-4">Channel</th><th className="py-3 px-4">Segment</th><th className="py-3 px-4">Status</th><th className="py-3 px-4 text-right">Recipients</th><th className="py-3 px-4 text-right">Action</th></tr></thead>
                 <tbody className="divide-y divide-slate-100">
                   {!camps && <SkeletonRows cols={6} />}
-                  {camps?.length === 0 && <tr><td colSpan={6} className="py-10 px-4 text-center text-xs text-ink-secondary">No campaigns yet. Write one SMS or email and send it to a group of clients.</td></tr>}
+                  {camps?.length === 0 && <tr><td colSpan={6} className="py-10 px-4 text-center text-xs text-ink-secondary">No campaigns yet. Write one SMS or email and send it to a group of customers.</td></tr>}
                   {pageCamps.map((c) => (
                     <tr key={c.id} className="hover:bg-slate-50 text-ink-secondary">
                       <td className="py-2.5 px-4 font-semibold text-ink-primary">{c.name}</td>
@@ -148,7 +148,7 @@ export default function MarketingHub() {
               <input value={draft.name || ""} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="Campaign name" className={inp} />
               <div className="grid grid-cols-2 gap-2">
                 <TeklySelect value={draft.channel} onChange={(e) => setDraft({ ...draft, channel: e.target.value })} className={inp}><option value="sms">SMS</option><option value="email">Email</option></TeklySelect>
-                <TeklySelect value={draft.segment} onChange={(e) => setDraft({ ...draft, segment: e.target.value })} className={inp}><option value="all">All clients</option><option value="loyalty">Loyalty members</option><option value="lapsed">Lapsed clients</option></TeklySelect>
+                <TeklySelect value={draft.segment} onChange={(e) => setDraft({ ...draft, segment: e.target.value })} className={inp}><option value="all">All customers</option><option value="loyalty">Loyalty members</option><option value="lapsed">Lapsed customers</option></TeklySelect>
               </div>
               {draft.channel === "email" && <input value={draft.subject || ""} onChange={(e) => setDraft({ ...draft, subject: e.target.value })} placeholder="Email subject" className={inp} />}
               <textarea value={draft.body || ""} onChange={(e) => setDraft({ ...draft, body: e.target.value })} placeholder="Message…" className={`${inp} h-24 resize-none`} />

@@ -513,8 +513,8 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
               <Row icon="assignment_late" title="Work orders">
                 <Choice value={orderScope} set={setOrderScope} options={[["all", "All jobs"], ["own", "Only jobs assigned to them"]]} />
               </Row>
-              <Row icon="contacts" title="Customers">
-                <Choice value={contactScope} set={setContactScope} options={[["all", "All customers"], ["own", "Only their own"]]} />
+              <Row icon="contacts" title="Contacts">
+                <Choice value={contactScope} set={setContactScope} options={[["all", "All contacts"], ["own", "Only their own"]]} />
               </Row>
               <Row icon="storefront" title="Locations" hint={locations.length < 2 ? "You have one location, so this only matters once you add another." : undefined}>
                 <Choice value={locScope === "all" ? "all" : "some"} set={(v) => setLocScope(v === "all" ? "all" : "selected")} options={[["all", "All locations"], ["some", "Only some"]]} />

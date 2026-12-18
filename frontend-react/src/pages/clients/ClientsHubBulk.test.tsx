@@ -84,12 +84,12 @@ describe("Contacts › bulk actions", () => {
     const exp = within(bar).getByRole("button", { name: /Export/ });
     const del = within(bar).getByRole("button", { name: /Delete/ });
     expect(exp).toBeDisabled();
-    expect(exp).toHaveAttribute("title", expect.stringContaining("Export the client list"));
+    expect(exp).toHaveAttribute("title", expect.stringContaining("Export the contact list"));
     expect(del).toBeDisabled();
-    expect(del).toHaveAttribute("title", expect.stringContaining("Delete and merge clients"));
+    expect(del).toHaveAttribute("title", expect.stringContaining("Delete and merge contacts"));
     // the reason is also visible on the page, not only in a tooltip
     const note = screen.getByTestId("clients-bulk-denied");
-    expect(note.textContent).toBe("Export needs the “Export the client list” permission; Merge and Delete need the “Delete and merge clients” permission. Ask the owner to add them to your role.");
+    expect(note.textContent).toBe("Export needs the “Export the contact list” permission; Merge and Delete need the “Delete and merge contacts” permission. Ask the owner to add them to your role.");
     expect(exp).toHaveTextContent(/^Export$/);   // same word as the stock bar, not "Export CSV"
   });
 

@@ -83,7 +83,7 @@ const OPT_LABELS: Record<string, string> = {
   status_change: "Status changes", status_changed: "Status changes", order_created: "Order created", order_closed: "Order closed",
   payment_received: "Payment received", appointment_created: "Appointment booked", created: "Created", closed: "Closed", reminder: "Reminder",
   sms: "SMS",
-  order: "Orders", client: "Clients", lead: "Inquiries", appointment: "Appointments", invoice: "Invoices",
+  order: "Orders", client: "Contacts", lead: "Inquiries", appointment: "Appointments", invoice: "Invoices",
   email: "Email", push: "In-app / push", chat: "Chat",
   estimate: "Estimate", receipt: "Receipt", work_order: "Work order", label: "Label", other: "Other",
   a4: "A4", letter: "Letter", product: "Products", asset: "Assets", location: "One location", company: "Whole company",
@@ -179,7 +179,7 @@ export default function SettingsHub() {
   const [movedFrom] = useState(() => { const raw = new URLSearchParams(window.location.search).get("section") || ""; return Object.prototype.hasOwnProperty.call(MOVED_SECTIONS, raw) ? raw : ""; });
   // Settings › Documents opens on Brand & details; "All templates" shows every template.
   const [docsView, setDocsView] = useState<"brand" | "all">("brand");
-  const [secPicked, setSec] = useState<Section>(() => { const raw = new URLSearchParams(window.location.search).get("section") || "overview"; return Object.prototype.hasOwnProperty.call(MOVED_SECTIONS, raw) ? MOVED_SECTIONS[raw].to : (raw as Section); });
+  const [secPicked, setSecNow] = useState<Section>(() => { const raw = new URLSearchParams(window.location.search).get("section") || "overview"; return Object.prototype.hasOwnProperty.call(MOVED_SECTIONS, raw) ? MOVED_SECTIONS[raw].to : (raw as Section); });
   const secLock = secPicked === "overview" ? null : lockOf(secPicked);
   const sec: Section = secLock ? "locked" : secPicked;
   const lockedLabel = ALL_NAV.find((n) => n.id === secPicked)?.label || "This section";
@@ -205,7 +205,13 @@ export default function SettingsHub() {
   const flash = (m: string) => { setToast(m); setTimeout(() => setToast(null), 2200); };
   useEffect(() => { if (movedFrom) flash(MOVED_SECTIONS[movedFrom].note); }, [movedFrom]);  // eslint-disable-line react-hooks/exhaustive-deps
 
-  const coSaved = useRef<any>(null);   // last saved company settings (General shows a save bar when they differ)
+  const coSaved = useRef<any>(null);   // last saved company settings (General's sections compare against it)
+  // Another settings page drops General's unsaved edits, as in Orderry (no question asked).
+  const setSec = (next: Section) => {
+    if (next === secPicked) return;
+    if (coSaved.current) setCo(coSaved.current);
+    setSecNow(next);
+  };
   useEffect(() => { api.get<any>("/staff/company").then((c) => { coSaved.current = c; setCo(c); }).catch(() => setCo({})); }, []);
   useEffect(() => {
     if (sec === "statuses" || sec === "team") {
@@ -347,32 +353,21 @@ export default function SettingsHub() {
     flash(editing.sec === "invites" ? "Invite emailed" : "Saved");
   }
 
-  // A refusal throws; General shows the server's sentence inline in its Save bar (no toast).
-  async function saveCompany() {
-    await api.put("/staff/company", {
-      name: co.name, company_email: co.company_email, company_phone: co.company_phone, company_address: co.company_address,
-      company_details: co.company_details, company_note: co.company_note, logo_data: co.logo_data,
-      website: co.website, country: co.country, timezone: co.timezone,
-      currency: co.currency, currency_code: co.currency_code, document_language: co.document_language,
-      industry_template: co.industry_template,
-      prohibit_dup_phone: co.prohibit_dup_phone, prohibit_dup_email: co.prohibit_dup_email,
-      require_mfa: co.require_mfa, clock_wo_enabled: co.clock_wo_enabled, clock_attendance_enabled: co.clock_attendance_enabled,
-      clock_labour_billing: co.clock_labour_billing, part_arrived_alerts: co.part_arrived_alerts, rounding_enabled: co.rounding_enabled,
-      default_comment_visibility: co.default_comment_visibility || "private",
-      default_file_visibility: co.default_file_visibility || "private",
-    });
+  // General saves one section at a time: `patch` holds only that section's fields (the server
+  // leaves the rest alone). A refusal throws; General shows the server's sentence by that Save.
+  async function saveCompany(patch: Record<string, unknown>) {
+    await api.put("/staff/company", patch);
     // Switching industry also seeds its starter brands/models and refreshes the app's wording.
-    const prevInd = coSaved.current?.industry_template;
-    if (co.industry_template && co.industry_template !== prevInd) {
-      await api.put("/settings/industry-template", { template_key: co.industry_template });
+    const ind = patch.industry_template as string | undefined;
+    if (ind && ind !== coSaved.current?.industry_template) {
+      await api.put("/settings/industry-template", { template_key: ind });
       resetTerminology();
     }
-    flash("Settings saved");
   }
   const [rebuilding, setRebuilding] = useState(false);
   async function rebuildBalances() {
     setRebuilding(true);
-    try { const r = await api.post<any>("/staff/ledger/rebuild", {}); flash(`Balances rebuilt${r?.clients != null ? ` · ${r.clients} clients` : ""}`); }
+    try { const r = await api.post<any>("/staff/ledger/rebuild", {}); flash(`Balances rebuilt${r?.clients != null ? ` · ${r.clients} contacts` : ""}`); }
     catch (e: any) { flash(`Failed: ${e.message}`); } finally { setRebuilding(false); }
   }
 
@@ -720,7 +715,7 @@ function NotificationsSettings({ fixedView, rules, templates, automations, reloa
 
       {/* External / Internal / Automations */}
       {!fixedView && <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1">
-        {([["external", "External (clients)"], ["internal", "Internal (staff)"], ["automations", "Automations"]] as const).map(([v, label]) => (
+        {([["external", "External (customers)"], ["internal", "Internal (staff)"], ["automations", "Automations"]] as const).map(([v, label]) => (
           <button key={v} onClick={() => setView(v)}
             className={"px-4 py-1.5 rounded-lg text-xs font-semibold transition-colors " + (view === v ? "bg-white text-ink-primary shadow-clay-sm" : "text-ink-tertiary hover:text-ink-secondary")}>
             {label}
@@ -761,14 +756,14 @@ function NotificationsSettings({ fixedView, rules, templates, automations, reloa
             <p className="px-3.5 pt-3 text-[11px] text-ink-tertiary">
               {isInternal
                 ? "Keep your team informed — the assigned technician and the order's manager get these."
-                : "Clients receive notifications only if they've given consent (set per contact, or defaulted in Settings › General)."}
+                : "Customers receive notifications only if they've given consent (set per contact, or defaulted in Settings › General)."}
             </p>
             <SecTable rows={eventRules} onRowClick={(r) => setRuleEdit(r)} onDelete={delRule} cols={ruleCols} />
           </SectionCard>
 
           {remindersAllowed && (
             <SectionCard title="Reminders" count={reminderRules.length} onAdd={() => setRuleEdit({ __reminder: true })}>
-              <p className="px-3.5 pt-3 text-[11px] text-ink-tertiary">Remind clients ahead of a scheduled appointment.</p>
+              <p className="px-3.5 pt-3 text-[11px] text-ink-tertiary">Remind customers ahead of a scheduled appointment.</p>
               <SecTable rows={reminderRules} onRowClick={(r) => setRuleEdit(r)} onDelete={delRule}
                 cols={[["Before", (r) => `${r.reminder_offset_min || 0} min`], ["Send via", (r) => String(r.channel || "—").toUpperCase()], ["Template", (r) => tplName(r.template_id)], ["Location", (r) => (r.location_id ? "Selected" : "All")], ["Status", (r) => (r?.active ? "Active" : "Off")]]} />
             </SectionCard>
@@ -930,7 +925,7 @@ function NotifRuleDrawer({ module, internal, recordType, forceReminder, rule, te
               </TeklySelect></div>
           )}
           <ToggleRow label="Only send during working hours" on={f.working_hours_only} onToggle={() => set("working_hours_only", !f.working_hours_only)} />
-          {!internal && <ToggleRow label="Try the client's latest chat first" on={f.chat_first} onToggle={() => set("chat_first", !f.chat_first)} />}
+          {!internal && <ToggleRow label="Try the customer's latest chat first" on={f.chat_first} onToggle={() => set("chat_first", !f.chat_first)} />}
           <ToggleRow label="Active" on={f.active} onToggle={() => set("active", !f.active)} />
         </div>
         <div className="px-5 py-4 border-t border-slate-200 flex items-center gap-2">
@@ -1290,7 +1285,7 @@ function IntegrationsHub({ data, goSection, reload, pro = { accounting: true, ap
         badge: keyBadge("twilio"), action: keyAction("twilio") },
       { name: "Calls / VoIP", desc: "Click-to-call and an inbound-call feed through your Twilio account.",
         badge: telOn ? { text: telProv === "simulated" ? "Practice mode" : telProv === "twilio" && data.tel?.twilio?.test_mode ? "Twilio: test mode" : `Live: ${telProv}`, tone: "on" } : { text: "Off", tone: "off" }, hint: telOn ? undefined : "Set up below in Calls & telephony" },
-      { name: "Chat inbox (Messenger / Instagram / WhatsApp)", desc: "Meta channels land in one inbox, linked to clients & jobs.",
+      { name: "Chat inbox (Messenger / Instagram / WhatsApp)", desc: "Meta channels land in one inbox, linked to contacts & jobs.",
         badge: keyBadge("meta"), action: keyAction("meta") } ] },
     { group: "E-commerce", cards: [
       { name: "Shopify / WooCommerce", desc: "Sync products, orders and customers from your store.",
@@ -1684,7 +1679,7 @@ function PayrollRuleDrawer({ rule, employees, statuses, onClose, onSaved }: { ru
           <div className="bg-white rounded-xl border border-slate-200/90 shadow-clay-card p-4 space-y-3">
             <h3 className="text-xs font-bold text-ink-primary">Conditions</h3>
             <div className="grid grid-cols-2 gap-3">
-              <div><label className={lblc}>Accrue</label>
+              <div><label className={lblc}>Earned</label>
                 <TeklySelect value={f.calc_timing} onChange={(e) => set("calc_timing", e.target.value)} className={fld}>{PAYROLL_TIMINGS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</TeklySelect></div>
               {f.calc_timing === "on_status" && (
                 <div><label className={lblc}>At status</label>
@@ -2605,8 +2600,8 @@ function CloseRules({ type, onChanged, inline }: { type: any; onChanged?: () => 
 type FormGroup = "order" | "client" | "device" | "product" | "lead";
 const FORM_GROUPS: { id: FormGroup; label: string; icon: string; note: string }[] = [
   { id: "order", label: "Work orders and estimates", icon: "build", note: "" },
-  { id: "client", label: "Clients", icon: "person", note: "Used when you add or edit a client, at the desk or on Tekly Go." },
-  { id: "device", label: "Devices", icon: "devices", note: "Used for every device or asset a client brings in." },
+  { id: "client", label: "Contacts", icon: "person", note: "Used when you add or edit a contact, at the desk or on Tekly Go." },
+  { id: "device", label: "Devices", icon: "devices", note: "Used for every device or asset a customer brings in." },
   { id: "product", label: "Products", icon: "inventory_2", note: "Used when you add or edit a product in Inventory." },
   { id: "lead", label: "Inquiries", icon: "mail", note: "Used for walk-ins, calls and web inquiries before they become jobs." },
 ];

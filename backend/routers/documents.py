@@ -76,7 +76,7 @@ VARIABLE_GROUPS = [
     # (approve / pay / sign already work there); on paper they degrade to link + QR.
     ("Interactive", ["{Approve Button}", "{Pay Now Button}", "{Sign Here}",
                      "{Verify Badge}", "{Work Summary}"]),
-    ("Client", ["{Client Name}", "{Client First Name}", "{Client Last Name}",
+    ("Customer", ["{Client Name}", "{Client First Name}", "{Client Last Name}",
                 "{Client Phone}", "{Client Email}", "{Client Address}", "{Client Billing Address}",
                 "{Client Tax ID}", "{Client Registration No}",
                 # Orderry-exact names
@@ -300,7 +300,7 @@ DEFAULT_ESTIMATE_HTML = """<style>
 </tbody></table>
 <p>&nbsp;</p>
 <table style="border-collapse: collapse; width: 99.9839%;" border="0"><tbody>
-<tr><td style="width: 15.77%;"><strong>Client</strong></td><td style="width: 31.66%;">{Client Name}</td><td style="width: 8.37%;">&nbsp;</td><td style="width: 9.85%;"><strong>Email</strong></td><td style="width: 34.25%;">{Client Email}</td></tr>
+<tr><td style="width: 15.77%;"><strong>Customer</strong></td><td style="width: 31.66%;">{Client Name}</td><td style="width: 8.37%;">&nbsp;</td><td style="width: 9.85%;"><strong>Email</strong></td><td style="width: 34.25%;">{Client Email}</td></tr>
 <tr><td><strong>Number</strong></td><td>{Order Number}</td><td>&nbsp;</td><td><strong>Phone</strong></td><td>{Client Phone}</td></tr>
 <tr><td><strong>Date</strong></td><td>{Today Date}</td><td>&nbsp;</td><td><strong>Address</strong></td><td>{Client Address}</td></tr>
 <tr><td><strong>Valid until</strong></td><td>{Order Due Date}</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td></tr>
@@ -2405,12 +2405,12 @@ async def render_client_labels(
     if not tpl:
         raise HTTPException(404, "Template not found")
     if not data.client_ids:
-        raise HTTPException(422, "Pick at least one client")
+        raise HTTPException(422, "Pick at least one contact")
     org = (await db.execute(select(Organisation).where(Organisation.id == current.org_id))).scalar_one_or_none()
     clients = (await db.execute(select(Client).where(
         Client.id.in_(data.client_ids), Client.org_id == current.org_id))).scalars().all()
     if not clients:
-        raise HTTPException(404, "No matching clients")
+        raise HTTPException(404, "No matching contacts")
     copies = max(1, min(int(data.copies or 1), 500))
     body_tpl = await _expand_components(db, current.org_id, tpl.body_html)
     tiles = []
@@ -2479,7 +2479,7 @@ DEFAULT_CREDIT_NOTE_HTML = """<table style="border-collapse: collapse; width: 10
 </tbody></table>
 <p>&nbsp;</p>
 <table style="border-collapse: collapse; width: 100%;" border="0"><tbody>
-<tr><td style="width: 18%;"><strong>Client</strong></td><td style="width: 32%;">{Client Name}</td><td style="width: 18%;"><strong>Number</strong></td><td style="width: 32%;">{Credit Note Number}</td></tr>
+<tr><td style="width: 18%;"><strong>Customer</strong></td><td style="width: 32%;">{Client Name}</td><td style="width: 18%;"><strong>Number</strong></td><td style="width: 32%;">{Credit Note Number}</td></tr>
 <tr><td><strong>Email</strong></td><td>{Client Email}</td><td><strong>Date</strong></td><td>{Credit Note Date}</td></tr>
 <tr><td><strong>Phone</strong></td><td>{Client Phone}</td><td><strong>Credits invoice</strong></td><td>{Credit Note Invoice}</td></tr>
 </tbody></table>

@@ -436,7 +436,7 @@ async def update_invoice(
             ok = (await db.execute(select(Client.id).where(
                 Client.id == pid, Client.org_id == current.org_id))).scalar_one_or_none()
             if not ok:
-                raise HTTPException(404, "Payer client not found")
+                raise HTTPException(404, "Payer contact not found")
         inv.payer_client_id = pid
     await db.commit()
     await db.refresh(inv)
@@ -486,7 +486,7 @@ async def create_invoice(
     for cid in {data.client_id, data.payer_client_id} - {None, ""}:
         if not (await db.execute(select(Client.id).where(
                 Client.id == cid, Client.org_id == current.org_id))).scalar_one_or_none():
-            raise HTTPException(404, "Client not found")
+            raise HTTPException(404, "Contact not found")
     from backend.services.order_money import refuse_archived
     for o in by_id.values():
         refuse_archived(o)
@@ -755,11 +755,11 @@ async def _record_payment(invoice_id: str, data: "PaymentIn", db: AsyncSession, 
             raise HTTPException(409, "This invoice is already settled")
         if not data.overpay:
             raise HTTPException(400, f"Payment exceeds the invoice balance ({remaining}). "
-                                     "Keep the difference as client balance or refund it.")
+                                     "Keep the difference as customer balance or refund it.")
         if data.method == "balance":
-            raise HTTPException(422, "A payment from client balance can't be more than the invoice balance")
+            raise HTTPException(422, "A payment from customer balance can't be more than the invoice balance")
         if data.overpay == "keep_balance" and not inv.client_id:
-            raise HTTPException(422, "This invoice has no client to keep the difference for. Refund it instead.")
+            raise HTTPException(422, "This invoice has no customer to keep the difference for. Refund it instead.")
         if data.overpay == "refund":
             await assert_perm(db, current, "can_create_returns")    # paying money back out
     if data.method == "balance":
@@ -768,7 +768,7 @@ async def _record_payment(invoice_id: str, data: "PaymentIn", db: AsyncSession, 
         from backend.services.ledger import available_credit
         credit = await available_credit(db, current.org_id, inv.client_id, inv.order_id)
         if float(applied) > credit + 0.005:
-            raise HTTPException(400, f"This client has only {credit:.2f} of credit to pay from. "
+            raise HTTPException(400, f"This customer has only {credit:.2f} of credit to pay from. "
                                      "Take the rest in cash or by card.")
     # When the money came in: today by default; an earlier day is a retroactive cash entry.
     paid_at, retro = now_utc(), False
@@ -856,11 +856,11 @@ async def _record_payment(invoice_id: str, data: "PaymentIn", db: AsyncSession, 
     if excess > 0 and data.overpay == "keep_balance":
         kept = excess
         credit = _pay(excess, invoice_id=None, order_id=None, kind="prepayment",
-                      reference=f"Overpayment on invoice {label} kept as client balance")
+                      reference=f"Overpayment on invoice {label} kept as customer balance")
         await db.flush()
         if moves_cash:
             await post_transaction(db, current.org_id, acc.id, "invoice_payment", float(excess),
-                                   comment=f"Overpayment on invoice {label} (client balance)", ref_type="client",
+                                   comment=f"Overpayment on invoice {label} (customer balance)", ref_type="client",
                                    ref_id=inv.client_id, employee_id=current.id, is_retroactive=retro,
                                    actual_date=paid_at)
         await post_contact_ledger(db, current.org_id, inv.client_id, "advance", -float(excess),

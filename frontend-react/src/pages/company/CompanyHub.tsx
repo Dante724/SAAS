@@ -170,15 +170,21 @@ function Dashboard() {
   const loading = !d && !err;
   const sk = (w = "w-14") => <span className={`sk inline-block h-7 ${w} align-middle`} aria-hidden />;
   const val = (v: string) => (loading ? sk() : v);
+  // Owner 2026-12-18: every tile stays, but each shows only to someone with the right its page
+  // needs (the same code the menu, the route guard and the API use) and is left out otherwise,
+  // never greyed. Money also needs the figure itself: the server sends null when it's hidden.
+  // Job counts open the work-order list, which no right gates.
+  const { can } = useMe();
+  const show = (v: unknown, ...perms: string[]) => perms.every((p) => can(p)) && (loading || has(v));
   const stats: SummaryStat[] = [
     { label: "New jobs today", value: val(String(t.work_orders ?? 0)), onClick: () => navigate("/orders") },
-    ...(loading || has(t.revenue) ? [{ label: "Sales today", value: val(money(t.revenue)), hint: "After returns and refunds", onClick: () => navigate("/reports") }] : []),
-    ...(loading || has(t.paid) ? [{ label: "Paid today", value: val(money(t.paid)), hint: t.refunds ? `${money(t.refunds)} refunded` : "Money in", onClick: () => navigate("/finance") }] : []),
+    ...(show(t.revenue, "can_view_finance", "can_view_reports") ? [{ label: "Sales today", value: val(money(t.revenue)), hint: "After returns and refunds", onClick: () => navigate("/reports") }] : []),
+    ...(show(t.paid, "can_view_finance") ? [{ label: "Paid today", value: val(money(t.paid)), hint: t.refunds ? `${money(t.refunds)} refunded` : "Money in", onClick: () => navigate("/finance") }] : []),
     { label: "Waiting to start", value: val(String(k.new ?? 0)), onClick: () => navigate("/orders?status=new") },
     { label: "Urgent", value: val(String(k.urgent ?? 0)), onClick: () => navigate("/orders?priority=urgent") },
     { label: "Late", value: val(String(k.overdue ?? 0)), tone: "bad", zero: isZero(k.overdue), onClick: () => navigate("/orders") },
-    ...(loading || has(k.receivables) ? [{ label: "To collect", value: val(money(k.receivables)), onClick: () => navigate("/invoices") }] : []),
-    ...(loading || has(k.total_money) ? [{ label: "In your accounts", value: val(money(k.total_money)),
+    ...(show(k.receivables, "can_view_finance", "can_view_invoices") ? [{ label: "To collect", value: val(money(k.receivables)), onClick: () => navigate("/invoices") }] : []),
+    ...(show(k.total_money, "can_view_finance", "can_view_balance") ? [{ label: "In your accounts", value: val(money(k.total_money)),
       hint: loading ? <span className="sk inline-block h-3 w-24 align-middle" aria-hidden /> : `${money(k.cash)} cash · ${money(k.cashless)} bank${unconverted.length ? `. Not included, no exchange rate: ${unconverted.map((u) => money(u.amount, accountSymbol(u.code))).join(", ")}. Add a rate in Settings › Currencies.` : ""}`, onClick: () => navigate("/finance") }] : []),
   ];
   return (
@@ -252,17 +258,17 @@ function Dashboard() {
       })()}
 
       {err && <div className="rounded-xl border border-amber-200 bg-amber-50 text-amber-700 text-sm px-4 py-3">Couldn't load dashboard metrics right now.</div>}
-      <PageSummary stats={stats} />
+      <PageSummary stats={stats} fill />
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className="rounded-2xl bg-white border border-slate-200/80 shadow-clay-sm p-5">
           <h3 className="text-sm font-bold text-ink-primary mb-3">This month</h3>
           <div className="grid grid-cols-2 gap-4 text-sm">
             <Metric l="Jobs in" v={String(m.work_orders_created ?? 0)} loading={loading} />
             <Metric l="Jobs finished" v={String(m.work_orders_won ?? 0)} loading={loading} />
-            {(loading || has(m.revenue)) && <Metric l="Sales" v={money(m.revenue)} loading={loading} />}
-            {(loading || has(m.paid)) && <Metric l="Paid" v={money(m.paid)} loading={loading} />}
+            {show(m.revenue, "can_view_finance") && <Metric l="Sales" v={money(m.revenue)} loading={loading} />}
+            {show(m.paid, "can_view_finance") && <Metric l="Paid" v={money(m.paid)} loading={loading} />}
             <Metric l="Finished share" v={`${m.conversion ?? 0}%`} loading={loading} />
-            {(loading || has(m.avg_work_order)) && <Metric l="Average job" v={money(m.avg_work_order)} loading={loading} />}
+            {show(m.avg_work_order, "can_view_finance") && <Metric l="Average job" v={money(m.avg_work_order)} loading={loading} />}
           </div>
         </div>
         <div className="rounded-2xl bg-white border border-slate-200/80 shadow-clay-sm p-5">
@@ -409,7 +415,7 @@ export function Services({ onOpen, refresh }: { onOpen: (s?: Service) => void; r
               <tr key={s.id} className="hover:bg-slate-50 cursor-pointer" {...clickableRow(() => onOpen(s))}>
                 <td className="py-3 px-5">
                   <span className="font-semibold text-ink-primary">{s.name}</span>
-                  {s.bookable === false && <span title="Clients can't pick this service when they book online" className="block text-[11px] text-ink-tertiary mt-0.5">Not bookable online</span>}
+                  {s.bookable === false && <span title="Customers can't pick this service when they book online" className="block text-[11px] text-ink-tertiary mt-0.5">Not bookable online</span>}
                 </td>
                 <td className="py-3 px-3 text-ink-secondary">{s.category_name || s.category || <span className="text-ink-tertiary">—</span>}</td>
                 <td className="py-3 px-3 text-right text-ink-secondary tabular-nums">{s.duration_min ? `${s.duration_min} min` : "—"}</td>

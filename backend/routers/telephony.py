@@ -321,7 +321,7 @@ async def click_to_call(data: CallOut, db: AsyncSession = Depends(get_db),
         cl = (await db.execute(select(Client).where(
             Client.id == data.client_id, Client.org_id == current.org_id))).scalar_one_or_none()
         if not cl:
-            raise HTTPException(404, "Client not found")
+            raise HTTPException(404, "Contact not found")
     dest = await allowed_prefixes(db, current.org_id, cfg)
     if not call_contacts.destination_allowed(to, dest["effective"]):
         allowed = ", ".join(f"+{p}" for p in dest["effective"]) or "none"

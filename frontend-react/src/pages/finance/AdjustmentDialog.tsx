@@ -8,7 +8,7 @@ import { currencySymbol } from "../orders/types";
 
 /* Payroll calculation › an open row › "Add bonus or penalty": one manual bonus or penalty for the
    month on screen (POST /payroll/adjustment). A type the role may not add stays in the list,
-   greyed, with the reason under it. When the server refuses (a month already accrued or paid,
+   greyed, with the reason under it. When the server refuses (a month already confirmed or paid,
    your own pay), its sentence shows here and the dialog stays open. */
 
 export type AdjustKind = "bonus" | "penalty";

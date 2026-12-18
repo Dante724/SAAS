@@ -587,7 +587,7 @@ class OrderCommentIn(_In):
 
 
 @router.post("/orders/{oid}/comments", status_code=201, summary="Add a comment to a work order",
-             description="Adds a comment to the job, as staff can on screen. A client-visible comment shows on "
+             description="Adds a comment to the job, as staff can on screen. A customer-visible comment shows on "
                          "the tracking page and runs the shop's \"comment added\" notifications. Use it before a "
                          "status that requires a comment. Send an `Idempotency-Key` to make retries safe. "
                          "Scope: `orders:write` (or `write`).",

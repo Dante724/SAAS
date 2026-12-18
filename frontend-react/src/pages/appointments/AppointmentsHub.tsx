@@ -109,7 +109,7 @@ export default function AppointmentsHub() {
   async function reschedule() {
     if (!sel || !reDate || !reTime) { flash("Pick a new date & time"); return; }
     setSelBusy(true);
-    try { const iso = `${reDate}T${reTime.slice(0, 5)}:00`; /* shop wall-clock, as picked */ await api.patch(`/appointments/${sel.id}`, { scheduled_for: iso }); setSel({ ...sel, scheduled_for: iso }); flash("Rescheduled — client notified"); setReDate(""); setReTime(""); load(); }
+    try { const iso = `${reDate}T${reTime.slice(0, 5)}:00`; /* shop wall-clock, as picked */ await api.patch(`/appointments/${sel.id}`, { scheduled_for: iso }); setSel({ ...sel, scheduled_for: iso }); flash("Rescheduled — customer notified"); setReDate(""); setReTime(""); load(); }
     catch (e: any) { flash(e.message || "Reschedule clashes with another appointment"); } finally { setSelBusy(false); }
   }
   async function convert(record: "work_order" | "estimate") {
@@ -250,7 +250,7 @@ export default function AppointmentsHub() {
             <div className="px-6 py-5 border-b border-slate-100 flex items-center justify-between bg-slate-50/70"><h3 className="text-base font-bold text-ink-primary">New appointment</h3><button aria-label="Close" onClick={() => setDrawer(false)} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button></div>
             <div className="flex-1 overflow-y-auto p-6 space-y-4 text-xs">
               <div className="relative">
-                <label className="block font-semibold text-ink-secondary mb-1">Client</label>
+                <label className="block font-semibold text-ink-secondary mb-1">Customer</label>
                 {f.client_id ? (
                   <div className="glass-input rounded-xl px-3 py-2 text-sm font-semibold text-ink-primary flex items-center justify-between">
                     <span className="flex items-center gap-1.5"><M n="person" c="text-sm text-ink-tertiary" />{f.client_name}</span>
@@ -258,14 +258,14 @@ export default function AppointmentsHub() {
                   </div>
                 ) : (
                   <>
-                    <input value={clientQ} autoComplete="off" role="combobox" aria-expanded={clientOpen} aria-label="Client"
+                    <input value={clientQ} autoComplete="off" role="combobox" aria-expanded={clientOpen} aria-label="Customer"
                       onChange={(e) => { setClientQ(e.target.value); setF({ ...f, client_id: "", client_name: e.target.value }); setClientOpen(true); }}
                       onFocus={() => setClientOpen(true)} onBlur={() => setTimeout(() => setClientOpen(false), 150)}
                       onKeyDown={(e) => { if (e.key === "Escape") setClientOpen(false); }}
-                      className={inp} placeholder="Search clients, or type a walk-in name" />
+                      className={inp} placeholder="Search contacts, or type a walk-in name" />
                     {clientOpen && (clientResults.length > 0 || clientQ.trim()) && (
                       <div role="listbox" className="absolute z-20 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-clay-drawer p-1.5 max-h-64 overflow-y-auto">
-                        {!clientQ.trim() && <div className="px-2.5 pt-1 pb-0.5 text-[11px] text-ink-tertiary">Recent clients</div>}
+                        {!clientQ.trim() && <div className="px-2.5 pt-1 pb-0.5 text-[11px] text-ink-tertiary">Recent contacts</div>}
                         {clientResults.map((r) => (
                           <button key={r.id} type="button" role="option" aria-selected={false} onMouseDown={(e) => { e.preventDefault(); setF({ ...f, client_id: r.id, client_name: r.name }); setClientQ(r.name); setClientOpen(false); }}
                             className="flex items-center gap-2 w-full text-left px-2.5 py-2 rounded-lg hover:bg-blue-50/60 text-sm"><span className="font-semibold text-ink-primary">{r.name}</span>{r.phone && <span className="text-ink-tertiary font-mono text-xs">{r.phone}</span>}</button>
@@ -325,7 +325,7 @@ export default function AppointmentsHub() {
             </div>
             <div className="flex-1 overflow-y-auto p-6 space-y-5 text-xs">
               <div className="grid grid-cols-2 gap-3">
-                <F l="Client" v={sel.client_name || "Walk-in"} />
+                <F l="Customer" v={sel.client_name || "Walk-in"} />
                 <F l="Specialist" v={sel.employee_name || "Unassigned"} />
                 <F l="Time" v={`${time(sel.scheduled_for)}${sel.ends_at ? `–${time(sel.ends_at)}` : ""}`} />
                 <F l="Duration" v={sel.duration_min ? `${sel.duration_min} min` : "—"} />
@@ -333,7 +333,7 @@ export default function AppointmentsHub() {
               {sel.note && <F l="Note" v={sel.note} />}
 
               <div>
-                <div className="text-[11px] font-bold text-ink-tertiary mb-1.5">Status — changing it notifies the client</div>
+                <div className="text-[11px] font-bold text-ink-tertiary mb-1.5">Status — changing it notifies the customer</div>
                 <div className="flex flex-wrap gap-1.5">
                   {["booked", "done", "canceled", "no_show"].map((s) => (
                     <button key={s} disabled={selBusy} onClick={() => setStatus(s)} className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition-colors ${(sel.status || "booked") === s ? STATUS[s] : "bg-white text-ink-secondary border-slate-200 hover:bg-slate-50"}`}>{STATUS_LABEL[s]}</button>

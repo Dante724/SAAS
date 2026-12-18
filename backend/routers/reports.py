@@ -345,7 +345,7 @@ async def _rep_work_orders_created(db, org, df, dt, **kw):
     rows = (await db.execute(_q
         .options(selectinload(Order.client), selectinload(Order.assigned_to))
         .order_by(Order.created_at.desc()))).scalars().all()
-    cols = ["Order #", "Created", "Client", "Status", "Technician", "Total"]
+    cols = ["Order #", "Created", "Customer", "Status", "Technician", "Total"]
     data = [[o.order_number, _local(o.created_at, kw),
              o.client.name if o.client else "—", o.status,
              o.assigned_to.name if o.assigned_to else "—", q2(o.total or 0)] for o in rows]
@@ -360,7 +360,7 @@ async def _rep_work_orders_closed(db, org, df, dt, **kw):
     rows = (await db.execute(_q
         .options(selectinload(Order.client), selectinload(Order.assigned_to))
         .order_by(Order.closed_at.desc()))).scalars().all()
-    cols = ["Order #", "Closed", "Client", "Technician", "Total"]
+    cols = ["Order #", "Closed", "Customer", "Technician", "Total"]
     data = [[o.order_number, _local(o.closed_at, kw),
              o.client.name if o.client else "—",
              o.assigned_to.name if o.assigned_to else "—", q2(o.total or 0)] for o in rows]
@@ -389,7 +389,7 @@ async def _rep_lead_source_revenue(db, org, df, dt, **kw):
                  money_rules.money_in_payment()).group_by(src))
     paid = dict((await db.execute(pq)).all())
     keys = sorted(set(new_clients) | set(orders) | set(paid), key=lambda k: -float(paid.get(k, 0) or 0))
-    cols = ["Lead source", "New clients", "Work orders", "Order value", "Paid", "Avg paid / new client"]
+    cols = ["Lead source", "New customers", "Work orders", "Order value", "Paid", "Avg paid / new customer"]
     data = []
     for k in keys:
         n_new = new_clients.get(k, 0)
@@ -423,7 +423,7 @@ async def _rep_dropped_jobs(db, org, df, dt, **kw):
     """Dropped jobs: one row per job dropped in the period — what was paid, what was
     written off, and the profit after costs, tax and commission (services/profit)."""
     from backend.services.profit import closed_jobs_query, dropped_keys, job_figures
-    cols = ["Job #", "Dropped", "Client", "Technician", "Type", "Status", "Reason", "Job total",
+    cols = ["Job #", "Dropped", "Customer", "Technician", "Type", "Status", "Reason", "Job total",
             "Paid and kept (incl. tax)", "Written off", "Tax", "Parts cost", "Labour cost", "Commission", "Profit"]
     dropped = await dropped_keys(db, org)
     if kw.get("status"):
@@ -470,7 +470,7 @@ async def _earned_with_profit(db, org, df, dt, kw):
 async def _rep_lost_money_jobs(db, org, df, dt, **kw):
     """Jobs that lost money: earned in the period, profit below zero, biggest loss first."""
     from backend.models import WorkOrderType
-    cols = ["Order #", "Closed", "Client", "Type", "Price", "Parts cost", "Labour cost", "Commission", "Profit"]
+    cols = ["Order #", "Closed", "Customer", "Type", "Price", "Parts cost", "Labour cost", "Commission", "Profit"]
     orders, figs = await _earned_with_profit(db, org, df, dt, kw)
     losers = [o for o in orders if figs[o.id]["profit"] < 0]
     if not losers:
@@ -1656,16 +1656,40 @@ async def company_dashboard(
             await _dash_put(oid, out, key=ckey, redis_key=rkey, ttl=ttl)
 
     # Money on Home follows the role: balances need "see balance", takings and amounts owed
-    # need finance access. Counts stay visible to everyone.
-    from backend.services.auth import has_perm
-    see_bal = await has_perm(db, current, "can_view_balance")
-    see_fin = await has_perm(db, current, "can_view_finance")
-    hide = {"today": ("revenue", "paid", "refunds", "cash_collected", "net_sales") if not see_fin else (),
-            "kpis": (("receivables", "outstanding", "ar", "ap") if not see_fin else ())
-                    + (("total_money", "cash", "cashless") if not see_bal else ()),
+    # need finance access. Counts stay visible to everyone (the work-order list has no right).
+    # Owner 2026-12-18: a tile's figure is also sent only to someone who may open the page the
+    # tile links to — Sales today opens Reports (can_view_reports), To collect opens Invoices
+    # (can_view_invoices), In your accounts opens Finance (can_view_finance).
+    may = await _perm_set(db, current, ("can_view_finance", "can_view_balance", "can_view_reports",
+                                        "can_view_invoices"))
+    see_fin = may["can_view_finance"]
+    see_bal = see_fin and may["can_view_balance"]
+    see_sales = see_fin and may["can_view_reports"]
+    see_owed = see_fin and may["can_view_invoices"]
+    hide = {"today": (("paid", "refunds", "cash_collected") if not see_fin else ())
+                     + (("revenue", "net_sales") if not see_sales else ()),
+            "kpis": (("ar", "ap") if not see_fin else ())
+                    + (("receivables", "outstanding") if not see_owed else ())
+                    + (("total_money", "cash", "cashless", "unconverted") if not see_bal else ()),
             "monthly": ("revenue", "paid", "cash_collected", "net_sales", "avg_work_order") if not see_fin else ()}
     return {k: ({f: (None if f in hide.get(k, ()) else v) for f, v in val.items()} if isinstance(val, dict) else val)
             for k, val in out.items()}
+
+
+async def _perm_set(db, current: Employee, codes: tuple) -> dict:
+    """has_perm for several codes at once: the owner check and the role are read once, not per
+    code (Home's statement budget, PERF-07). Same rule as services/auth.has_perm."""
+    from backend.services.auth import is_shop_owner
+    if getattr(current, "api_key_id", None) and not getattr(current, "id", None):
+        return dict.fromkeys(codes, False)
+    if await is_shop_owner(db, current):
+        return dict.fromkeys(codes, True)
+    if not current.role_id:
+        return dict.fromkeys(codes, False)
+    from backend.models import Role
+    from backend.services.permissions import role_allows
+    role = (await db.execute(select(Role).where(Role.id == current.role_id))).scalar_one_or_none()
+    return {c: bool(role) and role_allows(role, c) for c in codes}
 
 
 async def _company_figures(db, oid: str, location_id: Optional[str]) -> dict:

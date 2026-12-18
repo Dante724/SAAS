@@ -1147,7 +1147,7 @@ async def edit_entry(
         if new_start is not None:
             days.add(utc_to_wall(new_start, tz).date())
         if await _day_in_closed_payroll(db, e, days):
-            raise HTTPException(409, "This day is in payroll that's already accrued. "
+            raise HTTPException(409, "This day is in pay that's already confirmed. "
                                      "Add a bonus or penalty this month instead.")
         await _unapprove(db, e, current, tz, action="unapprove")
         e.needs_review = True               # a manager's edit below confirms it, the person's own can't

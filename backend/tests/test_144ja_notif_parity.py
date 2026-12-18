@@ -13,8 +13,8 @@ async def test_variables_scoped_by_module(client, tenant):
     """N-P3 — the task (internal) tab hides client-facing groups; full catalog otherwise."""
     full = (await client.get("/api/notifications/variables", headers=tenant)).json()["groups"]
     task = (await client.get("/api/notifications/variables?module=task", headers=tenant)).json()["groups"]
-    assert "Client" in full                     # unscoped keeps everything
-    assert "Client" not in task                 # staff tab drops client vars
+    assert "Customer" in full                     # unscoped keeps everything
+    assert "Customer" not in task                 # staff tab drops client vars
     assert "Company" in task and "Date" in task  # keeps staff-relevant groups
 
 

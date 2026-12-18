@@ -1,7 +1,8 @@
-// Polish: when the server refuses a change (e.g. the home currency, once money is recorded), its
-// sentence shows plainly beside Save changes, with no "Failed:" prefix and no dark toast.
-import { describe, it, expect, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+// Settings › General: one page, a Save at the end of each section (only that section's fields go
+// to the server), and a warning before leaving with unsaved changes.
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { useState } from "react";
+import { render, screen, within, cleanup } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("../../context/Me", () => ({ useMe: () => ({ me: null, can: () => true, loading: false }) }));
@@ -14,37 +15,81 @@ import GeneralSettings from "./GeneralSettings";
 const OPTS = { countries: [], timezones: [], currencies: [["INR", "₹"], ["CHF", "CHF"]] as [string, string][], docLangs: [], industries: [] } as any;
 const MSG = "Home currency can't change once invoices exist, because past amounts are in USD. Contact support if it was set up wrong.";
 
-describe("GeneralSettings save refusal", () => {
-  it("shows the server's message inline by the Save bar, with no Failed: prefix", async () => {
-    const co = { name: "Shop", currency_code: "CHF", currency: "CHF" };
+/** The hub owns `co` and the last-saved copy; this stands in for it. */
+function Host({ initial, onSave, children }: { initial: any; onSave: (patch: any) => Promise<unknown>; children?: any }) {
+  const [co, setCo] = useState<any>(initial);
+  const [saved] = useState(() => ({ current: initial }));
+  return (
+    <>
+      {children}
+      <GeneralSettings co={co} setCo={setCo} saved={saved} onSave={onSave} rebuilding={false} onRebuild={() => {}} opts={OPTS} />
+    </>
+  );
+}
+const section = (name: string) => screen.getByRole("region", { name });
+const saveIn = (name: string) => within(section(name)).getByRole("button", { name: /^(Save|Saving…|Saved)$/ });
+
+afterEach(() => { cleanup(); document.body.innerHTML = ""; });
+
+describe("Settings › General: a Save per section", () => {
+  it("editing a field enables only that section's Save", async () => {
+    const u = userEvent.setup();
+    render(<Host initial={{ name: "Shop", company_note: "" }} onSave={async () => {}} />);
+    for (const s of ["Shop details", "On your paperwork", "Time tracking", "Rules and security"]) expect(saveIn(s)).toBeDisabled();
+    await u.type(within(section("On your paperwork")).getByLabelText("Note at the bottom of documents"), "Thanks");
+    expect(saveIn("On your paperwork")).toBeEnabled();
+    for (const s of ["Shop details", "Time tracking", "Rules and security"]) expect(saveIn(s)).toBeDisabled();
+  });
+
+  it("Save sends only that section's fields, then shows Saved and turns off", async () => {
+    const u = userEvent.setup();
+    let release: () => void = () => {};
+    const onSave = vi.fn((_p: any) => new Promise<void>((r) => { release = r; }));
+    render(<Host initial={{ name: "Shop", company_phone: "1", clock_wo_enabled: false }} onSave={onSave} />);
+    await u.click(screen.getByRole("switch", { name: "Job and task timer" }));
+    await u.clear(within(section("Shop details")).getByLabelText("Shop name"));
+    await u.type(within(section("Shop details")).getByLabelText("Shop name"), "New name");
+    await u.click(saveIn("Time tracking"));
+    expect(onSave).toHaveBeenCalledTimes(1);
+    const sent = onSave.mock.calls[0][0];
+    expect(Object.keys(sent).sort()).toEqual(["clock_attendance_enabled", "clock_labour_billing", "clock_wo_enabled"]);
+    expect(sent.clock_wo_enabled).toBe(true);
+    expect(saveIn("Time tracking")).toHaveTextContent("Saving…");
+    release();
+    expect(await within(section("Time tracking")).findByRole("button", { name: "Saved" })).toBeDisabled();
+    expect(saveIn("Shop details")).toBeEnabled();           // the other section keeps its edit
+  });
+
+  it("shows the server's refusal beside that section's Save, with no Failed: prefix", async () => {
+    const u = userEvent.setup();
     const onSave = vi.fn(async () => { throw new Error(MSG); });
-    render(<GeneralSettings co={co} setCo={() => {}} saved={{ current: { ...co, currency_code: "INR", currency: "₹" } }}
-      onSave={onSave} rebuilding={false} onRebuild={() => {}} opts={OPTS} />);
-    await userEvent.setup().click(screen.getByRole("button", { name: "Save changes" }));
-    const msg = await screen.findByRole("status");
+    render(<Host initial={{ name: "Shop", currency_code: "INR", currency: "₹" }} onSave={onSave} />);
+    await u.clear(within(section("Region, money and language")).getByLabelText("Currency symbol"));
+    await u.type(within(section("Region, money and language")).getByLabelText("Currency symbol"), "CHF");
+    await u.click(saveIn("Region, money and language"));
+    const msg = await within(section("Region, money and language")).findByRole("status");
     expect(msg).toHaveTextContent(MSG);
     expect(msg.textContent).not.toMatch(/Failed/);
     expect(msg.className).toMatch(/rose/);
-  });
-
-  it("leaves no empty gap under the Save bar (the old floating-bar padding is gone)", () => {
-    const co = { name: "Shop" };
-    const { container } = render(<GeneralSettings co={co} setCo={() => {}} saved={{ current: co }}
-      onSave={async () => {}} rebuilding={false} onRebuild={() => {}} opts={OPTS} />);
-    expect((container.firstChild as HTMLElement).className).not.toMatch(/\bpb-/);
+    expect(saveIn("Region, money and language")).toBeEnabled();   // still unsaved, can try again
   });
 
   it("has one switch for part arrived alerts, and changing it can be saved", async () => {
-    const co = { name: "Shop", part_arrived_alerts: true };
-    const setCo = vi.fn();
-    const props = { setCo, saved: { current: co }, onSave: async () => {}, rebuilding: false, onRebuild: () => {}, opts: OPTS };
-    const { rerender } = render(<GeneralSettings co={co} {...props} />);
+    const u = userEvent.setup();
+    const onSave = vi.fn(async (_p: any) => {});
+    render(<Host initial={{ name: "Shop", part_arrived_alerts: true }} onSave={onSave} />);
     const sw = screen.getByRole("switch", { name: "Part arrived alerts" });
     expect(sw).toHaveAttribute("aria-checked", "true");
-    await userEvent.setup().click(sw);
-    const next = setCo.mock.calls[0][0];
-    expect((typeof next === "function" ? next(co) : next).part_arrived_alerts).toBe(false);
-    rerender(<GeneralSettings co={{ ...co, part_arrived_alerts: false }} {...props} />);
-    expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
+    await u.click(sw);
+    await u.click(saveIn("Waiting for parts"));
+    expect(onSave).toHaveBeenCalledWith({ part_arrived_alerts: false });
+  });
+
+  it("keeps helper text short: no grey line restates its label", () => {
+    render(<Host initial={{ name: "Shop" }} onSave={async () => {}} />);
+    expect(screen.queryByText("Shop attendance")).toBeNull();
+    expect(screen.queryByText("Track time spent on jobs")).toBeNull();
+    expect(screen.queryByText(/Shown on every document and message/)).toBeNull();
   });
 });
+

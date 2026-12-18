@@ -117,7 +117,7 @@ async def issue(db: AsyncSession, cn: CreditNote, actor_id: str | None) -> None:
         if total > room:
             raise HTTPException(422, f"This credit note is more than the invoice still allows ({room})")
     elif not cn.client_id:
-        raise HTTPException(422, "A credit note needs a client or an invoice")
+        raise HTTPException(422, "A credit note needs a customer or an invoice")
     cn.number = await next_number(db, cn.org_id, "credit_note")
     cn.status = "issued"
     cn.issued_at = now_utc()
@@ -136,7 +136,7 @@ async def issue(db: AsyncSession, cn: CreditNote, actor_id: str | None) -> None:
         from backend.services.order_money import revoke_links_above_balance
         await db.flush()
         await revoke_links_above_balance(db, inv)     # a link for the old amount would overcharge
-    what = f"invoice {inv.invoice_number}" if inv is not None else "client credit"
+    what = f"invoice {inv.invoice_number}" if inv is not None else "customer credit"
     if to_ledger > 0:
         await post_contact_ledger(db, cn.org_id, cn.client_id, "credit_note", float(-to_ledger),
                                   note=f"Credit note {cn.number} ({what})", ref_type="credit_note",
@@ -214,7 +214,7 @@ async def build_credit_note_pdf(db: AsyncSession, cn: CreditNote, *, org_name: s
              f"{float(l.tax_rate or 0):g}%", f"{d2(l.total or 0)}"] for l in cn.lines]
     rows.append(["", "", "", "Subtotal", f"{d2(cn.subtotal or 0)}"])
     rows.append(["", "", "", "Tax", f"{d2(cn.tax_total or 0)}"])
-    meta = [("Client", client.name if client else None),
+    meta = [("Customer", client.name if client else None),
             ("Credits invoice", inv.invoice_number if inv else None),
             ("Issued", cn.issued_at.strftime("%Y-%m-%d") if cn.issued_at else None),
             ("Status", (cn.status or "draft").title()),

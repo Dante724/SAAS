@@ -234,7 +234,7 @@ async def create_asset(
     current: Employee = Depends(get_current_employee),
 ):
     if data.owner_type == "client" and not data.client_id:
-        raise HTTPException(400, "Client is required for a client-owned asset")
+        raise HTTPException(400, "Pick the customer who owns this asset")
     # Re-review N5: a client's device booked in at the counter is any staff member's job; a company
     # asset is shop inventory, so it needs inventory rights, and either kind may only be placed at
     # a location the person's role can act on.
@@ -278,7 +278,7 @@ async def create_asset(
     db.add(d)
     await db.flush()
     await _log_asset(db, current.org_id, d.id, "create",
-                     to_zone=("Company" if d.owner_type == "company" else "Client"),
+                     to_zone=("Company" if d.owner_type == "company" else "Customer"),
                      note="Asset created", by=current.id)
     await db.commit()
     await db.refresh(d)
@@ -560,12 +560,12 @@ async def update_asset(
     if not await has_perm(db, current, "can_see_asset_cost"):
         payload.pop("purchase_price", None)          # a cost they never saw stays as it was
     if payload.get("owner_type") == "client" and not (payload.get("client_id") or d.client_id):
-        raise HTTPException(400, "Client is required for a client-owned asset")
+        raise HTTPException(400, "Pick the customer who owns this asset")
     if "client_id" in payload and payload["client_id"]:
         c = (await db.execute(select(Client).where(
             Client.id == payload["client_id"], Client.org_id == current.org_id))).scalar_one_or_none()
         if not c:
-            raise HTTPException(404, "Client not found")
+            raise HTTPException(404, "Contact not found")
     if payload.get("owner_type") == "company":
         payload["client_id"] = None
     for k, v in payload.items():
@@ -647,11 +647,11 @@ async def transfer_asset(
     from backend.services.auth import check_location_access
     await check_location_access(db, current, d.location_id)
     await check_location_access(db, current, data.to_location_id)
-    before = "Company" if d.owner_type == "company" else "Client"
+    before = "Company" if d.owner_type == "company" else "Customer"
     if data.to_client_id:
         d.owner_type = "client"
         d.client_id = data.to_client_id
-        after = "Client"
+        after = "Customer"
     else:
         d.owner_type = "company"
         d.client_id = None

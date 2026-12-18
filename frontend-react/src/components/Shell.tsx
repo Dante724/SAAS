@@ -579,7 +579,7 @@ function CommandPalette({ onClose }: { onClose: () => void }) {
       } catch { /* ignore */ }
       try {
         const c = await api.get<{ items: any[] }>(`/clients?q=${encodeURIComponent(q)}&limit=5`);
-        (c.items || []).forEach((r: any) => out.push({ label: r.name || "Contact", sub: r.phone || r.email || "Client", to: "/clients", icon: "group" }));
+        (c.items || []).forEach((r: any) => out.push({ label: r.name || "Contact", sub: r.phone || r.email || "Contact", to: "/clients", icon: "group" }));
       } catch { /* ignore */ }
       if (live) setHits(out);
     }, 220);

@@ -127,14 +127,14 @@ describe("Payroll calculation panel", () => {
   });
 
   it("keeps the dialog open with the server's reason when it refuses", async () => {
-    adjustReply = [409, { detail: "That month's payroll is already accrued. Add it to this month instead." }];
+    adjustReply = [409, { detail: "That month's pay is already confirmed. Add it to this month instead." }];
     const u = userEvent.setup();
     renderPanel();
     await u.click(await screen.findByRole("button", { name: "Show breakdown for Ann" }));
     await u.click(await screen.findByRole("button", { name: "Add bonus or penalty" }));
     await u.type(screen.getByLabelText(/^Amount/), "20");
     await u.click(screen.getByRole("button", { name: "Add bonus" }));
-    expect(await screen.findByText("That month's payroll is already accrued. Add it to this month instead.")).toBeInTheDocument();
+    expect(await screen.findByText("That month's pay is already confirmed. Add it to this month instead.")).toBeInTheDocument();
     expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 

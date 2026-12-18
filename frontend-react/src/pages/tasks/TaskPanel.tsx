@@ -187,7 +187,7 @@ export default function TaskPanel({ taskId, seed, emps, onClose, onUnavailable, 
               <JobPicker value={sel.order_id ? { id: sel.order_id, order_number: sel.order_number } : null}
                 onChange={(j) => patch(sel.id, { order_id: j ? j.id : "" }, j ? "Work order linked" : "Work order unlinked")} />
             </div>
-            {sel.client_name && <div className="text-2xs text-ink-tertiary"><b className="text-ink-secondary">Client:</b> {sel.client_name}</div>}
+            {sel.client_name && <div className="text-2xs text-ink-tertiary"><b className="text-ink-secondary">Customer:</b> {sel.client_name}</div>}
 
             {/* subtasks */}
             {sel.subtasks && sel.subtasks.length > 0 && (

@@ -105,7 +105,7 @@ export default function TaskResults({ q, whose, meId, tz, onOpen, onClear, flash
         {items === null ? <ListSkeleton />
           : failed && !items.length ? <ErrorState title="Couldn't load the tasks" onRetry={load} />
           : shown.length === 0 ? (q
-            ? <EmptyState icon={<M n="search" c="text-lg" />} title={`No tasks match "${q}"`} body="Try a work order number, a client's name or another word from the task." action={onClear ? <Button onClick={onClear}>Clear search</Button> : undefined} />
+            ? <EmptyState icon={<M n="search" c="text-lg" />} title={`No tasks match "${q}"`} body="Try a work order number, a customer's name or another word from the task." action={onClear ? <Button onClick={onClear}>Clear search</Button> : undefined} />
             : <EmptyState icon={<M n="task_alt" c="text-lg" />} title="No tasks here yet" body="Add one above when something comes up." />)
           : <ul className="divide-y divide-slate-100">{shown.map((t) => <ResultRow key={t.id} t={t} tz={tz} done={closed(t)} onOpen={() => onOpen(t)} onToggle={() => toggle(t)} />)}</ul>}
         {items !== null && count > PAGE && <Pager total={count} page={page} pageSize={PAGE} onPage={setPage} noun="tasks" />}

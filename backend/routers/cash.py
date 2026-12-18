@@ -439,8 +439,8 @@ SUPPLIER_PAYMENT_REVERSAL = "supplier_payment_reversal"   # Transaction.ref_type
 # voided on its own before it, and restoring it puts the till back in line with the contact
 # (reconcile reports these as "split_leg").
 _CONTACT_LEGS = {
-    "client": "This transaction is the cash side of a client balance movement (an advance, a payout or "
-              "an overpayment kept as credit). Undo it from the client's Balance tab with the opposite "
+    "client": "This transaction is the cash side of a customer balance movement (an advance, a payout or "
+              "an overpayment kept as credit). Undo it from the customer's Balance tab with the opposite "
               "movement, so the till and their credit stay in sync.",
     "supplier_payment": "This transaction is the cash side of a supplier payment, which also lowered what "
                         "you owe that supplier. It can't be undone from Cash on its own, or the supplier "
@@ -614,7 +614,7 @@ async def accept_split_leg(
     (that would put the till off by the same amount again). Nothing moves; the record says who and why."""
     t = await _get_txn(db, current.org_id, txn_id)
     if t.ref_type not in _SPLIT_LEG_TYPES:
-        raise HTTPException(409, "Only the cash side of a client balance movement or a supplier payment is "
+        raise HTTPException(409, "Only the cash side of a customer balance movement or a supplier payment is "
                                  "checked against its contact.")
     if not _is_split_leg(t):
         raise HTTPException(409, "This transaction is in step with its contact; there's nothing to accept.")
@@ -642,7 +642,7 @@ async def restore_transaction(
     if t.status != "deleted":
         raise HTTPException(400, "Transaction is not deleted")
     if t.ref_type == "payroll_run":   # voided with its run; reviving it alone would pay twice
-        raise HTTPException(409, "This was the payout of a voided payroll run. Accrue and pay the period again instead.")
+        raise HTTPException(409, "This paid a payroll run that was voided. Confirm pay and mark the period paid again instead.")
     # Same guards as delete: a sale, payment or refund leg was voided with its document, and
     # bringing back only the cash row would put money in the till while the document stays void.
     if t.ref_type in ("refund", "client_return", "purchase_return"):
@@ -1107,15 +1107,15 @@ async def _pay_order(order_id: str, data: OrderPaymentIn, db: AsyncSession, curr
         from backend.services.ledger import available_credit, spend_credit
         credit = await available_credit(db, current.org_id, o.client_id, order_id)
         if q2(amount) > credit:
-            raise HTTPException(400, f"This client has only {credit:.2f} of credit to pay from. "
+            raise HTTPException(400, f"This customer has only {credit:.2f} of credit to pay from. "
                                      "Take the rest in cash or by card.")
         await _before_new_invoice(db, current.org_id, o, True)
         await apply_order_payment(db, o, amount, method="balance", received_by_id=current.id,
-                                  reference="Paid from client credit")
+                                  reference="Paid from customer credit")
         await spend_credit(db, current.org_id, o.client_id, amount, order_id=order_id,
                            parts=[(order_id, amount)], label=o.order_number, created_by_id=current.id)
         await log_system_event(db, current.org_id, "order", order_id,
-                               f"Paid from client credit: {amount}")
+                               f"Paid from customer credit: {amount}")
         await db.flush()
         await cancel_open_pay_links(db, o)
         from backend.services.notification_rules import queue_payment_received

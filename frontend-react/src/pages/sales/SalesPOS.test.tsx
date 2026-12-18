@@ -145,7 +145,7 @@ describe("SalesPOS scan-to-cart", () => {
   it("typing in a field never triggers a scan", async () => {
     const u = userEvent.setup();
     render(<SalesPOS />);
-    await u.type(screen.getByPlaceholderText("Attach client (optional)…"), "0123456789012{Enter}");
+    await u.type(screen.getByPlaceholderText("Attach customer (optional)…"), "0123456789012{Enter}");
     expect(lookups).toEqual([]);
   });
 });

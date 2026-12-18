@@ -8,7 +8,7 @@ import { api } from "../../api/client";
 import LockNote from "../../components/LockNote";
 import { permName } from "../../components/permissionText";
 
-const DELETE_PERM = "Delete and merge clients";
+const DELETE_PERM = "Delete and merge contacts";
 
 // P2-14: contacts deleted in the last 30 days. Each one comes back with its own record (and its
 // tags) when restored. Same right as delete; the server only lists what this person could delete.

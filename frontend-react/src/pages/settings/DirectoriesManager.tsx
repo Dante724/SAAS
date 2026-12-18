@@ -14,7 +14,7 @@ type Dir = { id: string; key: string; name: string; is_system: boolean; item_cou
 type Item = { id: string; value: string; parent_id?: string | null; location_id?: string | null; active: boolean; child_count: number; uses: number };
 
 // What a usage count is counting, per built-in list.
-const USES_NOUN: Record<string, [string, string]> = { lead_source: ["client", "clients"], campaign: ["client", "clients"], cancel_reason: ["job", "jobs"] };
+const USES_NOUN: Record<string, [string, string]> = { lead_source: ["contact", "contacts"], campaign: ["contact", "contacts"], cancel_reason: ["job", "jobs"] };
 
 const slug = (s: string) => s.toLowerCase().trim().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 40);
 
