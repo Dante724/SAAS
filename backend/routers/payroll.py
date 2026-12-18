@@ -437,20 +437,20 @@ async def create_payroll_run(
             Employee.id == data.employee_id, Employee.org_id == current.org_id))).scalar_one_or_none():
         raise HTTPException(404, "Employee not found")
     await assert_payroll_scope(db, current, data.employee_id)
-    await assert_not_self(db, current, data.employee_id, "accrue your own pay")
+    await assert_not_self(db, current, data.employee_id, "confirm your own pay")
     ps = parse_date(data.period_start, "period_start")
     pe = parse_date(data.period_end, "period_end")
     today = await shop_today(db, current.org_id)
     if not data.draft and (pe.year, pe.month) >= (today.year, today.month):
-        raise HTTPException(400, "Can't accrue payroll for the current or a future month; save as draft instead")
+        raise HTTPException(400, "Can't confirm pay for the current or a future month; save as draft instead")
     if data.draft:
         if await _overlapping_run(db, current.org_id, data.employee_id, ps, pe, with_drafts=True):
-            raise HTTPException(409, "A draft or accrual already covers part of this period for this employee. "
-                                     "Accrue or discard the draft instead of saving another.")
+            raise HTTPException(409, "A draft or confirmed pay already covers part of this period for this employee. "
+                                     "Confirm or discard the draft instead of saving another.")
     else:
         await _lock_employee(db, data.employee_id)
         if await _overlapping_run(db, current.org_id, data.employee_id, ps, pe):
-            raise HTTPException(409, "An accrual already covers part of this period for this employee")
+            raise HTTPException(409, "Pay is already confirmed for part of this period for this employee")
         await _assert_period_reviewed(db, current.org_id, data.employee_id, ps, pe)
         await _discard_stale_drafts(db, current, data.employee_id, ps, pe)
     # Same core as /run-all and accruing a draft: commissions and hourly wages already on the ledger
@@ -495,7 +495,7 @@ async def create_payroll_runs_bulk(
     pe = parse_date(data.period_end, "period_end")
     today = await shop_today(db, current.org_id)
     if not data.draft and (pe.year, pe.month) >= (today.year, today.month):
-        raise HTTPException(400, "Can't accrue payroll for the current or a future month; save as draft instead")
+        raise HTTPException(400, "Can't confirm pay for the current or a future month; save as draft instead")
 
     scope = await payroll_scope_ids(db, current)
     if data.employee_ids:
@@ -517,7 +517,7 @@ async def create_payroll_runs_bulk(
         if skip_self and emp.id == current.id:
             skipped += 1
             results.append({"employee_id": emp.id, "status": "skipped",
-                            "reason": "you can't accrue your own pay; ask the owner or another manager"})
+                            "reason": "you can't confirm your own pay; ask the owner or another manager"})
             continue
         if not data.draft:
             await _lock_employee(db, emp.id)
@@ -528,7 +528,7 @@ async def create_payroll_runs_bulk(
             skipped += 1
             results.append({"employee_id": emp.id, "status": "skipped",
                             "reason": "already has a draft for this period" if dupe.status == "draft"
-                            else "already accrued for part of this period"})
+                            else "already confirmed for part of this period"})
             continue
         if not data.draft:
             # decision 6: flagged time holds this person's accrual up; the rest of the team goes on
@@ -832,11 +832,12 @@ async def export_calculation(
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(["Employee", "Position", "Wage type", "Base", "Hourly", "Commission", "Bonuses",
-                "Penalties", "Total", "Accrual"])
+                "Penalties", "Total", "Pay status"])
     for i in data["items"]:
+        status = i["accrual_status"] or "not confirmed"   # the stored "accrued" reads as "confirmed"
         w.writerow(safe_row([i["name"], i["position"], i["wage_type"] or "", i["base_salary"], i["hourly_total"],
                              i["commissions_total"], i["bonuses_total"], i["penalties_total"],
-                             i["computed_total"], i["accrual_status"] or "not accrued"]))
+                             i["computed_total"], "confirmed" if status == "accrued" else status]))
     t = data["totals"]
     w.writerow(["Total", "", "", t["base_salary"], t["hourly_total"], t["commissions_total"],
                 t["bonuses_total"], t["penalties_total"], t["computed_total"], ""])
@@ -922,7 +923,7 @@ async def _adjustment_day(db, emp: Employee, month: str) -> datetime:
         PayrollRun.status.notin_(("draft", "void")),
         PayrollRun.period_start <= pe, PayrollRun.period_end >= ps).limit(1))).first()
     if covered:
-        raise HTTPException(409, "That month's payroll is already accrued. Add it to this month instead.")
+        raise HTTPException(409, "That month's pay is already confirmed. Add it to this month instead.")
     return now if ps <= now.date() <= pe else datetime(ps.year, ps.month, 15, 12, 0, 0)
 
 
@@ -1040,20 +1041,20 @@ async def accrue_calculation(
         raise HTTPException(400, "month must be YYYY-MM")
     today = await shop_today(db, current.org_id)
     if (pe.year, pe.month) >= (today.year, today.month):
-        raise HTTPException(400, "Can't accrue payroll for the current or a future month")
+        raise HTTPException(400, "Can't confirm pay for the current or a future month")
     emp = (await db.execute(select(Employee).where(
         Employee.id == data.employee_id, Employee.org_id == current.org_id))).scalar_one_or_none()
     if not emp:
         raise HTTPException(404, "Employee not found")
     await assert_payroll_scope(db, current, emp.id)
-    await assert_not_self(db, current, emp.id, "accrue your own pay")
+    await assert_not_self(db, current, emp.id, "confirm your own pay")
     await _lock_employee(db, emp.id)
     dupe = (await db.execute(select(PayrollRun).where(
         PayrollRun.org_id == current.org_id, PayrollRun.employee_id == data.employee_id,
         PayrollRun.status.notin_(_NOT_ACCRUED),
         PayrollRun.period_start <= pe, PayrollRun.period_end >= ps))).scalars().first()   # any overlap
     if dupe:
-        raise HTTPException(409, "An accrual already covers part of this period for this employee")
+        raise HTTPException(409, "Pay is already confirmed for part of this period for this employee")
     await _assert_period_reviewed(db, current.org_id, data.employee_id, ps, pe)
     await _discard_stale_drafts(db, current, data.employee_id, ps, pe)
 
@@ -1241,14 +1242,14 @@ async def accrue_draft_run(
     await assert_payroll_scope(db, current, run.employee_id)
     if run.status != "draft":
         raise HTTPException(409, "Only a draft can be accrued; this run is already " + (run.status or "accrued"))
-    await assert_not_self(db, current, run.employee_id, "accrue your own pay")
+    await assert_not_self(db, current, run.employee_id, "confirm your own pay")
     ps, pe = run.period_start, run.period_end
     today = await shop_today(db, current.org_id)
     if (pe.year, pe.month) >= (today.year, today.month):
-        raise HTTPException(400, "Can't accrue payroll for the current or a future month; accrue it once the month is over")
+        raise HTTPException(400, "Can't confirm pay for the current or a future month; confirm it once the month is over")
     await _lock_employee(db, run.employee_id)
     if await _overlapping_run(db, current.org_id, run.employee_id, ps, pe, exclude_id=run.id):
-        raise HTTPException(409, "An accrual already covers part of this period for this employee. "
+        raise HTTPException(409, "Pay is already confirmed for part of this period for this employee. "
                                  "Discard this draft instead.")
     await _assert_period_reviewed(db, current.org_id, run.employee_id, ps, pe)
     commissions, hourly = await _rollup(db, current.org_id, run.employee_id, ps, pe)
@@ -1280,7 +1281,7 @@ async def discard_draft_run(
     run = await _get_run(db, current.org_id, run_id)
     await assert_payroll_scope(db, current, run.employee_id)
     if run.status != "draft":
-        raise HTTPException(409, "Only a draft can be discarded; void an accrued or paid run instead")
+        raise HTTPException(409, "Only a draft can be discarded; void a confirmed or paid run instead")
     await _audit(db, current, "payroll.run_discard", "payroll_run", run.id, _run_audit(run))
     await db.delete(run)
     await db.commit()
@@ -1367,7 +1368,7 @@ async def _mark_run_paid(run_id: str, data: Optional[PayIn], db: AsyncSession, c
     run = await _get_run(db, current.org_id, run_id)
     await assert_payroll_scope(db, current, run.employee_id)
     if run.status == "draft":
-        raise HTTPException(400, "Accrue the draft before marking it paid")
+        raise HTTPException(400, "Confirm pay on the draft before marking it paid")
     if run.status == "paid":
         raise HTTPException(409, "This run is already paid")
     if run.status == "void":

@@ -127,7 +127,7 @@ CATALOG = {
     "Payroll": [
         ("can_view_payroll", "View payroll calculation"),
         ("can_view_own_payroll", "See their own earnings (My earnings)"),
-        ("can_accrue_payroll", "Accrue payroll"),
+        ("can_accrue_payroll", "Confirm pay"),
         # PR D: confirm hand-logged time ("Requests") and approve timesheets. Never your own.
         ("can_approve_time", "Approve staff hours"),
         ("can_create_penalties", "Create penalties"),

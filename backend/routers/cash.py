@@ -642,7 +642,7 @@ async def restore_transaction(
     if t.status != "deleted":
         raise HTTPException(400, "Transaction is not deleted")
     if t.ref_type == "payroll_run":   # voided with its run; reviving it alone would pay twice
-        raise HTTPException(409, "This was the payout of a voided payroll run. Accrue and pay the period again instead.")
+        raise HTTPException(409, "This paid a payroll run that was voided. Confirm pay and mark the period paid again instead.")
     # Same guards as delete: a sale, payment or refund leg was voided with its document, and
     # bringing back only the cash row would put money in the till while the document stays void.
     if t.ref_type in ("refund", "client_return", "purchase_return"):

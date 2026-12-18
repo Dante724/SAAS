@@ -46,7 +46,7 @@ export function amountTone(v: number | null | undefined, tone: "gain" | "loss"):
 }
 
 const ACCRUAL: Record<string, [string, BadgeTone]> = {
-  accrued: ["Accrued", "info"], paid: ["Paid", "success"],
+  accrued: ["Confirmed", "info"], paid: ["Paid", "success"],
   draft: ["Draft", "warning"], void: ["Voided", "neutral"],
 };
 

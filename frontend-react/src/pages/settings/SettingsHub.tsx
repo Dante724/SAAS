@@ -1684,7 +1684,7 @@ function PayrollRuleDrawer({ rule, employees, statuses, onClose, onSaved }: { ru
           <div className="bg-white rounded-xl border border-slate-200/90 shadow-clay-card p-4 space-y-3">
             <h3 className="text-xs font-bold text-ink-primary">Conditions</h3>
             <div className="grid grid-cols-2 gap-3">
-              <div><label className={lblc}>Accrue</label>
+              <div><label className={lblc}>Earned</label>
                 <TeklySelect value={f.calc_timing} onChange={(e) => set("calc_timing", e.target.value)} className={fld}>{PAYROLL_TIMINGS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</TeklySelect></div>
               {f.calc_timing === "on_status" && (
                 <div><label className={lblc}>At status</label>

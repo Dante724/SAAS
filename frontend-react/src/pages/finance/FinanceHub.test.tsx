@@ -169,33 +169,35 @@ describe("FinanceHub payroll", () => {
   });
 
   // QA 2026-12-13 bug 6: "Run payroll" saves drafts, and a draft could only be "Mark paid", which the
-  // server refused. A draft now offers Accrue (and Discard); Mark paid waits for the accrual.
-  it("a draft offers Accrue and Discard, not Mark paid", async () => {
+  // server refused. A draft now offers Confirm pay (and Discard); Mark paid waits until the pay is confirmed.
+  it("a draft offers Confirm pay and Discard, not Mark paid", async () => {
     const u = userEvent.setup();
     runStatus = "draft";
     renderPayroll();
-    const accrue = await screen.findByRole("button", { name: "Accrue" });
+    const accrue = await screen.findByRole("button", { name: "Confirm pay" });
+    expect(screen.getByRole("columnheader", { name: "Confirmed" })).toBeTruthy();
+    expect(screen.queryByText(/Accru/)).toBeNull();                      // the old word is gone
     expect(screen.queryByRole("button", { name: "Mark paid" })).toBeNull();
     expect(screen.getByRole("button", { name: "Discard" })).toBeTruthy();
     await u.click(accrue);
     await vi.waitFor(() => expect(posts).toEqual(["/api/payroll/runs/r1/accrue"]));
   });
 
-  it("Accrue is greyed with a reason when the role can't accrue payroll", async () => {
+  it("Confirm pay is greyed with a reason when the role can't confirm pay", async () => {
     runStatus = "draft"; canAccrue = false;
     renderPayroll();
-    const accrue = await screen.findByRole("button", { name: "Accrue" }) as HTMLButtonElement;
+    const accrue = await screen.findByRole("button", { name: "Confirm pay" }) as HTMLButtonElement;
     expect(accrue.disabled).toBe(true);
-    expect(accrue.title).toMatch(/“Accrue payroll” permission/);
+    expect(accrue.title).toMatch(/“Confirm pay” permission/);
     expect((screen.getByRole("button", { name: "Discard" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("a draft for the month still running can't be accrued yet, and says why", async () => {
+  it("a draft for the month still running can't be confirmed yet, and says why", async () => {
     runStatus = "draft";
     const now = new Date(); const m = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
     runPeriod = [`${m}-01`, `${m}-28`];
     renderPayroll();
-    const accrue = await screen.findByRole("button", { name: "Accrue" }) as HTMLButtonElement;
+    const accrue = await screen.findByRole("button", { name: "Confirm pay" }) as HTMLButtonElement;
     expect(accrue.disabled).toBe(true);
     expect(accrue.title).toMatch(/month is over/);
   });
@@ -206,7 +208,7 @@ describe("FinanceHub payroll", () => {
     vi.setSystemTime(new Date("2026-11-30T23:30:00Z"));
     shopTz = "Pacific/Kiritimati"; runStatus = "draft"; runPeriod = ["2026-11-01", "2026-11-30"];
     renderPayroll();
-    const accrue = await screen.findByRole("button", { name: "Accrue" }) as HTMLButtonElement;
+    const accrue = await screen.findByRole("button", { name: "Confirm pay" }) as HTMLButtonElement;
     expect(accrue.disabled).toBe(false);
   });
 
@@ -240,7 +242,8 @@ describe("FinanceHub payroll", () => {
     await u.click(await screen.findByRole("button", { name: "Mark paid" }));
     const msg = await screen.findByText(/Mark this payroll run as paid/);
     expect(msg.textContent).toMatch(/Main till has £200\b/);
-    expect(msg.textContent).toMatch(/takes £1,000 out/);
+    expect(msg.textContent).toMatch(/This takes £1,000 out of that account\./);
+    expect(msg.textContent).not.toMatch(/payout|posts/);                // plain words, no bookkeeping jargon
     expect(msg.textContent).toMatch(/at \D?£800\b/);
     await u.click(screen.getByRole("button", { name: "Cancel" }));
   });
@@ -350,13 +353,13 @@ describe("FinanceHub payroll", () => {
     expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Payroll"]);
   });
 
-  // The server runs, accrues and discards payroll only with Manage payroll: Accrue alone can't.
-  it("Accrue payroll without Manage payroll greys Run payroll, Accrue and Discard, with the reason", async () => {
+  // The server runs, confirms and discards payroll only with Manage payroll: Confirm pay alone can't.
+  it("Confirm pay without Manage payroll greys Run payroll, Confirm pay and Discard, with the reason", async () => {
     canManage = false; runStatus = "draft";
     render(<MemoryRouter><FinanceHub initialTab="payroll" /></MemoryRouter>);
     expect(await screen.findByRole("button", { name: "Discard" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Discard" })).toHaveAttribute("title", expect.stringMatching(/Manage payroll/));
-    expect(screen.getByRole("button", { name: "Accrue" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Confirm pay" })).toBeDisabled();
     expect(screen.queryByRole("button", { name: /Run payroll/ })).toBeNull();
   });
 });
