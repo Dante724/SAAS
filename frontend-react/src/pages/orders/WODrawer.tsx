@@ -182,6 +182,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   // QA 18 Dec 2026 (M7): a status set to "Ask for payment" opens the Invoices tab's take-payment
   // window when money is owed, as the mobile app prompts. Cleared once the tab has asked.
   const [askPay, setAskPay] = useState(false);
+  useEffect(() => { if (tab !== "invoices") setAskPay(false); }, [tab]);   // left the tab: don't ask later
   async function changeStatus(key: string, extra: { reason?: string; comment?: string; allow_unpaid?: boolean } = {}) {
     let reason: string | null = extra.reason ?? null;
     if (reason === null) { const ds = droppedStatus(statuses as any[], key); if (ds) { reason = await askCancelReason(ds.name); if (reason === null) return; } }
@@ -195,7 +196,8 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
       const r = await api.patch<any>(`/orders/${order.id}/status`, { status: key, reason: reason || undefined, comment: extra.comment, allow_unpaid: extra.allow_unpaid || undefined });
       rememberOrderVersion(order.id, r?.updated_at);   // N6: our own status change isn't someone else's save
       setGate(null); flash("Status updated"); void autoPrintIfClosed(order.id, r); onChanged?.(); reload(); loadLabor();
-      if (r?.triggers_payment && !(order as any).is_estimate) {
+      // Not after "Move to X unpaid": the user just chose to leave it owing.
+      if (r?.triggers_payment && !(order as any).is_estimate && !extra.allow_unpaid) {
         if (can("can_view_invoices_tab") && can("can_take_payments")) { setTab("invoices"); setAskPay(true); }
         else if ((d as any).payment_due) flash(`${name} asks for payment. Ask someone who takes payments to take it.`);
       }

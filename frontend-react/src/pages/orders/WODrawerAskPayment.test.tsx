@@ -17,15 +17,18 @@ const statuses = [
 ];
 const order: any = { id: "o1", order_number: "WO-00012", status: "ready", client: { name: "Dana" }, lines: [], total: 300 };
 let remaining = 300;
+let unpaidGate = false;   // the server refuses closing with money owed until allow_unpaid is sent
+let holdCtx: Promise<void> | null = null;
 
 beforeEach(() => {
-  remaining = 300;
+  remaining = 300; unpaidGate = false; holdCtx = null;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === "PATCH" && url.endsWith("/orders/o1/status")) {
-      const to = JSON.parse(String(init.body)).status;
-      return reply({ ok: true, status: to, triggers_payment: to === "delivered" });
+      const body = JSON.parse(String(init.body));
+      if (unpaidGate && !body.allow_unpaid) return reply({ detail: { code: "unpaid", message: "WO-00012 still has $300.00 to pay.", can_override: true } }, 409);
+      return reply({ ok: true, status: body.status, triggers_payment: body.status === "delivered" });
     }
-    if (url.includes("/payment-context")) return reply({ order_total: 300, already_paid: 300 - remaining, prepaid: 0, remaining, accounts_by_method: { cash: [{ id: "acc1", name: "Till" }] } });
+    if (url.includes("/payment-context")) { if (holdCtx) await holdCtx; return reply({ order_total: 300, already_paid: 300 - remaining, prepaid: 0, remaining, accounts_by_method: { cash: [{ id: "acc1", name: "Till" }] } }); }
     if (url.includes("/statuses")) return reply({ items: statuses });
     if (url.includes("/invoices")) return reply({ invoices: [], payments: [] });
     if (url.endsWith("/orders/o1")) return reply(order);
@@ -68,5 +71,29 @@ describe("WODrawer: a status that asks for payment", () => {
     await moveTo(/^Waiting/);
     await screen.findByText("Status updated");
     expect(vi.mocked(fetch).mock.calls.some(([u]) => String(u).includes("/payment-context"))).toBe(false);
+  });
+
+  it("doesn't ask after the user chose to move it unpaid", async () => {
+    unpaidGate = true;
+    const u = await moveTo(/^Delivered/);
+    await u.click(await screen.findByRole("button", { name: "Move to Delivered unpaid" }));
+    await screen.findByText("Status updated");
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByRole("heading", { name: "Take payment" })).not.toBeInTheDocument();
+    expect(vi.mocked(fetch).mock.calls.some(([u]) => String(u).includes("/payment-context"))).toBe(false);
+  });
+
+  it("doesn't pop up later once the user has left the Invoices tab", async () => {
+    let release: () => void = () => {};
+    holdCtx = new Promise<void>((r) => { release = r; });
+    const u = await moveTo(/^Delivered/);
+    await screen.findByText(/Still to pay/);
+    await u.click(screen.getByRole("tab", { name: /General/ }));
+    release();
+    await new Promise((r) => setTimeout(r, 50));
+    await u.click(screen.getByRole("tab", { name: /Invoices/ }));
+    await screen.findByText(/Still to pay/);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByRole("heading", { name: "Take payment" })).not.toBeInTheDocument();
   });
 });
