@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { api } from "../../api/client";
 import { alertDialog } from "../../lib/dialog";
 import { buttonClass } from "../../components/Button";
+import { useUnsavedChanges } from "../../lib/unsavedChanges";
 
 type Kind = { key: string; label: string; days: number | null };
 type Data = { kinds: Kind[]; min_days: number; max_days: number };
@@ -16,11 +17,12 @@ export default function RetentionCard({ Card }: { Card: (p: { title: string; chi
   const [days, setDays] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
-  function show(d: Data) {
-    setData(d);
-    setDays(Object.fromEntries(d.kinds.map((k) => [k.key, k.days == null ? "" : String(k.days)])));
-  }
+  const asText = (d: Data) => Object.fromEntries(d.kinds.map((k) => [k.key, k.days == null ? "" : String(k.days)]));
+  function show(d: Data) { setData(d); setDays(asText(d)); }
   useEffect(() => { api.get<Data>("/compliance/retention").then(show).catch(() => setData(null)); }, []);
+  // Save is on only while a box differs from what's saved; leaving with a change asks first.
+  const dirty = !!data && JSON.stringify(days) !== JSON.stringify(asText(data));
+  useUnsavedChanges(dirty);
   if (!data) return null;
   async function save() {
     setBusy(true); setSaved(false);
@@ -33,7 +35,7 @@ export default function RetentionCard({ Card }: { Card: (p: { title: string; chi
   return (
     <Card title="Keep old records">
       <div className="p-4 space-y-3 text-xs">
-        <p className="text-ink-tertiary">Leave a box empty to keep those records for good. Anything older than the days you set is deleted once a day. Between {data.min_days} and {data.max_days} days.</p>
+        <p className="text-ink-tertiary">Empty keeps them for good. {data.min_days}–{data.max_days} days.</p>
         {data.kinds.map((k) => (
           <div key={k.key} className="flex items-center justify-between gap-3">
             <label htmlFor={`keep-${k.key}`} className="font-semibold text-ink-secondary">{k.label}</label>
@@ -45,7 +47,7 @@ export default function RetentionCard({ Card }: { Card: (p: { title: string; chi
           </div>
         ))}
         <div className="flex items-center gap-3 pt-1">
-          <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>Save</button>
+          <button onClick={save} disabled={busy || !dirty} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Save"}</button>
           {saved && <span role="status" className="text-emerald-700">Saved</span>}
         </div>
       </div>
