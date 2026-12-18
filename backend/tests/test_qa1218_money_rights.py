@@ -121,6 +121,7 @@ async def test_mark_paid_refuses_a_foreign_currency_till(client, db):
     assert "but pay is in" in r.text                   # refused up front, in payroll's own words
     assert await C.balance(client, H, fx) == 0
     from sqlalchemy import select
+
     from backend.models import EmployeeBalanceLedger
     db.expire_all()
     payouts = (await db.execute(select(EmployeeBalanceLedger).where(
