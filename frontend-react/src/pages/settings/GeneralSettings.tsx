@@ -28,7 +28,7 @@ type Opts = {
 };
 
 // The fields each section saves. A Save sends only its own section's fields.
-const SECTIONS = {
+export const SECTIONS = {
   details: ["name", "company_phone", "company_email", "website", "company_address", "logo_data"],
   region: ["country", "timezone", "currency_code", "currency", "document_language"],
   paperwork: ["company_details", "company_note"],

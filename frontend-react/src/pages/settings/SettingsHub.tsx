@@ -1,11 +1,12 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import type { RoleLevels, RoleLimits } from "./TeamSettings";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
 import DeviceList from "../../components/DeviceList";
 import { createPortal } from "react-dom";
-import { useNavigate } from "react-router-dom";
+import { useBlocker, useNavigate } from "react-router-dom";
 import Shell, { M } from "../../components/Shell";
+import { SECTIONS as GENERAL_SECTIONS } from "./GeneralSettings";
 import EmptyState from "../../components/EmptyState";
 import DateField from "../../components/DateField";
 import { api } from "../../api/client";
@@ -206,12 +207,53 @@ export default function SettingsHub() {
   useEffect(() => { if (movedFrom) flash(MOVED_SECTIONS[movedFrom].note); }, [movedFrom]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   const coSaved = useRef<any>(null);   // last saved company settings (General's sections compare against it)
-  // Another settings page drops General's unsaved edits, as in Orderry (no question asked).
-  const setSec = (next: Section) => {
-    if (next === secPicked) return;
+
+  const generalHasDirty = useCallback(() => {
+    if (!coSaved.current || !co) return false;
+    const snap = (obj: any, keys: readonly string[]) => JSON.stringify(keys.map((k) => obj?.[k] ?? null));
+    return Object.values(GENERAL_SECTIONS).some((keys) => snap(co, keys) !== snap(coSaved.current, keys));
+  }, [co]);
+
+  const setSec = async (next: Section): Promise<boolean> => {
+    if (next === secPicked) return false;
+    if (secPicked === "general" && generalHasDirty()) {
+      const keep = await confirmDialog("You have unsaved changes in this section.", {
+        title: "Discard changes?",
+        confirmLabel: "Discard",
+        cancelLabel: "Stay",
+        danger: true,
+      });
+      if (!keep) return false;
+    }
     if (coSaved.current) setCo(coSaved.current);
     setSecNow(next);
+    return true;
   };
+
+  // Block route-level navigation (sidebar links, browser back) when General has unsaved changes.
+  const blocker = useBlocker(() => secPicked === "general" && generalHasDirty());
+  useEffect(() => {
+    if (blocker.state !== "blocked") return;
+    confirmDialog("You have unsaved changes in this section.", {
+      title: "Discard changes?",
+      confirmLabel: "Discard",
+      cancelLabel: "Stay",
+      danger: true,
+    }).then((discard) => {
+      if (discard) blocker.proceed?.();
+      else blocker.reset?.();
+    });
+  }, [blocker.state]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Native browser "close tab / reload" warning.
+  useEffect(() => {
+    const warn = (e: BeforeUnloadEvent) => {
+      if (secPicked === "general" && generalHasDirty()) e.preventDefault();
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [secPicked, generalHasDirty]);
+
   useEffect(() => { api.get<any>("/staff/company").then((c) => { coSaved.current = c; setCo(c); }).catch(() => setCo({})); }, []);
   useEffect(() => {
     if (sec === "statuses" || sec === "team") {
@@ -383,12 +425,12 @@ export default function SettingsHub() {
             <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search settings…"
               className="w-full bg-slate-50 border border-slate-200 rounded-lg pl-8 pr-2 py-2 text-xs font-medium text-ink-primary outline-none focus:border-primary" />
           </div>
-          <button onClick={() => { setSec("overview"); setQ(""); }} className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2.5 mb-2 ${sec === "overview" && !q ? "bg-blue-50/80 text-primary" : "text-ink-secondary hover:bg-slate-100"}`}><M n="grid_view" c="text-base" />Overview</button>
+          <button onClick={async () => { if (await setSec("overview")) setQ(""); }} className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2.5 mb-2 ${sec === "overview" && !q ? "bg-blue-50/80 text-primary" : "text-ink-secondary hover:bg-slate-100"}`}><M n="grid_view" c="text-base" />Overview</button>
           {q.trim() ? (() => {
             const hits = searchSections(q).filter((n) => NAV.includes(n));
             if (!hits.length) return <div className="text-xs text-ink-tertiary px-2.5 py-3">No settings match “{q}”.</div>;
             return hits.map((n) => (
-              <button key={n.id} onClick={() => { setSec(n.id); setQ(""); }} disabled={!!lockOf(n.id)} title={lockOf(n.id) || undefined} className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2.5 mb-0.5 text-ink-secondary hover:bg-slate-100 ${lockCls}`}><M n={n.icon} c="text-base" />{n.label}<span className="ml-auto text-[11px] text-ink-tertiary font-medium">{CATS.find((c) => c.id === SEC_CAT[n.id])?.label}</span>{lockOf(n.id) && <M n="lock" c="text-sm text-ink-tertiary" />}</button>
+              <button key={n.id} onClick={async () => { if (await setSec(n.id)) setQ(""); }} disabled={!!lockOf(n.id)} title={lockOf(n.id) || undefined} className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2.5 mb-0.5 text-ink-secondary hover:bg-slate-100 ${lockCls}`}><M n={n.icon} c="text-base" />{n.label}<span className="ml-auto text-[11px] text-ink-tertiary font-medium">{CATS.find((c) => c.id === SEC_CAT[n.id])?.label}</span>{lockOf(n.id) && <M n="lock" c="text-sm text-ink-tertiary" />}</button>
             ));
           })() : CATS.map((cat) => {
             const items = NAV.filter((n) => SEC_CAT[n.id] === cat.id);
@@ -407,9 +449,8 @@ export default function SettingsHub() {
           })}
         </aside>
 
-        {/* pb-80: scroll room below the last card so dropdowns near the bottom
-            (e.g. the Public-pages status pickers) have space to open downward. */}
-        <div className="flex-1 min-w-0 overflow-y-auto p-6 pb-80">
+        {/* pb-40: scroll room so dropdowns near the bottom can open downward. */}
+        <div className="flex-1 min-w-0 overflow-y-auto p-6 pb-40">
           <Suspense fallback={sectionLoading}>
           {/* Narrow screens hide the section list; the Overview's category cards are the menu. */}
           {sec !== "overview" && (
