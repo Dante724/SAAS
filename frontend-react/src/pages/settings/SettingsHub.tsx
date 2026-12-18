@@ -12,7 +12,6 @@ import { api } from "../../api/client";
 import type { FormKey } from "../../components/FormCustomizer";
 import { resetTerminology } from "../../lib/useTerminology";
 import { confirmDialog, alertDialog, promptDialog } from "../../lib/dialog";
-import { confirmLeave } from "../../lib/unsavedChanges";
 import { useMe, hasFeature, extraSeatPrompt, type Me } from "../../context/Me";
 import { NAV as ALL_NAV, CATS, SEC_CAT, SEC_FEATURE, searchSections, sectionLock, canRunSetup, openSections, type SectionId } from "./settingsRegistry";
 import { FEATURES } from "../../lib/features";
@@ -207,14 +206,11 @@ export default function SettingsHub() {
   useEffect(() => { if (movedFrom) flash(MOVED_SECTIONS[movedFrom].note); }, [movedFrom]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   const coSaved = useRef<any>(null);   // last saved company settings (General's sections compare against it)
-  // Another settings page while General has unsaved changes: ask first; leaving drops the edits.
+  // Another settings page drops General's unsaved edits, as in Orderry (no question asked).
   const setSec = (next: Section) => {
     if (next === secPicked) return;
-    void confirmLeave().then((ok) => {
-      if (!ok) return;
-      if (coSaved.current) setCo(coSaved.current);
-      setSecNow(next);
-    });
+    if (coSaved.current) setCo(coSaved.current);
+    setSecNow(next);
   };
   useEffect(() => { api.get<any>("/staff/company").then((c) => { coSaved.current = c; setCo(c); }).catch(() => setCo({})); }, []);
   useEffect(() => {

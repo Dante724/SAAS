@@ -11,9 +11,7 @@ import { api } from "../api/client";
 //   alert(msg)                            →  await alertDialog(msg);
 //   const v = prompt(msg);                →  const v = await promptDialog(msg);
 
-type ConfirmOpts = { title?: string; confirmLabel?: string; cancelLabel?: string; danger?: boolean; safeFirst?: boolean };
-// safeFirst: the cancel choice is the main (blue, first, focused) button — for "leave and lose edits?" prompts,
-// so Enter or a quick click keeps the user's work.
+type ConfirmOpts = { title?: string; confirmLabel?: string; cancelLabel?: string; danger?: boolean };
 type PromptOpts = { title?: string; defaultValue?: string; placeholder?: string; confirmLabel?: string; type?: "text" | "password" };
 
 function mount(render: (close: () => void) => any) {
@@ -45,13 +43,8 @@ export function confirmDialog(message: string, opts: ConfirmOpts = {}): Promise<
             {opts.title && <h3 className="text-sm font-semibold text-ink-primary">{opts.title}</h3>}
             <p className="text-xs text-ink-secondary whitespace-pre-line">{message}</p>
             <div className={footer}>
-              {opts.safeFirst ? (<>
-                <button autoFocus onClick={() => done(false)} className={btnMain()}>{opts.cancelLabel || "Cancel"}</button>
-                <button className={btnGhost} onClick={() => done(true)}>{opts.confirmLabel || "Confirm"}</button>
-              </>) : (<>
-                <button autoFocus onClick={() => done(true)} className={btnMain(opts.danger)}>{opts.confirmLabel || "Confirm"}</button>
-                <button className={btnGhost} onClick={() => done(false)}>{opts.cancelLabel || "Cancel"}</button>
-              </>)}
+              <button autoFocus onClick={() => done(true)} className={btnMain(opts.danger)}>{opts.confirmLabel || "Confirm"}</button>
+              <button className={btnGhost} onClick={() => done(false)}>{opts.cancelLabel || "Cancel"}</button>
             </div>
           </div>
         </div>

@@ -5,7 +5,6 @@ import { useEffect, useState } from "react";
 import { api } from "../../api/client";
 import { alertDialog } from "../../lib/dialog";
 import { buttonClass } from "../../components/Button";
-import { useUnsavedChanges } from "../../lib/unsavedChanges";
 
 type Kind = { key: string; label: string; days: number | null };
 type Data = { kinds: Kind[]; min_days: number; max_days: number };
@@ -20,9 +19,8 @@ export default function RetentionCard({ Card }: { Card: (p: { title: string; chi
   const asText = (d: Data) => Object.fromEntries(d.kinds.map((k) => [k.key, k.days == null ? "" : String(k.days)]));
   function show(d: Data) { setData(d); setDays(asText(d)); }
   useEffect(() => { api.get<Data>("/compliance/retention").then(show).catch(() => setData(null)); }, []);
-  // Save is on only while a box differs from what's saved; leaving with a change asks first.
+  // Save is on only while a box differs from what's saved; leaving drops unsaved changes.
   const dirty = !!data && JSON.stringify(days) !== JSON.stringify(asText(data));
-  useUnsavedChanges(dirty);
   if (!data) return null;
   async function save() {
     setBusy(true); setSaved(false);

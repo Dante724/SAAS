@@ -13,7 +13,6 @@ import { laborText } from "../../lib/labor";
 import Button from "../../components/Button";
 import { MEDIA_MAX_BYTES, TOO_LARGE_MESSAGE } from "../../lib/media";
 import { alertDialog } from "../../lib/dialog";
-import { useUnsavedChanges } from "../../lib/unsavedChanges";
 
 /* Settings › General — the shop's profile, one page in sections. Each section ends in its own Save
    (on only while that section has unsaved changes) and sends only its own fields to /staff/company
@@ -40,7 +39,6 @@ const SECTIONS = {
   visibility: ["default_comment_visibility", "default_file_visibility"],
 } as const;
 type SecKey = keyof typeof SECTIONS;
-const SEC_KEYS = Object.keys(SECTIONS) as SecKey[];
 const snap = (co: any, keys: readonly string[]) => JSON.stringify(keys.map((k) => co?.[k] ?? null));
 const pick = (co: any, keys: readonly string[]) => Object.fromEntries(keys.map((k) => [k, co?.[k]]));
 const VIS_KEYS: readonly string[] = SECTIONS.visibility;
@@ -130,8 +128,6 @@ export default function GeneralSettings({ co, setCo, saved, onSave, rebuilding, 
   const currentIndustry = LEGACY[co.industry_template] || co.industry_template || "general";
   const dirtyOf = (sec: SecKey) => snap(co, SECTIONS[sec]) !== snap(saved.current, SECTIONS[sec]);
   const set = (k: string, v: any) => setCo((s: any) => ({ ...s, [k]: v }));
-  // Closing the tab, a sidebar link or another settings page asks first while anything is unsaved.
-  useUnsavedChanges(SEC_KEYS.some(dirtyOf));
 
   function readLogo(f?: File | null) {
     if (!f || !f.type.startsWith("image/")) return;
