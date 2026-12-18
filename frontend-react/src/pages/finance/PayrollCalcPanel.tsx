@@ -51,7 +51,7 @@ const ACCRUAL: Record<string, [string, BadgeTone]> = {
 };
 
 export default function PayrollCalcPanel({ month, onMonth, headerAction }: { month: string; onMonth: (m: string) => void; headerAction?: React.ReactNode }) {
-  const { can } = useMe();
+  const { can, me } = useMe();
   const [filters, setFilters] = useState<PayrollFilters>({ location_id: "", role_id: "", employee_id: "" });
   const [rows, setRows] = useState<PayrollRow[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -62,6 +62,8 @@ export default function PayrollCalcPanel({ month, onMonth, headerAction }: { mon
   const [details, setDetails] = useState<Record<string, Detail | "error">>({});
   const [exporting, setExporting] = useState(false);
   const [adjusting, setAdjusting] = useState<PayrollRow | null>(null);
+  // The server refuses a bonus or penalty on your own pay unless you own the shop (assert_not_self).
+  const ownPay = (id: string) => !!me && me.id === id && !me.is_owner && !me.is_shop_owner ? "You can't change your own pay. Ask the owner." : undefined;
   const mayBonus = can("can_create_bonuses"), mayPenalty = can("can_create_penalties");
   const noAdjust = !mayBonus && !mayPenalty ? needsPermissions([
     { name: "Create bonuses", what: ["Adding a bonus"] }, { name: "Create penalties", what: ["adding a penalty"] }]) : undefined;
@@ -188,7 +190,7 @@ export default function PayrollCalcPanel({ month, onMonth, headerAction }: { mon
                             <div className="px-4 py-3">
                               <div className="flex items-center justify-between gap-2 mb-1.5">
                                 <span className="text-xs font-semibold text-ink-secondary">Bonuses and penalties</span>
-                                <button type="button" onClick={() => setAdjusting(p)} disabled={!!noAdjust} title={noAdjust} className={buttonClass("secondary", "sm")}><M n="add" c="text-sm" />Add bonus or penalty</button>
+                                <button type="button" onClick={() => setAdjusting(p)} disabled={!!(noAdjust || ownPay(p.employee_id))} title={noAdjust || ownPay(p.employee_id)} className={buttonClass("secondary", "sm")}><M n="add" c="text-sm" />Add bonus or penalty</button>
                               </div>
                               {d.bonuses.length + d.penalties.length === 0 ? <div className="text-xs text-ink-tertiary">None this month.</div> : (
                                 <ul className="space-y-1">

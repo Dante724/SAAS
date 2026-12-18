@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Button from "../../components/Button";
 import { Field, Input, Select } from "../../components/Field";
 import { needsPermission } from "../../components/permissionText";
-import { api } from "../../api/client";
+import { api, idempotencyKey } from "../../api/client";
 import { dialogLook } from "../../lib/dialog";
 import { currencySymbol } from "../orders/types";
 
@@ -24,21 +24,27 @@ export default function AdjustmentDialog({ employeeId, name, month, mayBonus, ma
   const [note, setNote] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Enter submits the form even while the button is disabled: the ref stops a second send, and
+  // one key per open dialog makes a retry after a timeout come back as the same entry.
+  const busyRef = useRef(false);
+  const key = useRef(idempotencyKey());
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k);
   }, [onClose]);
 
   async function save() {
+    if (busyRef.current) return;
     const n = Number(amount);
     if (!(n > 0)) { setErr("Enter an amount above zero."); return; }
-    setBusy(true); setErr(null);
+    busyRef.current = true; setBusy(true); setErr(null);
     try {
-      await api.post("/payroll/adjustment", { employee_id: employeeId, kind, amount: n, note: note.trim() || undefined, month });
+      await api.postOnce("/payroll/adjustment", { employee_id: employeeId, kind, amount: n, note: note.trim() || undefined, month }, key.current);
       onDone();
     } catch (e: any) {
       setErr(e?.message || "Couldn't add it. Try again.");
-      setBusy(false);
+      key.current = idempotencyKey();   // refused: a changed retry is a new request
+      busyRef.current = false; setBusy(false);
     }
   }
 
