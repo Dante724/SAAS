@@ -1356,11 +1356,17 @@ def _one_currency(body: str, doc: dict) -> str:
     return _CUR_AFTER_RE.sub(keep_amount, _CUR_BEFORE_RE.sub(keep_amount, body))
 
 
+# Short names older templates (and the old editor chip) used; they print as the full ones.
+_ALIASES = {"{Items Table}": "{All Items Table}", "{Technician}": "{Technician Name}"}
+
+
 def _render(body: str, doc: dict, rows: list) -> str:
     """Expand repeating product rows, then substitute document-level variables."""
     # Every print / preview / PDF goes through here, so templates saved before server-side
     # cleaning existed (and bodies sent straight to /preview) are cleaned too (H5).
     body = clean_template_html(body)
+    for short, full in _ALIASES.items():
+        body = body.replace(short, full)
     def repeat(m):
         open_tag, inner, close_tag = m.group(1), m.group(2), m.group(3)
         if not _ROW_MARKER_RE.search(inner):

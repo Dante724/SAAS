@@ -388,14 +388,14 @@ async def seed_demo_data():
                 "<div style='font-family:Inter,sans-serif;max-width:640px;margin:auto'>"
                 "<h2>{Company Name}</h2>"
                 "<p><b>Work order:</b> {Order Number} &nbsp; <b>Status:</b> {Order Status}</p>"
-                "<p><b>Client:</b> {Client Name} &nbsp; {Client Phone}</p>"
+                "<p><b>Customer:</b> {Client Name} &nbsp; {Client Phone}</p>"
                 "<p><b>Asset:</b> {Asset Brand} {Asset Model} &nbsp; SN: {Asset Serial Number}</p>"
                 "<p><b>Complaint:</b> {Order Complaint}</p>"
-                "{Items Table}"
+                "{All Items Table}"
                 "<p style='text-align:right'><b>Total:</b> {Order Total} &nbsp; "
                 "<b>Paid:</b> {Order Paid} &nbsp; <b>Balance:</b> {Order Balance Due}</p>"
                 "<p><b>Warranty until:</b> {Order Warranty Expiration Date}</p>"
-                "<p><b>Technician:</b> {Technician}</p>"
+                "<p><b>Technician:</b> {Technician Name}</p>"
                 "<div style='margin-top:16px'>{Barcode}</div></div>")))
         await db.commit()
         await db.commit()
