@@ -10,7 +10,7 @@ export default function Pager({ total, page, pageSize, onPage, noun }:
   const from = total === 0 ? 0 : (page - 1) * pageSize + 1;
   const to = Math.min(total, page * pageSize);
   const nums = pageNumbers(page, pages);
-  const cell = "min-w-[34px] h-[34px] px-2 rounded-lg border text-[11px] font-semibold flex items-center justify-center transition-colors";
+  const cell = "min-w-[34px] h-[34px] px-2 rounded-lg border text-xs font-semibold flex items-center justify-center transition-colors";
   return (
     <div className="px-5 py-3 bg-slate-50/60 border-t border-slate-100 flex items-center justify-between gap-3 flex-wrap text-xs text-ink-tertiary">
       <div>Showing <span className="font-semibold text-ink-primary tabular-nums">{from}–{to}</span> of <span className="font-semibold text-ink-primary tabular-nums">{total}</span> {nounFor(total, noun)}</div>

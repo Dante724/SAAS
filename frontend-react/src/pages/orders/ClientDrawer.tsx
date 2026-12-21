@@ -238,7 +238,7 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
                   <button type="button" onClick={() => setIsSupplier((v) => !v)}
                     className={`px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition-colors ${isSupplier ? "bg-blue-50 text-blue-700 border-blue-200" : "bg-white text-ink-tertiary border-slate-200 hover:bg-slate-50"}`}>
                     <M n={isSupplier ? "check_circle" : "add_circle"} c="text-sm" />Supplier</button>
-                  <span className="text-[11px] text-ink-tertiary">{isSupplier ? "Also a supplier, so they show in Purchasing too." : "Turn on to buy from this customer with purchase orders and a price list."}</span>
+                  <span className="text-xs text-ink-tertiary">{isSupplier ? "Also a supplier, so they show in Purchasing too." : "Turn on to buy from this customer with purchase orders and a price list."}</span>
                 </div>
               </div>
               <div className={`${sectionCard} p-4 space-y-3`}>
@@ -304,7 +304,7 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
                 <div className="flex items-center gap-2">
                   <span className={`${LABEL} whitespace-nowrap`}>Birthday</span>
                   <DateField mode="date" label="Birthday" value={biz.birthday || ""} disabled={infoHidden} onChange={(v) => setBiz({ ...biz, birthday: v })} />
-                  <span className="text-[11px] text-ink-tertiary">Used for birthday messages</span>
+                  <span className="text-xs text-ink-tertiary">Used for birthday messages</span>
                 </div>
               </div>
               {infoHidden ? <div className={`${sectionCard} p-4 space-y-2`}><div className="text-sm font-semibold text-ink-primary">Discounts</div><LockNote testId="client-info-denied">{NO_INFO}</LockNote></div>
@@ -336,7 +336,7 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
           <div className="ml-auto flex flex-col items-end gap-0.5">
             <button onClick={removeClient} disabled={busy || !mayDelete} title={mayDelete ? undefined : needsPermission(DELETE_PERM)}
               className="h-9 px-3 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 disabled:text-ink-disabled disabled:cursor-not-allowed disabled:hover:bg-transparent">{isSupplier ? "Delete contact" : "Delete customer"}</button>
-            {!mayDelete && <span data-testid="delete-denied" className="text-2xs text-ink-tertiary text-right">{needsPermission(DELETE_PERM)}</span>}
+            {!mayDelete && <span data-testid="delete-denied" className="text-xs text-ink-tertiary text-right">{needsPermission(DELETE_PERM)}</span>}
           </div>
         </footer>
         {toast && <div className="absolute bottom-16 left-1/2 -translate-x-1/2 bg-ink-primary text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-drawer">{toast}</div>}
@@ -361,7 +361,7 @@ function DevicesTab({ devices, onOpen }: { devices?: any[]; onOpen: (id?: string
           className={`${sectionCard} w-full text-left p-3.5 flex items-center gap-3 transition-colors ${dv.id ? "hover:border-slate-300" : "cursor-default"}`}>
           <span className="w-9 h-9 rounded-lg bg-slate-100 text-ink-secondary grid place-items-center border border-slate-200"><M n="smartphone" c="text-base" /></span>
           <div className="flex-1"><div className="text-xs font-bold text-ink-primary">{[dv.brand, dv.model].filter(Boolean).join(" ") || term.asset}</div>
-            {(dv.serial || dv.imei) && <div className="text-[11px] text-ink-tertiary font-mono">{[dv.serial ? `SN: ${dv.serial}` : "", dv.imei ? `IMEI: ${dv.imei}` : ""].filter(Boolean).join(" · ")}</div>}</div>
+            {(dv.serial || dv.imei) && <div className="text-xs text-ink-tertiary font-mono">{[dv.serial ? `SN: ${dv.serial}` : "", dv.imei ? `IMEI: ${dv.imei}` : ""].filter(Boolean).join(" · ")}</div>}</div>
           {dv.id && <M n="chevron_right" c="text-ink-tertiary text-base" />}
         </button>
       ))}
@@ -379,7 +379,7 @@ function WorkOrdersTab({ clientId, onOpen }: { clientId: string; onOpen: (id: st
       {rows.map((o) => (
         <button type="button" key={o.id} onClick={() => onOpen(o.id)} aria-label={`Open work order ${o.order_number || o.code || ""}`.trim()}
           className={`${sectionCard} w-full text-left p-3.5 flex items-center gap-3 hover:border-slate-300 transition-colors`}>
-          <div className="flex-1"><div className="text-xs font-bold text-ink-primary">{o.order_number || o.code || "Work order"}</div><div className="text-[11px] text-ink-tertiary">{[d(o.created_at), o.device_name].filter(Boolean).join(" · ")}</div></div>
+          <div className="flex-1"><div className="text-xs font-bold text-ink-primary">{o.order_number || o.code || "Work order"}</div><div className="text-xs text-ink-tertiary">{[d(o.created_at), o.device_name].filter(Boolean).join(" · ")}</div></div>
           {o.status && <Badge size="sm" className="capitalize">{String(o.status).replace(/_/g, " ")}</Badge>}
           <span className="tabular-nums font-bold text-ink-primary text-xs">{money(o.total ?? o.grand_total ?? 0)}</span>
           <M n="chevron_right" c="text-ink-tertiary text-base" />
@@ -407,7 +407,7 @@ function PurchasesTab({ clientId }: { clientId: string }) {
             <thead><tr className={theadRowClass}><th className="py-2 px-3">Date</th><th className="py-2 px-3">Item</th><th className="py-2 px-3 text-right">Qty</th><th className="py-2 px-3 text-right">Total</th></tr></thead>
             <tbody className="divide-y divide-slate-100">
               {items.map((it: any, i: number) => (
-                <tr key={i}><td className="py-2 px-3 text-ink-tertiary whitespace-nowrap">{d(it.date)}</td><td className="py-2 px-3"><span className="font-semibold text-ink-primary">{it.item}</span> <span className="text-[11px] text-ink-tertiary">({it.kind})</span>{it.source_ref ? <span className="block text-[11px] text-ink-tertiary">{it.source_ref}</span> : null}</td><td className="py-2 px-3 text-right font-mono">{it.qty}</td><td className="py-2 px-3 text-right font-mono font-bold text-ink-primary">{money(it.total)}</td></tr>
+                <tr key={i}><td className="py-2 px-3 text-ink-tertiary whitespace-nowrap">{d(it.date)}</td><td className="py-2 px-3"><span className="font-semibold text-ink-primary">{it.item}</span> <span className="text-xs text-ink-tertiary">({it.kind})</span>{it.source_ref ? <span className="block text-xs text-ink-tertiary">{it.source_ref}</span> : null}</td><td className="py-2 px-3 text-right font-mono">{it.qty}</td><td className="py-2 px-3 text-right font-mono font-bold text-ink-primary">{money(it.total)}</td></tr>
               ))}
             </tbody>
           </table>
@@ -470,12 +470,12 @@ function LoyaltyTab({ clientId }: { clientId: string }) {
       <div className="grid grid-cols-2 gap-2">
         <div className={`${sectionCard} p-3`}><div className={LABEL}>Loyalty points</div>
           {loy.enabled
-            ? <><div className="text-lg font-bold tabular-nums text-ink-primary">{Math.round(loy.points || 0)}</div><div className="text-[11px] text-ink-tertiary">{`${Math.round(loy.lifetime_points || 0)} lifetime · ${loy.tier || "Standard"}`}</div></>
+            ? <><div className="text-lg font-bold tabular-nums text-ink-primary">{Math.round(loy.points || 0)}</div><div className="text-xs text-ink-tertiary">{`${Math.round(loy.lifetime_points || 0)} lifetime · ${loy.tier || "Standard"}`}</div></>
             : <div className="text-sm text-ink-tertiary mt-1">Loyalty isn't set up for this shop.</div>}
         </div>
         <div className={`${sectionCard} p-3 flex flex-col`}><div className={LABEL}>Account balance</div>
           {bal.hidden ? <LockNote testId="client-info-denied" className="mt-1">{NO_INFO}</LockNote>
-            : <div className="text-lg font-bold tabular-nums text-ink-primary">{money(bv.amount, sym)} <span className={`text-[11px] font-bold ${bv.className}`}>({bv.label})</span></div>}
+            : <div className="text-lg font-bold tabular-nums text-ink-primary">{money(bv.amount, sym)} <span className={`text-xs font-bold ${bv.className}`}>({bv.label})</span></div>}
           {canCredit && !bal.hidden && (creditOpen ? (
             <div className="mt-2 flex items-center gap-1.5">
               <input autoFocus value={creditVal} onChange={(e) => setCreditVal(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") addCredit(); if (e.key === "Escape") { setCreditOpen(false); setCreditVal(""); } }} inputMode="decimal" placeholder="Amount" aria-label="Credit amount" className={`w-24 ${INPUT} tabular-nums`} />
@@ -496,7 +496,7 @@ function LoyaltyTab({ clientId }: { clientId: string }) {
         {coupons.length === 0 ? <div className="text-xs text-ink-tertiary">No coupons issued to this customer.</div> : <div className="divide-y divide-slate-100">{coupons.map((c) => (
           <div key={c.id} className="py-2 flex items-center gap-2">
             <span className="font-mono font-bold text-primary text-xs">{c.code}</span>
-            <span className="text-[11px] text-ink-secondary">{c.kind === "pct" ? `${c.value}% off` : `${money(c.value, sym)} off`}{c.name ? ` · ${c.name}` : ""}</span>
+            <span className="text-xs text-ink-secondary">{c.kind === "pct" ? `${c.value}% off` : `${money(c.value, sym)} off`}{c.name ? ` · ${c.name}` : ""}</span>
             <div className="flex-1" />
             {c.spent ? pill("muted", "Used") : c.active ? pill("ok", "Active") : pill("bad", "Inactive")}
           </div>
@@ -533,7 +533,7 @@ function CommsTab({ clientId }: { clientId: string }) {
         <div className="flex items-center gap-2">
           <TeklySelect aria-label="Channel" value={channel} onChange={(e) => setChannel(e.target.value)} className={sel}>{CHANNELS.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</TeklySelect>
           <TeklySelect aria-label="Insert template" value="" onChange={(e) => { const t = templates.find((x) => x.id === e.target.value); if (t) setBody(t.body); }} className={`${sel} flex-1`}><option value="">Insert template…</option>{templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</TeklySelect>
-          <button onClick={suggest} disabled={busy} className={GHOST}><M n="auto_awesome" c="text-sm" />Suggest</button>
+          <button onClick={suggest} disabled={busy} className={GHOST}><M n="edit_note" c="text-sm" />Suggest</button>
         </div>
         <textarea aria-label="Message" value={body} onChange={(e) => setBody(e.target.value)} placeholder="Write a message…" className="glass-input rounded-xl px-3 py-2 text-sm w-full text-ink-primary h-20 resize-none" />
         <div className="flex"><button onClick={send} disabled={busy || !body.trim()} className={buttonClass("primary", "md")}>{busy ? "Sending…" : "Send"}</button></div>
@@ -542,7 +542,7 @@ function CommsTab({ clientId }: { clientId: string }) {
         <div className="space-y-2">
           {msgs.map((m) => (
             <div key={m.id} className={`rounded-xl border p-3 shadow-sm ${m.direction === "outbound" ? "bg-blue-50/60 border-blue-100 ml-6" : "bg-white border-slate-200/90 mr-6"}`}>
-              <div className="flex items-center gap-2 mb-1 text-[11px] font-bold text-ink-tertiary"><span className="px-1.5 py-0.5 rounded bg-slate-100">{channelLabel(m.channel)}</span><span>{DIRECTION[m.direction] || humanize(m.direction)}</span>{m.author ? <span>· {m.author}</span> : null}<div className="flex-1" /><span>{d(m.created_at)}</span></div>
+              <div className="flex items-center gap-2 mb-1 text-xs font-bold text-ink-tertiary"><span className="px-1.5 py-0.5 rounded bg-slate-100">{channelLabel(m.channel)}</span><span>{DIRECTION[m.direction] || humanize(m.direction)}</span>{m.author ? <span>· {m.author}</span> : null}<div className="flex-1" /><span>{d(m.created_at)}</span></div>
               <div className="text-xs text-ink-primary whitespace-pre-wrap">{m.body}</div>
             </div>
           ))}
@@ -651,7 +651,7 @@ function DiscountMatrix({ disc, onChange }: { disc: any; onChange: (d: any) => v
           )}
           {mode === "none" && <div className="col-span-4" />}
         </div>
-        {hint && <p className="text-[11px] text-ink-tertiary pl-[34%]">{hint}</p>}
+        {hint && <p className="text-xs text-ink-tertiary pl-[34%]">{hint}</p>}
       </div>
     );
   };

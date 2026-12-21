@@ -47,7 +47,7 @@ export function PartArrivedTag({ parts }: { parts?: string }) {
   const label = `Part arrived: ${parts}`;
   return (
     <span className="inline-flex" title={label} aria-label={label}>
-      <Badge tone="success" size="sm" className="gap-0.5"><M n="inventory_2" c="text-2xs" />Part arrived</Badge>
+      <Badge tone="success" size="sm" className="gap-0.5"><M n="inventory_2" c="text-xs" />Part arrived</Badge>
     </span>
   );
 }
@@ -94,7 +94,7 @@ export function PartArrivedBanner({ data, onDone, onFlash }: {
           </button>
         )}
         <button type="button" onClick={dismiss} disabled={!!busy} className={buttonClass("secondary", "md")}>Got it</button>
-        {offer && !canSend && offer.reason && <span className="text-2xs text-ink-tertiary">{offer.reason}</span>}
+        {offer && !canSend && offer.reason && <span className="text-xs text-ink-tertiary">{offer.reason}</span>}
       </div>
     </div>
   );

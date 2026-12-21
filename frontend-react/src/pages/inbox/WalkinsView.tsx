@@ -29,14 +29,14 @@ function Row({ w, children }: { w: Walkin; children: React.ReactNode }) {
       <div className="min-w-0 flex-1">
         <div className="text-xs font-semibold text-ink-primary flex items-center gap-1.5">
           {w.name}
-          {w.seen_before && <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded-md bg-blue-50 text-primary">Seen before</span>}
-          {w.point && <span className="text-[11px] font-normal text-ink-tertiary">· {w.point}</span>}
+          {w.seen_before && <span className="text-xs font-semibold px-1.5 py-0.5 rounded-md bg-blue-50 text-primary">Seen before</span>}
+          {w.point && <span className="text-xs font-normal text-ink-tertiary">· {w.point}</span>}
         </div>
-        <div className="text-[11px] text-ink-tertiary truncate">
+        <div className="text-xs text-ink-tertiary truncate">
           {[w.asset, reading, w.key_tag ? `key tag ${w.key_tag}` : "", w.photos ? `${w.photos} photo${w.photos > 1 ? "s" : ""}` : "", w.issue].filter(Boolean).join(" · ")}
         </div>
       </div>
-      <span className="text-[11px] text-ink-tertiary tabular-nums">{w.kind === "key_drop" ? "overnight" : `waiting ${w.waited_min}m`}</span>
+      <span className="text-xs text-ink-tertiary tabular-nums">{w.kind === "key_drop" ? "overnight" : `waiting ${w.waited_min}m`}</span>
       <div className="flex items-center gap-2">{children}</div>
     </div>
   );

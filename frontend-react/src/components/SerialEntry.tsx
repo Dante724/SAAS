@@ -72,16 +72,16 @@ export default function SerialEntry({ value, onChange, target, partId, onState, 
             placeholder={done ? "All units have a serial" : "Scan or type an IMEI / serial, then Enter, or paste a list"}
             className="glass-input w-full pl-8 pr-3 py-1.5 text-xs rounded-lg font-mono disabled:opacity-60" />
         </div>
-        <span className={`text-[11px] font-bold tabular-nums whitespace-nowrap ${target && value.length === target ? "text-emerald-700" : "text-ink-secondary"}`}>
+        <span className={`text-xs font-bold tabular-nums whitespace-nowrap ${target && value.length === target ? "text-emerald-700" : "text-ink-secondary"}`}>
           {target ? `${value.length} of ${target}` : `${value.length} entered`}
         </span>
       </div>
-      {note && <p className="text-[11px] text-ink-tertiary">{note}</p>}
+      {note && <p className="text-xs text-ink-tertiary">{note}</p>}
       {rows.length > 0 && (
         <ul className="flex flex-wrap gap-1.5" aria-label="Entered serials">
           {rows.map((r, i) => (
             <li key={`${r.serial}-${i}`} title={r.message || undefined}
-              className={`flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-md border text-[11px] font-mono ${tone(r.status)}`}>
+              className={`flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-md border text-xs font-mono ${tone(r.status)}`}>
               {r.status === "block" && <M n="block" c="text-[12px]" />}
               {r.status === "warn" && <M n="warning" c="text-[12px]" />}
               <span>{r.serial || r.input}</span>
@@ -94,14 +94,14 @@ export default function SerialEntry({ value, onChange, target, partId, onState, 
       {rows.some((r) => r.message && r.status !== "ok") && (
         <ul className="space-y-0.5">
           {rows.filter((r) => r.message && r.status !== "ok").map((r, i) => (
-            <li key={i} className={`text-[11px] ${r.status === "block" ? "text-rose-700" : "text-amber-800"}`}>
+            <li key={i} className={`text-xs ${r.status === "block" ? "text-rose-700" : "text-amber-800"}`}>
               <span className="font-mono">{r.serial || r.input}</span>: {r.message}
             </li>
           ))}
         </ul>
       )}
-      {checking && <p className="text-[11px] text-ink-tertiary">Checking…</p>}
-      {fresh?.error && <p className="text-[11px] text-amber-800">{fresh.error}</p>}
+      {checking && <p className="text-xs text-ink-tertiary">Checking…</p>}
+      {fresh?.error && <p className="text-xs text-amber-800">{fresh.error}</p>}
     </div>
   );
 }

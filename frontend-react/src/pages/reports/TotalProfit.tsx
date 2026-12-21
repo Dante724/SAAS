@@ -114,15 +114,15 @@ export default function TotalProfit({ locs }: { locs: { id: string; name: string
         <>
           <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card p-4 flex flex-wrap items-end gap-x-8 gap-y-3">
             <div>
-              <p className="text-[11px] font-bold text-ink-tertiary">Profit for the period</p>
+              <p className="text-xs font-bold text-ink-tertiary">Profit for the period</p>
               <p data-testid="profit-total" className={`text-3xl font-bold tabular-nums ${(n(rep.totals.profit) ?? 0) < 0 ? "text-rose-600" : "text-ink-primary"}`}>
                 {costsHidden ? "—" : money(rep.totals.profit)}
               </p>
-              {!costsHidden && <p className="text-[11px] text-ink-tertiary">Before running costs like rent and wages</p>}
+              {!costsHidden && <p className="text-xs text-ink-tertiary">Before running costs like rent and wages</p>}
               {!costsHidden && (
                 <div className="mt-1 flex items-center gap-1.5 flex-wrap">
                   <TrendChip cur={n(rep.totals.profit)} prev={n(rep.previous.profit)} />
-                  {rep.previous.range && <span className="text-[11px] text-ink-tertiary">vs {day(rep.previous.range.from)} – {day(rep.previous.range.to)}</span>}
+                  {rep.previous.range && <span className="text-xs text-ink-tertiary">vs {day(rep.previous.range.from)} – {day(rep.previous.range.to)}</span>}
                 </div>
               )}
             </div>
@@ -132,7 +132,7 @@ export default function TotalProfit({ locs }: { locs: { id: string; name: string
               <p>Commissions <span className="font-semibold text-ink-primary tabular-nums">{money(rep.totals.commission)}</span></p>
               {rep.totals.written_off > 0 && <p>Not charged on dropped jobs (written off, not in sales) <span className="font-semibold text-ink-primary tabular-nums">{money(rep.totals.written_off)}</span></p>}
             </div>
-            {costsHidden && <p className="text-[11px] text-ink-tertiary max-w-xs">Your role can't see costs, so profit is hidden. The owner can turn on "View the purchase price" for your role in Settings → Roles.</p>}
+            {costsHidden && <p className="text-xs text-ink-tertiary max-w-xs">Your role can't see costs, so profit is hidden. The owner can turn on "View the purchase price" for your role in Settings → Roles.</p>}
           </div>
 
           <div className={`grid grid-cols-1 gap-3 ${cards.length > 3 ? "sm:grid-cols-2 xl:grid-cols-4" : "sm:grid-cols-3"}`}>
@@ -145,12 +145,12 @@ export default function TotalProfit({ locs }: { locs: { id: string; name: string
                   <div className="flex items-center gap-2">
                     <M n={c.icon} c="text-base text-primary" />
                     <span className="text-xs font-bold text-ink-primary">{c.title}</span>
-                    {c.key !== "other" && <span className="ml-auto text-[11px] text-ink-tertiary">{b.count}</span>}
+                    {c.key !== "other" && <span className="ml-auto text-xs text-ink-tertiary">{b.count}</span>}
                   </div>
                   <p data-testid="card-amount" className={`mt-2 text-xl font-bold tabular-nums ${(costsHidden ? b.revenue : b.profit ?? 0) < 0 ? "text-rose-600" : "text-ink-primary"}`}>{costsHidden ? money(b.revenue) : money(b.profit)}</p>
-                  <p className="text-[11px] text-ink-tertiary">{costsHidden ? "Sales" : `Profit on ${money(b.revenue)} of sales`}</p>
+                  <p className="text-xs text-ink-tertiary">{costsHidden ? "Sales" : `Profit on ${money(b.revenue)} of sales`}</p>
                   {!costsHidden && pb && <div className="mt-1.5"><TrendChip cur={n(b.profit)} prev={n(pb.profit)} /></div>}
-                  <p className="mt-1.5 text-[11px] text-ink-tertiary">{c.hint}</p>
+                  <p className="mt-1.5 text-xs text-ink-tertiary">{c.hint}</p>
                 </button>
               );
             })}
@@ -186,8 +186,8 @@ export default function TotalProfit({ locs }: { locs: { id: string; name: string
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
               <div className="p-3 border-b border-slate-100 flex items-center gap-2">
                 <span className="text-xs font-bold text-ink-primary">{drill.title}</span>
-                <span className="text-[11px] text-ink-tertiary">{shown.length} {shown.length === 1 ? "entry" : "entries"}</span>
-                <button type="button" onClick={() => setDrill(null)} className="ml-auto text-[11px] font-semibold text-ink-secondary hover:text-primary">Close</button>
+                <span className="text-xs text-ink-tertiary">{shown.length} {shown.length === 1 ? "entry" : "entries"}</span>
+                <button type="button" onClick={() => setDrill(null)} className="ml-auto text-xs font-semibold text-ink-secondary hover:text-primary">Close</button>
               </div>
               <div className="overflow-auto max-h-[50vh]">
                 <table className="w-full text-left text-xs">
@@ -209,7 +209,7 @@ export default function TotalProfit({ locs }: { locs: { id: string; name: string
                             : <button type="button" onClick={() => nav(`/orders?open=${r.id}`)} className="font-mono font-semibold text-primary hover:underline">{r.number}</button>}
                         </td>
                         <td className="py-2 px-3">{KIND_LABEL[r.kind]}{r.reason ? <span className="text-ink-tertiary"> · {r.reason}</span> : null}
-                          {r.written_off > 0 && <span className="block text-[11px] text-ink-tertiary">{money(r.written_off)} written off</span>}</td>
+                          {r.written_off > 0 && <span className="block text-xs text-ink-tertiary">{money(r.written_off)} written off</span>}</td>
                         <td className="py-2 px-3 whitespace-nowrap">{day(r.date)}</td>
                         <td className="py-2 px-3">{r.client_name || "—"}</td>
                         <td className="py-2 px-3 text-right tabular-nums">{money(r.revenue)}</td>
@@ -225,7 +225,7 @@ export default function TotalProfit({ locs }: { locs: { id: string; name: string
               </div>
             </div>
           )}
-          <p className="text-[11px] text-ink-tertiary">
+          <p className="text-xs text-ink-tertiary">
             Profit = sales − parts − {laborWord(true)} − commissions. Jobs count on the day they were closed, invoiced and sent, or dropped; a dropped job counts only the money you kept. Sales matches Sales on Reports and the P&L. Paid on Home is money in on the day it arrived, so it can differ. With a technician picked, refunds that aren't on a job are left out.
           </p>
         </>

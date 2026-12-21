@@ -157,9 +157,9 @@ export function ChecklistList({ templates, onOpen, onNew, onChanged, onFlash }: 
                   <span className="block text-xs text-ink-tertiary truncate">{c.checks} {c.checks === 1 ? "check" : "checks"} in {c.steps} {c.steps === 1 ? "step" : "steps"} · {appliesTo(t)}</span>
                 </span>
                 <span className="ml-auto flex items-center gap-1.5 flex-shrink-0">
-                  {(t.auto_status_keys || []).length > 0 && <span title="Attaches itself when a job reaches a chosen status" className="inline-flex items-center h-6 px-2 rounded-md bg-primary/10 text-[11px] font-medium text-primary">Adds itself</span>}
-                  {c.visible > 0 && <span title={`${c.visible} shown to the customer`} className="hidden sm:inline-flex items-center gap-1 h-6 px-2 rounded-md bg-slate-100 text-[11px] text-ink-secondary"><M n="visibility" c="text-[13px]" />{c.visible}</span>}
-                  {c.required > 0 && <span title={`${c.required} must be filled in`} className="hidden sm:inline-flex items-center gap-1 h-6 px-2 rounded-md bg-slate-100 text-[11px] text-ink-secondary"><M n="priority_high" c="text-[13px]" />{c.required}</span>}
+                  {(t.auto_status_keys || []).length > 0 && <span title="Attaches itself when a job reaches a chosen status" className="inline-flex items-center h-6 px-2 rounded-md bg-primary/10 text-xs font-medium text-primary">Adds itself</span>}
+                  {c.visible > 0 && <span title={`${c.visible} shown to the customer`} className="hidden sm:inline-flex items-center gap-1 h-6 px-2 rounded-md bg-slate-100 text-xs text-ink-secondary"><M n="visibility" c="text-[13px]" />{c.visible}</span>}
+                  {c.required > 0 && <span title={`${c.required} must be filled in`} className="hidden sm:inline-flex items-center gap-1 h-6 px-2 rounded-md bg-slate-100 text-xs text-ink-secondary"><M n="priority_high" c="text-[13px]" />{c.required}</span>}
                   <button aria-label={`More actions for ${t.name}`} onClick={(e) => { e.stopPropagation(); setMenu(menu === t.id ? null : t.id); }}
                     className="w-8 h-8 rounded-lg grid place-items-center text-ink-tertiary hover:bg-slate-100 hover:text-ink-primary sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100"><M n="more_horiz" c="text-base" /></button>
                 </span>
@@ -231,7 +231,7 @@ export function ChecklistEditor({ tpl, onClose, onSaved }: { tpl: any | null; on
 
   const Toggle = ({ on, onClick, icon, label }: { on: boolean; onClick: () => void; icon: string; label: string }) => (
     <button type="button" onClick={onClick} aria-pressed={on}
-      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors ${on ? "bg-primary/10 text-primary border-primary/30" : "border-slate-200 text-ink-tertiary hover:text-ink-secondary hover:border-slate-300"}`}>
+      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border transition-colors ${on ? "bg-primary/10 text-primary border-primary/30" : "border-slate-200 text-ink-tertiary hover:text-ink-secondary hover:border-slate-300"}`}>
       <M n={icon} c="text-[13px]" />{label}
     </button>
   );
@@ -301,7 +301,7 @@ export function ChecklistEditor({ tpl, onClose, onSaved }: { tpl: any | null; on
                           className="flex-1 min-w-0 text-sm text-ink-primary bg-transparent outline-none py-1" />
                         {it.required && <span className="text-rose-500 text-xs" title="Must be filled in">*</span>}
                         {it.client_visible && <span title="Shown to the customer"><M n="visibility" c="text-[14px] text-ink-tertiary" /></span>}
-                        <span className="text-[11px] text-ink-tertiary whitespace-nowrap hidden sm:inline">{k.label}</span>
+                        <span className="text-xs text-ink-tertiary whitespace-nowrap hidden sm:inline">{k.label}</span>
                         <span className="flex items-center opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
                           <button aria-label="Move check up" disabled={ii === 0} onClick={() => moveItem(si, ii, -1)} className="w-6 h-6 grid place-items-center text-ink-tertiary hover:text-primary disabled:opacity-20"><M n="expand_less" c="text-sm" /></button>
                           <button aria-label="Move check down" disabled={ii === st.items.length - 1} onClick={() => moveItem(si, ii, 1)} className="w-6 h-6 grid place-items-center text-ink-tertiary hover:text-primary disabled:opacity-20"><M n="expand_more" c="text-sm" /></button>
@@ -315,7 +315,7 @@ export function ChecklistEditor({ tpl, onClose, onSaved }: { tpl: any | null; on
                           <div className="flex flex-wrap gap-1.5">
                             {KINDS.map((x) => (
                               <button key={x.k} type="button" onClick={() => upItem(si, ii, { field_kind: x.k })} aria-pressed={it.field_kind === x.k}
-                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] border transition-colors ${it.field_kind === x.k ? "bg-white border-primary/40 text-ink-primary shadow-sm font-semibold" : "border-slate-200 text-ink-secondary hover:border-slate-300"}`}>
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs border transition-colors ${it.field_kind === x.k ? "bg-white border-primary/40 text-ink-primary shadow-sm font-semibold" : "border-slate-200 text-ink-secondary hover:border-slate-300"}`}>
                                 <M n={x.icon} c="text-[13px]" />{x.label}
                               </button>
                             ))}

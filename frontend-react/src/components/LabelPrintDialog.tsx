@@ -47,19 +47,19 @@ export default function LabelPrintDialog({ title, count, noun, typeChoice, defau
       <div className="relative w-full max-w-sm bg-white rounded-2xl shadow-drawer border border-slate-200 p-5">
         <div className="flex items-center justify-between mb-3"><h3 className="font-bold text-ink-primary">{title}</h3><button aria-label="Close" onClick={onClose} className="w-7 h-7 rounded-lg hover:bg-slate-100 grid place-items-center text-ink-tertiary"><M n="close" c="text-base" /></button></div>
         <p className="text-xs text-ink-tertiary mb-3">{count} {count === 1 ? noun[0] : noun[1]} selected. Each label prints at the template's exact size.</p>
-        <label className="block text-[11px] font-semibold text-ink-tertiary mb-1">Label template</label>
+        <label className="block text-xs font-semibold text-ink-tertiary mb-1">Label template</label>
         <TeklySelect value={tplId} onChange={(e) => setTplId(e.target.value)} className={fld}>
           {tpls?.length === 0 && <option value="">No label templates — create one in Settings › Documents</option>}
           {(tpls || []).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
         </TeklySelect>
         {typeChoice && (<>
-          <label className="block text-[11px] font-semibold text-ink-tertiary mb-1">Barcode type</label>
+          <label className="block text-xs font-semibold text-ink-tertiary mb-1">Barcode type</label>
           <TeklySelect value={kind} onChange={(e) => setKind(e.target.value)} className={fld}>
             {typeChoice === "own" && <option value="">Each {noun[0]}'s own type</option>}
             {BARCODE_TYPES.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}
           </TeklySelect>
         </>)}
-        <label className="block text-[11px] font-semibold text-ink-tertiary mb-1">Copies each</label>
+        <label className="block text-xs font-semibold text-ink-tertiary mb-1">Copies each</label>
         <input type="number" min={1} max={50} value={copies} onChange={(e) => setCopies(Math.max(1, Math.min(50, +e.target.value || 1)))} className={fld} />
         {err && <div role="alert" className="mb-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
         <div className="flex gap-2">

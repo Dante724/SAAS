@@ -340,7 +340,7 @@ export default function MyDay({ meId, emps, isManager, person, onPerson, onOpen,
                 <span className="w-7 h-7 rounded-full bg-amber-100 text-amber-700 grid place-items-center flex-shrink-0"><M n="history" c="text-sm" /></span>
                 <div className="min-w-0">
                   <h2 id="catchup-h" className="text-sm font-semibold text-ink-primary">Catch up<span className="sr-only">, {day.counts.catch_up === 1 ? "1 task" : `${day.counts.catch_up} tasks`}</span></h2>
-                  <p className="text-2xs text-ink-secondary" aria-hidden="true">{day.counts.catch_up === 1 ? "1 task from earlier" : `${day.counts.catch_up} tasks from earlier`}, oldest first</p>
+                  <p className="text-xs text-ink-secondary" aria-hidden="true">{day.counts.catch_up === 1 ? "1 task from earlier" : `${day.counts.catch_up} tasks from earlier`}, oldest first</p>
                 </div>
               </div>
               <Button size="sm" onClick={moveAll} busy={busyMove} icon={<M n="event_available" c="text-sm" />}>Move all to today</Button>
@@ -374,7 +374,7 @@ export default function MyDay({ meId, emps, isManager, person, onPerson, onOpen,
               <span className="w-7 h-7 rounded-full bg-blue-50 text-primary grid place-items-center flex-shrink-0"><M n="group" c="text-sm" /></span>
               <div className="min-w-0">
                 <h2 id="pool-h" className="text-sm font-semibold text-ink-primary">Up for grabs<span className="sr-only">, {pool.length === 1 ? "1 task" : `${pool.length} tasks`}</span></h2>
-                <p className="text-2xs text-ink-secondary" aria-hidden="true">Shop tasks nobody has taken yet. Take one and it moves to your day.</p>
+                <p className="text-xs text-ink-secondary" aria-hidden="true">Shop tasks nobody has taken yet. Take one and it moves to your day.</p>
               </div>
             </div>
             <ul className="divide-y divide-slate-100">
@@ -516,7 +516,7 @@ function Groups({ groups, render }: { groups: TaskGroup[]; render: (t: Task) => 
   return (<>
     {groups.map((g, i) => (
       <div key={g.key} className={i ? "border-t border-slate-100" : ""}>
-        <h3 className="px-4 pt-3 pb-1 text-2xs font-semibold text-ink-tertiary flex items-center gap-1.5">{g.label}<span className="font-medium tabular-nums">{g.items.length}</span></h3>
+        <h3 className="px-4 pt-3 pb-1 text-xs font-semibold text-ink-tertiary flex items-center gap-1.5">{g.label}<span className="font-medium tabular-nums">{g.items.length}</span></h3>
         <ul className="divide-y divide-slate-100">{g.items.map(render)}</ul>
       </div>
     ))}
@@ -571,16 +571,16 @@ function TaskRow({ t, from, today, tz, showWho, ticking, onOpen, onToggle, onUnd
           {t.title}
         </button>
         {(t.order_id || t.client_name || isAuto(t) || (prio > 0 && !done)) && (
-          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-2xs text-ink-tertiary">
+          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-ink-tertiary">
             {t.order_id ? (
               <Link to={`/orders?open=${encodeURIComponent(t.order_id)}`}
                 className="relative z-10 inline-flex items-center gap-1 h-5 px-1.5 rounded-md bg-slate-100 text-ink-secondary font-semibold hover:bg-blue-50 hover:text-primary max-w-[240px]">
-                <M n="handyman" c="text-2xs flex-shrink-0" /><span className="sr-only">Open work order </span><span className="tabular-nums whitespace-nowrap">{t.order_number || "Work order"}</span>
+                <M n="handyman" c="text-xs flex-shrink-0" /><span className="sr-only">Open work order </span><span className="tabular-nums whitespace-nowrap">{t.order_number || "Work order"}</span>
                 {t.client_name && <span className="font-medium truncate">· {t.client_name}</span>}
               </Link>
             ) : t.client_name ? <span className="truncate">{t.client_name}</span> : null}
             {prio > 0 && !done && <Badge tone={prio === 2 ? "danger" : "warning"} size="sm">{PRIORITY_LABEL[prio]}</Badge>}
-            {isAuto(t) && <span title={AUTO_HINT}><Badge tone="neutral" size="sm" className="gap-0.5"><M n="bolt" c="text-2xs" />{AUTO_LABEL}<span className="sr-only">: {AUTO_HINT}</span></Badge></span>}
+            {isAuto(t) && <span title={AUTO_HINT}><Badge tone="neutral" size="sm" className="gap-0.5"><M n="bolt" c="text-xs" />{AUTO_LABEL}<span className="sr-only">: {AUTO_HINT}</span></Badge></span>}
           </div>
         )}
       </div>
@@ -588,7 +588,7 @@ function TaskRow({ t, from, today, tz, showWho, ticking, onOpen, onToggle, onUnd
       {showWho && names.length > 0 && (
         <span className="hidden sm:flex gap-1 flex-shrink-0" title={names.join(", ")} aria-label={`Assigned to ${names.join(", ")}`} role="img">
           {names.slice(0, 3).map((n, i) => <Avatar key={i} name={n} size={24} />)}
-          {names.length > 3 && <span className="rounded-full w-6 h-6 bg-slate-100 text-2xs font-semibold text-ink-secondary grid place-items-center">+{names.length - 3}</span>}
+          {names.length > 3 && <span className="rounded-full w-6 h-6 bg-slate-100 text-xs font-semibold text-ink-secondary grid place-items-center">+{names.length - 3}</span>}
         </span>
       )}
       {when && <span className={`w-[72px] text-right text-xs tabular-nums flex-shrink-0 ${from === "catch_up" ? "text-amber-700 font-medium" : "text-ink-tertiary"}`}>
@@ -700,7 +700,7 @@ function QuickAdd({ today, tz, tzFailed, meId, emps, target, mayAssign, onAdd, f
         {showSug && <SuggestStrip id="quick-add-jobs" items={sug.items} active={sug.active} onHover={sug.setActive} onPick={(j) => { linkHit(j); input.current?.focus(); }} />}
       </div>
       <p className="sr-only" role="status">{showSug ? `${sug.items.length === 1 ? "1 work order matches" : `${sug.items.length} work orders match`}. Tab links the highlighted one.` : said}</p>
-      {(hint || (blocked && title.trim())) && <p id="quick-add-why" role="status" className="px-3 pt-1 text-2xs text-ink-secondary">{hint || blocked}</p>}
+      {(hint || (blocked && title.trim())) && <p id="quick-add-why" role="status" className="px-3 pt-1 text-xs text-ink-secondary">{hint || blocked}</p>}
       {/* On phones the choices fold away until you start typing a task (or have picked something),
           so the sticky box stays small. Only what you typed or chose opens them, never focus: tapping
           a tab elsewhere must not fold them and move the page. */}
@@ -717,7 +717,7 @@ function QuickAdd({ today, tz, tzFailed, meId, emps, target, mayAssign, onAdd, f
               </div>
               <div className="flex items-center gap-2">
                 <Button size="sm" onClick={() => setPickOpen(false)}>Done</Button>
-                <p className="text-2xs text-ink-tertiary">Time is optional.</p>
+                <p className="text-xs text-ink-tertiary">Time is optional.</p>
               </div>
           </ChipPanel>
         </div>
@@ -732,7 +732,7 @@ function QuickAdd({ today, tz, tzFailed, meId, emps, target, mayAssign, onAdd, f
             </TeklySelect>
           </ChipPanel>
         </div>
-        {!mayAssign && <span className="text-2xs text-ink-tertiary">Only managers can give tasks to others.</span>}
+        {!mayAssign && <span className="text-xs text-ink-tertiary">Only managers can give tasks to others.</span>}
         <span className="hidden sm:block w-px h-5 bg-slate-200" aria-hidden="true" />
         {/* Priority: one small chip (Normal by default), tinted like the row's badge once raised. */}
         <div className="relative">

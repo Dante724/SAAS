@@ -73,11 +73,11 @@ export default function MembershipsView({ q = "" }: { q?: string }) {
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2 min-w-0">
                 <span className="text-sm font-semibold text-ink-primary truncate">{m.client}</span>
-                <span className="inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-px text-[11px] font-semibold" style={{ background: tint(m.color, 12), color: hueText(m.color) }}>
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-px text-xs font-semibold" style={{ background: tint(m.color, 12), color: hueText(m.color) }}>
                   <span className="h-1.5 w-1.5 rounded-full" style={{ background: m.color }} />{m.plan}</span>
               </div>
               <div className="text-xs text-ink-tertiary truncate">{[m.asset, m.billing === "monthly" ? "Monthly" : "Yearly"].filter(Boolean).join(" · ")}</div>
-              {m.attention && <div className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700"><M n="schedule" c="text-[12px]" />{m.attention.text}</div>}
+              {m.attention && <div className="mt-0.5 inline-flex items-center gap-1 text-xs font-semibold text-amber-700"><M n="schedule" c="text-[12px]" />{m.attention.text}</div>}
             </div>
             <div className="hidden sm:block text-right text-xs text-ink-tertiary">
               {view === "former" ? `Ended ${fmtDate(m.ended_on)}` : m.status === "scheduled" ? ""
@@ -147,7 +147,7 @@ export function MembershipDrawer({ id, onClose, onChanged }: { id: string; onClo
           )}
           {!!m?.periods?.length && (
             <div className="rounded-2xl bg-white border border-slate-200/90 overflow-hidden">
-              <div className="px-4 pt-3 pb-2 text-[11px] font-bold text-ink-tertiary">Payments</div>
+              <div className="px-4 pt-3 pb-2 text-xs font-bold text-ink-tertiary">Payments</div>
               {m.periods.map((p) => (
                 <div key={p.id} className="flex items-center gap-3 px-4 py-2.5 border-t border-slate-100 text-xs">
                   <span className="text-ink-secondary">{fmtDate(p.start)} – {fmtDate(p.end)}</span>

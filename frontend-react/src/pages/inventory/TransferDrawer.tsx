@@ -124,19 +124,19 @@ export default function TransferDrawer({ id, onClose, onChanged }: { id: string;
                   <tr key={l.id} className="align-top">
                     <td className="py-2.5 px-3">
                       <div className="font-medium text-ink-primary">{l.part_name || "Product"}</div>
-                      {l.sku && <div className="text-2xs text-ink-tertiary">{l.sku}</div>}
+                      {l.sku && <div className="text-xs text-ink-tertiary">{l.sku}</div>}
                       {!!l.serials?.length && (receiving ? (
                         <fieldset className="mt-1.5 space-y-1">
                           <legend className="sr-only">Units of {l.part_name} that arrived</legend>
                           {l.serials.map((sn) => (
-                            <label key={sn} className="flex items-center gap-2 text-2xs text-ink-secondary">
+                            <label key={sn} className="flex items-center gap-2 text-xs text-ink-secondary">
                               <input type="checkbox" checked={(gotSerials[l.id] || []).includes(sn)} disabled={!mayManage}
                                 onChange={(e) => setGotSerials((g) => ({ ...g, [l.id]: e.target.checked ? [...(g[l.id] || []), sn] : (g[l.id] || []).filter((x) => x !== sn) }))} />
                               <span className="font-mono">{sn}</span>
                             </label>
                           ))}
                         </fieldset>
-                      ) : <div className="mt-1 text-2xs text-ink-tertiary font-mono">{l.serials.join(", ")}</div>)}
+                      ) : <div className="mt-1 text-xs text-ink-tertiary font-mono">{l.serials.join(", ")}</div>)}
                     </td>
                     <td className="py-2.5 px-3 text-right tabular-nums">{l.qty}</td>
                     {receiving && (

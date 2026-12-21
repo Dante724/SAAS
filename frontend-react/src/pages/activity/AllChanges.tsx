@@ -97,7 +97,7 @@ export default function AllChanges() {
           <div className="flex flex-wrap items-center gap-1.5">
             {PRESETS.map(([label, fn]) => (
               <button key={label} type="button" aria-pressed={presetOn(fn)} onClick={() => { const [s, e] = fn(); setTouched(true); setFrom(iso(s)); setTo(iso(e)); }}
-                className={`px-2.5 py-1 rounded-lg text-2xs font-semibold transition-colors ${presetOn(fn) ? "bg-blue-50 text-primary" : "text-ink-secondary bg-slate-100 hover:bg-blue-50 hover:text-primary"}`}>{label}</button>
+                className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors ${presetOn(fn) ? "bg-blue-50 text-primary" : "text-ink-secondary bg-slate-100 hover:bg-blue-50 hover:text-primary"}`}>{label}</button>
             ))}
           </div>
           <div className="ml-auto flex flex-wrap items-center gap-2">

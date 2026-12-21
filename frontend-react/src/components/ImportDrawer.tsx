@@ -124,10 +124,10 @@ export default function ImportDrawer({ kind, onClose, onDone }: { kind: ImportKi
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
           <div>
             <h2 className="font-bold text-ink-primary">Import {many}</h2>
-            <ol className="flex items-center gap-2 mt-1 text-[11px] font-semibold">
+            <ol className="flex items-center gap-2 mt-1 text-xs font-semibold">
               {STEPS.map(([s, label], i) => (
                 <li key={s} className={`flex items-center gap-1 ${i <= stepIdx ? "text-primary" : "text-ink-tertiary"}`}>
-                  <span className={`w-4 h-4 rounded-full flex items-center justify-center text-[11px] ${i < stepIdx ? "bg-primary text-white" : i === stepIdx ? "border border-primary" : "border border-slate-300"}`}>{i < stepIdx ? <M n="check" c="text-[11px]" /> : i + 1}</span>
+                  <span className={`w-4 h-4 rounded-full flex items-center justify-center text-xs ${i < stepIdx ? "bg-primary text-white" : i === stepIdx ? "border border-primary" : "border border-slate-300"}`}>{i < stepIdx ? <M n="check" c="text-xs" /> : i + 1}</span>
                   {label}{i < STEPS.length - 1 && <M n="chevron_right" c="text-sm text-ink-tertiary" />}
                 </li>
               ))}
@@ -164,7 +164,7 @@ export default function ImportDrawer({ kind, onClose, onDone }: { kind: ImportKi
                 <p className="text-xs text-ink-secondary">Our template or your own sheet (.xlsx or .csv, up to 10,000 rows). Nothing is saved until you confirm.</p>
                 <input ref={fileRef} type="file" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) upload(f); }} />
                 <button onClick={() => fileRef.current?.click()} disabled={busy} className={btnGhost}><M n="attach_file" c="text-sm" />{busy ? "Reading…" : "Choose file"}</button>
-                <p className="text-[11px] text-ink-tertiary">or drop it here</p>
+                <p className="text-xs text-ink-tertiary">or drop it here</p>
               </div>
             </div>
             {matchOn && <p className="text-xs text-ink-tertiary">Existing {many} are found by {matchOn} and updated — blank cells never clear a value.</p>}
@@ -238,8 +238,8 @@ export default function ImportDrawer({ kind, onClose, onDone }: { kind: ImportKi
                   {shown.slice(0, 500).map((v) => (
                     <tr key={v.row} className="align-top">
                       <td className="py-2 px-3 tabular-nums text-ink-tertiary">{v.row}</td>
-                      <td className="py-2 px-3"><span className={`inline-block px-2 py-0.5 rounded-full border text-[11px] font-semibold ${TONE[v.action]}`}>{ACTION_LABEL[v.action]}</span></td>
-                      <td className="py-2 px-3 font-semibold text-ink-primary">{v.label || <span className="text-ink-tertiary font-normal">—</span>}{v.matched_on && <span className="block text-[11px] font-normal text-ink-tertiary">matched by {v.matched_on}</span>}</td>
+                      <td className="py-2 px-3"><span className={`inline-block px-2 py-0.5 rounded-full border text-xs font-semibold ${TONE[v.action]}`}>{ACTION_LABEL[v.action]}</span></td>
+                      <td className="py-2 px-3 font-semibold text-ink-primary">{v.label || <span className="text-ink-tertiary font-normal">—</span>}{v.matched_on && <span className="block text-xs font-normal text-ink-tertiary">matched by {v.matched_on}</span>}</td>
                       <td className="py-2 px-3">
                         {v.errors.map((m) => <div key={m} className="text-rose-700">{m}</div>)}
                         {v.warnings.map((m) => <div key={m} className="text-amber-700">{m}</div>)}
@@ -249,7 +249,7 @@ export default function ImportDrawer({ kind, onClose, onDone }: { kind: ImportKi
                   {shown.length === 0 && <tr><td colSpan={4} className="py-6 text-center text-ink-tertiary">No rows here.</td></tr>}
                 </tbody>
               </table>
-              {shown.length > 500 && <p className="text-[11px] text-ink-tertiary px-3 py-2 border-t border-slate-100">Showing the first 500 of {shown.length}. Download the rows to fix to see all problems.</p>}
+              {shown.length > 500 && <p className="text-xs text-ink-tertiary px-3 py-2 border-t border-slate-100">Showing the first 500 of {shown.length}. Download the rows to fix to see all problems.</p>}
             </div>
           </>)}
         </div>
@@ -262,7 +262,7 @@ export default function ImportDrawer({ kind, onClose, onDone }: { kind: ImportKi
           {step === "review" && <>
             <button onClick={commit} disabled={busy || toSave === 0} className={btnPrimary}><M n="upload" c="text-sm" />{busy ? "Importing…" : `Import ${toSave} ${toSave === 1 ? one : many}`}</button>
             <button onClick={() => setStep("columns")} disabled={busy} className={btnGhost}>Back to columns</button>
-            {counts.error > 0 && toSave > 0 && <span className="text-[11px] text-ink-tertiary">Rows to fix are skipped.</span>}
+            {counts.error > 0 && toSave > 0 && <span className="text-xs text-ink-tertiary">Rows to fix are skipped.</span>}
           </>}
           {step === "done" && <>
             <button onClick={onClose} className={btnPrimary}>Done</button>

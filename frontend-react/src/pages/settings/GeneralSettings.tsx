@@ -90,12 +90,12 @@ function AccountId({ value }: { value: string }) {
   return (
     <div className="mt-5 pt-4 border-t border-slate-100 flex flex-wrap items-center gap-3">
       <div className="min-w-0">
-        <div className="text-[11px] font-semibold text-ink-tertiary">Tekly account ID</div>
+        <div className="text-xs font-semibold text-ink-tertiary">Tekly account ID</div>
         <div className="font-mono text-sm text-ink-primary select-all">{value}</div>
       </div>
       <button type="button" onClick={copy} className={buttonClass("secondary", "sm", "ml-auto")}>
         <M n={copied ? "check" : "content_copy"} c="text-sm" />{copied ? "Copied" : "Copy"}</button>
-      <div className="w-full text-[11px] text-ink-tertiary">Tekly support asks for it.</div>
+      <div className="w-full text-xs text-ink-tertiary">Tekly support asks for it.</div>
     </div>
   );
 }
@@ -211,7 +211,7 @@ export default function GeneralSettings({ co, setCo, saved, onSave, rebuilding, 
               <div className="min-w-0">
                 <div className="text-sm text-ink-primary">{co.logo_data ? "Your logo" : "Add your logo"}</div>
                 <div className="text-xs text-ink-tertiary">A square PNG looks best.</div>
-                {co.logo_data && <button onClick={() => set("logo_data", "")} className="mt-1 text-[11px] font-semibold text-rose-600 hover:underline">Remove logo</button>}
+                {co.logo_data && <button onClick={() => set("logo_data", "")} className="mt-1 text-xs font-semibold text-rose-600 hover:underline">Remove logo</button>}
               </div>
             </div>
             <div className="grid sm:grid-cols-2 gap-4">
@@ -274,7 +274,7 @@ export default function GeneralSettings({ co, setCo, saved, onSave, rebuilding, 
                     {on && <span className="absolute top-2 right-2 w-5 h-5 rounded-full bg-primary text-white grid place-items-center"><M n="check" c="text-[12px]" /></span>}
                     <span className={`w-8 h-8 rounded-lg grid place-items-center mb-2 ${on ? "bg-primary text-white" : "bg-slate-100 text-ink-secondary"}`}><M n={INDUSTRY_ICON[v] || "inventory_2"} c="text-base" /></span>
                     <span className="block text-xs font-semibold text-ink-primary pr-5">{name}</span>
-                    {noun && <span className="block text-[11px] text-ink-tertiary">{noun}</span>}
+                    {noun && <span className="block text-xs text-ink-tertiary">{noun}</span>}
                   </button>
                 );
               })}
@@ -317,7 +317,7 @@ export default function GeneralSettings({ co, setCo, saved, onSave, rebuilding, 
 
         {/* Live preview */}
         <aside className="xl:sticky xl:top-4 space-y-3" aria-label="Preview">
-          <div className="text-[11px] font-semibold text-ink-tertiary px-1">How customers see you</div>
+          <div className="text-xs font-semibold text-ink-tertiary px-1">How customers see you</div>
           <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
             <div className="h-1.5 bg-primary" />
             <div className="p-4">
@@ -327,18 +327,18 @@ export default function GeneralSettings({ co, setCo, saved, onSave, rebuilding, 
                 </span>
                 <div className="min-w-0">
                   <div className="text-sm font-semibold text-ink-primary truncate">{first}</div>
-                  {co.company_address && <div className="text-[11px] text-ink-tertiary leading-snug">{co.company_address}</div>}
+                  {co.company_address && <div className="text-xs text-ink-tertiary leading-snug">{co.company_address}</div>}
                 </div>
-                <span className="ml-auto text-[11px] font-semibold text-ink-tertiary ">INVOICE</span>
+                <span className="ml-auto text-xs font-semibold text-ink-tertiary ">INVOICE</span>
               </div>
-              {contact.length > 0 && <div className="mt-2 text-[11px] text-ink-secondary leading-relaxed break-words">{contact.join(" · ")}</div>}
-              {co.company_details && <div className="text-[11px] text-ink-tertiary">{co.company_details}</div>}
-              <div className="mt-3 border-t border-dashed border-slate-200 pt-3 space-y-1.5 text-[11px]">
+              {contact.length > 0 && <div className="mt-2 text-xs text-ink-secondary leading-relaxed break-words">{contact.join(" · ")}</div>}
+              {co.company_details && <div className="text-xs text-ink-tertiary">{co.company_details}</div>}
+              <div className="mt-3 border-t border-dashed border-slate-200 pt-3 space-y-1.5 text-xs">
                 <div className="flex justify-between text-ink-secondary"><span>Screen replacement</span><span>{co.currency || "$"}189.00</span></div>
                 <div className="flex justify-between text-ink-secondary"><span>{laborText("Labour")}</span><span>{co.currency || "$"}40.00</span></div>
                 <div className="flex justify-between font-semibold text-ink-primary pt-1"><span>Total</span><span>{co.currency || "$"}229.00</span></div>
               </div>
-              {co.company_note && <div className="mt-3 text-[11px] text-ink-tertiary italic leading-snug">{co.company_note}</div>}
+              {co.company_note && <div className="mt-3 text-xs text-ink-tertiary italic leading-snug">{co.company_note}</div>}
             </div>
           </div>
           <div className="flex items-end gap-2">
@@ -348,9 +348,9 @@ export default function GeneralSettings({ co, setCo, saved, onSave, rebuilding, 
             </div>
           </div>
           <div className="flex flex-wrap gap-1.5 px-1">
-            {country && <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-[11px] text-ink-secondary"><M n="public" c="text-[12px]" />{country[1]}</span>}
-            {co.timezone && <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-[11px] text-ink-secondary"><M n="public" c="text-[12px]" />{co.timezone.replace(/_/g, " ")}</span>}
-            {co.currency_code && <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-[11px] text-ink-secondary"><M n="payments" c="text-[12px]" />{co.currency_code}</span>}
+            {country && <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-xs text-ink-secondary"><M n="public" c="text-[12px]" />{country[1]}</span>}
+            {co.timezone && <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-xs text-ink-secondary"><M n="public" c="text-[12px]" />{co.timezone.replace(/_/g, " ")}</span>}
+            {co.currency_code && <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-xs text-ink-secondary"><M n="payments" c="text-[12px]" />{co.currency_code}</span>}
           </div>
         </aside>
       </div>

@@ -82,7 +82,7 @@ export default function KitGroupHeader({ orderId, groupId, name, qty, mode, lock
             <FloatingMenu anchorSel={menuSel} onClose={() => setMenuOpen(false)} width={256}>
               <div className="text-[13px]">
                 {canPrint && <>
-                  <div className="px-2.5 pt-1 pb-1.5 text-[11px] font-semibold text-ink-tertiary">Customer sees</div>
+                  <div className="px-2.5 pt-1 pb-1.5 text-xs font-semibold text-ink-tertiary">Customer sees</div>
                   {KIT_PRINT_LABELS.map((o) => (
                     <button type="button" key={o.value} role="menuitemradio" aria-checked={mode === o.value} title={o.hint}
                       onClick={pick(() => { if (o.value !== mode) save({ print_mode: o.value }, "Kit print setting saved"); })}
@@ -108,7 +108,7 @@ export default function KitGroupHeader({ orderId, groupId, name, qty, mode, lock
         </div>
       </div>
       {canPrint && warning && mode !== "itemized" && (
-        <p role="note" className="px-4 py-1.5 text-[11px] text-amber-800 bg-amber-50 border-t border-amber-100 flex items-start gap-1.5"><M n="info" c="text-[13px] mt-px" />{warning}</p>
+        <p role="note" className="px-4 py-1.5 text-xs text-amber-800 bg-amber-50 border-t border-amber-100 flex items-start gap-1.5"><M n="info" c="text-[13px] mt-px" />{warning}</p>
       )}
       {/* Children indent so their icon sits under the kit's tile. */}
       {open && <div className="pl-10 divide-y divide-slate-100 border-t border-slate-100">{children}</div>}

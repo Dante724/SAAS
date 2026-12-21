@@ -91,7 +91,7 @@ export default function AssetDrawer({ woNum, assetId, onClose, onSaved }: { woNu
   const title = [a.brand, a.model].filter(Boolean).join(" ") || assetNoun(a, term);
   const isClient = (a.owner_type || "client") === "client";
   const E = ({ l, k, mono, scan, req }: { l: string; k: keyof Asset; mono?: boolean; scan?: boolean; req?: string }) => (
-    <div><label className="block text-[11px] font-bold text-ink-tertiary mb-1">{l}{req && reqStar(layout, req)}</label>
+    <div><label className="block text-xs font-bold text-ink-tertiary mb-1">{l}{req && reqStar(layout, req)}</label>
       <div className="flex items-center gap-1.5">
         <input value={(a[k] as string) || ""} onChange={(e) => set(k, e.target.value)} className={`glass-input rounded-xl px-3 py-2.5 text-sm font-semibold text-ink-primary w-full ${mono ? "tabular-nums" : ""}`} />
         {scan && <ScanButton title={`Scan ${l}`} onScan={(code) => set(k, code)} />}
@@ -146,7 +146,7 @@ export default function AssetDrawer({ woNum, assetId, onClose, onSaved }: { woNu
                       <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") setPicking(false); }} autoComplete="off" aria-label="Search customers" placeholder="Search customer by name or phone…" className="glass-input rounded-xl px-3 py-2.5 text-sm font-semibold text-ink-primary w-full" />
                       {(results.length > 0 || q.trim()) && (
                         <div className="absolute z-10 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-clay-drawer p-1.5 max-h-72 overflow-y-auto">
-                          {!q.trim() && <div className="px-2.5 pt-1 pb-0.5 text-[11px] text-ink-tertiary">Recent customers</div>}
+                          {!q.trim() && <div className="px-2.5 pt-1 pb-0.5 text-xs text-ink-tertiary">Recent customers</div>}
                           {q.trim() && results.length === 0 && <div className="px-2.5 py-2 text-xs text-ink-tertiary">No customer matches "{q.trim()}"</div>}
                           {results.map((r) => <button key={r.id} onClick={() => { set("client_id", r.id); setA((s) => ({ ...s, owner_name: r.name })); setPicking(false); }} className="flex items-center gap-2 w-full text-left px-2.5 py-2 rounded-lg hover:bg-blue-50/60 text-sm"><span className="font-semibold text-ink-primary">{r.name}</span><span className="text-ink-tertiary font-mono text-xs">{r.phone}</span></button>)}
                         </div>
@@ -164,7 +164,7 @@ export default function AssetDrawer({ woNum, assetId, onClose, onSaved }: { woNu
                 ); })()}
                 <F l="Status">
                   {(() => { const tone = a.asset_status === "written_off" ? { cls: "bg-slate-100 text-ink-secondary border-slate-200/70", dot: "bg-slate-400", label: "Archived" } : assetStatusTone(a.asset_status); return (
-                    <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border ${tone.cls}`}><span className={`w-1.5 h-1.5 rounded-full ${tone.dot}`} />{tone.label}</span>
+                    <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border ${tone.cls}`}><span className={`w-1.5 h-1.5 rounded-full ${tone.dot}`} />{tone.label}</span>
                   ); })()}
                 </F>
               </div>
@@ -173,9 +173,9 @@ export default function AssetDrawer({ woNum, assetId, onClose, onSaved }: { woNu
               <LayoutFields layout={layout} blocks={{
                 asset_type: { half: true, el: E({ l: "Type", k: "asset_type" }) },
                 condition: { half: true, el: E({ l: "Condition", k: "condition", req: "condition" }) },
-                brand: { half: true, el: <div><label className="block text-[11px] font-bold text-ink-tertiary mb-1">Brand{reqStar(layout, "brand")}</label>
+                brand: { half: true, el: <div><label className="block text-xs font-bold text-ink-tertiary mb-1">Brand{reqStar(layout, "brand")}</label>
                   <NameSuggestInput field="brand" group={(a.asset_type as string) || undefined} template={(a.template_key as string) || undefined} value={(a.brand as string) || ""} onChange={(v) => set("brand", v)} className="glass-input rounded-xl px-3 py-2.5 text-sm font-semibold text-ink-primary w-full" /></div> },
-                model: { half: true, el: <div><label className="block text-[11px] font-bold text-ink-tertiary mb-1">Model{reqStar(layout, "model")}</label>
+                model: { half: true, el: <div><label className="block text-xs font-bold text-ink-tertiary mb-1">Model{reqStar(layout, "model")}</label>
                   <NameSuggestInput field="model" brand={(a.brand as string) || ""} group={(a.asset_type as string) || undefined} template={(a.template_key as string) || undefined} value={(a.model as string) || ""} onChange={(v) => set("model", v)} className="glass-input rounded-xl px-3 py-2.5 text-sm font-semibold text-ink-primary w-full" /></div> },
                 identifiers: { el: <div className="grid grid-cols-2 gap-3">{identifierFields(term.identifier?.allowed, term.identifier?.primary).map((f) =>
                   <div key={f.kind}>{E({ l: f.label, k: f.kind as keyof Asset, mono: true, scan: true, req: "identifiers" })}</div>)}</div> },
@@ -184,7 +184,7 @@ export default function AssetDrawer({ woNum, assetId, onClose, onSaved }: { woNu
               {woNum && (<>
                 <div className="text-xs font-medium text-ink-secondary">Active work order</div>
                 {/* Opened from this work order, so going back is the way to open it. */}
-                <button type="button" onClick={onClose} className={`${sectionCard} w-full text-left p-3.5 flex items-center gap-3 hover:border-slate-300 transition-colors`}><span className="w-9 h-9 rounded-lg bg-slate-100 text-ink-secondary grid place-items-center"><M n="assignment" c="text-base" /></span><div className="flex-1"><div className="text-xs font-bold text-ink-primary">{woNum}</div><div className="text-[11px] text-ink-tertiary">Linked to this {assetNoun(a, term).toLowerCase()}</div></div><M n="chevron_right" c="text-ink-tertiary text-base" /></button>
+                <button type="button" onClick={onClose} className={`${sectionCard} w-full text-left p-3.5 flex items-center gap-3 hover:border-slate-300 transition-colors`}><span className="w-9 h-9 rounded-lg bg-slate-100 text-ink-secondary grid place-items-center"><M n="assignment" c="text-base" /></span><div className="flex-1"><div className="text-xs font-bold text-ink-primary">{woNum}</div><div className="text-xs text-ink-tertiary">Linked to this {assetNoun(a, term).toLowerCase()}</div></div><M n="chevron_right" c="text-ink-tertiary text-base" /></button>
               </>)}
             </>
           ) : null}
@@ -192,7 +192,7 @@ export default function AssetDrawer({ woNum, assetId, onClose, onSaved }: { woNu
           {tab === 1 && (
             (a.history && a.history.length > 0)
               ? <div className={`${sectionCard} overflow-hidden`}>
-                  <div className="grid grid-cols-[1fr_auto_auto] gap-3 px-4 py-2.5 border-b border-slate-100 text-[11px] font-bold text-ink-tertiary"><span>Work order</span><span className="text-right">Total</span><span className="text-right">Date</span></div>
+                  <div className="grid grid-cols-[1fr_auto_auto] gap-3 px-4 py-2.5 border-b border-slate-100 text-xs font-bold text-ink-tertiary"><span>Work order</span><span className="text-right">Total</span><span className="text-right">Date</span></div>
                   <div className="divide-y divide-slate-100">
                     {a.history.map((o) => (
                       <button type="button" key={o.id} onClick={() => openOrder(o.id)} aria-label={`Open work order ${o.order_number || ""}`.trim()} className="w-full text-left grid grid-cols-[1fr_auto_auto] gap-3 px-4 py-2.5 items-center text-xs hover:bg-slate-50 transition-colors">
@@ -217,9 +217,9 @@ export default function AssetDrawer({ woNum, assetId, onClose, onSaved }: { woNu
                         <span className="w-8 h-8 rounded-lg bg-slate-100 text-ink-secondary grid place-items-center border border-slate-200 shrink-0"><M n="history" c="text-sm" /></span>
                         <div className="flex-1 min-w-0">
                           <div className="text-xs font-bold text-ink-primary capitalize">{(m.event_type || "event").replace(/_/g, " ")}{m.status_key ? ` · ${m.status_key}` : ""}</div>
-                          {(m.from_zone || m.to_zone) && <div className="text-[11px] text-ink-secondary">{zoneLabel(m.from_zone)} → {zoneLabel(m.to_zone)}</div>}
-                          {m.note && <div className="text-[11px] text-ink-tertiary">{m.note}</div>}
-                          <div className="text-[11px] text-ink-tertiary mt-0.5">{m.by ? `${m.by} · ` : ""}{fmtDate(m.at)}</div>
+                          {(m.from_zone || m.to_zone) && <div className="text-xs text-ink-secondary">{zoneLabel(m.from_zone)} → {zoneLabel(m.to_zone)}</div>}
+                          {m.note && <div className="text-xs text-ink-tertiary">{m.note}</div>}
+                          <div className="text-xs text-ink-tertiary mt-0.5">{m.by ? `${m.by} · ` : ""}{fmtDate(m.at)}</div>
                         </div>
                       </div>
                     ))}

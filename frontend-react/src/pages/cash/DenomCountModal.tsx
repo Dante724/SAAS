@@ -47,7 +47,7 @@ export default function DenomCountModal({
           <h3 className="text-sm font-bold text-ink-primary flex items-center gap-2"><M n="payments" c="text-base text-primary" />{title}</h3>
           <button aria-label="Close" onClick={onCancel} className="w-7 h-7 rounded-full flex items-center justify-center text-ink-tertiary hover:bg-slate-100"><M n="close" c="text-base" /></button>
         </div>
-        <p className="text-[11px] text-ink-tertiary mb-3">Enter how many of each note / coin are in the drawer.</p>
+        <p className="text-xs text-ink-tertiary mb-3">Enter how many of each note / coin are in the drawer.</p>
         <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
           {set.map((d) => {
             const key = fmtDenom(d);

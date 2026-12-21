@@ -131,7 +131,7 @@ export default function PhotoAnnotator({ src, onSave, onClose }: {
       <div className="bg-white rounded-2xl shadow-clay-drawer max-w-3xl w-full max-h-[92vh] flex flex-col overflow-hidden" onClick={(e) => e.stopPropagation()}>
         <div className="px-4 py-2.5 border-b border-slate-100 flex items-center gap-2">
           <M n="edit" c="text-primary" /><h3 className="text-sm font-bold text-ink-primary">Mark up photo</h3>
-          <span className="text-[11px] text-ink-tertiary">circle the damage, drop a spot, or draw</span>
+          <span className="text-xs text-ink-tertiary">circle the damage, drop a spot, or draw</span>
           <button aria-label="Close" onClick={onClose} className="ml-auto text-ink-tertiary hover:text-ink-primary"><M n="close" /></button>
         </div>
 
@@ -163,7 +163,7 @@ export default function PhotoAnnotator({ src, onSave, onClose }: {
             <button onClick={save} disabled={saving || !ready} className={buttonClass("primary", "md")}>{saving ? "Saving…" : "Save markup"}</button>
             <button onClick={onClose} className="px-4 py-2 rounded-lg text-xs font-bold text-ink-secondary hover:bg-slate-100">Cancel</button>
           </div>
-          <span className="text-[11px] text-ink-tertiary">Saved as a new marked-up photo on this order.</span>
+          <span className="text-xs text-ink-tertiary">Saved as a new marked-up photo on this order.</span>
         </div>
       </div>
     </div>

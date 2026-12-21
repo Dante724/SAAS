@@ -75,7 +75,7 @@ export default function PlansTab() {
             </button>
             {starter && (
               <div role="menu" className="absolute left-0 top-full mt-1.5 z-40 w-80 bg-raised rounded-2xl border border-slate-200/80 shadow-clay-card p-1.5">
-                <div className="px-3 pt-2 pb-1.5 text-[11px] font-semibold text-ink-tertiary">Start from your trade</div>
+                <div className="px-3 pt-2 pb-1.5 text-xs font-semibold text-ink-tertiary">Start from your trade</div>
                 {STARTER_TEMPLATES.map((t) => (
                   <button key={t.k} role="menuitem" onClick={() => fromStarter(t.k)}
                     className="w-full flex items-start gap-3 rounded-xl px-3 py-2.5 text-left hover:bg-slate-50 focus-visible:outline-none focus-visible:bg-slate-50">
@@ -85,7 +85,7 @@ export default function PlansTab() {
                       <span className="block text-xs text-ink-tertiary leading-snug">{laborText(t.hint)}</span>
                     </span>
                   </button>))}
-                <div className="px-3 pt-1.5 pb-2 text-[11px] text-ink-tertiary border-t border-slate-100 mt-1">You can change every price and item before saving.</div>
+                <div className="px-3 pt-1.5 pb-2 text-xs text-ink-tertiary border-t border-slate-100 mt-1">You can change every price and item before saving.</div>
               </div>
             )}
           </div>
@@ -120,14 +120,14 @@ export default function PlansTab() {
               <div className="px-5 py-4">
                 <ul className="space-y-1.5">{p.items.map((i) => (
                   <li key={i.id} className="flex items-center gap-2 text-xs text-ink-secondary"><span style={{ color: p.color }}><M n="check_circle" c="text-[14px]" /></span>{i.text}</li>))}</ul>
-                {p.value_yearly ? <div className="mt-3 text-[11px] font-semibold text-emerald-700">Worth {money(p.value_yearly)} a year in services</div> : null}
+                {p.value_yearly ? <div className="mt-3 text-xs font-semibold text-emerald-700">Worth {money(p.value_yearly)} a year in services</div> : null}
                 {r && (r.money_in > 0 || r.value_given > 0) && (
-                  <div className="mt-3 flex items-center gap-2 border-t border-slate-100 pt-3 text-[11px] text-ink-tertiary">
+                  <div className="mt-3 flex items-center gap-2 border-t border-slate-100 pt-3 text-xs text-ink-tertiary">
                     <span>12 months: <b className="text-ink-primary tabular-nums">{money(r.money_in)}</b> in · <b className="text-ink-primary tabular-nums">{money(r.value_given)}</b> work given</span>
                     <Badge tone={r.money_in >= r.value_given ? "success" : "warning"} size="sm" className="ml-auto">{r.money_in >= r.value_given ? "Paying off" : "Giving more"}</Badge>
                   </div>
                 )}
-                {p.term === "season" && <div className="mt-2 text-[11px] text-ink-tertiary">Season {p.season_start} → {p.season_end}</div>}
+                {p.term === "season" && <div className="mt-2 text-xs text-ink-tertiary">Season {p.season_start} → {p.season_end}</div>}
               </div>
             </button>
           );
@@ -149,7 +149,7 @@ function PlanEditor({ plan, onClose, onSaved }: { plan: Omit<Plan, "id" | "membe
   const setItem = (i: number, patch: Partial<PlanItem>) => set({ items: p.items.map((it, j) => (j === i ? { ...it, ...patch } : it)) });
   const box = "glass-input h-10 rounded-xl px-3 text-sm";
   const inp = `${box} w-full`;
-  const lbl = "block text-[11px] font-bold text-ink-tertiary mb-1";
+  const lbl = "block text-xs font-bold text-ink-tertiary mb-1";
 
   async function save() {
     setBusy(true); setErr(null);
@@ -180,7 +180,7 @@ function PlanEditor({ plan, onClose, onSaved }: { plan: Omit<Plan, "id" | "membe
                 <input id="plan-year" inputMode="decimal" value={p.price_yearly ?? ""} onChange={(e) => set({ price_yearly: e.target.value === "" ? null : Number(e.target.value) })} placeholder="Not offered" className={inp} /></div>
             </div>
             {p.price_monthly && p.price_yearly && p.price_monthly * 12 > p.price_yearly
-              ? <p className="text-[11px] text-emerald-700">Yearly saves members {money(p.price_monthly * 12 - p.price_yearly)}.</p> : null}
+              ? <p className="text-xs text-emerald-700">Yearly saves members {money(p.price_monthly * 12 - p.price_yearly)}.</p> : null}
             <div className="flex items-center gap-1.5">{SWATCHES.map((c) => (
               <button key={c} type="button" aria-label={`Colour ${c}`} onClick={() => set({ color: c })} className={`h-6 w-6 rounded-full transition ${p.color === c ? "ring-2 ring-offset-2 ring-slate-400" : ""}`} style={{ background: c }} />))}
               <label className="ml-auto flex items-center gap-2 text-xs text-ink-secondary"><input type="checkbox" checked={p.active} onChange={(e) => set({ active: e.target.checked })} />On sale</label>

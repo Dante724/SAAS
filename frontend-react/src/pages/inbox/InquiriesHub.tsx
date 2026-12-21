@@ -137,7 +137,7 @@ export default function InquiriesHub() {
                   {cols && allLeads.length === 0 && <tr><td colSpan={7} className="p-0"><EmptyLeads /></td></tr>}
                   {pageLeads.map((l) => (
                     <tr key={l.id} {...clickableRow(() => setSel(l))} className="hover:bg-blue-50/30 cursor-pointer">
-                      <td className="py-3 px-4 font-bold text-ink-primary">{l.name || "Inquiry"}{l.lead_type && <span className="block text-[11px] font-semibold text-ink-tertiary">{l.lead_type}</span>}</td>
+                      <td className="py-3 px-4 font-bold text-ink-primary">{l.name || "Inquiry"}{l.lead_type && <span className="block text-xs font-semibold text-ink-tertiary">{l.lead_type}</span>}</td>
                       <td className="py-3 px-4"><span className="inline-flex items-center gap-1.5"><M n={SRC_ICON[l.source || "other"] || "help"} c="text-xs text-primary" />{channelLabel(l.source)}</span></td>
                       <td className="py-3 px-4">{deviceLine(l) || "—"}</td>
                       <td className="py-3 px-4 text-ink-tertiary truncate max-w-[240px]">{l.inquiry || "—"}</td>
@@ -165,7 +165,7 @@ export default function InquiriesHub() {
                   <Badge size="sm">{c.cards.length}</Badge>
                 </div>
                 <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
-                  {c.cards.length === 0 && <div className="text-[11px] text-ink-tertiary px-1 py-3">Nothing here.</div>}
+                  {c.cards.length === 0 && <div className="text-xs text-ink-tertiary px-1 py-3">Nothing here.</div>}
                   {c.cards.map((l) => (
                     <button key={l.id} onClick={() => setSel(l)} className="w-full text-left bg-white rounded-xl border border-slate-200/90 shadow-clay-sm p-3 hover:border-primary/50 hover:-translate-y-0.5 transition-all">
                       <div className="flex items-center gap-2 mb-1.5">
@@ -173,9 +173,9 @@ export default function InquiriesHub() {
                         <span className="text-xs font-bold text-ink-primary truncate flex-1">{l.name || "Inquiry"}</span>
                         <Chips l={l} />
                       </div>
-                      {(l.lead_type || deviceLine(l)) && <p className="text-[11px] font-semibold text-ink-secondary truncate">{[l.lead_type, deviceLine(l)].filter(Boolean).join(" · ")}</p>}
-                      {l.inquiry && <p className="text-[11px] text-ink-secondary line-clamp-2">{l.inquiry}</p>}
-                      <div className="flex items-center justify-between mt-2 text-[11px] text-ink-tertiary">
+                      {(l.lead_type || deviceLine(l)) && <p className="text-xs font-semibold text-ink-secondary truncate">{[l.lead_type, deviceLine(l)].filter(Boolean).join(" · ")}</p>}
+                      {l.inquiry && <p className="text-xs text-ink-secondary line-clamp-2">{l.inquiry}</p>}
+                      <div className="flex items-center justify-between mt-2 text-xs text-ink-tertiary">
                         <span>{channelLabel(l.source)}</span>
                         {l.converted_order_number ? <span className="text-primary font-bold">{l.converted_order_number}</span> : <span>{fmt(l.created_at)}</span>}
                       </div>
@@ -197,7 +197,7 @@ export default function InquiriesHub() {
           <div role="dialog" aria-label="New inquiry" className="relative h-full w-full max-w-[460px] bg-white shadow-clay-drawer flex flex-col border-l border-slate-200/90">
             <div className="px-6 py-5 border-b border-slate-100 flex items-center justify-between bg-slate-50/70"><h3 className="text-base font-bold text-ink-primary">New inquiry</h3><button aria-label="Close" onClick={() => setCreate(false)} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button></div>
             <div className="flex-1 overflow-y-auto p-6"><InquiryFields value={cf} onChange={setCf} types={types} creating showSla /></div>
-            {createErr && <p role="alert" className="mx-6 mb-2 p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-semibold">{createErr}</p>}
+            {createErr && <p role="alert" className="mx-6 mb-2 p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">{createErr}</p>}
             <div className="p-4 border-t border-slate-100 bg-slate-50/70 flex items-center justify-start gap-2"><button onClick={createLead} disabled={saving} className={buttonClass("primary", "md")}>Log inquiry</button><button onClick={() => setCreate(false)} className="px-4 py-2 rounded-lg border border-slate-200 text-ink-secondary hover:bg-white font-semibold text-xs">Cancel</button></div>
           </div>
         </div>

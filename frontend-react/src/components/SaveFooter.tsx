@@ -16,7 +16,7 @@ export default function SaveFooter({ dirty, busy = false, onSave, onDiscard, msg
     <div className={`flex flex-wrap items-center gap-2 px-6 py-3.5 ${className}`}>
       <Button variant="primary" onClick={onSave} disabled={busy || !dirty}>{busy ? "Saving…" : saveLabel}</Button>
       {dirty && onDiscard && <Button variant="ghost" onClick={onDiscard}>Discard</Button>}
-      <span className="text-2xs text-ink-tertiary">{dirty ? "Unsaved changes" : ""}</span>
+      <span className="text-xs text-ink-tertiary">{dirty ? "Unsaved changes" : ""}</span>
       {msg && <span role="status" className={`text-xs ${msg.ok ? "text-emerald-700" : "text-rose-600"}`}>{msg.text}</span>}
     </div>
   );

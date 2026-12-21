@@ -77,7 +77,7 @@ const STATUS_HUE: Record<string, string> = {
 };
 export function StatusPill({ status, label }: { status?: string; label: string }) {
   const hue = STATUS_HUE[status || ""] || "#64748b";
-  return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap" style={{ background: tint(hue), color: hueText(hue) }}>{label}</span>;
+  return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold whitespace-nowrap" style={{ background: tint(hue), color: hueText(hue) }}>{label}</span>;
 }
 
 /* "⋮" menu for the extra actions on a row or in a drawer footer. Items render only while it
@@ -122,7 +122,7 @@ export function MoreMenu({ items, label = "More actions", className = "", align 
             <button key={i.label} role="menuitem" type="button" disabled={i.disabled} title={i.title} onClick={() => { setPos(null); i.onClick(); }}
               className={`w-full flex ${i.note ? "items-start" : "items-center"} gap-2.5 px-2.5 py-2 rounded-lg text-left text-sm whitespace-nowrap disabled:text-ink-disabled disabled:cursor-not-allowed disabled:hover:bg-transparent ${i.danger ? "text-rose-700 hover:bg-rose-50" : "text-ink-primary hover:bg-slate-50"}`}>
               {i.icon && <M n={i.icon} c={`text-base ${i.disabled ? "text-ink-disabled" : i.danger ? "" : "text-ink-tertiary"}`} />}
-              {i.note ? <span>{i.label}<span className="block text-2xs font-normal leading-snug text-ink-tertiary mt-0.5">{i.note}</span></span> : i.label}
+              {i.note ? <span>{i.label}<span className="block text-xs font-normal leading-snug text-ink-tertiary mt-0.5">{i.note}</span></span> : i.label}
             </button>
           ))}
         </div>

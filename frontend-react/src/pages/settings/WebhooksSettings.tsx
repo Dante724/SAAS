@@ -30,7 +30,7 @@ type Fresh = { secret: string; rotated: boolean };
 const HUE: Record<string, string> = { ok: "#1D9E75", warn: "#BA7517", bad: "#c2410c", off: "#64748b", info: "#2c72d9" };
 
 function Pill({ hue, children }: { hue: string; children: React.ReactNode }) {
-  return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap" style={{ background: tint(hue), color: hueText(hue) }}>{children}</span>;
+  return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold whitespace-nowrap" style={{ background: tint(hue), color: hueText(hue) }}>{children}</span>;
 }
 
 /** What a delivery row says, in words. */
@@ -225,7 +225,7 @@ export function EndpointDrawer({ endpoint, catalogue, onClose, onSaved, onDelete
                   <input type="checkbox" className="mt-0.5" checked={picked.includes(c.name)} onChange={() => toggle(c.name)} aria-label={c.name} />
                   <span className="min-w-0">
                     <span className="block text-sm text-ink-primary">{c.description}</span>
-                    <span className="block font-mono text-[11px] text-ink-tertiary">{c.name}</span>
+                    <span className="block font-mono text-xs text-ink-tertiary">{c.name}</span>
                   </span>
                 </label>
               </li>
@@ -307,7 +307,7 @@ export function DeliveryLog({ endpoint, onTest }: { endpoint: Endpoint; onTest: 
                       {d.attempts} {d.attempts === 1 ? "attempt" : "attempts"}{d.error ? ` · ${d.error}` : ""}
                       {d.next_attempt_at ? ` · next try ${utc(d.next_attempt_at).toLocaleString()}` : ""}
                     </p>
-                    <pre className="text-[11px] font-mono bg-slate-50 border border-slate-200 rounded-lg p-2 overflow-x-auto max-h-64 text-ink-primary">{detail ? JSON.stringify(detail.payload, null, 2) : "Loading…"}</pre>
+                    <pre className="text-xs font-mono bg-slate-50 border border-slate-200 rounded-lg p-2 overflow-x-auto max-h-64 text-ink-primary">{detail ? JSON.stringify(detail.payload, null, 2) : "Loading…"}</pre>
                   </div>
                 )}
               </li>

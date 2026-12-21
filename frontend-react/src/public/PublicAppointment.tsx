@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Check, MapPin, Phone, Clock, CalendarPlus, Loader2,
-  Wrench, MessageSquare, User, Sparkles,
+  Wrench, MessageSquare, User, Users,
 } from "lucide-react";
 import Button, { buttonClass } from "../components/Button";
 import PublicLayout, { PublicTitle, accentFill, fieldLabelCls, inputCls, publicCard, shopAccent, textareaCls } from "./PublicLayout";
@@ -280,7 +280,7 @@ export default function PublicAppointment() {
           )}
           {(loc?.address || loc?.phone) && (
             <div className="mt-6 rounded-xl border border-slate-200 bg-white p-4 text-left">
-              <div className="flex items-center gap-1.5 text-2xs font-semibold text-ink-tertiary"><MapPin size={13} /> {loc?.name || "Find us"}</div>
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-ink-tertiary"><MapPin size={13} /> {loc?.name || "Find us"}</div>
               {loc?.address && <div className="mt-1.5 text-sm text-ink-secondary">{loc.address}</div>}
               {todayHours(loc) && <div className="mt-1 flex items-center gap-1.5 text-xs text-ink-tertiary"><Clock size={12} /> {todayHours(loc)}</div>}
               <div className="mt-3 flex gap-2">
@@ -395,7 +395,7 @@ export default function PublicAppointment() {
           <h2 className="text-title font-semibold text-ink-primary">Anyone in particular?</h2>
           <div className="mt-4 flex flex-col gap-2.5">
             <button onClick={() => { setEmpId(null); goTime(svc, null); }} className={cardBtn + " border-slate-200 flex items-center gap-3"}>
-              <span className="grid h-9 w-9 place-items-center rounded-full" style={{ background: `${accent}1f`, color: accent }}><Sparkles size={16} /></span>
+              <span className="grid h-9 w-9 place-items-center rounded-full bg-slate-100 text-ink-tertiary"><Users size={16} aria-hidden="true" /></span>
               <span><span className="font-semibold text-ink-primary">No preference</span>
                 <span className="block text-sm text-ink-tertiary">First available specialist</span></span>
             </button>
@@ -433,9 +433,9 @@ export default function PublicAppointment() {
                     <button key={d.date} disabled={off} onClick={() => pickDay(d.date)}
                       className={"min-w-[64px] rounded-xl border px-2 py-2 text-center " + (off ? "opacity-40 " : "") + "border-slate-200"}
                       style={sel ? { background: accent, borderColor: accent, color: "#fff" } : undefined}>
-                      <div className={"text-2xs font-semibold  " + (sel ? "" : "text-ink-tertiary")}>{f.dow}</div>
+                      <div className={"text-xs font-semibold  " + (sel ? "" : "text-ink-tertiary")}>{f.dow}</div>
                       <div className="text-lg font-semibold leading-tight">{f.num}</div>
-                      <div className={"text-2xs font-semibold " + (sel ? "" : "text-ink-tertiary")}>{off ? "—" : `${d.free} free`}</div>
+                      <div className={"text-xs font-semibold " + (sel ? "" : "text-ink-tertiary")}>{off ? "—" : `${d.free} free`}</div>
                     </button>
                   );
                 })}
@@ -444,7 +444,7 @@ export default function PublicAppointment() {
               {slots !== null && slots.length === 0 && <div className="mt-4 text-sm text-ink-tertiary">No times left this day — try another.</div>}
               {Object.entries(grouped).map(([g, list]) => (
                 <div key={g} className="mt-4">
-                  <div className="text-2xs font-semibold text-ink-tertiary">{g}</div>
+                  <div className="text-xs font-semibold text-ink-tertiary">{g}</div>
                   <div className="mt-2 flex flex-wrap gap-2">
                     {list.map((t) => (
                       <button key={t} onClick={() => setTime(t)} className="h-11 rounded-xl border bg-white px-4 text-sm font-semibold tabular-nums"
