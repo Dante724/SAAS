@@ -94,7 +94,7 @@ export default function TransactionDrawer({ txnId, sym, onClose, onSaved }: { tx
           <div><dt className="text-ink-tertiary">Amount</dt><dd className="font-semibold text-ink-primary tabular-nums">{money(t.amount, sym, true)}</dd></div>
           <div><dt className="text-ink-tertiary">Date</dt><dd className="font-semibold text-ink-primary">{fmtServerTime(t.actual_date || undefined) || "—"}</dd></div>
           <div><dt className="text-ink-tertiary">Account</dt><dd className="font-semibold text-ink-primary truncate">{t.account || "—"}</dd></div>
-          <p className="col-span-3 text-2xs text-ink-tertiary">Amount, date and account never change. To fix the amount, use Correct on the ledger.</p>
+          <p className="col-span-3 text-xs text-ink-tertiary">Amount, date and account never change. To fix the amount, use Correct on the ledger.</p>
         </dl>
         <Field label="Category" htmlFor="txn-cat" hint={t.sale_income ? "Money from a sale can move to another income category only. The move is noted on the Profit & loss." : undefined}>
           <Select id="txn-cat" value={form.cash_flow_item_id} disabled={!t.editable || t.direction == null} onChange={(e) => setForm({ ...form, cash_flow_item_id: e.target.value })}>

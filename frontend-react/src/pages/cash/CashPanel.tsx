@@ -145,7 +145,7 @@ export default function CashPanel() {
       <div className="flex-1 flex flex-col md:flex-row overflow-y-auto md:overflow-hidden">
         {/* LEFT: cashbox rail (stacks above the detail on narrow screens) */}
         <aside className="md:w-56 flex-shrink-0 border-b md:border-b-0 md:border-r border-slate-200/80 bg-white/40 md:overflow-y-auto px-6 py-3.5 md:py-5 md:pr-3 space-y-2">
-          <div className="text-[11px] font-bold text-ink-tertiary px-1 pb-0.5">Cashboxes</div>
+          <div className="text-xs font-bold text-ink-tertiary px-1 pb-0.5">Cashboxes</div>
           {accounts.map((a) => {
             const active = sel?.id === a.id;
             return (
@@ -169,7 +169,7 @@ export default function CashPanel() {
             );
           })}
           <button onClick={() => setDrawer({ edit: null })} disabled={!!newBoxWhy} title={newBoxWhy || undefined} className="w-full rounded-2xl border-2 border-dashed border-slate-300 text-ink-tertiary hover:border-primary/60 hover:text-primary hover:bg-blue-50/20 py-3 flex items-center justify-center gap-1.5 text-xs font-bold transition-all disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:border-slate-300 disabled:hover:text-ink-tertiary disabled:hover:bg-transparent"><M n="add" c="text-base" />Cashbox</button>
-          {newBoxWhy && accounts.length > 0 && <p className="text-2xs text-ink-tertiary px-1">{newBoxWhy}</p>}
+          {newBoxWhy && accounts.length > 0 && <p className="text-xs text-ink-tertiary px-1">{newBoxWhy}</p>}
         </aside>
 
         {/* RIGHT: hero + drawer controls + activity */}
@@ -194,9 +194,9 @@ export default function CashPanel() {
             <div className="text-xs font-bold text-ink-tertiary">{sel?.payment_option === "cash" ? "In the till right now" : "Balance"}</div>
             <div className="tabular-nums text-5xl font-bold text-ink-primary tracking-tight leading-none mt-1">{money(sel?.balance, sym)}</div>
             <div className="grid grid-cols-3 gap-px mt-5 rounded-2xl overflow-hidden border border-slate-200/80 bg-slate-200/60">
-              <div className="bg-white p-3.5"><div className="text-[11px] font-bold text-ink-tertiary ">In today</div><div className={`tabular-nums text-lg font-bold mt-0.5 ${tt.in ? "text-emerald-600" : "text-ink-primary"}`}>{money(tt.in, sym)}</div></div>
-              <div className="bg-white p-3.5"><div className="text-[11px] font-bold text-ink-tertiary ">Out today</div><div className={`tabular-nums text-lg font-bold mt-0.5 ${tt.out ? "text-rose-600" : "text-ink-primary"}`}>{money(tt.out, sym)}</div></div>
-              <div className="bg-white p-3.5"><div className="text-[11px] font-bold text-ink-tertiary ">Net today</div><div className={`tabular-nums text-lg font-bold mt-0.5 ${tt.net >= 0 ? "text-ink-primary" : "text-rose-600"}`}>{money(tt.net, sym)}</div></div>
+              <div className="bg-white p-3.5"><div className="text-xs font-bold text-ink-tertiary ">In today</div><div className={`tabular-nums text-lg font-bold mt-0.5 ${tt.in ? "text-emerald-600" : "text-ink-primary"}`}>{money(tt.in, sym)}</div></div>
+              <div className="bg-white p-3.5"><div className="text-xs font-bold text-ink-tertiary ">Out today</div><div className={`tabular-nums text-lg font-bold mt-0.5 ${tt.out ? "text-rose-600" : "text-ink-primary"}`}>{money(tt.out, sym)}</div></div>
+              <div className="bg-white p-3.5"><div className="text-xs font-bold text-ink-tertiary ">Net today</div><div className={`tabular-nums text-lg font-bold mt-0.5 ${tt.net >= 0 ? "text-ink-primary" : "text-rose-600"}`}>{money(tt.net, sym)}</div></div>
             </div>
           </div>
 
@@ -243,15 +243,15 @@ export default function CashPanel() {
                       <td className={`py-2.5 px-4 text-right tabular-nums font-bold text-rose-600 ${dim}`}>{!inc ? money(Math.abs(t.amount || 0), sym) : ""}</td>
                       <td className={`py-2.5 px-4 text-right tabular-nums text-ink-tertiary ${dim}`}>{t.balance_after != null ? money(t.balance_after, sym) : "—"}</td>
                       <td className="py-2.5 px-4 text-right whitespace-nowrap no-underline">
-                        {t.split_pending && can("can_correct_transactions") && <button onClick={() => acceptSplit(t)} className="text-2xs font-bold text-primary hover:underline mr-3">Accept</button>}
+                        {t.split_pending && can("can_correct_transactions") && <button onClick={() => acceptSplit(t)} className="text-xs font-bold text-primary hover:underline mr-3">Accept</button>}
                         {del ? (
-                          <button onClick={() => restoreTxn(t)} className="text-[11px] font-bold text-sky-600 hover:underline">Restore</button>
+                          <button onClick={() => restoreTxn(t)} className="text-xs font-bold text-sky-600 hover:underline">Restore</button>
                         ) : (
                           <>
-                            <button onClick={() => setEditTxn(t.id)} className="text-2xs font-bold text-primary hover:underline mr-3">Edit</button>
-                            {t.supplier_payment_reversible && t.ref_id && can("can_manage_inventory") && can("can_delete_transactions") && <button onClick={() => reverseSupplierPayment(t)} className="text-2xs font-bold text-primary hover:underline mr-3">Reverse payment</button>}
-                            <button onClick={() => correctTxn(t)} className="text-[11px] font-bold text-amber-600 hover:underline mr-3">Correct</button>
-                            <button onClick={() => deleteTxn(t)} className="text-[11px] font-bold text-rose-600 hover:underline">Delete</button>
+                            <button onClick={() => setEditTxn(t.id)} className="text-xs font-bold text-primary hover:underline mr-3">Edit</button>
+                            {t.supplier_payment_reversible && t.ref_id && can("can_manage_inventory") && can("can_delete_transactions") && <button onClick={() => reverseSupplierPayment(t)} className="text-xs font-bold text-primary hover:underline mr-3">Reverse payment</button>}
+                            <button onClick={() => correctTxn(t)} className="text-xs font-bold text-amber-600 hover:underline mr-3">Correct</button>
+                            <button onClick={() => deleteTxn(t)} className="text-xs font-bold text-rose-600 hover:underline">Delete</button>
                           </>
                         )}
                       </td>
@@ -278,13 +278,13 @@ export default function CashPanel() {
           <div className="relative bg-white rounded-2xl shadow-clay-drawer border border-slate-200 w-full max-w-md p-5 space-y-4">
             <div className="flex items-center justify-between"><h4 className="text-sm font-bold text-ink-primary">{modal === "transfer" ? "Transfer money" : `Record ${modal}`} · {sel.name}</h4><button aria-label="Close" onClick={() => setModal(null)} className="text-ink-tertiary hover:text-ink-primary"><M n="close" c="text-lg" /></button></div>
             {modal === "transfer" && (
-              <div><label className="block text-[11px] font-bold text-ink-tertiary mb-1">To account</label><TeklySelect value={form.to_account_id} onChange={(e) => setForm({ ...form, to_account_id: e.target.value })} className="glass-input w-full py-2 px-3 text-xs font-semibold rounded-xl">{accounts.filter((a) => a.id !== sel.id).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</TeklySelect></div>
+              <div><label className="block text-xs font-bold text-ink-tertiary mb-1">To account</label><TeklySelect value={form.to_account_id} onChange={(e) => setForm({ ...form, to_account_id: e.target.value })} className="glass-input w-full py-2 px-3 text-xs font-semibold rounded-xl">{accounts.filter((a) => a.id !== sel.id).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</TeklySelect></div>
             )}
-            <div><label className="block text-[11px] font-bold text-ink-tertiary mb-1">Amount ({sym})</label><input type="number" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} className="glass-input w-full py-2 px-3 text-sm font-bold tabular-nums rounded-xl" /></div>
+            <div><label className="block text-xs font-bold text-ink-tertiary mb-1">Amount ({sym})</label><input type="number" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} className="glass-input w-full py-2 px-3 text-sm font-bold tabular-nums rounded-xl" /></div>
             {modal !== "transfer" && (
-              <div><label className="block text-[11px] font-bold text-ink-tertiary mb-1">Category</label><TeklySelect value={form.cash_flow_item_id} onChange={(e) => setForm({ ...form, cash_flow_item_id: e.target.value })} className="glass-input w-full py-2 px-3 text-xs font-semibold rounded-xl"><option value="">— None —</option>{flow.filter((f) => !f.direction || f.direction === modal).map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}</TeklySelect></div>
+              <div><label className="block text-xs font-bold text-ink-tertiary mb-1">Category</label><TeklySelect value={form.cash_flow_item_id} onChange={(e) => setForm({ ...form, cash_flow_item_id: e.target.value })} className="glass-input w-full py-2 px-3 text-xs font-semibold rounded-xl"><option value="">— None —</option>{flow.filter((f) => !f.direction || f.direction === modal).map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}</TeklySelect></div>
             )}
-            <div><label className="block text-[11px] font-bold text-ink-tertiary mb-1">Comment</label><input value={form.comment} onChange={(e) => setForm({ ...form, comment: e.target.value })} className="glass-input w-full py-2 px-3 text-xs rounded-xl" placeholder="Optional…" /></div>
+            <div><label className="block text-xs font-bold text-ink-tertiary mb-1">Comment</label><input value={form.comment} onChange={(e) => setForm({ ...form, comment: e.target.value })} className="glass-input w-full py-2 px-3 text-xs rounded-xl" placeholder="Optional…" /></div>
             <div className="flex justify-start gap-2 pt-1"><button onClick={submit} disabled={saving} className={btnPrimary}>{KIND_LABEL[modal]}</button><button onClick={() => setModal(null)} className={btnGhost}>Cancel</button></div>
           </div>
         </div>

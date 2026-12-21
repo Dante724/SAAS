@@ -87,7 +87,7 @@ export default function FloatingMenu({ anchorSel, onClose, children, width = 224
   return createPortal(
     <div ref={popRef} onKeyDown={onKeyDown} tabIndex={-1} role="menu"
       style={{ position: "fixed", width, zIndex: 70, ...(pos ? { left: pos.left, maxHeight: pos.maxH, ...(pos.top !== undefined ? { top: pos.top } : { bottom: pos.bottom }) } : { left: 0, top: 0, visibility: "hidden" }) }}
-      className="bg-white rounded-xl border border-slate-200 shadow-xl p-1.5 overflow-auto overscroll-contain text-[11px] outline-none">
+      className="bg-white rounded-xl border border-slate-200 shadow-xl p-1.5 overflow-auto overscroll-contain text-xs outline-none">
       {children}
     </div>,
     document.body,

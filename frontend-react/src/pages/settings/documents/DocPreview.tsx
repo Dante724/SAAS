@@ -157,7 +157,7 @@ export default function DocPreview({ post, source, kind, page, font, refresh, on
               <PopBtn label="Bigger" onClick={() => act({ type: "size", i, step: 1 })}><Plus size={14} /></PopBtn>
               <button type="button" aria-label="Close" onClick={() => setPop(null)} className="w-7 h-7 rounded-lg grid place-items-center text-ink-tertiary hover:bg-slate-100"><X size={13} /></button>
             </div>
-            {blocked && <p className="px-2 pb-1 text-2xs text-ink-tertiary max-w-xs">{blocked}</p>}
+            {blocked && <p className="px-2 pb-1 text-xs text-ink-tertiary max-w-xs">{blocked}</p>}
           </div>
         )}
       </div>

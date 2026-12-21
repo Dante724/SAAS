@@ -122,16 +122,16 @@ export function PricingPage({ types, currency, onAdd, onEdit, onDelete, tiers }:
                 <div key={t.id} {...clickable(() => onEdit(t))} className="group relative rounded-xl border border-slate-200 p-3.5 cursor-pointer hover:border-slate-300 hover:bg-slate-50/60">
                   <div className="flex items-center gap-2">
                     <span className="text-sm font-medium text-ink-primary truncate">{t.name}</span>
-                    {t.is_default && <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded-md bg-primary/10 text-primary">Default</span>}
+                    {t.is_default && <span className="text-xs font-semibold px-1.5 py-0.5 rounded-md bg-primary/10 text-primary">Default</span>}
                     <button aria-label={`Delete ${t.name}`} onClick={(e) => { e.stopPropagation(); onDelete(t); }}
                       className="ml-auto w-6 h-6 rounded-md grid place-items-center text-ink-tertiary hover:bg-rose-50 hover:text-rose-600 opacity-0 group-hover:opacity-100 focus:opacity-100"><M n="close" c="text-sm" /></button>
                   </div>
                   <div className="text-xl font-semibold text-ink-primary mt-1">+{mk}%</div>
-                  <div className="text-[11px] text-ink-tertiary">{cur}100 cost sells for {cur}{(100 * (1 + mk / 100)).toFixed(2)} · {pct(mk).toFixed(0)}% margin</div>
+                  <div className="text-xs text-ink-tertiary">{cur}100 cost sells for {cur}{(100 * (1 + mk / 100)).toFixed(2)} · {pct(mk).toFixed(0)}% margin</div>
                   {(t.location_scope && t.location_scope !== "all") || t.starts_at || t.ends_at ? (
                     <div className="flex gap-1 mt-2">
-                      {t.location_scope && t.location_scope !== "all" && <span className="text-[11px] px-1.5 py-0.5 rounded-md bg-slate-100 text-ink-secondary">Some locations</span>}
-                      {(t.starts_at || t.ends_at) && <span className="text-[11px] px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-700">Limited dates</span>}
+                      {t.location_scope && t.location_scope !== "all" && <span className="text-xs px-1.5 py-0.5 rounded-md bg-slate-100 text-ink-secondary">Some locations</span>}
+                      {(t.starts_at || t.ends_at) && <span className="text-xs px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-700">Limited dates</span>}
                     </div>
                   ) : null}
                 </div>
@@ -247,7 +247,7 @@ export function InventoryPage({ warehouses, currency, onAdd, onEdit, onDelete }:
     <div key={w.id} {...clickable(() => onEdit(w))} className={`group flex items-center gap-3 px-3 py-2.5 rounded-xl cursor-pointer hover:bg-slate-50 ${w.active === false ? "opacity-50" : ""}`}>
       <span className={`w-9 h-9 rounded-xl grid place-items-center flex-shrink-0 ${w.kind === "asset" ? "bg-violet-50 text-violet-700" : "bg-amber-50 text-amber-700"}`}><M n={w.kind === "asset" ? "devices" : "inventory_2"} c="text-lg" /></span>
       <span className="min-w-0"><span className="block text-sm text-ink-primary truncate">{w.name}</span>
-        <span className="block text-[11px] text-ink-tertiary">{w.scope === "company" ? "Shared by all locations" : "One location"}{w.active === false ? " · Not in use" : ""}</span></span>
+        <span className="block text-xs text-ink-tertiary">{w.scope === "company" ? "Shared by all locations" : "One location"}{w.active === false ? " · Not in use" : ""}</span></span>
       <button aria-label={`Delete ${w.name}`} onClick={(e) => { e.stopPropagation(); onDelete(w); }}
         className="ml-auto w-7 h-7 rounded-lg grid place-items-center text-ink-tertiary hover:bg-rose-50 hover:text-rose-600 opacity-0 group-hover:opacity-100 focus:opacity-100"><M n="close" c="text-base" /></button>
       <M n="chevron_right" c="text-base text-ink-tertiary" />
@@ -267,11 +267,11 @@ export function InventoryPage({ warehouses, currency, onAdd, onEdit, onDelete }:
         {warehouses == null ? <div className="text-xs text-ink-tertiary">Loading…</div> : (
           <div className="grid md:grid-cols-2 gap-4">
             <div>
-              <div className="text-[11px] font-semibold text-ink-tertiary mb-1 px-1">Parts and stock</div>
+              <div className="text-xs font-semibold text-ink-tertiary mb-1 px-1">Parts and stock</div>
               {parts.length ? parts.map((w) => place(w)) : <div className="px-3 py-2 text-xs text-ink-tertiary">None yet</div>}
             </div>
             <div>
-              <div className="text-[11px] font-semibold text-ink-tertiary mb-1 px-1">Customers' items</div>
+              <div className="text-xs font-semibold text-ink-tertiary mb-1 px-1">Customers' items</div>
               {items.length ? items.map((w) => place(w)) : <div className="px-3 py-2 text-xs text-ink-tertiary">None yet</div>}
             </div>
           </div>
@@ -300,7 +300,7 @@ export function InventoryPage({ warehouses, currency, onAdd, onEdit, onDelete }:
                   <button key={v} type="button" onClick={() => set("po_to_job", v)} aria-pressed={on}
                     className={`text-left rounded-xl border p-3 transition-colors ${on ? "border-primary bg-primary/5 ring-2 ring-primary/15" : "border-slate-200 hover:border-slate-300"}`}>
                     <span className="flex items-center gap-2 text-xs font-semibold text-ink-primary"><M n={icon} c={`text-sm ${on ? "text-primary" : "text-ink-tertiary"}`} />{l}</span>
-                    <span className="block text-[11px] text-ink-tertiary mt-0.5">{hint}</span>
+                    <span className="block text-xs text-ink-tertiary mt-0.5">{hint}</span>
                   </button>
                 );
               })}

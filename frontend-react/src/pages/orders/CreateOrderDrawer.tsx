@@ -233,7 +233,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   const reqKeys = new Set((layout || []).filter((i) => i.kind === "system" && i.visible && i.required).map((i) => i.key));
   const closeKeys = new Set((layout || []).filter((i) => i.kind === "system" && i.visible && i.require === "close").map((i) => i.key));
   const star = (k: string) => (reqKeys.has(k) ? <span className="text-rose-500"> *</span>
-    : closeKeys.has(k) ? <span className="ml-1.5 px-1.5 py-px rounded bg-amber-50 text-[11px] font-semibold normal-case tracking-normal text-amber-700">Needed to close</span> : null);
+    : closeKeys.has(k) ? <span className="ml-1.5 px-1.5 py-px rounded bg-amber-50 text-xs font-semibold normal-case tracking-normal text-amber-700">Needed to close</span> : null);
   function missingRequired(): string | null {
     const filled: Record<string, boolean> = {
       client: !!client, complaint: !!complaint.trim(), manager: !!managerId, assignee: !!assigneeId,
@@ -268,7 +268,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
                       {cOpen && (<>
                         <div className="fixed inset-0 z-[9]" aria-hidden="true" onClick={() => setCOpen(false)} />
                         <div className="absolute z-10 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-clay-drawer p-1.5 max-h-72 overflow-y-auto">
-                          {!q.trim() && results.length > 0 && <div className="px-2.5 pt-1 pb-0.5 text-[11px] text-ink-tertiary">Recent customers</div>}
+                          {!q.trim() && results.length > 0 && <div className="px-2.5 pt-1 pb-0.5 text-xs text-ink-tertiary">Recent customers</div>}
                           {q.trim() && results.length === 0 && <div className="px-2.5 py-2 text-xs text-ink-tertiary">No customer matches "{q.trim()}"</div>}
                           {results.map((r) => <button key={r.id} onClick={() => { setClient(r); setCOpen(false); }} className="flex items-center gap-2 w-full text-left px-2.5 py-2 rounded-lg hover:bg-blue-50/60 text-sm"><span className="font-semibold text-ink-primary">{r.name}</span><span className="text-ink-tertiary font-mono text-xs">{r.phone}</span></button>)}
                           <button onClick={() => { setNewClient(true); setCOpen(false); }} className="flex items-center gap-2 w-full text-left px-2.5 py-2 rounded-lg hover:bg-blue-50/60 text-sm text-primary font-semibold border-t border-slate-100 mt-1"><M n="person_add" c="text-base" />New customer{q.trim() ? ` "${q.trim()}"` : ""}</button>
@@ -317,15 +317,15 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
                       <input type="file" accept="image/*" multiple className="hidden" onChange={(e) => { addIntakePhotos(e.target.files); e.currentTarget.value = ""; }} />
                       <div className="w-10 h-10 rounded-full bg-white text-ink-secondary ring-1 ring-slate-200 shadow-sm flex items-center justify-center mb-2 group-hover:text-primary transition-colors"><M n="photo_camera" c="text-lg" /></div>
                       <p className="text-xs font-semibold text-ink-primary">{upBusy ? "Uploading…" : "Condition photos"}</p>
-                      <p className="text-[11px] text-ink-tertiary mt-0.5">How it arrived · drop or <span className="text-primary">browse</span></p>
+                      <p className="text-xs text-ink-tertiary mt-0.5">How it arrived · drop or <span className="text-primary">browse</span></p>
                     </label>
                     {intakePhotos.length > 0 && (
                       <div className="flex flex-wrap gap-1.5">
                         {intakePhotos.map((p) => (
                           <span key={p.id} className="relative group">
                             <AuthedImage src={p.url} alt="intake" onClick={() => setAnnoPhoto(p)} className="w-12 h-12 rounded-lg object-cover border border-slate-200 bg-slate-100 cursor-pointer" />
-                            <button type="button" onClick={() => setAnnoPhoto(p)} className="absolute bottom-0.5 left-0.5 w-4 h-4 rounded bg-ink-primary/85 text-white flex items-center justify-center opacity-0 group-hover:opacity-100" title="Mark up"><M n="edit" c="text-[11px]" /></button>
-                            <button type="button" onClick={() => setIntakePhotos((cur) => cur.filter((x) => x.id !== p.id))} className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-ink-primary text-white text-[11px] leading-none opacity-0 group-hover:opacity-100" title="Remove">×</button>
+                            <button type="button" onClick={() => setAnnoPhoto(p)} className="absolute bottom-0.5 left-0.5 w-4 h-4 rounded bg-ink-primary/85 text-white flex items-center justify-center opacity-0 group-hover:opacity-100" title="Mark up"><M n="edit" c="text-xs" /></button>
+                            <button type="button" onClick={() => setIntakePhotos((cur) => cur.filter((x) => x.id !== p.id))} className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-ink-primary text-white text-xs leading-none opacity-0 group-hover:opacity-100" title="Remove">×</button>
                           </span>
                         ))}
                       </div>
@@ -346,14 +346,14 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
                     <IdentifyHint value={idState[primaryId.kind][0]} kind={primaryId.kind} clientId={client?.id} usingId={deviceId}
                       onUse={pickExisting} onUndo={() => setDeviceId(null)} />
                     <div className="space-y-1">
-                      <label htmlFor="intake-passcode" className="block text-[11px] font-bold text-ink-tertiary">Device passcode <span className="font-normal">(optional)</span></label>
+                      <label htmlFor="intake-passcode" className="block text-xs font-bold text-ink-tertiary">Device passcode <span className="font-normal">(optional)</span></label>
                       <div className="flex items-center space-x-1.5">
                         <input id="intake-passcode" type={showPass ? "text" : "password"} autoComplete="off" value={passcode} onChange={(e) => setPasscode(e.target.value)}
                           className="glass-input font-mono block w-full py-2 px-3 text-xs font-semibold text-ink-primary rounded-lg" placeholder="So the technician can test it" />
                         <button type="button" onClick={() => setShowPass((v) => !v)} aria-label={showPass ? "Hide passcode" : "Show passcode"} title={showPass ? "Hide" : "Show"}
                           className="shrink-0 w-8 h-8 rounded-lg border border-slate-200 text-ink-tertiary hover:text-ink-primary hover:bg-slate-50 grid place-items-center"><M n={showPass ? "visibility_off" : "visibility"} c="text-sm" /></button>
                       </div>
-                      <p className="text-[11px] text-ink-tertiary">Kept locked on the {term.asset.toLowerCase()}. Only staff who are allowed can see it.</p>
+                      <p className="text-xs text-ink-tertiary">Kept locked on the {term.asset.toLowerCase()}. Only staff who are allowed can see it.</p>
                     </div>
                   </div>
                 </div>
@@ -365,8 +365,8 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
                 ) : (
                   <div className="rounded-xl bg-slate-50/70 border border-slate-200/80 p-4 space-y-3">
                     <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-bold text-ink-tertiary">More {term.asset.toLowerCase()} details</span>
-                      <button type="button" onClick={() => setMoreOpen(false)} className="text-[11px] font-semibold text-ink-tertiary hover:text-ink-primary">Hide</button>
+                      <span className="text-xs font-bold text-ink-tertiary">More {term.asset.toLowerCase()} details</span>
+                      <button type="button" onClick={() => setMoreOpen(false)} className="text-xs font-semibold text-ink-tertiary hover:text-ink-primary">Hide</button>
                     </div>
                     <div className="grid grid-cols-2 gap-3">
                       <div className="space-y-1"><label className="block text-xs font-medium text-ink-secondary">Condition</label>
@@ -463,12 +463,12 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
         <nav className="px-7 pb-4 bg-white border-b border-slate-200/80 flex items-center justify-between text-xs">
           <div className="flex items-center space-x-3 w-full">
             <button type="button" onClick={() => setStep(1)} className="flex items-center space-x-2 cursor-pointer">
-              <span className={`w-6 h-6 rounded-full font-semibold flex items-center justify-center text-[11px] transition-all ${step === 1 ? "bg-primary text-white" : "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200"}`}>{step === 1 ? "1" : <M n="check" c="text-[13px]" />}</span>
+              <span className={`w-6 h-6 rounded-full font-semibold flex items-center justify-center text-xs transition-all ${step === 1 ? "bg-primary text-white" : "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200"}`}>{step === 1 ? "1" : <M n="check" c="text-[13px]" />}</span>
               <span className={`font-semibold transition-colors ${step === 1 ? "text-ink-primary" : "text-ink-secondary"}`}>General info</span>
             </button>
             <div className={`flex-1 h-px mx-3 transition-colors ${step === 2 ? "bg-primary/40" : "bg-slate-200"}`} />
             <button type="button" onClick={next} className="flex items-center space-x-2 cursor-pointer">
-              <span className={`w-6 h-6 rounded-full font-semibold flex items-center justify-center text-[11px] transition-all ${step === 2 ? "bg-primary text-white" : "bg-white text-ink-tertiary ring-1 ring-slate-200"}`}>2</span>
+              <span className={`w-6 h-6 rounded-full font-semibold flex items-center justify-center text-xs transition-all ${step === 2 ? "bg-primary text-white" : "bg-white text-ink-tertiary ring-1 ring-slate-200"}`}>2</span>
               <span className={`transition-colors ${step === 2 ? "font-semibold text-ink-primary" : "font-medium text-ink-tertiary hover:text-ink-primary"}`}>Services and products</span>
             </button>
           </div>
@@ -517,7 +517,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
                     if (add.length) setLines((ls) => [...ls, ...add]);
                     if (r.note) await alertDialog(r.note);   // lines not in the shop's catalog come unpriced
                   } catch (e: any) { await alertDialog(e.message || "Couldn't draft lines from the complaint. Add them from the search instead."); }
-                }} className="h-8 rounded-lg px-2.5 text-xs font-semibold text-primary hover:bg-primary/5 flex items-center gap-1"><M n="auto_awesome" c="text-sm" />Draft from the complaint</button>}
+                }} className="h-8 rounded-lg px-2.5 text-xs font-semibold text-primary hover:bg-primary/5 flex items-center gap-1"><M n="edit_note" c="text-sm" />Draft from the complaint</button>}
               </div>
               <JobSuggestions complaint={issueText()} deviceId={deviceId}
                 onAdd={(i) => setLines((ls) => [...ls, { id: Math.random().toString(36).slice(2), description: i.description, kind: i.kind, price: i.price }])} />
@@ -558,7 +558,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
                 <div className="pt-2 border-t border-slate-200 flex justify-between items-baseline"><span className="text-sm font-semibold text-ink-primary">Total <span className="text-xs font-normal text-ink-tertiary">before tax</span></span><span className="text-xl font-semibold tabular-nums tracking-tight text-ink-primary">{money(total)}</span></div>
                 {showConv && docCur && (
                   <div className="pt-2 border-t border-dashed border-slate-200 flex justify-between items-baseline">
-                    <span className="text-[11px] text-ink-tertiary">≈ in {docCur.code} <span className="font-mono">(1 {docCur.code} = {docCur.rate} {base?.code})</span></span>
+                    <span className="text-xs text-ink-tertiary">≈ in {docCur.code} <span className="font-mono">(1 {docCur.code} = {docCur.rate} {base?.code})</span></span>
                     <span className="text-sm font-bold tabular-nums text-ink-secondary">{docCur.symbol}{conv(total).toFixed(2)}</span>
                   </div>
                 )}

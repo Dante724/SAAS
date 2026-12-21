@@ -40,7 +40,7 @@ export default function BinScanField({ onBin, locationId, current, onClear, labe
           className="flex-1 min-w-0 bg-white border border-slate-200 rounded-lg text-xs px-2.5 py-1.5" />
         <ScanButton title="Scan a bin with the camera" onScan={(c) => resolve(c)} />
       </div>
-      {err && <div className="mt-1 text-[11px] text-rose-600">{err}</div>}
+      {err && <div className="mt-1 text-xs text-rose-600">{err}</div>}
     </div>
   );
 }

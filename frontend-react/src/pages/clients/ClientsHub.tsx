@@ -93,7 +93,7 @@ export function TierPill({ tier }: { tier?: string | null }) {
   const k = (tier || "").trim().toLowerCase();
   if (!k || k === "standard") return <span className="text-ink-tertiary">—</span>;
   const hue = TIER_HUE[k] || "#378ADD";
-  return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap" style={{ background: tint(hue), color: hueText(hue) }}>{k === "vip" ? "VIP" : humanize(tier)}</span>;
+  return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold whitespace-nowrap" style={{ background: tint(hue), color: hueText(hue) }}>{k === "vip" ? "VIP" : humanize(tier)}</span>;
 }
 
 export default function ClientsHub() {
@@ -425,29 +425,29 @@ function MergePreviewDialog({ preview, busy, onCancel, onConfirm }: { preview: a
         <div className="p-5 border-b border-slate-200 flex items-center gap-2">
           <span className="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 grid place-items-center border border-amber-100"><M n="merge" c="text-base" /></span>
           <div><h3 className="text-sm font-bold text-ink-primary">Merge {p.sources.length} contact{p.sources.length === 1 ? "" : "s"}</h3>
-            <p className="text-[11px] text-ink-tertiary">Everything below moves into <span className="font-bold text-ink-primary">{p.target.name}</span>.</p></div>
+            <p className="text-xs text-ink-tertiary">Everything below moves into <span className="font-bold text-ink-primary">{p.target.name}</span>.</p></div>
         </div>
         <div className="p-5 space-y-4 text-xs">
           <div>
-            <div className="text-[11px] font-bold text-ink-tertiary mb-1.5">Merging in</div>
+            <div className="text-xs font-bold text-ink-tertiary mb-1.5">Merging in</div>
             {p.sources.map((s: any) => <div key={s.id} className="flex items-center justify-between py-0.5"><span className="font-semibold text-ink-primary">{s.name}</span><span className="text-ink-tertiary">→ removed</span></div>)}
           </div>
           <div>
-            <div className="text-[11px] font-bold text-ink-tertiary mb-1.5">What moves {totalMoved ? `(${totalMoved})` : ""}</div>
+            <div className="text-xs font-bold text-ink-tertiary mb-1.5">What moves {totalMoved ? `(${totalMoved})` : ""}</div>
             {moveRows.length === 0 ? <div className="text-ink-tertiary">No linked records — just the contact details.</div> :
               <div className="grid grid-cols-2 gap-1.5">{moveRows.map(([k, n]) => <div key={k} className="flex items-center gap-1.5"><span className="tabular-nums font-bold text-ink-primary">{n}</span><span className="text-ink-secondary">{LABELS[k] || k}</span></div>)}</div>}
           </div>
           {p.field_fills.length > 0 && (
             <div>
-              <div className="text-[11px] font-bold text-ink-tertiary mb-1.5">Blank fields filled</div>
+              <div className="text-xs font-bold text-ink-tertiary mb-1.5">Blank fields filled</div>
               {p.field_fills.map((f: any, i: number) => <div key={i} className="flex items-center justify-between py-0.5 gap-2"><span className="text-ink-secondary whitespace-nowrap">{FLD[f.field] || f.field}</span><span className="font-semibold text-ink-primary truncate" title={String(f.value)}>{String(f.value)}</span></div>)}
             </div>
           )}
           <div className="flex items-center justify-between pt-1 border-t border-slate-100">
-            <span className="text-[11px] font-bold text-ink-tertiary">Combined balance</span>
+            <span className="text-xs font-bold text-ink-tertiary">Combined balance</span>
             <span className={`tabular-nums font-bold ${balanceTone(p.result_balance)}`}>{balanceText(p.result_balance)}</span>
           </div>
-          <div className="flex items-start gap-1.5 p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] text-ink-secondary"><M n="history" c="text-sm mt-0.5" /><span>The source contacts are removed, but you can undo this right after if it's wrong.</span></div>
+          <div className="flex items-start gap-1.5 p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-xs text-ink-secondary"><M n="history" c="text-sm mt-0.5" /><span>The source contacts are removed, but you can undo this right after if it's wrong.</span></div>
         </div>
         <div className="p-4 border-t border-slate-200 flex justify-start gap-2">
           <button onClick={onConfirm} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Merging…" : "Merge contacts"}</button>
@@ -487,7 +487,7 @@ function NewSupplierDrawer({ onClose, onCreated }: { onClose: () => void; onCrea
           {err && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
           {[["name", "Supplier name *"], ["contact_name", "Contact person"], ["phone", "Phone"], ["email", "Email"], ["lead_days", "Lead time (days)"]].map(([k, l]) => (
             <div key={k}>
-              <label className="block text-[11px] font-semibold text-ink-tertiary mb-1">{l}</label>
+              <label className="block text-xs font-semibold text-ink-tertiary mb-1">{l}</label>
               <input value={f[k]} onChange={set(k)} type={k === "lead_days" ? "number" : "text"} className="w-full bg-white border border-slate-200 rounded-lg text-sm px-3 py-2 focus:outline-none focus:ring-1 focus:ring-primary" />
             </div>
           ))}

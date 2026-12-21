@@ -399,7 +399,7 @@ export default function SalesPOS() {
   const row = (label: string, value: string, strong = false) => (
     <div className="flex items-center justify-between text-xs"><span className="text-ink-secondary">{label}</span><span className={`tabular-nums ${strong ? "font-semibold text-ink-primary" : "text-ink-primary"}`}>{value}</span></div>
   );
-  const problem = (msg?: string) => msg ? <p role="alert" className="text-[11px] text-rose-700">{msg}</p> : null;
+  const problem = (msg?: string) => msg ? <p role="alert" className="text-xs text-rose-700">{msg}</p> : null;
 
   return (
     <Shell title="Point of sale">
@@ -430,9 +430,9 @@ export default function SalesPOS() {
                   const s = saleRows.current[r.id];
                   if (!s || s.voided_at) return null;
                   if (!s.paid) return <button onClick={() => { setPending({ id: s.id, number: s.sale_number, due: s.due || 0, fromCart: false }); setCartOpen(true); }} disabled={locked}
-                    className="h-8 px-3 rounded-xl border border-slate-200 text-[11px] font-semibold text-primary hover:bg-primary/5 disabled:opacity-50">Take payment</button>;
+                    className="h-8 px-3 rounded-xl border border-slate-200 text-xs font-semibold text-primary hover:bg-primary/5 disabled:opacity-50">Take payment</button>;
                   return can("can_create_returns") ? <button onClick={() => setReturnFor(s.id)} aria-label={`Return items from sale ${s.sale_number}`}
-                    className="h-8 px-3 rounded-xl border border-slate-200 text-[11px] font-semibold text-ink-secondary hover:bg-slate-50">Return items</button> : null;
+                    className="h-8 px-3 rounded-xl border border-slate-200 text-xs font-semibold text-ink-secondary hover:bg-slate-50">Return items</button> : null;
                 }} />
               {readerOk && <div className="border-t border-slate-100 p-2"><CardPaymentsList sales reloadKey={recentKey} /></div>}
             </div>
@@ -446,7 +446,7 @@ export default function SalesPOS() {
                     <div className="flex items-start gap-2 mb-2.5">
                       {p.image_data ? <img src={p.image_data} alt="" className="w-9 h-9 rounded-lg object-cover border border-slate-200" /> : <span className="w-9 h-9 rounded-lg bg-slate-100 text-ink-tertiary flex items-center justify-center flex-shrink-0"><M n={productGlyph(p.name, p.brand)} c="text-base" /></span>}
                       <span data-testid="stock-chip" data-warn={chip.warn ? "true" : "false"}
-                        className={`ml-auto text-[11px] tabular-nums whitespace-nowrap ${chip.warn ? "font-semibold px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200/70" : "text-ink-tertiary pt-0.5"}`}>{chip.label}</span>
+                        className={`ml-auto text-xs tabular-nums whitespace-nowrap ${chip.warn ? "font-semibold px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200/70" : "text-ink-tertiary pt-0.5"}`}>{chip.label}</span>
                     </div>
                     <div className="text-xs font-semibold text-ink-primary leading-snug line-clamp-2 min-h-[32px]">{p.name}</div>
                     <div className="text-sm font-semibold tabular-nums text-ink-primary mt-1">{money(p.sell_price)}</div>
@@ -457,7 +457,7 @@ export default function SalesPOS() {
                 <button key={s.id} onClick={() => add("service", s.id, s.name, s.price || 0)} className={tileCls}>
                   <span className="w-9 h-9 rounded-lg bg-slate-100 text-ink-tertiary flex items-center justify-center mb-2.5"><M n="build" c="text-base" /></span>
                   <div className="text-xs font-semibold text-ink-primary leading-snug line-clamp-2 min-h-[32px]">{s.name}</div>
-                  <div className="flex items-center justify-between mt-1"><span className="text-sm font-semibold tabular-nums text-ink-primary">{money(s.price)}</span>{s.duration_min ? <span className="text-[11px] text-ink-tertiary tabular-nums">{s.duration_min} min</span> : null}</div>
+                  <div className="flex items-center justify-between mt-1"><span className="text-sm font-semibold tabular-nums text-ink-primary">{money(s.price)}</span>{s.duration_min ? <span className="text-xs text-ink-tertiary tabular-nums">{s.duration_min} min</span> : null}</div>
                 </button>
               ))}
               {grid.length === 0 && (
@@ -492,7 +492,7 @@ export default function SalesPOS() {
                   {cOpen && (<>
                     <div className="fixed inset-0 z-[9]" aria-hidden="true" onClick={() => setCOpen(false)} />
                     <div className="absolute z-10 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-clay-drawer p-1.5 max-h-72 overflow-y-auto">
-                      {!clientQ.trim() && clientResults.length > 0 && <div className="px-2.5 pt-1 pb-0.5 text-[11px] text-ink-tertiary">Recent contacts</div>}
+                      {!clientQ.trim() && clientResults.length > 0 && <div className="px-2.5 pt-1 pb-0.5 text-xs text-ink-tertiary">Recent contacts</div>}
                       {clientQ.trim() && clientResults.length === 0 && <div className="px-2.5 py-2 text-xs text-ink-tertiary">No contact matches "{clientQ.trim()}"</div>}
                       {clientResults.map((r) => <button key={r.id} onClick={() => { setClient(r); setCOpen(false); }} className="flex items-center gap-2.5 w-full text-left px-2.5 py-2 rounded-lg hover:bg-slate-50 text-xs"><Avatar name={r.name} size={24} /><span className="font-semibold text-ink-primary truncate">{r.name}</span><span className="ml-auto text-ink-tertiary tabular-nums">{r.phone}</span></button>)}
                       <button onClick={() => setNewClient(true)} className="flex items-center gap-2 w-full text-left px-2.5 py-2 rounded-lg hover:bg-slate-50 text-xs text-primary font-semibold border-t border-slate-100 mt-1"><M n="person_add" c="text-sm" />New customer{clientQ.trim() ? ` "${clientQ.trim()}"` : ""}</button>
@@ -512,7 +512,7 @@ export default function SalesPOS() {
             {cart.map((l) => (
               <div key={l.key} data-testid="cart-line" className={`rounded-xl border px-3 py-2.5 transition-colors ${lit && lit.id === l.ref_id && l.kind === "product" ? "bg-emerald-50 border-emerald-300" : "bg-white border-slate-200"}`}>
                 <div className="flex items-start gap-2">
-                  <div className="flex-1 min-w-0 pt-0.5"><div className="text-xs font-semibold text-ink-primary truncate">{l.description}</div><div className="text-[11px] text-ink-tertiary tabular-nums">{money(l.unit_price)} each</div></div>
+                  <div className="flex-1 min-w-0 pt-0.5"><div className="text-xs font-semibold text-ink-primary truncate">{l.description}</div><div className="text-xs text-ink-tertiary tabular-nums">{money(l.unit_price)} each</div></div>
                   <button aria-label="Remove item" title="Remove item" disabled={locked} onClick={() => remove(l.key)} className="w-9 h-9 -mr-1.5 -mt-1.5 flex-shrink-0 rounded-lg flex items-center justify-center text-ink-tertiary hover:text-rose-600 hover:bg-rose-50 disabled:opacity-40"><M n="close" c="text-sm" /></button>
                 </div>
                 <div className="flex items-center justify-between mt-1.5">
@@ -521,7 +521,7 @@ export default function SalesPOS() {
                     <span className="text-sm font-semibold tabular-nums min-w-[28px] text-center text-ink-primary">{l.qty}</span>
                     <button aria-label="Increase quantity" disabled={locked} onClick={() => setQty(l.key, 1)} className={qtyBtn}><M n="add" c="text-sm" /></button>
                   </div>
-                  <label className="ml-auto mr-3 flex items-center gap-1 text-2xs text-ink-tertiary">
+                  <label className="ml-auto mr-3 flex items-center gap-1 text-xs text-ink-tertiary">
                     <input type="number" min={0} max={100} inputMode="decimal" aria-label={`Percent off ${l.description}`}
                       value={l.discount || ""} placeholder="0" onChange={(e) => setLineDiscount(l.key, e.target.value)}
                       disabled={locked || !mayDiscount} title={mayDiscount ? "Percent off this line" : NO_DISCOUNT}
@@ -540,11 +540,11 @@ export default function SalesPOS() {
               <div data-testid="pending-sale" className="space-y-2.5">
                 <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5">
                   <div className="text-xs font-semibold text-amber-900">Sale {pending.number} isn't paid yet</div>
-                  <div className="text-[11px] text-amber-800 mt-0.5">{pending.fromCart ? "The items stay in the cart until it's paid." : "Take the payment, or delete the sale."}</div>
+                  <div className="text-xs text-amber-800 mt-0.5">{pending.fromCart ? "The items stay in the cart until it's paid." : "Take the payment, or delete the sale."}</div>
                 </div>
                 <div className="flex items-baseline justify-between"><span className="text-sm font-semibold text-ink-primary">To pay</span><span className="text-2xl font-semibold tabular-nums text-ink-primary">{cash(pending.due)}</span></div>
                 <div><label htmlFor="pos-pay-account" className="block text-xs font-semibold text-ink-tertiary mb-1">Take payment into</label>
-                  {!mayTake ? <p data-testid="no-take" className="text-2xs text-ink-tertiary">{NO_TAKE}</p>
+                  {!mayTake ? <p data-testid="no-take" className="text-xs text-ink-tertiary">{NO_TAKE}</p>
                   : accounts.length === 0 ? <SetUpCashbox option="cash" onCreated={(a) => cashboxCreated(a, setPayAcct)} /> : (
                   <TeklySelect id="pos-pay-account" value={payAccount?.id || ""} onChange={(e) => setPayAcct(e.target.value)} className={inputCls}>
                     {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
@@ -595,7 +595,7 @@ export default function SalesPOS() {
                 <option value="">Pay later (save the sale)</option>
                 {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
               </TeklySelect>
-              {!mayTake ? <p data-testid="no-take" className="mt-2 text-2xs text-ink-tertiary">{NO_TAKE} The sale is saved, and someone who takes payments charges it.</p>
+              {!mayTake ? <p data-testid="no-take" className="mt-2 text-xs text-ink-tertiary">{NO_TAKE} The sale is saved, and someone who takes payments charges it.</p>
                 : accounts.length === 0 && <div className="mt-2"><SetUpCashbox option="cash" onCreated={(a) => cashboxCreated(a, setAccountId)} /></div>}
             </div>
             {/* B5: cash — what the customer handed over, and the change to give back */}
@@ -619,16 +619,16 @@ export default function SalesPOS() {
                       onChange={(e) => setSplitRows((rs) => rs.map((x) => x.key === r.key ? { ...x, amount: e.target.value } : x))} className={`${inputCls} text-right tabular-nums`} /></div>
                     <button aria-label="Remove this payment" onClick={() => setSplitRows((rs) => rs.filter((x) => x.key !== r.key))} className="w-9 h-9 rounded-lg grid place-items-center text-ink-tertiary hover:text-ink-primary hover:bg-slate-100"><M n="close" c="text-base" /></button>
                   </div>))}
-                {splitCovered && <p role="alert" className="text-2xs text-rose-700">The other payments already cover the total. Lower one or remove it, so {account?.name || "this account"} takes the rest.</p>}
+                {splitCovered && <p role="alert" className="text-xs text-rose-700">The other payments already cover the total. Lower one or remove it, so {account?.name || "this account"} takes the rest.</p>}
               </div>)}
             {accountId && accounts.length > 1 && !autoSplit && cart.length > 0 && (!quote || quote.due > 0) && (
               <button onClick={addSplitRow} className="text-xs font-semibold text-primary hover:underline">{splitRows.length ? "Add another payment" : "Split payment"}</button>)}
             {!splitOn && quote?.change_due != null && !short && <div data-testid="change-due">{row("Change due", cash(quote.change_due), true)}</div>}
             {splitChange != null && !short && <div data-testid="change-due">{row("Change due", cash(splitChange), true)}</div>}
-            {short && <p role="alert" className="text-2xs text-rose-700">{splitOn ? `Cash received is less than the cash part (${cash(rest)}).` : "Cash received is less than the total."}</p>}
-            {quoteErr && <p role="alert" className="text-[11px] text-rose-700">{quoteErr}</p>}
+            {short && <p role="alert" className="text-xs text-rose-700">{splitOn ? `Cash received is less than the cash part (${cash(rest)}).` : "Cash received is less than the total."}</p>}
+            {quoteErr && <p role="alert" className="text-xs text-rose-700">{quoteErr}</p>}
             <button onClick={() => charge()} disabled={busy || !quote || blocked || short || splitBad} className="w-full h-11 rounded-xl bg-primary text-white text-sm font-semibold hover:bg-primary-container disabled:opacity-50 flex items-center justify-center gap-2 tabular-nums">{busy ? "Processing…" : cart.length === 0 ? "Charge" : quote ? `Charge ${cash(quote.due)}` : quoteErr ? "Can't price this sale" : "Pricing…"}</button>
-            {quote?.approval?.needed && !quote.approval.denied && <p className="text-2xs text-ink-tertiary text-center">Needs a manager's PIN</p>}
+            {quote?.approval?.needed && !quote.approval.denied && <p className="text-xs text-ink-tertiary text-center">Needs a manager's PIN</p>}
             {readerOk && <button onClick={() => charge(true)} disabled={busy || !quote || blocked || quote.due <= 0 || splitOn} title={splitOn ? "A split payment is taken at the counter. Charge the card part on your own terminal." : undefined} className="w-full h-9 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50 disabled:opacity-50 flex items-center justify-center gap-2"><M n="contactless" c="text-base text-ink-tertiary" />Charge on reader</button>}
             <div className="flex justify-center"><AutoPrintPicker event="sale" /></div>
             </>)}
@@ -673,7 +673,7 @@ function MatchPicker({ code, items, onPick, onClose }: { code: string; items: Ma
             <button key={m.id} onClick={() => onPick(m)} className="w-full text-left flex items-center gap-2.5 px-3 py-2.5 rounded-xl border border-slate-200 hover:border-primary/40 hover:bg-slate-50">
               <span className="w-8 h-8 rounded-lg bg-slate-100 text-ink-tertiary flex items-center justify-center flex-shrink-0"><M n={productGlyph(m.name)} c="text-sm" /></span>
               <div className="min-w-0 flex-1"><div className="text-xs font-semibold text-ink-primary truncate">{m.name}</div>
-                <div className="text-[11px] text-ink-tertiary truncate">{[m.sku && `SKU ${m.sku}`, m.barcode && `Barcode ${m.barcode}`, m.mpn && `MPN ${m.mpn}`].filter(Boolean).join(" · ")} · {m.qty_available} in stock</div></div>
+                <div className="text-xs text-ink-tertiary truncate">{[m.sku && `SKU ${m.sku}`, m.barcode && `Barcode ${m.barcode}`, m.mpn && `MPN ${m.mpn}`].filter(Boolean).join(" · ")} · {m.qty_available} in stock</div></div>
               <span className="text-xs font-semibold tabular-nums text-ink-primary">{money(m.sell_price)}</span>
             </button>
           ))}
@@ -841,10 +841,10 @@ export function ReturnSheet({ saleId, accounts, onClose, onDone }: { saleId: str
             {sale.lines.map((l) => (
               <div key={l.id} className="flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200">
                 <div className="min-w-0 flex-1"><div className="text-xs font-semibold text-ink-primary truncate">{l.description}</div>
-                  <div className="text-[11px] text-ink-tertiary tabular-nums">{l.returnable > 0 ? `${l.returnable} of ${l.qty} can come back` : "Already returned"}</div></div>
+                  <div className="text-xs text-ink-tertiary tabular-nums">{l.returnable > 0 ? `${l.returnable} of ${l.qty} can come back` : "Already returned"}</div></div>
                 {l.serials_out?.length ? (
                   <div role="group" aria-label={`Which units of ${l.description} come back`} className="flex flex-col items-stretch gap-1 min-w-[150px]">
-                    <span className="text-[11px] text-ink-tertiary">Tick each IMEI coming back</span>
+                    <span className="text-xs text-ink-tertiary">Tick each IMEI coming back</span>
                     {l.serials_out.map((sn) => (
                       <label key={sn} className="flex items-center gap-2 min-h-[32px] px-2 rounded-lg border border-slate-200 text-xs font-mono text-ink-primary cursor-pointer hover:bg-slate-50">
                         <input type="checkbox" checked={(units[l.id] || []).includes(sn)} onChange={() => toggleUnit(l.id, sn)} className="accent-primary" />{sn}
@@ -868,8 +868,8 @@ export function ReturnSheet({ saleId, accounts, onClose, onDone }: { saleId: str
                 {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
               </TeklySelect></div>)}
             <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} placeholder="Reason (optional)" aria-label="Reason" className={inputCls} />
-            {gift > 0.005 && <p className="text-[11px] text-ink-tertiary tabular-nums">{cash(gift)} goes back onto the gift card.</p>}
-            {err && <p role="alert" className="text-[11px] text-rose-700">{err}</p>}
+            {gift > 0.005 && <p className="text-xs text-ink-tertiary tabular-nums">{cash(gift)} goes back onto the gift card.</p>}
+            {err && <p role="alert" className="text-xs text-rose-700">{err}</p>}
           </div>
           <button onClick={submit} disabled={busy || !picked || (refund > 0 && !acct && !split)} className="mt-3 w-full h-11 rounded-xl bg-primary text-white text-sm font-semibold hover:bg-primary-container disabled:opacity-50 tabular-nums">{busy ? "Returning…" : `Return and refund ${cash(refund)}`}</button>
         </>)}

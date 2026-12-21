@@ -50,7 +50,7 @@ const STATUS: Record<string, { label: string; hue: string }> = {
 export function StatusPill({ m }: { m: Pick<Member, "status" | "renews" | "starts_on"> }) {
   const s = STATUS[m.status] || STATUS.active;
   const label = m.status === "scheduled" ? `Starts ${fmtDate(m.starts_on)}` : m.status === "active" && !m.renews ? "Ends at term end" : s.label;
-  return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap" style={{ background: tint(s.hue), color: hueText(s.hue) }}>{label}</span>;
+  return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold whitespace-nowrap" style={{ background: tint(s.hue), color: hueText(s.hue) }}>{label}</span>;
 }
 
 /** A thin ring for what's left of an included service, with the count inside (same look as the
@@ -65,7 +65,7 @@ export function Ring({ left, of, color, size = 34 }: { left: number; of: number;
         {pct > 0 && <circle cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={sw} strokeLinecap="round" stroke={color}
           strokeDasharray={len} strokeDashoffset={len * (1 - pct)} />}
       </svg>
-      <span className="absolute text-[11px] font-semibold tabular-nums text-ink-primary">{left}</span>
+      <span className="absolute text-xs font-semibold tabular-nums text-ink-primary">{left}</span>
     </span>
   );
 }
@@ -77,7 +77,7 @@ function ServiceRing({ it, color }: { it: Item; color: string }) {
       <Ring left={left} of={of} color={color} />
       <div className="min-w-0">
         <div className="text-xs font-semibold text-ink-primary truncate">{it.text.replace(/ × \d+$/, "")}</div>
-        <div className="text-[11px] text-ink-tertiary">{left === 0 ? "none left" : `${left} of ${of} left`}
+        <div className="text-xs text-ink-tertiary">{left === 0 ? "none left" : `${left} of ${of} left`}
           {it.window && left > 0 ? ` · book ${fmtDate(it.window[0])}–${fmtDate(it.window[1])}` : ""}</div>
       </div>
     </div>
@@ -100,17 +100,17 @@ export function MemberCard({ m, onOpen }: { m: Member; onOpen?: () => void }) {
           <div className="flex flex-wrap items-center gap-2"><span className="text-sm font-semibold text-ink-primary">{m.plan}</span><StatusPill m={m} /></div>
           <div className="text-xs text-ink-secondary leading-snug">{sub}</div>
         </div>
-        {m.owed ? <span className="shrink-0 rounded-full bg-white/80 px-2 py-0.5 text-[11px] font-semibold text-amber-700 tabular-nums">{money(m.owed)} due</span> : null}
+        {m.owed ? <span className="shrink-0 rounded-full bg-white/80 px-2 py-0.5 text-xs font-semibold text-amber-700 tabular-nums">{money(m.owed)} due</span> : null}
       </div>
       {(services.length > 0 || extras.length > 0) && (
         <div className="px-4 py-3 space-y-3">
           {services.length > 0 && <div className="grid gap-3 sm:grid-cols-2">{services.map((it) => <ServiceRing key={it.id} it={it} color={m.color} />)}</div>}
           {extras.length > 0 && <div className="flex flex-wrap gap-1.5">{extras.map((it) => (
-            <span key={it.id} className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium" style={{ background: tint(m.color, 10), color: hueText(m.color) }}>
+            <span key={it.id} className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium" style={{ background: tint(m.color, 10), color: hueText(m.color) }}>
               <M n={it.kind === "discount" ? "redeem" : "verified"} c="text-[12px]" />{it.text}</span>))}</div>}
         </div>
       )}
-      {m.saved ? <div className="border-t border-slate-100 px-4 py-2 text-[11px] text-emerald-700 font-semibold">Saved {money(m.saved)} this plan year</div> : null}
+      {m.saved ? <div className="border-t border-slate-100 px-4 py-2 text-xs text-emerald-700 font-semibold">Saved {money(m.saved)} this plan year</div> : null}
     </Tag>
   );
 }
@@ -134,7 +134,7 @@ export function MembershipsCard({ clientId, deviceId, devices, refreshKey = 0, o
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between">
-        <div className="text-[11px] font-bold text-ink-tertiary">Membership</div>
+        <div className="text-xs font-bold text-ink-tertiary">Membership</div>
         {canSell && data.live.length > 0 && <button onClick={() => setSell(true)} className="text-xs font-semibold text-primary">+ Add a plan</button>}
       </div>
       {data.live.map((m) => <MemberCard key={m.id} m={m} onOpen={onOpen ? () => onOpen(m.id) : undefined} />)}
@@ -216,7 +216,7 @@ export function SellPlanDialog({ clientId, deviceId, devices, orderId, presetPla
                     <span className="flex items-baseline gap-2"><span className="text-sm font-semibold text-ink-primary">{p.name}</span>
                       <span className="ml-auto text-xs font-semibold text-ink-primary tabular-nums">{priceLine(p)}</span></span>
                     <span className="block mt-0.5 text-xs text-ink-tertiary line-clamp-2">{p.items.map((i) => i.text).join(" · ")}</span>
-                    {p.value_yearly ? <span className="block mt-1 text-[11px] font-semibold text-emerald-700">Worth {money(p.value_yearly)} a year in services</span> : null}
+                    {p.value_yearly ? <span className="block mt-1 text-xs font-semibold text-emerald-700">Worth {money(p.value_yearly)} a year in services</span> : null}
                   </span>
                 </button>
               );
@@ -235,7 +235,7 @@ export function SellPlanDialog({ clientId, deviceId, devices, orderId, presetPla
           ) : null}
           {!deviceId && (
             <div className="mt-4">
-              <label htmlFor="sell-asset" className="block text-[11px] font-bold text-ink-tertiary mb-1">Covers</label>
+              <label htmlFor="sell-asset" className="block text-xs font-bold text-ink-tertiary mb-1">Covers</label>
               <TeklySelect id="sell-asset" value={device} onChange={(e) => setDevice(e.target.value)} className="glass-input w-full h-10 rounded-xl px-3 text-sm">
                 <option value="">Choose the boat, vehicle or device…</option>
                 {assets.map((d) => <option key={d.id} value={d.id}>{[d.brand, d.model].filter(Boolean).join(" ") || "Asset"}</option>)}
@@ -247,7 +247,7 @@ export function SellPlanDialog({ clientId, deviceId, devices, orderId, presetPla
             className={buttonClass("primary", "lg", "mt-5 w-full")}>
             {busy ? "Adding…" : plan && price ? `Add ${plan.name} · ${money(price)}${billing === "yearly" ? "/yr" : "/mo"}` : "Add plan"}
           </button>
-          <p className="mt-2 text-center text-[11px] text-ink-tertiary">{orderId ? "Added to this job's bill." : "An invoice is created for the first payment."}</p>
+          <p className="mt-2 text-center text-xs text-ink-tertiary">{orderId ? "Added to this job's bill." : "An invoice is created for the first payment."}</p>
         </>)}
       </div>
     </div>,

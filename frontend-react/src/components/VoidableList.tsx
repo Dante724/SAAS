@@ -44,12 +44,12 @@ export default function VoidableList({ load, deletePath, perm, noun, empty, onFl
         <div key={r.id} className="flex items-center gap-3 px-4 py-2.5 text-xs">
           <div className={`flex-1 min-w-0 ${r.voided_at ? "line-through text-ink-tertiary" : ""}`}>
             <div className="font-semibold text-ink-primary truncate">{r.title}</div>
-            <div className="text-[11px] text-ink-tertiary truncate">{[r.sub, serverDate(r.created_at)?.toLocaleString(getLocale()) ?? null].filter(Boolean).join(" · ")}</div>
+            <div className="text-xs text-ink-tertiary truncate">{[r.sub, serverDate(r.created_at)?.toLocaleString(getLocale()) ?? null].filter(Boolean).join(" · ")}</div>
           </div>
           <span className={`tabular-nums font-bold ${r.voided_at ? "line-through text-ink-tertiary" : "text-ink-primary"}`}>{money(r.amount)}</span>
           {actions?.(r)}
           {r.voided_at
-            ? <span className="text-[11px] px-1.5 py-0.5 rounded-md bg-slate-100 text-ink-tertiary" title={r.void_reason || undefined}>Deleted</span>
+            ? <span className="text-xs px-1.5 py-0.5 rounded-md bg-slate-100 text-ink-tertiary" title={r.void_reason || undefined}>Deleted</span>
             : can(perm) && <button onClick={() => del(r)} disabled={busy === r.id} aria-label={`Delete ${noun} ${r.title}`}
                 className="p-1 rounded-lg text-ink-tertiary hover:text-rose-600 hover:bg-rose-50 disabled:opacity-50"><M n="delete" c="text-base" /></button>}
         </div>

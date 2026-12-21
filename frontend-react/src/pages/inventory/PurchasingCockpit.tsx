@@ -29,14 +29,14 @@ export default function PurchasingCockpit({ onClose, onOpenPO, onReorder }: {
     return (
       <div className="rounded-2xl border border-slate-200/80 overflow-hidden">
         <div className={`px-4 py-2.5 flex items-center gap-2 text-xs font-semibold ${tone}`}>
-          <M n={icon} c="text-base" />{title}<span className="ml-auto px-1.5 py-0.5 rounded-full bg-white/70 text-[11px]">{rows.length}</span>
+          <M n={icon} c="text-base" />{title}<span className="ml-auto px-1.5 py-0.5 rounded-full bg-white/70 text-xs">{rows.length}</span>
         </div>
         <div className="divide-y divide-slate-100">{rows.map((r, i) => <div key={i} className="px-4 py-2.5 flex items-center gap-3 text-xs hover:bg-slate-50/70">{children(r)}</div>)}</div>
       </div>
     );
   };
   const poCell = (r: Row) => (<><span className="font-mono font-semibold text-ink-primary">{r.po_number}</span><span className="text-ink-tertiary truncate">{r.supplier}</span></>);
-  const openBtn = (id: string, label = "Open") => <button onClick={() => onOpenPO(id)} className="ml-auto h-8 px-3 rounded-xl border border-slate-200 bg-white text-primary text-[11px] font-semibold hover:bg-slate-50 whitespace-nowrap">{label}</button>;
+  const openBtn = (id: string, label = "Open") => <button onClick={() => onOpenPO(id)} className="ml-auto h-8 px-3 rounded-xl border border-slate-200 bg-white text-primary text-xs font-semibold hover:bg-slate-50 whitespace-nowrap">{label}</button>;
 
   return (
     <div className="fixed inset-0 flex justify-end" style={{ zIndex: 50 }}>
@@ -46,7 +46,7 @@ export default function PurchasingCockpit({ onClose, onOpenPO, onReorder }: {
           <div className="flex items-center gap-2.5">
             <div className="w-10 h-10 rounded-xl bg-blue-50 text-primary grid place-items-center"><M n="target" c="text-xl" /></div>
             <div><h2 className="text-base font-semibold text-ink-primary leading-tight">Purchasing cockpit</h2>
-              <span className="text-[11px] text-ink-tertiary">What needs you right now</span></div>
+              <span className="text-xs text-ink-tertiary">What needs you right now</span></div>
           </div>
           <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-full grid place-items-center text-ink-tertiary hover:text-ink-primary hover:bg-slate-100"><M n="close" c="text-lg" /></button>
         </div>

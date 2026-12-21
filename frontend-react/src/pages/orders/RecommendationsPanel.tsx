@@ -46,7 +46,7 @@ function Segmented({ label, value, onChange, options }: {
 }) {
   return (
     <div role="radiogroup" aria-label={label}>
-      <span className="mb-1 block text-[11px] font-medium text-ink-tertiary">{label}</span>
+      <span className="mb-1 block text-xs font-medium text-ink-tertiary">{label}</span>
       <span className="inline-flex h-9 items-center gap-0.5 rounded-xl bg-slate-100 p-0.5">
         {options.map((o) => (
           <button key={o.v} type="button" role="radio" aria-checked={value === o.v} onClick={() => onChange(o.v)}
@@ -144,13 +144,13 @@ export default function RecommendationsPanel({ orderId, items, onFlash, onChange
                       className="absolute -right-1.5 -top-1.5 grid h-6 w-6 place-items-center rounded-full bg-white text-ink-secondary shadow ring-1 ring-slate-200 hover:text-rose-600"><M n="close" c="text-sm" /></button>
                   </div>
                 : <label className="grid h-20 w-20 shrink-0 cursor-pointer place-content-center justify-items-center gap-1 rounded-xl border border-dashed border-slate-300 text-ink-tertiary transition hover:border-primary/40 hover:bg-slate-50 hover:text-primary">
-                    <M n="photo_camera" c="text-lg" /><span className="text-[11px] font-medium">Add photo</span>{photoInput}
+                    <M n="photo_camera" c="text-lg" /><span className="text-xs font-medium">Add photo</span>{photoInput}
                   </label>}
             </div>
 
             <div className="mt-4 flex flex-wrap items-end gap-x-2.5 gap-y-3 border-t border-slate-100 px-5 py-4">
                 <label className="block">
-                  <span className="mb-1 block text-[11px] font-medium text-ink-tertiary">Price</span>
+                  <span className="mb-1 block text-xs font-medium text-ink-tertiary">Price</span>
                   <span className="flex h-9 w-28 items-center rounded-xl border border-slate-200 bg-white px-3 focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/15">
                     <span className="text-sm text-ink-tertiary">{currencySymbol()}</span>
                     <input inputMode="decimal" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value.replace(/[^\d.,\s]/g, "") })} placeholder="0" aria-label="Price"
@@ -159,7 +159,7 @@ export default function RecommendationsPanel({ orderId, items, onFlash, onChange
                   </span>
                 </label>
                 <div>
-                  <span className="mb-1 block text-[11px] font-medium text-ink-tertiary">Qty</span>
+                  <span className="mb-1 block text-xs font-medium text-ink-tertiary">Qty</span>
                   <span className="flex h-9 items-center rounded-xl border border-slate-200 bg-white">
                     <button type="button" aria-label="Decrease quantity" onClick={() => setForm({ ...form, qty: String(Math.max(1, (Number(form.qty) || 1) - 1)) })} className="grid h-9 w-8 place-items-center text-ink-tertiary hover:text-ink-primary"><M n="remove" c="text-sm" /></button>
                     <input inputMode="numeric" value={form.qty} onChange={(e) => setForm({ ...form, qty: e.target.value.replace(/\D/g, "") })} aria-label="Qty"
@@ -172,7 +172,7 @@ export default function RecommendationsPanel({ orderId, items, onFlash, onChange
               <div className="sm:ml-auto"><Segmented label="How urgent" value={form.urgency} onChange={(urgency) => setForm({ ...form, urgency })}
                 options={[{ v: "", t: "Not urgent" }, { v: "soon", t: "Soon", dot: "bg-amber-400" }, { v: "now", t: "Needs it now", dot: "bg-rose-500" }]} /></div>
               {items.length > 1 && (
-                <label className="flex basis-full items-center gap-2 text-[11px] font-medium text-ink-tertiary">For
+                <label className="flex basis-full items-center gap-2 text-xs font-medium text-ink-tertiary">For
                   <TeklySelect value={form.item} onChange={(e) => setForm({ ...form, item: e.target.value })} aria-label="Which item"
                     className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs font-medium text-ink-primary outline-none focus:border-primary/50">
                     <option value="">The whole job</option>{items.map((it) => <option key={it.id} value={it.id}>{it.name}</option>)}
@@ -216,7 +216,7 @@ export default function RecommendationsPanel({ orderId, items, onFlash, onChange
                     {r.source === "checklist" && <Badge size="sm">From checklist</Badge>}
                   </div>
                   {r.note && <p className="mt-0.5 text-xs text-ink-secondary">{r.note}</p>}
-                  <p className="mt-0.5 text-[11px] text-ink-tertiary">
+                  <p className="mt-0.5 text-xs text-ink-tertiary">
                     {[itemName ? `For ${itemName}` : null,
                       r.status === "approved" && r.decided_by_name ? `Confirmed by ${r.decided_by_name}${r.decided_at ? `, ${fmtDay(r.decided_at)}` : ""}` : null,
                       r.status === "declined" && r.remind_after ? `Raise again after ${fmtDay(r.remind_after)}` : null].filter(Boolean).join(" · ")}
@@ -224,7 +224,7 @@ export default function RecommendationsPanel({ orderId, items, onFlash, onChange
                   <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                     {(r.status === "draft" || r.status === "sent") && can("can_recommend") && (
                       <TeklySelect value={r.urgency || ""} disabled={busy} onChange={(e) => call(() => api.patch(`/orders/${orderId}/recommendations/${r.id}`, { urgency: e.target.value || null }))}
-                        aria-label={`How urgent ${r.title} is`} className="rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] text-ink-secondary">
+                        aria-label={`How urgent ${r.title} is`} className="rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-xs text-ink-secondary">
                         <option value="">Not urgent</option><option value="soon">Soon</option><option value="now">Needs it now</option>
                       </TeklySelect>
                     )}
@@ -253,7 +253,7 @@ export default function RecommendationsPanel({ orderId, items, onFlash, onChange
                 </div>
                 <div className="text-right">
                   <div className="text-sm font-semibold tabular-nums text-ink-primary">{money(total)}</div>
-                  {(r.qty || 1) > 1 && <div className="text-[11px] tabular-nums text-ink-tertiary">{r.qty} × {money(r.unit_price || 0)}</div>}
+                  {(r.qty || 1) > 1 && <div className="text-xs tabular-nums text-ink-tertiary">{r.qty} × {money(r.unit_price || 0)}</div>}
                 </div>
               </li>
             );

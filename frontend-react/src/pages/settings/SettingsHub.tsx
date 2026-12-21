@@ -388,7 +388,7 @@ export default function SettingsHub() {
             const hits = searchSections(q).filter((n) => NAV.includes(n));
             if (!hits.length) return <div className="text-xs text-ink-tertiary px-2.5 py-3">No settings match “{q}”.</div>;
             return hits.map((n) => (
-              <button key={n.id} onClick={() => { setSec(n.id); setQ(""); }} disabled={!!lockOf(n.id)} title={lockOf(n.id) || undefined} className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2.5 mb-0.5 text-ink-secondary hover:bg-slate-100 ${lockCls}`}><M n={n.icon} c="text-base" />{n.label}<span className="ml-auto text-[11px] text-ink-tertiary font-medium">{CATS.find((c) => c.id === SEC_CAT[n.id])?.label}</span>{lockOf(n.id) && <M n="lock" c="text-sm text-ink-tertiary" />}</button>
+              <button key={n.id} onClick={() => { setSec(n.id); setQ(""); }} disabled={!!lockOf(n.id)} title={lockOf(n.id) || undefined} className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2.5 mb-0.5 text-ink-secondary hover:bg-slate-100 ${lockCls}`}><M n={n.icon} c="text-base" />{n.label}<span className="ml-auto text-xs text-ink-tertiary font-medium">{CATS.find((c) => c.id === SEC_CAT[n.id])?.label}</span>{lockOf(n.id) && <M n="lock" c="text-sm text-ink-tertiary" />}</button>
             ));
           })() : CATS.map((cat) => {
             const items = NAV.filter((n) => SEC_CAT[n.id] === cat.id);
@@ -396,7 +396,7 @@ export default function SettingsHub() {
             const col = !!collapsed[cat.id];
             return (
               <div key={cat.id} className="mb-1">
-                <button onClick={() => setCollapsed((s) => ({ ...s, [cat.id]: !s[cat.id] }))} className="w-full flex items-center gap-1.5 px-2 py-1.5 text-[11px] font-bold text-ink-tertiary hover:text-ink-secondary">
+                <button onClick={() => setCollapsed((s) => ({ ...s, [cat.id]: !s[cat.id] }))} className="w-full flex items-center gap-1.5 px-2 py-1.5 text-xs font-bold text-ink-tertiary hover:text-ink-secondary">
                   {cat.label}<M n="expand_more" c={`text-sm ml-auto transition-transform ${col ? "-rotate-90" : ""}`} />
                 </button>
                 {!col && items.map((n) => (
@@ -726,7 +726,7 @@ function NotificationsSettings({ fixedView, rules, templates, automations, reloa
       {view === "automations" ? (
         <>
           <SectionCard title="Automation rules" count={automations?.length} onAdd={() => onEditAutomation(null)}>
-            <p className="px-3.5 pt-3 text-[11px] text-ink-tertiary">Trigger an action when something happens — create a task, assign a tech, add a tag, call a webhook, or fire a notification. Also runs on overdue orders and low stock.</p>
+            <p className="px-3.5 pt-3 text-xs text-ink-tertiary">Trigger an action when something happens — create a task, assign a tech, add a tag, call a webhook, or fire a notification. Also runs on overdue orders and low stock.</p>
             <SecTable rows={automations} onRowClick={(r) => onEditAutomation(r)} onDelete={onDeleteAutomation}
               cols={[["Rule", (r) => r.name || "—"], ["Event", (r) => (r.event ? optLabel(r.event) : "—")], ["Action", (r) => (r.action_type ? ACTION_LABELS[r.action_type] || humanize(r.action_type) : "—")], ["Status", (r) => (r?.active ? "Active" : "Off")]]} />
           </SectionCard>
@@ -753,7 +753,7 @@ function NotificationsSettings({ fixedView, rules, templates, automations, reloa
             title={`${module === "order" ? (recType === "estimate" ? "Estimates" : "Jobs") : modLabel} notifications`}
             count={eventRules.length}
             onAdd={() => setRuleEdit("new")}>
-            <p className="px-3.5 pt-3 text-[11px] text-ink-tertiary">
+            <p className="px-3.5 pt-3 text-xs text-ink-tertiary">
               {isInternal
                 ? "Keep your team informed — the assigned technician and the order's manager get these."
                 : "Customers receive notifications only if they've given consent (set per contact, or defaulted in Settings › General)."}
@@ -763,7 +763,7 @@ function NotificationsSettings({ fixedView, rules, templates, automations, reloa
 
           {remindersAllowed && (
             <SectionCard title="Reminders" count={reminderRules.length} onAdd={() => setRuleEdit({ __reminder: true })}>
-              <p className="px-3.5 pt-3 text-[11px] text-ink-tertiary">Remind customers ahead of a scheduled appointment.</p>
+              <p className="px-3.5 pt-3 text-xs text-ink-tertiary">Remind customers ahead of a scheduled appointment.</p>
               <SecTable rows={reminderRules} onRowClick={(r) => setRuleEdit(r)} onDelete={delRule}
                 cols={[["Before", (r) => `${r.reminder_offset_min || 0} min`], ["Send via", (r) => String(r.channel || "—").toUpperCase()], ["Template", (r) => tplName(r.template_id)], ["Location", (r) => (r.location_id ? "Selected" : "All")], ["Status", (r) => (r?.active ? "Active" : "Off")]]} />
             </SectionCard>
@@ -863,7 +863,7 @@ function NotifRuleDrawer({ module, internal, recordType, forceReminder, rule, te
       <div className="relative w-[440px] max-w-full bg-white h-full shadow-drawer flex flex-col">
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
           <div>
-            <span className="text-[11px] font-bold text-primary block">{scopeLabel} · {modLabel}</span>
+            <span className="text-xs font-bold text-primary block">{scopeLabel} · {modLabel}</span>
             <h2 className="font-bold text-ink-primary">{rule?.id ? "Edit notification" : isReminder ? "New reminder" : "New notification"}</h2>
           </div>
           <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button>
@@ -882,7 +882,7 @@ function NotifRuleDrawer({ module, internal, recordType, forceReminder, rule, te
                 value={f.trigger_status_key}
                 list={statuses.map((s: any) => ({ key: s.key || s.id, name: s.name, status_group: s.status_group, color: s.color }))}
                 onChange={(v) => set("trigger_status_key", v)} />
-              <div className="mt-1 text-[11px] text-ink-tertiary">Leave "Any" to fire on every status change, or pick a specific status.</div></div>
+              <div className="mt-1 text-xs text-ink-tertiary">Leave "Any" to fire on every status change, or pick a specific status.</div></div>
           )}
           {!isReminder && f.event === "status_changed" && !statusRT && (
             <div><label className={lbl}>Only when the status is (optional)</label>
@@ -898,7 +898,7 @@ function NotifRuleDrawer({ module, internal, recordType, forceReminder, rule, te
                 <option value="">Default message</option>
                 {tplOpts.map((t) => <option key={t.id} value={t.id}>{t.name || optLabel(t.trigger_event)}</option>)}
               </TeklySelect>
-              <div className="mt-1 text-[11px] text-ink-tertiary">No template → a sensible default message is sent.</div>
+              <div className="mt-1 text-xs text-ink-tertiary">No template → a sensible default message is sent.</div>
             </div>
           )}
           {isReminder && (
@@ -1124,7 +1124,7 @@ function NotifTemplateDrawer({ tpl, module, onClose, onSaved }: {
           <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Save"}</button>
           <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
           <button onClick={sendTest} className={buttonClass("secondary", "md", "ml-auto")}>Send test</button>
-          {testMsg && <span className="text-[11px] text-emerald-600 font-medium">{testMsg}</span>}
+          {testMsg && <span className="text-xs text-emerald-600 font-medium">{testMsg}</span>}
         </div>
       </div>
     </div>
@@ -1394,14 +1394,14 @@ function CredDrawer({ provider, status, onClose, onSaved }: {
         <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
           <div>
             <h3 className="text-sm font-bold text-ink-primary">{label[provider] || provider} keys</h3>
-            <p className="text-[11px] text-ink-tertiary mt-0.5">These keys are used only by your shop — never shared with other companies.</p>
+            <p className="text-xs text-ink-tertiary mt-0.5">These keys are used only by your shop — never shared with other companies.</p>
           </div>
           <button aria-label="Close" onClick={onClose} className="w-8 h-8 grid place-items-center rounded-lg hover:bg-slate-100"><M n="close" /></button>
         </div>
         <div className="flex-1 overflow-y-auto p-5 space-y-3">
           {fields.map((f) => (
             <div key={f.key}>
-              <label className="block text-[11px] font-semibold text-ink-tertiary mb-1">{f.label}</label>
+              <label className="block text-xs font-semibold text-ink-tertiary mb-1">{f.label}</label>
               <input
                 type={f.secret ? "password" : "text"}
                 defaultValue={f.secret ? "" : (f.value || "")}
@@ -1508,9 +1508,9 @@ function EmployeeEditorDrawer({ emp, roles, onClose, onSaved }: { emp: any | nul
             {isNew ? <span className="w-11 h-11 rounded-full bg-slate-100 text-ink-tertiary grid place-items-center flex-shrink-0"><M n="person_add" c="text-lg" /></span> : <Avatar name={f.name || "?"} size={44} />}
             <div className="flex-1 min-w-0">
               <div className="text-lg font-semibold text-ink-primary truncate">{isNew ? "Add a teammate" : (f.name || "Teammate")}</div>
-              <div className="text-[11px] text-ink-tertiary truncate">{isNew ? "They get an account to sign in with" : [f.position, f.email].filter(Boolean).join(" · ")}</div>
+              <div className="text-xs text-ink-tertiary truncate">{isNew ? "They get an account to sign in with" : [f.position, f.email].filter(Boolean).join(" · ")}</div>
             </div>
-            {!isNew && f.active === false && <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-rose-50 text-rose-600">Blocked</span>}
+            {!isNew && f.active === false && <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-rose-50 text-rose-600">Blocked</span>}
             <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-100 grid place-items-center text-ink-tertiary flex-shrink-0"><M n="close" c="text-base" /></button>
           </div>
           <div className="mt-4 inline-flex rounded-xl bg-slate-100 p-1">
@@ -1548,7 +1548,7 @@ function EmployeeEditorDrawer({ emp, roles, onClose, onSaved }: { emp: any | nul
             </div>
             {!isNew && (
               <label className="flex items-center justify-between py-1 cursor-pointer">
-                <div><div className="text-xs font-semibold text-ink-primary">Active</div><div className="text-[11px] text-ink-tertiary">Blocked employees can't sign in.</div></div>
+                <div><div className="text-xs font-semibold text-ink-primary">Active</div><div className="text-xs text-ink-tertiary">Blocked employees can't sign in.</div></div>
                 <button type="button" onClick={() => set("active", !(f.active !== false))} className={`w-10 h-6 rounded-full transition-colors flex-shrink-0 ${f.active !== false ? "bg-primary" : "bg-slate-300"} relative`}><span className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all ${f.active !== false ? "left-[18px]" : "left-0.5"}`} /></button>
               </label>
             )}
@@ -1633,7 +1633,7 @@ function PayrollRuleDrawer({ rule, employees, statuses, onClose, onSaved }: { ru
     try { await api.del(`/payroll/rules/${rule.id}`); onSaved("Rule deleted"); } catch (e: any) { setErr(e?.message || "Failed"); }
   }
 
-  const lblc = "block text-[11px] font-bold text-ink-tertiary  mb-1";
+  const lblc = "block text-xs font-bold text-ink-tertiary  mb-1";
   const fld = "glass-input w-full py-2 px-3 text-xs font-semibold text-ink-primary rounded-lg";
   const isPct = f.calc_type === "percent";
   return (
@@ -1642,7 +1642,7 @@ function PayrollRuleDrawer({ rule, employees, statuses, onClose, onSaved }: { ru
       <div className="relative w-[520px] max-w-full bg-white h-full shadow-clay-drawer flex flex-col border-l border-slate-200/90 animate-[slideIn_.3s_cubic-bezier(.16,1,.3,1)]">
         <style>{`@keyframes slideIn{from{transform:translateX(100%)}to{transform:translateX(0)}}`}</style>
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100">
-          <div><span className="text-[11px] font-bold text-primary block">Team › Payroll rules</span><h2 className="font-bold text-ink-primary">{isNew ? "New commission rule" : f.name}</h2></div>
+          <div><span className="text-xs font-bold text-primary block">Team › Payroll rules</span><h2 className="font-bold text-ink-primary">{isNew ? "New commission rule" : f.name}</h2></div>
           <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-100 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button>
         </div>
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
@@ -1697,7 +1697,7 @@ function PayrollRuleDrawer({ rule, employees, statuses, onClose, onSaved }: { ru
               )}
             </div>
             <label className="flex items-center justify-between py-1 cursor-pointer">
-              <div><div className="text-xs font-semibold text-ink-primary">Reverse if the order is deleted</div><div className="text-[11px] text-ink-tertiary">Claws back the commission when the source record is removed.</div></div>
+              <div><div className="text-xs font-semibold text-ink-primary">Reverse if the order is deleted</div><div className="text-xs text-ink-tertiary">Claws back the commission when the source record is removed.</div></div>
               <button type="button" onClick={() => set("cancel_if_deleted", !(f.cancel_if_deleted !== false))} className={`w-10 h-6 rounded-full flex-shrink-0 relative transition-colors ${f.cancel_if_deleted !== false ? "bg-primary" : "bg-slate-300"}`}><span className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all ${f.cancel_if_deleted !== false ? "left-[18px]" : "left-0.5"}`} /></button>
             </label>
           </div>
@@ -1741,7 +1741,7 @@ function FormFieldsDrawer({ type, onClose, onChanged }: { type: any; onClose: ()
       <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={onClose} />
       <div className="relative w-[480px] max-w-full bg-white h-full shadow-drawer flex flex-col">
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
-          <div><h2 className="font-bold text-ink-primary">Custom fields</h2><p className="text-[11px] text-ink-tertiary">{type.name || type.label}</p></div>
+          <div><h2 className="font-bold text-ink-primary">Custom fields</h2><p className="text-xs text-ink-tertiary">{type.name || type.label}</p></div>
           <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button>
         </div>
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
@@ -1750,13 +1750,13 @@ function FormFieldsDrawer({ type, onClose, onChanged }: { type: any; onClose: ()
             {fields?.length === 0 && <EmptyState size="section" icon={<M n="tune" c="text-lg" />} title="No custom fields yet." />}
             {fields?.map((f) => (
               <div key={f.id} className="flex items-center justify-between px-4 py-2.5 text-xs">
-                <div><span className="font-bold text-ink-primary">{f.field_label}</span><span className="ml-2 text-[11px] bg-slate-100 text-ink-tertiary px-1.5 py-0.5 rounded">{f.field_type}</span>{f.required && <span className="ml-1 text-[11px] text-rose-600 font-semibold">required</span>}{f.show_when_field_key && <span className="ml-1 text-[11px] text-primary font-semibold">conditional</span>}{f.upsell_comparator && <span className="ml-1 text-[11px] text-amber-700 font-semibold">upsell</span>}{f.gate_status_key && <span className="ml-1 text-[11px] text-rose-600 font-semibold">gate</span>}</div>
+                <div><span className="font-bold text-ink-primary">{f.field_label}</span><span className="ml-2 text-xs bg-slate-100 text-ink-tertiary px-1.5 py-0.5 rounded">{f.field_type}</span>{f.required && <span className="ml-1 text-xs text-rose-600 font-semibold">required</span>}{f.show_when_field_key && <span className="ml-1 text-xs text-primary font-semibold">conditional</span>}{f.upsell_comparator && <span className="ml-1 text-xs text-amber-700 font-semibold">upsell</span>}{f.gate_status_key && <span className="ml-1 text-xs text-rose-600 font-semibold">gate</span>}</div>
                 <button onClick={() => del(f.id)} className="text-rose-600 font-semibold hover:underline">Delete</button>
               </div>
             ))}
           </div>
           <div className="rounded-xl border border-slate-200 p-4 space-y-3">
-            <div className="text-[11px] font-bold text-ink-tertiary">Add a field</div>
+            <div className="text-xs font-bold text-ink-tertiary">Add a field</div>
             <input value={nf.field_label} onChange={(e) => setNf({ ...nf, field_label: e.target.value })} placeholder="Field label" className="w-full bg-white border border-slate-200 rounded-lg text-sm px-3 py-2 focus:outline-none focus:ring-1 focus:ring-primary" />
             <div className="flex items-center gap-3">
               <TeklySelect value={nf.field_type} onChange={(e) => setNf({ ...nf, field_type: e.target.value })} className="bg-white border border-slate-200 rounded-lg text-sm px-3 py-2 capitalize">
@@ -1822,7 +1822,7 @@ function SecTable({ rows, cols, onRowClick, onDelete }: { rows: any[] | null | u
   if (rows.length === 0) return <div className="p-5 text-xs text-ink-tertiary">Nothing here yet.</div>;
   return (
     <table className="w-full text-left border-collapse text-xs">
-      <thead><tr className="bg-slate-50/60 border-b border-slate-100 text-ink-tertiary text-[11px] font-bold ">
+      <thead><tr className="bg-slate-50/60 border-b border-slate-100 text-ink-tertiary text-xs font-bold ">
         {cols.map(([h]) => <th key={h} className="py-2.5 px-4">{h}</th>)}
         {(onRowClick || onDelete) && <th className="py-2.5 px-4 text-right">Actions</th>}
       </tr></thead>
@@ -1868,7 +1868,7 @@ function VarPicker({ onInsert, module }: { onInsert: (tok: string) => void; modu
   return (
     <div className="border border-slate-200 rounded-lg bg-slate-50/60 flex flex-col max-h-[460px]">
       <div className="p-2 border-b border-slate-200">
-        <div className="text-[11px] font-semibold text-ink-tertiary mb-1 px-1">Insert variable</div>
+        <div className="text-xs font-semibold text-ink-tertiary mb-1 px-1">Insert variable</div>
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search variables…" className="w-full bg-white border border-slate-200 rounded-md text-xs px-2 py-1.5 focus:outline-none focus:ring-1 focus:ring-primary" />
       </div>
       <div className="flex-1 overflow-y-auto p-1.5 space-y-1">
@@ -1879,14 +1879,14 @@ function VarPicker({ onInsert, module }: { onInsert: (tok: string) => void; modu
             <div key={g.group}>
               <button type="button" onClick={() => setOpen((o) => ({ ...o, [g.group]: !isOpen }))}
                 className="w-full flex items-center justify-between px-2 py-1.5 rounded-md hover:bg-slate-200/60 text-left">
-                <span className="text-[11px] font-bold text-ink-secondary ">{g.group}</span>
+                <span className="text-xs font-bold text-ink-secondary ">{g.group}</span>
                 <M n={isOpen ? "expand_less" : "expand_more"} c="text-sm text-ink-tertiary" />
               </button>
               {isOpen && (
                 <div className="flex flex-wrap gap-1 px-1.5 pb-1.5">
                   {g.items.map((tok) => (
                     <button key={tok} type="button" onClick={() => onInsert(tok)} title={`Insert ${tok}`}
-                      className="text-[11px] tabular-nums px-1.5 py-0.5 rounded border border-slate-200 bg-white hover:bg-primary hover:text-white hover:border-primary transition-colors">
+                      className="text-xs tabular-nums px-1.5 py-0.5 rounded border border-slate-200 bg-white hover:bg-primary hover:text-white hover:border-primary transition-colors">
                       {tok.replace(/^\{|\}$/g, "")}
                     </button>
                   ))}
@@ -1911,7 +1911,7 @@ function CharCounter({ text, sms }: { text: string; sms: boolean }) {
   const len = text.length;
   const seg = smsSegments(len);
   return (
-    <div className="mt-1 flex items-center gap-2 text-[11px] text-ink-tertiary">
+    <div className="mt-1 flex items-center gap-2 text-xs text-ink-tertiary">
       <span>{len} character{len === 1 ? "" : "s"}</span>
       {sms && (
         <>
@@ -2117,13 +2117,13 @@ function StatusMultiSelect({ value, list, onChange, single, placeholder }: {
           <div className="flex-1 min-h-0 overflow-y-auto p-1.5 space-y-0.5">
             {!single && cur.length > 0 && (
               <div className="flex items-center justify-end px-1 pb-0.5">
-                <button type="button" onClick={() => setCur([])} className="text-[11px] font-semibold text-primary hover:underline">Clear all</button>
+                <button type="button" onClick={() => setCur([])} className="text-xs font-semibold text-primary hover:underline">Clear all</button>
               </div>
             )}
             {shown.length === 0 && <div className="px-2 py-3 text-xs text-ink-tertiary text-center">{list.length === 0 ? "No statuses yet." : "No match"}</div>}
             {groups.map((g) => (
               <div key={g}>
-                <p className="px-2.5 pt-2 pb-0.5 text-[11px] font-bold text-ink-tertiary ">{grpLabel(g)}</p>
+                <p className="px-2.5 pt-2 pb-0.5 text-xs font-bold text-ink-tertiary ">{grpLabel(g)}</p>
                 {shown.filter((s) => (s.status_group || "other") === g).map((s) => {
                   const sel = cur.includes(s.key);
                   return (
@@ -2447,7 +2447,7 @@ function IndustryNote({ onChange }: { onChange: () => void }) {
       <span className="w-9 h-9 rounded-xl bg-primary/10 text-primary grid place-items-center flex-shrink-0"><M n="handyman" c="text-lg" /></span>
       <div className="min-w-0">
         <div className="text-sm text-ink-primary">{cur ? <>Your shop repairs: <span className="font-semibold">{cur.label}</span></> : "What your shop repairs"}</div>
-        <div className="text-[11px] text-ink-tertiary">The brands, models and groups below follow this. Change it in General.</div>
+        <div className="text-xs text-ink-tertiary">The brands, models and groups below follow this. Change it in General.</div>
       </div>
       <button onClick={onChange} className={buttonClass("secondary", "md", "ml-auto flex-shrink-0")}>Change</button>
     </div>
@@ -2576,7 +2576,7 @@ function CloseRules({ type, onChanged, inline }: { type: any; onChanged?: () => 
           <span title={label}>{short[k]}</span>
         </label>
       ))}
-      {err && <p role="alert" className="text-2xs text-rose-600">{err}</p>}
+      {err && <p role="alert" className="text-xs text-rose-600">{err}</p>}
     </div>
   );
   return (
@@ -2588,7 +2588,7 @@ function CloseRules({ type, onChanged, inline }: { type: any; onChanged?: () => 
           <span>{label}</span>
         </label>
       ))}
-      {err && <p role="alert" className="text-[11px] text-rose-600">{err}</p>}
+      {err && <p role="alert" className="text-xs text-rose-600">{err}</p>}
     </div>
   );
 }
@@ -2668,7 +2668,7 @@ function FormsDesigner({ types, onAddType, onEditType, onDeleteType, onAdvanced,
               {open === "more" && (
                 <div role="menu" className={`${menu} right-0 w-72`}>
                   {onEditType && <button role="menuitem" onClick={() => { setOpen(""); onEditType(type); }} className={`${item} text-ink-primary hover:bg-slate-50`}><M n="edit" c="text-sm text-ink-tertiary" />Edit name, colour and start status</button>}
-                  <button role="menuitem" onClick={() => { setOpen(""); onAdvanced(type); }} className={`${item} text-ink-primary hover:bg-slate-50`}><M n="tune" c="text-sm text-ink-tertiary" /><span>Advanced rules<span className="block text-2xs font-normal text-ink-tertiary">Show only when, upsell, block status</span></span></button>
+                  <button role="menuitem" onClick={() => { setOpen(""); onAdvanced(type); }} className={`${item} text-ink-primary hover:bg-slate-50`}><M n="tune" c="text-sm text-ink-tertiary" /><span>Advanced rules<span className="block text-xs font-normal text-ink-tertiary">Show only when, upsell, block status</span></span></button>
                   <div className="my-1 border-t border-slate-100" />
                   <button role="menuitem" disabled={!!type.is_default} title={type.is_default ? "The default job type can't be deleted" : undefined}
                     onClick={() => { setOpen(""); onDeleteType(type); }} className={`${item} text-rose-600 hover:bg-rose-50 disabled:opacity-40 disabled:hover:bg-transparent disabled:cursor-not-allowed`}><M n="delete" c="text-sm" />Delete this job type</button>

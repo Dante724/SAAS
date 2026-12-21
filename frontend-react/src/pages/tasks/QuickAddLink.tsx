@@ -109,7 +109,7 @@ export function SuggestStrip({ id, items, active, onHover, onPick }: {
 }) {
   return (
     <div className="absolute left-0 right-0 top-full mt-1.5 z-30 bg-raised rounded-xl border border-slate-200/90 shadow-clay-card overflow-hidden">
-      <p className="flex items-center gap-2 px-3 pt-2 pb-1 text-2xs text-ink-tertiary">
+      <p className="flex items-center gap-2 px-3 pt-2 pb-1 text-xs text-ink-tertiary">
         <span className="font-semibold text-ink-secondary">Link to a work order?</span>
         <span className="hidden sm:inline ml-auto">Tab to link · Esc to dismiss</span>
       </p>
@@ -121,7 +121,7 @@ export function SuggestStrip({ id, items, active, onHover, onPick }: {
             <M n="handyman" c={`text-xs flex-shrink-0 ${i === active ? "text-primary" : "text-ink-tertiary"}`} />
             <span className="font-semibold tabular-nums text-ink-primary whitespace-nowrap">{j.order_number || "Work order"}</span>
             <span className="min-w-0 truncate text-ink-secondary">{[j.client_name, j.device].filter(Boolean).join(" · ")}</span>
-            {j.status && <span className={`ml-auto flex-shrink-0 h-5 px-1.5 rounded-md text-2xs font-medium inline-flex items-center ${j.open ? "bg-slate-100 text-ink-secondary" : "bg-slate-50 text-ink-tertiary"}`}>{j.status}</span>}
+            {j.status && <span className={`ml-auto flex-shrink-0 h-5 px-1.5 rounded-md text-xs font-medium inline-flex items-center ${j.open ? "bg-slate-100 text-ink-secondary" : "bg-slate-50 text-ink-tertiary"}`}>{j.status}</span>}
           </li>
         ))}
       </ul>

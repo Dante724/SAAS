@@ -63,15 +63,15 @@ export default function DirectoriesManager() {
               <span className={`w-9 h-9 rounded-xl grid place-items-center flex-shrink-0 ${on ? "bg-primary text-white" : "bg-primary/10 text-primary"}`}><M n={LIST_ICON[d.key] || "format_list_bulleted"} c="text-base" /></span>
               <span className="min-w-0">
                 <span className="block text-sm font-medium text-ink-primary truncate">{d.name}</span>
-                <span className="block text-[11px] text-ink-tertiary truncate">{d.item_count} option{d.item_count === 1 ? "" : "s"}{d.used_in.length ? ` · ${d.used_in[0]}` : " · not used yet"}</span>
+                <span className="block text-xs text-ink-tertiary truncate">{d.item_count} option{d.item_count === 1 ? "" : "s"}{d.used_in.length ? ` · ${d.used_in[0]}` : " · not used yet"}</span>
               </span>
             </button>
           ); })}
           {elsewhere.length > 0 && (
             <div className="rounded-2xl bg-slate-50 px-3.5 py-3 mt-3">
-              <div className="text-[11px] font-semibold text-ink-tertiary mb-1.5">Set up somewhere else</div>
+              <div className="text-xs font-semibold text-ink-tertiary mb-1.5">Set up somewhere else</div>
               {elsewhere.map((e) => (
-                <div key={e.name} className="text-[11px] text-ink-tertiary leading-snug mb-1"><span className="font-medium text-ink-secondary">{e.name}</span> · {e.where}</div>
+                <div key={e.name} className="text-xs text-ink-tertiary leading-snug mb-1"><span className="font-medium text-ink-secondary">{e.name}</span> · {e.where}</div>
               ))}
             </div>
           )}
@@ -187,7 +187,7 @@ function ListEditor({ dir, onChanged, onDelete }: { dir: Dir; onChanged: () => v
                 <div key={i.id} title={`${i.value}: ${usesText(i.uses)}`} className={`transition-opacity ${hover && hover !== i.id ? "opacity-30" : ""}`} style={{ width: `${(i.uses / total) * 100}%`, background: colorOf(i.id) }} />
               ))}
             </div>
-            <div className="flex flex-wrap gap-x-3 gap-y-1 mt-2 text-[11px] text-ink-secondary">
+            <div className="flex flex-wrap gap-x-3 gap-y-1 mt-2 text-xs text-ink-secondary">
               {[...active].filter((i) => i.uses).sort((a, b) => b.uses - a.uses).slice(0, 4).map((i) => (
                 <span key={i.id} className="inline-flex items-center gap-1.5"><span className="w-2 h-2 rounded-full" style={{ background: colorOf(i.id) }} />{i.value} {Math.round((i.uses / total) * 100)}%</span>
               ))}
@@ -197,7 +197,7 @@ function ListEditor({ dir, onChanged, onDelete }: { dir: Dir; onChanged: () => v
         )}
         {dir.used_in.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5 mt-3">
-            {dir.used_in.map((u) => <span key={u} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-ink-secondary text-[11px]"><M n="link" c="text-[11px]" />{u}</span>)}
+            {dir.used_in.map((u) => <span key={u} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-ink-secondary text-xs"><M n="link" c="text-xs" />{u}</span>)}
           </div>
         )}
       </div>
@@ -208,7 +208,7 @@ function ListEditor({ dir, onChanged, onDelete }: { dir: Dir; onChanged: () => v
             className="glass-input flex-1 rounded-xl px-3 py-2 text-sm" />
           <button onClick={add} disabled={!nv.trim()} className={buttonClass("primary", "md")}>Add</button>
         </div>
-        <div className="flex flex-wrap items-center gap-3 text-[11px] font-semibold">
+        <div className="flex flex-wrap items-center gap-3 text-xs font-semibold">
           <button onClick={() => setPaste(paste === null ? "" : null)} className="text-primary hover:underline">Paste a list</button>
           <button onClick={() => setMore((m) => !m)} className="text-ink-tertiary hover:text-ink-secondary">{more ? "Hide extra options" : "Sub-option or one location only"}</button>
           {msg && <span className={msg.bad ? "text-rose-600" : "text-emerald-700"}>{msg.text}</span>}
@@ -254,26 +254,26 @@ function ListEditor({ dir, onChanged, onDelete }: { dir: Dir; onChanged: () => v
               ) : (
                 <button onClick={() => { setEditId(i.id); setEditVal(i.value); }} title="Click to rename" className="flex-1 min-w-0 text-left text-ink-primary truncate">{i.value}</button>
               )}
-              {i.parent_id && <span className="text-[11px] text-ink-tertiary">under {byId(i.parent_id)?.value || "—"}</span>}
-              {i.location_id && <span className="px-1.5 py-0.5 rounded-md bg-primary/10 text-primary text-[11px] font-semibold">{locs.find((l) => l.id === i.location_id)?.name || "1 location"}</span>}
-              {counts && <span className={`text-[11px] tabular-nums whitespace-nowrap ${i.uses ? "text-ink-secondary" : "text-ink-tertiary"}`}>{usesText(i.uses)}</span>}
-              <button onClick={() => mergeInto(i)} className="px-2 py-1.5 rounded-lg text-[11px] font-semibold text-ink-tertiary hover:text-primary hover:bg-slate-100">Merge</button>
-              <button onClick={() => archive(i)} className="px-2 py-1.5 rounded-lg text-[11px] font-semibold text-ink-tertiary hover:text-rose-600 hover:bg-rose-50">Hide</button>
+              {i.parent_id && <span className="text-xs text-ink-tertiary">under {byId(i.parent_id)?.value || "—"}</span>}
+              {i.location_id && <span className="px-1.5 py-0.5 rounded-md bg-primary/10 text-primary text-xs font-semibold">{locs.find((l) => l.id === i.location_id)?.name || "1 location"}</span>}
+              {counts && <span className={`text-xs tabular-nums whitespace-nowrap ${i.uses ? "text-ink-secondary" : "text-ink-tertiary"}`}>{usesText(i.uses)}</span>}
+              <button onClick={() => mergeInto(i)} className="px-2 py-1.5 rounded-lg text-xs font-semibold text-ink-tertiary hover:text-primary hover:bg-slate-100">Merge</button>
+              <button onClick={() => archive(i)} className="px-2 py-1.5 rounded-lg text-xs font-semibold text-ink-tertiary hover:text-rose-600 hover:bg-rose-50">Hide</button>
             </div>
           ))}
         </div>
 
         {archived.length > 0 && (
           <div className="pt-1">
-            <button onClick={() => setShowArchived((s) => !s)} className="text-[11px] font-semibold text-ink-tertiary hover:text-ink-secondary flex items-center gap-1">
+            <button onClick={() => setShowArchived((s) => !s)} className="text-xs font-semibold text-ink-tertiary hover:text-ink-secondary flex items-center gap-1">
               <M n={showArchived ? "expand_less" : "expand_more"} c="text-sm" />Hidden ({archived.length})</button>
             {showArchived && (
               <div className="mt-2 rounded-xl bg-slate-50 divide-y divide-slate-100">
-                <div className="px-3 py-2 text-[11px] text-ink-tertiary">Jobs and customers that used these keep them. New ones can't pick them.</div>
+                <div className="px-3 py-2 text-xs text-ink-tertiary">Jobs and customers that used these keep them. New ones can't pick them.</div>
                 {archived.map((i) => (
                   <div key={i.id} className="flex items-center gap-2 px-3 py-2 text-sm text-ink-tertiary">
                     <span className="flex-1">{i.value}</span>
-                    <button onClick={() => restore(i)} className="text-[11px] font-semibold text-primary hover:underline">Show again</button>
+                    <button onClick={() => restore(i)} className="text-xs font-semibold text-primary hover:underline">Show again</button>
                   </div>
                 ))}
               </div>

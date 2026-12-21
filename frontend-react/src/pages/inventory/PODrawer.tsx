@@ -290,14 +290,14 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
                   return (
                     <div className="relative">
                       <button onClick={() => { if (editable2) setStatusMenu((v) => !v); }} disabled={busy}
-                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${editable2 ? "hover:brightness-95" : "cursor-default"}`}
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold border ${editable2 ? "hover:brightness-95" : "cursor-default"}`}
                         style={wf ? { backgroundColor: wf.color + "22", color: wf.color, borderColor: wf.color + "55" } : undefined}>
                         {wf?.name || po.workflow_status || "Draft"}
                         {editable2 && <M n="expand_more" c="text-xs" />}
                       </button>
                       {statusMenu && (
                         <div className="absolute left-0 top-8 z-20 w-52 max-h-72 overflow-y-auto bg-raised rounded-xl shadow-clay-card border border-slate-200/80 py-1 text-xs">
-                          <div className="px-3 py-1.5 text-[11px] font-semibold text-ink-tertiary">Set status</div>
+                          <div className="px-3 py-1.5 text-xs font-semibold text-ink-tertiary">Set status</div>
                           {pipeline.map((s) => (
                             <button key={s.key} onClick={() => setWorkflow(s.key)}
                               className={`w-full text-left px-3 py-2 hover:bg-slate-100 font-semibold flex items-center gap-2 ${s.key === po.workflow_status ? "text-ink-primary" : "text-ink-secondary"}`}>
@@ -321,7 +321,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
                     <M n={MATCH[po.match.status].icon} c="text-xs" />{MATCH[po.match.status].label}</Badge>
                 )}
               </div>
-              <span className="text-[11px] text-ink-tertiary">{[po?.supplier?.name, po?.ordered_at && `ordered ${d(po.ordered_at)}`, po?.expected_at && `expected ${d(po.expected_at)}`].filter(Boolean).join(" · ")}</span>
+              <span className="text-xs text-ink-tertiary">{[po?.supplier?.name, po?.ordered_at && `ordered ${d(po.ordered_at)}`, po?.expected_at && `expected ${d(po.expected_at)}`].filter(Boolean).join(" · ")}</span>
             </div>
           </div>
           <div className="flex items-center gap-1">
@@ -349,11 +349,11 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
             /* ── EDIT MODE (PATCH /po) ── */
             <div className="space-y-4">
               <div className="grid grid-cols-2 gap-3 text-xs">
-                <div><label className="block text-[11px] font-semibold text-ink-tertiary mb-1">Supplier invoice #</label>
+                <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Supplier invoice #</label>
                   <input value={ed.supplier_invoice_no} onChange={(e) => edSet({ supplier_invoice_no: e.target.value })} className="glass-input rounded-xl px-3 py-2 w-full" /></div>
-                <div><label className="block text-[11px] font-semibold text-ink-tertiary mb-1">Invoice date</label>
+                <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Invoice date</label>
                   <DateField value={ed.supplier_invoice_date} onChange={(v) => edSet({ supplier_invoice_date: v })} /></div>
-                <div><label className="block text-[11px] font-semibold text-ink-tertiary mb-1">Expected</label>
+                <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Expected</label>
                   <DateField value={ed.expected_at} onChange={(v) => edSet({ expected_at: v })} /></div>
                 <label className="flex items-end gap-2 pb-2 text-ink-secondary cursor-pointer"><input type="checkbox" checked={ed.on_credit} onChange={(e) => edSet({ on_credit: e.target.checked })} />On credit</label>
               </div>
@@ -369,7 +369,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
                       <tr key={i}>
                         <td className="py-2 px-3">
                           {(l.qty_received || 0) > 0 ? (
-                            <span className="font-semibold text-ink-primary">{prodName(l.part_id)} <span className="text-[11px] text-ink-tertiary">· {l.qty_received} received, locked</span></span>
+                            <span className="font-semibold text-ink-primary">{prodName(l.part_id)} <span className="text-xs text-ink-tertiary">· {l.qty_received} received, locked</span></span>
                           ) : (
                             <TeklySelect value={l.part_id} onChange={(e) => { const p: any = pool.find((x) => x.id === e.target.value); edLine(i, { part_id: e.target.value, unit_cost: l.unit_cost || (p && (p.cost_price ?? p.avg_cost)) || 0 }); }} className="glass-input rounded-xl px-3 py-2 w-full">
                               <option value="">Select product…</option>{pool.map((p) => <option key={p.id} value={p.id}>{p.name}{p.sku ? ` · ${p.sku}` : ""}</option>)}
@@ -392,9 +392,9 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
 
               {/* charges / landed cost */}
               <div className="rounded-2xl border border-slate-200/80 p-3 space-y-2">
-                <div className="flex items-center justify-between"><span className="text-[11px] font-semibold text-ink-tertiary">Charges (shipping / customs)</span>
-                  <button onClick={edAddCharge} className="text-[11px] font-semibold text-primary hover:underline">+ Add charge</button></div>
-                {(ed.charges || []).length === 0 && <div className="text-[11px] text-ink-tertiary">No charges. Add freight/customs to include them in the PO total.</div>}
+                <div className="flex items-center justify-between"><span className="text-xs font-semibold text-ink-tertiary">Charges (shipping / customs)</span>
+                  <button onClick={edAddCharge} className="text-xs font-semibold text-primary hover:underline">+ Add charge</button></div>
+                {(ed.charges || []).length === 0 && <div className="text-xs text-ink-tertiary">No charges. Add freight/customs to include them in the PO total.</div>}
                 {(ed.charges || []).map((c: any, i: number) => (
                   <div key={i} className="flex items-center gap-2">
                     <input value={c.label} onChange={(e) => edCharge(i, { label: e.target.value })} placeholder="Label" className="glass-input rounded-xl px-3 py-2 text-xs flex-1" />
@@ -402,11 +402,11 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
                     <button aria-label="Remove charge" onClick={() => edDelCharge(i)} className="text-ink-tertiary hover:text-rose-600"><M n="close" c="text-sm" /></button>
                   </div>
                 ))}
-                <label className="flex items-center gap-2 text-[11px] text-ink-secondary cursor-pointer pt-1"><input type="checkbox" checked={ed.charges_to_cost} onChange={(e) => edSet({ charges_to_cost: e.target.checked })} />Add these charges to the cost of each product when the order is received</label>
+                <label className="flex items-center gap-2 text-xs text-ink-secondary cursor-pointer pt-1"><input type="checkbox" checked={ed.charges_to_cost} onChange={(e) => edSet({ charges_to_cost: e.target.checked })} />Add these charges to the cost of each product when the order is received</label>
                 {ed.charges_to_cost && (
-                  <div className="flex items-center gap-2 pt-1 text-[11px] text-ink-secondary">
+                  <div className="flex items-center gap-2 pt-1 text-xs text-ink-secondary">
                     <span>Spread by</span>
-                    <TeklySelect value={ed.alloc_basis || "value"} onChange={(e) => edSet({ alloc_basis: e.target.value })} className="glass-input rounded-xl px-3 py-2 text-[11px]">
+                    <TeklySelect value={ed.alloc_basis || "value"} onChange={(e) => edSet({ alloc_basis: e.target.value })} className="glass-input rounded-xl px-3 py-2 text-xs">
                       <option value="value">Value (cost-weighted)</option>
                       <option value="qty">Quantity (per unit)</option>
                       <option value="weight">Weight (per kg)</option>
@@ -415,7 +415,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
                 )}
               </div>
 
-              <div><label className="block text-[11px] font-semibold text-ink-tertiary mb-1">Notes</label>
+              <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Notes</label>
                 <textarea value={ed.notes} onChange={(e) => edSet({ notes: e.target.value })} rows={2} className="glass-input rounded-xl px-3 py-2 text-xs w-full" /></div>
             </div>
           ) : <>
@@ -424,7 +424,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
               {[["Supplier invoice", po.supplier_invoice_no || ""], ["Invoice date", d(po.supplier_invoice_date)],
                 ["Terms", po.on_credit ? "On credit" : "Paid / cash"]].filter(([, v]) => v).map(([l, v]) => (
                 <div key={l} className="rounded-xl bg-slate-50/70 border border-slate-200/70 px-3 py-2">
-                  <div className="text-[11px] font-semibold text-ink-tertiary">{l}</div>
+                  <div className="text-xs font-semibold text-ink-tertiary">{l}</div>
                   <div className="text-ink-primary font-semibold mt-0.5">{v}</div>
                 </div>
               ))}
@@ -449,7 +449,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
             )}
             {canReceive && (
               <div className="rounded-xl border border-slate-200 px-3 py-2">
-                <div className="text-[11px] font-semibold text-ink-tertiary mb-1">Put away into a bin (optional — otherwise the location's default bin)</div>
+                <div className="text-xs font-semibold text-ink-tertiary mb-1">Put away into a bin (optional — otherwise the location's default bin)</div>
                 <BinScanField label="Into" current={recvBin} locationId={(po as any)?.location_id} onBin={setRecvBin} onClear={() => setRecvBin(null)} />
               </div>
             )}
@@ -468,9 +468,9 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
                     const scanRow = canReceive && l.serialized && remain > 0;
                     return (<Fragment key={l.id}>
                       <tr className={scanRow ? "border-b-0" : undefined}>
-                        <td className="py-2.5 px-3 font-semibold text-ink-primary">{l.part || l.part_id}{l.serialized && <span className="ml-1.5 text-[11px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-ink-secondary">Serial-tracked</span>}</td>
+                        <td className="py-2.5 px-3 font-semibold text-ink-primary">{l.part || l.part_id}{l.serialized && <span className="ml-1.5 text-xs font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-ink-secondary">Serial-tracked</span>}</td>
                         <td className="py-2.5 px-3 text-right tabular-nums">{l.qty_ordered}</td>
-                        <td className="py-2.5 px-3 text-right tabular-nums">{l.qty_received || 0}{remain > 0 && (l.qty_received || 0) > 0 ? <span className="text-[11px] text-amber-600"> · {remain} left</span> : null}</td>
+                        <td className="py-2.5 px-3 text-right tabular-nums">{l.qty_received || 0}{remain > 0 && (l.qty_received || 0) > 0 ? <span className="text-xs text-amber-600"> · {remain} left</span> : null}</td>
                         <td className="py-2.5 px-3 text-right tabular-nums">{money(l.unit_cost)}</td>
                         {canReceive && <td className="py-2.5 px-3 text-right">
                           {l.serialized
@@ -501,7 +501,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
               {(po.charges || []).map((c, i) => (
                 <div key={i} className="flex justify-between text-ink-tertiary"><span>{c.label}</span><span className="tabular-nums">{money(c.amount)}</span></div>
               ))}
-              {po.charges_to_cost && (po.charges_total || 0) > 0 && <div className="text-[11px] text-ink-tertiary italic">Charges added to the cost of each product</div>}
+              {po.charges_to_cost && (po.charges_total || 0) > 0 && <div className="text-xs text-ink-tertiary italic">Charges added to the cost of each product</div>}
               <div className="flex justify-between font-semibold text-ink-primary border-t border-slate-200 pt-1"><span>Total</span><span className="tabular-nums">{money(po.total)}</span></div>
             </div>
 
@@ -525,14 +525,14 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
                   {anyRecvd && (
                     <div className="flex items-end gap-2 pt-1 border-t border-slate-100">
                       <div className="flex-1">
-                        <label className="block text-[11px] font-semibold text-ink-tertiary mb-1 flex items-center gap-1"><M n="paid" c="text-sm text-primary" />Freight bill arrived late?</label>
+                        <label className="block text-xs font-semibold text-ink-tertiary mb-1 flex items-center gap-1"><M n="paid" c="text-sm text-primary" />Freight bill arrived late?</label>
                         <input type="number" min={0} value={freight} onChange={(e) => setFreight(e.target.value)} placeholder="Shipping / customs amount"
                           className="glass-input rounded-xl px-3 py-2 text-xs w-full tabular-nums" />
                       </div>
                       <button onClick={addFreightRecost} disabled={busy || !freight} className={buttonClass("primary", "md")}>Add &amp; recost stock</button>
                     </div>
                   )}
-                  {anyRecvd && <div className="text-[11px] text-ink-tertiary">Spreads the freight into the cost of stock you've already received. Inventory value updates straight away.</div>}
+                  {anyRecvd && <div className="text-xs text-ink-tertiary">Spreads the freight into the cost of stock you've already received. Inventory value updates straight away.</div>}
                 </div>
               );
             })()}
@@ -540,18 +540,18 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
             {/* three-way match: ordered vs received vs supplier-invoiced */}
             {po.match && po.match.status !== "pending" && (
               <div className="rounded-2xl border border-slate-200/80 p-4 space-y-2.5">
-                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-ink-tertiary ">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-ink-tertiary ">
                   <M n="rule" c="text-sm text-primary" />Three-way match
                 </div>
                 <div className="grid grid-cols-3 gap-2 text-xs">
-                  <div><div className="text-[11px] text-ink-tertiary ">Ordered</div><div className="tabular-nums font-semibold text-ink-primary">{po.match.ordered_qty}</div></div>
-                  <div><div className="text-[11px] text-ink-tertiary ">Received</div>
-                    <div className={`tabular-nums font-semibold ${po.match.qty_variance !== 0 ? "text-rose-600" : "text-ink-primary"}`}>{po.match.received_qty}{po.match.qty_variance !== 0 && <span className="text-[11px]"> ({po.match.qty_variance > 0 ? "+" : ""}{po.match.qty_variance})</span>}</div></div>
-                  <div><div className="text-[11px] text-ink-tertiary ">Expected cost</div><div className="tabular-nums font-semibold text-ink-primary">{money(po.match.expected_cost)}</div></div>
+                  <div><div className="text-xs text-ink-tertiary ">Ordered</div><div className="tabular-nums font-semibold text-ink-primary">{po.match.ordered_qty}</div></div>
+                  <div><div className="text-xs text-ink-tertiary ">Received</div>
+                    <div className={`tabular-nums font-semibold ${po.match.qty_variance !== 0 ? "text-rose-600" : "text-ink-primary"}`}>{po.match.received_qty}{po.match.qty_variance !== 0 && <span className="text-xs"> ({po.match.qty_variance > 0 ? "+" : ""}{po.match.qty_variance})</span>}</div></div>
+                  <div><div className="text-xs text-ink-tertiary ">Expected cost</div><div className="tabular-nums font-semibold text-ink-primary">{money(po.match.expected_cost)}</div></div>
                 </div>
                 <div className="flex items-end gap-2 pt-1">
                   <div className="flex-1">
-                    <label className="block text-[11px] font-semibold text-ink-tertiary mb-1">Supplier invoice total</label>
+                    <label className="block text-xs font-semibold text-ink-tertiary mb-1">Supplier invoice total</label>
                     <input type="number" min={0} value={inv} onChange={(e) => setInv(e.target.value)} placeholder="What they billed you"
                       className="glass-input rounded-xl px-3 py-2 text-xs w-full tabular-nums" />
                   </div>
@@ -560,25 +560,25 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
                 <div className="flex items-center gap-2 pt-1">
                   {po.supplier_invoice_file ? (
                     <button onClick={() => openAuthedDoc(po.supplier_invoice_file!.url).catch(() => flash("Could not open file"))}
-                      className="text-[11px] font-semibold text-primary hover:underline flex items-center gap-1"><M n="description" c="text-sm" />{po.supplier_invoice_file.name || "Supplier invoice"}</button>
-                  ) : <span className="text-[11px] text-ink-tertiary">No invoice file attached.</span>}
-                  <label className="ml-auto text-[11px] font-semibold text-primary hover:underline cursor-pointer flex items-center gap-1">
+                      className="text-xs font-semibold text-primary hover:underline flex items-center gap-1"><M n="description" c="text-sm" />{po.supplier_invoice_file.name || "Supplier invoice"}</button>
+                  ) : <span className="text-xs text-ink-tertiary">No invoice file attached.</span>}
+                  <label className="ml-auto text-xs font-semibold text-primary hover:underline cursor-pointer flex items-center gap-1">
                     <M n="attach_file" c="text-sm" />{po.supplier_invoice_file ? "Replace" : "Attach PDF"}
                     <input type="file" accept="application/pdf,image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) attachInvoice(f); e.target.value = ""; }} />
                   </label>
                 </div>
                 {po.match.price_variance != null && po.match.price_variance !== 0 && (
-                  <div className="text-[11px] text-rose-600 font-semibold flex items-center gap-1"><M n="report" c="text-sm" />
+                  <div className="text-xs text-rose-600 font-semibold flex items-center gap-1"><M n="report" c="text-sm" />
                     Billed {money(po.match.invoiced_total || 0)}, {po.match.price_variance > 0 ? "over" : "under"} expected by {money(Math.abs(po.match.price_variance))}</div>
                 )}
-                {po.match.status === "matched" && <div className="text-[11px] text-emerald-700 font-semibold flex items-center gap-1"><M n="verified" c="text-sm" />Order, receipt and invoice all agree.</div>}
+                {po.match.status === "matched" && <div className="text-xs text-emerald-700 font-semibold flex items-center gap-1"><M n="verified" c="text-sm" />Order, receipt and invoice all agree.</div>}
               </div>
             )}
 
             {/* receipt timeline */}
             {receipts.length > 0 && (
               <div className="rounded-2xl border border-slate-200/80 p-4">
-                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-ink-tertiary mb-2"><M n="history" c="text-sm text-primary" />Receipt history</div>
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-ink-tertiary mb-2"><M n="history" c="text-sm text-primary" />Receipt history</div>
                 <div className="divide-y divide-slate-100">
                   {receipts.map((r) => (
                     <div key={r.id} className="flex items-center gap-3 py-1.5 text-xs">
@@ -592,7 +592,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
               </div>
             )}
 
-            {po.notes && <div className="text-xs text-ink-secondary"><span className="font-semibold text-ink-tertiary text-[11px] block mb-0.5">Notes</span>{po.notes}</div>}
+            {po.notes && <div className="text-xs text-ink-secondary"><span className="font-semibold text-ink-tertiary text-xs block mb-0.5">Notes</span>{po.notes}</div>}
           </>}
         </div>
 
@@ -617,9 +617,9 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
               </button>
             </div>
             <div className="ml-auto flex items-center gap-3">
-              <span className="text-[11px] text-ink-tertiary">{outstanding} outstanding · receiving {toReceive}</span>
+              <span className="text-xs text-ink-tertiary">{outstanding} outstanding · receiving {toReceive}</span>
               {/* 144ar — freight billed with THIS delivery, capitalised into these units' cost */}
-              <label className="flex items-center gap-2 text-[11px] text-ink-secondary" title="Shipping billed with this delivery is added to the cost of the products received now">
+              <label className="flex items-center gap-2 text-xs text-ink-secondary" title="Shipping billed with this delivery is added to the cost of the products received now">
                 <span className="flex items-center gap-1"><M n="local_shipping" c="text-sm text-ink-tertiary" />Shipping on this delivery</span>
                 <input type="number" min={0} value={shipFreight} onChange={(e) => setShipFreight(e.target.value)}
                   placeholder="0.00" className="glass-input rounded-xl px-3 py-2 w-28 text-right tabular-nums text-xs" />
@@ -627,8 +627,8 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
             </div>
           </div>
         )}
-        {po && received && <div className="px-6 py-3 border-t border-slate-100 text-[11px] text-emerald-700 font-semibold flex items-center gap-1.5"><M n="check_circle" c="text-sm" />Fully received {d(po.received_at)}. Stock added to inventory.</div>}
-        {po && (st === "cancelled" || st === "canceled") && <div className="px-6 py-3 border-t border-slate-100 text-[11px] text-rose-600 font-semibold flex items-center gap-1.5"><M n="cancel" c="text-sm" />This purchase order was cancelled.</div>}
+        {po && received && <div className="px-6 py-3 border-t border-slate-100 text-xs text-emerald-700 font-semibold flex items-center gap-1.5"><M n="check_circle" c="text-sm" />Fully received {d(po.received_at)}. Stock added to inventory.</div>}
+        {po && (st === "cancelled" || st === "canceled") && <div className="px-6 py-3 border-t border-slate-100 text-xs text-rose-600 font-semibold flex items-center gap-1.5"><M n="cancel" c="text-sm" />This purchase order was cancelled.</div>}
 
         {toast && <div className="absolute bottom-16 left-1/2 -translate-x-1/2 bg-ink-primary text-white text-xs font-semibold h-9 px-3.5 rounded-xl shadow-clay-card">{toast}</div>}
       </div>

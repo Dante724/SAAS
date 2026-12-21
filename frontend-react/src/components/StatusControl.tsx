@@ -80,11 +80,11 @@ export function StatusStepper({ statuses, currentKey }: { statuses: FullStatus[]
                   : done
                   ? { width: 16, height: 16, background: col, color: "#fff" }
                   : { width: 12, height: 12, background: "var(--surface-2, #fff)", border: "1.5px solid #cbd5e1" }}>
-                {done && <M n="check" c="text-[11px] leading-none" />}
+                {done && <M n="check" c="text-xs leading-none" />}
                 {current && <span className="rounded-full" style={{ width: 6, height: 6, background: col }} />}
               </span>
             </div>
-            <span className="mt-1.5 text-[11px] leading-none whitespace-nowrap"
+            <span className="mt-1.5 text-xs leading-none whitespace-nowrap"
               style={{ color: current ? "var(--ink-primary, #0f172a)" : done ? "var(--ink-secondary, #475569)" : "#94a3b8", fontWeight: current ? 500 : 400 }}>
               {GROUP_LABEL[g]}
             </span>
@@ -146,9 +146,9 @@ export default function StatusControl({
         <span className="flex items-center gap-2 min-w-0">
           <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ background: s.color || DEFAULT_COLOR }} />
           <span className="text-xs font-semibold text-ink-primary truncate">{s.name}</span>
-          {recommended && <span className="text-2xs font-bold" style={{ color: hueText(s.color || DEFAULT_COLOR) }}>next</span>}
+          {recommended && <span className="text-xs font-bold" style={{ color: hueText(s.color || DEFAULT_COLOR) }}>next</span>}
         </span>
-        {h && <span className="text-[11px] text-ink-tertiary whitespace-nowrap flex-shrink-0">{h}</span>}
+        {h && <span className="text-xs text-ink-tertiary whitespace-nowrap flex-shrink-0">{h}</span>}
       </button>
     );
   };
@@ -168,7 +168,7 @@ export default function StatusControl({
       </button>
 
       {cur?.time_limit_min ? (
-        <span className={`inline-flex items-center gap-1 text-[11px] font-semibold ${overdue ? "text-rose-700" : nearing ? "text-amber-700" : "text-ink-tertiary"}`}>
+        <span className={`inline-flex items-center gap-1 text-xs font-semibold ${overdue ? "text-rose-700" : nearing ? "text-amber-700" : "text-ink-tertiary"}`}>
           <M n="timer" c="text-xs" />{fmtDur(elapsedMin)} · SLA {fmtDur(cur.time_limit_min)}
         </span>
       ) : null}
@@ -184,7 +184,7 @@ export default function StatusControl({
             {showNext && nextRec && <Row s={nextRec} recommended />}
             {grouped.map(({ g, items }) => (
               <div key={g}>
-                <p className="text-[11px] font-bold text-ink-tertiary px-2.5 pt-2 pb-0.5">{GROUP_LABEL[g]}</p>
+                <p className="text-xs font-bold text-ink-tertiary px-2.5 pt-2 pb-0.5">{GROUP_LABEL[g]}</p>
                 {items.map((s) => <Row key={s.id} s={s} />)}
               </div>
             ))}

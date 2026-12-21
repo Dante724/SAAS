@@ -78,7 +78,7 @@ export default function MarketingHub() {
                       <td className="py-2.5 px-4 font-semibold text-ink-primary">{c.name}</td>
                       <td className="py-2.5 px-4">{CHANNEL[c.channel] || humanize(c.channel)}</td>
                       <td className="py-2.5 px-4">{SEGMENT[c.segment] || humanize(c.segment)}</td>
-                      <td className="py-2.5 px-4"><Badge tone={pill(c.status)} size="sm">{humanize(c.status)}</Badge>{c.sent_at ? <span className="block text-[11px] text-ink-tertiary">{d(c.sent_at)}</span> : null}</td>
+                      <td className="py-2.5 px-4"><Badge tone={pill(c.status)} size="sm">{humanize(c.status)}</Badge>{c.sent_at ? <span className="block text-xs text-ink-tertiary">{d(c.sent_at)}</span> : null}</td>
                       <td className="py-2.5 px-4 text-right tabular-nums">{c.recipients ?? "—"}</td>
                       <td className="py-2.5 px-4 text-right">{c.status !== "sent" && <button onClick={() => send(c)} disabled={busy} className="px-3 py-1.5 rounded-lg bg-primary text-white text-xs font-semibold hover:bg-primary-container disabled:opacity-50">Send</button>}</td>
                     </tr>

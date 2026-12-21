@@ -223,8 +223,8 @@ function Dashboard() {
               className="w-full flex items-center gap-2 py-0.5 text-left focus:outline-none">
               <M n={expanded ? "expand_more" : "chevron_right"} c="text-ink-tertiary text-base" />
               <h3 className="text-sm font-semibold text-ink-primary">Needs you</h3>
-              {n > 0 && <span className="text-[11px] font-bold bg-rose-100 text-rose-600 rounded-full px-1.5 py-0.5 leading-none">{n}</span>}
-              {feed.ok && <span className="text-[11px] font-semibold text-emerald-600 flex items-center gap-1"><M n="check_circle" c="text-xs" />All caught up</span>}
+              {n > 0 && <span className="text-xs font-bold bg-rose-100 text-rose-600 rounded-full px-1.5 py-0.5 leading-none">{n}</span>}
+              {feed.ok && <span className="text-xs font-semibold text-emerald-600 flex items-center gap-1"><M n="check_circle" c="text-xs" />All caught up</span>}
             </button>
             {expanded && (
               feed.ok ? (
@@ -246,7 +246,7 @@ function Dashboard() {
                     );
                   })}
                   {n > FEED_CAP && (
-                    <button onClick={() => setFeedShowAll((v) => !v)} className="text-[11px] font-semibold text-primary hover:underline px-1 pt-1">
+                    <button onClick={() => setFeedShowAll((v) => !v)} className="text-xs font-semibold text-primary hover:underline px-1 pt-1">
                       {feedShowAll ? "Show less" : `Show ${n - FEED_CAP} more`}
                     </button>
                   )}
@@ -415,7 +415,7 @@ export function Services({ onOpen, refresh }: { onOpen: (s?: Service) => void; r
               <tr key={s.id} className="hover:bg-slate-50 cursor-pointer" {...clickableRow(() => onOpen(s))}>
                 <td className="py-3 px-5">
                   <span className="font-semibold text-ink-primary">{s.name}</span>
-                  {s.bookable === false && <span title="Customers can't pick this service when they book online" className="block text-[11px] text-ink-tertiary mt-0.5">Not bookable online</span>}
+                  {s.bookable === false && <span title="Customers can't pick this service when they book online" className="block text-xs text-ink-tertiary mt-0.5">Not bookable online</span>}
                 </td>
                 <td className="py-3 px-3 text-ink-secondary">{s.category_name || s.category || <span className="text-ink-tertiary">—</span>}</td>
                 <td className="py-3 px-3 text-right text-ink-secondary tabular-nums">{s.duration_min ? `${s.duration_min} min` : "—"}</td>
@@ -541,10 +541,10 @@ export function Bundles({ onOpen, refresh }: { onOpen: (b?: Bundle) => void; ref
         )}
         {items?.map((bd) => (
           <div key={bd.id} {...clickable(() => onOpen(bd))} className="border border-slate-200/80 rounded-xl p-4 bg-white flex items-center justify-between shadow-clay-sm hover:border-primary/40 cursor-pointer transition-all">
-            <div><div className="font-bold text-ink-primary text-sm flex items-center gap-1.5">{bd.name}{bd.broken && <span className="text-[11px] font-bold bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded">Needs fixing</span>}</div><div className="text-[11px] text-ink-tertiary">{(bd.components || []).length} components{bd.broken ? " · an item no longer exists" : ""}</div></div>
+            <div><div className="font-bold text-ink-primary text-sm flex items-center gap-1.5">{bd.name}{bd.broken && <span className="text-xs font-bold bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded">Needs fixing</span>}</div><div className="text-xs text-ink-tertiary">{(bd.components || []).length} components{bd.broken ? " · an item no longer exists" : ""}</div></div>
             <div className="text-right">
               <span className="tabular-nums font-bold text-ink-primary text-sm">{money(bd.price)}</span>
-              {bd.total_std && bd.total_std > (bd.price || 0) && <span className="text-[11px] text-emerald-600 block font-semibold">Save {money(bd.total_std - (bd.price || 0))}</span>}
+              {bd.total_std && bd.total_std > (bd.price || 0) && <span className="text-xs text-emerald-600 block font-semibold">Save {money(bd.total_std - (bd.price || 0))}</span>}
             </div>
           </div>
         ))}

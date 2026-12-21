@@ -231,8 +231,8 @@ export default function BrandDocumentsPage({ templates, reload, onOpenEditor, on
             </button>
             <div className="text-xs text-ink-secondary space-y-1">
               <button type="button" onClick={() => fileRef.current?.click()} className={buttonClass("secondary", "sm")}>{brand?.logo ? "Change logo" : "Upload logo"}</button>
-              {brand?.logo && <button type="button" onClick={() => { setBrand((b) => (b ? { ...b, logo: "" } : b)); saveCompany({ logo_data: "" }); }} className="flex items-center gap-1 text-2xs font-semibold text-rose-600 hover:underline"><Trash2 size={12} aria-hidden /> Remove</button>}
-              <p className="text-2xs text-ink-tertiary">PNG or JPG, up to 1 MB. Also used on your public pages.</p>
+              {brand?.logo && <button type="button" onClick={() => { setBrand((b) => (b ? { ...b, logo: "" } : b)); saveCompany({ logo_data: "" }); }} className="flex items-center gap-1 text-xs font-semibold text-rose-600 hover:underline"><Trash2 size={12} aria-hidden /> Remove</button>}
+              <p className="text-xs text-ink-tertiary">PNG or JPG, up to 1 MB. Also used on your public pages.</p>
             </div>
             <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/gif,image/webp" className="hidden" aria-label="Logo file" onChange={(e) => pickLogo(e.target.files?.[0])} />
           </div>
@@ -250,9 +250,9 @@ export default function BrandDocumentsPage({ templates, reload, onOpenEditor, on
               <Plus size={14} aria-hidden />
               <input type="color" aria-label="Your own colour" value={/^#[0-9a-f]{6}$/i.test(brand?.color || "") ? brand!.color! : "#0059ba"} onChange={(e) => saveColor(e.target.value)} className="absolute inset-0 opacity-0 cursor-pointer" />
             </label>
-            {brand?.docOn && <button type="button" onClick={() => saveColor(null)} className="text-2xs font-semibold text-ink-tertiary hover:text-ink-primary ml-1">No colour</button>}
+            {brand?.docOn && <button type="button" onClick={() => saveColor(null)} className="text-xs font-semibold text-ink-tertiary hover:text-ink-primary ml-1">No colour</button>}
           </div>
-          <p className="text-2xs text-ink-tertiary mt-2">Colours headings, table headers and dividers on every document.</p>
+          <p className="text-xs text-ink-tertiary mt-2">Colours headings, table headers and dividers on every document.</p>
         </Card>
 
         <Card title="Style">
@@ -262,7 +262,7 @@ export default function BrandDocumentsPage({ templates, reload, onOpenEditor, on
                 className={`rounded-xl border px-2 py-2.5 text-left ${style === s.id ? "border-primary bg-primary/5" : "border-slate-200 hover:border-slate-300"}`}>
                 <div className="text-sm font-semibold text-ink-primary" style={{ fontFamily: `${s.font}, sans-serif` }}>Aa</div>
                 <div className="text-xs font-semibold text-ink-primary">{s.label}</div>
-                <div className="text-2xs text-ink-tertiary">{s.hint}</div>
+                <div className="text-xs text-ink-tertiary">{s.hint}</div>
               </button>
             ))}
           </div>
@@ -277,7 +277,7 @@ export default function BrandDocumentsPage({ templates, reload, onOpenEditor, on
                     <span className="flex-1 text-sm text-ink-primary">{f.label}</span>
                     <Switch size="sm" label={f.label} on={on} disabled={!can || !!locked} onChange={(v) => toggleFeature(f.key, v)} />
                   </div>
-                  {reason && <p className="text-2xs text-ink-tertiary mt-0.5">{reason}</p>}
+                  {reason && <p className="text-xs text-ink-tertiary mt-0.5">{reason}</p>}
                 </li>
               );
             })}
@@ -288,7 +288,7 @@ export default function BrandDocumentsPage({ templates, reload, onOpenEditor, on
           <textarea value={brand?.note ?? ""} onChange={(e) => setNote(e.target.value)} rows={4} aria-label="Terms and footer text"
             placeholder="e.g. All repairs carry a 90-day warranty on parts and labour."
             className="glass-input w-full rounded-xl px-3 py-2 text-sm" />
-          <p className="text-2xs text-ink-tertiary mt-1">Prints where “Warranty and terms” is on.</p>
+          <p className="text-xs text-ink-tertiary mt-1">Prints where “Warranty and terms” is on.</p>
         </Card>
       </div>
 
@@ -301,7 +301,7 @@ export default function BrandDocumentsPage({ templates, reload, onOpenEditor, on
                 className={`h-8 px-3 rounded-full ring-1 ring-inset text-xs font-semibold ${kind === k.kind ? "bg-primary/10 text-primary ring-primary/20" : "bg-white text-ink-secondary ring-slate-200 hover:text-ink-primary"}`}>{k.label}</button>
             ))}
           </div>
-          <span className="ml-auto text-2xs text-ink-tertiary" role="status" data-testid="docs-status">{statusText}</span>
+          <span className="ml-auto text-xs text-ink-tertiary" role="status" data-testid="docs-status">{statusText}</span>
         </div>
         {doc && (
           <div className="px-4 py-2 flex flex-wrap items-center gap-3 border-b border-slate-200 bg-white">
@@ -320,7 +320,7 @@ export default function BrandDocumentsPage({ templates, reload, onOpenEditor, on
             <div className="flex items-center gap-2 opacity-60" title="The number of copies is chosen when you print, for now.">
               <span className="text-xs font-semibold text-ink-secondary">Copies</span>
               <input type="number" value={1} disabled aria-label="Print copies" className="glass-input w-14 h-8 rounded-lg px-2 text-sm" />
-              <span className="text-2xs text-ink-tertiary">Chosen when you print, for now.</span>
+              <span className="text-xs text-ink-tertiary">Chosen when you print, for now.</span>
             </div>
             <div className="relative ml-auto">
               <button type="button" onClick={() => setAddOpen((o) => !o)} aria-expanded={addOpen} className={buttonClass("secondary", "sm")}><Plus size={14} aria-hidden /> Add detail</button>
@@ -336,7 +336,7 @@ export default function BrandDocumentsPage({ templates, reload, onOpenEditor, on
         <div className="px-4 py-3 border-t border-slate-200 bg-white rounded-b-2xl flex flex-wrap items-center gap-3">
           <button type="button" onClick={openEditor} disabled={!doc} className={buttonClass("secondary", "md")}><LayoutTemplate size={15} aria-hidden /> Customise layout</button>
           <button type="button" onClick={onAllTemplates} className="text-xs font-semibold text-primary hover:underline inline-flex items-center gap-0.5">All templates <ChevronRight size={13} aria-hidden /></button>
-          <span className="ml-auto text-2xs text-ink-tertiary">{sample ? `Filled in from ${sample}. ` : ""}Click a section to hide, move or resize it; click text to type.</span>
+          <span className="ml-auto text-xs text-ink-tertiary">{sample ? `Filled in from ${sample}. ` : ""}Click a section to hide, move or resize it; click text to type.</span>
           {err && <span className="w-full text-xs text-rose-700" role="alert">{err}</span>}
         </div>
       </div>
@@ -372,14 +372,14 @@ function AddDetail({ html, kind, onToggle, onClose }: { html: string; kind: DocK
           className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-left text-sm text-ink-primary hover:bg-slate-50 disabled:opacity-60">
           <span className={`w-4 h-4 rounded border grid place-items-center ${st ? "bg-primary border-primary text-white" : "border-slate-300"}`}>{st && <Check size={11} aria-hidden />}</span>
           <span className="flex-1">{d.label}</span>
-          {st === "layout" && <span className="text-2xs text-ink-tertiary">Already on the page</span>}
+          {st === "layout" && <span className="text-xs text-ink-tertiary">Already on the page</span>}
         </button>
       </li>
     );
   };
   return (
     <div ref={ref} role="dialog" aria-label="Add detail" className="absolute right-0 top-10 z-30 w-80 bg-white border border-slate-200 rounded-xl shadow-drawer p-2">
-      <div className="px-1 pb-1 text-2xs font-semibold text-ink-tertiary">Suggested for this document</div>
+      <div className="px-1 pb-1 text-xs font-semibold text-ink-tertiary">Suggested for this document</div>
       <ul>{SUGGESTED[kind].map(row)}</ul>
       <label className="mt-2 flex items-center gap-1.5 px-2 h-8 rounded-lg border border-slate-200 focus-within:border-primary">
         <Search size={14} className="text-ink-tertiary" aria-hidden />

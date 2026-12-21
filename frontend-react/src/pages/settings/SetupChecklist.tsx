@@ -78,20 +78,20 @@ export function SetupChecklist({ goSection, load = loadSetupState, navigate = (t
               <div key={x.id} className={`group flex items-center gap-3 px-3 py-2.5 rounded-xl ${x === next ? "bg-primary/5" : "hover:bg-slate-50"}`}>
                 <span aria-label={isDone ? "Done" : isSkipped ? "Skipped" : "To do"} className={`w-6 h-6 rounded-full grid place-items-center flex-shrink-0 ${isDone ? "bg-emerald-500 text-white" : isSkipped ? "bg-slate-200 text-ink-tertiary" : "border-2 border-slate-300"}`}>
                   {isDone && <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth={3}><path d="M5 12l4 4L19 6" /></svg>}
-                  {isSkipped && <span className="text-[11px] leading-none">–</span>}
+                  {isSkipped && <span className="text-xs leading-none">–</span>}
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className={`block text-sm ${isDone || isSkipped ? "text-ink-tertiary" : "text-ink-primary"}`}>{x.t}</span>
                   <span className="block text-xs text-ink-tertiary">{isSkipped ? "Skipped" : x.d}{!isDone && !isSkipped ? ` · ${x.min} min` : ""}</span>
                 </span>
-                {!isDone && !isSkipped && x.skippable && <button onClick={() => skip(x.id)} className="px-2 py-1 rounded-lg text-[11px] text-ink-tertiary hover:text-ink-secondary opacity-0 group-hover:opacity-100 focus:opacity-100">Skip</button>}
-                {isSkipped && <button onClick={() => unskip(x.id)} className="px-2 py-1 rounded-lg text-[11px] text-ink-tertiary hover:text-ink-secondary">Undo</button>}
+                {!isDone && !isSkipped && x.skippable && <button onClick={() => skip(x.id)} className="px-2 py-1 rounded-lg text-xs text-ink-tertiary hover:text-ink-secondary opacity-0 group-hover:opacity-100 focus:opacity-100">Skip</button>}
+                {isSkipped && <button onClick={() => unskip(x.id)} className="px-2 py-1 rounded-lg text-xs text-ink-tertiary hover:text-ink-secondary">Undo</button>}
                 {!isDone && <button onClick={() => open(x)} aria-label={`Open: ${x.t}`} className="px-3 py-1.5 rounded-lg text-xs font-semibold text-primary hover:bg-primary/10">{isSkipped ? "Open" : "Set up"}</button>}
               </div>
             );
           })}
           {left.length > 0 && count > 0 && (
-            <button onClick={() => setShowAll((v) => !v)} className="w-full text-center py-2 text-[11px] font-semibold text-ink-tertiary hover:text-ink-secondary">{showAll ? "Hide finished steps" : `Show ${count} finished`}</button>
+            <button onClick={() => setShowAll((v) => !v)} className="w-full text-center py-2 text-xs font-semibold text-ink-tertiary hover:text-ink-secondary">{showAll ? "Hide finished steps" : `Show ${count} finished`}</button>
           )}
         </div>
       )}

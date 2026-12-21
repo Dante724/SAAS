@@ -54,11 +54,11 @@ export default function PrintSetupCard() {
     <details className="rounded-2xl border border-slate-200/90 bg-white shadow-clay-card px-4 py-3 text-xs text-ink-secondary">
       <summary className="cursor-pointer flex items-center gap-2 text-sm font-semibold text-ink-primary">
         <M n="print" c="text-base text-primary" />Turn on one-click printing
-        <span className="text-[11px] font-normal text-ink-tertiary">Print without the print window, on any printer this computer uses</span>
+        <span className="text-xs font-normal text-ink-tertiary">Print without the print window, on any printer this computer uses</span>
       </summary>
       <div className="mt-3 space-y-3">
         <Steps browser={browser} />
-        <p className="text-[11px] text-ink-tertiary">It's set once per computer. The browser prints to one printer this way; to send labels and receipts to different printers, use a separate computer or browser profile for each.</p>
+        <p className="text-xs text-ink-tertiary">It's set once per computer. The browser prints to one printer this way; to send labels and receipts to different printers, use a separate computer or browser profile for each.</p>
         <button type="button" onClick={() => printHtmlInFrame(TEST_PAGE)}
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-ink-primary hover:bg-slate-50">
           <M n="print" c="text-sm" />Print a test page</button>

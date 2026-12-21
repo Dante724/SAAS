@@ -114,7 +114,7 @@ export default function ReaderCharge({ orderId, saleId, amount, accountId, title
         <div className="flex items-start justify-between gap-3">
           <div>
             <div className="text-sm font-semibold text-ink-primary flex items-center gap-2">{title || "Charge on reader"}
-              {testMode && <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200/70 text-[11px] font-semibold">Test mode</span>}
+              {testMode && <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200/70 text-xs font-semibold">Test mode</span>}
             </div>
             <div className="text-2xl font-semibold text-ink-primary tabular-nums mt-1">{money(amount)}</div>
           </div>

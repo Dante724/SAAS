@@ -88,7 +88,7 @@ function PointRow({ p, types, canEdit, onSaved, onFlash }: { p: Point; types: Jo
         <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="min-w-0 flex-1 text-left">
           <span className="flex items-center gap-2">
             <span className="text-sm font-semibold text-ink-primary truncate">{p.name}</span>
-            <span className={`text-[11px] font-semibold px-1.5 py-0.5 rounded-md ${p.active ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-ink-tertiary"}`}>{p.active ? "Active" : "Off"}</span>
+            <span className={`text-xs font-semibold px-1.5 py-0.5 rounded-md ${p.active ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-ink-tertiary"}`}>{p.active ? "Active" : "Off"}</span>
           </span>
           <span className="block text-xs text-ink-tertiary truncate">{MODE_HINT[p.mode]} · {p.scans} scans · {p.submits} check-ins</span>
         </button>

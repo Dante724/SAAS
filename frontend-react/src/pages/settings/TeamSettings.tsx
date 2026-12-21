@@ -114,7 +114,7 @@ export function TeamPage({ team, roles, invites, rules, catalog, payLabel, onEdi
                     <span className="block text-sm text-ink-primary truncate">{i.name || i.email}</span>
                     <span className="block text-xs text-ink-tertiary truncate">{i.name ? `${i.email} · ` : ""}{roleName(i.role_id) || "No role yet"}</span>
                   </span>
-                  <span className={`ml-auto text-[11px] font-semibold px-2 py-0.5 rounded-full ${i.expired ? "bg-rose-50 text-rose-600" : "bg-amber-50 text-amber-700"}`}>{i.expired ? "Invite expired" : "Invited"}</span>
+                  <span className={`ml-auto text-xs font-semibold px-2 py-0.5 rounded-full ${i.expired ? "bg-rose-50 text-rose-600" : "bg-amber-50 text-amber-700"}`}>{i.expired ? "Invite expired" : "Invited"}</span>
                   <button onClick={() => cancelInvite(i)} aria-label={`Cancel invite for ${i.email}`} className="w-7 h-7 rounded-lg grid place-items-center text-ink-tertiary hover:bg-rose-50 hover:text-rose-600 opacity-0 group-hover:opacity-100 focus:opacity-100"><M n="close" c="text-base" /></button>
                 </div>
               ))}
@@ -133,9 +133,9 @@ export function TeamPage({ team, roles, invites, rules, catalog, payLabel, onEdi
               </span>
               <span className="ml-auto flex items-center gap-2 flex-shrink-0">
                 {roleName(p.role_id)
-                  ? <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-ink-secondary inline-block first-letter:uppercase">{roleName(p.role_id)}</span>
-                  : <span className="text-[11px] px-2 py-0.5 rounded-full border border-dashed border-slate-300 text-ink-tertiary">No role</span>}
-                {p.active === false && <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-rose-50 text-rose-600">Blocked</span>}
+                  ? <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-ink-secondary inline-block first-letter:uppercase">{roleName(p.role_id)}</span>
+                  : <span className="text-xs px-2 py-0.5 rounded-full border border-dashed border-slate-300 text-ink-tertiary">No role</span>}
+                {p.active === false && <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-rose-50 text-rose-600">Blocked</span>}
                 <M n="chevron_right" c="text-base text-ink-tertiary" />
               </span>
             </div>
@@ -162,7 +162,7 @@ export function TeamPage({ team, roles, invites, rules, catalog, payLabel, onEdi
                 </div>
                 {totalPerms > 0 && <div className="mt-3 h-1.5 rounded-full bg-slate-100 overflow-hidden"><div className="h-full rounded-full bg-primary" style={{ width: `${Math.round(((allowedN ?? 0) / totalPerms) * 100)}%` }} /></div>}
                 <div className="flex flex-wrap gap-1 mt-3 min-h-[22px]">
-                  {limits.length ? limits.map((l) => <span key={l} className="text-[11px] px-2 py-0.5 rounded-md bg-amber-50 text-amber-700">{l}</span>)
+                  {limits.length ? limits.map((l) => <span key={l} className="text-xs px-2 py-0.5 rounded-md bg-amber-50 text-amber-700">{l}</span>)
                     : <span className="text-xs text-ink-tertiary">Sees all records</span>}
                 </div>
                 <div className="flex items-center gap-2 mt-3 pt-3 border-t border-slate-100">
@@ -468,7 +468,7 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
                     <button type="button" onClick={() => setOpen((o) => ({ ...o, [group]: !isOpen }))} aria-expanded={isOpen} className="flex items-center gap-2 min-w-0 flex-1 text-left">
                       <M n={isOpen ? "expand_more" : "chevron_right"} c="text-base text-ink-tertiary" />
                       <span className="text-sm text-ink-primary capitalize truncate">{group.replace(/_/g, " ")}</span>
-                      {items > 0 && <span className={`text-[11px] px-1.5 py-0.5 rounded-md ${onCount === 0 ? "bg-slate-100 text-ink-tertiary" : allOn ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>{allOn ? "All" : onCount === 0 ? "None" : `${onCount} of ${items}`}</span>}
+                      {items > 0 && <span className={`text-xs px-1.5 py-0.5 rounded-md ${onCount === 0 ? "bg-slate-100 text-ink-tertiary" : allOn ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>{allOn ? "All" : onCount === 0 ? "None" : `${onCount} of ${items}`}</span>}
                     </button>
                     {live.length > 0 && <Switch size="sm" on={allOn} onChange={() => grantAll(live, !allOn)} label={`${allOn ? "Turn off" : "Turn on"} all ${group.replace(/_/g, " ")}`} />}
                   </div>
@@ -478,13 +478,13 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
                         <div key={k}>
                           <div role="group" aria-label={levels[k].label} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pl-11 pr-4 py-2.5 border-t border-slate-100 first:border-0">
                             <span className="text-xs flex-1 min-w-[160px] text-ink-primary">{levels[k].label}
-                              {LEVEL_HINT[k] && <span className="block text-2xs text-ink-tertiary">{LEVEL_HINT[k]}</span>}</span>
+                              {LEVEL_HINT[k] && <span className="block text-xs text-ink-tertiary">{LEVEL_HINT[k]}</span>}</span>
                             <Choice value={levelOf(k)} set={(v) => setLevel(k, v)} options={LEVEL_CHOICES} />
                           </div>
                           {k === "sale_discount" && limKeys.includes("max_discount_pct") && (
                             <div className="flex items-center gap-3 pl-11 pr-4 py-2.5 border-t border-slate-100">
                               <span className="text-xs flex-1 text-ink-primary">{limits.max_discount_pct.label}
-                                <span className="block text-2xs text-ink-tertiary">{levelOf(k) === "no" ? "Not used while discounts are No." : "Over this, a manager enters their PIN. Empty: the shop's default."}</span></span>
+                                <span className="block text-xs text-ink-tertiary">{levelOf(k) === "no" ? "Not used while discounts are No." : "Over this, a manager enters their PIN. Empty: the shop's default."}</span></span>
                               <div className="flex items-center gap-1.5">
                                 <input type="number" min={0} max={100} step={1} inputMode="decimal" value={maxPct} onChange={(e) => setMaxPct(e.target.value)}
                                   placeholder="Shop default" aria-label={limits.max_discount_pct.label} disabled={levelOf(k) === "no"}

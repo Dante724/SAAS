@@ -22,16 +22,16 @@ export function Timeline({ leadId }: { leadId: string }) {
   }
   return (
     <section aria-label="Activity" className="space-y-3">
-      <h4 className="text-[11px] font-bold text-ink-primary">Activity</h4>
+      <h4 className="text-xs font-bold text-ink-primary">Activity</h4>
       <div className="flex gap-2">
         <label htmlFor="inq-comment" className="sr-only">Add a note</label>
         <input id="inq-comment" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") add(); }}
           placeholder="Add a note, e.g. called back, no answer" className="glass-input flex-1 px-3 py-2 rounded-lg text-xs" />
         <button onClick={add} disabled={!text.trim()} className={buttonClass("primary", "md")}>Add</button>
       </div>
-      {err && <p role="alert" className="text-[11px] text-rose-600">{err}</p>}
-      {!items && <p className="text-[11px] text-ink-tertiary">Loading…</p>}
-      {items?.length === 0 && !err && <p className="text-[11px] text-ink-tertiary">Nothing yet.</p>}
+      {err && <p role="alert" className="text-xs text-rose-600">{err}</p>}
+      {!items && <p className="text-xs text-ink-tertiary">Loading…</p>}
+      {items?.length === 0 && !err && <p className="text-xs text-ink-tertiary">Nothing yet.</p>}
       <ol className="space-y-2">
         {items?.map((i) => (
           <li key={i.id} className="flex gap-2.5">
@@ -39,7 +39,7 @@ export function Timeline({ leadId }: { leadId: string }) {
               <M n={i.item_type === "system" ? "bolt" : "chat_bubble"} c="text-xs" /></span>
             <div className="min-w-0">
               <p className="text-xs text-ink-primary whitespace-pre-line break-words">{i.body}</p>
-              <p className="text-[11px] text-ink-tertiary">{i.item_type === "system" ? "Automatic" : i.author_name || "Staff"} · {fmt(i.created_at)}</p>
+              <p className="text-xs text-ink-tertiary">{i.item_type === "system" ? "Automatic" : i.author_name || "Staff"} · {fmt(i.created_at)}</p>
             </div>
           </li>
         ))}
@@ -86,14 +86,14 @@ export default function InquiryDrawer({ lead, types, onClose, onChanged, onOpenO
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-9 h-9 rounded-lg bg-blue-50 text-primary flex items-center justify-center flex-shrink-0"><M n={SRC_ICON[lead.source || "other"] || "help"} c="text-base" /></div>
             <div className="min-w-0"><h3 className="text-base font-bold text-ink-primary truncate">{lead.name || "Inquiry"}</h3>
-              <p className="text-[11px] text-ink-tertiary">{channelLabel(lead.source)}{lead.lead_type ? ` · ${lead.lead_type}` : ""} · logged {fmt(lead.created_at)}</p></div>
+              <p className="text-xs text-ink-tertiary">{channelLabel(lead.source)}{lead.lead_type ? ` · ${lead.lead_type}` : ""} · logged {fmt(lead.created_at)}</p></div>
           </div>
           <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button>
         </header>
         <div className="flex-1 overflow-y-auto p-6 space-y-5 text-xs">
           <div className="flex flex-wrap gap-2">
-            {s && <span className={`px-2.5 py-1 rounded-full border text-[11px] font-bold flex items-center gap-1 ${s.cls}`}><M n="timer" c="text-sm" />Respond by {fmt(lead.sla_due_at)} · {s.label}</span>}
-            {calls && <span className="px-2.5 py-1 rounded-full border border-rose-200 bg-rose-50 text-rose-700 text-[11px] font-bold flex items-center gap-1"><M n="phone_missed" c="text-sm" />{calls}{lead.last_call_at ? ` · last ${fmt(lead.last_call_at)}` : ""}</span>}
+            {s && <span className={`px-2.5 py-1 rounded-full border text-xs font-bold flex items-center gap-1 ${s.cls}`}><M n="timer" c="text-sm" />Respond by {fmt(lead.sla_due_at)} · {s.label}</span>}
+            {calls && <span className="px-2.5 py-1 rounded-full border border-rose-200 bg-rose-50 text-rose-700 text-xs font-bold flex items-center gap-1"><M n="phone_missed" c="text-sm" />{calls}{lead.last_call_at ? ` · last ${fmt(lead.last_call_at)}` : ""}</span>}
           </div>
           {closed && (
             <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between">
@@ -109,7 +109,7 @@ export default function InquiryDrawer({ lead, types, onClose, onChanged, onOpenO
               <button onClick={save} disabled={busy} className={buttonClass("primary", "sm")}>Save changes</button>
             </div>
           )}
-          {err && <p role="alert" className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-semibold">{err}</p>}
+          {err && <p role="alert" className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">{err}</p>}
           <Timeline key={tick} leadId={lead.id} />
         </div>
         {!closed && (

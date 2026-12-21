@@ -74,7 +74,7 @@ export default function ScanButton({
                 </>
               )}
             </div>
-            <div className="px-4 py-2.5 text-[11px] text-ink-tertiary text-center">Point the camera at any barcode, QR or Data Matrix code.</div>
+            <div className="px-4 py-2.5 text-xs text-ink-tertiary text-center">Point the camera at any barcode, QR or Data Matrix code.</div>
           </div>
         </div>
       )}

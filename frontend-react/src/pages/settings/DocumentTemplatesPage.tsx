@@ -40,7 +40,7 @@ function Thumb({ t }: { t: any }) {
   </style></head><body>${html || ""}</body></html>`;
   return (
     <div className={`relative overflow-hidden bg-white ${label ? "h-[120px]" : "h-[210px]"}`}>
-      {html === null ? <div className="absolute inset-0 grid place-items-center text-[11px] text-ink-tertiary">Loading preview…</div> : (
+      {html === null ? <div className="absolute inset-0 grid place-items-center text-xs text-ink-tertiary">Loading preview…</div> : (
         // sandbox="" — no scripts, no navigation; it's only a picture of the page.
         <iframe title={`Preview of ${t.name}`} sandbox="" srcDoc={doc} tabIndex={-1}
           className="absolute top-0 left-0 origin-top-left pointer-events-none border-0"
@@ -87,9 +87,9 @@ export default function DocumentTemplatesPage({ templates, onOpen, onChanged, on
         <div className="px-3.5 py-3 border-t border-slate-100">
           <div className="flex items-center gap-2">
             <span className="text-sm font-medium text-ink-primary truncate">{t.name}</span>
-            {t.is_default && <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded-md bg-emerald-50 text-emerald-700 flex-shrink-0">Default</span>}
+            {t.is_default && <span className="text-xs font-semibold px-1.5 py-0.5 rounded-md bg-emerald-50 text-emerald-700 flex-shrink-0">Default</span>}
           </div>
-          <div className="text-[11px] text-ink-tertiary">{t.doc_type === "label" ? "Label" : (t.page_size || "a4").toUpperCase()}{(t.print_statuses || []).length ? ` · only in ${(t.print_statuses || []).length} status${(t.print_statuses || []).length === 1 ? "" : "es"}` : ""}{autoText(t.auto_print_events)}</div>
+          <div className="text-xs text-ink-tertiary">{t.doc_type === "label" ? "Label" : (t.page_size || "a4").toUpperCase()}{(t.print_statuses || []).length ? ` · only in ${(t.print_statuses || []).length} status${(t.print_statuses || []).length === 1 ? "" : "es"}` : ""}{autoText(t.auto_print_events)}</div>
         </div>
       </button>
       <button aria-label={`More actions for ${t.name}`} onClick={(e) => { e.stopPropagation(); setMenu(menu === t.id ? null : t.id); }}
@@ -124,7 +124,7 @@ export default function DocumentTemplatesPage({ templates, onOpen, onChanged, on
             <div className="flex items-center gap-2 mb-2.5">
               <span className="w-7 h-7 rounded-lg bg-primary/10 text-primary grid place-items-center"><M n={k.icon} c="text-[15px]" /></span>
               <span className="text-sm font-semibold text-ink-primary">{k.label}</span>
-              <span className="text-[11px] text-ink-tertiary">{k.hint}</span>
+              <span className="text-xs text-ink-tertiary">{k.hint}</span>
             </div>
             <div className={`grid gap-3 ${k.key === "label" ? "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4" : "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4"}`}>
               {mine.map((t) => card(t))}
@@ -132,7 +132,7 @@ export default function DocumentTemplatesPage({ templates, onOpen, onChanged, on
                 className={`rounded-2xl border border-dashed border-slate-300 grid place-items-center text-xs font-semibold text-ink-secondary hover:bg-white hover:border-slate-400 transition-colors ${k.key === "label" ? "min-h-[170px]" : "min-h-[262px]"}`}>
                 <span className="flex flex-col items-center gap-1.5 px-4 text-center">
                   <M n="add_circle" c="text-xl" />
-                  {mine.length ? "Another design" : <>Create {/^[aeiou]/i.test(k.label) ? "an" : "a"} {k.label.toLowerCase()}<span className="text-[11px] font-normal text-ink-tertiary">None yet. The standard layout is used until you make one.</span></>}
+                  {mine.length ? "Another design" : <>Create {/^[aeiou]/i.test(k.label) ? "an" : "a"} {k.label.toLowerCase()}<span className="text-xs font-normal text-ink-tertiary">None yet. The standard layout is used until you make one.</span></>}
                 </span>
               </button>
             </div>
@@ -145,7 +145,7 @@ export default function DocumentTemplatesPage({ templates, onOpen, onChanged, on
           <div className="flex items-center gap-2 mb-2.5">
             <span className="w-7 h-7 rounded-lg bg-slate-100 text-ink-secondary grid place-items-center"><M n="dashboard" c="text-[15px]" /></span>
             <span className="text-sm font-semibold text-ink-primary">Reusable blocks</span>
-            <span className="text-[11px] text-ink-tertiary">Pieces you drop into several documents, like a footer</span>
+            <span className="text-xs text-ink-tertiary">Pieces you drop into several documents, like a footer</span>
           </div>
           <div className="flex flex-wrap gap-2">
             {blocks.map((b) => (

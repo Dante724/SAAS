@@ -169,7 +169,7 @@ export default function BillingPage({ load, post, go }: Deps = {}) {
             const seats = k === "team_members" && !!b.extra_seat_price;   // Shop and Pro: more are billed, not refused
             return (
               <div key={k} className="bg-white rounded-xl border border-slate-200/90 px-4 py-3">
-                <div className="text-[11px] font-bold text-ink-tertiary">{label}</div>
+                <div className="text-xs font-bold text-ink-tertiary">{label}</div>
                 {seats
                   ? <div className="text-lg font-bold tabular-nums text-ink-primary">{used} <span className="text-xs font-semibold text-ink-tertiary">{cap} included{b.extra_seats ? ` + ${b.extra_seats} extra at ${money(b.extra_seat_price!)} a month` : ""}</span></div>
                   : <div className={`text-lg font-bold tabular-nums ${used >= cap ? "text-amber-700" : "text-ink-primary"}`}>{used} <span className="text-xs font-semibold text-ink-tertiary">of {cap}</span></div>}
@@ -229,7 +229,7 @@ export default function BillingPage({ load, post, go }: Deps = {}) {
                   <span className="text-2xl font-bold text-ink-primary tabular-nums">{money(pr.base[period])}</span>
                   <span className="text-xs text-ink-tertiary"> / {period}</span>
                 </div>
-                <div className="text-[11px] text-ink-tertiary min-h-[2rem]">
+                <div className="text-xs text-ink-tertiary min-h-[2rem]">
                   {pr.extra_location ? <>First location, then {money(pr.extra_location[period])} for each extra one.</> : "One location."}
                   {total !== pr.base[period] && <> For your shop ({b.usage.locations} {b.usage.locations === 1 ? "location" : "locations"}, {b.usage.team_members} people): <span className="font-semibold text-ink-secondary">{money(total)} / {period}</span>.</>}
                 </div>
@@ -246,7 +246,7 @@ export default function BillingPage({ load, post, go }: Deps = {}) {
             );
           })}
         </div>
-        <p className="text-[11px] text-ink-tertiary">
+        <p className="text-xs text-ink-tertiary">
           Payments are handled securely by Stripe. Plan changes are prorated. Your data is never deleted if a plan lapses.
           {locked && b.has_subscription && " Switching plan or billing period moves you to today's price for it."}
           {" "}In India? Pricing is arranged with you directly. Contact us.
