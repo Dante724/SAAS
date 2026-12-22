@@ -110,6 +110,7 @@ async def test_a_teammate_can_open_the_stored_photo_file(client, tenant, db):
     await client.put("/api/auth/me/photo", json={"data": _png()}, headers=tech)
     blob_id = (await db.execute(select(Employee.avatar_blob_id).where(Employee.id == tech_id))).scalar_one()
     from datetime import timedelta
+
     from backend.services.dates import now_utc
     blob = (await db.execute(select(MediaBlob).where(MediaBlob.id == blob_id))).scalar_one()
     blob.created_at = now_utc() - timedelta(days=3)     # past the pending-upload window
