@@ -34,6 +34,7 @@ type Account = { id: string; name?: string; payment_option?: string; currency_co
 type Match = { id: string; name: string; sku?: string | null; barcode?: string | null; code?: string | null; mpn?: string | null; sell_price: number; qty_available: number; matched_on?: string | null;
   serialized?: boolean; serial?: string | null };   // QA F2: a scanned IMEI names the unit
 type Receipt = {
+  refunded?: number;   // what went back to the customer (QA M6)
   sale_number: string; shop_name: string; total: number; discount?: number; tax?: number; gift_card?: number; paid: boolean; created_at?: string | null;
   lines: { description: string; qty: number; total: number; serials?: string[] }[];
   client_email?: string | null; client_phone?: string | null; text: string;
@@ -123,7 +124,9 @@ export default function SalesPOS() {
   const [toast, setToast] = useState<string | null>(null);
   const flash = (m: string) => { setToast(m); setTimeout(() => setToast(null), 2600); };
   const { can, me } = useMe();
-  const mayDiscount = can("can_set_discount");
+  // QA 21 Dec 2026 (M5): "Needs approval" discounts at the till too: the server asks for a manager's
+  // PIN (/auth/me reports can_set_discount false for it, since jobs and coupons need "Yes").
+  const mayDiscount = can("can_set_discount") || me?.levels?.sale_discount === "approval";
   const mayTake = can("can_take_payments");
   // Taking money uses the list only with Take payments; a finance role without it still refunds
   // returns from it (review of PR 324). A sale is in the shop's currency, so a till held in another
@@ -773,7 +776,8 @@ function ReceiptSheet({ saleId, change, paid = true, onClose, onFlash }: { saleI
       + (rc.shop_tax_id ? `<p style="margin:2px 0">${escapeHtml(rc.shop_tax_id.label)} ${escapeHtml(rc.shop_tax_id.value)}</p>` : "")
       + `<p>Receipt ${escapeHtml(rc.sale_number)}${rc.created_at ? " · " + escapeHtml(fmtServerTime(rc.created_at, {})) : ""}</p>`
       + `<table>${rows}${rc.discount ? `<tr><td>Discount</td><td class="r">−${escapeHtml(money(rc.discount))}</td></tr>` : ""}${rc.tax ? `<tr><td>Tax</td><td class="r">${escapeHtml(money(rc.tax))}</td></tr>` : ""}<tr class="t"><td>Total</td><td class="r">${escapeHtml(money(rc.total))}</td></tr>${included}${rc.gift_card ? `<tr><td>Gift card</td><td class="r">−${escapeHtml(money(rc.gift_card))}</td></tr>` : ""}</table>`
-      + `<p style="margin-top:12px">${rc.paid ? "Paid" : "Not paid yet"} · Thank you!</p></body></html>`);
+      // QA 21 Dec 2026 (M6): a refunded sale says so, as in Recent sales, never "Paid".
+      + `<p style="margin-top:12px">${escapeHtml(rc.paid ? saleState({ id: saleId, sale_number: rc.sale_number, total: rc.total, paid: true, refunded: rc.refunded }) : "Not paid yet")} · Thank you!</p></body></html>`);
   }
   async function sendEmail() {
     setSending(true);

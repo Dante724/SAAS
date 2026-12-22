@@ -164,10 +164,13 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
       setPayingId(id);
       // One key per run until it is paid: retrying a failed or timed-out pay posts it once.
       const key = (payKeys.current[id] ||= idempotencyKey());
-      await api.postOnce(`/payroll/runs/${id}/pay`, { account_id: acct.id }, key);
+      const res = await api.postOnce<{ overdrawn?: boolean }>(`/payroll/runs/${id}/pay`, { account_id: acct.id }, key);
       delete payKeys.current[id];
       loadRuns();
       if (financeOk) api.get<any>("/cash/summary").then(setCash).catch(loadFailed("the cash summary"));
+      // QA 21 Dec 2026 (M1): without balances there was no warning at all. The server says when the
+      // pay took the account below zero; say so, without the amount (that's finance data).
+      if (res?.overdrawn && !hasBal) await alertDialog(`Marked paid. ${picked} is now below zero. Let whoever handles the money know, so they can top it up.`, "Account below zero");
     } catch (e: any) { await alertDialog(`Could not mark paid: ${e.message}`); } finally { payingRef.current = false; setPayingId(null); }
   }
   // A draft is a preview: Confirm pay makes it final (and payable), Discard throws it away.

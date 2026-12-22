@@ -2373,6 +2373,15 @@ async def _resolve_sale(db, org_id: str, sale, current=None) -> tuple[dict, list
         })
     tax = sale_tax_added(sale, lines)
     gift = await sale_gift_card_paid(db, sale.id)
+    # QA 21 Dec 2026 (M6): a refunded sale printed "Paid · Thank you!". It says what went back, in
+    # the words the till's Recent sales uses (same figure: till returns, gift card, card reader).
+    status = "Paid" if sale.paid else "Not paid yet"
+    if sale.paid:
+        from backend.routers.sales import _refunded_by_sale
+        back = (await _refunded_by_sale(db, [sale.id])).get(sale.id, 0.0)
+        if back > 0:
+            status = (f"Refunded {sym}{_money(back)}" if back >= float(sale.total or 0) - 0.005
+                      else f"Partly refunded · {sym}{_money(back)}")
     table = _table_block(["#", "Description", "Qty", "Amount"],
                          [[r["{Row Number}"], r["{Product Name}"], r["{Product Qty}"], r["{Product Amount}"]]
                           for r in rows])
@@ -2394,7 +2403,7 @@ async def _resolve_sale(db, org_id: str, sale, current=None) -> tuple[dict, list
         "{Subtotal}": _money(subtotal), "{Tax Value}": _money(tax),
         "{Total Discount}": _money(sale.discount or 0), "{Total Amount}": _money(sale.total or 0),
         "{Order Total}": _money(sale.total or 0), "{Gift Card}": _money(gift),
-        "{Payment Status}": "Paid" if sale.paid else "Not paid yet",
+        "{Payment Status}": status,
         "{Company Note}": (getattr(org, "company_note", None) if org else None) or "",
         # fields the standard receipt layout shares with job documents
         "{Company Logo}": _Html(f'<img src="{_esc(org.logo_data)}" alt="{_esc(org.name)}" style="max-height:64px;max-width:220px;object-fit:contain;" />') if org and getattr(org, "logo_data", None) else "",
