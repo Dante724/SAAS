@@ -1,6 +1,8 @@
 import SkeletonRows from "../../components/SkeletonRows";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
+import Dialog from "../../components/Dialog";
+import Drawer from "../../components/Drawer";
 import { useEffect, useState, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import Shell, { M } from "../../components/Shell";
@@ -836,9 +838,12 @@ export default function InventoryHub() {
       </div>
 
       {labelDlg && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-primary/40" role="presentation" onClick={() => setLabelDlg(false)}>
-          <div className="bg-white rounded-2xl shadow-drawer w-[380px] max-w-full p-5" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between mb-3"><h3 className="text-base font-semibold text-ink-primary">Print labels</h3><button aria-label="Close" onClick={() => setLabelDlg(false)} className="w-7 h-7 rounded-lg hover:bg-slate-100 grid place-items-center text-ink-tertiary"><M n="close" c="text-base" /></button></div>
+        <Dialog title="Print labels" onClose={() => setLabelDlg(false)} size="sm" z={50}
+          footer={<>
+            <button onClick={printLabels} disabled={!labelTplId} className={buttonClass("primary", "md")}><M n="print" c="text-[15px]" /> Print {labelSelCount * labelCopies} label{labelSelCount * labelCopies === 1 ? "" : "s"}</button>
+            <button onClick={() => setLabelDlg(false)} className={buttonClass("secondary", "md")}>Cancel</button>
+          </>}>
+          <div>
             <p className="text-xs text-ink-tertiary mb-3">{labelSelCount} {labelMode === "asset" ? "asset" : "product"}{labelSelCount === 1 ? "" : "s"} selected. Each prints at the template's exact label size.</p>
             <label className="block text-xs font-semibold text-ink-tertiary mb-1">Label template</label>
             <TeklySelect value={labelTplId} onChange={(e) => setLabelTplId(e.target.value)} className="w-full glass-input rounded-xl px-3 py-2 text-xs mb-3">
@@ -846,14 +851,10 @@ export default function InventoryHub() {
               {labelTpls.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
             </TeklySelect>
             <label className="block text-xs font-semibold text-ink-tertiary mb-1">Copies each</label>
-            <input type="number" min={1} max={500} value={labelCopies} onChange={(e) => setLabelCopies(Math.max(1, +e.target.value || 1))} className="w-full glass-input rounded-xl px-3 py-2 text-xs mb-4" />
-            {labelErr && <div role="alert" className="mb-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{labelErr}</div>}
-            <div className="flex items-center gap-2">
-              <button onClick={printLabels} disabled={!labelTplId} className={buttonClass("primary", "md")}><M n="print" c="text-[15px]" /> Print {labelSelCount * labelCopies} label{labelSelCount * labelCopies === 1 ? "" : "s"}</button>
-              <button onClick={() => setLabelDlg(false)} className="h-9 px-3.5 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50">Cancel</button>
-            </div>
+            <input type="number" min={1} max={500} value={labelCopies} onChange={(e) => setLabelCopies(Math.max(1, +e.target.value || 1))} className="w-full glass-input rounded-xl px-3 py-2 text-xs" />
+            {labelErr && <div role="alert" className="mt-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{labelErr}</div>}
           </div>
-        </div>
+        </Dialog>
       )}
       {newPo && <NewPODrawer products={products || []} onClose={() => setNewPo(false)} onCreated={() => { setNewPo(false); api.get<{ items: PO[] }>("/inventory/po").then((r) => setPos(r.items || [])).catch(loadFailed("purchase orders")); }} />}
       {poOpen && <PODrawer poId={poOpen} onClose={() => setPoOpen(null)} onChanged={() => { api.get<{ items: PO[] }>("/inventory/po").then((r) => setPos(r.items || [])).catch(loadFailed("purchase orders")); loadProducts(); }} />}
@@ -947,14 +948,11 @@ function ActionModal({ kind, products, preselected, onClose, onDone }:
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={onClose} />
-      <div className="relative w-[520px] max-w-full bg-white h-full shadow-drawer flex flex-col">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
-          <h2 className="text-base font-semibold text-ink-primary">{title}</h2>
-          <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button>
-        </div>
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+    <Drawer title={title} label={title} onClose={onClose}
+      footer={<>
+          <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : title.replace("New ", "Create ")}</button>
+          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
+      </>}>
           {err && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
           {kind === "transfer" ? (
             <div className="grid grid-cols-2 gap-3">
@@ -997,13 +995,7 @@ function ActionModal({ kind, products, preselected, onClose, onDone }:
           </div>
           <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Note</label>
             <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} className="w-full glass-input rounded-xl px-3 py-2 text-xs" /></div>
-        </div>
-        <div className="px-5 py-4 border-t border-slate-200 flex items-center gap-2">
-          <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : title.replace("New ", "Create ")}</button>
-          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
-        </div>
-      </div>
-    </div>
+    </Drawer>
   );
 }
 
@@ -1041,11 +1033,10 @@ function ConversionModal({ onClose, onDone }: { onClose: () => void; onDone: () 
   const fld = "w-full glass-input rounded-xl px-3 py-2 text-xs";
   const lbl = "block text-xs font-semibold text-ink-tertiary mb-1";
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={onClose} />
-      <div className="relative w-[520px] max-w-full bg-white h-full shadow-drawer flex flex-col">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200"><h2 className="text-base font-semibold text-ink-primary">Convert asset → product</h2><button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button></div>
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+    <Drawer title="Convert asset → product" label="Convert asset → product" onClose={onClose}
+      footer={<>
+        <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Converting…" : "Convert"}</button><button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
+      </>}>
           {err && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
           <div><label className={lbl}>Asset to convert</label>
             <TeklySelect value={deviceId} onChange={(e) => setDeviceId(e.target.value)} className={fld}><option value="">Select {term.asset.toLowerCase()}…</option>{assets.map((a) => <option key={a.id} value={a.id}>{[a.brand, a.model].filter(Boolean).join(" ") || term.asset}{a.serial ? ` · ${a.serial}` : ""}</option>)}</TeklySelect></div>
@@ -1061,10 +1052,7 @@ function ConversionModal({ onClose, onDone }: { onClose: () => void; onDone: () 
           <label className="flex items-center gap-2 text-xs font-medium text-ink-secondary"><input type="checkbox" checked={stockUnit} onChange={(e) => setStockUnit(e.target.checked)} className="accent-primary" />Also create a stock unit at a location</label>
           {stockUnit && <div><label className={lbl}>Location</label><TeklySelect value={locId} onChange={(e) => setLocId(e.target.value)} className={fld}>{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>}
           <div><label className={lbl}>Note</label><textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} className={fld} /></div>
-        </div>
-        <div className="px-5 py-4 border-t border-slate-200 flex items-center gap-2"><button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Converting…" : "Convert"}</button><button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button></div>
-      </div>
-    </div>
+    </Drawer>
   );
 }
 
@@ -1161,16 +1149,21 @@ export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCr
     } catch (e: any) { setMsg(e.message || "Could not create POs"); } finally { setBusy(false); }
   }
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={onClose} />
-      <div className="relative w-[560px] max-w-full bg-white h-full shadow-drawer flex flex-col">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200"><h2 className="text-base font-semibold text-ink-primary">Reorder</h2><button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button></div>
-        <div className="px-5 pt-3 flex gap-1.5">
+    <Drawer title="Reorder" label="Reorder" onClose={onClose} flush
+      tabs={<div className="pt-3 flex gap-1.5">
           {(["forecast", "min"] as const).map((m) => (
             <button key={m} onClick={() => setMode(m)} className={`px-3 py-1 rounded-lg text-xs ${mode === m ? "bg-blue-50 text-primary font-semibold" : "text-ink-secondary hover:text-ink-primary font-semibold"}`}>{m === "forecast" ? "Velocity forecast" : "Reorder list"}</button>
           ))}
-        </div>
-        <div data-testid="reorder-body" className="flex-1 overflow-y-auto p-5">
+      </div>}
+      footer={<>
+          <div className="flex gap-2">
+            {mode === "min" && <button onClick={makeDrafts} disabled={busy || denied || !canPO || !loc || drafts === 0} title={!canPO ? needsPermission(CREATE_POS) : undefined} className={buttonClass("primary", "md")}>{busy ? "Making…" : makeDraftLabel(drafts)}</button>}
+            {mode === "forecast" && <button onClick={createPOs} disabled={busy || denied || chosen.length === 0} title={denied ? needsPermission(MANAGE_INVENTORY) : undefined} className={buttonClass("primary", "md")}>{busy ? "Creating…" : poCount ? `Create draft POs (${poCount})` : "Create draft POs"}</button>}
+            <button onClick={onClose} className={buttonClass("secondary", "md")}>Close</button>
+          </div>
+          <span data-testid="reorder-msg" className="ml-auto text-xs text-ink-tertiary text-right">{mode === "min" ? (listMsg || (!canPO && !denied ? needsPermission(CREATE_POS) : "Drafts are never sent. You send them from the purchase order.")) : msg || (mode === "forecast" && noSupplier ? `${noSupplier} greyed out: no default supplier yet.` : "")}</span>
+      </>}>
+        <div data-testid="reorder-body" className="p-5">
           {mode === "min" ? (
             <>
               {locs && locs.length > 1 && (
@@ -1250,16 +1243,7 @@ export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCr
             </>
           )}
         </div>
-        <div className="px-5 py-4 border-t border-slate-200 flex items-center gap-3">
-          <div className="flex gap-2">
-            {mode === "min" && <button onClick={makeDrafts} disabled={busy || denied || !canPO || !loc || drafts === 0} title={!canPO ? needsPermission(CREATE_POS) : undefined} className={buttonClass("primary", "md")}>{busy ? "Making…" : makeDraftLabel(drafts)}</button>}
-            {mode === "forecast" && <button onClick={createPOs} disabled={busy || denied || chosen.length === 0} title={denied ? needsPermission(MANAGE_INVENTORY) : undefined} className={buttonClass("primary", "md")}>{busy ? "Creating…" : poCount ? `Create draft POs (${poCount})` : "Create draft POs"}</button>}
-            <button onClick={onClose} className={buttonClass("secondary", "md")}>Close</button>
-          </div>
-          <span data-testid="reorder-msg" className="ml-auto text-xs text-ink-tertiary text-right">{mode === "min" ? (listMsg || (!canPO && !denied ? needsPermission(CREATE_POS) : "Drafts are never sent. You send them from the purchase order.")) : msg || (mode === "forecast" && noSupplier ? `${noSupplier} greyed out: no default supplier yet.` : "")}</span>
-        </div>
-      </div>
-    </div>
+    </Drawer>
   );
 }
 
@@ -1396,14 +1380,13 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
   const newCount = review?.filter((r) => !r.chosen || r.chosen === "__new__").length || 0;
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={onClose} />
-      <div className="relative w-[680px] max-w-full bg-white h-full shadow-drawer flex flex-col">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
-          <h2 className="text-base font-semibold text-ink-primary">{review ? "Review stock posting" : "New stock posting"}</h2>
-          <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button>
-        </div>
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+    <Drawer title={review ? "Review stock posting" : "New stock posting"} label={review ? "Review stock posting" : "New stock posting"} onClose={onClose}
+      footer={<>
+          {!review
+            ? <button onClick={doPreview} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Matching…" : "Review and match"}</button>
+            : <button onClick={doCommit} disabled={busy || (!genSerials && needSerials.length > 0) || badSerials.length > 0} title={needSerials.length && !genSerials ? "Enter a serial for each unit first" : undefined} className="h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold disabled:opacity-60">{busy ? "Posting…" : "Post stock"}</button>}
+          <button onClick={review ? backToEdit : onClose} className={buttonClass("secondary", "md")}>{review ? "Back" : "Cancel"}</button>
+      </>}>
           {err && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
           {info && <div className="rounded-lg bg-blue-50 border border-blue-200 text-primary text-xs px-3 py-2">{info}</div>}
           <div className="grid grid-cols-2 gap-3">
@@ -1523,15 +1506,7 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
               ); })}
             </div>
           </>)}
-        </div>
-        <div className="px-5 py-4 border-t border-slate-200 flex items-center gap-2">
-          {!review
-            ? <button onClick={doPreview} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Matching…" : "Review and match"}</button>
-            : <button onClick={doCommit} disabled={busy || (!genSerials && needSerials.length > 0) || badSerials.length > 0} title={needSerials.length && !genSerials ? "Enter a serial for each unit first" : undefined} className="h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold disabled:opacity-60">{busy ? "Posting…" : "Post stock"}</button>}
-          <button onClick={review ? backToEdit : onClose} className={buttonClass("secondary", "md")}>{review ? "Back" : "Cancel"}</button>
-        </div>
-      </div>
-    </div>
+    </Drawer>
   );
 }
 
@@ -1555,11 +1530,10 @@ function BulkAdjustModal({ items, onClose, onDone }: { items: Product[]; onClose
     catch (e: any) { setErr(e.message || "Could not adjust"); setBusy(false); }
   }
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={onClose} />
-      <div className="relative w-[520px] max-w-full bg-white h-full shadow-drawer flex flex-col">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200"><h2 className="text-base font-semibold text-ink-primary">Adjust quantity of {items.length} product{items.length === 1 ? "" : "s"}</h2><button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button></div>
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+    <Drawer title={<>Adjust quantity of {items.length} product{items.length === 1 ? "" : "s"}</>} label="Adjust quantity" onClose={onClose}
+      footer={<>
+        <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Adjusting…" : "Apply adjustments"}</button><button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
+      </>}>
           {err && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
           <div className="grid grid-cols-2 gap-3">
             <div><label className={lbl2}>Location</label><TeklySelect value={locId} onChange={(e) => setLocId(e.target.value)} className={`${fld} w-full`}>{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>
@@ -1581,10 +1555,7 @@ function BulkAdjustModal({ items, onClose, onDone }: { items: Product[]; onClose
             ))}
           </div>
           <div><label className={lbl2}>Reason / note</label><input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Recount, correction…" className={`${fld} w-full`} /></div>
-        </div>
-        <div className="px-5 py-4 border-t border-slate-200 flex items-center gap-2"><button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Adjusting…" : "Apply adjustments"}</button><button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button></div>
-      </div>
-    </div>
+    </Drawer>
   );
 }
 
@@ -1613,14 +1584,10 @@ function PartsToOrderModal({ onClose, onCreated }: { onClose: () => void; onCrea
     } catch (e: any) { setErr(e.message || "Could not create PO"); setBusy(""); }
   }
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={onClose} />
-      <div className="relative w-[620px] max-w-full bg-white h-full shadow-drawer flex flex-col">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
-          <div><h2 className="text-base font-semibold text-ink-primary">Products to order</h2><p className="text-xs text-ink-tertiary">What open jobs need, minus stock on hand and already on order.</p></div>
-          <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button>
-        </div>
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+    <Drawer title="Products to order" sub="What open jobs need, minus stock on hand and already on order." label="Products to order" onClose={onClose}
+      footer={<>
+        <button onClick={onClose} className={buttonClass("secondary", "md")}>Close</button>
+      </>}>
           {err && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
           {summary && (rows?.length ?? 0) > 0 && (
             <div className="flex items-center gap-4 text-xs">
@@ -1655,10 +1622,7 @@ function PartsToOrderModal({ onClose, onCreated }: { onClose: () => void; onCrea
               </table>
             </div>
           ))}
-        </div>
-        <div className="px-5 py-4 border-t border-slate-200 flex items-center"><button onClick={onClose} className={buttonClass("secondary", "md")}>Close</button></div>
-      </div>
-    </div>
+    </Drawer>
   );
 }
 

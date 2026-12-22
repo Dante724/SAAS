@@ -3,7 +3,8 @@
 // opens it for editing. The layouts are Tekly's own Smart builder presets and the templates every
 // shop is seeded with, so nothing new is stored.
 import { useEffect, useState } from "react";
-import { FilePlus2, X } from "lucide-react";
+import { FilePlus2 } from "lucide-react";
+import Dialog from "../../../components/Dialog";
 import { buttonClass } from "../../../components/Button";
 import { proposeFix } from "./autoFix";
 import { staticReasons } from "./templateHtml";
@@ -99,16 +100,8 @@ export default function LayoutGallery({ api, templates, onCreated, onBlank, onCl
   }
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center p-6" role="dialog" aria-modal="true" aria-label="Start from a layout">
-      <div className="absolute inset-0 bg-ink-primary/40" onClick={onClose} aria-hidden="true" />
-      <div className="relative w-full max-w-4xl max-h-full overflow-y-auto bg-white rounded-2xl border border-slate-200 shadow-clay-drawer p-6">
-        <div className="flex items-start gap-3 mb-4">
-          <div className="flex-1">
-            <h2 className="text-title font-semibold text-ink-primary">Start from a layout</h2>
-            <p className="text-xs text-ink-tertiary">Shown with your shop's logo and a recent job. Pick one, then change anything you like.</p>
-          </div>
-          <button type="button" onClick={onClose} aria-label="Close" className="w-8 h-8 rounded-lg grid place-items-center text-ink-tertiary hover:bg-slate-100"><X size={16} /></button>
-        </div>
+    <Dialog size="lg" title="Start from a layout" sub="Shown with your shop's logo and a recent job. Pick one, then change anything you like." onClose={onClose}>
+      <div>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
           {layouts === null && <div className="col-span-full py-10 text-center text-xs text-ink-tertiary">Loading layouts…</div>}
           {(layouts || []).map((l) => (
@@ -136,6 +129,6 @@ export default function LayoutGallery({ api, templates, onCreated, onBlank, onCl
         </div>
         {err && <p className="mt-2 text-xs text-rose-700" role="alert">{err}</p>}
       </div>
-    </div>
+    </Dialog>
   );
 }

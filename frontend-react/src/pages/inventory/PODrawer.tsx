@@ -1,6 +1,7 @@
 import { humanize } from "../../lib/humanize";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
+import Drawer from "../../components/Drawer";
 import { Fragment, useEffect, useState } from "react";
 import { M } from "../../components/Shell";
 import { api, openAuthedDoc } from "../../api/client";
@@ -273,9 +274,8 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
   };
 
   return (
-    <div className="fixed inset-0 flex justify-end" style={{ zIndex: 50 }}>
-      <div className="absolute inset-0 bg-ink-primary/35" aria-hidden="true" onClick={onClose} />
-      <div className="relative h-full w-full max-w-[720px] bg-raised shadow-clay-card flex flex-col border-l border-slate-200/90">
+    <Drawer label={po?.po_number ? `Purchase order ${po.po_number}` : "Purchase order"} onClose={onClose} size="lg"
+      header={<>
         {/* header */}
         <div className="px-6 pt-5 pb-3 border-b border-slate-100 flex items-start justify-between">
           <div className="flex items-center gap-2.5">
@@ -342,8 +342,38 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
             <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-full grid place-items-center text-ink-tertiary hover:text-ink-primary hover:bg-slate-100"><M n="close" c="text-lg" /></button>
           </div>
         </div>
-
-        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
+      </>}
+      footer={po && (editing || canReceive || received || st === "cancelled" || st === "canceled") ? <>
+        {/* edit action bar */}
+        {editing && (<>
+            <button onClick={saveEdit} disabled={busy} className={buttonClass("primary", "md")}><M n="check" c="text-sm" />{busy ? "Saving…" : "Save changes"}</button>
+            <button onClick={() => { setEditing(false); setEd(null); }} className="h-9 px-3.5 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50">Cancel</button>
+        </>)}
+        {/* receive action bar */}
+        {canReceive && !editing && (<>
+            <div className="flex items-center gap-2">
+              <button onClick={() => receive(false)} disabled={busy || toReceive === 0}
+                className="h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:bg-primary-container disabled:opacity-50 flex items-center gap-1.5">
+                <M n="inventory" c="text-sm" />{busy ? "Receiving…" : `Receive ${toReceive || ""}`.trim()}
+              </button>
+              <button onClick={() => receive(true)} disabled={busy}
+                className="h-9 px-3.5 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50 disabled:opacity-50 flex items-center gap-1.5">
+                <M n="done_all" c="text-sm" />Receive all
+              </button>
+            </div>
+            <div className="ml-auto flex items-center gap-3">
+              <span className="text-xs text-ink-tertiary">{outstanding} outstanding · receiving {toReceive}</span>
+              {/* 144ar — freight billed with THIS delivery, capitalised into these units' cost */}
+              <label className="flex items-center gap-2 text-xs text-ink-secondary" title="Shipping billed with this delivery is added to the cost of the products received now">
+                <span className="flex items-center gap-1"><M n="local_shipping" c="text-sm text-ink-tertiary" />Shipping on this delivery</span>
+                <input type="number" min={0} value={shipFreight} onChange={(e) => setShipFreight(e.target.value)}
+                  placeholder="0.00" className="glass-input rounded-xl px-3 py-2 w-28 text-right tabular-nums text-xs" />
+              </label>
+            </div>
+        </>)}
+        {po && received && <div className="text-xs text-emerald-700 font-semibold flex items-center gap-1.5"><M n="check_circle" c="text-sm" />Fully received {d(po.received_at)}. Stock added to inventory.</div>}
+        {po && (st === "cancelled" || st === "canceled") && <div className="text-xs text-rose-600 font-semibold flex items-center gap-1.5"><M n="cancel" c="text-sm" />This purchase order was cancelled.</div>}
+      </> : undefined}>
           {!po ? <div className="text-sm text-ink-tertiary">Loading…</div> : editing && ed ? (
             /* ── EDIT MODE (PATCH /po) ── */
             <div className="space-y-4">
@@ -592,44 +622,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
 
             {po.notes && <div className="text-xs text-ink-secondary"><span className="font-semibold text-ink-tertiary text-xs block mb-0.5">Notes</span>{po.notes}</div>}
           </>}
-        </div>
-
-        {/* edit action bar */}
-        {po && editing && (
-          <div className="px-6 py-3 border-t border-slate-100 flex items-center gap-2 bg-raised">
-            <button onClick={saveEdit} disabled={busy} className={buttonClass("primary", "md")}><M n="check" c="text-sm" />{busy ? "Saving…" : "Save changes"}</button>
-            <button onClick={() => { setEditing(false); setEd(null); }} className="h-9 px-3.5 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50">Cancel</button>
-          </div>
-        )}
-        {/* receive action bar */}
-        {po && canReceive && !editing && (
-          <div className="px-6 py-3 border-t border-slate-100 flex items-center gap-3 bg-raised">
-            <div className="flex items-center gap-2">
-              <button onClick={() => receive(false)} disabled={busy || toReceive === 0}
-                className="h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:bg-primary-container disabled:opacity-50 flex items-center gap-1.5">
-                <M n="inventory" c="text-sm" />{busy ? "Receiving…" : `Receive ${toReceive || ""}`.trim()}
-              </button>
-              <button onClick={() => receive(true)} disabled={busy}
-                className="h-9 px-3.5 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50 disabled:opacity-50 flex items-center gap-1.5">
-                <M n="done_all" c="text-sm" />Receive all
-              </button>
-            </div>
-            <div className="ml-auto flex items-center gap-3">
-              <span className="text-xs text-ink-tertiary">{outstanding} outstanding · receiving {toReceive}</span>
-              {/* 144ar — freight billed with THIS delivery, capitalised into these units' cost */}
-              <label className="flex items-center gap-2 text-xs text-ink-secondary" title="Shipping billed with this delivery is added to the cost of the products received now">
-                <span className="flex items-center gap-1"><M n="local_shipping" c="text-sm text-ink-tertiary" />Shipping on this delivery</span>
-                <input type="number" min={0} value={shipFreight} onChange={(e) => setShipFreight(e.target.value)}
-                  placeholder="0.00" className="glass-input rounded-xl px-3 py-2 w-28 text-right tabular-nums text-xs" />
-              </label>
-            </div>
-          </div>
-        )}
-        {po && received && <div className="px-6 py-3 border-t border-slate-100 text-xs text-emerald-700 font-semibold flex items-center gap-1.5"><M n="check_circle" c="text-sm" />Fully received {d(po.received_at)}. Stock added to inventory.</div>}
-        {po && (st === "cancelled" || st === "canceled") && <div className="px-6 py-3 border-t border-slate-100 text-xs text-rose-600 font-semibold flex items-center gap-1.5"><M n="cancel" c="text-sm" />This purchase order was cancelled.</div>}
-
         {toast && <div className="absolute bottom-16 left-1/2 -translate-x-1/2 bg-ink-primary text-white text-xs font-semibold h-9 px-3.5 rounded-xl shadow-clay-card">{toast}</div>}
-      </div>
-    </div>
+    </Drawer>
   );
 }

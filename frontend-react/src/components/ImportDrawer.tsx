@@ -7,6 +7,7 @@ import TeklySelect from "./TeklySelect";
 import { loadFailed } from "../lib/notice";
 import { api, downloadAuthed } from "../api/client";
 import { M } from "./Shell";
+import Drawer from "./Drawer";
 import { toXlsx } from "../lib/sheet";
 import {
   countBy, errorsSheet, KIND_NOUN, missingRequired, sampleValues,
@@ -118,12 +119,8 @@ export default function ImportDrawer({ kind, onClose, onDone }: { kind: ImportKi
   const stepIdx = step === "done" ? 3 : STEPS.findIndex(([s]) => s === step);
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true" aria-label={`Import ${many}`}>
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={busy ? undefined : onClose} />
-      <div className="relative w-[760px] max-w-full bg-white h-full shadow-drawer flex flex-col">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
-          <div>
-            <h2 className="font-bold text-ink-primary">Import {many}</h2>
+    <Drawer size="lg" label={`Import ${many}`} title={`Import ${many}`} onClose={busy ? () => {} : onClose}
+      sub={
             <ol className="flex items-center gap-2 mt-1 text-xs font-semibold">
               {STEPS.map(([s, label], i) => (
                 <li key={s} className={`flex items-center gap-1 ${i <= stepIdx ? "text-primary" : "text-ink-tertiary"}`}>
@@ -132,11 +129,23 @@ export default function ImportDrawer({ kind, onClose, onDone }: { kind: ImportKi
                 </li>
               ))}
             </ol>
-          </div>
-          <button aria-label="Close" onClick={onClose} disabled={busy} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button>
-        </div>
-
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+      }
+      footer={<>
+          {step === "columns" && <>
+            <button onClick={check} disabled={busy || Object.keys(mapping).length === 0} className={btnPrimary}><M n="fact_check" c="text-sm" />{busy ? "Checking…" : "Check rows"}</button>
+            <button onClick={() => { setStep("start"); setParsed(null); }} disabled={busy} className={btnGhost}>Choose another file</button>
+          </>}
+          {step === "review" && <>
+            <button onClick={commit} disabled={busy || toSave === 0} className={btnPrimary}><M n="upload" c="text-sm" />{busy ? "Importing…" : `Import ${toSave} ${toSave === 1 ? one : many}`}</button>
+            <button onClick={() => setStep("columns")} disabled={busy} className={btnGhost}>Back to columns</button>
+            {counts.error > 0 && toSave > 0 && <span className="text-xs text-ink-tertiary">Rows to fix are skipped.</span>}
+          </>}
+          {step === "done" && <>
+            <button onClick={onClose} className={btnPrimary}>Done</button>
+            {result?.batch_id && <button onClick={() => undo(result.batch_id!)} disabled={busy} className={btnGhost}><M n="undo" c="text-sm" />Undo import</button>}
+          </>}
+          {step === "start" && <button onClick={onClose} className={btnGhost}>Cancel</button>}
+      </>}>
           {err && <div role="alert" className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
 
           {step === "start" && (<>
@@ -252,25 +261,6 @@ export default function ImportDrawer({ kind, onClose, onDone }: { kind: ImportKi
               {shown.length > 500 && <p className="text-xs text-ink-tertiary px-3 py-2 border-t border-slate-100">Showing the first 500 of {shown.length}. Download the rows to fix to see all problems.</p>}
             </div>
           </>)}
-        </div>
-
-        <div className="px-5 py-4 border-t border-slate-200 flex flex-wrap items-center gap-2">
-          {step === "columns" && <>
-            <button onClick={check} disabled={busy || Object.keys(mapping).length === 0} className={btnPrimary}><M n="fact_check" c="text-sm" />{busy ? "Checking…" : "Check rows"}</button>
-            <button onClick={() => { setStep("start"); setParsed(null); }} disabled={busy} className={btnGhost}>Choose another file</button>
-          </>}
-          {step === "review" && <>
-            <button onClick={commit} disabled={busy || toSave === 0} className={btnPrimary}><M n="upload" c="text-sm" />{busy ? "Importing…" : `Import ${toSave} ${toSave === 1 ? one : many}`}</button>
-            <button onClick={() => setStep("columns")} disabled={busy} className={btnGhost}>Back to columns</button>
-            {counts.error > 0 && toSave > 0 && <span className="text-xs text-ink-tertiary">Rows to fix are skipped.</span>}
-          </>}
-          {step === "done" && <>
-            <button onClick={onClose} className={btnPrimary}>Done</button>
-            {result?.batch_id && <button onClick={() => undo(result.batch_id!)} disabled={busy} className={btnGhost}><M n="undo" c="text-sm" />Undo import</button>}
-          </>}
-          {step === "start" && <button onClick={onClose} className={btnGhost}>Cancel</button>}
-        </div>
-      </div>
-    </div>
+    </Drawer>
   );
 }

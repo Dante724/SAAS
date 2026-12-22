@@ -45,7 +45,7 @@ describe("managerApprovalDialog", () => {
     expect(q.get("action")).toBe("sale.discount");
     expect(q.get("pct")).toBe("30");
     await within(dlg).findByRole("option", { name: "Maya Manager" });
-    const buttons = within(dlg).getAllByRole("button").filter((b) => !b.hidden);
+    const buttons = within(dlg).getAllByRole("button").filter((b) => !b.hidden && b.getAttribute("aria-label") !== "Close");   // the header X aside
     expect(buttons.map((b) => b.textContent)).toEqual(["Approve", "Cancel"]);   // main action on the left
     const pin = within(dlg).getByLabelText("Their PIN");
     expect(pin).toHaveAttribute("type", "password");

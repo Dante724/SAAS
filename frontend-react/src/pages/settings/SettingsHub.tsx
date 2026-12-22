@@ -7,6 +7,7 @@ import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import Shell, { M } from "../../components/Shell";
 import EmptyState from "../../components/EmptyState";
+import Drawer from "../../components/Drawer";
 import DateField from "../../components/DateField";
 import { api } from "../../api/client";
 import type { FormKey } from "../../components/FormCustomizer";
@@ -858,17 +859,11 @@ function NotifRuleDrawer({ module, internal, recordType, forceReminder, rule, te
     : (EXTERNAL_MODULES.concat(INTERNAL_MODULES).find((m) => m.key === module)?.label || module);
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={onClose} />
-      <div className="relative w-[440px] max-w-full bg-white h-full shadow-drawer flex flex-col">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
-          <div>
-            <span className="text-xs font-bold text-primary block">{scopeLabel} · {modLabel}</span>
-            <h2 className="font-bold text-ink-primary">{rule?.id ? "Edit notification" : isReminder ? "New reminder" : "New notification"}</h2>
-          </div>
-          <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button>
-        </div>
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+    <Drawer size="sm" label={rule?.id ? "Edit notification" : isReminder ? "New reminder" : "New notification"} title={rule?.id ? "Edit notification" : isReminder ? "New reminder" : "New notification"} sub={`${scopeLabel} · ${modLabel}`} onClose={onClose}
+      footer={<>
+          <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Save"}</button>
+          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
+      </>}>
           {err && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
           {!isReminder && (
             <div><label className={lbl}>Event</label>
@@ -927,13 +922,7 @@ function NotifRuleDrawer({ module, internal, recordType, forceReminder, rule, te
           <ToggleRow label="Only send during working hours" on={f.working_hours_only} onToggle={() => set("working_hours_only", !f.working_hours_only)} />
           {!internal && <ToggleRow label="Try the customer's latest chat first" on={f.chat_first} onToggle={() => set("chat_first", !f.chat_first)} />}
           <ToggleRow label="Active" on={f.active} onToggle={() => set("active", !f.active)} />
-        </div>
-        <div className="px-5 py-4 border-t border-slate-200 flex items-center gap-2">
-          <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Save"}</button>
-          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
-        </div>
-      </div>
-    </div>
+    </Drawer>
   );
 }
 
@@ -1079,14 +1068,13 @@ function NotifTemplateDrawer({ tpl, module, onClose, onSaved }: {
     } catch (e: any) { setErr(e?.message || "Could not save"); setBusy(false); }
   }
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={onClose} />
-      <div className="relative w-[720px] max-w-full bg-white h-full shadow-drawer flex flex-col">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
-          <h2 className="font-bold text-ink-primary">{tpl?.id ? "Edit template" : "New template"}</h2>
-          <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button>
-        </div>
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+    <Drawer size="lg" label={tpl?.id ? "Edit template" : "New template"} title={tpl?.id ? "Edit template" : "New template"} onClose={onClose}
+      footer={<>
+          <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Save"}</button>
+          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
+          <button onClick={sendTest} className={buttonClass("secondary", "md", "ml-auto")}>Send test</button>
+          {testMsg && <span className="text-xs text-emerald-600 font-medium">{testMsg}</span>}
+      </>}>
           {err && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
           {/* Type: SMS vs Email — the editor changes with it */}
           <div><label className={lbl}>Type</label>
@@ -1119,15 +1107,7 @@ function NotifTemplateDrawer({ tpl, module, onClose, onSaved }: {
             {!isEmail && <CharCounter text={String(f.body_template ?? "")} sms />}
           </div>
           <ToggleRow label="Active" on={f.active} onToggle={() => set("active", !f.active)} />
-        </div>
-        <div className="px-5 py-4 border-t border-slate-200 flex items-center gap-2">
-          <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Save"}</button>
-          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
-          <button onClick={sendTest} className={buttonClass("secondary", "md", "ml-auto")}>Send test</button>
-          {testMsg && <span className="text-xs text-emerald-600 font-medium">{testMsg}</span>}
-        </div>
-      </div>
-    </div>
+    </Drawer>
   );
 }
 
@@ -1387,18 +1367,17 @@ function CredDrawer({ provider, status, onClose, onSaved }: {
     catch (e: any) { setErr(e.message || "Failed"); } finally { setBusy(false); }
   }
   return createPortal(
-    <div className="fixed inset-0 z-[90] flex justify-end" onMouseDown={onClose}>
-      <div className="absolute inset-0 bg-black/30" />
-      <div className="relative w-full max-w-md bg-white h-full shadow-drawer flex flex-col animate-[slideIn_.15s_ease]" onMouseDown={(e) => e.stopPropagation()}>
-        <style>{`@keyframes slideIn{from{transform:translateX(24px);opacity:.6}to{transform:none;opacity:1}}`}</style>
-        <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
-          <div>
-            <h3 className="text-sm font-bold text-ink-primary">{label[provider] || provider} keys</h3>
-            <p className="text-xs text-ink-tertiary mt-0.5">These keys are used only by your shop — never shared with other companies.</p>
+    <Drawer z={90} size="sm" label={`${label[provider] || provider} keys`} title={`${label[provider] || provider} keys`} sub="These keys are used only by your shop — never shared with other companies." onClose={onClose} flush
+      footer={<div className="w-full flex items-center justify-between">
+          <div className="flex gap-2">
+            <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Save keys"}</button>
+            <button onClick={onClose} className="px-3 py-2 rounded-lg text-xs font-semibold text-ink-secondary hover:bg-slate-100">Cancel</button>
           </div>
-          <button aria-label="Close" onClick={onClose} className="w-8 h-8 grid place-items-center rounded-lg hover:bg-slate-100"><M n="close" /></button>
-        </div>
-        <div className="flex-1 overflow-y-auto p-5 space-y-3">
+          {status?.source === "org" || status?.source === "unreadable"
+            ? <button onClick={clearKeys} disabled={busy} className="text-[12px] font-semibold text-rose-600 hover:underline">Remove keys</button>
+            : <span />}
+      </div>}>
+        <div className="p-5 space-y-3">
           {fields.map((f) => (
             <div key={f.key}>
               <label className="block text-xs font-semibold text-ink-tertiary mb-1">{f.label}</label>
@@ -1412,17 +1391,7 @@ function CredDrawer({ provider, status, onClose, onSaved }: {
           ))}
           {err && <div className="text-xs text-rose-600">{err}</div>}
         </div>
-        <div className="px-5 py-3 border-t border-slate-100 flex items-center justify-between">
-          <div className="flex gap-2">
-            <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Save keys"}</button>
-            <button onClick={onClose} className="px-3 py-2 rounded-lg text-xs font-semibold text-ink-secondary hover:bg-slate-100">Cancel</button>
-          </div>
-          {status?.source === "org" || status?.source === "unreadable"
-            ? <button onClick={clearKeys} disabled={busy} className="text-[12px] font-semibold text-rose-600 hover:underline">Remove keys</button>
-            : <span />}
-        </div>
-      </div>
-    </div>, document.body);
+    </Drawer>, document.body);
 }
 
 /* ── Webhooks → /webhooks (B15: endpoints, events, delivery log, test, secret) ── */
@@ -1499,10 +1468,8 @@ function EmployeeEditorDrawer({ emp, roles, onClose, onSaved }: { emp: any | nul
   const lblc = "block text-xs font-medium text-ink-secondary mb-1.5";
   const fld = "w-full bg-white border border-slate-200 rounded-xl px-3 py-2.5 text-sm text-ink-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/10";
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={onClose} />
-      <div className="relative w-[540px] max-w-full bg-white h-full shadow-clay-drawer flex flex-col border-l border-slate-200/90 animate-[slideIn_.3s_cubic-bezier(.16,1,.3,1)]">
-        <style>{`@keyframes slideIn{from{transform:translateX(100%)}to{transform:translateX(0)}}`}</style>
+    <Drawer size="md" label={isNew ? "Add a teammate" : (f.name || "Teammate")} onClose={onClose}
+      header={
         <div className="px-5 pt-5 pb-3">
           <div className="flex items-center gap-3">
             {isNew ? <span className="w-11 h-11 rounded-full bg-slate-100 text-ink-tertiary grid place-items-center flex-shrink-0"><M n="person_add" c="text-lg" /></span> : <Avatar name={f.name || "?"} size={44} />}
@@ -1520,7 +1487,11 @@ function EmployeeEditorDrawer({ emp, roles, onClose, onSaved }: { emp: any | nul
             ))}
           </div>
         </div>
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+      }
+      footer={<>
+          <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : isNew ? "Add teammate" : "Save"}</button>
+          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
+      </>}>
           {err && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
 
           {tab === "general" && (
@@ -1592,13 +1563,7 @@ function EmployeeEditorDrawer({ emp, roles, onClose, onSaved }: { emp: any | nul
               )}
             </div>
           )}
-        </div>
-        <div className="px-5 py-4 border-t border-slate-100 flex items-center gap-2">
-          <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : isNew ? "Add teammate" : "Save"}</button>
-          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
-        </div>
-      </div>
-    </div>
+    </Drawer>
   );
 }
 
@@ -1637,15 +1602,14 @@ function PayrollRuleDrawer({ rule, employees, statuses, onClose, onSaved }: { ru
   const fld = "glass-input w-full py-2 px-3 text-xs font-semibold text-ink-primary rounded-lg";
   const isPct = f.calc_type === "percent";
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={onClose} />
-      <div className="relative w-[520px] max-w-full bg-white h-full shadow-clay-drawer flex flex-col border-l border-slate-200/90 animate-[slideIn_.3s_cubic-bezier(.16,1,.3,1)]">
-        <style>{`@keyframes slideIn{from{transform:translateX(100%)}to{transform:translateX(0)}}`}</style>
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100">
-          <div><span className="text-xs font-bold text-primary block">Team › Payroll rules</span><h2 className="font-bold text-ink-primary">{isNew ? "New commission rule" : f.name}</h2></div>
-          <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-100 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button>
-        </div>
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+    <Drawer size="md" label={isNew ? "New commission rule" : f.name} title={isNew ? "New commission rule" : f.name} sub="Team › Payroll rules" onClose={onClose}
+      footer={<div className="w-full flex items-center justify-between gap-2">
+          <div className="flex gap-2">
+            <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : isNew ? "Add rule" : "Save"}</button>
+            <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
+          </div>
+          {!isNew ? <button onClick={del} className="px-3 py-2 rounded-lg text-xs font-bold text-rose-600 hover:bg-rose-50">Delete</button> : <span />}
+      </div>}>
           {err && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
 
           <div className="bg-white rounded-xl border border-slate-200/90 shadow-clay-card p-4 space-y-3">
@@ -1701,16 +1665,7 @@ function PayrollRuleDrawer({ rule, employees, statuses, onClose, onSaved }: { ru
               <button type="button" onClick={() => set("cancel_if_deleted", !(f.cancel_if_deleted !== false))} className={`w-10 h-6 rounded-full flex-shrink-0 relative transition-colors ${f.cancel_if_deleted !== false ? "bg-primary" : "bg-slate-300"}`}><span className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all ${f.cancel_if_deleted !== false ? "left-[18px]" : "left-0.5"}`} /></button>
             </label>
           </div>
-        </div>
-        <div className="px-5 py-4 border-t border-slate-100 flex items-center justify-between gap-2 bg-slate-50/60">
-          <div className="flex gap-2">
-            <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : isNew ? "Add rule" : "Save"}</button>
-            <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
-          </div>
-          {!isNew ? <button onClick={del} className="px-3 py-2 rounded-lg text-xs font-bold text-rose-600 hover:bg-rose-50">Delete</button> : <span />}
-        </div>
-      </div>
-    </div>
+    </Drawer>
   );
 }
 
@@ -1737,14 +1692,7 @@ function FormFieldsDrawer({ type, onClose, onChanged }: { type: any; onClose: ()
   }
   async function del(id: string) { try { await api.del(`/forms/fields/${id}`); load(); onChanged(); } catch { /* ignore */ } }
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={onClose} />
-      <div className="relative w-[480px] max-w-full bg-white h-full shadow-drawer flex flex-col">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
-          <div><h2 className="font-bold text-ink-primary">Custom fields</h2><p className="text-xs text-ink-tertiary">{type.name || type.label}</p></div>
-          <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button>
-        </div>
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+    <Drawer size="sm" label="Custom fields" title="Custom fields" sub={type.name || type.label} onClose={onClose}>
           <div className="rounded-xl border border-slate-200 divide-y divide-slate-100">
             {!fields && <div className="p-4 text-xs text-ink-tertiary">Loading…</div>}
             {fields?.length === 0 && <EmptyState size="section" icon={<M n="tune" c="text-lg" />} title="No custom fields yet." />}
@@ -1811,9 +1759,7 @@ function FormFieldsDrawer({ type, onClose, onChanged }: { type: any; onClose: ()
               </>}
             </div>
           </div>
-        </div>
-      </div>
-    </div>
+    </Drawer>
   );
 }
 
@@ -1949,14 +1895,12 @@ function EditorDrawer({ title, fields, initial, varModule, onClose, onSave, onDe
     try { await onSave(v); } catch (e: any) { setErr(e?.message || "Could not save"); setBusy(false); }
   }
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={onClose} />
-      <div className={`relative ${hasVars ? "w-[720px]" : "w-[440px]"} max-w-full bg-white h-full shadow-drawer flex flex-col`}>
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
-          <h2 className="font-bold text-ink-primary">{title}</h2>
-          <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button>
-        </div>
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+    <Drawer size={hasVars ? "lg" : "sm"} label={title} title={title} onClose={onClose}
+      footer={<>
+          <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Save"}</button>
+          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
+          {onDelete && initial?.id && <button onClick={async () => { if (await confirmDialog("Delete this item?", { danger: true, confirmLabel: "Delete" })) { await onDelete(); } }} className="ml-auto h-9 px-3.5 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 mr-auto">Delete</button>}
+      </>}>
           {err && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
           {fields.map((f) => (
             f.type === "checkbox" ? (
@@ -2004,14 +1948,7 @@ function EditorDrawer({ title, fields, initial, varModule, onClose, onSave, onDe
             </div>
             )
           ))}
-        </div>
-        <div className="px-5 py-4 border-t border-slate-200 flex items-center gap-2">
-          <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Save"}</button>
-          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
-          {onDelete && initial?.id && <button onClick={async () => { if (await confirmDialog("Delete this item?", { danger: true, confirmLabel: "Delete" })) { await onDelete(); } }} className="ml-auto h-9 px-3.5 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 mr-auto">Delete</button>}
-        </div>
-      </div>
-    </div>
+    </Drawer>
   );
 }
 
@@ -2096,7 +2033,7 @@ function StatusMultiSelect({ value, list, onChange, single, placeholder }: {
               style={{ background: smsTintBg(s?.color), border: `0.5px solid ${smsTintBorder(s?.color)}`, color: s?.color || SMS_DEFAULT_COLOR }}>
               <span className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ background: s?.color || SMS_DEFAULT_COLOR }} />
               {s?.name || key}
-              <span {...clickable((e) => { e.stopPropagation(); pick(key); })} aria-label={`Remove ${s?.name || key}`} className="w-4 h-4 grid place-items-center rounded-full hover:bg-black/5 cursor-pointer"><M n="close" c="text-[12px]" /></span>
+              <span {...clickable((e) => { e.stopPropagation(); pick(key); })} aria-label={`Remove ${s?.name || key}`} className="w-4 h-4 grid place-items-center rounded-full hover:bg-slate-200/60 cursor-pointer"><M n="close" c="text-[12px]" /></span>
             </span>
           );
         })}

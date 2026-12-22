@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import TeklySelect from "../../components/TeklySelect";
 import { M } from "../../components/Shell";
 import Tabs from "../../components/Tabs";
+import Drawer from "../../components/Drawer";
 import { api } from "../../api/client";
 import { Supplier, money } from "../inventory/types";
 import { loadFailed } from "../../lib/notice";
@@ -55,23 +56,9 @@ export default function SupplierDrawer({ supplier, onClose, onSaved }: { supplie
   const lbl = "block text-xs font-bold  text-ink-tertiary mb-1";
 
   return (
-    <div className="fixed inset-0 flex justify-end" style={{ zIndex: 50 }}>
-      <div className="absolute inset-0 bg-ink-primary/35" aria-hidden="true" onClick={onClose} />
-      <div className="relative h-full w-full max-w-[680px] bg-raised shadow-clay-card flex flex-col border-l border-slate-200/90">
-        {/* header */}
-        <div className="px-6 pt-5 border-b border-slate-100">
-          <div className="flex items-start justify-between">
-            <div>
-              <div><h2 className="font-bold text-ink-primary text-lg leading-tight">{f.name || "Supplier"}</h2>
-                <span className="text-xs text-ink-tertiary">Supplier · balance {money(led?.supplier_balance ?? f.balance ?? 0)}</span></div>
-            </div>
-            <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-full grid place-items-center text-ink-tertiary hover:text-ink-primary hover:bg-slate-100"><M n="close" c="text-lg" /></button>
-          </div>
-          <Tabs look="underline" label="Supplier sections" className="mt-4 border-b-0" value={tab} onChange={setTab}
-            tabs={[{ id: "ledger", label: "Balance & details" }, { id: "price", label: "Price list" }]} />
-        </div>
-
-        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
+    <Drawer title={f.name || "Supplier"} sub={<>Supplier · balance {money(led?.supplier_balance ?? f.balance ?? 0)}</>} label="Supplier" onClose={onClose}
+      tabs={<Tabs look="underline" label="Supplier sections" value={tab} onChange={setTab}
+        tabs={[{ id: "ledger", label: "Balance & details" }, { id: "price", label: "Price list" }]} />}>
           {tab === "ledger" && (
             <>
               <div className="grid grid-cols-2 gap-3">
@@ -128,11 +115,9 @@ export default function SupplierDrawer({ supplier, onClose, onSaved }: { supplie
           )}
 
           {tab === "price" && <PriceListTab supplierId={supplier.id} onDone={(m) => flash(m)} />}
-        </div>
 
         {toast && <div className="absolute bottom-5 left-1/2 -translate-x-1/2 bg-ink-primary text-white text-xs font-semibold px-4 py-2 rounded-lg shadow-clay-card">{toast}</div>}
-      </div>
-    </div>
+    </Drawer>
   );
 }
 

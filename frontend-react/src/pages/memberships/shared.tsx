@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
 import { createPortal } from "react-dom";
+import Dialog from "../../components/Dialog";
 import { M } from "../../components/Shell";
 import { api } from "../../api/client";
 import { useMe } from "../../context/Me";
@@ -194,13 +195,8 @@ export function SellPlanDialog({ clientId, deviceId, devices, orderId, presetPla
 
   // Portalled to <body> so it sits above whatever opened it (the payment dialog, a drawer).
   return createPortal(
-    <div className="fixed inset-0 z-[90] grid place-items-center p-4">
-      <div className="absolute inset-0 bg-ink-primary/35" aria-hidden="true" onClick={onClose} />
-      <div role="dialog" aria-label="Add a membership plan" className="relative w-full max-w-md rounded-2xl bg-white shadow-clay-card border border-slate-200/90 p-5">
-        <div className="flex items-center gap-2">
-          <div className="text-base font-semibold text-ink-primary">Add a membership plan</div>
-          <button aria-label="Close" onClick={onClose} className="ml-auto h-8 w-8 rounded-full grid place-items-center text-ink-tertiary hover:bg-slate-100"><M n="close" c="text-lg" /></button>
-        </div>
+    <Dialog z={90} size="sm" title="Add a membership plan" onClose={onClose}>
+      <div>
         {plans === null ? <p className="mt-4 text-xs text-ink-tertiary">Loading…</p>
           : plans.length === 0 ? <p className="mt-4 text-sm text-ink-secondary">No plans yet. Set one up in Catalog › Plans.</p> : (<>
           <div className="mt-4 space-y-2">
@@ -247,7 +243,7 @@ export function SellPlanDialog({ clientId, deviceId, devices, orderId, presetPla
           <p className="mt-2 text-center text-xs text-ink-tertiary">{orderId ? "Added to this job's bill." : "An invoice is created for the first payment."}</p>
         </>)}
       </div>
-    </div>,
+    </Dialog>,
     document.body,
   );
 }

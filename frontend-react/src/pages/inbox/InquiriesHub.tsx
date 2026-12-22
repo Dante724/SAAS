@@ -10,6 +10,8 @@ import WalkinsView from "./WalkinsView";
 import { callsLabel, channelLabel, deviceLine, fmt, newIdempotencyKey, sla, SRC_ICON, type Column, type Lead, type LeadType } from "./inquiries";
 import { clickableRow } from "../../lib/clickable";
 import { buttonClass } from "../../components/Button";
+import Drawer from "../../components/Drawer";
+import Dialog from "../../components/Dialog";
 import { Badge } from "../../components/Card";
 import { theadRowClass } from "../../components/Table";
 
@@ -23,11 +25,8 @@ export function TypesManager({ types, onClose, onChanged }: { types: LeadType[];
   const [err, setErr] = useState<string | null>(null);
   const act = async (fn: () => Promise<any>) => { try { setErr(null); await fn(); onChanged(); } catch (e: any) { setErr(e.message); } };
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-ink-primary/35" aria-hidden="true" onClick={onClose} />
-      <div role="dialog" aria-label="Inquiry types" className="relative bg-white rounded-2xl shadow-clay-drawer border border-slate-200 w-full max-w-md p-5 space-y-4 text-xs">
-        <div className="flex items-center justify-between"><h3 className="text-sm font-bold text-ink-primary">Inquiry types</h3>
-          <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-100 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button></div>
+    <Dialog title="Inquiry types" onClose={onClose}>
+      <div className="space-y-4 text-xs">
         <p className="text-ink-tertiary">Each type has its own respond-by time, for example Repair in 30 minutes or Sale in 2 hours.</p>
         <ul className="divide-y divide-slate-100 border border-slate-200 rounded-xl">
           {types.length === 0 && <li className="px-3"><EmptyState size="inline" title="No types yet." /></li>}
@@ -49,7 +48,7 @@ export function TypesManager({ types, onClose, onChanged }: { types: LeadType[];
         </div>
         {err && <p role="alert" className="text-rose-600 font-semibold">{err}</p>}
       </div>
-    </div>
+    </Dialog>
   );
 }
 
@@ -191,15 +190,13 @@ export default function InquiriesHub() {
         onChanged={(l, msg) => { flash(msg); if (l) setSel(l); else setSel(null); load(); }} />}
 
       {create && (
-        <div className="fixed inset-0 flex justify-end" style={{ zIndex: 55 }}>
-          <div className="absolute inset-0 bg-ink-primary/35" aria-hidden="true" onClick={() => setCreate(false)} />
-          <div role="dialog" aria-label="New inquiry" className="relative h-full w-full max-w-[460px] bg-white shadow-clay-drawer flex flex-col border-l border-slate-200/90">
-            <div className="px-6 py-5 border-b border-slate-100 flex items-center justify-between bg-slate-50/70"><h3 className="text-base font-bold text-ink-primary">New inquiry</h3><button aria-label="Close" onClick={() => setCreate(false)} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button></div>
-            <div className="flex-1 overflow-y-auto p-6"><InquiryFields value={cf} onChange={setCf} types={types} creating showSla /></div>
-            {createErr && <p role="alert" className="mx-6 mb-2 p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">{createErr}</p>}
-            <div className="p-4 border-t border-slate-100 bg-slate-50/70 flex items-center justify-start gap-2"><button onClick={createLead} disabled={saving} className={buttonClass("primary", "md")}>Log inquiry</button><button onClick={() => setCreate(false)} className="px-4 py-2 rounded-lg border border-slate-200 text-ink-secondary hover:bg-white font-semibold text-xs">Cancel</button></div>
-          </div>
-        </div>
+        <Drawer title="New inquiry" label="New inquiry" onClose={() => setCreate(false)} size="sm" z={55}
+          footer={<>
+            {createErr && <p role="alert" className="w-full p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">{createErr}</p>}
+            <button onClick={createLead} disabled={saving} className={buttonClass("primary", "md")}>Log inquiry</button><button onClick={() => setCreate(false)} className={buttonClass("secondary", "md")}>Cancel</button>
+          </>}>
+          <InquiryFields value={cf} onChange={setCf} types={types} creating showSla />
+        </Drawer>
       )}
       {showTypes && <TypesManager types={types} onClose={() => setShowTypes(false)} onChanged={loadTypes} />}
       {toast && <div role="status" className="fixed bottom-6 left-1/2 -translate-x-1/2 bg-ink-primary text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-clay-drawer z-[70]">{toast}</div>}

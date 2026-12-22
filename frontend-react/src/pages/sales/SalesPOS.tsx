@@ -9,6 +9,7 @@ import { useMe } from "../../context/Me";
 import VoidableList from "../../components/VoidableList";
 import { useClientSearch } from "../../hooks/useClientSearch";
 import NewClientDrawer from "../../components/NewClientDrawer";
+import Dialog from "../../components/Dialog";
 import { currencySymbol, money } from "../orders/types";
 import { escapeHtml, printHtmlInFrame } from "../../lib/safeHtml";
 import { autoPrintForSale } from "../../lib/autoPrint";
@@ -646,20 +647,10 @@ export default function SalesPOS() {
 
 // Several products share the scanned code: let the cashier pick the right one.
 function MatchPicker({ code, items, onPick, onClose }: { code: string; items: Match[]; onPick: (m: Match) => void; onClose: () => void }) {
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k);
-  }, [onClose]);
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Choose a product">
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={onClose} />
-      <div className="relative w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-clay-drawer">
-        <div className="flex items-start justify-between gap-3">
-          <div><div className="text-sm font-semibold text-ink-primary">Which product?</div>
-            <div className="text-xs text-ink-tertiary">{items.length} products have the code <span className="font-mono">{code}</span></div></div>
-          <button aria-label="Close" onClick={onClose} className="w-9 h-9 -mr-2 -mt-2 rounded-lg grid place-items-center text-ink-tertiary hover:text-ink-primary hover:bg-slate-100"><M n="close" c="text-lg" /></button>
-        </div>
-        <div className="mt-3 space-y-1.5 max-h-80 overflow-y-auto">
+    <Dialog size="sm" z={70} title="Which product?" label="Choose a product" onClose={onClose}
+      sub={<>{items.length} products have the code <span className="font-mono">{code}</span></>}>
+        <div className="space-y-1.5 max-h-80 overflow-y-auto">
           {items.map((m) => (
             <button key={m.id} onClick={() => onPick(m)} className="w-full text-left flex items-center gap-2.5 px-3 py-2.5 rounded-xl border border-slate-200 hover:border-primary/40 hover:bg-slate-50">
               <div className="min-w-0 flex-1"><div className="text-xs font-semibold text-ink-primary truncate">{m.name}</div>
@@ -668,8 +659,7 @@ function MatchPicker({ code, items, onPick, onClose }: { code: string; items: Ma
             </button>
           ))}
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }
 
@@ -684,10 +674,6 @@ function ReceiptSheet({ saleId, change, paid = true, onClose, onFlash }: { saleI
     api.get<Receipt>(`/sales/${saleId}/receipt`).then((r) => { setRc(r); setEmail(r.client_email || ""); setPhone(r.client_phone || ""); })
       .catch((e) => setErr(e.message || "Couldn't load the receipt"));
   }, [saleId]);
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k);
-  }, [onClose]);
 
   // The shop's receipt template (Settings › Documents you print), printed through a hidden frame —
   // no pop-up, and one click when the browser's print dialog is turned off. Without a receipt
@@ -718,16 +704,8 @@ function ReceiptSheet({ saleId, change, paid = true, onClose, onFlash }: { saleI
   const waHref = rc && digits.length >= 7 ? `https://wa.me/${digits}?text=${encodeURIComponent(rc.text)}` : null;
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Receipt">
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={onClose} />
-      <div className="relative w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-clay-drawer">
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <div className="text-sm font-semibold text-ink-primary">{isPaid ? "Sale complete" : "Sale saved · not paid"}</div>
-            <div className="text-xs text-ink-tertiary tabular-nums">{rc ? `${rc.sale_number} · ${money(rc.total)}` : err || "Loading…"}</div>
-          </div>
-          <button aria-label="Close" onClick={onClose} className="w-9 h-9 -mr-2 -mt-2 rounded-lg grid place-items-center text-ink-tertiary hover:text-ink-primary hover:bg-slate-100"><M n="close" c="text-lg" /></button>
-        </div>
+    <Dialog size="sm" z={70} title={isPaid ? "Sale complete" : "Sale saved · not paid"} label="Receipt" onClose={onClose}
+      sub={<span className="tabular-nums">{rc ? `${rc.sale_number} · ${money(rc.total)}` : err || "Loading…"}</span>}>
         {!isPaid && <div data-testid="receipt-unpaid" role="note" className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-900">Nothing was charged. Take the payment from Recent sales when the customer pays.</div>}
         {change ? <div data-testid="receipt-change" className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5 flex items-baseline justify-between"><span className="text-xs font-semibold text-emerald-900">Give change</span><span className="text-xl font-semibold tabular-nums text-emerald-900">{cash(change)}</span></div> : null}
         <div className="mt-4 text-xs font-semibold text-ink-tertiary">Give the customer a receipt</div>
@@ -745,8 +723,7 @@ function ReceiptSheet({ saleId, change, paid = true, onClose, onFlash }: { saleI
           </div>
         </div>
         <button onClick={onClose} className="mt-3 w-full h-9 rounded-xl text-xs font-semibold text-ink-secondary hover:text-ink-primary hover:bg-slate-50">No receipt</button>
-      </div>
-    </div>
+    </Dialog>
   );
 }
 
@@ -779,10 +756,6 @@ export function ReturnSheet({ saleId, accounts, onClose, onDone }: { saleId: str
       setAcct((accounts.find((a) => a.id === r.account_id) || accounts.find((a) => a.payment_option === "cash") || accounts[0])?.id || "");
     }).catch((e) => setErr(e.message || "Couldn't load the sale"));
   }, [saleId]);   // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k);
-  }, [onClose]);
 
   // The same share the server refunds: the items' part of the lines, scaled to what the sale took.
   const base = sale ? sale.lines.reduce((s, l) => s + l.total, 0) : 0;
@@ -818,16 +791,11 @@ export function ReturnSheet({ saleId, accounts, onClose, onDone }: { saleId: str
   }
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Return items">
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={onClose} />
-      <div className="relative w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-clay-drawer">
-        <div className="flex items-start justify-between gap-3">
-          <div><div className="text-sm font-semibold text-ink-primary">Return items</div>
-            <div className="text-xs text-ink-tertiary">{sale ? `Sale ${sale.sale_number} · ${cash(sale.total)}` : err || "Loading…"}</div></div>
-          <button aria-label="Close" onClick={onClose} className="w-9 h-9 -mr-2 -mt-2 rounded-lg grid place-items-center text-ink-tertiary hover:text-ink-primary hover:bg-slate-100"><M n="close" c="text-lg" /></button>
-        </div>
+    <Dialog size="sm" z={70} title="Return items" onClose={onClose}
+      sub={sale ? `Sale ${sale.sale_number} · ${cash(sale.total)}` : err || "Loading…"}
+      footer={sale ? <button onClick={submit} disabled={busy || !picked || (refund > 0 && !acct && !split)} className="w-full h-11 rounded-xl bg-primary text-white text-sm font-semibold hover:bg-primary-container disabled:opacity-50 tabular-nums">{busy ? "Returning…" : `Return and refund ${cash(refund)}`}</button> : undefined}>
         {sale && (<>
-          <div className="mt-3 space-y-1.5 max-h-64 overflow-y-auto">
+          <div className="space-y-1.5 max-h-64 overflow-y-auto">
             {sale.lines.map((l) => (
               <div key={l.id} className="flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200">
                 <div className="min-w-0 flex-1"><div className="text-xs font-semibold text-ink-primary truncate">{l.description}</div>
@@ -861,9 +829,7 @@ export function ReturnSheet({ saleId, accounts, onClose, onDone }: { saleId: str
             {gift > 0.005 && <p className="text-xs text-ink-tertiary tabular-nums">{cash(gift)} goes back onto the gift card.</p>}
             {err && <p role="alert" className="text-xs text-rose-700">{err}</p>}
           </div>
-          <button onClick={submit} disabled={busy || !picked || (refund > 0 && !acct && !split)} className="mt-3 w-full h-11 rounded-xl bg-primary text-white text-sm font-semibold hover:bg-primary-container disabled:opacity-50 tabular-nums">{busy ? "Returning…" : `Return and refund ${cash(refund)}`}</button>
         </>)}
-      </div>
-    </div>
+    </Dialog>
   );
 }

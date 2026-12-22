@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
+import Drawer from "../../components/Drawer";
 import { sectionCard } from "../../components/Section";
 import { Avatar } from "./look";
 import { M } from "../../components/Shell";
@@ -262,7 +263,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
                     <div className="relative flex-1">
                       <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-ink-tertiary"><M n="search" c="text-base" /></div>
                       <input value={q} onChange={(e) => { setQ(e.target.value); setCOpen(true); }} onFocus={() => setCOpen(true)} onClick={() => setCOpen(true)}
-                        onKeyDown={(e) => { if (e.key === "Escape") setCOpen(false); }} role="combobox" aria-expanded={cOpen} autoComplete="off"
+                        onKeyDown={(e) => { if (e.key === "Escape" && cOpen) { e.stopPropagation(); setCOpen(false); } }} role="combobox" aria-expanded={cOpen} autoComplete="off"
                         className="glass-input block w-full h-10 pl-10 pr-4 rounded-xl text-sm font-medium text-ink-primary" placeholder="Search by name, phone or email (leave empty for a walk-in)" />
                       {cOpen && (<>
                         <div className="fixed inset-0 z-[9]" aria-hidden="true" onClick={() => setCOpen(false)} />
@@ -323,7 +324,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
                         {intakePhotos.map((p) => (
                           <span key={p.id} className="relative group">
                             <AuthedImage src={p.url} alt="intake" onClick={() => setAnnoPhoto(p)} className="w-12 h-12 rounded-lg object-cover border border-slate-200 bg-slate-100 cursor-pointer" />
-                            <button type="button" onClick={() => setAnnoPhoto(p)} className="absolute bottom-0.5 left-0.5 w-4 h-4 rounded bg-ink-primary/85 text-white flex items-center justify-center opacity-0 group-hover:opacity-100" title="Mark up"><M n="edit" c="text-xs" /></button>
+                            <button type="button" onClick={() => setAnnoPhoto(p)} className="absolute bottom-0.5 left-0.5 w-4 h-4 rounded bg-slate-800/85 text-white flex items-center justify-center opacity-0 group-hover:opacity-100" title="Mark up"><M n="edit" c="text-xs" /></button>
                             <button type="button" onClick={() => setIntakePhotos((cur) => cur.filter((x) => x.id !== p.id))} className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-ink-primary text-white text-xs leading-none opacity-0 group-hover:opacity-100" title="Remove">×</button>
                           </span>
                         ))}
@@ -436,11 +437,9 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   }
 
   return (
-    <div className="fixed inset-0 flex justify-end" style={{ zIndex: 45 }}>
-      <div className="absolute inset-0 bg-ink-primary/30" aria-hidden="true" onClick={onClose} />
-      <div className="intake relative h-full w-full max-w-[780px] bg-slate-50 shadow-clay-drawer flex flex-col border-l border-slate-200/80 animate-[slideIn_.3s_cubic-bezier(.16,1,.3,1)]">
-        <style>{`@keyframes slideIn{from{transform:translateX(100%)}to{transform:translateX(0)}}`}</style>
-
+    <>
+    <Drawer label={`New ${estimate ? "estimate" : "work order"}`} onClose={onClose} size="lg" z={45} flush
+      header={<>
         {/* Header */}
         <header className="px-7 pt-5 pb-4 flex items-center justify-between bg-white">
           <div className="flex items-center gap-3">
@@ -470,9 +469,33 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
             </button>
           </div>
         </nav>
-
+      </>}
+      footer={<>
+        {/* Errors sit just above the buttons, where the user is looking, not at the end of a long form. */}
+        {err && (
+          <div role="alert" className="w-full flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-status-overdue-ink">
+            <M n="error" c="text-sm" /><span className="min-w-0 flex-1">{err}</span>
+            <button type="button" aria-label="Dismiss" onClick={() => setErr(null)} className="text-ink-tertiary hover:text-ink-primary"><M n="close" c="text-sm" /></button>
+          </div>
+        )}
+          {step === 1 ? (
+            <div className="w-full flex items-center justify-between">
+              <button type="button" onClick={next} className={buttonClass("primary", "lg")}><span>Next: services and products</span><M n="arrow_forward" c="text-sm" /></button>
+              <button type="button" onClick={onClose} className={buttonClass("secondary", "lg")}>Cancel</button>
+            </div>
+          ) : (
+            <div className="w-full flex items-center justify-between">
+              <div className="flex items-center space-x-2">
+                <button type="button" disabled={busy} onClick={() => submit(false)} className={buttonClass("primary", "lg")}>{busy ? "Creating…" : `Create ${estimate ? "estimate" : "work order"}`}</button>
+                {!estimate && <AutoPrintPicker event="create" />}
+                <button type="button" disabled={busy} onClick={() => submit(true)} className={buttonClass("secondary", "lg", "hidden sm:inline-flex")}>Save and create another</button>
+              </div>
+              <button type="button" onClick={() => setStep(1)} className={buttonClass("secondary", "lg")}><M n="arrow_back" c="text-sm" /><span>Back</span></button>
+            </div>
+          )}
+      </>}>
         {/* Body */}
-        <div className="flex-1 overflow-y-auto overflow-x-hidden px-7 py-6 space-y-4">
+        <div className="min-h-full bg-slate-50 overflow-x-hidden px-7 py-6 space-y-4">
           {step === 1 && (
             <section className="space-y-4">
               <div className={`${sectionCard} p-5`}>
@@ -561,35 +584,8 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
             </section>
           )}
         </div>
-
-        {/* Errors sit just above the buttons, where the user is looking, not at the end of a long form. */}
-        {err && (
-          <div role="alert" className="mx-7 mb-0 mt-2 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-status-overdue-ink">
-            <M n="error" c="text-sm" /><span className="min-w-0 flex-1">{err}</span>
-            <button type="button" aria-label="Dismiss" onClick={() => setErr(null)} className="text-ink-tertiary hover:text-ink-primary"><M n="close" c="text-sm" /></button>
-          </div>
-        )}
-
-        {/* Footer */}
-        <footer className="px-7 py-3.5 border-t border-slate-200/80 bg-white flex items-center justify-between">
-          {step === 1 ? (
-            <div className="w-full flex items-center justify-between">
-              <button type="button" onClick={next} className={buttonClass("primary", "lg")}><span>Next: services and products</span><M n="arrow_forward" c="text-sm" /></button>
-              <button type="button" onClick={onClose} className={buttonClass("secondary", "lg")}>Cancel</button>
-            </div>
-          ) : (
-            <div className="w-full flex items-center justify-between">
-              <div className="flex items-center space-x-2">
-                <button type="button" disabled={busy} onClick={() => submit(false)} className={buttonClass("primary", "lg")}>{busy ? "Creating…" : `Create ${estimate ? "estimate" : "work order"}`}</button>
-                {!estimate && <AutoPrintPicker event="create" />}
-                <button type="button" disabled={busy} onClick={() => submit(true)} className={buttonClass("secondary", "lg", "hidden sm:inline-flex")}>Save and create another</button>
-              </div>
-              <button type="button" onClick={() => setStep(1)} className={buttonClass("secondary", "lg")}><M n="arrow_back" c="text-sm" /><span>Back</span></button>
-            </div>
-          )}
-        </footer>
-      </div>
+    </Drawer>
       {newClient && <NewClientDrawer prefillName={q.trim()} onClose={() => setNewClient(false)} onCreated={(c) => { setClient(c); setNewClient(false); setQ(""); }} />}
-    </div>
+    </>
   );
 }

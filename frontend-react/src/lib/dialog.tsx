@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { buttonClass } from "../components/Button";
+import Dialog from "../components/Dialog";
 import { Field, Input, Select } from "../components/Field";
 import { api } from "../api/client";
 
@@ -18,36 +19,32 @@ function mount(render: (close: () => void) => any) {
   const host = document.createElement("div");
   document.body.appendChild(host);
   const root = createRoot(host);
-  const close = () => { root.unmount(); host.remove(); };
+  let closed = false;
+  // Escape can reach both a field's own key handler and the Dialog's: close only once.
+  const close = () => { if (closed) return; closed = true; root.unmount(); host.remove(); };
   root.render(render(close));
 }
 
-const overlay = "fixed inset-0 z-[200] flex items-center justify-center p-4";
-const scrim = "absolute inset-0 bg-ink-primary/40";
-const card = "relative bg-white rounded-2xl shadow-menu border border-slate-200 w-full max-w-sm p-5 space-y-4";
+// Above any drawer or page dialog that asked the question.
+const Z = 200;
 const btnGhost = buttonClass("secondary");
 const btnMain = (danger?: boolean) => buttonClass(danger ? "dangerSolid" : "primary");
-// Footers: the main button comes first, on the left (the app's rule for every drawer and pop-up).
-const footer = "flex flex-wrap gap-2";
-/** The same frame for a small form dialog that lives in a screen (overlay, scrim, card, footer). */
-export const dialogLook = { overlay, scrim, card, footer };
+const body = "whitespace-pre-line";
 
 export function confirmDialog(message: string, opts: ConfirmOpts = {}): Promise<boolean> {
   return new Promise((resolve) => {
     mount((close) => {
-      const done = (v: boolean) => { close(); resolve(v); };
+      let settled = false;
+      const done = (v: boolean) => { if (settled) return; settled = true; close(); resolve(v); };
       return (
-        <div className={overlay}>
-          <div className={scrim} aria-hidden="true" onClick={() => done(false)} />
-          <div className={card} role="alertdialog" aria-modal="true" aria-label={opts.title || message}>
-            {opts.title && <h3 className="text-sm font-semibold text-ink-primary">{opts.title}</h3>}
-            <p className="text-xs text-ink-secondary whitespace-pre-line">{message}</p>
-            <div className={footer}>
-              <button autoFocus onClick={() => done(true)} className={btnMain(opts.danger)}>{opts.confirmLabel || "Confirm"}</button>
-              <button className={btnGhost} onClick={() => done(false)}>{opts.cancelLabel || "Cancel"}</button>
-            </div>
-          </div>
-        </div>
+        <Dialog size="sm" role="alertdialog" z={Z} title={opts.title || "Please confirm"} label={opts.title || message}
+          onClose={() => done(false)}
+          footer={<>
+            <button autoFocus onClick={() => done(true)} className={btnMain(opts.danger)}>{opts.confirmLabel || "Confirm"}</button>
+            <button className={btnGhost} onClick={() => done(false)}>{opts.cancelLabel || "Cancel"}</button>
+          </>}>
+          <p className={body}>{message}</p>
+        </Dialog>
       );
     });
   });
@@ -56,16 +53,13 @@ export function confirmDialog(message: string, opts: ConfirmOpts = {}): Promise<
 export function alertDialog(message: string, title?: string): Promise<void> {
   return new Promise((resolve) => {
     mount((close) => {
-      const done = () => { close(); resolve(); };
+      let settled = false;
+      const done = () => { if (settled) return; settled = true; close(); resolve(); };
       return (
-        <div className={overlay}>
-          <div className={scrim} aria-hidden="true" onClick={done} />
-          <div className={card} role="alertdialog" aria-modal="true" aria-label={title || message}>
-            {title && <h3 className="text-sm font-semibold text-ink-primary">{title}</h3>}
-            <p className="text-xs text-ink-secondary whitespace-pre-line">{message}</p>
-            <div className={footer}><button autoFocus className={btnMain()} onClick={done}>OK</button></div>
-          </div>
-        </div>
+        <Dialog size="sm" role="alertdialog" z={Z} title={title || "Notice"} label={title || message} onClose={done}
+          footer={<button autoFocus className={btnMain()} onClick={done}>OK</button>}>
+          <p className={body}>{message}</p>
+        </Dialog>
       );
     });
   });
@@ -74,25 +68,22 @@ export function alertDialog(message: string, title?: string): Promise<void> {
 export function promptDialog(message: string, opts: PromptOpts = {}): Promise<string | null> {
   return new Promise((resolve) => {
     mount((close) => {
-      const done = (v: string | null) => { close(); resolve(v); };
+      let settled = false;
+      const done = (v: string | null) => { if (settled) return; settled = true; close(); resolve(v); };
       let val = opts.defaultValue || "";
       return (
-        <div className={overlay}>
-          <div className={scrim} aria-hidden="true" onClick={() => done(null)} />
-          <div className={card} role="dialog" aria-modal="true" aria-label={opts.title || message}>
-            {opts.title && <h3 className="text-sm font-semibold text-ink-primary">{opts.title}</h3>}
-            <p className="text-xs text-ink-secondary whitespace-pre-line">{message}</p>
-            <input autoFocus defaultValue={val} placeholder={opts.placeholder} type={opts.type || "text"}
-              autoComplete={opts.type === "password" ? "current-password" : undefined}
-              onChange={(e) => { val = e.target.value; }}
-              onKeyDown={(e) => { if (e.key === "Enter") done(val); if (e.key === "Escape") done(null); }}
-              className="glass-input w-full rounded-xl h-9 px-3 text-sm" />
-            <div className={footer}>
-              <button onClick={() => done(val)} className={btnMain()}>{opts.confirmLabel || "OK"}</button>
-              <button className={btnGhost} onClick={() => done(null)}>Cancel</button>
-            </div>
-          </div>
-        </div>
+        <Dialog size="sm" z={Z} title={opts.title || "Please enter"} label={opts.title || message} onClose={() => done(null)}
+          footer={<>
+            <button onClick={() => done(val)} className={btnMain()}>{opts.confirmLabel || "OK"}</button>
+            <button className={btnGhost} onClick={() => done(null)}>Cancel</button>
+          </>}>
+          <p className={body}>{message}</p>
+          <input autoFocus defaultValue={val} placeholder={opts.placeholder} type={opts.type || "text"}
+            autoComplete={opts.type === "password" ? "current-password" : undefined}
+            onChange={(e) => { val = e.target.value; }}
+            onKeyDown={(e) => { if (e.key === "Enter") done(val); if (e.key === "Escape") done(null); }}
+            className="glass-input w-full rounded-xl h-9 px-3 text-sm" />
+        </Dialog>
       );
     });
   });
@@ -106,46 +97,43 @@ type SelectOpts = { title?: string; confirmLabel?: string; allowOther?: boolean;
 export function selectDialog(message: string, options: string[], opts: SelectOpts = {}): Promise<string | null> {
   return new Promise((resolve) => {
     mount((close) => {
-      const done = (v: string | null) => { close(); resolve(v); };
+      let settled = false;
+      const done = (v: string | null) => { if (settled) return; settled = true; close(); resolve(v); };
       let val = "";
       let other = "";
+      let errEl: HTMLParagraphElement | null = null;
       return (
-        <div className={overlay}>
-          <div className={scrim} aria-hidden="true" onClick={() => done(null)} />
-          <div className={card} role="dialog" aria-modal="true" aria-label={opts.title || message} data-sel-dialog>
-            {opts.title && <h3 className="text-sm font-semibold text-ink-primary">{opts.title}</h3>}
-            <p className="text-xs text-ink-secondary whitespace-pre-line">{message}</p>
-            <div className="max-h-64 overflow-y-auto space-y-1">
-              {options.map((o) => (
-                <label key={o} className="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 cursor-pointer text-sm text-ink-primary">
-                  <input type="radio" name="sel-dialog" className="accent-primary" onChange={() => { val = o; }} />{o}
-                </label>
-              ))}
-              {opts.allowOther && (
-                <label className="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 text-sm text-ink-primary">
-                  <input type="radio" name="sel-dialog" className="accent-primary" onChange={() => { val = "__other__"; }} />
-                  <input placeholder="Other…" onFocus={(e) => { val = "__other__"; (e.currentTarget.previousSibling as HTMLInputElement).checked = true; }}
-                    onChange={(e) => { other = e.target.value; }} className="glass-input flex-1 rounded-lg px-2 py-1 text-sm" />
-                </label>
-              )}
-            </div>
-            {opts.required && <p data-sel-error role="alert" className="text-xs font-semibold text-rose-600 empty:hidden" />}
-            <div className={footer}>
-              <button onClick={(e) => {
-                const v = val === "__other__" ? other.trim() : val;
-                if (opts.required && !v) {
-                  const err = e.currentTarget.closest("[data-sel-dialog]")?.querySelector("[data-sel-error]");
-                  if (err) err.textContent = "Choose one, or type your own, to continue.";
-                  return;
-                }
-                done(v);
-              }}
-                className={btnMain(opts.danger)}>
-                {opts.confirmLabel || "OK"}</button>
-              <button className={btnGhost} onClick={() => done(null)}>Back</button>
-            </div>
+        <Dialog size="sm" z={Z} title={opts.title || "Choose one"} label={opts.title || message} onClose={() => done(null)}
+          footer={<>
+            <button onClick={() => {
+              const v = val === "__other__" ? other.trim() : val;
+              if (opts.required && !v) {
+                if (errEl) errEl.textContent = "Choose one, or type your own, to continue.";
+                return;
+              }
+              done(v);
+            }}
+              className={btnMain(opts.danger)}>
+              {opts.confirmLabel || "OK"}</button>
+            <button className={btnGhost} onClick={() => done(null)}>Back</button>
+          </>}>
+          <p className={body}>{message}</p>
+          <div className="max-h-64 overflow-y-auto space-y-1">
+            {options.map((o) => (
+              <label key={o} className="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 cursor-pointer text-sm text-ink-primary">
+                <input type="radio" name="sel-dialog" className="accent-primary" onChange={() => { val = o; }} />{o}
+              </label>
+            ))}
+            {opts.allowOther && (
+              <label className="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 text-sm text-ink-primary">
+                <input type="radio" name="sel-dialog" className="accent-primary" onChange={() => { val = "__other__"; }} />
+                <input placeholder="Other…" onFocus={(e) => { val = "__other__"; (e.currentTarget.previousSibling as HTMLInputElement).checked = true; }}
+                  onChange={(e) => { other = e.target.value; }} className="glass-input flex-1 rounded-lg px-2 py-1 text-sm" />
+              </label>
+            )}
           </div>
-        </div>
+          {opts.required && <p ref={(n) => { errEl = n; }} role="alert" className="text-xs font-semibold text-rose-600 empty:hidden" />}
+        </Dialog>
       );
     });
   });
@@ -200,11 +188,6 @@ function ManagerApproval({ ask, done }: { ask: ApprovalAsk; done: (approvalId: s
       .then((r) => { const items = r.items || []; setPeople(items); if (items.length === 1) setWho(items[0].id); })
       .catch((e: any) => { setPeople([]); setErr(e?.message || "Couldn't load who can approve this. Try again."); });
   }, [ask.action, ask.pct]);
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape") done(null); };
-    window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k);
-  }, [done]);
-
   async function approve() {
     if (!who) { setErr("Choose the manager who is approving."); return; }
     if (!/^\d{4,6}$/.test(pin.trim())) { setErr("Enter the manager's PIN: 4 to 6 digits."); return; }
@@ -222,11 +205,12 @@ function ManagerApproval({ ask, done }: { ask: ApprovalAsk; done: (approvalId: s
 
   const none = people !== null && people.length === 0;
   return (
-    <div className={overlay}>
-      <div className={scrim} aria-hidden="true" onClick={() => done(null)} />
-      <div className={card} role="dialog" aria-modal="true" aria-labelledby="mgr-approval-title">
-        <h3 id="mgr-approval-title" className="text-sm font-semibold text-ink-primary">A manager's PIN is needed</h3>
-        <p className="text-xs text-ink-secondary whitespace-pre-line">{ask.message}</p>
+    <Dialog size="sm" z={Z} title="A manager's PIN is needed" onClose={() => done(null)}
+      footer={<>
+        <button type="button" onClick={() => void approve()} disabled={busy || none || people === null} className={btnMain()}>{busy ? "Checking…" : "Approve"}</button>
+        <button type="button" className={btnGhost} onClick={() => done(null)}>Cancel</button>
+      </>}>
+        <p className={body}>{ask.message}</p>
         {none ? (
           <p className="text-xs text-ink-tertiary">No one here can approve this yet. A manager needs a PIN, set in their profile.</p>
         ) : (
@@ -248,12 +232,7 @@ function ManagerApproval({ ask, done }: { ask: ApprovalAsk; done: (approvalId: s
           </form>
         )}
         {err && <p role="alert" className="rounded-xl text-xs px-3 py-2 border bg-rose-50 border-rose-100 text-rose-700">{err}</p>}
-        <div className={footer}>
-          <button type="button" onClick={() => void approve()} disabled={busy || none || people === null} className={btnMain()}>{busy ? "Checking…" : "Approve"}</button>
-          <button type="button" className={btnGhost} onClick={() => done(null)}>Cancel</button>
-        </div>
         <p className="text-xs text-ink-tertiary">Approves this once, for this request only.</p>
-      </div>
-    </div>
+    </Dialog>
   );
 }

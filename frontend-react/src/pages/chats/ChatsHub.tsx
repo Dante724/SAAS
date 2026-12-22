@@ -14,6 +14,7 @@ import { TeamNoteEntry } from "../../components/TeamNotes";
 import { newKey } from "../../go/lib/photos";
 import { needsPermission } from "../../components/permissionText";
 import { buttonClass } from "../../components/Button";
+import Dialog from "../../components/Dialog";
 
 export type ChatStatus = "new" | "reply_needed" | "replied" | "completed";
 type Thread = { id: string; channel?: string; contact_phone?: string; contact_name?: string; client_name?: string; last_body?: string; last_message_at?: string; order_id?: string | null; status?: ChatStatus; is_spam?: boolean };
@@ -387,11 +388,12 @@ export default function ChatsHub() {
       </div>
       )}
       {newChat && (
-        <div className="fixed inset-0 z-50 grid place-items-center p-4">
-          <div className="absolute inset-0 bg-ink-primary/30" aria-hidden="true" onClick={() => !newChat.busy && setNewChat(null)} />
-          <form role="dialog" aria-modal="true" aria-label="New chat" onSubmit={(e) => { e.preventDefault(); startChat(); }}
-            className="relative w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-menu space-y-3">
-            <h2 className="text-sm font-semibold text-ink-primary">New chat</h2>
+        <Dialog title="New chat" size="sm" onClose={() => { if (!newChat.busy) setNewChat(null); }}
+          footer={<>
+              <button type="submit" form="new-chat-form" disabled={newChat.busy} className={buttonClass("primary", "md")}>{newChat.busy ? "Starting…" : "Start chat"}</button>
+              <button type="button" onClick={() => setNewChat(null)} disabled={newChat.busy} className={buttonClass("ghost", "md")}>Cancel</button>
+          </>}>
+          <form id="new-chat-form" onSubmit={(e) => { e.preventDefault(); startChat(); }} className="space-y-3">
             {newChat.err && <p role="alert" className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{newChat.err}</p>}
             <div><label htmlFor="nc-channel" className="block text-xs font-medium text-ink-secondary mb-1">Channel</label>
               <TeklySelect id="nc-channel" value={newChat.channel} onChange={(e) => setNewChat({ ...newChat, channel: e.target.value })} className={`${fieldCls} w-full`}>
@@ -401,12 +403,8 @@ export default function ChatsHub() {
             <div><label htmlFor="nc-name" className="block text-xs font-medium text-ink-secondary mb-1">Name (optional)</label>
               <input id="nc-name" value={newChat.name} onChange={(e) => setNewChat({ ...newChat, name: e.target.value })} className={`${fieldCls} w-full`} /></div>
             <p className="text-xs text-ink-tertiary">If the number belongs to a customer, the chat is linked to them.</p>
-            <div className="flex items-center gap-2 pt-1">
-              <button type="submit" disabled={newChat.busy} className={buttonClass("primary", "md")}>{newChat.busy ? "Starting…" : "Start chat"}</button>
-              <button type="button" onClick={() => setNewChat(null)} disabled={newChat.busy} className={buttonClass("ghost", "md")}>Cancel</button>
-            </div>
           </form>
-        </div>
+        </Dialog>
       )}
       {toast && <div role="status" className="fixed bottom-6 left-1/2 -translate-x-1/2 bg-ink-primary text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-menu z-[70]">{toast}</div>}
     </Shell>

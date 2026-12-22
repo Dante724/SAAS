@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import TeklySelect from "./TeklySelect";
 import { M } from "./Shell";
+import Dialog from "./Dialog";
 import { api } from "../api/client";
 import ScanButton from "./ScanButton";
 import { loadFailed } from "../lib/notice";
@@ -49,13 +50,8 @@ export default function ScanStockPanel({ onClose, onPosted }: { onClose: () => v
   const verb = { receive: "Receive", writeoff: "Write off", adjust: "Count / adjust" }[mode];
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-ink-primary/45" role="presentation" onClick={onClose}>
-      <div className="w-[380px] bg-raised rounded-2xl shadow-clay-card border border-slate-200/80 overflow-hidden" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100">
-          <span className="text-base font-semibold text-ink-primary flex items-center gap-2"><M n="qr_code_scanner" c="text-base text-primary" />Scan to stock</span>
-          <button aria-label="Close" onClick={onClose} className="w-7 h-7 rounded-lg hover:bg-slate-100 grid place-items-center text-ink-tertiary"><M n="close" c="text-base" /></button>
-        </div>
-        <div className="p-4 space-y-3">
+    <Dialog title={<span className="flex items-center gap-2"><M n="qr_code_scanner" c="text-base text-primary" />Scan to stock</span>} label="Scan to stock" onClose={onClose} size="sm" z={70}>
+        <div className="space-y-3">
           <div className="grid grid-cols-2 gap-2">
             <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Location</label>
               <TeklySelect value={loc} onChange={(e) => setLoc(e.target.value)} className="glass-input rounded-xl px-3 py-2 text-xs w-full">{locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>
@@ -87,7 +83,6 @@ export default function ScanStockPanel({ onClose, onPosted }: { onClose: () => v
             </div>
           )}
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }

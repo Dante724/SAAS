@@ -8,6 +8,7 @@ import DirectorySelect from "../../components/DirectorySelect";
 import { buttonClass } from "../../components/Button";
 import { theadRowClass } from "../../components/Table";
 import { M } from "../../components/Shell";
+import Drawer from "../../components/Drawer";
 import { api } from "../../api/client";
 import { money } from "../orders/types";
 import { useMe } from "../../context/Me";
@@ -157,13 +158,8 @@ function SpendDrawer({ from, to, onClose, onChanged, canDelete }: { from: string
   }
 
   return (
-    <div role="presentation" className="fixed inset-0 z-50 flex justify-end bg-slate-900/20" onClick={onClose}>
-      <div role="dialog" aria-label="Marketing spend" className="h-full w-full max-w-md bg-white shadow-xl flex flex-col" onClick={(e) => e.stopPropagation()}>
-        <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-ink-primary">Marketing spend</h3>
-          <button aria-label="Close" onClick={onClose} className="w-7 h-7 rounded-lg hover:bg-slate-100 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button>
-        </div>
-        <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
+    <Drawer size="sm" title="Marketing spend" label="Marketing spend" onClose={onClose}>
+        <div className="space-y-4 text-xs">
           <p className="text-ink-tertiary">What you paid for ads and promotions each month. It gives the cost per paying job in the report.</p>
           <div className="grid grid-cols-2 gap-3">
             <label className="space-y-1"><span className="font-medium text-ink-secondary">Month</span>
@@ -195,7 +191,6 @@ function SpendDrawer({ from, to, onClose, onChanged, canDelete }: { from: string
             </ul>
           </div>
         </div>
-      </div>
-    </div>
+    </Drawer>
   );
 }

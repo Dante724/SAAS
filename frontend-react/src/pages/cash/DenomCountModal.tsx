@@ -2,7 +2,7 @@
 // prompt so an untrained cashier counts bill-by-bill and the total can't be fat-fingered. Sends a
 // {denom: count} map to the backend, which stores it and derives the total.
 import { useMemo, useState } from "react";
-import { M } from "../../components/Shell";
+import Dialog from "../../components/Dialog";
 import { money } from "../orders/types";
 import { buttonClass } from "../../components/Button";
 
@@ -41,12 +41,11 @@ export default function DenomCountModal({
   }
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-ink-primary/40 p-4" role="presentation" onClick={onCancel}>
-      <div className="relative bg-white rounded-2xl shadow-clay-drawer border border-slate-200 w-full max-w-sm p-5" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between mb-3">
-          <h3 className="text-sm font-bold text-ink-primary">{title}</h3>
-          <button aria-label="Close" onClick={onCancel} className="w-7 h-7 rounded-full flex items-center justify-center text-ink-tertiary hover:bg-slate-100"><M n="close" c="text-base" /></button>
-        </div>
+    <Dialog size="sm" title={title} onClose={onCancel}
+      footer={<>
+        <button onClick={confirm} disabled={busy} className={buttonClass("primary", "md")}>{confirmLabel || "Confirm"}</button>
+        <button onClick={onCancel} className={buttonClass("secondary", "md")}>Cancel</button>
+      </>}>
         <p className="text-xs text-ink-tertiary mb-3">Enter how many of each note / coin are in the drawer.</p>
         <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
           {set.map((d) => {
@@ -68,11 +67,6 @@ export default function DenomCountModal({
           <span className="text-xs font-bold text-ink-tertiary">Counted total</span>
           <span className="text-lg font-bold tabular-nums text-ink-primary">{money(total, sym)}</span>
         </div>
-        <div className="mt-4 flex gap-2 justify-start">
-          <button onClick={confirm} disabled={busy} className={buttonClass("primary", "md")}>{confirmLabel || "Confirm"}</button>
-          <button onClick={onCancel} className="px-3 py-2 rounded-lg text-xs font-semibold text-ink-tertiary hover:bg-slate-100">Cancel</button>
-        </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }

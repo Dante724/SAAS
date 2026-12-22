@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import TeklySelect from "./TeklySelect";
 import { M } from "./Shell";
+import Dialog from "./Dialog";
+import Button from "./Button";
 import { api } from "../api/client";
 import { printHtmlInFrame } from "../lib/safeHtml";
 
@@ -62,27 +64,23 @@ export default function BulkPrintDialog({ open, onClose, ids, noun, endpoint, id
   if (!open) return null;
   const total = copies ? ids.length * nCopies : ids.length;
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-primary/40" role="presentation" onClick={onClose}>
-      <div className="bg-white rounded-2xl shadow-drawer w-[380px] max-w-full p-5" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between mb-3">
-          <h3 className="font-bold text-ink-primary">Print {noun}s</h3>
-          <button aria-label="Close" onClick={onClose} className="w-7 h-7 rounded-lg hover:bg-slate-100 grid place-items-center text-ink-tertiary"><M n="close" c="text-base" /></button>
-        </div>
-        <p className="text-xs text-ink-tertiary mb-3">{ids.length} {noun}{ids.length === 1 ? "" : "s"} selected. Each prints at the template's exact size.</p>
+    <Dialog title={`Print ${noun}s`} onClose={onClose} size="sm" z={50}
+      footer={<>
+        <Button variant="primary" onClick={run} disabled={!tplId || busy} icon={<M n="print" c="text-[15px]" />}>Print {total} {total === 1 ? "page" : "pages"}</Button>
+        <Button onClick={onClose}>Cancel</Button>
+      </>}>
+      <p className="text-xs text-ink-tertiary">{ids.length} {noun}{ids.length === 1 ? "" : "s"} selected. Each prints at the template's exact size.</p>
+      <div>
         <label className="block text-xs font-semibold text-ink-tertiary mb-1">Template</label>
-        <TeklySelect value={tplId} onChange={(e) => setTplId(e.target.value)} className="w-full bg-white border border-slate-200 rounded-lg text-sm px-2.5 py-2 mb-3">
+        <TeklySelect value={tplId} onChange={(e) => setTplId(e.target.value)} className="w-full bg-white border border-slate-200 rounded-lg text-sm px-2.5 py-2">
           {tpls.length === 0 && <option value="">No matching templates — create one in Settings</option>}
           {tpls.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
         </TeklySelect>
-        {copies && (<>
-          <label className="block text-xs font-semibold text-ink-tertiary mb-1">Copies each</label>
-          <input type="number" min={1} max={500} value={nCopies} onChange={(e) => setNCopies(Math.max(1, +e.target.value || 1))} className="w-full bg-white border border-slate-200 rounded-lg text-sm px-2.5 py-2 mb-4" />
-        </>)}
-        <div className="flex justify-start gap-2">
-          <button onClick={run} disabled={!tplId || busy} className="px-4 py-2 rounded-lg bg-primary text-white font-semibold text-xs hover:bg-primary-container disabled:opacity-60 flex items-center gap-1"><M n="print" c="text-[15px]" /> Print {total} {total === 1 ? "page" : "pages"}</button>
-          <button onClick={onClose} className="px-4 py-2 rounded-lg border border-slate-200 text-ink-secondary hover:bg-slate-100 font-semibold text-xs">Cancel</button>
-        </div>
       </div>
-    </div>
+      {copies && (<div>
+        <label className="block text-xs font-semibold text-ink-tertiary mb-1">Copies each</label>
+        <input type="number" min={1} max={500} value={nCopies} onChange={(e) => setNCopies(Math.max(1, +e.target.value || 1))} className="w-full bg-white border border-slate-200 rounded-lg text-sm px-2.5 py-2" />
+      </div>)}
+    </Dialog>
   );
 }

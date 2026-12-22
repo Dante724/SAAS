@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import TeklySelect from "../../components/TeklySelect";
 import { M } from "../../components/Shell";
 import Tabs from "../../components/Tabs";
+import Drawer from "../../components/Drawer";
 import { api } from "../../api/client";
 import { buttonClass } from "../../components/Button";
 
@@ -58,18 +59,14 @@ export default function NewAccountDrawer({ edit, onClose, onSaved }: Props) {
   );
 
   return (
-    <div className="fixed inset-0 flex justify-end" style={{ zIndex: 60 }}>
-      <div className="absolute inset-0 bg-ink-primary/35" aria-hidden="true" onClick={onClose} />
-      <div className="relative h-full w-full max-w-[540px] bg-white shadow-clay-drawer flex flex-col border-l border-slate-200/90 animate-[slideIn_.3s_cubic-bezier(.16,1,.3,1)]">
-        <style>{`@keyframes slideIn{from{transform:translateX(100%)}to{transform:translateX(0)}}`}</style>
-        <header className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
-          <h3 className="text-lg font-bold text-ink-primary">{edit ? "Configure cashbox" : "New cashbox"}</h3>
-          <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-100 flex items-center justify-center text-ink-tertiary hover:text-ink-primary"><M n="close" c="text-lg" /></button>
-        </header>
-        <Tabs look="underline" label="Account sections" className="px-6" value={tab} onChange={setTab}
-          tabs={[{ id: "general", label: "General" }, { id: "access", label: "Access" }]} />
-
-        <div className="flex-1 overflow-y-auto p-6 space-y-5 text-xs">
+    <Drawer z={60} title={edit ? "Configure cashbox" : "New cashbox"} label={edit ? "Configure cashbox" : "New cashbox"} onClose={onClose}
+      tabs={<Tabs look="underline" label="Account sections" value={tab} onChange={setTab}
+        tabs={[{ id: "general", label: "General" }, { id: "access", label: "Access" }]} />}
+      footer={<>
+        <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : edit ? "Save changes" : "Create"}</button>
+        <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
+      </>}>
+        <div className="space-y-5 text-xs">
           {tab === "general" ? (<>
             <div className="flex items-center gap-1.5 flex-wrap">
               {ICONS.map((ic) => <button key={ic} type="button" aria-label={`Select icon ${ic}`} onClick={() => setIcon(ic)} className={`w-8 h-8 rounded-lg border flex items-center justify-center ${icon === ic ? "border-primary bg-blue-50 text-primary" : "border-slate-200 text-ink-tertiary hover:bg-slate-50"}`}><M n={ic} c="text-base" /></button>)}
@@ -102,12 +99,6 @@ export default function NewAccountDrawer({ edit, onClose, onSaved }: Props) {
           )}
           {err && <div className="text-status-overdue-ink font-semibold">{err}</div>}
         </div>
-
-        <div className="p-4 border-t border-slate-100 bg-blue-50/30 flex items-center justify-start gap-2">
-          <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : edit ? "Save changes" : "Create"}</button>
-          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
-        </div>
-      </div>
-    </div>
+    </Drawer>
   );
 }

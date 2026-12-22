@@ -1,6 +1,8 @@
 import { askCancelReason, droppedStatus } from "../../lib/cancelReason";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
+import Drawer from "../../components/Drawer";
+import Dialog from "../../components/Dialog";
 import { PlanBanner, CheckoutOffer } from "../memberships/WOPlan";
 import RecommendationsPanel from "./RecommendationsPanel";
 import ProfitLine from "./ProfitLine";
@@ -139,7 +141,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
       const t = e.target as Element;
       if (!menuRef.current?.contains(t) && !t.closest?.('[role="menu"]')) setMenuOpen(false);
     };
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setMenuOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); setMenuOpen(false); } };
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
     return () => { document.removeEventListener("mousedown", onDown); document.removeEventListener("keydown", onKey); };
@@ -421,10 +423,9 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   const TABS = ALL_TABS.filter((t) => t.id !== "invoices" || can("can_view_invoices_tab")); // legacy data-perm parity
 
   return (
-    <div className="fixed inset-0 flex justify-end" style={{ zIndex: 40 }} role="dialog" aria-modal="true" aria-label={`Work order ${d.order_number || ""}`.trim()}>
-      <div className="absolute inset-0 bg-ink-primary/30" aria-hidden="true" onClick={tryClose} />
-      <div className="relative h-full w-full max-w-[840px] bg-white shadow-clay-drawer flex flex-col border-l border-slate-200/90 animate-[slideIn_.3s_cubic-bezier(.16,1,.3,1)]">
-        <style>{`@keyframes slideIn{from{transform:translateX(100%)}to{transform:translateX(0)}}`}</style>
+    <>
+    <Drawer label={`Work order ${d.order_number || ""}`.trim()} onClose={tryClose} size="lg" z={40} flush
+      header={<>
 
         {/* Header. A thin edge in the job's own status colour (from Settings) says where it stands at a glance;
             the status name stays in the header too, so colour is never the only signal. */}
@@ -630,9 +631,22 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
               {t.dot && <span role="img" aria-label="Checklist incomplete" title="Checklist incomplete" className={`w-2 h-2 rounded-full ${t.dot}`} />}
             </>,
           }))} />
-
+      </>}
+      footer={<>
+        {/* Footer: save and close first, on the left (the drawer convention); print and signature on the right */}
+          <div className="flex items-center gap-2">
+            <button onClick={saveAndClose} disabled={saving} className={`${btnPrimary} shadow-clay-sm`}><M n="check" c="text-sm" />{saving ? "Saving…" : "Save and close"}</button>
+            <button onClick={tryClose} className={btnSecondary}>Close</button>
+          </div>
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <PrintMenu key={order.id} orderId={order.id} status={d.status} canInvoices={can("can_view_invoices")} onSticker={printWO}
+              onItemised={hasKit && can("can_print_itemised_copy") ? printItemised : undefined} itemisedType={(order as any).is_estimate ? "estimate" : "work_order"}
+              autoPrint={(order as any).is_estimate ? undefined : { canChange: can("can_manage_settings") }} onError={flash} />
+            <button onClick={() => setSigOpen(true)} className={btnSecondary}><M n="draw" c="text-sm" />{d.signature ? "Sign again" : "Customer signature"}</button>
+          </div>
+      </>}>
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-6 bg-slate-50/70 space-y-6">
+        <div className="min-h-full p-6 bg-slate-50/70 space-y-6">
           {tab === "general" && (
             <div className="space-y-5">
               {(urgent || d.scheduled_for || d.due_at) && (
@@ -805,28 +819,15 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
           )}
         </div>
 
-        {/* Footer: save and close first, on the left (the drawer convention); print and signature on the right */}
-        <footer className="px-6 py-3.5 border-t border-slate-200/90 bg-white flex flex-wrap items-center justify-between gap-3 flex-shrink-0">
-          <div className="flex items-center gap-2">
-            <button onClick={saveAndClose} disabled={saving} className={`${btnPrimary} shadow-clay-sm`}><M n="check" c="text-sm" />{saving ? "Saving…" : "Save and close"}</button>
-            <button onClick={tryClose} className={btnSecondary}>Close</button>
-          </div>
-          <div className="ml-auto flex flex-wrap items-center gap-2">
-            <PrintMenu key={order.id} orderId={order.id} status={d.status} canInvoices={can("can_view_invoices")} onSticker={printWO}
-              onItemised={hasKit && can("can_print_itemised_copy") ? printItemised : undefined} itemisedType={(order as any).is_estimate ? "estimate" : "work_order"}
-              autoPrint={(order as any).is_estimate ? undefined : { canChange: can("can_manage_settings") }} onError={flash} />
-            <button onClick={() => setSigOpen(true)} className={btnSecondary}><M n="draw" c="text-sm" />{d.signature ? "Sign again" : "Customer signature"}</button>
-          </div>
-        </footer>
 
         {toast && <div role="status" className={`absolute bottom-20 left-1/2 -translate-x-1/2 max-w-[90%] text-xs font-semibold px-4 py-2 rounded-xl shadow-clay-drawer z-20 ${toast.tone === "warn" ? "bg-amber-50 text-amber-900 border border-amber-300 flex items-start gap-1.5" : "bg-ink-primary text-white"}`}>{toast.tone === "warn" && <M n="info" c="text-sm" />}{toast.m}</div>}
         {sigOpen && <SignaturePad busy={sigBusy} onSave={saveSignature} onClose={() => setSigOpen(false)}
           hint={d.signature ? "This replaces the signature already on the job." : "Ask the customer to sign in the box."} />}
-      </div>
+    </Drawer>
 
       {sub === "client" && c.id && <ClientDrawer woNum={woNum} clientId={String(c.id)} onClose={() => { setSub(null); reload(); }} onOpenAsset={() => setSub("asset")} />}
       {sub === "asset" && dev.id && <AssetDrawer woNum={woNum} assetId={String(dev.id)} onClose={() => setSub(null)} onSaved={reload} />}
-    </div>
+    </>
   );
 }
 
@@ -861,7 +862,7 @@ export function DevicePasscode({ assetId, hasPasscode, onFlash, onChanged }: {
         <div className="flex flex-wrap items-center gap-1.5">
           <button type="button" disabled={busy || !val.trim()} onClick={() => save(val.trim())} className="px-2.5 py-1 rounded-lg bg-primary text-white text-xs font-bold disabled:opacity-50">Save</button>
           <input type="password" autoComplete="off" autoFocus value={val} onChange={(e) => setVal(e.target.value)} aria-label="Device passcode"
-            onKeyDown={(e) => { if (e.key === "Enter" && val.trim()) save(val.trim()); if (e.key === "Escape") setEditing(false); }}
+            onKeyDown={(e) => { if (e.key === "Enter" && val.trim()) save(val.trim()); if (e.key === "Escape") { e.stopPropagation(); setEditing(false); } }}
             placeholder="New passcode" className="glass-input flex-1 min-w-[120px] py-1 px-2 text-xs font-mono rounded-lg" />
           {hasPasscode && <button type="button" disabled={busy} onClick={() => save(null)} className="text-xs font-semibold text-rose-600 hover:underline">Remove</button>}
           <button type="button" onClick={() => { setEditing(false); setVal(""); }} className="text-xs font-semibold text-ink-tertiary hover:text-ink-primary">Cancel</button>
@@ -1282,8 +1283,8 @@ function IntakePhotos({ orderId, photos, onChanged, onFlash }: {
               <AuthedImage src={viewUrl} alt="intake" onClick={() => setAnnotate(p)} className="w-16 h-16 rounded-lg object-cover border border-slate-200 bg-slate-100 cursor-pointer" />
               {hasMark && <span className="absolute top-0.5 left-0.5 text-xs leading-4 font-semibold bg-white/95 text-ink-primary px-1 rounded shadow-sm">{showOrig[p.id] ? "Original" : "Marked"}</span>}
               {/* mark up always edits the ORIGINAL, so re-marking stays non-destructive */}
-              <button onClick={() => setAnnotate(p)} className="absolute bottom-0.5 left-0.5 w-5 h-5 rounded-md bg-ink-primary/85 text-white flex items-center justify-center opacity-0 group-hover:opacity-100" title="Mark up"><M n="edit" c="text-[12px]" /></button>
-              {hasMark && <button onClick={() => setShowOrig((s) => ({ ...s, [p.id]: !s[p.id] }))} className="absolute bottom-0.5 right-0.5 w-5 h-5 rounded-md bg-ink-primary/85 text-white flex items-center justify-center opacity-0 group-hover:opacity-100" title={showOrig[p.id] ? "Show marked" : "Show original"}><M n="swap_horiz" c="text-[12px]" /></button>}
+              <button onClick={() => setAnnotate(p)} className="absolute bottom-0.5 left-0.5 w-5 h-5 rounded-md bg-slate-800/85 text-white flex items-center justify-center opacity-0 group-hover:opacity-100" title="Mark up"><M n="edit" c="text-[12px]" /></button>
+              {hasMark && <button onClick={() => setShowOrig((s) => ({ ...s, [p.id]: !s[p.id] }))} className="absolute bottom-0.5 right-0.5 w-5 h-5 rounded-md bg-slate-800/85 text-white flex items-center justify-center opacity-0 group-hover:opacity-100" title={showOrig[p.id] ? "Show marked" : "Show original"}><M n="swap_horiz" c="text-[12px]" /></button>}
               <button onClick={() => remove(p.id)} aria-label="Remove photo" title="Remove" className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-white text-ink-secondary border border-slate-200 shadow-sm grid place-items-center hover:text-rose-600 hover:border-rose-200"><M n="close" c="text-sm" /></button>
             </span>
             );
@@ -2188,10 +2189,8 @@ export function InvoicesTab({ orderId, total, writtenOff = 0, nothingDone = fals
 
       {/* Portaled to <body>: inside the drawer the header (z-20) painted over the scrim as a white strip. */}
       {modal && ctx && createPortal(
-        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={() => setModal(null)} />
-          <div className="relative bg-white rounded-2xl shadow-clay-drawer border border-slate-200 w-full max-w-md p-5 space-y-4">
-            <div className="flex items-center justify-between"><h4 className="text-base font-semibold text-ink-primary">{modal === "prepay" ? "Take prepayment" : "Take payment"}</h4><button aria-label="Close" onClick={() => setModal(null)} className="text-ink-tertiary hover:text-ink-primary"><M n="close" c="text-lg" /></button></div>
+        <Dialog title={modal === "prepay" ? "Take prepayment" : "Take payment"} onClose={() => setModal(null)}
+          footer={<><button onClick={submit} disabled={payBusy || !account} className={btnPrimary}>{payBusy ? "Recording…" : `Record ${modal === "prepay" ? "prepayment" : "payment"}`}</button><button onClick={() => setModal(null)} className={btnSecondary}>Cancel</button></>}>
             {modal === "pay" && <CheckoutOffer orderId={orderId} onJoined={() => { onChanged?.(); openPay("pay"); onFlash("Plan added to this job"); }} />}
             <div className="text-xs text-ink-secondary">Remaining balance: <b className="tabular-nums">{money(ctx.remaining)}</b></div>
             <div><label className="block text-xs font-medium text-ink-secondary mb-1">{isForeign && base?.code ? `Amount (${base.code})` : "Amount"}</label><input value={amount} onChange={(e) => setAmount(e.target.value)} type="number" className="glass-input w-full h-10 px-3 text-sm font-semibold tabular-nums rounded-xl" />
@@ -2217,9 +2216,7 @@ export function InvoicesTab({ orderId, total, writtenOff = 0, nothingDone = fals
                 <AutoPrintPicker event="close" />
               </div>
             )}
-            <div className="flex items-center gap-2 pt-1"><button onClick={submit} disabled={payBusy || !account} className={btnPrimary}>{payBusy ? "Recording…" : `Record ${modal === "prepay" ? "prepayment" : "payment"}`}</button><button onClick={() => setModal(null)} className={btnSecondary}>Cancel</button></div>
-          </div>
-        </div>
+        </Dialog>
       , document.body)}
       {cardReaders && onReader && <ReaderCharge orderId={orderId} amount={parseFloat(amount) || 0} accountId={account || undefined}
         onApproved={() => { onFlash("Card payment approved"); load(); }}

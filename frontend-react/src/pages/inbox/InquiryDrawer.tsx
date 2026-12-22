@@ -8,6 +8,7 @@ import InquiryFields from "./InquiryFields";
 import SourceField from "../../components/SourceField";
 import { callsLabel, changes, channelLabel, fmt, sla, type FeedItem, type Lead, type LeadType } from "./inquiries";
 import { buttonClass } from "../../components/Button";
+import Drawer from "../../components/Drawer";
 
 export function Timeline({ leadId }: { leadId: string }) {
   const [items, setItems] = useState<FeedItem[] | null>(null);
@@ -77,15 +78,29 @@ export default function InquiryDrawer({ lead, types, onClose, onChanged, onOpenO
   }, (r) => `${estimate ? "Estimate" : "Work order"} ${r.order_number} created`);
 
   return (
-    <div className="fixed inset-0 flex justify-end" style={{ zIndex: 50 }}>
-      <div className="absolute inset-0 bg-ink-primary/35" aria-hidden="true" onClick={onClose} />
-      <div role="dialog" aria-label={`Inquiry from ${lead.name || "a customer"}`} className="relative h-full w-full max-w-[520px] bg-white shadow-clay-drawer flex flex-col border-l border-slate-200/90">
-        <header className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
-          <div className="min-w-0"><h3 className="text-base font-bold text-ink-primary truncate">{lead.name || "Inquiry"}</h3>
-            <p className="text-xs text-ink-tertiary">{channelLabel(lead.source)}{lead.lead_type ? ` · ${lead.lead_type}` : ""} · logged {fmt(lead.created_at)}</p></div>
-          <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button>
-        </header>
-        <div className="flex-1 overflow-y-auto p-6 space-y-5 text-xs">
+    <Drawer title={lead.name || "Inquiry"} label={`Inquiry from ${lead.name || "a customer"}`} onClose={onClose} size="md" z={50}
+      sub={<>{channelLabel(lead.source)}{lead.lead_type ? ` · ${lead.lead_type}` : ""} · logged {fmt(lead.created_at)}</>}
+      footer={closed ? undefined : <>
+            {lead.status === "lost" ? (
+              <button onClick={() => move("new", "Reopened")} disabled={busy} className="px-4 py-2 rounded-lg border border-slate-200 text-ink-secondary hover:bg-white font-semibold text-xs flex items-center gap-1.5"><M n="undo" c="text-sm" />Reopen</button>
+            ) : (
+              <>
+                <div className="relative flex">
+                  <button onClick={() => convert(false)} disabled={busy} className="px-4 py-2 rounded-l-lg bg-primary text-white font-bold text-xs shadow-clay-sm hover:brightness-110 disabled:opacity-50 flex items-center gap-1.5"><M n="check" c="text-sm" />Create work order</button>
+                  <button aria-label="More ways to create" onClick={() => setMenu((v) => !v)} disabled={busy} className="px-2 py-2 rounded-r-lg bg-primary-container text-white border-l border-white/25 hover:brightness-110 disabled:opacity-50"><M n="expand_more" c="text-sm" /></button>
+                  {menu && (
+                    <div className="absolute bottom-full left-0 mb-1.5 bg-white border border-slate-200 rounded-xl shadow-clay-drawer p-1.5 w-48">
+                      <button onClick={() => convert(false)} className="flex items-center gap-2 w-full text-left px-2.5 py-2 rounded-lg hover:bg-blue-50/60 text-xs font-semibold text-ink-primary"><M n="handyman" c="text-sm text-primary" />Create work order</button>
+                      <button onClick={() => convert(true)} className="flex items-center gap-2 w-full text-left px-2.5 py-2 rounded-lg hover:bg-blue-50/60 text-xs font-semibold text-ink-primary"><M n="request_quote" c="text-sm text-primary" />Create estimate</button>
+                    </div>
+                  )}
+                </div>
+                {lead.status === "new" && <button onClick={() => move("in_progress", "Moved to In progress")} disabled={busy} className="px-4 py-2 rounded-lg border border-slate-200 text-ink-secondary hover:bg-white font-semibold text-xs flex items-center gap-1.5"><M n="play_arrow" c="text-sm" />Start</button>}
+                <button onClick={() => move("lost", "Marked lost")} disabled={busy} className="ml-auto px-4 py-2 rounded-lg text-rose-600 hover:bg-rose-50 font-semibold text-xs">Mark lost</button>
+              </>
+            )}
+      </>}>
+        <div className="space-y-5 text-xs">
           <div className="flex flex-wrap gap-2">
             {s && <span className={`px-2.5 py-1 rounded-full border text-xs font-bold flex items-center gap-1 ${s.cls}`}><M n="timer" c="text-sm" />Respond by {fmt(lead.sla_due_at)} · {s.label}</span>}
             {calls && <span className="px-2.5 py-1 rounded-full border border-rose-200 bg-rose-50 text-rose-700 text-xs font-bold flex items-center gap-1"><M n="phone_missed" c="text-sm" />{calls}{lead.last_call_at ? ` · last ${fmt(lead.last_call_at)}` : ""}</span>}
@@ -107,29 +122,6 @@ export default function InquiryDrawer({ lead, types, onClose, onChanged, onOpenO
           {err && <p role="alert" className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">{err}</p>}
           <Timeline key={tick} leadId={lead.id} />
         </div>
-        {!closed && (
-          <footer className="p-4 border-t border-slate-100 bg-slate-50/70 flex items-center gap-2">
-            {lead.status === "lost" ? (
-              <button onClick={() => move("new", "Reopened")} disabled={busy} className="px-4 py-2 rounded-lg border border-slate-200 text-ink-secondary hover:bg-white font-semibold text-xs flex items-center gap-1.5"><M n="undo" c="text-sm" />Reopen</button>
-            ) : (
-              <>
-                <div className="relative flex">
-                  <button onClick={() => convert(false)} disabled={busy} className="px-4 py-2 rounded-l-lg bg-primary text-white font-bold text-xs shadow-clay-sm hover:brightness-110 disabled:opacity-50 flex items-center gap-1.5"><M n="check" c="text-sm" />Create work order</button>
-                  <button aria-label="More ways to create" onClick={() => setMenu((v) => !v)} disabled={busy} className="px-2 py-2 rounded-r-lg bg-primary-container text-white border-l border-white/25 hover:brightness-110 disabled:opacity-50"><M n="expand_more" c="text-sm" /></button>
-                  {menu && (
-                    <div className="absolute bottom-full left-0 mb-1.5 bg-white border border-slate-200 rounded-xl shadow-clay-drawer p-1.5 w-48">
-                      <button onClick={() => convert(false)} className="flex items-center gap-2 w-full text-left px-2.5 py-2 rounded-lg hover:bg-blue-50/60 text-xs font-semibold text-ink-primary"><M n="handyman" c="text-sm text-primary" />Create work order</button>
-                      <button onClick={() => convert(true)} className="flex items-center gap-2 w-full text-left px-2.5 py-2 rounded-lg hover:bg-blue-50/60 text-xs font-semibold text-ink-primary"><M n="request_quote" c="text-sm text-primary" />Create estimate</button>
-                    </div>
-                  )}
-                </div>
-                {lead.status === "new" && <button onClick={() => move("in_progress", "Moved to In progress")} disabled={busy} className="px-4 py-2 rounded-lg border border-slate-200 text-ink-secondary hover:bg-white font-semibold text-xs flex items-center gap-1.5"><M n="play_arrow" c="text-sm" />Start</button>}
-                <button onClick={() => move("lost", "Marked lost")} disabled={busy} className="ml-auto px-4 py-2 rounded-lg text-rose-600 hover:bg-rose-50 font-semibold text-xs">Mark lost</button>
-              </>
-            )}
-          </footer>
-        )}
-      </div>
-    </div>
+    </Drawer>
   );
 }

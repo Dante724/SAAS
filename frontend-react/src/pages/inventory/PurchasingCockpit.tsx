@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { buttonClass } from "../../components/Button";
 import { M } from "../../components/Shell";
+import Drawer from "../../components/Drawer";
 import { api } from "../../api/client";
 import { money } from "./types";
 import { fmtDay } from "../../lib/serverTime";
@@ -39,16 +40,7 @@ export default function PurchasingCockpit({ onClose, onOpenPO, onReorder }: {
   const openBtn = (id: string, label = "Open") => <button onClick={() => onOpenPO(id)} className="ml-auto h-8 px-3 rounded-xl border border-slate-200 bg-white text-primary text-xs font-semibold hover:bg-slate-50 whitespace-nowrap">{label}</button>;
 
   return (
-    <div className="fixed inset-0 flex justify-end" style={{ zIndex: 50 }}>
-      <div className="absolute inset-0 bg-ink-primary/35" aria-hidden="true" onClick={onClose} />
-      <div className="relative h-full w-full max-w-[640px] bg-raised shadow-clay-card flex flex-col border-l border-slate-200/90">
-        <div className="px-6 pt-5 pb-3 border-b border-slate-100 flex items-center justify-between">
-          <div><h2 className="text-base font-semibold text-ink-primary leading-tight">Purchasing cockpit</h2>
-            <span className="text-xs text-ink-tertiary">What needs you right now</span></div>
-          <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-full grid place-items-center text-ink-tertiary hover:text-ink-primary hover:bg-slate-100"><M n="close" c="text-lg" /></button>
-        </div>
-
-        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
+    <Drawer title="Purchasing cockpit" sub="What needs you right now" label="Purchasing cockpit" onClose={onClose}>
           {!c ? <div className="text-sm text-ink-tertiary">Loading…</div> : empty ? (
             <div className="grid place-items-center h-64 text-center"><div><M n="check_circle" c="text-4xl text-ink-tertiary" /><div className="mt-2 text-sm font-semibold text-ink-secondary">All clear. Nothing needs attention.</div></div></div>
           ) : <>
@@ -71,8 +63,6 @@ export default function PurchasingCockpit({ onClose, onOpenPO, onReorder }: {
               {(r) => (<><span className="font-semibold text-ink-primary truncate">{r.name}</span><span className="ml-auto tabular-nums font-semibold text-rose-600">{money(r.balance)}</span></>)}
             </Section>
           </>}
-        </div>
-      </div>
-    </div>
+    </Drawer>
   );
 }

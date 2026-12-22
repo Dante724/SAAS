@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { M } from "../../components/Shell";
 import { buttonClass } from "../../components/Button";
+import Dialog from "../../components/Dialog";
 import { api } from "../../api/client";
 
 // P2-06: merge 2+ selected products. Pick the one to keep, read what moves (stock per place, job
@@ -68,14 +69,13 @@ export default function MergeProductsDialog({ products, onClose, onMerged }: {
 
   const moved = p ? moveLines(p.moves) : [];
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Merge products">
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={busy ? undefined : onClose} />
-      <div className="relative bg-white rounded-2xl shadow-clay-drawer border border-slate-200 w-full max-w-xl max-h-[88vh] flex flex-col">
-        <div className="p-5 border-b border-slate-200">
-          <div><h3 className="text-sm font-bold text-ink-primary">Merge {products.length} products</h3>
-            <p className="text-xs text-ink-tertiary">Everything moves into the product you keep. The others are archived.</p></div>
-        </div>
-        <div className="p-5 space-y-4 text-xs overflow-y-auto">
+    <Dialog title={`Merge ${products.length} products`} label="Merge products" sub="Everything moves into the product you keep. The others are archived."
+      onClose={busy ? () => {} : onClose}
+      footer={<>
+        <button onClick={merge} disabled={busy || !p || !p.can_merge} title={p && !p.can_merge ? "These products can't be merged: see the reason above" : undefined} className={buttonClass("primary", "md")}>{busy ? "Merging…" : `Merge into ${p?.target.name ?? "…"}`}</button>
+        <button onClick={onClose} disabled={busy} className={buttonClass("secondary", "md")}>Cancel</button>
+      </>}>
+        <div className="space-y-4 text-xs">
           <fieldset>
             <legend className="text-xs font-bold text-ink-tertiary mb-1.5">Keep</legend>
             <div className="space-y-1">
@@ -147,11 +147,6 @@ export default function MergeProductsDialog({ products, onClose, onMerged }: {
           {err && <p role="alert" className="text-xs font-semibold text-status-overdue-ink">{err}</p>}
           <div className="flex items-start gap-1.5 p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900"><M n="warning" c="text-sm mt-0.5" /><span>A product merge can't be undone. Check the list above before you merge.</span></div>
         </div>
-        <div className="p-4 border-t border-slate-200 flex justify-start gap-2">
-          <button onClick={merge} disabled={busy || !p || !p.can_merge} title={p && !p.can_merge ? "These products can't be merged: see the reason above" : undefined} className={buttonClass("primary", "md")}>{busy ? "Merging…" : `Merge into ${p?.target.name ?? "…"}`}</button>
-          <button onClick={onClose} disabled={busy} className={buttonClass("secondary", "md")}>Cancel</button>
-        </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }

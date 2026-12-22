@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
 import { M } from "../../components/Shell";
+import Drawer from "../../components/Drawer";
 import Switch from "../../components/Switch";
 import { api } from "../../api/client";
 import { confirmDialog, selectDialog } from "../../lib/dialog";
@@ -300,10 +301,6 @@ export function StatusEditor({ status, recordType = "work_order", statuses, onCl
   const [msgBusy, setMsgBusy] = useState<string | null>(null);
   const loadRules = () => api.get<any>("/notifications/rules").then((r) => setRules(r.items || [])).catch(() => setRules([]));
   useEffect(() => { loadRules(); api.get<any>("/notifications/providers").then((r) => setProviders(r.channels || {})).catch(() => setProviders({})); }, []);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKey); return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
   const set = (k: string, v: any) => setF((s: any) => ({ ...s, [k]: v }));
   const terminal = f.status_group === "closed" || f.status_group === "dropped";
   const jobs = hasCounts(rt);
@@ -375,18 +372,20 @@ export function StatusEditor({ status, recordType = "work_order", statuses, onCl
   );
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 bg-ink-primary/30" aria-hidden="true" onClick={onClose} />
-      <div role="dialog" aria-label={isNew ? "New status" : `Edit ${f.name}`} className="relative w-[460px] max-w-full bg-white h-full shadow-clay-drawer flex flex-col border-l border-slate-200/90 animate-[slideIn_.28s_cubic-bezier(.16,1,.3,1)]">
-        <style>{`@keyframes slideIn{from{transform:translateX(100%)}to{transform:translateX(0)}}`}</style>
+    <Drawer size="sm" flush label={isNew ? "New status" : `Edit ${f.name}`} onClose={onClose}
+      header={
         <div className="flex items-center gap-3 px-5 pt-5 pb-3">
           <span className="w-4 h-4 rounded-full flex-shrink-0" style={{ background: f.color, boxShadow: `0 0 0 3px #fff, 0 0 0 5px ${f.color}55` }} />
           <input value={f.name || ""} onChange={(e) => set("name", e.target.value)} placeholder="Status name, like Ready for pickup" autoFocus={isNew}
             aria-label="Status name" className="flex-1 min-w-0 text-lg font-semibold text-ink-primary bg-transparent outline-none placeholder:text-ink-tertiary placeholder:font-normal border-b border-transparent focus:border-slate-200 py-0.5" />
           <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-100 grid place-items-center text-ink-tertiary flex-shrink-0"><M n="close" c="text-base" /></button>
         </div>
-
-        <div className="flex-1 overflow-y-auto px-5 pb-5 space-y-5">
+      }
+      footer={<>
+          <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : isNew ? "Add status" : "Save"}</button>
+          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
+      </>}>
+        <div className="px-5 pb-5 space-y-5">
           {err && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
 
           <div className="flex items-center gap-2 flex-wrap">
@@ -529,12 +528,6 @@ export function StatusEditor({ status, recordType = "work_order", statuses, onCl
             )}
           </div>
         </div>
-
-        <div className="px-5 py-4 border-t border-slate-100 flex items-center gap-2">
-          <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : isNew ? "Add status" : "Save"}</button>
-          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
-        </div>
-      </div>
-    </div>
+    </Drawer>
   );
 }

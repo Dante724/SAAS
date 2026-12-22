@@ -86,7 +86,7 @@ export default function SerialEntry({ value, onChange, target, partId, onState, 
               {r.status === "warn" && <M n="warning" c="text-[12px]" />}
               <span>{r.serial || r.input}</span>
               <button type="button" aria-label={`Remove ${r.serial || r.input}`} onClick={() => remove(i)}
-                className="w-4 h-4 grid place-items-center rounded hover:bg-black/5"><M n="close" c="text-[12px]" /></button>
+                className="w-4 h-4 grid place-items-center rounded hover:bg-slate-200/70"><M n="close" c="text-[12px]" /></button>
             </li>
           ))}
         </ul>

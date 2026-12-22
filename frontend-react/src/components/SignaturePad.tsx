@@ -3,7 +3,8 @@
 // (dark ink) prints and shows the same everywhere.
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { M } from "./Shell";
+import Dialog from "./Dialog";
+import Button from "./Button";
 
 const PAPER = "#ffffff";
 const INK = "#18254a";
@@ -48,26 +49,19 @@ export default function SignaturePad({ title = "Customer signature", hint = "Ask
   }
 
   return createPortal(
-    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
-      <div aria-hidden="true" className="absolute inset-0 bg-ink-primary/40" onClick={onClose} />
-      <div role="dialog" aria-label={title} className="relative bg-white rounded-2xl shadow-clay-drawer border border-slate-200 w-full max-w-lg p-5 space-y-3">
-        <div className="flex items-center justify-between">
-          <h4 className="text-sm font-bold text-ink-primary">{title}</h4>
-          <button aria-label="Close" onClick={onClose} className="text-ink-tertiary hover:text-ink-primary"><M n="close" c="text-lg" /></button>
-        </div>
+    <Dialog title={title} onClose={onClose} size="md"
+      footer={<>
+        <Button variant="primary" onClick={save} disabled={!dirty || busy}>{busy ? "Saving…" : "Save signature"}</Button>
+        <Button onClick={clear} disabled={!dirty}>Clear</Button>
+        <Button variant="ghost" onClick={onClose} className="ml-auto">Cancel</Button>
+      </>}>
         <p className="text-xs text-ink-secondary">{hint}</p>
         <canvas ref={ref} aria-label="Signature box" style={{ background: PAPER }}
           onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerLeave={up} onPointerCancel={up}
           className="block h-[180px] w-full touch-none rounded-xl border-[1.5px] border-dashed border-primary/40 cursor-crosshair" />
         <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note (optional), e.g. Collected the phone" aria-label="Note"
           className="glass-input w-full py-2 px-3 text-xs rounded-xl" />
-        <div className="flex items-center gap-2 pt-1">
-          <button onClick={save} disabled={!dirty || busy} className="px-4 py-2 rounded-xl bg-primary text-white text-xs font-bold shadow-clay-sm hover:brightness-110 disabled:opacity-50">{busy ? "Saving…" : "Save signature"}</button>
-          <button onClick={clear} disabled={!dirty} className="px-3.5 py-2 rounded-xl text-xs font-bold text-ink-secondary bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-50">Clear</button>
-          <button onClick={onClose} className="ml-auto px-3 py-2 rounded-xl text-xs font-semibold text-ink-tertiary hover:text-ink-primary">Cancel</button>
-        </div>
-      </div>
-    </div>,
+    </Dialog>,
     document.body,
   );
 }

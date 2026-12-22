@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
+import Drawer from "../../components/Drawer";
 import Shell, { M } from "../../components/Shell";
 import EmptyState from "../../components/EmptyState";
 import DateField from "../../components/DateField";
@@ -243,12 +244,9 @@ export default function AppointmentsHub() {
       </div>
 
       {drawer && (
-        <div className="fixed inset-0 flex justify-end" style={{ zIndex: 50 }}>
-          <div className="absolute inset-0 bg-ink-primary/35" aria-hidden="true" onClick={() => setDrawer(false)} />
-          <div className="relative h-full w-full max-w-[460px] bg-white shadow-clay-drawer flex flex-col border-l border-slate-200/90 animate-[slideIn_.3s_cubic-bezier(.16,1,.3,1)]">
-            <style>{`@keyframes slideIn{from{transform:translateX(100%)}to{transform:translateX(0)}}`}</style>
-            <div className="px-6 py-5 border-b border-slate-100 flex items-center justify-between bg-slate-50/70"><h3 className="text-base font-bold text-ink-primary">New appointment</h3><button aria-label="Close" onClick={() => setDrawer(false)} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button></div>
-            <div className="flex-1 overflow-y-auto p-6 space-y-4 text-xs">
+        <Drawer title="New appointment" label="New appointment" onClose={() => setDrawer(false)} size="sm" z={50}
+          footer={<><button onClick={create} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Creating…" : "Create appointment"}</button><button onClick={() => setDrawer(false)} className={buttonClass("secondary", "md")}>Cancel</button></>}>
+            <div className="space-y-4 text-xs">
               <div className="relative">
                 <label className="block font-semibold text-ink-secondary mb-1">Customer</label>
                 {f.client_id ? (
@@ -261,7 +259,7 @@ export default function AppointmentsHub() {
                     <input value={clientQ} autoComplete="off" role="combobox" aria-expanded={clientOpen} aria-label="Customer"
                       onChange={(e) => { setClientQ(e.target.value); setF({ ...f, client_id: "", client_name: e.target.value }); setClientOpen(true); }}
                       onFocus={() => setClientOpen(true)} onBlur={() => setTimeout(() => setClientOpen(false), 150)}
-                      onKeyDown={(e) => { if (e.key === "Escape") setClientOpen(false); }}
+                      onKeyDown={(e) => { if (e.key === "Escape" && clientOpen) { e.stopPropagation(); setClientOpen(false); } }}
                       className={inp} placeholder="Search contacts, or type a walk-in name" />
                     {clientOpen && (clientResults.length > 0 || clientQ.trim()) && (
                       <div role="listbox" className="absolute z-20 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-clay-drawer p-1.5 max-h-64 overflow-y-auto">
@@ -311,19 +309,11 @@ export default function AppointmentsHub() {
               {!bkDate && <p className="text-ink-tertiary">Pick a date to see open times.</p>}
               <div><label className="block font-semibold text-ink-secondary mb-1">Note</label><textarea value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} className={`${inp} h-20 resize-none`} placeholder="Optional…" /></div>
             </div>
-            <div className="p-4 border-t border-slate-100 bg-slate-50/70 flex items-center justify-start gap-2"><button onClick={create} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Creating…" : "Create appointment"}</button><button onClick={() => setDrawer(false)} className="h-9 px-3.5 rounded-xl border border-slate-200 text-ink-secondary hover:bg-white font-semibold text-xs">Cancel</button></div>
-          </div>
-        </div>
+        </Drawer>
       )}
       {sel && (
-        <div className="fixed inset-0 flex justify-end" style={{ zIndex: 55 }}>
-          <div className="absolute inset-0 bg-ink-primary/35" aria-hidden="true" onClick={() => setSel(null)} />
-          <div className="relative h-full w-full max-w-[460px] bg-white shadow-clay-drawer flex flex-col border-l border-slate-200/90 animate-[slideIn_.3s_cubic-bezier(.16,1,.3,1)]">
-            <div className="px-6 py-5 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
-              <div><h3 className="text-base font-bold text-ink-primary">{sel.service_name || "Appointment"}</h3><div className="text-xs text-ink-tertiary">{dayKey(sel.scheduled_for)} · {time(sel.scheduled_for)}</div></div>
-              <button aria-label="Close" onClick={() => setSel(null)} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button>
-            </div>
-            <div className="flex-1 overflow-y-auto p-6 space-y-5 text-xs">
+        <Drawer title={sel.service_name || "Appointment"} sub={`${dayKey(sel.scheduled_for)} · ${time(sel.scheduled_for)}`} label={sel.service_name || "Appointment"} onClose={() => setSel(null)} size="sm" z={55}>
+            <div className="space-y-5 text-xs">
               <div className="grid grid-cols-2 gap-3">
                 <F l="Customer" v={sel.client_name || "Walk-in"} />
                 <F l="Specialist" v={sel.employee_name || "Unassigned"} />
@@ -361,8 +351,7 @@ export default function AppointmentsHub() {
                 </div>
               </div>
             </div>
-          </div>
-        </div>
+        </Drawer>
       )}
       {toast && <div className="fixed bottom-6 left-1/2 -translate-x-1/2 bg-ink-primary text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-clay-drawer z-[70]">{toast}</div>}
     </Shell>

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
 import { M } from "../../components/Shell";
+import Drawer from "../../components/Drawer";
 import EmptyState from "../../components/EmptyState";
 import Switch from "../../components/Switch";
 import { api } from "../../api/client";
@@ -320,10 +321,6 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
   useEffect(() => { api.get<any>("/staff/locations").then((r) => setLocations(r.items || r || [])).catch(() => setLocations([])); }, []);
   useEffect(() => { api.get<any>("/staff/employees").then((r) => setPeople((r.items || r || []).map((e: any) => ({ id: e.id, name: e.name })))).catch(() => setPeople([])); }, []);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKey); return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
 
   // Saved roles are allow-lists on the server: a code they don't list is off, so show it off
   // (otherwise a permission added later looks granted here while the API refuses it).
@@ -399,10 +396,8 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
   );
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 bg-ink-primary/30" aria-hidden="true" onClick={onClose} />
-      <div role="dialog" aria-label={isNew ? "New role" : `Edit ${name}`} className="relative w-[560px] max-w-full bg-white h-full shadow-clay-drawer flex flex-col border-l border-slate-200/90 animate-[slideIn_.28s_cubic-bezier(.16,1,.3,1)]">
-        <style>{`@keyframes slideIn{from{transform:translateX(100%)}to{transform:translateX(0)}}`}</style>
+    <Drawer size="md" flush label={isNew ? "New role" : `Edit ${name}`} onClose={onClose}
+      header={
         <div className="px-5 pt-5 pb-3">
           <div className="flex items-center gap-3">
             <div className="flex-1 min-w-0">
@@ -419,8 +414,15 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
             ))}
           </div>
         </div>
-
-        <div className="flex-1 overflow-y-auto px-5 pb-5 space-y-3">
+      }
+      footer={<>
+          <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : isNew ? "Create role" : "Save"}</button>
+          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
+          {!isNew && (members > 0
+            ? <span className="ml-auto text-xs text-ink-tertiary">{members} {members === 1 ? "person has" : "people have"} this role</span>
+            : <button onClick={remove} disabled={busy} className="ml-auto px-3 py-2 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50">Delete role</button>)}
+      </>}>
+        <div className="px-5 pb-5 space-y-3">
           {err && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
 
           {tab === "can" && (<>
@@ -581,16 +583,7 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
             </div>
           )}
         </div>
-
-        <div className="px-5 py-4 border-t border-slate-100 flex items-center gap-2">
-          <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : isNew ? "Create role" : "Save"}</button>
-          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
-          {!isNew && (members > 0
-            ? <span className="ml-auto text-xs text-ink-tertiary">{members} {members === 1 ? "person has" : "people have"} this role</span>
-            : <button onClick={remove} disabled={busy} className="ml-auto px-3 py-2 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50">Delete role</button>)}
-        </div>
-      </div>
-    </div>
+    </Drawer>
   );
 }
 

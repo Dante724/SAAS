@@ -10,6 +10,7 @@ import { api } from "../../api/client";
 import { barcodeTypeLabel } from "../../lib/barcodes";
 import { confirmDialog } from "../../lib/dialog";
 import { buttonClass } from "../../components/Button";
+import Dialog from "../../components/Dialog";
 import { Badge } from "../../components/Card";
 import { theadRowClass } from "../../components/Table";
 
@@ -136,10 +137,11 @@ export default function BinsPanel() {
       </div>
 
       {edit && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Edit bin">
-          <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={() => setEdit(null)} />
-          <div className="relative w-full max-w-sm bg-white rounded-2xl shadow-drawer border border-slate-200 p-5 space-y-3">
-            <h3 className="font-bold text-ink-primary">Edit bin</h3>
+        <Dialog title="Edit bin" onClose={() => setEdit(null)} size="sm"
+          footer={<>
+            <button onClick={saveEdit} disabled={busy || !edit.name.trim()} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Save"}</button>
+            <button onClick={() => setEdit(null)} className={buttonClass("secondary", "md")}>Cancel</button>
+          </>}>
             <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Name</label><input autoFocus value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} aria-label="Bin name" className={`${fld} w-full`} />
               <p className="mt-1 text-xs text-ink-tertiary">Renaming keeps the label code, so labels already on the shelf still scan.</p></div>
             <div className="grid grid-cols-3 gap-2">
@@ -147,12 +149,7 @@ export default function BinsPanel() {
               <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Shelf</label><input value={edit.shelf || ""} onChange={(e) => setEdit({ ...edit, shelf: e.target.value })} aria-label="Shelf" className={`${fld} w-full`} /></div>
               <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Number</label><input value={edit.bin_number || ""} onChange={(e) => setEdit({ ...edit, bin_number: e.target.value })} aria-label="Bin number" className={`${fld} w-full`} /></div>
             </div>
-            <div className="flex gap-2 pt-1">
-              <button onClick={saveEdit} disabled={busy || !edit.name.trim()} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Save"}</button>
-              <button onClick={() => setEdit(null)} className="px-4 py-2 rounded-lg border border-slate-200 text-ink-secondary hover:bg-slate-100 font-semibold text-xs">Cancel</button>
-            </div>
-          </div>
-        </div>
+        </Dialog>
       )}
       {labels && <LabelPrintDialog title="Print bin labels" count={sel.size} noun={["bin", "bins"]} prefer="Bin label" typeChoice="own"
         render={(tid, copies, kind) => api.post<any>("/documents/render-bin-labels", { template_id: tid, bin_ids: [...sel], copies, barcode_type: kind || null })}

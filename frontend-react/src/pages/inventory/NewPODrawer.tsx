@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
+import Drawer from "../../components/Drawer";
 import { M } from "../../components/Shell";
 import { api } from "../../api/client";
 import DateField from "../../components/DateField";
@@ -145,15 +146,13 @@ export default function NewPODrawer({ products, onClose, onCreated }:
   const lbl = "block text-xs font-semibold text-ink-tertiary mb-1";
 
   return (
-    <div className="fixed inset-0 flex justify-end" style={{ zIndex: 50 }}>
-      <div className="absolute inset-0 bg-ink-primary/35" aria-hidden="true" onClick={onClose} />
-      <div className="relative h-full w-full max-w-[640px] bg-raised shadow-clay-card flex flex-col border-l border-slate-200/90">
-        <div className="px-6 pt-5 pb-3 border-b border-slate-100 flex items-center justify-between">
-          <h2 className="text-base font-semibold text-ink-primary">New purchase order</h2>
-          <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-full grid place-items-center text-ink-tertiary hover:text-ink-primary hover:bg-slate-100"><M n="close" c="text-lg" /></button>
-        </div>
-
-        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
+    <Drawer title="New purchase order" label="New purchase order" onClose={onClose}
+      footer={<>
+          <button onClick={() => save(false)} disabled={busy} className="h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:bg-primary-container disabled:opacity-50 flex items-center gap-1.5"><M n="check" c="text-sm" />{busy ? "Creating…" : "Create and order"}</button>
+          <button onClick={() => save(true)} disabled={busy} className="h-9 px-3.5 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50 disabled:opacity-50">Save as draft</button>
+          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
+          <span className="ml-auto text-sm font-semibold text-ink-primary tabular-nums">Total {money(total)}</span>
+      </>}>
           <div className="grid grid-cols-2 gap-3">
             <div>
               <div className="flex items-center justify-between mb-1"><label className={lbl} style={{ margin: 0 }}>Supplier *</label>
@@ -246,15 +245,6 @@ export default function NewPODrawer({ products, onClose, onCreated }:
             </div>
           )}
           {err && <div className="text-xs text-rose-600 font-semibold">{err}</div>}
-        </div>
-
-        <div className="px-6 py-3 border-t border-slate-100 flex items-center gap-2">
-          <button onClick={() => save(false)} disabled={busy} className="h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:bg-primary-container disabled:opacity-50 flex items-center gap-1.5"><M n="check" c="text-sm" />{busy ? "Creating…" : "Create and order"}</button>
-          <button onClick={() => save(true)} disabled={busy} className="h-9 px-3.5 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50 disabled:opacity-50">Save as draft</button>
-          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
-          <span className="ml-auto text-sm font-semibold text-ink-primary tabular-nums">Total {money(total)}</span>
-        </div>
-      </div>
-    </div>
+    </Drawer>
   );
 }

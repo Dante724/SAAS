@@ -30,6 +30,7 @@ import Switch from "../../components/Switch";
 import { sectionCard } from "../../components/Section";
 import { fitWithin } from "../../go/lib/photos";
 import { buttonClass } from "../../components/Button";
+import Drawer from "../../components/Drawer";
 import { Badge } from "../../components/Card";
 
 export type DrawerKind = "product" | "service" | "asset" | "bundle";
@@ -305,10 +306,9 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
     : kind === "bundle" ? "Create job kit" : "Register asset";
 
   return (
-    <div className="fixed inset-0 flex justify-end" style={{ zIndex: 50 }}>
-      <div className="absolute inset-0 bg-ink-primary/35" aria-hidden="true" onClick={onClose} />
-      <div className="relative h-full w-full max-w-[540px] bg-white shadow-clay-drawer flex flex-col border-l border-slate-200/90 animate-[slideIn_.3s_cubic-bezier(.16,1,.3,1)]">
-        <style>{`@keyframes slideIn{from{transform:translateX(100%)}to{transform:translateX(0)}}`}</style>
+    <>
+    <Drawer label={p.name || (editing ? "Edit item" : `New ${kind === "bundle" ? "job kit" : kind}`)} onClose={onClose} flush
+      header={<>
         <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
           <div className="flex items-center gap-3 min-w-0">
             {kind === "product" && editing && p.image_data && (
@@ -330,8 +330,12 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
           <Tabs look="underline" label="Product sections" className="px-6 bg-slate-50/70" value={ptab} onChange={setPtab}
             tabs={(([["details", "Details"], ["stock", "Stock"], ...(p.serialized ? [["units", "Units"]] : []), ["batches", "Batches"], ["movements", "Movements"], ["purchasing", "Purchasing"]] as [ProdTab, string][]).filter(([t]) => stockTabs || t === "details")).map(([id, label]) => ({ id, label }))} />
         )}
-
-        <div className="flex-1 overflow-y-auto p-6 space-y-5 text-xs">
+      </>}
+      footer={<>
+          <button onClick={save} disabled={saving} className={buttonClass("primary", "md")}>{saving ? (editing ? "Saving…" : "Creating…") : footerLabel}</button>
+          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
+      </>}>
+        <div className="p-6 space-y-5 text-xs">
           {kind === "product" && editing && ptab === "details" && (
             <div className={`grid ${seeCost ? "grid-cols-4" : "grid-cols-2"} gap-2.5`}>
               {([["Available", (p.qty_available ?? 0), p.low_stock ? "text-rose-600" : "text-ink-primary"],
@@ -726,13 +730,8 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
             );
           })()}
         </div>
-
-        <div className="p-4 border-t border-slate-100 flex items-center justify-start gap-2 bg-slate-50/70">
-          <button onClick={save} disabled={saving} className={buttonClass("primary", "md")}>{saving ? (editing ? "Saving…" : "Creating…") : footerLabel}</button>
-          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
-        </div>
         {toast && <div className="absolute bottom-20 left-1/2 -translate-x-1/2 bg-ink-primary text-white text-xs font-semibold px-4 py-2 rounded-xl shadow-clay-drawer z-20">{toast}</div>}
-      </div>
+    </Drawer>
       {moveRow && id && moveRow.location_id && <MoveStockDialog partId={id} partName={p.name || "product"} locationId={moveRow.location_id} fromBinId={moveRow.bin_id || null}
         fromLabel={moveRow.bin ? rowLabel(moveRow) : `${moveRow.location} (no bin)`} max={moveRow.available}
         onClose={() => setMoveRow(null)} onMoved={() => { setMoveRow(null); setStock(null); setMoves(null); setUnits(null); flash("Stock moved"); }} />}
@@ -740,6 +739,6 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
         render={(tid, copies, kind) => api.post<any>("/documents/render-serial-labels", { template_id: tid, serial_ids: [...unitSel], copies, barcode_type: kind || "code128" })}
         onClose={() => setUnitLabels(false)} />}
       {passport && <SerialPassport unitId={passport} onClose={() => { setPassport(null); setUnits(null); }} />}
-    </div>
+    </>
   );
 }

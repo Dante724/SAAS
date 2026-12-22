@@ -1,7 +1,8 @@
 import DirectorySelect from "./DirectorySelect";
 import TeklySelect from "./TeklySelect";
 import { useState } from "react";
-import { M } from "./Shell";
+import Drawer from "./Drawer";
+import Button from "./Button";
 import { api } from "../api/client";
 import CustomFields from "./CustomFields";
 import AddressFields, { addressPayload, hasParts } from "./AddressFields";
@@ -41,16 +42,12 @@ export default function NewClientDrawer({ prefillName, onClose, onCreated, noun 
   }
 
   return (
-    <div className="fixed inset-0 flex justify-end" style={{ zIndex: 70 }}>
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={onClose} />
-      <div className="relative h-full w-full max-w-[480px] bg-white shadow-clay-drawer flex flex-col border-l border-slate-200/90 animate-[slideIn_.3s_cubic-bezier(.16,1,.3,1)]">
-        <style>{`@keyframes slideIn{from{transform:translateX(100%)}to{transform:translateX(0)}}`}</style>
-        <div className="px-6 py-5 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
-          <div><span className="text-xs font-bold text-primary block">Contacts › New</span><h3 className="text-base font-bold text-ink-primary">New {noun}</h3></div>
-          <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary hover:text-ink-primary"><M n="close" c="text-base" /></button>
-        </div>
-
-        <div className="flex-1 overflow-y-auto p-6 space-y-4 text-xs">
+    <Drawer title={`New ${noun}`} sub="Contacts › New" label={`New ${noun}`} onClose={onClose} size="sm" z={70}
+      footer={<>
+        <Button variant="primary" onClick={save} disabled={busy}>{busy ? "Creating…" : `Add ${noun}`}</Button>
+        <Button onClick={onClose}>Cancel</Button>
+      </>}>
+      <div className="space-y-4 text-xs">
           <div className="flex items-center gap-1.5 bg-slate-100/90 p-0.5 rounded-lg border border-slate-200/60 w-fit">
             {["person", "company"].map((t) => (
               <button key={t} onClick={() => set("client_type", t)} className={`px-3 py-1.5 rounded-md font-semibold capitalize ${f.client_type === t ? "bg-white text-ink-primary shadow-xs" : "text-ink-tertiary"}`}>{t}</button>
@@ -75,13 +72,7 @@ export default function NewClientDrawer({ prefillName, onClose, onCreated, noun 
               </TeklySelect></div>
           )}
           {err && <div className="text-status-overdue-ink font-semibold">{err}</div>}
-        </div>
-
-        <div className="p-4 border-t border-slate-100 flex items-center justify-start gap-2 bg-slate-50/70">
-          <button onClick={save} disabled={busy} className="px-5 py-2 rounded-lg bg-primary text-white font-bold text-xs shadow-clay-sm hover:brightness-110 disabled:opacity-50">{busy ? "Creating…" : `Add ${noun}`}</button>
-          <button onClick={onClose} className="px-4 py-2 rounded-lg border border-slate-200 text-ink-secondary hover:bg-slate-100 font-semibold text-xs">Cancel</button>
-        </div>
       </div>
-    </div>
+    </Drawer>
   );
 }
