@@ -61,7 +61,7 @@ function Thumb({ api, l }: { api: Api; l: Layout }) {
   const narrow = l.page_size.startsWith("receipt") || l.doc_type === "label";
   const w = l.doc_type === "label" ? 300 : narrow ? 302 : 794;
   const scale = narrow ? 0.62 : 0.27;
-  const doc = `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;padding:${narrow ? 10 : 36}px;font-family:Inter,Arial,sans-serif;font-size:13px;color:#111;background:#fff;line-height:1.5}table{border-collapse:collapse}img{max-width:100%}</style></head><body>${html || ""}</body></html>`;
+  const doc = `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;padding:${narrow ? 10 : 36}px;font-family:Inter,Arial,sans-serif;font-size:13px;color:#111;background:#fff;line-height:1.5}table{border-collapse:collapse}img,svg{max-width:100%}svg{height:auto}</style></head><body>${html || ""}</body></html>`;
   return (
     <div className="relative h-52 overflow-hidden bg-white">
       {html === null ? <div className="absolute inset-0 grid place-items-center text-xs text-ink-tertiary">Loading…</div> : (

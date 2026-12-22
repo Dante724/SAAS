@@ -355,24 +355,31 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
     for (const b of byEmp.filter((x: any) => x.running)) await stopEntry(b.employee_id);
   }
   async function printWO() {
-    const css = `body{font-family:Inter,system-ui,sans-serif;margin:0;color:#14213f}.s{padding:22px;page-break-after:always}.s:last-child{page-break-after:auto}h1{font-size:16px;margin:0 0 4px}.k{font-size:10px;font-weight:800;text-transform:uppercase;color:#9aa7c4;letter-spacing:.05em;margin-top:12px}.v{font-size:14px;font-weight:600}.n{font-size:22px;font-weight:800;font-family:monospace}hr{border:none;border-top:1px dashed #c9d3ea;margin:12px 0}`;
+    const css = `body{font-family:Inter,system-ui,sans-serif;margin:0;color:#14213f}.s{padding:22px;page-break-after:always}.s:last-child{page-break-after:auto}h1{font-size:16px;margin:0 0 4px}.k{font-size:10px;font-weight:800;text-transform:uppercase;color:#9aa7c4;letter-spacing:.05em;margin-top:12px}.v{font-size:14px;font-weight:600}.n{font-size:22px;font-weight:800;font-family:monospace}hr{border:none;border-top:1px dashed #c9d3ea;margin:12px 0}.b{margin-top:12px}.b svg{max-width:100%;height:auto}`;
     const head = `<h1>${escapeHtml(me?.org_name || "Tekly")}</h1>`;   // the shop's own name on its stickers
     const client = `<div class="k">Customer</div><div class="v">${escapeHtml(c.name || "Walk-in")} ${c.phone ? "· " + escapeHtml(c.phone) : ""}</div>`;
     // Several items per job: one bench sticker per item, so each tool on the shelf carries its own.
     let items: JobItem[] = [];
     try { const r = await api.get<any>(`/orders/${order.id}/items`); if (r.enabled) items = r.items || []; } catch { /* print the job sticker */ }
+    // QA 21 Dec 2026 (L5): the status printed as its raw key ("in repair") and empty fields as "—".
+    // The status prints by its name; a field with nothing in it is left out. The job's barcode goes
+    // at the foot, so scanning the sticker on the shelf opens the job.
+    const field = (label: string, value?: string | null) => value ? `<div class="k">${escapeHtml(label)}</div><div class="v">${escapeHtml(value)}</div>` : "";
+    const statusName = statuses.find((st) => st.key === d.status)?.name || (d.status || "").replace(/_/g, " ");
+    let code = "";
+    try { const b = await api.get<{ svg: string }>(`/documents/order-barcode/${encodeURIComponent(order.id)}`); code = b?.svg ? `<div class="b">${b.svg}</div>` : ""; } catch { /* print it without */ }
     const stickers = items.length > 1
       ? items.map((it, i) => `<div class="s">${head}<div class="n">${escapeHtml(woNum)}-${i + 1}</div><div class="v">Item ${i + 1} of ${items.length}</div><hr/>
           ${client}
           <div class="k">Item</div><div class="v">${escapeHtml(itemName(it))}${it.asset?.serial ? " · SN " + escapeHtml(it.asset.serial) : ""}</div>
-          <div class="k">Problem</div><div class="v">${escapeHtml(it.complaint || (it.is_primary ? d.complaint : "") || "—")}</div>
-          ${it.collected_at ? `<div class="k">Collected</div><div class="v">Yes</div>` : ""}</div>`).join("")
+          ${field("Problem", it.complaint || (it.is_primary ? d.complaint : ""))}
+          ${it.collected_at ? field("Collected", "Yes") : ""}${code}</div>`).join("")
       : `<div class="s">${head}<div class="v" style="font-family:monospace">${escapeHtml(woNum)}</div><hr/>
       ${client}
-      <div class="k">${escapeHtml(dev.asset_label || "Device")}</div><div class="v">${escapeHtml(hasDevice ? devTitle : "No device")}${dev.serial ? " · SN " + escapeHtml(dev.serial) : ""}</div>
-      <div class="k">Status</div><div class="v">${escapeHtml((d.status || "").replace(/_/g, " "))}</div>
-      <div class="k">Complaint</div><div class="v">${escapeHtml(d.complaint || "—")}</div>
-      <div class="k">Total</div><div class="v">${escapeHtml(money(d.total))}</div></div>`;
+      ${field(dev.asset_label || "Device", hasDevice ? devTitle + (dev.serial ? " · SN " + dev.serial : "") : "")}
+      ${field("Status", statusName)}
+      ${field("Complaint", d.complaint)}
+      ${field("Total", money(d.total))}${code}</div>`;
     // Hidden sandboxed frame instead of a pop-up window, so pop-up blockers can't stop it.
     printHtmlInFrame(`<html><head><title>${escapeHtml(woNum)}</title><style>${css}</style></head><body>${stickers}</body></html>`);
   }
