@@ -311,10 +311,8 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
         <style>{`@keyframes slideIn{from{transform:translateX(100%)}to{transform:translateX(0)}}`}</style>
         <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
           <div className="flex items-center gap-3 min-w-0">
-            {kind === "product" && editing && (
-              p.image_data
-                ? <img src={p.image_data} alt="" className="w-10 h-10 rounded-xl object-cover border border-slate-200 shrink-0" />
-                : <div className="w-10 h-10 rounded-xl bg-blue-50 text-primary flex items-center justify-center border border-blue-100 shrink-0"><M n="inventory_2" c="text-xl" /></div>
+            {kind === "product" && editing && p.image_data && (
+              <img src={p.image_data} alt="" className="w-10 h-10 rounded-xl object-cover border border-slate-200 shrink-0" />
             )}
             <div className="min-w-0">
               <span className="text-xs font-bold text-primary block">{BREADCRUMB[kind]}</span>
@@ -368,7 +366,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
                 onDrop={(e) => { e.preventDefault(); setDragOver(false); takePhoto(e.dataTransfer.files?.[0]); }}
                 className={`block border-2 border-dashed rounded-2xl p-5 text-center cursor-pointer transition-colors ${dragOver ? "border-primary/60 bg-slate-50" : "border-slate-200 hover:border-primary/50 bg-slate-50/40"}`}>
                 <input type="file" accept="image/*" capture="environment" className="sr-only" aria-label="Add a photo" onChange={(e) => { takePhoto(e.target.files?.[0]); e.target.value = ""; }} />
-                <div className="w-10 h-10 rounded-xl bg-white border border-slate-200 text-ink-secondary flex items-center justify-center mx-auto mb-2"><M n="add_a_photo" c="text-xl" /></div>
+                <M n="add_a_photo" c="text-xl text-ink-tertiary block mb-1" />
                 <span className="text-xs font-semibold text-ink-secondary block">{photoBusy ? "Preparing photo…" : "Drop a photo here, browse, or take one"}</span>
                 <span className="text-xs text-ink-tertiary">JPG, PNG or WebP — shrunk to fit automatically</span>
               </label>

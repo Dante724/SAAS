@@ -85,7 +85,6 @@ export default function CashDrawer({ sym, currencyCode }: { sym?: string; curren
     return (
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card p-4 flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-slate-100 text-ink-tertiary flex items-center justify-center border border-slate-200"><M n="point_of_sale" c="text-xl" /></div>
           <div><h4 className="text-sm font-bold text-ink-primary">Cash drawer closed</h4>
             <p className="text-xs text-ink-tertiary">Open the drawer to start taking cash and tracking the till.</p></div>
         </div>
@@ -104,7 +103,6 @@ export default function CashDrawer({ sym, currencyCode }: { sym?: string; curren
     <div className="bg-white rounded-2xl border border-emerald-200 shadow-clay-card p-4">
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center border border-emerald-100"><M n="point_of_sale" c="text-xl" /></div>
           <div>
             <h4 className="text-sm font-bold text-ink-primary flex items-center gap-2">Drawer open
               <span className="text-xs px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold ">Live</span></h4>

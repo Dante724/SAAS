@@ -279,7 +279,6 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
         {/* header */}
         <div className="px-6 pt-5 pb-3 border-b border-slate-100 flex items-start justify-between">
           <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-xl bg-blue-50 text-primary grid place-items-center"><M n="receipt_long" c="text-xl" /></div>
             <div>
               <div className="flex items-center gap-2">
                 <h2 className="text-base font-semibold text-ink-primary leading-tight font-mono">{po?.po_number || "Purchase order"}</h2>
@@ -515,7 +514,6 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
                 <div className="rounded-2xl border border-slate-200/80 p-4 space-y-3">
                   {inTransitQty > 0 && (
                     <div className="flex items-center gap-2 text-xs">
-                      <span className="w-7 h-7 rounded-lg bg-amber-50 text-amber-600 grid place-items-center border border-amber-100"><M n="local_shipping" c="text-base" /></span>
                       <span className="text-ink-secondary font-semibold">On the water:</span>
                       <span className="text-ink-primary font-semibold">{inTransitQty} unit{inTransitQty === 1 ? "" : "s"}</span>
                       <span className="tabular-nums text-ink-tertiary">· {money(inTransitVal)}</span>

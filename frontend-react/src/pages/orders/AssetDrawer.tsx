@@ -110,8 +110,7 @@ export default function AssetDrawer({ woNum, assetId, onClose, onSaved }: { woNu
             <div className="flex-1" />
             <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-full flex items-center justify-center text-ink-tertiary hover:text-ink-primary hover:bg-slate-100"><M n="close" c="text-lg" /></button>
           </div>
-          <div className="flex items-center gap-3 pb-3">
-            <div className="w-11 h-11 rounded-xl bg-slate-100 text-ink-secondary grid place-items-center border border-slate-200"><M n="smartphone" c="text-xl" /></div>
+          <div className="pb-3">
             <div><div className="text-base font-bold text-ink-primary">{creating ? `New ${assetNoun(a, term).toLowerCase()}` : title}{!creating && a.color ? ` (${a.color})` : ""}</div><div className="text-xs text-ink-tertiary">{creating ? `Register a ${assetNoun(a, term).toLowerCase()}` : (a.owner_name ? `Owned by ${a.owner_name}` : "Company-owned")}</div></div>
           </div>
           <Tabs look="underline" label="Asset sections" className="border-b-0" value={String(tab)} onChange={(id) => setTab(Number(id))}
@@ -184,7 +183,7 @@ export default function AssetDrawer({ woNum, assetId, onClose, onSaved }: { woNu
               {woNum && (<>
                 <div className="text-xs font-medium text-ink-secondary">Active work order</div>
                 {/* Opened from this work order, so going back is the way to open it. */}
-                <button type="button" onClick={onClose} className={`${sectionCard} w-full text-left p-3.5 flex items-center gap-3 hover:border-slate-300 transition-colors`}><span className="w-9 h-9 rounded-lg bg-slate-100 text-ink-secondary grid place-items-center"><M n="assignment" c="text-base" /></span><div className="flex-1"><div className="text-xs font-bold text-ink-primary">{woNum}</div><div className="text-xs text-ink-tertiary">Linked to this {assetNoun(a, term).toLowerCase()}</div></div><M n="chevron_right" c="text-ink-tertiary text-base" /></button>
+                <button type="button" onClick={onClose} className={`${sectionCard} w-full text-left p-3.5 flex items-center gap-3 hover:border-slate-300 transition-colors`}><div className="flex-1"><div className="text-xs font-bold text-ink-primary">{woNum}</div><div className="text-xs text-ink-tertiary">Linked to this {assetNoun(a, term).toLowerCase()}</div></div><M n="chevron_right" c="text-ink-tertiary text-base" /></button>
               </>)}
             </>
           ) : null}
@@ -213,9 +212,8 @@ export default function AssetDrawer({ woNum, assetId, onClose, onSaved }: { woNu
                 ? <EmptyState size="inline" title="No lifecycle events logged yet." />
                 : <div className={`${sectionCard} divide-y divide-slate-100`}>
                     {moves.map((m, i) => (
-                      <div key={i} className="px-4 py-3 flex items-start gap-3">
-                        <span className="w-8 h-8 rounded-lg bg-slate-100 text-ink-secondary grid place-items-center border border-slate-200 shrink-0"><M n="history" c="text-sm" /></span>
-                        <div className="flex-1 min-w-0">
+                      <div key={i} className="px-4 py-3">
+                        <div className="min-w-0">
                           <div className="text-xs font-bold text-ink-primary capitalize">{(m.event_type || "event").replace(/_/g, " ")}{m.status_key ? ` · ${m.status_key}` : ""}</div>
                           {(m.from_zone || m.to_zone) && <div className="text-xs text-ink-secondary">{zoneLabel(m.from_zone)} → {zoneLabel(m.to_zone)}</div>}
                           {m.note && <div className="text-xs text-ink-tertiary">{m.note}</div>}

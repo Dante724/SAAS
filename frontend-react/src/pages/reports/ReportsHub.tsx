@@ -590,10 +590,10 @@ function ReportsPage() {
             const dist = [5, 4, 3, 2, 1].map((n) => ({ label: `${n} ★`, value: five.filter((f: any) => f.rating === n).length }));
             const hasDist = five.length > 0;
             const cards = [
-              { l: "Avg rating", v: feedback.avg_five_point != null ? `${feedback.avg_five_point} / 5` : "—", icon: "trending_up", tint: "bg-amber-50 text-amber-600" },
-              { l: "NPS", v: feedback.nps != null ? String(feedback.nps) : "—", icon: "analytics", tint: "bg-indigo-50 text-indigo-600" },
-              { l: "Response rate", v: `${feedback.response_rate ?? 0}%`, icon: "contacts", tint: "bg-emerald-50 text-emerald-600" },
-              { l: "Responses", v: String(submitted.length), icon: "handyman", tint: "bg-blue-50 text-primary" },
+              { l: "Avg rating", v: feedback.avg_five_point != null ? `${feedback.avg_five_point} / 5` : "—" },
+              { l: "NPS", v: feedback.nps != null ? String(feedback.nps) : "—" },
+              { l: "Response rate", v: `${feedback.response_rate ?? 0}%` },
+              { l: "Responses", v: String(submitted.length) },
             ];
             return (
               <div className="space-y-4">

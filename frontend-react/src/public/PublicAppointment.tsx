@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Check, MapPin, Phone, Clock, CalendarPlus, Loader2,
-  Wrench, MessageSquare, User, Users,
+  MessageSquare, User, Users,
 } from "lucide-react";
 import Button, { buttonClass } from "../components/Button";
 import PublicLayout, { PublicTitle, accentFill, fieldLabelCls, inputCls, publicCard, shopAccent, textareaCls } from "./PublicLayout";
@@ -262,10 +262,8 @@ export default function PublicAppointment() {
     return (
       <Shell accent={accent} cfg={cfg}>
         <div className="py-4 text-center">
-          <div className="mx-auto grid h-14 w-14 place-items-center rounded-full" style={{ background: `${accent}1f` }}>
-            <Check size={28} style={{ color: accent }} />
-          </div>
-          <h2 className="mt-4 text-2xl font-semibold tracking-tight text-ink-primary">
+          <Check size={32} className="mx-auto" style={{ color: accent }} aria-hidden="true" />
+          <h2 className="mt-3 text-2xl font-semibold tracking-tight text-ink-primary">
             {done.kind === "booked" ? "You're booked!" : "Request received"}
           </h2>
           <p className="mt-1.5 text-sm text-ink-secondary">
@@ -361,7 +359,7 @@ export default function PublicAppointment() {
               <button key={s.id} onClick={() => chooseService(s)}
                 className={cardBtn + " border-slate-200 flex items-center justify-between gap-3"}>
                 <span>
-                  <span className="flex items-center gap-2 font-semibold text-ink-primary"><Wrench size={15} style={{ color: accent }} /> {s.name}</span>
+                  <span className="block font-semibold text-ink-primary">{s.name}</span>
                   <span className="mt-0.5 block text-sm text-ink-tertiary">{[s.category, s.duration_min ? `${s.duration_min} min` : null].filter(Boolean).join(" · ")}</span>
                 </span>
                 <span className="whitespace-nowrap text-sm font-semibold text-ink-primary">{money(s.price)}</span>

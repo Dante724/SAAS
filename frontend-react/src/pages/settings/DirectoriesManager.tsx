@@ -60,7 +60,6 @@ export default function DirectoriesManager() {
           {(dirs || []).map((d) => { const on = d.id === selId; return (
             <button key={d.id} onClick={() => setSelId(d.id)} aria-current={on ? "true" : undefined}
               className={`w-full text-left rounded-2xl border px-3.5 py-3 flex items-center gap-3 transition-colors ${on ? "bg-white border-primary/40 ring-2 ring-primary/10 shadow-clay-card" : "bg-white/70 border-slate-200/90 hover:bg-white hover:border-slate-300"}`}>
-              <span className={`w-9 h-9 rounded-xl grid place-items-center flex-shrink-0 ${on ? "bg-primary text-white" : "bg-primary/10 text-primary"}`}><M n={LIST_ICON[d.key] || "format_list_bulleted"} c="text-base" /></span>
               <span className="min-w-0">
                 <span className="block text-sm font-medium text-ink-primary truncate">{d.name}</span>
                 <span className="block text-xs text-ink-tertiary truncate">{d.item_count} option{d.item_count === 1 ? "" : "s"}{d.used_in.length ? ` · ${d.used_in[0]}` : " · not used yet"}</span>
@@ -83,9 +82,8 @@ export default function DirectoriesManager() {
   );
 }
 
-const LIST_ICON: Record<string, string> = { lead_source: "campaign", campaign: "send", cancel_reason: "block", problems: "build", problem: "build" };
 // Option colours: the same order every time, so an option keeps its colour in the usage strip.
-const HUES = ["#378ADD", "#1D9E75", "#7F77DD", "#EF9F27", "#D4537E", "#D85A30", "#639922", "#185FA5", "#888780"];
+const HUES = ["#378ADD", "#1D9E75", "#0E7490", "#EF9F27", "#D4537E", "#D85A30", "#639922", "#185FA5", "#888780"];
 const USED_FOR: Record<string, string> = { lead_source: "Your team picks one when adding a customer", campaign: "Ads and promotions a customer came from", cancel_reason: "Your team picks one when a job is cancelled" };
 
 function ListEditor({ dir, onChanged, onDelete }: { dir: Dir; onChanged: () => void; onDelete: () => void }) {

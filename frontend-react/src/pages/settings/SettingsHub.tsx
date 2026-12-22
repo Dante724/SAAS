@@ -2444,7 +2444,6 @@ function IndustryNote({ onChange }: { onChange: () => void }) {
   const cur = (d?.templates || []).find((t: any) => t.key === d?.current);
   return (
     <div className="flex items-center gap-3 bg-white rounded-2xl border border-slate-200/90 shadow-clay-card px-5 py-4">
-      <span className="w-9 h-9 rounded-xl bg-primary/10 text-primary grid place-items-center flex-shrink-0"><M n="handyman" c="text-lg" /></span>
       <div className="min-w-0">
         <div className="text-sm text-ink-primary">{cur ? <>Your shop repairs: <span className="font-semibold">{cur.label}</span></> : "What your shop repairs"}</div>
         <div className="text-xs text-ink-tertiary">The brands, models and groups below follow this. Change it in General.</div>
@@ -2470,7 +2469,6 @@ function MultiAssetSwitch() {
   return (
     <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card px-5 py-4">
       <div className="flex items-start gap-3">
-        <span className="w-9 h-9 rounded-xl bg-primary/10 text-primary grid place-items-center flex-shrink-0"><M n="inventory" c="text-lg" /></span>
         <div className="min-w-0">
           <div className="text-sm font-semibold text-ink-primary">Several items per job</div>
           <div className="text-xs text-ink-tertiary leading-relaxed">For customers who drop off a batch, like six tools at once. One job holds every item, each with its own problem and result, and each service or part can be marked for one item.</div>
@@ -2679,7 +2677,6 @@ function FormsDesigner({ types, onAddType, onEditType, onDeleteType, onAdvanced,
           <CloseRules inline type={type} onChanged={onChanged} />
         </div>) : (
           <div className="flex items-center gap-3 h-full">
-            <span className="w-9 h-9 rounded-xl grid place-items-center bg-slate-50 border border-slate-200/80 text-ink-tertiary"><M n={g.icon} c="text-base" /></span>
             <div>
               <div className="text-xs font-semibold text-ink-primary">One {title.toLowerCase()} form</div>
               <div className="text-xs text-ink-tertiary mt-0.5">{g.note}</div>

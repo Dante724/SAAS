@@ -81,7 +81,7 @@ export default function Scan() {
 
       {state.kind === "miss" && (
         <Card className="mt-4 p-4 flex gap-3 items-start">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-700"><SearchX size={20} /></span>
+          <SearchX size={16} className="mt-1 shrink-0 text-amber-700" aria-hidden="true" />
           <div className="min-w-0">
             <p className="font-semibold text-ink-primary">No match</p>
             <p className="text-go-sub text-ink-secondary break-all">Nothing in this shop uses <span className="font-mono">{state.code}</span>. Check the label, or type the order number.</p>

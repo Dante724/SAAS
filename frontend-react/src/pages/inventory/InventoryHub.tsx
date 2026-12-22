@@ -41,7 +41,6 @@ import { MoreMenu, inputCls } from "../invoices/billing";
 import { humanize } from "../../lib/humanize";
 import { unitMarginPct } from "../../lib/margin";
 import { fmtDay, fmtServerTime } from "../../lib/serverTime";
-import { productGlyph } from "../sales/SalesPOS";
 import { RowMenu } from "../company/CompanyHub";
 import { loadFailed } from "../../lib/notice";
 import { clickableRow } from "../../lib/clickable";
@@ -89,7 +88,7 @@ export function marginOf(p: Pick<Product, "margin_pct" | "sell_price" | "cost_pr
 export function StockLoadError({ onRetry }: { onRetry: () => void }) {
   return (
     <div role="alert" className="flex flex-col items-center text-center gap-3 max-w-sm mx-auto">
-      <div className="w-11 h-11 rounded-full bg-slate-100 text-ink-tertiary flex items-center justify-center"><M n="cloud_off" c="text-2xl" /></div>
+      <M n="cloud_off" c="text-2xl text-ink-tertiary" />
       <div><div className="font-semibold text-ink-primary text-sm">Couldn't load your stock</div><div className="text-ink-tertiary mt-0.5">Your products are safe. Check your connection and try again.</div></div>
       <button onClick={onRetry} className={`${ghostBtn} mt-1`}><M n="refresh" c="text-sm" />Try again</button>
     </div>
@@ -294,14 +293,14 @@ export default function InventoryHub() {
     }
   }, [tab]);
 
-  const AUDIT: Record<string, { icon: string; title: string; sub: string }> = {
-    postings: { icon: "receipt_long", title: "Stock postings", sub: "Every delivery received, count and stock correction, newest first." },
-    reservations: { icon: "bookmark_added", title: "Reservations", sub: "Products set aside for open jobs and booked appointments." },
-    conversions: { icon: "sync_alt", title: "Conversions", sub: "Devices turned into stock products, and products turned back into devices." },
-    transfers: { icon: "swap_horiz", title: "Transfers", sub: "Stock moved between locations." },
-    "stock-takes": { icon: "fact_check", title: "Stock takes", sub: "Shelf counts, and the differences they corrected." },
-    "write-offs": { icon: "delete_sweep", title: "Write-offs", sub: "Damaged, lost or expired stock removed from inventory." },
-    returns: { icon: "assignment_return", title: "Return to supplier", sub: "Stock sent back to suppliers, and how each was settled. Customer returns are made on the sale." },
+  const AUDIT: Record<string, { title: string; sub: string }> = {
+    postings: { title: "Stock postings", sub: "Every delivery received, count and stock correction, newest first." },
+    reservations: { title: "Reservations", sub: "Products set aside for open jobs and booked appointments." },
+    conversions: { title: "Conversions", sub: "Devices turned into stock products, and products turned back into devices." },
+    transfers: { title: "Transfers", sub: "Stock moved between locations." },
+    "stock-takes": { title: "Stock takes", sub: "Shelf counts, and the differences they corrected." },
+    "write-offs": { title: "Write-offs", sub: "Damaged, lost or expired stock removed from inventory." },
+    returns: { title: "Return to supplier", sub: "Stock sent back to suppliers, and how each was settled. Customer returns are made on the sale." },
   };
   // The first step for a history tab whose header has no button of its own.
   const AUDIT_START: Record<string, (() => void) | undefined> = { postings: () => setPostingOpen(true) };
@@ -506,7 +505,7 @@ export default function InventoryHub() {
                   </button>
                   {navMore && (<>
                     <div className="fixed inset-0 z-30" aria-hidden="true" onClick={() => setNavMore(false)} />
-                    {/* A rich menu (icon, name, one line on what it holds) that opens under More; the tabs never move. */}
+                    {/* A rich menu (name, one line on what it holds) that opens under More; the tabs never move. */}
                     <div role="menu" className="absolute left-0 top-full mt-1 w-[24rem] max-w-[calc(100vw-2rem)] bg-white rounded-2xl border border-slate-200/90 shadow-drawer ring-1 ring-black/[0.02] z-40 p-1.5">
                       <p className="px-3 pt-2 pb-1.5 text-xs font-semibold text-ink-tertiary">Stock records</p>
                       {overflowTabs.map((t) => {
@@ -515,9 +514,6 @@ export default function InventoryHub() {
                         return (
                           <button key={t.id} role="menuitem" onClick={() => { setTab(t.id); setNavMore(false); }}
                             className={`group w-full flex items-start gap-3 px-3 py-2 rounded-xl text-left transition-colors ${on ? "bg-primary/[0.06]" : "hover:bg-slate-50"}`}>
-                            <span className={`mt-0.5 w-8 h-8 shrink-0 rounded-lg grid place-items-center border transition-colors ${on ? "bg-white border-primary/20 text-primary" : "bg-slate-50 border-slate-200/80 text-ink-tertiary group-hover:text-ink-secondary group-hover:bg-white"}`}>
-                              <M n={meta?.icon || "inventory_2"} c="text-base" />
-                            </span>
                             <span className="min-w-0 flex-1">
                               <span className={`block text-xs font-semibold ${on ? "text-primary" : "text-ink-primary"}`}>{tabLabel(t)}</span>
                               {meta?.sub && <span className="block text-xs font-normal leading-snug text-ink-tertiary mt-0.5">{meta.sub}</span>}
@@ -631,7 +627,7 @@ export default function InventoryHub() {
                 {!products && Array.from({ length: 6 }).map((_, i) => (
                   <tr key={`sk-${i}`}>
                     <td className="py-3.5 pl-5 pr-2"><span className="sk block w-4 h-4 rounded" /></td>
-                    <td className="py-3.5 px-3"><div className="flex items-center gap-3"><span className="sk block w-8 h-8 rounded-lg" /><div className="space-y-1.5"><span className="sk block h-3 w-32" /><span className="sk block h-2.5 w-20" /></div></div></td>
+                    <td className="py-3.5 px-3"><div className="flex items-center gap-3"><div className="space-y-1.5"><span className="sk block h-3 w-32" /><span className="sk block h-2.5 w-20" /></div></div></td>
                     <td className="py-3.5 px-3"><span className="sk block h-3 w-16" /></td>
                     <td className="py-3.5 px-3"><span className="sk block h-3 w-10" /></td>
                     <td className="py-3.5 px-3"><span className="sk block h-3 w-14 ml-auto" /></td>
@@ -656,7 +652,7 @@ export default function InventoryHub() {
                         </div>} />
                     ) : (
                       <div className="py-14 px-5"><div className="flex flex-col items-center text-center gap-3 max-w-sm mx-auto">
-                        <div className="w-11 h-11 rounded-full bg-slate-100 text-ink-tertiary flex items-center justify-center"><M n="search_off" c="text-2xl" /></div>
+                        <M n="search_off" c="text-2xl text-ink-tertiary" />
                         {hiddenByAvail > 0 ? (
                           <>
                             <div><div className="font-semibold text-ink-primary text-sm">{hiddenByAvail === 1 ? "1 product matches, but it isn't shown" : `${hiddenByAvail} products match, but they aren't shown`}</div><div className="text-ink-tertiary mt-0.5">The availability filter is set to {AVAIL_LABEL[avail].toLowerCase()}.</div></div>
@@ -678,7 +674,7 @@ export default function InventoryHub() {
                     <tr key={p.id} {...clickableRow(() => setDrawer({ kind: "product", id: p.id }))} className={`hover:bg-slate-50 transition-colors cursor-pointer group ${psel.has(p.id) ? "bg-primary/5" : ""}`}>
                       <td className="py-3.5 pl-5 pr-2" onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label="Select row" checked={psel.has(p.id)} onChange={() => pToggle(p.id)} className="w-4 h-4 rounded border-slate-300 text-primary cursor-pointer accent-primary" /></td>
                       <td className="py-3.5 px-3"><div className="flex items-center gap-3">
-                        {p.image_data ? <img src={p.image_data} alt="" className="w-8 h-8 rounded-lg object-cover border border-slate-200 flex-shrink-0" /> : <span data-testid="product-glyph" className="w-8 h-8 rounded-lg bg-slate-100 text-ink-tertiary flex items-center justify-center flex-shrink-0"><M n={productGlyph(p.name, p.brand)} c="text-sm" /></span>}
+                        {p.image_data && <img src={p.image_data} alt="" className="w-8 h-8 rounded-lg object-cover border border-slate-200 flex-shrink-0" />}
                         <div className="min-w-0"><span className="font-semibold text-ink-primary block truncate">{p.name}</span><span className="text-xs text-ink-tertiary block truncate">{(() => { const codes = [p.sku || p.code, p.mpn ? `MPN ${p.mpn}` : "", p.barcode].filter(Boolean).join(" · "); return codes || p.brand ? <>{codes && <span className="font-mono">{codes}</span>}{codes && p.brand ? " · " : ""}{p.brand}</> : null; })()}</span></div>
                       </div></td>
                       <td className="py-3.5 px-3 text-ink-secondary font-medium">{p.category_id ? (catName[p.category_id] || "") : <span className="text-ink-tertiary">Uncategorized</span>}</td>

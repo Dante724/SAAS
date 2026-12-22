@@ -71,8 +71,7 @@ export default function MergeProductsDialog({ products, onClose, onMerged }: {
     <div className="fixed inset-0 z-[60] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Merge products">
       <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={busy ? undefined : onClose} />
       <div className="relative bg-white rounded-2xl shadow-clay-drawer border border-slate-200 w-full max-w-xl max-h-[88vh] flex flex-col">
-        <div className="p-5 border-b border-slate-200 flex items-center gap-2">
-          <span className="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 grid place-items-center border border-amber-100"><M n="merge" c="text-base" /></span>
+        <div className="p-5 border-b border-slate-200">
           <div><h3 className="text-sm font-bold text-ink-primary">Merge {products.length} products</h3>
             <p className="text-xs text-ink-tertiary">Everything moves into the product you keep. The others are archived.</p></div>
         </div>

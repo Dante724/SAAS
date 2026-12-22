@@ -197,7 +197,7 @@ export function BillingBanner({ me }: { me?: Me | null }) {
   const n = lapseNotice(me) || billingNotice(me?.billing);
   if (!n) return null;
   const cls = { bad: "bg-rose-50 border-rose-200 text-rose-800 hover:bg-rose-100", warn: "bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100",
-    info: "bg-indigo-50 border-indigo-200 text-indigo-800 hover:bg-indigo-100" }[n.tone];
+    info: "bg-blue-50 border-blue-200 text-blue-800 hover:bg-blue-100" }[n.tone];
   return (
     <a href="/settings?section=billing" className={`w-full text-left border-b text-xs font-semibold px-6 py-2 flex items-center gap-2 ${cls}`}>
       <M n={n.tone === "bad" ? "lock" : "credit_card"} c="text-sm" />{n.text} <span className="underline">{n.cta}</span>

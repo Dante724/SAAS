@@ -379,7 +379,7 @@ export default function PublicCheckin({ token }: { token: string }) {
           <H2>Your {asset}</H2>
           {car ? (
             <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
-              <div className="grid h-9 w-9 shrink-0 place-items-center rounded-full" style={{ background: `${accent}1f`, color: accent }}><Check size={18} /></div>
+              <Check size={16} className="shrink-0" style={{ color: accent }} aria-hidden="true" />
               <div className="min-w-0 flex-1">
                 <div className="text-base font-semibold leading-snug">{car}</div>
                 <div className="truncate text-sm text-ink-tertiary">{idLabel} ···{ident.trim().slice(-4).toUpperCase()}</div>
@@ -466,8 +466,8 @@ function Confirmation({ accent, title, kind, queueNo, line, wait, qr, qrNote, ro
 }) {
   return (
     <div className={`${card} p-6 text-center`}>
-      <div className="mx-auto grid h-14 w-14 place-items-center rounded-full" style={{ background: `${accent}1f`, color: accent }}><Check size={28} /></div>
-      <h1 className="mt-4 text-2xl font-semibold leading-tight tracking-tight">{title}</h1>
+      <Check size={32} className="mx-auto" style={{ color: accent }} aria-hidden="true" />
+      <h1 className="mt-3 text-2xl font-semibold leading-tight tracking-tight">{title}</h1>
       {kind === "walk_in" && queueNo != null ? (<>
         <div className="mt-4 text-7xl font-bold leading-none tracking-tight tabular-nums" style={{ color: accent }}>#{queueNo}</div>
         {line && <div className="mt-3"><WaitPill accent={accent}>{line}{wait ? ` · about ${wait} min` : ""}</WaitPill></div>}

@@ -42,7 +42,7 @@ export default {
         "status-new-bg": "rgba(79, 142, 247, 0.15)", "status-new-ink": "#326fd1",
         "status-diagnosed-bg": "rgba(44, 212, 192, 0.15)", "status-diagnosed-ink": "#0a9887",
         "status-waiting-bg": "rgba(251, 191, 86, 0.2)", "status-waiting-ink": "#b7791f",
-        "status-repair-bg": "rgba(168, 85, 247, 0.15)", "status-repair-ink": "#8027cf",
+        "status-repair-bg": "rgba(8, 145, 178, 0.12)", "status-repair-ink": "#0e7490",
         "status-ready-bg": "rgba(74, 222, 128, 0.18)", "status-ready-ink": "#1e8a44",
         "status-done-bg": "rgba(34, 197, 94, 0.18)", "status-done-ink": "#15803d",
         "status-overdue-bg": "rgba(251, 113, 133, 0.15)", "status-overdue-ink": "#be123c",

@@ -1,6 +1,8 @@
 // Guards two DESIGN.md rules across every screen's source, so they can't creep back in:
 //  1. No text below 12px (text-2xs is 11px; arbitrary 9–11.5px sizes).
 //  2. No "AI" icons (sparkles / magic wand). They make a work tool look generated.
+//  3. No purple, violet, indigo or fuchsia: off-brand (sapphire plus meaning colours only).
+//  4. No decorative icon tiles: the hex tile and the generic product glyph are gone for good.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -32,5 +34,13 @@ describe("design rules", () => {
 
   it("uses no sparkle or magic-wand icons", () => {
     expect(offenders(/\bauto_awesome\b|\bSparkles\b|\bWand2?\b/)).toEqual([]);
+  });
+
+  it("uses no purple, violet, indigo or fuchsia classes", () => {
+    expect(offenders(/\b(?:purple|violet|indigo|fuchsia)-\d{2,3}\b/)).toEqual([]);
+  });
+
+  it("has no hex icon tiles or generic product glyph tiles", () => {
+    expect(offenders(/\bHexTile\b|\bproductGlyph\b/)).toEqual([]);
   });
 });

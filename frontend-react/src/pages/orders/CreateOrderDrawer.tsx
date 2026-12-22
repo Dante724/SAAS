@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, type ReactElement } from "react";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
 import { sectionCard } from "../../components/Section";
-import HexTile from "../../components/HexTile";
 import { Avatar } from "./look";
 import { M } from "../../components/Shell";
 import DateField from "../../components/DateField";
@@ -391,27 +390,27 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   const closeIds = (layout || []).filter((i) => i.require === "close" && i.kind === "custom").map((i) => i.ref.slice(3));
   // Each built-in block belongs to a section; neighbours of the same section share one card, and the
   // shop's custom fields join the card they sit in. The shop's order is kept exactly (Customize form).
-  const SECTION: Record<string, { title: string; icon: string }> = {
-    client: { title: "Customer", icon: "person" },
-    asset: { title: term.asset, icon: "smartphone" },
-    complaint: { title: "What's wrong", icon: "build" },
-    priority: { title: "Team and schedule", icon: "groups" },
-    manager: { title: "Team and schedule", icon: "groups" },
-    assignee: { title: "Team and schedule", icon: "groups" },
-    scheduled_for: { title: "Team and schedule", icon: "groups" },
+  const SECTION: Record<string, { title: string }> = {
+    client: { title: "Customer" },
+    asset: { title: term.asset },
+    complaint: { title: "What's wrong" },
+    priority: { title: "Team and schedule" },
+    manager: { title: "Team and schedule" },
+    assignee: { title: "Team and schedule" },
+    scheduled_for: { title: "Team and schedule" },
   };
   const DEFAULT_ORDER = ["client", "priority", "manager", "assignee", "scheduled_for", "complaint", "asset"];
   function renderLayout() {
     type Part = { key: string; el: ReactElement; wide?: boolean };
-    const cards: { title: string; icon: string; parts: Part[] }[] = [];
-    const put = (sec: { title: string; icon: string } | null, part: Part) => {
+    const cards: { title: string; parts: Part[] }[] = [];
+    const put = (sec: { title: string } | null, part: Part) => {
       const last = cards[cards.length - 1];
       if (sec && (!last || last.title !== sec.title)) cards.push({ ...sec, parts: [part] });
       else if (last) last.parts.push(part);
-      else cards.push({ title: "Details", icon: "tune", parts: [part] });
+      else cards.push({ title: "Details", parts: [part] });
     };
     if (!layout) {
-      if (typeId) put({ title: "Details", icon: "tune" }, { key: "cf", el: <CustomFields typeId={typeId} value={woCustom} onChange={setWoCustom} creating inputSize="sm" />, wide: true });
+      if (typeId) put({ title: "Details" }, { key: "cf", el: <CustomFields typeId={typeId} value={woCustom} onChange={setWoCustom} creating inputSize="sm" />, wide: true });
       for (const k of DEFAULT_ORDER) put(SECTION[k], { key: k, el: sysBlocks[k], wide: k === "scheduled_for" || k === "client" || k === "complaint" || k === "asset" });
     } else {
       let run: string[] = [];
@@ -428,9 +427,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
     }
     return <>{cards.map((c, i) => (
       <section key={i + c.title} className={`${sectionCard} p-5`}>
-        <h3 className="mb-4 flex items-center gap-2 text-sm font-semibold text-ink-primary">
-          <HexTile icon={c.icon} />{c.title}
-        </h3>
+        <h3 className="mb-4 text-sm font-semibold text-ink-primary">{c.title}</h3>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           {c.parts.map((pt) => <div key={pt.key} className={pt.wide ? "sm:col-span-2" : ""}>{pt.el}</div>)}
         </div>
@@ -479,7 +476,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
           {step === 1 && (
             <section className="space-y-4">
               <div className={`${sectionCard} p-5`}>
-                <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold text-ink-primary"><HexTile icon="label" />{estimate ? "Estimate" : "Work order"} type</h3>
+                <h3 className="mb-3 text-sm font-semibold text-ink-primary">{estimate ? "Estimate" : "Work order"} type</h3>
                 <div className="flex flex-wrap items-center gap-2">
                   {(woTypes.length ? woTypes.map((t) => ({ t: t.name, dot: "", color: t.color })) : TYPES.map((x) => ({ ...x, color: null }))).map((tp) => (
                     <button key={tp.t} type="button" onClick={() => setType(tp.t)}
@@ -496,8 +493,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
 
           {step === 2 && (
             <section className={`${sectionCard} p-5 space-y-4`}>
-              <div className="flex items-start gap-2">
-                <HexTile icon="inventory_2" />
+              <div>
                 <div><h3 className="text-sm font-semibold text-ink-primary">Services and products</h3>
                   <p className="text-xs text-ink-tertiary">Add them now, or create the {estimate ? "estimate" : "job"} and add them later at the bench.</p></div>
               </div>
@@ -529,7 +525,6 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
                 {lines.map((l) => (
                   <div key={l.id} className="flex items-center justify-between gap-3 px-3.5 py-3 rounded-xl bg-white border border-slate-200 hover:border-slate-300 transition-all">
                     <div className="flex min-w-0 flex-1 items-center gap-3">
-                      <div className="w-8 h-8 shrink-0 rounded-lg bg-slate-100 text-ink-secondary flex items-center justify-center"><M n={l.kind === "product" ? "inventory_2" : l.kind === "bundle" ? "package_2" : "build"} c="text-base" /></div>
                       <div className="min-w-0 flex-1"><input value={l.description} onChange={(e) => setLines((ls) => ls.map((x) => x.id === l.id ? { ...x, description: e.target.value } : x))} className="text-sm font-medium text-ink-primary bg-transparent focus:outline-none w-full" />
                         <span className="block text-xs text-ink-tertiary">{l.kind === "product" ? "Product" : l.kind === "bundle" ? "Kit" : "Service"}</span></div>
                     </div>

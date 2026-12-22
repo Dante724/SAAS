@@ -36,7 +36,6 @@ export default function MembershipSettings() {
   return (
     <section className="max-w-3xl space-y-5 pb-10">
       <div className="flex items-start gap-4">
-        <div className="h-10 w-10 shrink-0 rounded-xl grid place-items-center bg-primary/10 text-primary"><M n="workspace_premium" c="text-xl" /></div>
         <div className="min-w-0 flex-1">
           <h2 className="text-base font-semibold text-ink-primary">Memberships</h2>
           <p className="mt-0.5 text-sm text-ink-tertiary">How plans are offered, what happens when a payment is missed, and how plan money shows in your books.</p>

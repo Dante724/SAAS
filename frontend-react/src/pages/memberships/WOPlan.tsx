@@ -1,9 +1,8 @@
 import { useEffect, useState } from "react";
 import { buttonClass } from "../../components/Button";
-import { M } from "../../components/Shell";
 import { api } from "../../api/client";
 import { money } from "../orders/types";
-import { tint, hueText } from "../../lib/tint";
+import { tint } from "../../lib/tint";
 import { type Member, SellPlanDialog, Ring, fmtDate } from "./shared";
 import { saveFailed } from "../../lib/notice";
 
@@ -30,7 +29,6 @@ export function PlanBanner({ orderId, refreshKey, onChanged }: { orderId: string
         return (
           <div key={m.id} className="rounded-xl border overflow-hidden" style={{ borderColor: tint(m.color, 30) }}>
             <div className="flex flex-wrap items-center gap-3 px-3 py-2.5" style={{ background: tint(m.color, 10) }}>
-              <div className="h-8 w-8 rounded-lg grid place-items-center bg-white/75" style={{ color: hueText(m.color) }}><M n="workspace_premium" c="text-base" /></div>
               <div className="min-w-0 flex-1">
                 <div className="text-xs font-semibold text-ink-primary">{m.plan} member{m.status === "paused" ? " · paused until paid" : ""}</div>
                 <div className="text-xs text-ink-secondary">Since {fmtDate(m.starts_on)}{m.saved ? ` · saved ${money(m.saved)} this plan year` : ""}{discount ? ` · ${discount.text}` : ""}</div>
@@ -70,8 +68,7 @@ export function CheckoutOffer({ orderId, onJoined }: { orderId: string; onJoined
   const withPlan = Math.max(0, now - o.saving) + planPrice;
   return (
     <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5">
-      <div className="flex items-start gap-3">
-        <div className="h-9 w-9 shrink-0 rounded-lg grid place-items-center bg-white text-emerald-700"><M n="workspace_premium" c="text-base" /></div>
+      <div className="flex items-start">
         <div className="min-w-0 flex-1">
           <div className="text-xs font-semibold text-emerald-800">{o.name} saves this customer</div>
           <div className="text-2xl font-semibold tracking-tight tabular-nums text-emerald-700 leading-tight">{money(o.saving)} today</div>

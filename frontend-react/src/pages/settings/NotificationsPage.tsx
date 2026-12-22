@@ -170,7 +170,7 @@ export default function CustomerMessages({ rules, templates, statusesFor, shopNa
     return (
       <div className="group flex items-start gap-3 px-4 py-3.5 hover:bg-slate-50/70 cursor-pointer" {...clickable(() => { setAdding(false); setEditing(row); })}>
         {row.color ? <span className="mt-1.5 w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ background: row.color, boxShadow: `0 0 0 3px ${row.color}22` }} />
-          : <span className="mt-0.5 w-6 h-6 rounded-lg bg-slate-100 text-ink-secondary grid place-items-center flex-shrink-0"><M n={row.allStatuses ? "all_inclusive" : row.event === "payment_received" ? "payments" : row.event === "comment_added" ? "chat_bubble" : "login"} c="text-[13px]" /></span>}
+          : <span className="mt-0.5 flex-shrink-0 inline-flex"><M n={row.allStatuses ? "all_inclusive" : row.event === "payment_received" ? "payments" : row.event === "comment_added" ? "chat_bubble" : "login"} c="text-[16px] text-ink-tertiary" /></span>}
         <div className="flex-1 min-w-0">
           <div className="text-sm font-medium text-ink-primary truncate">{row.label}</div>
           {note && <div className="text-xs text-ink-tertiary truncate">{note}</div>}
@@ -210,7 +210,7 @@ export default function CustomerMessages({ rules, templates, statusesFor, shopNa
       {view !== "customers" ? renderOther(view) : (<>
         {testMode.length > 0 && (
           <div className="flex items-center gap-3 rounded-2xl bg-amber-50 border border-amber-200/80 px-4 py-3">
-            <span className="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 grid place-items-center flex-shrink-0"><M n="warning" c="text-base" /></span>
+            <span className="flex-shrink-0 inline-flex"><M n="warning" c="text-[16px] text-amber-700" /></span>
             <div className="min-w-0 flex-1 text-xs text-amber-900 leading-relaxed"><span className="font-semibold">{testMode.join(" and ")} are in test mode.</span> They're saved in the log but nobody receives them until you connect {testMode.length === 2 ? "a phone number and a mail account" : testMode[0] === "Texts" ? "a phone number" : "a mail account"}.</div>
           </div>
         )}
@@ -223,7 +223,7 @@ export default function CustomerMessages({ rules, templates, statusesFor, shopNa
         <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card p-5">
           <div className="text-xs font-semibold text-ink-tertiary mb-3">What your customer gets</div>
           <div className="relative grid grid-cols-2 md:grid-cols-4 gap-3">
-            <div className="hidden md:block absolute top-5 left-[12%] right-[12%] h-0.5 bg-primary/30" />
+            <div className="hidden md:block absolute top-2 left-[12%] right-[12%] h-0.5 bg-primary/30" />
             {MOMENTS.map((m) => {
               const on = listed.filter((r) => r.moment === m.key && anyOn(r));
               const first = on[0];
@@ -231,7 +231,7 @@ export default function CustomerMessages({ rules, templates, statusesFor, shopNa
                 <button key={m.key} type="button" onMouseEnter={() => setPeek(m.key)} onMouseLeave={() => setPeek(null)} onFocus={() => setPeek(m.key)} onBlur={() => setPeek(null)}
                   onClick={() => document.getElementById(`moment-${m.key}`)?.scrollIntoView({ behavior: "smooth", block: "start" })}
                   className="relative flex flex-col items-center text-center gap-1.5 rounded-xl px-2 py-1 hover:bg-slate-50">
-                  <span className={`relative z-10 w-10 h-10 rounded-2xl grid place-items-center ring-4 ring-white ${on.length ? "bg-primary text-white" : "bg-slate-100 text-ink-tertiary"}`}><M n={m.icon} c="text-lg" /></span>
+                  <span aria-hidden="true" className={`relative z-10 w-2.5 h-2.5 rounded-full ring-4 ring-white ${on.length ? "bg-primary" : "bg-slate-300"}`} />
                   <span className="text-xs font-semibold text-ink-primary">{m.label}</span>
                   <span className={`text-xs ${on.length ? "text-primary" : "text-ink-tertiary"}`}>{on.length ? `${on.length} message${on.length === 1 ? "" : "s"}` : "Nothing sent"}</span>
                   {peek === m.key && first && (
@@ -251,8 +251,7 @@ export default function CustomerMessages({ rules, templates, statusesFor, shopNa
           const canAdd = (m.key === "shop" || m.key === "done") && unlisted.some((r) => r.moment === m.key);
           return (
             <section key={m.key} id={`moment-${m.key}`} className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden scroll-mt-4">
-              <div className="flex items-center gap-2.5 px-4 pt-4 pb-2">
-                <span className="w-7 h-7 rounded-lg bg-primary/10 text-primary grid place-items-center"><M n={m.icon} c="text-[15px]" /></span>
+              <div className="flex items-baseline gap-2.5 px-4 pt-4 pb-2">
                 <span className="text-sm font-semibold text-ink-primary">{m.label}</span>
                 <span className="text-xs text-ink-tertiary">{m.hint}</span>
               </div>
@@ -268,7 +267,6 @@ export default function CustomerMessages({ rules, templates, statusesFor, shopNa
 
         <div className="grid md:grid-cols-2 gap-3">
           <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card p-4 flex items-start gap-3">
-            <span className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 grid place-items-center flex-shrink-0"><M n="bedtime" c="text-lg" /></span>
             <div className="flex-1 min-w-0">
               <div className="text-sm font-medium text-ink-primary">Quiet hours</div>
               <div className="text-xs text-ink-tertiary">{quiet?.some ? "On for some messages. Switch to set it for all." : "Messages that would go out after hours wait until you open."}</div>
@@ -276,7 +274,6 @@ export default function CustomerMessages({ rules, templates, statusesFor, shopNa
             <Switch label="Quiet hours" on={!!quiet?.on} disabled={!quiet} onChange={(v) => setQuietHours(v)} />
           </div>
           <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card p-4 flex items-start gap-3">
-            <span className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 grid place-items-center flex-shrink-0"><M n="smartphone" c="text-lg" /></span>
             <div className="min-w-0">
               <div className="text-sm font-medium text-ink-primary">{stats ? `Texts reach ${stats.texting.with_phone - stats.texting.opted_out} of ${stats.texting.with_phone} customers` : "Who can get texts"}</div>
               <div className="text-xs text-ink-tertiary">{stats?.texting.opted_out ? `${stats.texting.opted_out} replied STOP. They can reply START to get texts again.` : "Customers can reply STOP to any text to turn them off."}</div>
@@ -286,7 +283,6 @@ export default function CustomerMessages({ rules, templates, statusesFor, shopNa
 
         <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card p-4">
           <div className="flex items-start gap-3">
-            <span className="w-9 h-9 rounded-xl bg-primary/10 text-primary grid place-items-center flex-shrink-0"><M n="event_available" c="text-lg" /></span>
             <div className="min-w-0 flex-1">
               <div className="text-sm text-ink-primary">Appointment reminders</div>
               <div className="text-xs text-ink-tertiary">{reminderRules.filter((r) => r.active).length
@@ -412,8 +408,7 @@ function MessageEditor({ row, rt, channels, rules, templates, shopName, flash, s
         <style>{`@keyframes slideIn{from{transform:translateX(100%)}to{transform:translateX(0)}}`}</style>
         <div className="px-5 pt-5 pb-3">
           <div className="flex items-center gap-3">
-            {row.color ? <span className="w-3.5 h-3.5 rounded-full flex-shrink-0" style={{ background: row.color, boxShadow: `0 0 0 3px #fff, 0 0 0 5px ${row.color}55` }} />
-              : <span className="w-9 h-9 rounded-xl bg-primary/10 text-primary grid place-items-center flex-shrink-0"><M n="send" c="text-lg" /></span>}
+            {row.color && <span className="w-3.5 h-3.5 rounded-full flex-shrink-0" style={{ background: row.color, boxShadow: `0 0 0 3px #fff, 0 0 0 5px ${row.color}55` }} />}
             <div className="flex-1 min-w-0">
               <div className="text-lg font-semibold text-ink-primary truncate">{row.status ? `When a ${rt === "estimate" ? "estimate" : "job"} becomes ${row.label}` : row.label}</div>
               <div className="text-xs text-ink-tertiary">{row.sub || "Sent to the customer automatically"}</div>

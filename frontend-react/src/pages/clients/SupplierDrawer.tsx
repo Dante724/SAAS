@@ -61,8 +61,7 @@ export default function SupplierDrawer({ supplier, onClose, onSaved }: { supplie
         {/* header */}
         <div className="px-6 pt-5 border-b border-slate-100">
           <div className="flex items-start justify-between">
-            <div className="flex items-center gap-2.5">
-              <div className="w-10 h-10 rounded-xl bg-blue-50 text-primary grid place-items-center"><M n="local_shipping" c="text-xl" /></div>
+            <div>
               <div><h2 className="font-bold text-ink-primary text-lg leading-tight">{f.name || "Supplier"}</h2>
                 <span className="text-xs text-ink-tertiary">Supplier · balance {money(led?.supplier_balance ?? f.balance ?? 0)}</span></div>
             </div>

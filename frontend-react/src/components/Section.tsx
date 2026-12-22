@@ -1,12 +1,12 @@
 import type React from "react";
-import HexTile from "./HexTile";
 
 // The one card used for a section inside a drawer or page: white, one border, one shadow, one
 // header size. Actions sit on the left, under the title, main action first.
 export const sectionCard = "rounded-2xl border border-slate-200/90 bg-white shadow-clay-sm";
 
-export default function Section({ title, icon, meta, description, actions, children, flush, className = "", label }: {
+export default function Section({ title, meta, description, actions, children, flush, className = "", label }: {
   title: React.ReactNode;
+  /** Kept so callers don't break; sections show a plain title, no icon tile (DESIGN.md). */
   icon?: string;
   /** Short extra fact beside the title, e.g. a count. */
   meta?: React.ReactNode;
@@ -22,7 +22,6 @@ export default function Section({ title, icon, meta, description, actions, child
   const head = (
     <>
       <div className="flex items-center gap-2 min-w-0">
-        {icon && <HexTile icon={icon} size={26} />}
         <h4 className="text-sm font-semibold text-ink-primary">{title}</h4>
         {meta != null && meta !== false && <span className="text-xs text-ink-tertiary tabular-nums">{meta}</span>}
       </div>

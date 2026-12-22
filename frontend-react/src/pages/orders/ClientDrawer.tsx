@@ -359,7 +359,6 @@ function DevicesTab({ devices, onOpen }: { devices?: any[]; onOpen: (id?: string
       {devices.map((dv) => (
         <button type="button" key={dv.id} disabled={!dv.id} onClick={() => onOpen(dv.id)}
           className={`${sectionCard} w-full text-left p-3.5 flex items-center gap-3 transition-colors ${dv.id ? "hover:border-slate-300" : "cursor-default"}`}>
-          <span className="w-9 h-9 rounded-lg bg-slate-100 text-ink-secondary grid place-items-center border border-slate-200"><M n="smartphone" c="text-base" /></span>
           <div className="flex-1"><div className="text-xs font-bold text-ink-primary">{[dv.brand, dv.model].filter(Boolean).join(" ") || term.asset}</div>
             {(dv.serial || dv.imei) && <div className="text-xs text-ink-tertiary font-mono">{[dv.serial ? `SN: ${dv.serial}` : "", dv.imei ? `IMEI: ${dv.imei}` : ""].filter(Boolean).join(" · ")}</div>}</div>
           {dv.id && <M n="chevron_right" c="text-ink-tertiary text-base" />}

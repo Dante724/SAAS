@@ -44,8 +44,7 @@ export function Part() {
   const qty = p.qty_available ?? 0;
   return (
     <Page title={p.name} back={back} subtitle={p.brand}>
-      <Card className="p-5 flex items-center gap-4">
-        <span className={`flex h-14 w-14 items-center justify-center rounded-xl ${p.low_stock ? "bg-amber-50 text-amber-700" : "bg-emerald-50 text-emerald-700"}`}><Package size={26} /></span>
+      <Card className="p-5">
         <div>
           <p className="text-go-display font-bold leading-none tabular-nums text-ink-primary">{qty}<span className="ml-1.5 text-go-body font-medium text-ink-secondary">{p.uom || "in stock"}</span></p>
           <p className={`mt-1 text-go-sub font-medium ${p.low_stock ? "text-amber-700" : "text-ink-secondary"}`}>{p.low_stock ? "Low stock" : "In stock"}{p.qty_reserved ? ` · ${p.qty_reserved} reserved` : ""}</p>

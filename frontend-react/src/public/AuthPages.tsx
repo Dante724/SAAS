@@ -219,7 +219,7 @@ function ForgotPassword() {
 
   if (sent)
     return (
-      <AuthShell title="Check your email" icon={<span className="grid h-14 w-14 place-items-center rounded-2xl bg-primary/10 text-primary"><MailCheck size={28} /></span>}
+      <AuthShell title="Check your email" icon={<MailCheck size={32} className="text-primary" aria-hidden="true" />}
         sub={<>If <span className="font-medium text-ink-primary">{email.trim()}</span> has a Tekly account, a link to reset your password is on its way. It works for 1 hour.</>}>
         <a href="/login" className={buttonClass("primary", "lg", "w-full")}>Back to sign in</a>
         <p className="mt-5 text-center text-sm text-ink-secondary">No email? Check spam, or <button type="button" onClick={() => setSent(false)} className={link}>try another address</button>.</p>
@@ -279,9 +279,9 @@ export function VerifyEmail() {
   useEffect(() => {
     postJson("/api/auth/email/verify", { token }).then(() => setState("ok")).catch(() => setState("fail"));
   }, []);
-  const icon = state === "working" ? <span className="grid h-14 w-14 place-items-center rounded-2xl bg-primary/10 text-primary"><Loader2 size={28} className="animate-spin" /></span>
-    : state === "ok" ? <span className="grid h-14 w-14 place-items-center rounded-2xl bg-emerald-500/10 text-emerald-600"><CheckCircle2 size={30} /></span>
-    : <span className="grid h-14 w-14 place-items-center rounded-2xl bg-rose-500/10 text-rose-600"><XCircle size={30} /></span>;
+  const icon = state === "working" ? <Loader2 size={32} className="animate-spin text-primary" aria-hidden="true" />
+    : state === "ok" ? <CheckCircle2 size={32} className="text-emerald-600" aria-hidden="true" />
+    : <XCircle size={32} className="text-rose-600" aria-hidden="true" />;
   return (
     <AuthShell icon={icon}
       title={state === "ok" ? "Email verified" : state === "fail" ? "This link didn't work" : "Verifying your email"}
@@ -322,7 +322,7 @@ export function AcceptInvite() {
 
   if (info && !info.valid)
     return (
-      <AuthShell title="This invite didn't work" icon={<span className="grid h-14 w-14 place-items-center rounded-2xl bg-rose-500/10 text-rose-600"><XCircle size={30} /></span>}
+      <AuthShell title="This invite didn't work" icon={<XCircle size={32} className="text-rose-600" aria-hidden="true" />}
         sub="It may have expired or already been used. Ask your shop's admin to send a new one.">
         <a href="/login" className={buttonClass("primary", "lg", "w-full")}>Go to sign in</a>
       </AuthShell>

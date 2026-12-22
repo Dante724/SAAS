@@ -346,7 +346,6 @@ export function SenseSettingsSection() {
   return (
     <section className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card" aria-label="Tekly Sense">
       <div className="flex items-start gap-3 px-5 pt-4 pb-3">
-        <span className="w-9 h-9 rounded-xl bg-primary/10 text-primary grid place-items-center flex-shrink-0"><M n="lightbulb" c="text-base" /></span>
         <div className="min-w-0 flex-1">
           <h3 className="text-sm font-semibold text-ink-primary">Tekly Sense</h3>
           <p className="text-xs text-ink-tertiary">Learns from your jobs. Suggests, never acts.</p>

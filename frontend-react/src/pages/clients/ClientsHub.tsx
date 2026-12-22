@@ -88,7 +88,7 @@ const TAB_LABEL: Record<Tab, string> = { clients: "Contacts", memberships: "Memb
 
 /* Tier is an exception worth seeing (VIP, gold, silver), so it only shows when a client has
    one; "standard" or no tier reads as a quiet dash. */
-const TIER_HUE: Record<string, string> = { vip: "#7F77DD", gold: "#BA7517", silver: "#64748b" };
+const TIER_HUE: Record<string, string> = { vip: "#0059ba", gold: "#BA7517", silver: "#64748b" };
 export function TierPill({ tier }: { tier?: string | null }) {
   const k = (tier || "").trim().toLowerCase();
   if (!k || k === "standard") return <span className="text-ink-tertiary">—</span>;
@@ -422,8 +422,7 @@ function MergePreviewDialog({ preview, busy, onCancel, onConfirm }: { preview: a
     <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
       <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={busy ? undefined : onCancel} />
       <div className="relative bg-white rounded-2xl shadow-clay-drawer border border-slate-200 w-full max-w-md max-h-[85vh] overflow-y-auto">
-        <div className="p-5 border-b border-slate-200 flex items-center gap-2">
-          <span className="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 grid place-items-center border border-amber-100"><M n="merge" c="text-base" /></span>
+        <div className="p-5 border-b border-slate-200">
           <div><h3 className="text-sm font-bold text-ink-primary">Merge {p.sources.length} contact{p.sources.length === 1 ? "" : "s"}</h3>
             <p className="text-xs text-ink-tertiary">Everything below moves into <span className="font-bold text-ink-primary">{p.target.name}</span>.</p></div>
         </div>

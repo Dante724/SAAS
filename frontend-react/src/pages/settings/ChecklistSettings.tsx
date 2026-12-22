@@ -135,7 +135,6 @@ export function ChecklistList({ templates, onOpen, onNew, onChanged, onFlash }: 
             {STARTERS.map((s) => (
               <button key={s.name} onClick={() => onNew({ name: s.name, scope: "all", steps: s.steps })}
                 className="text-left rounded-xl border border-slate-200 p-4 hover:border-primary/40 hover:bg-slate-50 transition-colors">
-                <span className="w-9 h-9 rounded-lg bg-primary/10 text-primary grid place-items-center mb-2.5"><M n={s.icon} c="text-lg" /></span>
                 <div className="text-sm font-medium text-ink-primary">{s.name}</div>
                 <div className="text-xs text-ink-tertiary">{s.blurb}</div>
                 <div className="text-xs text-ink-secondary mt-2">{s.steps.reduce((n, st) => n + st.items.length, 0)} checks in {s.steps.length} {s.steps.length === 1 ? "step" : "steps"}</div>
@@ -151,7 +150,6 @@ export function ChecklistList({ templates, onOpen, onNew, onChanged, onFlash }: 
             const c = counts(t);
             return (
               <div key={t.id} {...clickable(() => onOpen(t))} className="group relative flex items-center gap-3 px-3 py-3 rounded-xl cursor-pointer hover:bg-slate-50 transition-colors">
-                <span className="w-10 h-10 rounded-xl bg-primary/10 text-primary grid place-items-center flex-shrink-0"><M n="fact_check" c="text-lg" /></span>
                 <span className="min-w-0 flex-1">
                   <span className="block text-sm font-medium text-ink-primary truncate">{t.name}</span>
                   <span className="block text-xs text-ink-tertiary truncate">{c.checks} {c.checks === 1 ? "check" : "checks"} in {c.steps} {c.steps === 1 ? "step" : "steps"} · {appliesTo(t)}</span>
@@ -242,7 +240,6 @@ export function ChecklistEditor({ tpl, onClose, onSaved }: { tpl: any | null; on
       <div role="dialog" aria-label={isEdit ? `Edit ${name}` : "New checklist"} className="relative w-[600px] max-w-full bg-white h-full shadow-clay-drawer flex flex-col border-l border-slate-200/90 animate-[slideIn_.28s_cubic-bezier(.16,1,.3,1)]">
         <style>{`@keyframes slideIn{from{transform:translateX(100%)}to{transform:translateX(0)}}`}</style>
         <div className="flex items-center gap-3 px-5 pt-5 pb-3">
-          <span className="w-9 h-9 rounded-xl bg-primary/10 text-primary grid place-items-center flex-shrink-0"><M n="fact_check" c="text-lg" /></span>
           <div className="flex-1 min-w-0">
             <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Checklist name, like Intake check" autoFocus={!isEdit} aria-label="Checklist name"
               className="w-full text-lg font-semibold text-ink-primary bg-transparent outline-none placeholder:text-ink-tertiary placeholder:font-normal border-b border-transparent focus:border-slate-200 py-0.5" />
@@ -296,7 +293,7 @@ export function ChecklistEditor({ tpl, onClose, onSaved }: { tpl: any | null; on
                   return (
                     <div key={ii} className={`group rounded-xl transition-colors ${isOpen ? "bg-slate-50 ring-1 ring-slate-200" : "hover:bg-slate-50"}`}>
                       <div className="flex items-center gap-2.5 px-2 py-1.5">
-                        <span className="w-7 h-7 rounded-lg bg-slate-100 text-ink-secondary grid place-items-center flex-shrink-0" title={k.label}><M n={k.icon} c="text-[15px]" /></span>
+                        <span className="flex-shrink-0 inline-flex" title={k.label}><M n={k.icon} c="text-[16px] text-ink-tertiary" /></span>
                         <input value={it.label} onChange={(e) => upItem(si, ii, { label: e.target.value })} placeholder="What to check, like Screen works" aria-label="Check name"
                           className="flex-1 min-w-0 text-sm text-ink-primary bg-transparent outline-none py-1" />
                         {it.required && <span className="text-rose-500 text-xs" title="Must be filled in">*</span>}

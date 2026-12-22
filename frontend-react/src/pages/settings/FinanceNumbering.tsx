@@ -41,11 +41,10 @@ export const buildPattern = (p: Simple) =>
 const inp = "glass-input w-full rounded-xl px-3 py-2 text-sm text-ink-primary";
 
 // `actions` sit under the title on the left, main action first.
-function Card({ icon, title, hint, actions, children }: { icon: string; title: string; hint?: string; actions?: ReactNode; children?: ReactNode }) {
+function Card({ title, hint, actions, children }: { title: string; hint?: string; actions?: ReactNode; children?: ReactNode }) {
   return (
     <section className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card">
-      <div className="flex items-start gap-3 px-5 pt-4 pb-3">
-        <span className="w-9 h-9 rounded-xl bg-primary/10 text-primary grid place-items-center flex-shrink-0"><M n={icon} c="text-lg" /></span>
+      <div className="px-5 pt-4 pb-3">
         <div className="min-w-0">
           <h3 className="text-sm font-semibold text-ink-primary">{title}</h3>{hint && <p className="text-xs text-ink-tertiary">{hint}</p>}
           {actions && <div className="mt-3 flex flex-wrap items-center gap-2">{actions}</div>}
@@ -161,7 +160,7 @@ function Numbering({ rows, onSaved }: { rows: any[] | null; onSaved: (m: string)
   const [open, setOpen] = useState<string | null>(null);
   const editing = (rows || []).find((r) => `${r.doc_type}:${r.scope_key}` === open);
   return (
-    <Card icon="tag" title="Document numbers" hint="Each new document takes the next number. Pick one to change how it looks.">
+    <Card title="Document numbers" hint="Each new document takes the next number. Pick one to change how it looks.">
       {!rows && <div className="text-xs text-ink-tertiary">Loading…</div>}
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
         {(rows || []).map((r) => {
@@ -267,7 +266,7 @@ function Taxes({ taxes, stacks, exc, locations, currency, onChanged }: {
   const addedRate = on.reduce((a, id) => { const t = list.find((x) => x.id === id); return a + (t && t.mode !== "included" ? Number(t.rate) || 0 : 0); }, 0);
 
   return (
-    <Card icon="percent" title="Tax" hint="Add the rates you charge, then switch on the ones that apply."
+    <Card title="Tax" hint="Add the rates you charge, then switch on the ones that apply."
       actions={<button onClick={() => setEdit({ name: "", rate: "", mode: "imposed", location_scope: "all", location_ids: [] })} className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:opacity-90"><M n="add" c="text-sm" />Add a rate</button>}>
       {taxes == null ? <div className="text-xs text-ink-tertiary">Loading…</div> : (<>
         {list.length > 0 && (
@@ -285,7 +284,7 @@ function Taxes({ taxes, stacks, exc, locations, currency, onChanged }: {
         )}
         {list.length === 0 && !edit && (
           <div className="rounded-2xl border border-dashed border-slate-300 p-6 text-center">
-            <span className="w-10 h-10 rounded-xl bg-primary/10 text-primary grid place-items-center mx-auto mb-2"><M n="percent" c="text-lg" /></span>
+            <span className="block mb-2"><M n="percent" c="text-xl text-ink-tertiary" /></span>
             <div className="text-sm text-ink-primary">Add your sales tax</div>
             <div className="text-xs text-ink-tertiary mt-0.5 mb-3">For example your state rate, or GST and PST in Canada.</div>
             <button onClick={() => setEdit({ name: "Sales tax", rate: "", mode: "imposed", location_scope: "all", location_ids: [] })} className="h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:opacity-90">Add a rate</button>
@@ -395,7 +394,7 @@ function Entities({ ents, shopName, onChanged }: { ents: any[] | null; shopName?
   const list = ents || [];
   async function makeDefault(e: any) { try { await api.put(`/settings/legal-entities/${e.id}`, { ...e, is_default: true }); onChanged("Default updated"); } catch (er: any) { onChanged(er?.message); } }
   return (
-    <Card icon="badge" title="Who the invoice is from" hint="The registered business, tax number and bank details printed on invoices.">
+    <Card title="Who the invoice is from" hint="The registered business, tax number and bank details printed on invoices.">
       {ents == null ? <div className="text-xs text-ink-tertiary">Loading…</div> : (<>
         {list.length === 0 && !edit && (
           <div className="flex items-center gap-3 rounded-xl bg-slate-50 px-4 py-3.5">
