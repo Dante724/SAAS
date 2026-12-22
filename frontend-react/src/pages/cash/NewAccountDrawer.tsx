@@ -6,8 +6,12 @@ import Drawer from "../../components/Drawer";
 import { api } from "../../api/client";
 import { buttonClass } from "../../components/Button";
 
-export type Account = { id: string; name?: string; icon?: string; payment_option?: string; is_company?: boolean; is_virtual?: boolean; fee_pct?: number; fee_fixed?: number; currency_code?: string; balance?: number };
+export type Account = { id: string; name?: string; icon?: string; payment_option?: string; is_company?: boolean; is_virtual?: boolean; fee_pct?: number; fee_fixed?: number; currency_code?: string; balance?: number; allowed_actions?: string[] };
 type Props = { edit?: Account | null; onClose: () => void; onSaved: () => void };
+
+// The cashbox's Access tab, in the server's order (routers/cash.ACCOUNT_ACTIONS).
+export const ACCOUNT_ACTIONS = ["balance", "transactions", "income", "transfer_in", "expense", "transfer_out"] as const;
+type Action = (typeof ACCOUNT_ACTIONS)[number];
 
 const ICONS = ["account_balance", "payments", "credit_card", "savings", "account_balance_wallet", "currency_exchange"];
 
@@ -34,7 +38,8 @@ export default function NewAccountDrawer({ edit, onClose, onSaved }: Props) {
   const [fees, setFees] = useState(!!(edit?.fee_pct || edit?.fee_fixed));
   const [feePct, setFeePct] = useState(String(edit?.fee_pct ?? 0));
   const [feeFixed, setFeeFixed] = useState(String(edit?.fee_fixed ?? 0));
-  const [acts, setActs] = useState({ balance: true, txns: true, income: true, inTransfer: true, expense: true, outTransfer: true });
+  const [acts, setActs] = useState<Set<string>>(new Set(edit?.allowed_actions ?? ACCOUNT_ACTIONS));
+  const tick = (a: Action) => (on: boolean) => setActs((s) => { const n = new Set(s); if (on) n.add(a); else n.delete(a); return n; });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -42,7 +47,8 @@ export default function NewAccountDrawer({ edit, onClose, onSaved }: Props) {
     if (!name.trim()) { setErr("Title is required"); setTab("general"); return; }
     setBusy(true); setErr(null);
     const body = { name: name.trim(), icon, payment_option: pay, is_company: type === "company", is_virtual: virtual,
-      fee_pct: fees ? parseFloat(feePct) || 0 : 0, fee_fixed: fees ? parseFloat(feeFixed) || 0 : 0, currency_code: currency };
+      fee_pct: fees ? parseFloat(feePct) || 0 : 0, fee_fixed: fees ? parseFloat(feeFixed) || 0 : 0, currency_code: currency,
+      allowed_actions: ACCOUNT_ACTIONS.filter((a) => acts.has(a)) };
     try {
       if (edit) await api.put(`/cash/accounts/${edit.id}`, body); else await api.post("/cash/accounts", body);
       onSaved();
@@ -90,10 +96,11 @@ export default function NewAccountDrawer({ edit, onClose, onSaved }: Props) {
           </>) : (
             <div className="space-y-4">
               <h4 className="text-sm font-bold text-ink-primary">Allowed account actions</h4>
-              <div className="space-y-2.5"><Check v={acts.balance} set={(b) => setActs({ ...acts, balance: b })} label="View the account balance" /><Check v={acts.txns} set={(b) => setActs({ ...acts, txns: b })} label="View account transactions" /></div>
+              <p className="text-xs text-ink-secondary">Unticked money actions are refused for everyone. Unticked viewing is hidden from staff who can't set up cashboxes.</p>
+              <div className="space-y-2.5"><Check v={acts.has("balance")} set={tick("balance")} label="View the account balance" /><Check v={acts.has("transactions")} set={tick("transactions")} label="View account transactions" /></div>
               <div className="grid grid-cols-2 gap-6 pt-2">
-                <div className="space-y-2.5"><div className="text-xs font-bold text-ink-tertiary">Incoming operations</div><Check v={acts.income} set={(b) => setActs({ ...acts, income: b })} label="Income" /><Check v={acts.inTransfer} set={(b) => setActs({ ...acts, inTransfer: b })} label="Transfer" /></div>
-                <div className="space-y-2.5"><div className="text-xs font-bold text-ink-tertiary">Outgoing operations</div><Check v={acts.expense} set={(b) => setActs({ ...acts, expense: b })} label="Expense" /><Check v={acts.outTransfer} set={(b) => setActs({ ...acts, outTransfer: b })} label="Transfer" /></div>
+                <div className="space-y-2.5"><div className="text-xs font-bold text-ink-tertiary">Incoming operations</div><Check v={acts.has("income")} set={tick("income")} label="Income" /><Check v={acts.has("transfer_in")} set={tick("transfer_in")} label="Transfer in" /></div>
+                <div className="space-y-2.5"><div className="text-xs font-bold text-ink-tertiary">Outgoing operations</div><Check v={acts.has("expense")} set={tick("expense")} label="Expense" /><Check v={acts.has("transfer_out")} set={tick("transfer_out")} label="Transfer out" /></div>
               </div>
             </div>
           )}

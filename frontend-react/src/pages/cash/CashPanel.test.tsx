@@ -285,3 +285,20 @@ describe("CashPanel new cashbox permission", { timeout: 15000 }, () => {
     expect(screen.queryByText("New account")).not.toBeInTheDocument();
   });
 });
+
+// Audit bug (Dec 22): the cashbox's Access tab is obeyed. What it doesn't allow is greyed out
+// (not hidden), and a hidden balance says so instead of showing 0.
+describe("CashPanel follows the cashbox's Access tab", { timeout: 15000 }, () => {
+  it("greys out what the cashbox doesn't allow and doesn't show a hidden balance as 0", async () => {
+    denied = ["can_manage_accounts"];
+    accountItems = [{ id: "acc1", name: "Safe", payment_option: "cash", allowed_actions: ["income"] },
+                    { id: "acc2", name: "Bank", payment_option: "card", balance: 0 }];
+    render(<CashPanel />);
+    expect(await screen.findAllByText("Hidden", undefined, LOAD)).not.toHaveLength(0);
+    expect(screen.getByRole("button", { name: /Income/ })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /Expense/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Transfer/ })).toBeDisabled();
+    expect(await screen.findByText(/transactions are hidden/i)).toBeInTheDocument();
+    expect(calls.some((c) => c.url.startsWith("/api/cash/transactions?"))).toBe(false);
+  });
+});

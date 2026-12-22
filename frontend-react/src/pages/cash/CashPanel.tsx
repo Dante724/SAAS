@@ -5,7 +5,12 @@ import { M } from "../../components/Shell";
 import Dialog from "../../components/Dialog";
 import { api, idempotencyKey } from "../../api/client";
 import { useMe } from "../../context/Me";
-import NewAccountDrawer, { Account } from "./NewAccountDrawer";
+import NewAccountDrawer, { Account, ACCOUNT_ACTIONS } from "./NewAccountDrawer";
+
+// The cashbox's Access tab (old cashboxes have no list and allow everything).
+const allows = (a: Account | null | undefined, act: string) => !!a && (a.allowed_actions ?? ACCOUNT_ACTIONS).includes(act as any);
+const NOT_ALLOWED = "This cashbox doesn't allow it. Change it on the cashbox's Access tab.";
+const hiddenBalance = <span className="text-ink-tertiary font-medium">Hidden</span>;
 import CashDrawer from "./CashDrawer";
 import Pager from "../../components/Pager";
 import { accountSymbol, money } from "../orders/types";
@@ -66,15 +71,17 @@ export default function CashPanel() {
   useEffect(() => { loadAccounts(false); api.get<{ items: FlowItem[] }>("/cash/flow-items").then((r) => setFlow(r.items || [])).catch(loadFailed("cash flow items")); }, []);
   // The ledger pages on the server; its totals come from the same request (SQL over every row),
   // so they stay full-set however many pages there are.
+  // Unticked "View account transactions" hides the rows from staff who can't set up cashboxes.
+  const txnsHidden = !!sel && !allows(sel, "transactions") && !can("can_manage_accounts");
   const tp = useServerPage<Txn, { summary?: TxnSummary }>("/cash/transactions",
-    { account_id: sel?.id, summary: "true", day: tz ? shopToday(tz) : isoDate() }, { pageSize: 50, enabled: !!sel });
+    { account_id: sel?.id, summary: "true", day: tz ? shopToday(tz) : isoDate() }, { pageSize: 50, enabled: !!sel && !txnsHidden });
   const txns = sel ? tp.rows : null;
 
   // One key per entry: a retry of the same entry (failed or timed-out click) reuses it, so the
   // server posts it once; opening a new entry or a successful post starts a fresh one.
   const entryKey = useRef(idempotencyKey());
   function openTxn(kind: "income" | "expense") { entryKey.current = idempotencyKey(); setForm({ amount: "", cash_flow_item_id: "", comment: "" }); setMenu(null); setModal(kind); }
-  function openTransfer() { entryKey.current = idempotencyKey(); setForm({ to_account_id: accounts.find((a) => a.id !== sel?.id)?.id || "", amount: "", comment: "" }); setMenu(null); setModal("transfer"); }
+  function openTransfer() { entryKey.current = idempotencyKey(); setForm({ to_account_id: accounts.find((a) => a.id !== sel?.id && allows(a, "transfer_in"))?.id || "", amount: "", comment: "" }); setMenu(null); setModal("transfer"); }
 
   // One entry at a time: a double-click must not send it twice or say "recorded" twice (S4).
   const [saving, setSaving] = useState(false);
@@ -154,14 +161,14 @@ export default function CashPanel() {
                 <M n={iconFor(a)} c="text-base text-ink-tertiary shrink-0" />
                 <div className="min-w-0 flex-1">
                   <div className="text-xs font-bold text-ink-primary truncate">{a.name}</div>
-                  <div className="font-mono text-xs font-bold text-ink-secondary">{money(a.balance, accountSymbol(a.currency_code))}</div>
+                  <div className="font-mono text-xs font-bold text-ink-secondary">{a.balance == null ? hiddenBalance : money(a.balance, accountSymbol(a.currency_code))}</div>
                 </div>
                 <button aria-label="More options" aria-haspopup="menu" aria-expanded={menu === a.id} onClick={(e) => { e.stopPropagation(); setMenu(menu === a.id ? null : a.id); }} className="text-ink-tertiary hover:text-ink-primary p-1 -m-0.5 rounded-md shrink-0"><M n="more_vert" c="text-base" /></button>
                 {menu === a.id && (
                   <div className="absolute z-20 right-2 top-10 bg-white border border-slate-200 rounded-xl shadow-clay-drawer p-1.5 w-40 text-xs" onClick={(e) => e.stopPropagation()}>
-                    {can("can_create_incomes") && <button onClick={() => { setSel(a); openTxn("income"); }} className="flex items-center gap-2 w-full text-left px-2.5 py-2 rounded-lg hover:bg-emerald-50 text-emerald-700 font-semibold"><M n="add" c="text-sm" />Income</button>}
-                    {can("can_create_expenses") && <button onClick={() => { setSel(a); openTxn("expense"); }} className="flex items-center gap-2 w-full text-left px-2.5 py-2 rounded-lg hover:bg-rose-50 text-rose-700 font-semibold"><M n="remove" c="text-sm" />Expense</button>}
-                    <button onClick={() => { setSel(a); openTransfer(); }} className="flex items-center gap-2 w-full text-left px-2.5 py-2 rounded-lg hover:bg-slate-50 text-ink-secondary font-semibold"><M n="swap_horiz" c="text-sm" />Transfer</button>
+                    {can("can_create_incomes") && <button onClick={() => { setSel(a); openTxn("income"); }} disabled={!allows(a, "income")} title={allows(a, "income") ? undefined : NOT_ALLOWED} className="disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 w-full text-left px-2.5 py-2 rounded-lg hover:bg-emerald-50 text-emerald-700 font-semibold"><M n="add" c="text-sm" />Income</button>}
+                    {can("can_create_expenses") && <button onClick={() => { setSel(a); openTxn("expense"); }} disabled={!allows(a, "expense")} title={allows(a, "expense") ? undefined : NOT_ALLOWED} className="disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 w-full text-left px-2.5 py-2 rounded-lg hover:bg-rose-50 text-rose-700 font-semibold"><M n="remove" c="text-sm" />Expense</button>}
+                    <button onClick={() => { setSel(a); openTransfer(); }} disabled={!allows(a, "transfer_out")} title={allows(a, "transfer_out") ? undefined : NOT_ALLOWED} className="disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 w-full text-left px-2.5 py-2 rounded-lg hover:bg-slate-50 text-ink-secondary font-semibold"><M n="swap_horiz" c="text-sm" />Transfer</button>
                     <div className="border-t border-slate-100 my-1" />
                     <button onClick={() => { setMenu(null); setDrawer({ edit: a }); }} className="flex items-center gap-2 w-full text-left px-2.5 py-2 rounded-lg hover:bg-slate-50 text-ink-secondary font-semibold"><M n="settings" c="text-sm" />Configure / rename</button>
                   </div>
@@ -192,7 +199,7 @@ export default function CashPanel() {
               {sel?.payment_option && <Badge size="sm">{payLabel(sel.payment_option)}</Badge>}
             </div>
             <div className="text-xs font-bold text-ink-tertiary">{sel?.payment_option === "cash" ? "In the till right now" : "Balance"}</div>
-            <div className="tabular-nums text-5xl font-bold text-ink-primary tracking-tight leading-none mt-1">{money(sel?.balance, sym)}</div>
+            <div className="tabular-nums text-5xl font-bold text-ink-primary tracking-tight leading-none mt-1">{sel && sel.balance == null ? hiddenBalance : money(sel?.balance, sym)}</div>
             <div className="grid grid-cols-3 gap-px mt-5 rounded-2xl overflow-hidden border border-slate-200/80 bg-slate-200/60">
               <div className="bg-white p-3.5"><div className="text-xs font-bold text-ink-tertiary ">In today</div><div className={`tabular-nums text-lg font-bold mt-0.5 ${tt.in ? "text-emerald-600" : "text-ink-primary"}`}>{money(tt.in, sym)}</div></div>
               <div className="bg-white p-3.5"><div className="text-xs font-bold text-ink-tertiary ">Out today</div><div className={`tabular-nums text-lg font-bold mt-0.5 ${tt.out ? "text-rose-600" : "text-ink-primary"}`}>{money(tt.out, sym)}</div></div>
@@ -213,9 +220,9 @@ export default function CashPanel() {
                 <span className="text-xs text-ink-tertiary">· {sel?.name || "—"} · {live.length} transaction{live.length === 1 ? "" : "s"}</span>
               </div>
               <div className="flex items-center gap-2 flex-wrap">
-                {can("can_create_incomes") && <button onClick={() => sel && openTxn("income")} disabled={!sel} className={btnGhost}><M n="add" c="text-sm text-emerald-600" />Income</button>}
-                {can("can_create_expenses") && <button onClick={() => sel && openTxn("expense")} disabled={!sel} className={btnGhost}><M n="remove" c="text-sm text-rose-600" />Expense</button>}
-                <button onClick={() => sel && openTransfer()} disabled={!sel || accounts.length < 2} className={btnGhost}><M n="swap_horiz" c="text-sm" />Transfer</button>
+                {can("can_create_incomes") && <button onClick={() => sel && openTxn("income")} disabled={!allows(sel, "income")} title={sel && !allows(sel, "income") ? NOT_ALLOWED : undefined} className={btnGhost}><M n="add" c="text-sm text-emerald-600" />Income</button>}
+                {can("can_create_expenses") && <button onClick={() => sel && openTxn("expense")} disabled={!allows(sel, "expense")} title={sel && !allows(sel, "expense") ? NOT_ALLOWED : undefined} className={btnGhost}><M n="remove" c="text-sm text-rose-600" />Expense</button>}
+                <button onClick={() => sel && openTransfer()} disabled={!allows(sel, "transfer_out") || accounts.length < 2} title={sel && !allows(sel, "transfer_out") ? NOT_ALLOWED : undefined} className={btnGhost}><M n="swap_horiz" c="text-sm" />Transfer</button>
               </div>
             </div>
             <div className="overflow-x-auto">
@@ -224,11 +231,12 @@ export default function CashPanel() {
                 <th className="py-3 px-4">Created</th><th className="py-3 px-4">Comment</th><th className="py-3 px-4">Category</th><th className="py-3 px-4 text-right">Income</th><th className="py-3 px-4 text-right">Expense</th><th className="py-3 px-4 text-right">Balance</th><th className="py-3 px-4 text-right">Actions</th>
               </tr></thead>
               <tbody className="divide-y divide-slate-100 font-medium text-ink-secondary">
-                {!txns && <SkeletonRows cols={7} />}
-                {txns?.length === 0 && (
+                {txnsHidden && <tr><td colSpan={7} className="py-12 px-4 text-center text-xs text-ink-tertiary">This cashbox's transactions are hidden. Whoever sets up cashboxes can change it on its Access tab.</td></tr>}
+                {!txnsHidden && !txns && <SkeletonRows cols={7} />}
+                {!txnsHidden && txns?.length === 0 && (
                   <tr><td colSpan={7} className="py-16 px-4 text-center"><div className="flex flex-col items-center gap-2"><M n="account_balance_wallet" c="text-3xl text-ink-placeholder" /><div className="text-sm font-bold text-ink-secondary">Nothing here yet</div><div className="text-xs text-ink-tertiary">Add income or expenses to track your transactions.</div></div></td></tr>
                 )}
-                {pageTxns.map((t) => {
+                {!txnsHidden && pageTxns.map((t) => {
                   const inc = txnDirection(t) === "in";
                   const del = t.status === "deleted";
                   const corrected = t.status === "corrected";
@@ -276,7 +284,7 @@ export default function CashPanel() {
         <Dialog size="sm" title={`${modal === "transfer" ? "Transfer money" : `Record ${modal}`} · ${sel.name}`} onClose={() => setModal(null)}
           footer={<><button onClick={submit} disabled={saving} className={btnPrimary}>{KIND_LABEL[modal]}</button><button onClick={() => setModal(null)} className={btnGhost}>Cancel</button></>}>
             {modal === "transfer" && (
-              <div><label className="block text-xs font-bold text-ink-tertiary mb-1">To account</label><TeklySelect value={form.to_account_id} onChange={(e) => setForm({ ...form, to_account_id: e.target.value })} className="glass-input w-full py-2 px-3 text-xs font-semibold rounded-xl">{accounts.filter((a) => a.id !== sel.id).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</TeklySelect></div>
+              <div><label className="block text-xs font-bold text-ink-tertiary mb-1">To account</label><TeklySelect value={form.to_account_id} onChange={(e) => setForm({ ...form, to_account_id: e.target.value })} className="glass-input w-full py-2 px-3 text-xs font-semibold rounded-xl">{accounts.filter((a) => a.id !== sel.id).map((a) => <option key={a.id} value={a.id} disabled={!allows(a, "transfer_in")}>{a.name}{allows(a, "transfer_in") ? "" : " (doesn't take transfers)"}</option>)}</TeklySelect></div>
             )}
             <div><label className="block text-xs font-bold text-ink-tertiary mb-1">Amount ({sym})</label><input type="number" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} className="glass-input w-full py-2 px-3 text-sm font-bold tabular-nums rounded-xl" /></div>
             {modal !== "transfer" && (

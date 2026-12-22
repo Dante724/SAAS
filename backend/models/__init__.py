@@ -1897,6 +1897,8 @@ class Account(OrgScoped, Base):
     currency_code: Mapped[Optional[str]] = mapped_column(String(8))
     fee_pct: Mapped[float] = mapped_column(Money(9, 4), default=0.0)      # transaction fee %
     fee_fixed: Mapped[float] = mapped_column(Money(12, 2), default=0.0)    # transaction fee fixed
+    # The cashbox's Access tab (routers/cash.ACCOUNT_ACTIONS): what may be done with it. Null = all.
+    allowed_actions: Mapped[Optional[list]] = mapped_column(JSON)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
 
