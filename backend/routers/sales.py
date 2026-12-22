@@ -322,6 +322,19 @@ async def sale_payments(db, sale: Sale) -> list[dict]:
     return rows
 
 
+async def _cash_tender_only(db: AsyncSession, org_id: str, account_id: str) -> None:
+    """Cash received (and the change worked out from it) belongs to a cash payment only.
+
+    QA L17: the split path refused "Cash received" on a card line, but one card cashbox took it and
+    told the cashier to hand back change the card terminal never gave."""
+    from backend.models import Account
+    from backend.services import refunds
+    acc = (await db.execute(select(Account).where(
+        Account.id == account_id, Account.org_id == org_id))).scalar_one_or_none()
+    if acc is not None and refunds.tender_of(acc) != "cash":
+        raise HTTPException(400, f"Cash received can only be entered on a cash payment, not on “{acc.name}”.")
+
+
 async def _check_payments(db, current, payments: list, due: float) -> tuple[list, float]:
     """Split payment, checked before anything is written: each part's cashbox is this shop's, one
     this role may use and held in the shop's currency; cash handed over only on a cash part (its
@@ -332,7 +345,13 @@ async def _check_payments(db, current, payments: list, due: float) -> tuple[list
     from backend.services import refunds, scoping
     base = (await _org_base_code(db, current.org_id)).upper()
     parts, change = [], 0.0
+    seen: set[str] = set()
     for p in payments:
+        # QA L8: one line per cashbox. Two lines on the same one would post two takings legs and,
+        # with cash, two separate change sums for one drawer.
+        if p.account_id in seen:
+            raise HTTPException(400, "The same cashbox is chosen twice. Put that amount on one line.")
+        seen.add(p.account_id)
         acc = (await db.execute(select(Account).where(
             Account.id == p.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
         if acc is None:
@@ -680,6 +699,8 @@ async def _create_sale(data: SaleIn, db: AsyncSession, current: Employee):
         if data.account_id or data.cash_tendered is not None:
             raise HTTPException(422, "Send one account or a list of payments, not both.")
         parts, split_change = await _check_payments(db, current, data.payments, pre["due"])
+    if data.account_id and data.cash_tendered is not None:
+        await _cash_tender_only(db, current.org_id, data.account_id)
     if data.account_id and data.cash_tendered is not None and data.cash_tendered + 0.005 < pre["due"]:
         raise HTTPException(400, f"Cash received ({data.cash_tendered:.2f}) is less than the "
                                  f"{pre['due']:.2f} due.")
@@ -949,6 +970,8 @@ async def _pay_sale(sale_id: str, data: SalePayIn, db: AsyncSession, current: Em
         Account.id == data.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
     if not acc:
         raise HTTPException(404, "Cashbox not found")
+    if data.cash_tendered is not None:
+        await _cash_tender_only(db, current.org_id, acc.id)
     due = await sale_amount_due(db, sale)
     if data.cash_tendered is not None and data.cash_tendered + 0.005 < due:
         raise HTTPException(400, f"Cash received ({data.cash_tendered:.2f}) is less than the {due:.2f} due.")

@@ -70,6 +70,7 @@ type Line = { id: string; kind?: string; line_type?: string; description?: strin
 type Detail = Order & {
   complaint?: string; tech_notes?: string; conclusion?: string;   // diagnosis ("Manager notes") is no longer shown here: team notes replaced it
   warranty_until?: string | null; due_at?: string | null;
+  client_held_here?: number; client_credit_free?: number;   // QA L6: the client's credit this open job holds; what's free
   manager?: { id?: string; name?: string } | null;
   assigned_to?: { id?: string; name?: string } | null;
   client?: { id?: string; name?: string; phone?: string; email?: string; balance?: number; watch_out?: string | null } | null;
@@ -671,8 +672,23 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                   </div>
                   <div className="mt-3 pt-2.5 border-t border-slate-100 text-xs text-ink-tertiary flex items-center justify-between">
                     <span className="truncate">{c.email || "No email"}</span>
-                    {c.balance ? <span className={`text-xs font-semibold ${c.balance > 0 ? "text-rose-600" : "text-emerald-600"}`}>{c.balance > 0 ? "Owes " : "Credit "}{money(Math.abs(c.balance))}</span>
-                      : <span className="text-xs font-semibold text-emerald-600 flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500" /> Nothing owed</span>}
+                    {(() => {
+                      // QA L6: money taken on an open job sits on the customer's account until the job
+                      // is billed at close, so a reopened, paid job read "Credit ₹7,328". Split it into
+                      // what this job prepaid, what other open jobs hold, and credit that's really free.
+                      const bal = Number(c.balance) || 0;
+                      if (bal > 0.004) return <span className="text-xs font-semibold text-rose-600">Owes {money(bal)}</span>;
+                      const credit = bal < 0 ? -bal : 0;
+                      if (credit <= 0.004) return <span className="text-xs font-semibold text-emerald-600 flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500" /> Nothing owed</span>;
+                      const r2 = (n: number) => Math.round(n * 100) / 100;
+                      const free = d.client_credit_free == null ? credit : Math.min(Math.max(d.client_credit_free, 0), credit);
+                      const held = r2(credit - free);
+                      const here = !isClosed ? r2(Math.min(held, Math.max(Number(d.client_held_here) || 0, 0))) : 0;
+                      const elsewhere = r2(held - here);
+                      const parts = [here > 0.004 && `Prepaid ${money(here)} on this job`, elsewhere > 0.004 && `${money(elsewhere)} on other open jobs`,
+                        free > 0.004 && `Credit ${money(free)}`].filter(Boolean) as string[];
+                      return <span data-testid="client-balance" className="text-xs font-semibold text-emerald-600 text-right">{parts.join(" · ")}</span>;
+                    })()}
                   </div>
                 </div>
                 {hasDevice ? (

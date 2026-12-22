@@ -49,6 +49,16 @@ const qtyBtn = "w-9 h-9 flex items-center justify-center text-ink-secondary hove
 // Payment goes into the account used last on this device, else the cash drawer, else the first.
 const LAST_ACCT = "pos_last_account";
 const round2 = (n: number) => Math.round(n * 100) / 100;
+/** The first cashbox picked more than once in a split payment, or null (blank picks are ignored). */
+function dupAccount(ids: string[]): string | null {
+  const seen = new Set<string>();
+  for (const id of ids) {
+    if (!id) continue;
+    if (seen.has(id)) return id;
+    seen.add(id);
+  }
+  return null;
+}
 function defaultAccount(items: Account[]): string {
   let last = "";
   try { last = localStorage.getItem(LAST_ACCT) || ""; } catch { /* ignore */ }
@@ -262,6 +272,7 @@ export default function SalesPOS() {
   // rest by card in the same Charge; "Split payment" adds payments by hand. The account picked above
   // takes whatever the other payments leave. A one-method sale is sent exactly as before.
   const [splitRows, setSplitRows] = useState<{ key: number; accountId: string; amount: string }[]>([]);
+  const accountName = (id: string) => accounts.find((a) => a.id === id)?.name || "That cashbox";
   const [autoAcct, setAutoAcct] = useState("");
   // Card accounts first: the rest of a cash payment is usually taken on the card terminal.
   const nonCash = accounts.filter((a) => a.payment_option !== "cash" && a.id !== accountId)
@@ -274,7 +285,9 @@ export default function SalesPOS() {
   const splitOn = extras.length > 0 && !!accountId;
   const rest = round2(due - extras.reduce((s, e) => s + e.amount, 0));          // what the picked account takes
   const splitCovered = splitOn && rest <= 0.004;
-  const splitBad = splitOn && (splitCovered || extras.some((e) => !(e.amount > 0) || !e.accountId));
+  // QA L8: one cashbox once. A second row on the same cashbox (or the main one picked again) is refused.
+  const splitDup = splitOn ? dupAccount([accountId, ...extras.map((e) => e.accountId)]) : null;
+  const splitBad = splitOn && (splitCovered || !!splitDup || extras.some((e) => !(e.amount > 0) || !e.accountId));
   const short = quote != null && tendered != null && tendered + 0.005 < (splitOn ? rest : quote.due);
   const splitChange = splitOn && isCash && tendered != null && tendered > rest ? round2(tendered - rest) : null;
   // An empty cart (Clear, or the last item removed) drops the split with it.
@@ -282,7 +295,8 @@ export default function SalesPOS() {
   function addSplitRow() {
     const used = new Set([accountId, ...splitRows.map((r) => r.accountId)]);
     const next = accounts.find((a) => !used.has(a.id) && a.payment_option === "card") || accounts.find((a) => !used.has(a.id) && a.payment_option !== "cash")
-      || accounts.find((a) => !used.has(a.id)) || accounts.find((a) => a.id !== accountId);
+      || accounts.find((a) => !used.has(a.id));
+    if (!next) return;
     setSplitRows((rs) => [...rs, { key: Date.now() + rs.length, accountId: next?.id || "", amount: "" }]);
   }
   // Phones: the cart is a full-screen sheet opened from the bottom bar instead of a side column.
@@ -393,7 +407,8 @@ export default function SalesPOS() {
   const paySplitOn = payExtras.length > 0 && !!payAccount;
   const payRest = round2(pendingDue - payExtras.reduce((t, e) => t + e.amount, 0));   // what the picked account takes
   const payCovered = paySplitOn && payRest <= 0.004;
-  const payBad = paySplitOn && (payCovered || payExtras.some((e) => !(e.amount > 0) || !e.accountId));
+  const payDup = paySplitOn ? dupAccount([payAccount?.id || "", ...payExtras.map((e) => e.accountId)]) : null;
+  const payBad = paySplitOn && (payCovered || !!payDup || payExtras.some((e) => !(e.amount > 0) || !e.accountId));
   const payShort = !!pending && payTendered != null && payTendered + 0.005 < (paySplitOn ? payRest : pendingDue);
   const payChange = payTendered == null || payShort ? null
     : paySplitOn ? (payTendered > payRest ? round2(payTendered - payRest) : null) : round2(payTendered - pendingDue);
@@ -402,7 +417,8 @@ export default function SalesPOS() {
   function addPayRow() {
     const used = new Set([payAccount?.id, ...payRows.map((r) => r.accountId)]);
     const next = accounts.find((a) => !used.has(a.id) && a.payment_option === "card") || accounts.find((a) => !used.has(a.id) && a.payment_option !== "cash")
-      || accounts.find((a) => !used.has(a.id)) || accounts.find((a) => a.id !== payAccount?.id);
+      || accounts.find((a) => !used.has(a.id));
+    if (!next) return;
     setPayRows((rs) => [...rs, { key: Date.now() + rs.length, accountId: next?.id || "", amount: "" }]);
   }
   const payKey = useRef<{ sale: string; sig: string; key: string } | null>(null);   // one Idempotency-Key per sale being paid
@@ -601,15 +617,16 @@ export default function SalesPOS() {
                     {payRows.map((r) => (
                       <div key={r.key} className="flex items-center gap-2">
                         <div className="flex-1 min-w-0"><TeklySelect aria-label="Also paid by" value={r.accountId} onChange={(e) => setPayRows((rs) => rs.map((x) => x.key === r.key ? { ...x, accountId: e.target.value } : x))} className={inputCls}>
-                          {accounts.filter((a) => a.id !== payAccount?.id).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                          {accounts.filter((a) => a.id === r.accountId || (a.id !== payAccount?.id && !payRows.some((x) => x.key !== r.key && x.accountId === a.id))).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
                         </TeklySelect></div>
                         <div className="w-24"><input aria-label="Amount of this payment" type="number" min={0} inputMode="decimal" value={r.amount} placeholder="0.00"
                           onChange={(e) => setPayRows((rs) => rs.map((x) => x.key === r.key ? { ...x, amount: e.target.value } : x))} className={`${inputCls} text-right tabular-nums`} /></div>
                         <button aria-label="Remove this payment" onClick={() => setPayRows((rs) => rs.filter((x) => x.key !== r.key))} className="w-9 h-9 rounded-lg grid place-items-center text-ink-tertiary hover:text-ink-primary hover:bg-slate-100"><M n="close" c="text-base" /></button>
                       </div>))}
                     {payCovered && <p role="alert" className="text-xs text-rose-700">The other payments already cover the total. Lower one or remove it, so {payAccount?.name || "this account"} takes the rest.</p>}
+                    {payDup && <p role="alert" className="text-xs text-rose-700">{accountName(payDup)} is chosen twice. Put that amount on one line, or pick another cashbox.</p>}
                   </div>)}
-                {mayTake && payAccount && accounts.length > 1 && !payAuto && pending.due > 0 && (
+                {mayTake && payAccount && accounts.length > payRows.length + 1 && !payAuto && pending.due > 0 && (
                   <button onClick={addPayRow} className="text-xs font-semibold text-primary hover:underline">{payRows.length ? "Add another payment" : "Split payment"}</button>)}
                 {payChange != null && payChange >= 0 && row("Change due", cash(payChange), true)}
                 {payShort && <p role="alert" className="text-xs text-rose-700">{paySplitOn ? `Cash received is less than the cash part (${cash(payRest)}).` : "Cash received is less than the total."}</p>}
@@ -674,21 +691,22 @@ export default function SalesPOS() {
                 {splitRows.map((r) => (
                   <div key={r.key} className="flex items-center gap-2">
                     <div className="flex-1 min-w-0"><TeklySelect aria-label="Also paid by" value={r.accountId} onChange={(e) => setSplitRows((rs) => rs.map((x) => x.key === r.key ? { ...x, accountId: e.target.value } : x))} className={inputCls}>
-                      {accounts.filter((a) => a.id !== accountId).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                      {accounts.filter((a) => a.id === r.accountId || (a.id !== accountId && !splitRows.some((x) => x.key !== r.key && x.accountId === a.id))).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
                     </TeklySelect></div>
                     <div className="w-24"><input aria-label="Amount of this payment" type="number" min={0} inputMode="decimal" value={r.amount} placeholder="0.00"
                       onChange={(e) => setSplitRows((rs) => rs.map((x) => x.key === r.key ? { ...x, amount: e.target.value } : x))} className={`${inputCls} text-right tabular-nums`} /></div>
                     <button aria-label="Remove this payment" onClick={() => setSplitRows((rs) => rs.filter((x) => x.key !== r.key))} className="w-9 h-9 rounded-lg grid place-items-center text-ink-tertiary hover:text-ink-primary hover:bg-slate-100"><M n="close" c="text-base" /></button>
                   </div>))}
                 {splitCovered && <p role="alert" className="text-xs text-rose-700">The other payments already cover the total. Lower one or remove it, so {account?.name || "this account"} takes the rest.</p>}
+                {splitDup && <p role="alert" className="text-xs text-rose-700">{accountName(splitDup)} is chosen twice. Put that amount on one line, or pick another cashbox.</p>}
               </div>)}
-            {accountId && accounts.length > 1 && !autoSplit && cart.length > 0 && (!quote || quote.due > 0) && (
+            {accountId && accounts.length > splitRows.length + 1 && !autoSplit && cart.length > 0 && (!quote || quote.due > 0) && (
               <button onClick={addSplitRow} className="text-xs font-semibold text-primary hover:underline">{splitRows.length ? "Add another payment" : "Split payment"}</button>)}
             {!splitOn && quote?.change_due != null && !short && <div data-testid="change-due">{row("Change due", cash(quote.change_due), true)}</div>}
             {splitChange != null && !short && <div data-testid="change-due">{row("Change due", cash(splitChange), true)}</div>}
             {short && <p role="alert" className="text-xs text-rose-700">{splitOn ? `Cash received is less than the cash part (${cash(rest)}).` : "Cash received is less than the total."}</p>}
             {quoteErr && <p role="alert" className="text-xs text-rose-700">{quoteErr}</p>}
-            <button onClick={() => charge()} disabled={busy || !quote || blocked || short || splitBad} className="w-full h-11 rounded-xl bg-primary text-white text-sm font-semibold hover:bg-primary-container disabled:opacity-50 flex items-center justify-center gap-2 tabular-nums">{busy ? "Processing…" : cart.length === 0 ? "Charge" : quote ? `Charge ${cash(quote.due)}` : quoteErr ? "Can't price this sale" : "Pricing…"}</button>
+            <button onClick={() => charge()} disabled={busy || !quote || blocked || short || splitBad} className="w-full h-11 rounded-xl bg-primary text-white text-sm font-semibold hover:bg-primary-container disabled:opacity-50 flex items-center justify-center gap-2 tabular-nums">{busy ? "Processing…" : cart.length === 0 ? (accountId ? "Charge" : "Save sale") : quote ? (accountId ? `Charge ${cash(quote.due)}` : `Save sale · ${cash(quote.due)} to pay`) : quoteErr ? "Can't price this sale" : "Pricing…"}</button>
             {quote?.approval?.needed && !quote.approval.denied && <p className="text-xs text-ink-tertiary text-center">Needs a manager's PIN</p>}
             {readerOk && <button onClick={() => charge(true)} disabled={busy || !quote || blocked || quote.due <= 0 || splitOn} title={splitOn ? "A split payment is taken at the counter. Charge the card part on your own terminal." : undefined} className="w-full h-9 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50 disabled:opacity-50 flex items-center justify-center gap-2"><M n="contactless" c="text-base text-ink-tertiary" />Charge on reader</button>}
             <div className="flex justify-center"><AutoPrintPicker event="sale" /></div>
