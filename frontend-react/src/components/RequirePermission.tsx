@@ -12,7 +12,7 @@ import { buttonClass } from "./Button";
 /** The area's name, and the permission's name as the role editor shows it. */
 const AREAS: Record<string, { area: string; perm: string }> = {
   "/settings": { area: "Settings", perm: "Manage company settings" },
-  "/finance": { area: "Finance", perm: "Use finance: invoices, payments, cash shifts” or “Manage payroll runs and schedules" },
+  "/finance": { area: "Finance", perm: "Use finance: invoices, payments, cash shifts” or both “View payroll calculation” and “Manage payroll runs and schedules" },
   "/cash": { area: "Cash", perm: "Use finance: invoices, payments, cash shifts" },
   "/reports": { area: "Reports", perm: "Run and export reports (incl. custom reports)" },
 };

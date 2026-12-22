@@ -353,14 +353,24 @@ describe("FinanceHub payroll", () => {
     expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Payroll"]);
   });
 
-  // The server runs, confirms and discards payroll only with Manage payroll: Confirm pay alone can't.
-  it("Confirm pay without Manage payroll greys Run payroll, Confirm pay and Discard, with the reason", async () => {
-    canManage = false; runStatus = "draft";
+  // QA 21 Dec 2026 (H1): the payroll data needs View payroll calculation and Manage payroll, so a
+  // role missing either gets no Payroll tab (it used to show everyone's pay with the finance right).
+  it("without Manage payroll there is no Payroll tab, even with the finance right", async () => {
+    canManage = false;
     render(<MemoryRouter><FinanceHub initialTab="payroll" /></MemoryRouter>);
-    expect(await screen.findByRole("button", { name: "Discard" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Discard" })).toHaveAttribute("title", expect.stringMatching(/Manage payroll/));
-    expect(screen.getByRole("button", { name: "Confirm pay" })).toBeDisabled();
-    expect(screen.queryByRole("button", { name: /Run payroll/ })).toBeNull();
+    expect((await screen.findAllByRole("tab")).map((t) => t.textContent)).not.toContain("Payroll");
+    expect(gets.some((g) => g.startsWith("/api/payroll/"))).toBe(false);
+  });
+
+  // QA H1: paying out of a cashbox and voiding need Confirm pay, as the server does.
+  it("without Confirm pay, Mark paid and Void are greyed with the reason", async () => {
+    canAccrue = false;
+    render(<MemoryRouter><FinanceHub initialTab="payroll" /></MemoryRouter>);
+    const pay = await screen.findByRole("button", { name: "Mark paid" });
+    expect(pay).toBeDisabled();
+    expect(pay).toHaveAttribute("title", expect.stringMatching(/Confirm pay/));
+    expect(screen.getByRole("button", { name: "Void" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Void" })).toHaveAttribute("title", expect.stringMatching(/Confirm pay/));
   });
 });
 
