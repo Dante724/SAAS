@@ -604,12 +604,12 @@ export default function SalesPOS() {
                           onChange={(e) => setPayRows((rs) => rs.map((x) => x.key === r.key ? { ...x, amount: e.target.value } : x))} className={`${inputCls} text-right tabular-nums`} /></div>
                         <button aria-label="Remove this payment" onClick={() => setPayRows((rs) => rs.filter((x) => x.key !== r.key))} className="w-9 h-9 rounded-lg grid place-items-center text-ink-tertiary hover:text-ink-primary hover:bg-slate-100"><M n="close" c="text-base" /></button>
                       </div>))}
-                    {payCovered && <p role="alert" className="text-2xs text-rose-700">The other payments already cover the total. Lower one or remove it, so {payAccount?.name || "this account"} takes the rest.</p>}
+                    {payCovered && <p role="alert" className="text-xs text-rose-700">The other payments already cover the total. Lower one or remove it, so {payAccount?.name || "this account"} takes the rest.</p>}
                   </div>)}
                 {mayTake && payAccount && accounts.length > 1 && !payAuto && pending.due > 0 && (
                   <button onClick={addPayRow} className="text-xs font-semibold text-primary hover:underline">{payRows.length ? "Add another payment" : "Split payment"}</button>)}
                 {payChange != null && payChange >= 0 && row("Change due", cash(payChange), true)}
-                {payShort && <p role="alert" className="text-2xs text-rose-700">{paySplitOn ? `Cash received is less than the cash part (${cash(payRest)}).` : "Cash received is less than the total."}</p>}
+                {payShort && <p role="alert" className="text-xs text-rose-700">{paySplitOn ? `Cash received is less than the cash part (${cash(payRest)}).` : "Cash received is less than the total."}</p>}
                 <button onClick={payPending} disabled={busy || !mayTake || !payAccount || payShort || payBad} title={mayTake ? undefined : NO_TAKE} className={buttonClass("primary", "lg", "w-full tabular-nums")}>Take payment {cash(pending.due)}</button>
                 <div className="flex gap-2">
                   {readerOk && pending.due > 0 && <button onClick={() => setReaderFor(pending)} disabled={busy} className="flex-1 h-9 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50 disabled:opacity-50 flex items-center justify-center gap-1.5"><M n="contactless" c="text-sm text-ink-tertiary" />Try the card again</button>}
