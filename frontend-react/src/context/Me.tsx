@@ -20,6 +20,9 @@ export type Me = {
   track_job_hours?: boolean; track_attendance?: boolean;
   mfa_enabled?: boolean; mfa_required?: boolean; email_verified?: boolean;
   pin_set?: boolean;   // Tekly Go payment PIN
+  // PR C1: three-way rights. "approval" = allowed at the till with a manager's PIN; `permissions`
+  // keeps saying only what this person may do outright.
+  levels?: { sale_discount?: "allow" | "approval" | "deny"; sale_price?: "allow" | "approval" | "deny" };
   location_id?: string | null;
   support?: { email?: string; url?: string };
   card_readers?: boolean;   // card readers switched on for this server (off by default)
