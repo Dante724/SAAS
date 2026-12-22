@@ -1049,3 +1049,43 @@ p a:not(.btn):not(.link):hover, .lede a:not(.btn):hover { text-decoration-color:
 /* Yearly billing: the yearly bill and the saving, under the per-month price */
 .plan .saving { margin-top: .5rem; font-size: .8125rem; font-weight: 500; color: var(--ok); }
 .plan.is-featured .saving { color: #7ee2a8; }
+
+/* ── Crisp shapes (Dec 22): the Baseline motion stays, its soft rounded "clay" shapes go.
+   Sections run edge to edge, buttons get small corners, cards get tighter radii and lighter shadows. ── */
+:root { --r: .75rem; --r-lg: .875rem; --r-sm: .5rem; --r-xs: .375rem; --btn-r: .5rem;
+  --shadow-lg: 0 0 0 1px rgba(11,19,36,.06), 0 2px 4px rgba(11,19,36,.04), 0 12px 24px -8px rgba(11,19,36,.10); }
+
+/* Hero and navy bands: full width, square edges — page sections, not floating slabs */
+.hero-wrap { padding: 0; }
+.hero { border-radius: 0; min-height: max(38rem, calc(100svh - var(--hdr-h))); }
+.card-sec.navy { margin: 0; border-radius: 0; }
+@media (max-width: 639px) { .card-sec.navy { margin: 0; border-radius: 0; } }
+
+/* Buttons and chips: small corners instead of pills */
+.btn, .p-btn, .skip, .mini-phone .mbtn, .ta-nudge-go, .ta-launch { border-radius: var(--btn-r); }
+.trades-row a, .tpl-covers li, .ta-chip, .ta-form input, .in { border-radius: var(--btn-r); }
+.bill, .mini-seg { border-radius: .625rem; }
+.bill button, .mini-seg button { border-radius: .4rem; }
+.tag, .st, .fx-pro, .bill .save, .plan .badge, .screen .ui-top #screenTitle, .ui.app .chk { border-radius: .375rem; }
+
+/* Step list: a plain arrow, no round button */
+.row .go, .navy .row .go { width: 1.5rem; height: 1.5rem; border: 0; border-radius: 0; background: none; }
+.row .go { color: var(--muted); }
+.navy .row .go { color: rgba(255,255,255,.4); }
+.row[aria-selected="true"] .go { background: none; color: var(--sapphire); }
+.navy .row[aria-selected="true"] .go { background: none; color: #fff; }
+.row .go svg { width: 1rem; height: 1rem; }
+@media (max-width: 639px) { .row .go { width: 1.25rem; height: 1.25rem; } }
+
+/* Panels: tighter corners, shorter shadows */
+.ui, .ui.app { border-radius: .75rem; }
+.gest { border-radius: .75rem; box-shadow: inset 0 0 0 1px rgba(255,255,255,.16), 0 16px 32px -16px rgba(0,0,0,.45); }
+.mini-phone { border-radius: .875rem; }
+.ui.app .line, .ui.app .po { border-radius: .5rem; }
+.ui.app .mini-phone .mbtn { border-radius: .375rem; }
+.ui.app .thumbs img, .ui.app .thumbs .more { border-radius: .375rem; }
+.stage .ui { box-shadow: 0 0 0 1px rgba(255,255,255,.08), 0 20px 40px -20px rgba(0,0,0,.5); }
+.new-card .ico, .tease .ico, .tpl-icons svg { border-radius: .5rem; }
+
+/* No lift on hover: the shadow change is enough */
+@media (hover: hover) { .tpl:hover, .tease:hover, .new-card:hover { transform: none; } }
