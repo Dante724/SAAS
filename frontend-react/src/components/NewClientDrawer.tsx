@@ -46,7 +46,7 @@ export default function NewClientDrawer({ prefillName, onClose, onCreated, noun 
       <div className="relative h-full w-full max-w-[480px] bg-white shadow-clay-drawer flex flex-col border-l border-slate-200/90 animate-[slideIn_.3s_cubic-bezier(.16,1,.3,1)]">
         <style>{`@keyframes slideIn{from{transform:translateX(100%)}to{transform:translateX(0)}}`}</style>
         <div className="px-6 py-5 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
-          <div><span className="text-[11px] font-bold text-primary block">Contacts › New</span><h3 className="text-base font-bold text-ink-primary">New {noun}</h3></div>
+          <div><span className="text-xs font-bold text-primary block">Contacts › New</span><h3 className="text-base font-bold text-ink-primary">New {noun}</h3></div>
           <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary hover:text-ink-primary"><M n="close" c="text-base" /></button>
         </div>
 

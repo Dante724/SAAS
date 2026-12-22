@@ -53,7 +53,7 @@ const NEW_CHANNELS: [string, string][] = [["sms", "SMS"], ["whatsapp", "WhatsApp
 const fieldCls = "glass-input rounded-xl px-3 py-2 text-sm text-ink-primary";
 
 function Pill({ hue, children }: { hue: string; children: React.ReactNode }) {
-  return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap" style={{ background: tint(hue), color: hueText(hue) }}>{children}</span>;
+  return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold whitespace-nowrap" style={{ background: tint(hue), color: hueText(hue) }}>{children}</span>;
 }
 export function StatusBadge({ status }: { status?: ChatStatus }) {
   const s = STATUS[status || "new"];
@@ -220,7 +220,7 @@ export default function ChatsHub() {
             <button key={k} role="tab" aria-selected={tab === k} onClick={() => pickTab(k)}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 border transition-colors ${tab === k ? "bg-white text-ink-primary border-slate-300 shadow-2xs" : "border-transparent text-ink-secondary hover:text-ink-primary hover:bg-slate-100"}`}>
               {k === "spam" && <M n="report" c="text-xs" />}{label}
-              {n > 0 && <span className="tabular-nums text-[11px] font-medium text-ink-tertiary">{n}</span>}
+              {n > 0 && <span className="tabular-nums text-xs font-medium text-ink-tertiary">{n}</span>}
             </button>
           );
         })}
@@ -278,7 +278,7 @@ export default function ChatsHub() {
                     <div className="flex-1 min-w-0">
                       <div className="flex items-baseline justify-between gap-2">
                         <span className={`text-[13px] text-ink-primary truncate ${waiting ? "font-semibold" : "font-medium"}`}>{nameOf(t)}</span>
-                        <span className="text-[11px] text-ink-tertiary tabular-nums flex-shrink-0">{fmt(t.last_message_at)}</span>
+                        <span className="text-xs text-ink-tertiary tabular-nums flex-shrink-0">{fmt(t.last_message_at)}</span>
                       </div>
                       <div className="flex items-center gap-2 mt-0.5">
                         <span className={`text-xs truncate flex-1 min-w-0 ${waiting ? "text-ink-secondary" : "text-ink-tertiary"}`}><span className="font-medium">{chName(t)}</span> · {t.last_body || t.contact_phone}</span>
@@ -366,7 +366,7 @@ export default function ChatsHub() {
                   return (
                     <div key={m.id} className={`flex flex-col max-w-[85%] md:max-w-[70%] ${out ? "ml-auto items-end" : "items-start"}`}>
                       <div className={`px-3 py-2 rounded-2xl text-[13px] leading-relaxed ${out ? "bg-primary text-white rounded-br-md" : "bg-white border border-slate-200 text-ink-primary rounded-bl-md shadow-2xs"}`}>{m.body}</div>
-                      <span className={`text-[11px] mt-1 tabular-nums ${m.status === "not_delivered" ? "text-rose-600" : "text-ink-tertiary"}`}>{fmt(m.created_at)}{m.status ? ` · ${msgStatus(m.status, sel.channel)}` : ""}</span>
+                      <span className={`text-xs mt-1 tabular-nums ${m.status === "not_delivered" ? "text-rose-600" : "text-ink-tertiary"}`}>{fmt(m.created_at)}{m.status ? ` · ${msgStatus(m.status, sel.channel)}` : ""}</span>
                     </div>
                   );
                 })}
@@ -400,7 +400,7 @@ export default function ChatsHub() {
               <input id="nc-phone" type="tel" autoFocus value={newChat.phone} onChange={(e) => setNewChat({ ...newChat, phone: e.target.value })} className={`${fieldCls} w-full`} placeholder="Include the country code" /></div>
             <div><label htmlFor="nc-name" className="block text-xs font-medium text-ink-secondary mb-1">Name (optional)</label>
               <input id="nc-name" value={newChat.name} onChange={(e) => setNewChat({ ...newChat, name: e.target.value })} className={`${fieldCls} w-full`} /></div>
-            <p className="text-2xs text-ink-tertiary">If the number belongs to a customer, the chat is linked to them.</p>
+            <p className="text-xs text-ink-tertiary">If the number belongs to a customer, the chat is linked to them.</p>
             <div className="flex items-center gap-2 pt-1">
               <button type="submit" disabled={newChat.busy} className={buttonClass("primary", "md")}>{newChat.busy ? "Starting…" : "Start chat"}</button>
               <button type="button" onClick={() => setNewChat(null)} disabled={newChat.busy} className={buttonClass("ghost", "md")}>Cancel</button>

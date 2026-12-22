@@ -14,7 +14,7 @@ export default function SendMenu({ label, busy, onSend, primary = true, small, w
 }) {
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
   const caret = useRef<HTMLButtonElement>(null);
-  const pad = small ? "px-2.5 py-1 text-[11px]" : "px-3.5 py-2 text-xs";
+  const pad = small ? "px-2.5 py-1 text-xs" : "px-3.5 py-2 text-xs";
   const tone = primary
     ? "bg-primary text-white hover:brightness-110 border-primary"
     : "bg-white text-ink-secondary hover:bg-slate-50 border-slate-200";

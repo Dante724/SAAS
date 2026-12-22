@@ -76,7 +76,7 @@ export default function SupplierPanel({ supplierId, onSaved }: { supplierId: str
   }
 
   const fld = "glass-input rounded-lg px-3 py-2 text-sm w-full";
-  const lbl = "block text-[11px] font-bold  text-ink-tertiary mb-1";
+  const lbl = "block text-xs font-bold  text-ink-tertiary mb-1";
 
   if (!f) return <div className="text-xs text-ink-tertiary py-4">Loading supplier…</div>;
 
@@ -103,17 +103,17 @@ export default function SupplierPanel({ supplierId, onSaved }: { supplierId: str
 
           {perf && perf.total_pos > 0 && (
             <div className="rounded-2xl border border-slate-200/80 p-4 space-y-3">
-              <span className="text-[11px] font-bold text-ink-tertiary flex items-center gap-1.5"><M n="insights" c="text-sm text-primary" />Performance</span>
+              <span className="text-xs font-bold text-ink-tertiary flex items-center gap-1.5"><M n="insights" c="text-sm text-primary" />Performance</span>
               <div className="grid grid-cols-4 gap-2 text-center">
                 {[["Spend", money(perf.total_spend)], ["On-time", perf.on_time_pct == null ? "—" : `${perf.on_time_pct}%`], ["Open POs", String(perf.open_pos)], ["POs", String(perf.total_pos)]].map(([l, v]) => (
-                  <div key={l} className="rounded-xl bg-slate-50/70 py-2"><div className="text-sm font-bold text-ink-primary">{v}</div><div className="text-[11px] text-ink-tertiary ">{l}</div></div>
+                  <div key={l} className="rounded-xl bg-slate-50/70 py-2"><div className="text-sm font-bold text-ink-primary">{v}</div><div className="text-xs text-ink-tertiary ">{l}</div></div>
                 ))}
               </div>
               {perf.price_trend?.length > 0 && (
                 <div className="space-y-1">
-                  <div className="text-[11px] font-bold text-ink-tertiary">Price trend</div>
+                  <div className="text-xs font-bold text-ink-tertiary">Price trend</div>
                   {perf.price_trend.map((t: any, i: number) => (
-                    <div key={i} className="flex items-center justify-between text-[11px]">
+                    <div key={i} className="flex items-center justify-between text-xs">
                       <span className="text-ink-secondary truncate flex-1">{t.part}</span>
                       <span className="tabular-nums text-ink-tertiary">{money(t.first)} → {money(t.latest)}</span>
                       <span className={`tabular-nums font-bold w-14 text-right ${t.change_pct > 0 ? "text-rose-600" : "text-emerald-600"}`}>{t.change_pct > 0 ? "+" : ""}{t.change_pct}%</span>
@@ -126,10 +126,10 @@ export default function SupplierPanel({ supplierId, onSaved }: { supplierId: str
 
           <div className="rounded-2xl bg-slate-50/70 border border-slate-200/80 p-4">
             <div className="flex items-baseline justify-between mb-3">
-              <span className="text-[11px] font-bold text-ink-tertiary ">Statement: what we owe</span>
+              <span className="text-xs font-bold text-ink-tertiary ">Statement: what we owe</span>
               <div className="flex items-center gap-2">
                 <span className="text-lg font-bold text-ink-primary">{money(led?.supplier_balance ?? f.balance ?? 0)}</span>
-                <button onClick={() => setPaying((v) => !v)} className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold text-primary border border-primary/30 hover:bg-primary/10"><M n="payments" c="text-[13px]" />Record payment</button>
+                <button onClick={() => setPaying((v) => !v)} className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold text-primary border border-primary/30 hover:bg-primary/10"><M n="payments" c="text-[13px]" />Record payment</button>
               </div>
             </div>
             {paying && (
@@ -206,7 +206,7 @@ function PriceListTab({ supplierId, onDone }: { supplierId: string; onDone: (m: 
   }
 
   const opts: Field[] = ["", "sku", "barcode", "name", "cost_price", "sell_price"];
-  const lbl = "block text-[11px] font-bold  text-ink-tertiary mb-1";
+  const lbl = "block text-xs font-bold  text-ink-tertiary mb-1";
 
   return (
     <div className="space-y-4">
@@ -220,7 +220,7 @@ function PriceListTab({ supplierId, onDone }: { supplierId: string; onDone: (m: 
       {rows && (
         <>
           <div className="rounded-xl border border-slate-200/80 p-3 space-y-2">
-            <span className="text-[11px] font-bold text-ink-tertiary">Map columns ({rows.length} rows)</span>
+            <span className="text-xs font-bold text-ink-tertiary">Map columns ({rows.length} rows)</span>
             {headers.map((h, i) => (
               <div key={i} className="flex items-center gap-2 text-xs">
                 <span className="tabular-nums text-ink-secondary flex-1 truncate">{h || `col ${i + 1}`}</span>
@@ -232,7 +232,7 @@ function PriceListTab({ supplierId, onDone }: { supplierId: string; onDone: (m: 
             ))}
           </div>
           <div className="flex items-center gap-4 text-xs">
-            <span className="text-ink-tertiary font-bold text-[11px]">Match on</span>
+            <span className="text-ink-tertiary font-bold text-xs">Match on</span>
             {(["sku", "barcode"] as const).map((m) => (
               <label key={m} className="flex items-center gap-1 cursor-pointer"><input type="radio" checked={matchOn === m} onChange={() => setMatchOn(m)} />{m}</label>
             ))}

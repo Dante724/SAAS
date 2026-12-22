@@ -16,7 +16,7 @@ export const TEAM_NOTE_HINT = "Team notes can be shown to the customer if they a
 export function TeamNoteEntry({ note, onDelete }: { note: TeamNote; onDelete?: () => void }) {
   return (
     <div data-testid="team-note" className="rounded-xl border border-slate-200 bg-white px-3 py-2">
-      <div className="flex items-center gap-1.5 text-2xs font-semibold text-amber-700">
+      <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-700">
         <M n="lock" c="text-xs shrink-0" />
         <span className="min-w-0 truncate" title={note.author ? `Team note · ${note.author}` : undefined}>Team note{note.author ? ` · ${note.author}` : ""}</span>
         {note.created_at && <span className="ml-auto shrink-0 whitespace-nowrap font-normal text-ink-tertiary tabular-nums">{fmtServerTime(note.created_at)}</span>}

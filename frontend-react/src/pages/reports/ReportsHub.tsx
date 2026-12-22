@@ -56,7 +56,7 @@ function BarChart({ rows, fmt = (n: number) => n.toLocaleString(getLocale()), co
           : "bg-rose-400");
         return (
           <div key={i} className="group flex items-center gap-2.5 text-xs">
-            <span className="w-4 shrink-0 text-right text-2xs font-semibold text-ink-tertiary tabular-nums">{i + 1}</span>
+            <span className="w-4 shrink-0 text-right text-xs font-semibold text-ink-tertiary tabular-nums">{i + 1}</span>
             <span className="w-32 shrink-0 truncate text-ink-secondary group-hover:text-ink-primary transition-colors" title={r.label}>{r.label}</span>
             <div className="flex-1 h-5 rounded-full bg-slate-100/80 overflow-hidden ring-1 ring-inset ring-slate-200/50">
               <div className={`h-full rounded-full ${fill} shadow-sm transition-[width] duration-700 ease-out group-hover:brightness-105`} style={{ width: `${pct}%` }} />
@@ -169,7 +169,7 @@ export function CustomView() {
         {/* saved reports */}
         <aside className="md:w-52 flex-shrink-0 bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm p-2 h-fit">
           <button onClick={() => pickSource("")} className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-bold text-primary hover:bg-blue-50 flex items-center gap-1.5"><M n="add" c="text-sm" />New report</button>
-          <div className="text-[11px] font-bold text-ink-tertiary px-2 py-1.5 mt-1">Saved</div>
+          <div className="text-xs font-bold text-ink-tertiary px-2 py-1.5 mt-1">Saved</div>
           {saved.length === 0 && <div className="px-2.5 py-1 text-xs text-ink-tertiary">None yet.</div>}
           {saved.map((r) => (
             <button key={r.id} onClick={() => loadReport(r)} className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-2 ${curId === r.id ? "bg-blue-50/80 text-primary font-semibold" : "text-ink-secondary hover:bg-slate-100"}`}><span className="truncate">{r.name}</span></button>
@@ -180,7 +180,7 @@ export function CustomView() {
         <div className="flex-1 min-w-0 space-y-3">
           <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm p-3.5 space-y-3">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-[11px] font-bold text-ink-tertiary">Source</span>
+              <span className="text-xs font-bold text-ink-tertiary">Source</span>
               <TeklySelect value={src} onChange={(e) => pickSource(e.target.value)} className="glass-input px-2.5 py-1.5 rounded-lg text-xs">
                 <option value="">Choose data…</option>
                 {sources && Object.entries(sources).map(([k, s]) => <option key={k} value={k}>{s.label}</option>)}
@@ -203,25 +203,25 @@ export function CustomView() {
                    the result is the group key + aggregates, so the column picker is hidden to
                    avoid the misleading "all columns selected but ignored" state (code-review #1). */}
               {groupBy
-                ? <div className="text-[11px] text-ink-tertiary flex items-center gap-1.5"><M n="info" c="text-xs" />Columns are set by <span className="font-semibold text-ink-secondary">Group by</span> + <span className="font-semibold text-ink-secondary">Aggregates</span> below.</div>
+                ? <div className="text-xs text-ink-tertiary flex items-center gap-1.5"><M n="info" c="text-xs" />Columns are set by <span className="font-semibold text-ink-secondary">Group by</span> + <span className="font-semibold text-ink-secondary">Aggregates</span> below.</div>
                 : (
                 <div>
-                  <span className="text-[11px] font-bold text-ink-tertiary">Columns</span>
+                  <span className="text-xs font-bold text-ink-tertiary">Columns</span>
                   <div className="flex flex-wrap gap-1.5 mt-1.5">
                     {fieldsOf.map((f) => {
                       const on = cols.includes(f.key);
                       return <button key={f.key} onClick={() => setCols((c) => on ? c.filter((k) => k !== f.key) : [...c, f.key])}
-                        className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border ${on ? "bg-blue-50 text-primary border-blue-200" : "bg-white text-ink-secondary border-slate-200 hover:bg-slate-50"}`}>{f.label}</button>;
+                        className={`px-2.5 py-1 rounded-full text-xs font-semibold border ${on ? "bg-blue-50 text-primary border-blue-200" : "bg-white text-ink-secondary border-slate-200 hover:bg-slate-50"}`}>{f.label}</button>;
                     })}
                   </div>
-                  {cols.length === 0 && <p className="mt-1.5 text-[11px] text-ink-tertiary flex items-center gap-1"><M n="info" c="text-xs" />No columns selected — the report will show all of them.</p>}
+                  {cols.length === 0 && <p className="mt-1.5 text-xs text-ink-tertiary flex items-center gap-1"><M n="info" c="text-xs" />No columns selected — the report will show all of them.</p>}
                 </div>
               )}
 
               {/* filters */}
               <div>
-                <div className="flex items-center gap-2"><span className="text-[11px] font-bold text-ink-tertiary">Filters</span>
-                  <button onClick={() => setFilters((f) => [...f, { field: fieldsOf[0]?.key || "", op: "eq", value: "" }])} className="text-[11px] font-semibold text-primary hover:underline">+ Add</button></div>
+                <div className="flex items-center gap-2"><span className="text-xs font-bold text-ink-tertiary">Filters</span>
+                  <button onClick={() => setFilters((f) => [...f, { field: fieldsOf[0]?.key || "", op: "eq", value: "" }])} className="text-xs font-semibold text-primary hover:underline">+ Add</button></div>
                 {filters.map((flt, i) => (
                   <div key={i} className="flex items-center gap-1.5 mt-1.5">
                     <TeklySelect value={flt.field} onChange={(e) => setFilters((fs) => fs.map((x, j) => j === i ? { ...x, field: e.target.value, op: OPS_FOR(fType(e.target.value))[0][0] } : x))} className="glass-input px-2.5 py-1.5 rounded-lg text-xs min-w-[130px]">
@@ -241,7 +241,7 @@ export function CustomView() {
               {/* group by + aggregates — the "shape the output" panel */}
               <div className="rounded-xl bg-slate-50/70 border border-slate-200/70 p-3 flex flex-wrap items-start gap-x-6 gap-y-3">
                 <div className="min-w-[160px]">
-                  <span className="block text-[11px] font-bold text-ink-tertiary mb-1.5">Group by</span>
+                  <span className="block text-xs font-bold text-ink-tertiary mb-1.5">Group by</span>
                   <TeklySelect value={groupBy} onChange={(e) => setGroupBy(e.target.value)} className="glass-input px-2.5 py-1.5 rounded-lg text-xs w-full">
                     <option value="">— none (list rows) —</option>
                     {fieldsOf.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
@@ -250,8 +250,8 @@ export function CustomView() {
                 {groupBy && (
                   <div className="min-w-[200px]">
                     <div className="flex items-center justify-between gap-3 mb-1.5">
-                      <span className="text-[11px] font-bold text-ink-tertiary">Aggregates</span>
-                      <button onClick={() => setAggs((a) => [...a, { fn: "sum", field: numFields[0]?.key || "" }])} className="flex items-center gap-0.5 text-[11px] font-semibold text-primary hover:underline"><M n="add" c="text-xs" />Add</button>
+                      <span className="text-xs font-bold text-ink-tertiary">Aggregates</span>
+                      <button onClick={() => setAggs((a) => [...a, { fn: "sum", field: numFields[0]?.key || "" }])} className="flex items-center gap-0.5 text-xs font-semibold text-primary hover:underline"><M n="add" c="text-xs" />Add</button>
                     </div>
                     <div className="space-y-1.5">
                       {aggs.map((a, i) => (
@@ -316,7 +316,7 @@ export function CustomView() {
               </div>
               {res.rows.length > 0
                 ? <Pager total={res.rows.length} page={cSafe} pageSize={REPORT_PAGE} onPage={setCpage} noun="rows" />
-                : <div className="px-4 py-3 bg-slate-50/60 border-t border-slate-100 text-[11px] text-ink-tertiary">0 rows</div>}
+                : <div className="px-4 py-3 bg-slate-50/60 border-t border-slate-100 text-xs text-ink-tertiary">0 rows</div>}
             </div>
             );
           })()}
@@ -575,7 +575,7 @@ function ReportsPage() {
                   <div key={c?.id || i} className="bg-white rounded-2xl border border-slate-200/80 shadow-clay-sm p-4">
                     <p className="text-xs font-semibold text-ink-tertiary">{gv(c, ["title", "name", "label"])}</p>
                     <p className="mt-2 text-2xl font-bold text-ink-primary tabular-nums">{gv(c, ["value", "total", "count"], "—")}</p>
-                    {gv(c, ["subtitle", "hint", "description"], "") && <p className="mt-1 text-[11px] text-ink-tertiary">{gv(c, ["subtitle", "hint", "description"], "")}</p>}
+                    {gv(c, ["subtitle", "hint", "description"], "") && <p className="mt-1 text-xs text-ink-tertiary">{gv(c, ["subtitle", "hint", "description"], "")}</p>}
                   </div>
                 ))}
               </div>
@@ -645,7 +645,7 @@ function ReportsPage() {
             {!cat && <div className="p-3 text-xs text-ink-tertiary">Loading…</div>}
             {cat?.tabs.map((t) => (
               <div key={t.name} className="mb-2">
-                <div className="text-[11px] font-bold text-ink-tertiary px-2 py-1.5">{t.name === "Work Orders" ? "Work orders" : t.name}</div>
+                <div className="text-xs font-bold text-ink-tertiary px-2 py-1.5">{t.name === "Work Orders" ? "Work orders" : t.name}</div>
                 {t.reports.map((r) => (
                   <button key={r.key} onClick={() => run(r.key)} className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-2 transition-colors ${active === r.key ? "bg-blue-50/80 text-primary font-semibold" : "text-ink-secondary hover:bg-slate-100"}`} title={r.title}><span className="line-clamp-2">{r.title}</span></button>
                 ))}
@@ -699,14 +699,14 @@ function ReportsPage() {
                     </TeklySelect>
                   )}
                   {JSON.stringify(filterParams(active, filters)) !== "{}" && (
-                    <button type="button" onClick={() => changeFilter(DEFAULT_FILTERS)} className="text-[11px] font-semibold text-ink-secondary hover:text-primary">Clear filters</button>
+                    <button type="button" onClick={() => changeFilter(DEFAULT_FILTERS)} className="text-xs font-semibold text-ink-secondary hover:text-primary">Clear filters</button>
                   )}
                 </div>
               )}
               <div className="flex items-center gap-2 flex-wrap">
                 {result && can(EXPORT_PERMS[active || ""]) && <ExportMenu onExport={download} busy={exporting} />}
                 {presets.map(([label, fn]) => (
-                  <button key={label} onClick={() => applyPreset(fn)} className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-ink-secondary bg-slate-100 hover:bg-blue-50 hover:text-primary transition-colors">{label}</button>
+                  <button key={label} onClick={() => applyPreset(fn)} className="px-2.5 py-1 rounded-lg text-xs font-semibold text-ink-secondary bg-slate-100 hover:bg-blue-50 hover:text-primary transition-colors">{label}</button>
                 ))}
                 {result && (
                   <div className="ml-auto flex items-center gap-2">
@@ -724,10 +724,10 @@ function ReportsPage() {
                       {numericIdxs.map((i) => <option key={i} value={i}>{colLabel(cols[i])}</option>)}
                     </TeklySelect>
                   )}
-                  <button onClick={() => setShowChart((v) => !v)} className="ml-auto px-2 py-1 -my-1 text-[11px] font-semibold text-ink-secondary hover:text-primary">{showChart ? "Hide" : "Show"}</button>
+                  <button onClick={() => setShowChart((v) => !v)} className="ml-auto px-2 py-1 -my-1 text-xs font-semibold text-ink-secondary hover:text-primary">{showChart ? "Hide" : "Show"}</button>
                 </div>
                 {showChart && (chartRows.length
-                  ? <><BarChart rows={chartRows} /><p className="mt-2 text-[11px] text-ink-tertiary">Top {chartRows.length} by {colLabel(cols[activeChartCol])}{q.trim() ? " (filtered)" : ""}.</p></>
+                  ? <><BarChart rows={chartRows} /><p className="mt-2 text-xs text-ink-tertiary">Top {chartRows.length} by {colLabel(cols[activeChartCol])}{q.trim() ? " (filtered)" : ""}.</p></>
                   : <div className="text-xs text-ink-tertiary py-3 text-center">No non-zero values to chart.</div>)}
               </div>
             )}
@@ -747,7 +747,7 @@ function ReportsPage() {
                             onClick={() => toggleSort(i)}
                             onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggleSort(i); } }}
                             className={`py-3 px-4 cursor-pointer select-none hover:text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 bg-slate-50 ${sort?.i === i ? "text-primary" : ""}`}>
-                          <span className="inline-flex items-center gap-0.5">{colLabel(c)}{sort?.i === i && <M n={sort.dir === 1 ? "arrow_upward" : "arrow_downward"} c="text-[11px]" />}</span>
+                          <span className="inline-flex items-center gap-0.5">{colLabel(c)}{sort?.i === i && <M n={sort.dir === 1 ? "arrow_upward" : "arrow_downward"} c="text-xs" />}</span>
                         </th>
                       ))}
                     </tr></thead>
@@ -762,7 +762,7 @@ function ReportsPage() {
                     {hasTotals && viewRows.length > 0 && (
                       <tfoot><tr className="bg-slate-50/80 border-t-2 border-slate-200 font-bold text-ink-primary">
                         {cols.map((_c, ci) => {
-                          if (ci === totalsLabelIdx) return <td key={ci} className="py-2.5 px-4">Total{prevTotals && <span className="ml-1 font-normal text-[11px] text-ink-tertiary">vs prev period</span>}</td>;
+                          if (ci === totalsLabelIdx) return <td key={ci} className="py-2.5 px-4">Total{prevTotals && <span className="ml-1 font-normal text-xs text-ink-tertiary">vs prev period</span>}</td>;
                           if (totals[ci] == null) return <td key={ci} className="py-2.5 px-4" />;
                           const prev = prevTotals?.[ci];
                           const d = prev != null ? deltaPct(totals[ci]!, prev) : null;
@@ -772,9 +772,9 @@ function ReportsPage() {
                             <td key={ci} className="py-2.5 px-4">
                               <span className="tabular-nums block">{totals[ci]!.toLocaleString(getLocale(), { maximumFractionDigits: 2 })}</span>
                               {prev != null && (flat ? (
-                                <span className="text-[11px] font-semibold text-ink-tertiary" title={`Previous: ${prev.toLocaleString(getLocale())}`}>—</span>
+                                <span className="text-xs font-semibold text-ink-tertiary" title={`Previous: ${prev.toLocaleString(getLocale())}`}>—</span>
                               ) : (
-                                <span className={`text-[11px] font-semibold ${up ? "text-emerald-600" : "text-rose-600"}`} title={`Previous: ${prev.toLocaleString(getLocale())}`}>
+                                <span className={`text-xs font-semibold ${up ? "text-emerald-600" : "text-rose-600"}`} title={`Previous: ${prev.toLocaleString(getLocale())}`}>
                                   {up ? "▲" : "▼"} {d == null ? "—" : `${Math.abs(d).toFixed(1)}%`}
                                 </span>
                               ))}
@@ -826,11 +826,11 @@ function FleetAnalytics() {
     { l: "Avg turnaround", v: `${ins.avg_turnaround_hours ?? 0}h` },
   ] : [];
   const box = "bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden";
-  const th = "px-4 py-2.5 border-b border-slate-100 text-[11px] font-bold   text-ink-tertiary";
+  const th = "px-4 py-2.5 border-b border-slate-100 text-xs font-bold   text-ink-tertiary";
   return (
     <div className="space-y-5">
       <div className="flex items-center gap-2">
-        <span className="text-[11px] font-bold text-ink-tertiary">Period</span>
+        <span className="text-xs font-bold text-ink-tertiary">Period</span>
         <div className="flex bg-slate-100 rounded-lg p-0.5 border border-slate-200/60">
           {[7, 30, 90].map((d) => <button key={d} type="button" onClick={() => setDays(d)} className={`px-3 py-1 rounded-md text-xs font-semibold ${days === d ? "bg-white text-primary shadow-xs" : "text-ink-secondary"}`}>{d}d</button>)}
         </div>
@@ -841,7 +841,7 @@ function FleetAnalytics() {
           <div key={k.l} className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm p-4">
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
-                <div className="text-[11px] font-semibold text-ink-tertiary">{k.l}</div>
+                <div className="text-xs font-semibold text-ink-tertiary">{k.l}</div>
                 <div className="mt-1 text-2xl font-semibold text-ink-primary leading-tight truncate tabular-nums">{k.v}</div>
               </div>
             </div>

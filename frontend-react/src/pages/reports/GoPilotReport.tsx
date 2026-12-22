@@ -60,19 +60,19 @@ export default function GoPilotReport() {
   return (
     <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
       <div className="flex flex-wrap items-end gap-3">
-        <div className="space-y-1"><span className="block text-[11px] font-semibold text-ink-secondary">From</span>
+        <div className="space-y-1"><span className="block text-xs font-semibold text-ink-secondary">From</span>
           <DateField mode="date" label="From" value={from} max={to} onChange={setFrom} className="w-40" /></div>
-        <div className="space-y-1"><span className="block text-[11px] font-semibold text-ink-secondary">To</span>
+        <div className="space-y-1"><span className="block text-xs font-semibold text-ink-secondary">To</span>
           <DateField mode="date" label="To" value={to} min={from} onChange={setTo} className="w-40" /></div>
         <button type="button" onClick={csv} className={buttonClass("secondary", "md")}>Download CSV</button>
-        <p className="text-[11px] text-ink-tertiary">Dates are UTC. Jobs: those that got a pilot QR label.</p>
+        <p className="text-xs text-ink-tertiary">Dates are UTC. Jobs: those that got a pilot QR label.</p>
       </div>
 
       {err && <p className="text-sm text-red-700">{err}</p>}
 
       {h && rep && (
         <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-2">
-          <div className="text-[11px] font-semibold text-ink-tertiary">Status changes made on a phone · {rep.jobs.count} pilot job{rep.jobs.count === 1 ? "" : "s"}</div>
+          <div className="text-xs font-semibold text-ink-tertiary">Status changes made on a phone · {rep.jobs.count} pilot job{rep.jobs.count === 1 ? "" : "s"}</div>
           <div className="flex items-baseline gap-3">
             <span className="text-3xl font-bold tabular-nums" data-testid="pilot-share">{pct(h.share_status_changes_on_phone)}</span>
             <span className="text-sm text-ink-secondary tabular-nums">{h.status_changes_go} of {h.status_changes_total} · decision line {pct(h.threshold)}</span>

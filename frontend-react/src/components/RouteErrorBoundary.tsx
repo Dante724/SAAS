@@ -43,7 +43,7 @@ export class ErrorBoundary extends Component<Props, State> {
             {stale ? "Reload to get it. Nothing you saved is lost." : "Your saved work is safe. Reload the page, or go back and try again."}
           </div>
           {!stale && error.message && (
-            <div className="text-[11px] text-ink-tertiary mt-2 break-words">{error.message}</div>
+            <div className="text-xs text-ink-tertiary mt-2 break-words">{error.message}</div>
           )}
           <div className="mt-4 flex items-center justify-center gap-2">
             <button type="button" onClick={() => window.location.reload()}
@@ -62,7 +62,7 @@ export class ErrorBoundary extends Component<Props, State> {
 function SupportLine() {
   const s = supportContact(useMe().me);
   return (
-    <div className="text-[11px] text-ink-tertiary mt-3">
+    <div className="text-xs text-ink-tertiary mt-3">
       {t("Keeps happening?")}{" "}
       <a href={s.href} {...(s.external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
         className="font-semibold text-primary hover:underline">{t("Contact support")}</a>

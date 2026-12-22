@@ -50,7 +50,7 @@ export default function TagChips({ entityType, entityId, className = "" }:
   return (
     <div ref={box} className={`relative flex flex-wrap items-center gap-1.5 ${className}`}>
       {mine.map((t) => (
-        <span key={t.id} className="inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-full text-[11px] font-bold text-white"
+        <span key={t.id} className="inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-full text-xs font-bold text-white"
               style={{ backgroundColor: t.color || "#64748b" }}>
           {t.name}
           {/* Membership tags are added and removed with the plan, not by hand. */}
@@ -58,7 +58,7 @@ export default function TagChips({ entityType, entityId, className = "" }:
         </span>
       ))}
       <button onClick={() => setOpen((v) => !v)}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold text-ink-tertiary border border-dashed border-slate-300 hover:border-primary hover:text-primary">
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-bold text-ink-tertiary border border-dashed border-slate-300 hover:border-primary hover:text-primary">
         + Tag
       </button>
       {open && (
@@ -79,7 +79,7 @@ export default function TagChips({ entityType, entityId, className = "" }:
                 + Create “{q.trim()}”
               </button>
             )}
-            {!candidates.length && !q && <div className="px-2 py-1 text-[11px] text-ink-tertiary">Type to create a tag</div>}
+            {!candidates.length && !q && <div className="px-2 py-1 text-xs text-ink-tertiary">Type to create a tag</div>}
           </div>
         </div>
       )}

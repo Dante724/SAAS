@@ -98,15 +98,15 @@ function KitPrintChoice({ value, onChange }: { value: string; onChange: (v: stri
   useEffect(() => { api.get<{ warning: string | null }>("/bundles/print-warning").then((r) => setWarning(r.warning)).catch(() => { /* silent: optional print hint */ }); }, []);
   return (
     <fieldset className="p-3 rounded-xl bg-slate-50/90 border border-slate-200/80 space-y-1.5">
-      <legend className="px-1 text-[11px] font-bold text-ink-primary">On the customer's invoice</legend>
+      <legend className="px-1 text-xs font-bold text-ink-primary">On the customer's invoice</legend>
       {KIT_PRINT_LABELS.map((o) => (
         <label key={o.value} className={`flex items-start gap-2 p-2 rounded-lg border cursor-pointer bg-white ${value === o.value ? "border-primary/40 shadow-clay-sm" : "border-slate-200 hover:border-slate-300"}`}>
           <input type="radio" name="kit-print" value={o.value} checked={value === o.value} onChange={() => onChange(o.value)} className="mt-0.5" />
-          <span><span className="block text-xs font-semibold text-ink-primary">{o.label}</span><span className="block text-[11px] text-ink-tertiary">{o.hint}</span></span>
+          <span><span className="block text-xs font-semibold text-ink-primary">{o.label}</span><span className="block text-xs text-ink-tertiary">{o.hint}</span></span>
         </label>
       ))}
-      <p className="text-[11px] text-ink-tertiary">Stock, cost and profit still count every part. Staff always see each item, and you can print an itemised copy for the customer any time.</p>
-      {warning && value !== "itemized" && <p role="note" className="text-[11px] text-amber-800 bg-amber-50 border border-amber-100 rounded-lg px-2 py-1.5">{warning}</p>}
+      <p className="text-xs text-ink-tertiary">Stock, cost and profit still count every part. Staff always see each item, and you can print an itemised copy for the customer any time.</p>
+      {warning && value !== "itemized" && <p role="note" className="text-xs text-amber-800 bg-amber-50 border border-amber-100 rounded-lg px-2 py-1.5">{warning}</p>}
     </fieldset>
   );
 }
@@ -317,10 +317,10 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
                 : <div className="w-10 h-10 rounded-xl bg-blue-50 text-primary flex items-center justify-center border border-blue-100 shrink-0"><M n="inventory_2" c="text-xl" /></div>
             )}
             <div className="min-w-0">
-              <span className="text-[11px] font-bold text-primary block">{BREADCRUMB[kind]}</span>
+              <span className="text-xs font-bold text-primary block">{BREADCRUMB[kind]}</span>
               <h3 className="text-base font-bold text-ink-primary truncate">{p.name || (editing ? "Edit item" : `New ${kind === "bundle" ? "job kit" : kind}`)}</h3>
               {kind === "product" && editing && (p.sku || p.code || p.barcode) && (
-                <p className="text-[11px] text-ink-tertiary font-mono truncate">{p.sku || p.code}{p.barcode ? ` · ${p.barcode}` : ""}</p>
+                <p className="text-xs text-ink-tertiary font-mono truncate">{p.sku || p.code}{p.barcode ? ` · ${p.barcode}` : ""}</p>
               )}
             </div>
             {kind === "product" && editing && p.low_stock && <Badge tone="danger" size="sm" className="shrink-0">Low stock</Badge>}
@@ -343,7 +343,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
                 ...(seeCost ? [["Avg cost", money(p.unit_cost ?? 0), "text-ink-primary"],
                   ["Stock value", money(p.stock_value ?? 0), "text-ink-primary"]] : [])] as [string, any, string][]).map(([l, v, c]) => (
                 <div key={l as string} className="bg-white rounded-xl p-3 border border-slate-200/90 shadow-sm">
-                  <span className="text-[11px] font-bold text-ink-tertiary block">{l}</span>
+                  <span className="text-xs font-bold text-ink-tertiary block">{l}</span>
                   <p className={`text-lg font-bold tabular-nums truncate ${c}`}>{v}</p>
                 </div>
               ))}
@@ -370,7 +370,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
                 <input type="file" accept="image/*" capture="environment" className="sr-only" aria-label="Add a photo" onChange={(e) => { takePhoto(e.target.files?.[0]); e.target.value = ""; }} />
                 <div className="w-10 h-10 rounded-xl bg-white border border-slate-200 text-ink-secondary flex items-center justify-center mx-auto mb-2"><M n="add_a_photo" c="text-xl" /></div>
                 <span className="text-xs font-semibold text-ink-secondary block">{photoBusy ? "Preparing photo…" : "Drop a photo here, browse, or take one"}</span>
-                <span className="text-[11px] text-ink-tertiary">JPG, PNG or WebP — shrunk to fit automatically</span>
+                <span className="text-xs text-ink-tertiary">JPG, PNG or WebP — shrunk to fit automatically</span>
               </label>
             )
           )}
@@ -400,13 +400,13 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
               {editing && (
                 <div className="pt-1">
                   <div className={lbl}>Barcodes <span className="font-normal text-ink-tertiary">(scanning any of them finds this product)</span></div>
-                  {codes === null ? <div className="text-[11px] text-ink-tertiary">Loading…</div> : (
+                  {codes === null ? <div className="text-xs text-ink-tertiary">Loading…</div> : (
                     <ul className="space-y-1">
                       {codes.map((c) => (
                         <li key={c.id} className="flex items-center gap-2 text-xs">
                           <span className="font-mono text-ink-primary break-all">{c.barcode}</span>
-                          {c.barcode_type && <span className="text-[11px] text-ink-tertiary">{barcodeTypeLabel(c.barcode_type)}</span>}
-                          {c.is_main && <span className="px-1.5 py-0.5 rounded bg-slate-100 text-[11px] text-ink-secondary">Main</span>}
+                          {c.barcode_type && <span className="text-xs text-ink-tertiary">{barcodeTypeLabel(c.barcode_type)}</span>}
+                          {c.is_main && <span className="px-1.5 py-0.5 rounded bg-slate-100 text-xs text-ink-secondary">Main</span>}
                           <button type="button" onClick={() => removeCode(c)} disabled={codeBusy} aria-label={`Remove barcode ${c.barcode}`}
                             className="ml-auto w-6 h-6 rounded-md grid place-items-center text-ink-tertiary hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"><M n="close" c="text-sm" /></button>
                         </li>
@@ -439,15 +439,15 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
               mpn: { half: true, el: <div><label htmlFor="prod-mpn" className={lbl}>MPN{star("mpn")} <span className="font-normal text-ink-tertiary">(manufacturer part number)</span></label><input id="prod-mpn" value={p.mpn || ""} maxLength={64} onChange={(e) => set("mpn", e.target.value)} className={`${field} font-mono`} /></div> },
               stock_policy: { el: <>
                 <div className="p-4 rounded-xl bg-slate-50/90 border border-slate-200/80 space-y-3">
-                  <div className="text-[11px] font-bold text-ink-primary ">Stock tracking & policies</div>
+                  <div className="text-xs font-bold text-ink-primary ">Stock tracking & policies</div>
                   <div className="flex items-center justify-between"><span className="text-ink-secondary font-medium">Expiration tracking</span><Switch size="sm" label="Expiration tracking" on={!!p.expiry_tracking} onChange={(v) => set("expiry_tracking", v)} /></div>
-                  <div className="flex items-center justify-between"><span className="text-ink-secondary font-medium">Serial-number tracking <span className="ml-1 inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-semibold bg-slate-100 text-ink-secondary">can't be turned off</span></span><Switch size="sm" label="Serial-number tracking" on={!!p.serialized} disabled={!p.serialized && !can("can_track_serials")} onChange={(v) => set("serialized", v)} /></div>
+                  <div className="flex items-center justify-between"><span className="text-ink-secondary font-medium">Serial-number tracking <span className="ml-1 inline-flex items-center px-1.5 py-0.5 rounded text-xs font-semibold bg-slate-100 text-ink-secondary">can't be turned off</span></span><Switch size="sm" label="Serial-number tracking" on={!!p.serialized} disabled={!p.serialized && !can("can_track_serials")} onChange={(v) => set("serialized", v)} /></div>
                   <div className="flex items-center justify-between"><span className="text-ink-secondary font-medium">Min stock (reorder at)</span><input type="number" min={0} aria-label="Min stock" value={p.min_stock ?? 0} onChange={(e) => set("min_stock", Number(e.target.value))} className="glass-input w-20 px-3 py-2 rounded-xl text-xs text-right tabular-nums" /></div>
                 </div>
               </> },
               pricing: { el: <>
                 <div className={`${sectionCard} p-4 space-y-3`}>
-                  <div className="flex items-center justify-between"><span className="text-[11px] font-bold text-ink-primary">{seeCost ? "Pricing & margin" : "Pricing"}</span>
+                  <div className="flex items-center justify-between"><span className="text-xs font-bold text-ink-primary">{seeCost ? "Pricing & margin" : "Pricing"}</span>
                     {seeCost && <Badge tone={margin != null && margin < 0 ? "danger" : "neutral"} size="sm">{margin == null ? "No sell price, no margin" : `Margin ${margin}%`}</Badge>}</div>
                   <div className="grid grid-cols-2 gap-3">
                     {seeCost && <div><label htmlFor="prod-cost" className={lbl}>Cost price ({currencySymbol()})</label><input id="prod-cost" type="number" min={0} value={p.cost_price ?? 0} onChange={(e) => set("cost_price", e.target.value)} className={`${field} font-mono font-bold bg-white`} /></div>}
@@ -466,11 +466,11 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
                   return (
                     <div className="p-4 rounded-xl bg-slate-50/90 border border-slate-200/80 space-y-2">
                       <div className="flex items-center gap-2">
-                        <span className="text-[11px] font-bold text-ink-primary ">Compatible devices</span>
-                        <button type="button" onClick={() => setFits([...fits, { brand: "", model: "" }])} className="text-[11px] font-bold text-primary hover:underline">+ Add</button>
+                        <span className="text-xs font-bold text-ink-primary ">Compatible devices</span>
+                        <button type="button" onClick={() => setFits([...fits, { brand: "", model: "" }])} className="text-xs font-bold text-primary hover:underline">+ Add</button>
                       </div>
-                      <p className="text-[11px] text-ink-tertiary">Flagged as “Fits” when adding parts on a matching device. Blank model = any model of that brand.</p>
-                      {fits.length === 0 && <p className="text-[11px] text-ink-tertiary">None yet.</p>}
+                      <p className="text-xs text-ink-tertiary">Flagged as “Fits” when adding parts on a matching device. Blank model = any model of that brand.</p>
+                      {fits.length === 0 && <p className="text-xs text-ink-tertiary">None yet.</p>}
                       {fits.map((f, i) => (
                         <div key={i} className="flex items-center gap-1.5">
                           <input className={field} placeholder="Brand" value={f.brand || ""} onChange={(e) => setFits(fits.map((x, j) => j === i ? { ...x, brand: e.target.value } : x))} />
@@ -487,23 +487,23 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
 
           {kind === "product" && ptab === "stock" && (<>
             <div className="flex items-center justify-between mb-3">
-              <span className="text-[11px] font-bold text-ink-tertiary">Stock by location and bin</span>
-              <button type="button" onClick={() => setAdjOpen((o) => !o)} className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-50 text-primary border border-blue-100 text-[11px] font-bold hover:bg-blue-100 transition-colors"><M n={adjOpen ? "close" : "tune"} c="text-sm" />{adjOpen ? "Cancel" : "Adjust stock"}</button>
+              <span className="text-xs font-bold text-ink-tertiary">Stock by location and bin</span>
+              <button type="button" onClick={() => setAdjOpen((o) => !o)} className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-50 text-primary border border-blue-100 text-xs font-bold hover:bg-blue-100 transition-colors"><M n={adjOpen ? "close" : "tune"} c="text-sm" />{adjOpen ? "Cancel" : "Adjust stock"}</button>
             </div>
             {adjOpen && (
               <div className="mb-3 rounded-2xl bg-slate-50/70 border border-slate-200/80 p-3.5 space-y-3">
                 <div className="grid grid-cols-2 gap-3">
-                  <div className="space-y-1"><label className="block text-[11px] font-bold text-ink-tertiary">Location</label>
+                  <div className="space-y-1"><label className="block text-xs font-bold text-ink-tertiary">Location</label>
                     <div className="relative"><TeklySelect value={adjLoc} onChange={(e) => setAdjLoc(e.target.value)} className="glass-input bg-none block w-full h-9 px-3 pr-8 text-sm font-semibold text-ink-primary rounded-xl appearance-none">{locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect><M n="expand_more" c="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-tertiary pointer-events-none text-sm" /></div></div>
-                  <div className="space-y-1"><label className="block text-[11px] font-bold text-ink-tertiary">Type</label>
+                  <div className="space-y-1"><label className="block text-xs font-bold text-ink-tertiary">Type</label>
                     <div className="relative"><TeklySelect value={adjType} onChange={(e) => setAdjType(e.target.value)} className="glass-input bg-none block w-full h-9 px-3 pr-8 text-sm font-semibold text-ink-primary rounded-xl appearance-none"><option value="receive">Receive (+)</option><option value="writeoff">Write off (damaged or lost)</option><option value="adjust">Correction</option></TeklySelect><M n="expand_more" c="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-tertiary pointer-events-none text-sm" /></div></div>
                 </div>
                 <div className="grid grid-cols-2 gap-3">
-                  <div className="space-y-1"><label className="block text-[11px] font-bold text-ink-tertiary">Quantity</label><input type="number" value={adjQty} onChange={(e) => setAdjQty(e.target.value)} className="glass-input font-mono block w-full h-9 px-3 text-sm font-semibold text-ink-primary rounded-xl" placeholder="0" /></div>
-                  <div className="space-y-1"><label className="block text-[11px] font-bold text-ink-tertiary">Note</label><input value={adjNote} onChange={(e) => setAdjNote(e.target.value)} className="glass-input block w-full h-9 px-3 text-sm font-semibold text-ink-primary rounded-xl" placeholder="Reason (optional)" /></div>
+                  <div className="space-y-1"><label className="block text-xs font-bold text-ink-tertiary">Quantity</label><input type="number" value={adjQty} onChange={(e) => setAdjQty(e.target.value)} className="glass-input font-mono block w-full h-9 px-3 text-sm font-semibold text-ink-primary rounded-xl" placeholder="0" /></div>
+                  <div className="space-y-1"><label className="block text-xs font-bold text-ink-tertiary">Note</label><input value={adjNote} onChange={(e) => setAdjNote(e.target.value)} className="glass-input block w-full h-9 px-3 text-sm font-semibold text-ink-primary rounded-xl" placeholder="Reason (optional)" /></div>
                 </div>
                 {adjNeedsSerials && (
-                  <div className="space-y-1"><label className="block text-[11px] font-bold text-ink-tertiary">{adjType === "writeoff" ? "IMEI / serial of each unit written off" : "IMEI / serial of each unit"}</label>
+                  <div className="space-y-1"><label className="block text-xs font-bold text-ink-tertiary">{adjType === "writeoff" ? "IMEI / serial of each unit written off" : "IMEI / serial of each unit"}</label>
                     {adjType === "writeoff"
                       ? <UnitSerials partId={id || ""} need={Math.floor(Number(adjQty))} value={adjSerials} onChange={setAdjSerials} label={p.name} />
                       : <SerialEntry value={adjSerials} onChange={setAdjSerials} target={Math.floor(Number(adjQty))} partId={id} />}</div>
@@ -516,20 +516,20 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
               : stock.items.length === 0
                 ? <EmptyState size="inline" title="No stock at any location yet." />
                 : <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden">
-                    <div className="grid grid-cols-[1fr_auto_auto_auto_auto] gap-3 px-4 py-2.5 border-b border-slate-100 text-[11px] font-bold text-ink-tertiary"><span>Location · bin</span><span className="text-right">Reserved</span><span className="text-right">In stock</span><span className="text-right">Value</span><span className="w-12" /></div>
+                    <div className="grid grid-cols-[1fr_auto_auto_auto_auto] gap-3 px-4 py-2.5 border-b border-slate-100 text-xs font-bold text-ink-tertiary"><span>Location · bin</span><span className="text-right">Reserved</span><span className="text-right">In stock</span><span className="text-right">Value</span><span className="w-12" /></div>
                     <div className="divide-y divide-slate-100">
                       {stock.items.map((s, i) => (
                         <div key={i} className="grid grid-cols-[1fr_auto_auto_auto_auto] gap-3 px-4 py-2.5 items-center">
-                          <span className="font-semibold text-ink-primary truncate">{s.bin ? <>{s.location} · <span className="text-primary">{s.bin}</span></> : <>{s.location}<span className="ml-1.5 text-[11px] font-normal text-ink-tertiary">no bin</span></>}</span>
+                          <span className="font-semibold text-ink-primary truncate">{s.bin ? <>{s.location} · <span className="text-primary">{s.bin}</span></> : <>{s.location}<span className="ml-1.5 text-xs font-normal text-ink-tertiary">no bin</span></>}</span>
                           <span className="text-right tabular-nums text-ink-secondary">{s.reserved}</span>
                           <span className="text-right tabular-nums font-bold text-ink-primary">{s.available}</span>
                           <span className="text-right tabular-nums text-ink-secondary">{s.value == null ? "—" : money(s.value)}</span>
-                          <span className="w-12 text-right">{s.available > 0 && s.location_id && can("can_manage_inventory") && <button type="button" onClick={() => setMoveRow(s)} className="text-[11px] font-bold text-primary hover:underline">Move</button>}</span>
+                          <span className="w-12 text-right">{s.available > 0 && s.location_id && can("can_manage_inventory") && <button type="button" onClick={() => setMoveRow(s)} className="text-xs font-bold text-primary hover:underline">Move</button>}</span>
                         </div>
                       ))}
                     </div>
                     <div className="grid grid-cols-[1fr_auto_auto_auto_auto] gap-3 px-4 py-2.5 bg-slate-50 border-t border-slate-200 text-xs font-bold">
-                      <span className="text-ink-tertiary text-[11px] self-center">Total</span>
+                      <span className="text-ink-tertiary text-xs self-center">Total</span>
                       <span className="text-right tabular-nums">{stock.total_reserved ?? 0}</span>
                       <span className="text-right tabular-nums">{stock.total_available}</span>
                       <span className="text-right tabular-nums">{stock.total_value == null ? "—" : money(stock.total_value)}</span>
@@ -540,16 +540,16 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
 
           {kind === "product" && ptab === "units" && (<>
             <div className="flex items-center gap-2 mb-3">
-              <button type="button" onClick={() => setUnitLabels(true)} disabled={unitSel.size === 0} className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-50 text-primary border border-blue-100 text-[11px] font-bold hover:bg-blue-100 disabled:opacity-50"><M n="print" c="text-sm" />Print serial labels{unitSel.size ? ` (${unitSel.size})` : ""}</button>
+              <button type="button" onClick={() => setUnitLabels(true)} disabled={unitSel.size === 0} className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-50 text-primary border border-blue-100 text-xs font-bold hover:bg-blue-100 disabled:opacity-50"><M n="print" c="text-sm" />Print serial labels{unitSel.size ? ` (${unitSel.size})` : ""}</button>
               <span className="flex-1" />
-              <span className="text-[11px] text-ink-tertiary">{(units || []).filter((u) => u.status === "in_stock").length} in stock · {(units || []).length} in all</span>
+              <span className="text-xs text-ink-tertiary">{(units || []).filter((u) => u.status === "in_stock").length} in stock · {(units || []).length} in all</span>
             </div>
             {units === null
               ? <p className="text-ink-tertiary">Loading units…</p>
               : units.length === 0
                 ? <p className="text-ink-tertiary">No units yet. Each unit appears here with its serial or IMEI when it's received.</p>
                 : <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden">
-                    <div className="grid grid-cols-[auto_1fr_auto_auto] gap-3 px-4 py-2.5 border-b border-slate-100 text-[11px] font-bold text-ink-tertiary">
+                    <div className="grid grid-cols-[auto_1fr_auto_auto] gap-3 px-4 py-2.5 border-b border-slate-100 text-xs font-bold text-ink-tertiary">
                       <input type="checkbox" aria-label="Select all units" checked={units.every((u) => unitSel.has(u.id))} onChange={(e) => setUnitSel(e.target.checked ? new Set(units.map((u) => u.id)) : new Set())} />
                       <span>Serial / IMEI</span><span>Status</span><span className="text-right">Bin</span></div>
                     <div className="divide-y divide-slate-100">
@@ -571,11 +571,11 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
               : batches.length === 0
                 ? <p className="text-ink-tertiary">No cost/stock layers recorded yet. Batches appear as stock is received against purchase orders.</p>
                 : <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden">
-                    <div className="grid grid-cols-[1fr_auto_auto_auto_auto] gap-3 px-4 py-2.5 border-b border-slate-100 text-[11px] font-bold text-ink-tertiary"><span>Document · Supplier</span><span className="text-right">Unit cost</span><span className="text-right">Remaining</span><span className="text-right">Amount</span><span className="text-right">Expiry</span></div>
+                    <div className="grid grid-cols-[1fr_auto_auto_auto_auto] gap-3 px-4 py-2.5 border-b border-slate-100 text-xs font-bold text-ink-tertiary"><span>Document · Supplier</span><span className="text-right">Unit cost</span><span className="text-right">Remaining</span><span className="text-right">Amount</span><span className="text-right">Expiry</span></div>
                     <div className="divide-y divide-slate-100">
                       {batches.map((b) => (
                         <div key={b.id} className="grid grid-cols-[1fr_auto_auto_auto_auto] gap-3 px-4 py-2.5 items-center text-xs">
-                          <div className="min-w-0"><span className="font-bold text-ink-primary tabular-nums">{b.document || "—"}</span>{b.supplier && <span className="ml-2 text-ink-tertiary">{b.supplier}</span>}<div className="text-[11px] text-ink-tertiary">{[b.warehouse, b.location].filter(Boolean).join(" · ") || "—"} · {fmtDate(b.received_at || undefined)}</div></div>
+                          <div className="min-w-0"><span className="font-bold text-ink-primary tabular-nums">{b.document || "—"}</span>{b.supplier && <span className="ml-2 text-ink-tertiary">{b.supplier}</span>}<div className="text-xs text-ink-tertiary">{[b.warehouse, b.location].filter(Boolean).join(" · ") || "—"} · {fmtDate(b.received_at || undefined)}</div></div>
                           <span className="text-right tabular-nums text-ink-secondary">{money(b.unit_cost ?? 0)}</span>
                           <span className="text-right tabular-nums font-bold text-ink-primary">{b.qty_remaining ?? 0}<span className="text-ink-tertiary font-normal">/{b.qty_received ?? 0}</span></span>
                           <span className="text-right tabular-nums text-ink-secondary">{money(b.amount ?? 0)}</span>
@@ -596,18 +596,18 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
                     return <>
                       <div className="flex gap-1.5">
                         {([["all", "All"], ["in", "Inbound"], ["out", "Outbound"]] as ["all" | "in" | "out", string][]).map(([f, l]) => (
-                          <button key={f} onClick={() => setMvFilter(f)} className={`px-3 py-1 rounded-lg text-[11px] font-bold border transition-colors ${mvFilter === f ? "bg-primary text-white border-primary" : "bg-white text-ink-secondary border-slate-200 hover:bg-slate-50"}`}>{l}</button>
+                          <button key={f} onClick={() => setMvFilter(f)} className={`px-3 py-1 rounded-lg text-xs font-bold border transition-colors ${mvFilter === f ? "bg-primary text-white border-primary" : "bg-white text-ink-secondary border-slate-200 hover:bg-slate-50"}`}>{l}</button>
                         ))}
                       </div>
                       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden mt-3">
-                    <div className="grid grid-cols-[1fr_auto_auto] gap-3 px-4 py-2.5 border-b border-slate-100 text-[11px] font-bold text-ink-tertiary"><span>Type · reference</span><span className="text-right">Qty</span><span className="text-right">When</span></div>
+                    <div className="grid grid-cols-[1fr_auto_auto] gap-3 px-4 py-2.5 border-b border-slate-100 text-xs font-bold text-ink-tertiary"><span>Type · reference</span><span className="text-right">Qty</span><span className="text-right">When</span></div>
                     <div className="divide-y divide-slate-100">
                       {shown.map((m, i) => (
                         <div key={i} className="grid grid-cols-[1fr_auto_auto] gap-3 px-4 py-2.5 items-center">
                           <div>
                             <span className="font-bold text-ink-primary">{sentence(m.type)}</span>
                             {m.location && <span className="text-ink-tertiary"> · {m.location}</span>}
-                            {m.ref_type && <div className="text-[11px] text-ink-tertiary font-mono">{humanize(m.ref_type)}{m.ref_id ? ` #${String(m.ref_id).slice(0, 8)}` : ""}{m.unit_cost ? ` · ${money(m.unit_cost)}` : ""}</div>}
+                            {m.ref_type && <div className="text-xs text-ink-tertiary font-mono">{humanize(m.ref_type)}{m.ref_id ? ` #${String(m.ref_id).slice(0, 8)}` : ""}{m.unit_cost ? ` · ${money(m.unit_cost)}` : ""}</div>}
                           </div>
                           <span className={`text-right tabular-nums font-bold ${m.qty >= 0 ? "text-emerald-600" : "text-rose-600"}`}>{m.qty >= 0 ? "+" : ""}{m.qty}</span>
                           <span className="text-right text-ink-tertiary whitespace-nowrap">{fmtDate(m.at)}</span>
@@ -622,7 +622,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
 
           {kind === "product" && ptab === "purchasing" && (<>
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden">
-              <div className="p-3.5 border-b border-slate-100 text-[11px] font-bold text-ink-primary ">Purchase orders{pos ? ` (${pos.length})` : ""}</div>
+              <div className="p-3.5 border-b border-slate-100 text-xs font-bold text-ink-primary ">Purchase orders{pos ? ` (${pos.length})` : ""}</div>
               {pos === null ? <p className="text-ink-tertiary p-4">Loading…</p>
                 : pos.length === 0 ? <p className="text-ink-tertiary p-4">No purchase orders reference this product.</p>
                 : <div className="divide-y divide-slate-100">
@@ -635,7 +635,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
                   </div>}
             </div>
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden">
-              <div className="p-3.5 border-b border-slate-100 text-[11px] font-bold text-ink-primary ">Reservations{resv ? ` (${resv.length})` : ""}</div>
+              <div className="p-3.5 border-b border-slate-100 text-xs font-bold text-ink-primary ">Reservations{resv ? ` (${resv.length})` : ""}</div>
               {resv === null ? <p className="text-ink-tertiary p-4">Loading…</p>
                 : resv.length === 0 ? <p className="text-ink-tertiary p-4">No open reservations against this product.</p>
                 : <div className="divide-y divide-slate-100">
@@ -652,14 +652,14 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
             <div className="space-y-3.5">
               <div><label className={lbl}>Device / model</label><div className="glass-input w-full px-3 py-2 rounded-xl text-ink-primary text-xs font-semibold">{[p.brand, p.model].filter(Boolean).join(" ") || "—"}</div></div>
               <div className="grid grid-cols-2 gap-3">
-                <div><label className={lbl}>Serial / IMEI</label><div className="glass-input w-full px-3 py-2 rounded-xl font-mono text-[11px]">{p.imei || p.serial || "—"}</div></div>
+                <div><label className={lbl}>Serial / IMEI</label><div className="glass-input w-full px-3 py-2 rounded-xl font-mono text-xs">{p.imei || p.serial || "—"}</div></div>
                 <div><label className={lbl}>Ownership</label><div className="glass-input w-full px-3 py-2 rounded-xl text-xs font-semibold">{p.owner_type && p.owner_type !== "client" ? sentence(p.owner_type) : "Customer"}</div></div>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div><label className={lbl}>Condition</label><div className="glass-input w-full px-3 py-2 rounded-xl text-xs">{p.condition || "—"}</div></div>
                 <div><label className={lbl}>Status</label><div className="glass-input w-full px-3 py-2 rounded-xl text-xs">{sentence(p.asset_status || "in use")}</div></div>
               </div>
-              <p className="text-[11px] text-ink-tertiary">Full editing opens from the Work Order → asset card. This drawer shows the registered profile.</p>
+              <p className="text-xs text-ink-tertiary">Full editing opens from the Work Order → asset card. This drawer shows the registered profile.</p>
             </div>
           )}
 
@@ -678,19 +678,19 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
             <div className="space-y-3.5">
               <div><label className={lbl}>Job kit name <span className="text-rose-500">*</span></label><input value={p.name || ""} onChange={(e) => set("name", e.target.value)} className={field} /></div>
               <div className="p-4 rounded-xl bg-slate-50/90 border border-slate-200/80 space-y-2.5">
-                <div className="text-[11px] font-bold text-ink-primary ">Services & products</div>
+                <div className="text-xs font-bold text-ink-primary ">Services & products</div>
                 {comps.length === 0 && <EmptyState size="inline" title="No items yet" />}
                 {comps.map((c: any, idx: number) => (
                   <div key={c.ref_id + idx} className="bg-white rounded-lg border border-slate-200/80 px-2.5 py-1.5 space-y-1">
                     <div className="flex items-center gap-2">
-                      <span className="text-[11px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-ink-secondary">{c.ref_type === "service" ? "Service" : "Product"}</span>
-                      <span className="flex-1 text-xs font-semibold text-ink-primary truncate">{c.name || c.ref_id}{c.missing && <span className="ml-1 text-[11px] font-bold text-amber-700">missing</span>}</span>
+                      <span className="text-xs font-bold px-1.5 py-0.5 rounded bg-slate-100 text-ink-secondary">{c.ref_type === "service" ? "Service" : "Product"}</span>
+                      <span className="flex-1 text-xs font-semibold text-ink-primary truncate">{c.name || c.ref_id}{c.missing && <span className="ml-1 text-xs font-bold text-amber-700">missing</span>}</span>
                       <input type="number" min={1} value={c.qty} onChange={(e) => setQty(idx, Number(e.target.value))} className="w-16 glass-input px-2 py-2 text-xs rounded-xl text-center tabular-nums" aria-label="Quantity" />
-                      <span className="w-16 text-right tabular-nums text-[11px] text-ink-tertiary">{money((c.std_price || 0) * (c.qty || 1))}</span>
+                      <span className="w-16 text-right tabular-nums text-xs text-ink-tertiary">{money((c.std_price || 0) * (c.qty || 1))}</span>
                       <button type="button" onClick={() => removeComp(idx)} aria-label="Remove line" className="text-ink-tertiary hover:text-rose-600"><M n="close" c="text-sm" /></button>
                     </div>
                     {c.ref_type === "product" && (
-                      <button type="button" onClick={() => toggleVariant(idx)} className="flex items-center gap-1.5 text-2xs font-semibold text-ink-tertiary hover:text-primary pl-0.5" title="At apply-time, swap this part for the one in its category that fits the work order's device">
+                      <button type="button" onClick={() => toggleVariant(idx)} className="flex items-center gap-1.5 text-xs font-semibold text-ink-tertiary hover:text-primary pl-0.5" title="At apply-time, swap this part for the one in its category that fits the work order's device">
                         <M n={c.device_variant ? "check_box" : "check_box_outline_blank"} c={` ${c.device_variant ? "text-primary" : ""}`} />
                         Auto-pick the part that fits the device
                       </button>
@@ -701,14 +701,14 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
                   <div className="inline-flex rounded-lg bg-slate-100 p-0.5">
                     {(["service", "product"] as const).map((k) => (
                       <button key={k} type="button" onClick={() => setCompKind(k)}
-                        className={`px-3 py-1 rounded-md text-[11px] font-bold capitalize transition-colors ${compKind === k ? "bg-white text-primary shadow-clay-sm" : "text-ink-tertiary hover:text-ink-secondary"}`}>
+                        className={`px-3 py-1 rounded-md text-xs font-bold capitalize transition-colors ${compKind === k ? "bg-white text-primary shadow-clay-sm" : "text-ink-tertiary hover:text-ink-secondary"}`}>
                         {k === "service" ? "Services" : "Products"}
                       </button>
                     ))}
                   </div>
                   <CatalogPicker key={compKind} type={compKind} openOnFocus placeholder={`Choose a ${compKind}…`} onPick={addComp} />
                 </div>
-                <div className="text-[11px] text-ink-tertiary text-right">Components total <span className="tabular-nums font-semibold text-ink-secondary">{money(stdTotal)}</span></div>
+                <div className="text-xs text-ink-tertiary text-right">Components total <span className="tabular-nums font-semibold text-ink-secondary">{money(stdTotal)}</span></div>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>

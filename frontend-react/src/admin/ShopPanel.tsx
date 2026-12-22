@@ -123,7 +123,7 @@ export default function ShopPanel({ id, me, onClose }: { id: string; me: Me; onC
 }
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {
-  return <div className="min-w-0"><div className="text-2xs text-ink-tertiary">{label}</div><div className="truncate">{children}</div></div>;
+  return <div className="min-w-0"><div className="text-xs text-ink-tertiary">{label}</div><div className="truncate">{children}</div></div>;
 }
 
 function ActionForm({ action, shop, me, admins, onCancel, onSubmit }: {
@@ -248,8 +248,8 @@ function Notes({ shopId, notes, canAdd, onAdded }: { shopId: string; notes: NonN
       {notes.length === 0 && <EmptyState size="inline" title="No notes yet." />}
       {notes.map((n) => (
         <div key={n.id} className="border-b border-slate-100 py-1.5 text-sm last:border-0">
-          <span className="mr-2 text-2xs font-semibold text-ink-tertiary">{NOTE_KIND[n.kind] || n.kind}</span>{n.body}
-          <div className="text-2xs text-ink-tertiary">{n.by} · {fmtDate(n.at)}</div>
+          <span className="mr-2 text-xs font-semibold text-ink-tertiary">{NOTE_KIND[n.kind] || n.kind}</span>{n.body}
+          <div className="text-xs text-ink-tertiary">{n.by} · {fmtDate(n.at)}</div>
         </div>
       ))}
     </section>

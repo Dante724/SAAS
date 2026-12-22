@@ -252,7 +252,7 @@ function ManagerApproval({ ask, done }: { ask: ApprovalAsk; done: (approvalId: s
           <button type="button" onClick={() => void approve()} disabled={busy || none || people === null} className={btnMain()}>{busy ? "Checking…" : "Approve"}</button>
           <button type="button" className={btnGhost} onClick={() => done(null)}>Cancel</button>
         </div>
-        <p className="text-2xs text-ink-tertiary">Approves this once, for this request only.</p>
+        <p className="text-xs text-ink-tertiary">Approves this once, for this request only.</p>
       </div>
     </div>
   );

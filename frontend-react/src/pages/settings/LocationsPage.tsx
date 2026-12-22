@@ -63,14 +63,14 @@ function TimezonePicker({ value, onChange, zones, suggested, warn }: { value: st
     <button key={z} type="button" role="option" aria-selected={z === value} onClick={() => pick(z)}
       className={`w-full flex items-center gap-2 px-3 py-1.5 rounded-lg text-left text-xs ${z === value ? "bg-primary/[0.06] text-primary font-semibold" : "text-ink-primary hover:bg-slate-50"}`}>
       <span className="flex-1 truncate">{z.replace(/_/g, " ")}</span>
-      <span className="text-2xs text-ink-tertiary tabular-nums">{tzOffset(z)}</span>
+      <span className="text-xs text-ink-tertiary tabular-nums">{tzOffset(z)}</span>
       <M n="check" c={`text-xs ${z === value ? "" : "invisible"}`} />
     </button>
   );
   return (
     <div className="relative flex-shrink-0">
       <button type="button" onClick={() => setOpen((o) => !o)} aria-haspopup="listbox" aria-expanded={open} aria-label="Time zone"
-        className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] max-w-[190px] ${warn ? "bg-amber-50 text-amber-700" : "bg-slate-100 text-ink-secondary hover:text-ink-primary"}`}>
+        className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs max-w-[190px] ${warn ? "bg-amber-50 text-amber-700" : "bg-slate-100 text-ink-secondary hover:text-ink-primary"}`}>
         <M n="public" c="text-[12px]" /><span className="truncate">{value.replace(/_/g, " ")}</span><M n="expand_more" c="text-xs" />
       </button>
       {open && (<>
@@ -85,7 +85,7 @@ function TimezonePicker({ value, onChange, zones, suggested, warn }: { value: st
           </div>
           <div role="listbox" aria-label="Time zones" className="max-h-72 overflow-y-auto mt-1">
             {top.filter(match).length > 0 && (<>
-              <p className="px-3 pt-1.5 pb-1 text-2xs font-semibold text-ink-tertiary">Suggested</p>
+              <p className="px-3 pt-1.5 pb-1 text-xs font-semibold text-ink-tertiary">Suggested</p>
               {top.filter(match).map(row)}
               <div className="my-1 border-t border-slate-100" />
             </>)}
@@ -166,7 +166,7 @@ export default function LocationsPage({ companyTz }: { companyTz?: string }) {
                 <M n="storefront" c={`text-base ${on ? "text-primary" : "text-ink-tertiary"}`} />
                 <span className="min-w-0">
                   <span className={`block text-sm truncate ${on ? "font-semibold text-ink-primary" : "text-ink-primary"}`}>{l.name}</span>
-                  <span className="flex items-center gap-1 text-[11px] text-ink-tertiary"><span className={`w-1.5 h-1.5 rounded-full ${st.open ? "bg-emerald-500" : "bg-slate-300"}`} />{st.text}</span>
+                  <span className="flex items-center gap-1 text-xs text-ink-tertiary"><span className={`w-1.5 h-1.5 rounded-full ${st.open ? "bg-emerald-500" : "bg-slate-300"}`} />{st.text}</span>
                 </span>
               </button>
             ); })}
@@ -175,11 +175,11 @@ export default function LocationsPage({ companyTz }: { companyTz?: string }) {
             </button>
             {archived.length > 0 && (
               <div className="mt-1 pt-2 border-t border-slate-100 px-3 pb-1.5">
-                <div className="text-[11px] font-semibold text-ink-tertiary mb-1">Archived</div>
+                <div className="text-xs font-semibold text-ink-tertiary mb-1">Archived</div>
                 {archived.map((l) => (
                   <div key={l.id} className="flex items-center gap-2 py-1 text-xs text-ink-secondary">
                     <span className="truncate flex-1">{l.name}</span>
-                    <button onClick={() => reactivate(l)} className="text-[11px] font-semibold text-primary">Bring back</button>
+                    <button onClick={() => reactivate(l)} className="text-xs font-semibold text-primary">Bring back</button>
                   </div>
                 ))}
               </div>
@@ -272,23 +272,23 @@ function LocationDetail({ loc, companyTz, resources, onSaved, onResChanged, onCa
             warn={!!companyTz && f.timezone !== companyTz} />
         </div>
         {companyTz && f.timezone !== companyTz && (
-          <div className="mt-2 text-[11px] text-amber-700">Your company uses {tzLabel(companyTz)}, so booking times here may be off. <button type="button" onClick={() => set("timezone", companyTz)} className="font-semibold underline">Use {tzLabel(companyTz)}</button></div>
+          <div className="mt-2 text-xs text-amber-700">Your company uses {tzLabel(companyTz)}, so booking times here may be off. <button type="button" onClick={() => set("timezone", companyTz)} className="font-semibold underline">Use {tzLabel(companyTz)}</button></div>
         )}
       </div>
 
       <div className="px-5 py-4">
         <div className="flex items-center flex-wrap gap-2 mb-3">
           <span className="text-sm font-semibold text-ink-primary">Opening hours</span>
-          {!loc?.working_hours && !isNew && <span className="text-[11px] text-ink-tertiary">Standard hours until you change them</span>}
+          {!loc?.working_hours && !isNew && <span className="text-xs text-ink-tertiary">Standard hours until you change them</span>}
           <span className="ml-auto flex flex-wrap gap-1">
             {PRESETS.map(([l, h]) => (
-              <button key={l} type="button" onClick={() => { setWh(JSON.parse(JSON.stringify(h))); setDay(null); }} className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-primary hover:bg-primary/5">{l}</button>
+              <button key={l} type="button" onClick={() => { setWh(JSON.parse(JSON.stringify(h))); setDay(null); }} className="px-2.5 py-1 rounded-lg text-xs font-semibold text-primary hover:bg-primary/5">{l}</button>
             ))}
           </span>
         </div>
         <div className="grid grid-cols-[40px_minmax(0,1fr)] gap-x-3 gap-y-1.5 items-center">
           <span />
-          <div className="relative h-4 text-[11px] text-ink-tertiary">
+          <div className="relative h-4 text-xs text-ink-tertiary">
             {Array.from({ length: Math.floor((hi - lo) / 180) + 1 }, (_, i) => lo + i * 180).map((m) => (
               <span key={m} className="absolute -translate-x-1/2" style={{ left: pct(m) }}>{to12(`${Math.floor(m / 60)}:00`)}</span>
             ))}
@@ -302,9 +302,9 @@ function LocationDetail({ loc, companyTz, resources, onSaved, onResChanged, onCa
                 <button type="button" onClick={() => setDay(editing ? null : k)} aria-expanded={editing} aria-label={`${l}: ${open ? `${to12(d.open)} to ${to12(d.close)}` : "closed"}`}
                   className={`relative w-full h-8 rounded-lg transition-colors ${editing ? "bg-primary/5 ring-2 ring-primary/30" : "bg-slate-50 hover:bg-slate-100"} ${isToday && !editing ? "ring-1 ring-slate-300" : ""}`}>
                   {open && !wrong ? (
-                    <span className="absolute top-1 bottom-1 rounded-md bg-primary/15 border border-primary/30 flex items-center justify-center text-[11px] font-semibold text-primary overflow-hidden whitespace-nowrap"
+                    <span className="absolute top-1 bottom-1 rounded-md bg-primary/15 border border-primary/30 flex items-center justify-center text-xs font-semibold text-primary overflow-hidden whitespace-nowrap"
                       style={{ left: pct(toMin(d.open)), width: `calc(${pct(toMin(d.close))} - ${pct(toMin(d.open))})` }}>{to12(d.open)}–{to12(d.close)}</span>
-                  ) : <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[11px] text-ink-tertiary">{wrong ? <span className="text-rose-600">Closes before it opens</span> : "Closed"}</span>}
+                  ) : <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs text-ink-tertiary">{wrong ? <span className="text-rose-600">Closes before it opens</span> : "Closed"}</span>}
                   {isToday && now && open && (() => { const m = toMin(now.hm); return m >= lo && m <= hi ? <span className="absolute top-0 bottom-0 w-px bg-rose-400" style={{ left: pct(m) }} /> : null; })()}
                 </button>
                 {editing && (
@@ -317,7 +317,7 @@ function LocationDetail({ loc, companyTz, resources, onSaved, onResChanged, onCa
                       <DateField mode="time" className="w-36" value={d.close || "18:00"} onChange={(v) => patchDay(k, { close: v })} label={`${l} closes`} />
                     </>)}
                     <button type="button" onClick={() => setWh((s) => Object.fromEntries(DAYS.map(([kk], i) => [kk, i < 5 ? { ...d } : (s[kk] || DEFAULT_DAY)])))}
-                      className="ml-auto text-[11px] font-semibold text-ink-tertiary hover:text-ink-secondary">Same for Mon–Fri</button>
+                      className="ml-auto text-xs font-semibold text-ink-tertiary hover:text-ink-secondary">Same for Mon–Fri</button>
                   </div>
                 )}
               </div>,
@@ -329,12 +329,12 @@ function LocationDetail({ loc, companyTz, resources, onSaved, onResChanged, onCa
       <div className="px-5 pb-5 grid sm:grid-cols-2 gap-3">
         <button type="button" onClick={() => setPanel(panel === "bays" ? null : "bays")} aria-expanded={panel === "bays"}
           className={`text-left rounded-xl px-4 py-3 transition-colors ${panel === "bays" ? "bg-primary/5 ring-1 ring-primary/20" : "bg-slate-50 hover:bg-slate-100"}`}>
-          <div className="flex items-center gap-1.5 text-[11px] text-ink-tertiary"><M n="view_column" c="text-[13px]" />Bays and rooms</div>
+          <div className="flex items-center gap-1.5 text-xs text-ink-tertiary"><M n="view_column" c="text-[13px]" />Bays and rooms</div>
           <div className="text-sm text-ink-primary mt-0.5 truncate">{isNew ? "Add after saving" : resources.length ? resources.map((r) => r.name).join(" · ") : "None yet"}</div>
         </button>
         <button type="button" onClick={() => setPanel(panel === "billing" ? null : "billing")} aria-expanded={panel === "billing"}
           className={`text-left rounded-xl px-4 py-3 transition-colors ${panel === "billing" ? "bg-primary/5 ring-1 ring-primary/20" : "bg-slate-50 hover:bg-slate-100"}`}>
-          <div className="flex items-center gap-1.5 text-[11px] text-ink-tertiary"><M n="receipt_long" c="text-[13px]" />Invoices and pricing</div>
+          <div className="flex items-center gap-1.5 text-xs text-ink-tertiary"><M n="receipt_long" c="text-[13px]" />Invoices and pricing</div>
           <div className="text-sm text-ink-primary mt-0.5 truncate">{legalName || priceName || f.receipt_header ? [legalName, priceName].filter(Boolean).join(" · ") || "Custom receipt line" : "Company default"}</div>
         </button>
         {panel === "bays" && (
@@ -344,7 +344,7 @@ function LocationDetail({ loc, companyTz, resources, onSaved, onResChanged, onCa
                 {resources.map((r) => (
                   <span key={r.id} className="inline-flex items-center gap-1.5 pl-2.5 pr-1 py-1 rounded-full bg-slate-100 text-xs text-ink-primary">
                     <span className="w-2 h-2 rounded-full" style={{ background: r.color || "#2cd4c0" }} />{r.name}
-                    <button aria-label={`Remove ${r.name}`} onClick={() => delRes(r)} className="w-5 h-5 rounded-full grid place-items-center hover:bg-slate-200"><M n="close" c="text-[11px]" /></button>
+                    <button aria-label={`Remove ${r.name}`} onClick={() => delRes(r)} className="w-5 h-5 rounded-full grid place-items-center hover:bg-slate-200"><M n="close" c="text-xs" /></button>
                   </span>
                 ))}
                 {!resources.length && <span className="text-xs text-ink-tertiary">Add the lifts, benches or rooms you schedule work into.</span>}
@@ -378,7 +378,7 @@ function LocationDetail({ loc, companyTz, resources, onSaved, onResChanged, onCa
         <button onClick={save} disabled={busy || !dirty} className={buttonClass("primary", "md")}>{busy ? "Saving…" : isNew ? "Add location" : "Save"}</button>
         {!isNew && dirty && <button onClick={() => { const i = JSON.parse(orig.current); setF(i[0]); setWh(i[1]); setDay(null); }} className="px-3 py-2 rounded-xl text-xs font-semibold text-ink-secondary hover:bg-slate-100">Discard</button>}
         {isNew && <button onClick={onCancelNew} className="px-3 py-2 rounded-xl text-xs font-semibold text-ink-secondary hover:bg-slate-100">Cancel</button>}
-        <span className="text-[11px] text-ink-tertiary">{dirty && !isNew ? "Unsaved changes" : ""}</span>
+        <span className="text-xs text-ink-tertiary">{dirty && !isNew ? "Unsaved changes" : ""}</span>
         {loc?.id && <button onClick={archive} className="ml-auto px-3 py-2 rounded-xl text-xs font-semibold text-ink-tertiary hover:text-rose-600 hover:bg-rose-50">Archive location</button>}
       </div>
     </section>

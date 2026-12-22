@@ -68,7 +68,7 @@ export default function CategoryPicker({ entity, value, onChange, placeholder = 
               </button>
             )}
             {shown.length === 0 && !term && <div className="px-3 py-2 text-xs text-ink-tertiary">No categories yet — type a name to add one.</div>}
-            {err && <div className="mx-2 my-1 px-2 py-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-[11px]">{err}</div>}
+            {err && <div className="mx-2 my-1 px-2 py-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs">{err}</div>}
           </div>
         </div>
       )}

@@ -101,7 +101,7 @@ export default function BulkPreview({ ids, req, onClose, onDone, labelOf = (id) 
                 </button>
               )}
               {showSkipped && (
-                <ul className="max-h-32 overflow-y-auto text-2xs text-ink-tertiary space-y-0.5">
+                <ul className="max-h-32 overflow-y-auto text-xs text-ink-tertiary space-y-0.5">
                   {p.skipped.map((s) => <li key={s.id} className="truncate">{labelOf(s.id)} · {s.reason}</li>)}
                 </ul>
               )}
@@ -126,18 +126,18 @@ export default function BulkPreview({ ids, req, onClose, onDone, labelOf = (id) 
             )}
 
             {isArchive && (
-              <label className="block space-y-1"><span className="text-2xs font-semibold text-ink-secondary">Reason (optional)</span>
+              <label className="block space-y-1"><span className="text-xs font-semibold text-ink-secondary">Reason (optional)</span>
                 <input value={reason} onChange={(e) => setReason(e.target.value)} className="glass-input w-full rounded-xl px-3 py-2 text-sm" placeholder="Why are they being archived?" />
               </label>
             )}
 
             {p.needs_confirm_count && (
-              <label className="block space-y-1"><span className="text-2xs font-semibold text-ink-secondary">Type {ids.length} to confirm</span>
+              <label className="block space-y-1"><span className="text-xs font-semibold text-ink-secondary">Type {ids.length} to confirm</span>
                 <input value={typed} onChange={(e) => setTyped(e.target.value)} inputMode="numeric" autoFocus className="glass-input w-full rounded-xl px-3 py-2 text-sm tabular-nums" aria-label={`Type ${ids.length} to confirm`} />
               </label>
             )}
 
-            <p className="flex items-center gap-1.5 text-2xs text-ink-tertiary">
+            <p className="flex items-center gap-1.5 text-xs text-ink-tertiary">
               <M n={p.undoable ? "undo" : "lock"} c="text-xs" />
               {p.undoable ? "You can undo this for 24 hours." : p.refund ? "This can't be undone, because it gives money back. Check the list before you go on." : "This can't be undone. Check the list before you go on."}
             </p>
@@ -150,7 +150,7 @@ export default function BulkPreview({ ids, req, onClose, onDone, labelOf = (id) 
             {p ? (isArchive ? `Archive ${plural(p.will_change, "work order")}` : `Change ${plural(p.will_change, "work order")}`) : "Change"}
           </Button>
           <Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button>
-          {blocked && p && <span className="text-2xs text-ink-tertiary">{blocked}</span>}
+          {blocked && p && <span className="text-xs text-ink-tertiary">{blocked}</span>}
         </div>
       </div>
     </div>

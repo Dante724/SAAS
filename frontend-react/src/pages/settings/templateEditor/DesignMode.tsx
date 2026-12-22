@@ -171,7 +171,7 @@ export default function DesignMode({ html, onChange, groups, page, display, bind
     <div className="tk-design flex-1 min-h-0 flex">
       <aside className="w-64 shrink-0 bg-white border-r border-slate-200 overflow-y-auto" aria-label="Blocks and fields">
         <section className="p-2.5 border-b border-slate-200" aria-label="Blocks">
-          <button type="button" aria-expanded={layoutOpen} onClick={() => setLayoutOpen((o) => !o)} className="w-full flex items-center gap-1.5 text-2xs font-semibold text-ink-secondary mb-1.5">
+          <button type="button" aria-expanded={layoutOpen} onClick={() => setLayoutOpen((o) => !o)} className="w-full flex items-center gap-1.5 text-xs font-semibold text-ink-secondary mb-1.5">
             {layoutOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}<LayoutTemplate size={13} /> Blocks
           </button>
           {layoutOpen && (
@@ -180,7 +180,7 @@ export default function DesignMode({ html, onChange, groups, page, display, bind
                 <button key={d.id} type="button" draggable onDragStart={(e) => dragStart(`tk-${d.id}`, d.content, d.label, e.nativeEvent, d.activate)} onDragEnd={dragEnd}
                   onClick={() => addBlock(d.content, d.activate)} title="Drag onto the page, or click to add"
                   className="flex flex-col items-center justify-center gap-1 h-16 rounded-xl border border-slate-200 bg-white text-ink-secondary hover:border-primary hover:text-primary cursor-grab active:cursor-grabbing">
-                  {d.icon}<span className="text-2xs font-semibold text-center leading-tight px-1">{d.label}</span>
+                  {d.icon}<span className="text-xs font-semibold text-center leading-tight px-1">{d.label}</span>
                 </button>
               ))}
             </div>
@@ -201,7 +201,7 @@ export default function DesignMode({ html, onChange, groups, page, display, bind
             setOutlines(!outlines);
           }}><SquareDashedBottom size={15} /></TextBtn>
           <TextBtn label="Delete" disabled={!sel} onClick={() => { const s = edRef.current?.getSelected(); if (s) s.remove(); }}><Trash2 size={15} /></TextBtn>
-          <span className="ml-2 text-2xs text-ink-tertiary truncate">{sel ? `Selected: ${sel.name}` : "Click an element to select it. Double-click text to type."}</span>
+          <span className="ml-2 text-xs text-ink-tertiary truncate">{sel ? `Selected: ${sel.name}` : "Click an element to select it. Double-click text to type."}</span>
         </div>
         <div className="relative flex-1 min-h-0 bg-slate-100">
           {!ready && <div className="absolute inset-0 grid place-items-center text-xs text-ink-tertiary">Opening the designer…</div>}
@@ -211,7 +211,7 @@ export default function DesignMode({ html, onChange, groups, page, display, bind
 
       <aside className="w-72 shrink-0 bg-white border-l border-slate-200 flex flex-col overflow-y-auto" aria-label="Style">
         <div className="px-3 py-2.5 border-b border-slate-200 text-xs font-semibold text-ink-primary">{sel ? `Style: ${sel.name}` : "Style"}</div>
-        {!sel && <p className="px-3 py-3 text-2xs text-ink-tertiary">Select something on the page to change its font, size, colour, alignment and spacing.</p>}
+        {!sel && <p className="px-3 py-3 text-xs text-ink-tertiary">Select something on the page to change its font, size, colour, alignment and spacing.</p>}
         {sel && simple && (
           <div className="p-3 space-y-3.5" data-testid="simple-style">
             <Row label="Font">
@@ -270,7 +270,7 @@ function bindInsertCall(ed: { current: Editor | null }, tok: string) {
 }
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
-  return <div><div className="text-2xs font-semibold text-ink-tertiary mb-1">{label}</div>{children}</div>;
+  return <div><div className="text-xs font-semibold text-ink-tertiary mb-1">{label}</div>{children}</div>;
 }
 function Seg({ value, onPick, options }: { value: string | null; onPick: (v: string | null) => void; options: [string, ReactNode][] }) {
   return (

@@ -51,7 +51,7 @@ export default function JobTasks({ orderId, emps, onFlash }: { orderId: string; 
         <button type="button" onClick={() => setAdding((v) => !v)}
           className="px-3 py-1.5 rounded-lg text-xs font-bold text-white bg-primary hover:opacity-90 flex items-center gap-1.5"><M n="add" c="text-xs" />Add task</button>
         <h4 className="text-sm font-semibold text-ink-primary ml-1">Tasks</h4>
-        {items && items.length > 0 && <span className="text-[11px] text-ink-tertiary">{open ? `${open} open` : "All done"}</span>}
+        {items && items.length > 0 && <span className="text-xs text-ink-tertiary">{open ? `${open} open` : "All done"}</span>}
       </div>
       {adding && (
         <div className="flex flex-wrap items-center gap-2">
@@ -77,12 +77,12 @@ export default function JobTasks({ orderId, emps, onFlash }: { orderId: string; 
                   {isAuto(t) && <span title={AUTO_HINT}><Badge tone="neutral" size="sm">{AUTO_LABEL}</Badge></span>}
                   {!t.completed_at && normPriority(t.priority) > 0 && <Badge tone={normPriority(t.priority) === 2 ? "danger" : "warning"} size="sm">{PRIORITY_LABEL[normPriority(t.priority)]}</Badge>}
                 </span>
-                {t.due_at && tz && !t.completed_at && <span className={`text-2xs whitespace-nowrap ${t.overdue ? "font-semibold text-rose-600" : "text-ink-tertiary"}`}>{t.overdue ? "Overdue · " : "Due "}{fmtShop(t.due_at, tz)}</span>}
-                {t.overdue && !t.completed_at && !(t.due_at && tz) && <span className="text-2xs font-semibold text-rose-600">Overdue</span>}
+                {t.due_at && tz && !t.completed_at && <span className={`text-xs whitespace-nowrap ${t.overdue ? "font-semibold text-rose-600" : "text-ink-tertiary"}`}>{t.overdue ? "Overdue · " : "Due "}{fmtShop(t.due_at, tz)}</span>}
+                {t.overdue && !t.completed_at && !(t.due_at && tz) && <span className="text-xs font-semibold text-rose-600">Overdue</span>}
                 <span className="flex items-center gap-1.5">
                   {t.assigned_to_id && <Avatar name={t.assignee_name || ""} size={20} />}
                   <TeklySelect value={t.assigned_to_id || ""} onChange={(e) => assign(t, e.target.value)} aria-label={`Assignee for ${t.title}`}
-                    className="bg-transparent text-[11px] text-ink-secondary max-w-[130px] truncate">
+                    className="bg-transparent text-xs text-ink-secondary max-w-[130px] truncate">
                     <option value="">Unassigned</option>
                     {emps.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
                   </TeklySelect>

@@ -74,7 +74,7 @@ export default function EstimateTerms({ orderId, d, onChanged, onFlash }: {
         <label className="flex items-center gap-2">
           <span className="font-medium text-ink-secondary">Valid until</span>
           <span className="w-[150px]"><DateField mode="date" value={d.estimate_valid_until || ""} onChange={(v) => setValid(v)} /></span>
-          {expired && <span className="text-[11px] font-semibold text-rose-600">Expired</span>}
+          {expired && <span className="text-xs font-semibold text-rose-600">Expired</span>}
         </label>
         <label className="flex items-center gap-2">
           <span className="font-medium text-ink-secondary">Deposit at approval</span>
@@ -89,7 +89,7 @@ export default function EstimateTerms({ orderId, d, onChanged, onFlash }: {
           {items.length > 0 && <M n={showHist ? "expand_less" : "expand_more"} c="text-sm" />}
         </button>
       </div>
-      {!mayPay && <p id={`est-dep-lock-${orderId}`} className="flex items-center gap-1.5 text-2xs text-ink-tertiary"><M n="lock" c="text-xs" />{needsPermission("Take payments at the till and on jobs (cash, card, pay link)")}</p>}
+      {!mayPay && <p id={`est-dep-lock-${orderId}`} className="flex items-center gap-1.5 text-xs text-ink-tertiary"><M n="lock" c="text-xs" />{needsPermission("Take payments at the till and on jobs (cash, card, pay link)")}</p>}
       {showHist && items.length > 0 && (
         <ol className="rounded-xl border border-slate-200 bg-slate-50/70 divide-y divide-slate-200/70">
           {[...items].reverse().map((r) => (
@@ -97,7 +97,7 @@ export default function EstimateTerms({ orderId, d, onChanged, onFlash }: {
               <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
                 <span className="font-semibold text-ink-primary">Revision {r.revision}</span>
                 {r.total != null && <span className="tabular-nums text-ink-primary">{money(r.total)}</span>}
-                {r.decision && <span className={`text-[11px] font-semibold ${r.decision === "approved" ? "text-emerald-700" : "text-rose-600"}`}>{DECISION[r.decision] || r.decision}</span>}
+                {r.decision && <span className={`text-xs font-semibold ${r.decision === "approved" ? "text-emerald-700" : "text-rose-600"}`}>{DECISION[r.decision] || r.decision}</span>}
                 <span className="text-ink-tertiary">{fmtDay(r.created_at)}{r.created_by_name ? ` · ${r.created_by_name}` : ""}</span>
               </div>
               {r.note && <div className="mt-0.5 text-ink-secondary">Why it was revised: {r.note}</div>}

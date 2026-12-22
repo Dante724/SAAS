@@ -77,7 +77,7 @@ export default function AttachmentsPanel({ recordType, recordId, initial, addBlo
                   : <span className="h-24 w-full flex items-center justify-center bg-slate-50 text-ink-tertiary"><FileText size={28} aria-hidden /></span>}
                 <span className="block px-2 py-1.5">
                   <span className="block text-xs font-medium text-ink-primary truncate">{a.name || "File"}</span>
-                  <span className="block text-2xs text-ink-tertiary">{size(a.size_bytes)}</span>
+                  <span className="block text-xs text-ink-tertiary">{size(a.size_bytes)}</span>
                 </span>
               </button>
               <button type="button" onClick={() => remove(a)} disabled={!!removeBlockedReason}

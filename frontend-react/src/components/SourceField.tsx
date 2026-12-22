@@ -63,15 +63,15 @@ export default function SourceField({ entity, id, value, onSaved, label = "Sourc
     return (
       <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2" role="group" aria-label="Edit source">
         <div className="grid grid-cols-2 gap-2">
-          <label className="space-y-1 text-[11px] font-medium text-ink-tertiary">Source
+          <label className="space-y-1 text-xs font-medium text-ink-tertiary">Source
             <DirectorySelect dirKey="lead_source" value={draft.source || ""} onChange={(v) => setDraft({ ...draft, source: v || null })} className={field} placeholder="Not recorded" /></label>
-          <label className="space-y-1 text-[11px] font-medium text-ink-tertiary">Campaign
+          <label className="space-y-1 text-xs font-medium text-ink-tertiary">Campaign
             <DirectorySelect dirKey="campaign" value={draft.campaign || ""} onChange={(v) => setDraft({ ...draft, campaign: v || null })} className={field} placeholder="None" /></label>
-          {medium && <label className="space-y-1 text-[11px] font-medium text-ink-tertiary col-span-2">Medium
+          {medium && <label className="space-y-1 text-xs font-medium text-ink-tertiary col-span-2">Medium
             <input aria-label="Medium" value={draft.medium || ""} onChange={(e) => setDraft({ ...draft, medium: e.target.value || null })} placeholder="cpc, email…" className={field} /></label>}
         </div>
-        <p className="text-[11px] text-ink-tertiary">The change is saved in the activity log.</p>
-        {err && <p role="alert" className="text-[11px] text-rose-600">{err}</p>}
+        <p className="text-xs text-ink-tertiary">The change is saved in the activity log.</p>
+        {err && <p role="alert" className="text-xs text-rose-600">{err}</p>}
         <div className="flex justify-start gap-2">
           <button type="button" onClick={save} disabled={busy} className={buttonClass("primary", "sm")}>Save</button>
           <button type="button" onClick={() => { setDraft(null); setErr(""); }} className={buttonClass("secondary", "sm")}>Cancel</button>
@@ -82,14 +82,14 @@ export default function SourceField({ entity, id, value, onSaved, label = "Sourc
 
   return (
     <div title={allowed ? undefined : NO_RIGHT}>
-      <span className="block text-[11px] font-bold text-ink-tertiary mb-1">{label}</span>
+      <span className="block text-xs font-bold text-ink-tertiary mb-1">{label}</span>
       <div className={`flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2 ${allowed ? "bg-white" : "bg-slate-50 opacity-70"}`}>
         <M n="campaign" c="text-sm text-ink-tertiary" />
         <span className={`flex-1 min-w-0 truncate text-sm ${cur.source ? "font-semibold text-ink-primary" : "text-ink-tertiary"}`}>{describeSource(cur, medium)}</span>
         <button type="button" disabled={!allowed} onClick={() => setDraft({ ...cur })} aria-label="Edit source"
           className="text-xs font-semibold text-primary disabled:text-ink-tertiary disabled:cursor-not-allowed">Edit</button>
       </div>
-      {!allowed && <p className="mt-1 text-[11px] text-ink-tertiary">{NO_RIGHT}</p>}
+      {!allowed && <p className="mt-1 text-xs text-ink-tertiary">{NO_RIGHT}</p>}
     </div>
   );
 }

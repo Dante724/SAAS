@@ -27,19 +27,19 @@ export default function FieldsPanel({ groups, onPick, onDragField, title = "Fiel
   return (
     <section aria-label={title} className="flex flex-col min-h-0">
       <div className="px-2.5 pt-2.5 pb-1.5">
-        <div className="text-2xs font-semibold text-ink-secondary mb-1.5">{title}</div>
+        <div className="text-xs font-semibold text-ink-secondary mb-1.5">{title}</div>
         <label className="flex items-center gap-1.5 px-2 h-8 rounded-lg border border-slate-200 bg-white focus-within:border-primary">
           <Search size={14} className="text-ink-tertiary" aria-hidden />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search fields" aria-label="Search fields" className="flex-1 bg-transparent text-xs text-ink-primary outline-none" />
         </label>
-        <p className="text-2xs text-ink-tertiary mt-1.5">Click to add at the cursor, or drag onto the page.</p>
+        <p className="text-xs text-ink-tertiary mt-1.5">Click to add at the cursor, or drag onto the page.</p>
       </div>
       <div className="px-2.5 pb-3 space-y-2">
         {shown.length === 0 && <div className="text-xs text-ink-tertiary py-2">No fields match.</div>}
         {shown.map((g, i) => (
           <div key={g.group}>
             <button type="button" aria-expanded={isOpen(g.group, i)} onClick={() => setOpen((o) => ({ ...o, [g.group]: !isOpen(g.group, i) }))}
-              className="w-full flex items-center gap-1.5 py-1 text-2xs font-semibold text-ink-secondary hover:text-ink-primary">
+              className="w-full flex items-center gap-1.5 py-1 text-xs font-semibold text-ink-secondary hover:text-ink-primary">
               {isOpen(g.group, i) ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />}{g.group}
               <span className="ml-auto font-normal text-ink-tertiary">{g.items.length}</span>
             </button>
@@ -49,7 +49,7 @@ export default function FieldsPanel({ groups, onPick, onDragField, title = "Fiel
                   <button key={tok} type="button" draggable title={`Add ${chipLabel(tok)}`}
                     onClick={() => onPick(tok)}
                     onDragStart={(e) => (onDragField ? onDragField(tok, e) : dragText(tok, e))}
-                    className="inline-flex items-center h-6 px-2 rounded-lg text-2xs font-semibold bg-primary/10 text-primary border border-slate-200 hover:border-primary cursor-grab active:cursor-grabbing">{chipLabel(tok)}</button>
+                    className="inline-flex items-center h-6 px-2 rounded-lg text-xs font-semibold bg-primary/10 text-primary border border-slate-200 hover:border-primary cursor-grab active:cursor-grabbing">{chipLabel(tok)}</button>
                 ))}
               </div>
             )}

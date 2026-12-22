@@ -3,7 +3,7 @@
 // opens it for editing. The layouts are Tekly's own Smart builder presets and the templates every
 // shop is seeded with, so nothing new is stored.
 import { useEffect, useState } from "react";
-import { FilePlus2, Sparkles, X } from "lucide-react";
+import { FilePlus2, X } from "lucide-react";
 import { buttonClass } from "../../../components/Button";
 import { proposeFix } from "./autoFix";
 import { staticReasons } from "./templateHtml";
@@ -64,7 +64,7 @@ function Thumb({ api, l }: { api: Api; l: Layout }) {
   const doc = `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;padding:${narrow ? 10 : 36}px;font-family:Inter,Arial,sans-serif;font-size:13px;color:#111;background:#fff;line-height:1.5}table{border-collapse:collapse}img{max-width:100%}</style></head><body>${html || ""}</body></html>`;
   return (
     <div className="relative h-52 overflow-hidden bg-white">
-      {html === null ? <div className="absolute inset-0 grid place-items-center text-2xs text-ink-tertiary">Loading…</div> : (
+      {html === null ? <div className="absolute inset-0 grid place-items-center text-xs text-ink-tertiary">Loading…</div> : (
         // sandbox="" — no scripts, no navigation; it's only a picture of the page.
         <iframe title={`${l.label} layout`} sandbox="" srcDoc={doc} tabIndex={-1} className="absolute top-0 border-0 pointer-events-none origin-top"
           style={{ width: w, height: 1123, left: "50%", transform: `translateX(-50%) scale(${scale})` }} />
@@ -117,19 +117,18 @@ export default function LayoutGallery({ api, templates, onCreated, onBlank, onCl
               <Thumb api={api} l={l} />
               <div className="px-3 py-2.5 border-t border-slate-100">
                 <div className="text-sm font-semibold text-ink-primary group-hover:text-primary">{busy === l.key ? "Creating…" : l.label}</div>
-                <div className="text-2xs text-ink-tertiary">{l.hint}</div>
+                <div className="text-xs text-ink-tertiary">{l.hint}</div>
               </div>
             </button>
           ))}
           {layouts && (
             <button type="button" onClick={onBlank} disabled={!!busy}
               className="rounded-2xl border border-dashed border-slate-300 grid place-items-center min-h-[262px] text-ink-secondary hover:border-slate-400 hover:bg-slate-50">
-              <span className="flex flex-col items-center gap-1.5 text-sm font-semibold"><FilePlus2 size={20} />Blank page<span className="text-2xs font-normal text-ink-tertiary">Start from nothing</span></span>
+              <span className="flex flex-col items-center gap-1.5 text-sm font-semibold"><FilePlus2 size={20} />Blank page<span className="text-xs font-normal text-ink-tertiary">Start from nothing</span></span>
             </button>
           )}
         </div>
         <div className="mt-4 flex items-center gap-2">
-          <Sparkles size={15} className="text-primary shrink-0" aria-hidden="true" />
           <input value={describe} onChange={(e) => setDescribe(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") build(); }}
             placeholder="Or describe one, e.g. “invoice with logo, parts table, deposit line and signature”" aria-label="Describe a layout"
             className="glass-input flex-1 rounded-xl px-3 py-2 text-sm" />

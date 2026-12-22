@@ -142,7 +142,7 @@ export default function PublicPagesSettings({ shopName, logo, StatusPicker }: { 
 
       <div className="grid xl:grid-cols-[minmax(0,1fr)_300px] gap-5 items-start">
         <div className="space-y-5 min-w-0">
-          <Card icon="auto_awesome" title="Your brand on every page" hint="Name and logo come from General. Pick the colour for buttons and highlights.">
+          <Card icon="public" title="Your brand on every page" hint="Name and logo come from General. Pick the colour for buttons and highlights.">
             <div className="flex items-center gap-2 flex-wrap">
               {ACCENTS.map((c) => (
                 <button key={c} type="button" onClick={() => save({ page_color: c })} aria-label={`Colour ${c}`}
@@ -228,7 +228,7 @@ export default function PublicPagesSettings({ shopName, logo, StatusPicker }: { 
             ))}
           </div>
           <div className="rounded-[34px] border-[7px] border-slate-800 bg-white overflow-hidden mx-auto w-[260px] shadow-clay-card">
-            <div className="h-[470px] overflow-hidden flex flex-col text-[11px]">
+            <div className="h-[470px] overflow-hidden flex flex-col text-xs">
               <div className="flex items-center gap-2 px-3 py-3 border-b border-slate-100">
                 {logoEl(!!cfg.page_show_logo)}<span className="font-semibold text-ink-primary truncate">{name}</span>
               </div>
@@ -247,11 +247,11 @@ export default function PublicPagesSettings({ shopName, logo, StatusPicker }: { 
                       ))}
                     </div>
                     {cfg.book_show_employee_step && (
-                      <div className="flex flex-wrap gap-1.5">{["Any", ...(cfg.public_employee_name === "first" ? ["Priya", "Amit"] : cfg.public_employee_name === "first_initial" ? ["Priya S.", "Amit R."] : cfg.public_employee_name === "custom" ? ["Priya S.", "Amit (lead tech)"] : ["Priya Shah", "Amit Rao"])].map((p, i) => <span key={p} className="px-2.5 py-1 rounded-full border text-[11px]" style={i === 0 ? { borderColor: accent, color: accent } : { borderColor: "#e2e8f0" }}>{p}</span>)}</div>
+                      <div className="flex flex-wrap gap-1.5">{["Any", ...(cfg.public_employee_name === "first" ? ["Priya", "Amit"] : cfg.public_employee_name === "first_initial" ? ["Priya S.", "Amit R."] : cfg.public_employee_name === "custom" ? ["Priya S.", "Amit (lead tech)"] : ["Priya Shah", "Amit Rao"])].map((p, i) => <span key={p} className="px-2.5 py-1 rounded-full border text-xs" style={i === 0 ? { borderColor: accent, color: accent } : { borderColor: "#e2e8f0" }}>{p}</span>)}</div>
                     )}
                     <div className="grid grid-cols-4 gap-1.5">
                       {["9:00", "9:30", "10:00", "10:30", "11:00", "1:00", "1:30", "2:00"].map((t, i) => (
-                        <span key={t} className="text-center rounded-lg py-1.5 border text-[11px]" style={i === 2 ? { background: accent, color: "#fff", borderColor: accent } : { borderColor: "#e2e8f0" }}>{t}</span>
+                        <span key={t} className="text-center rounded-lg py-1.5 border text-xs" style={i === 2 ? { background: accent, color: "#fff", borderColor: accent } : { borderColor: "#e2e8f0" }}>{t}</span>
                       ))}
                     </div>
                     <div className="rounded-xl py-2.5 text-center text-white font-semibold" style={{ background: accent }}>Book 10:00</div>
@@ -261,7 +261,7 @@ export default function PublicPagesSettings({ shopName, logo, StatusPicker }: { 
 
               {page === "tracking" && (
                 <div className="p-3 space-y-3 flex-1">
-                  <div><div className="text-[11px] text-ink-tertiary">iPhone 14 · WO-1042</div><div className="text-sm font-semibold text-ink-primary">In repair</div></div>
+                  <div><div className="text-xs text-ink-tertiary">iPhone 14 · WO-1042</div><div className="text-sm font-semibold text-ink-primary">In repair</div></div>
                   <div className="flex items-center gap-1">{[0, 1, 2, 3].map((i) => <div key={i} className="flex-1 h-1.5 rounded-full" style={{ background: i <= 1 ? accent : "#e2e8f0" }} />)}</div>
                   {cfg.oe_show_scheduled && <div className="text-ink-secondary">Ready by Fri, Oct 18</div>}
                   {cfg.oe_allow_recommend && (
@@ -296,7 +296,7 @@ export default function PublicPagesSettings({ shopName, logo, StatusPicker }: { 
               )}
             </div>
           </div>
-          <p className="text-[11px] text-ink-tertiary text-center mt-2">Sample job and customer.</p>
+          <p className="text-xs text-ink-tertiary text-center mt-2">Sample job and customer.</p>
         </aside>
       </div>
     </div>

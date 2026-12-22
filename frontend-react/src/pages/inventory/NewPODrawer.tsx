@@ -142,7 +142,7 @@ export default function NewPODrawer({ products, onClose, onCreated }:
   }
 
   const fld = "glass-input rounded-xl px-3 py-2 text-xs w-full";
-  const lbl = "block text-[11px] font-semibold text-ink-tertiary mb-1";
+  const lbl = "block text-xs font-semibold text-ink-tertiary mb-1";
 
   return (
     <div className="fixed inset-0 flex justify-end" style={{ zIndex: 50 }}>
@@ -160,7 +160,7 @@ export default function NewPODrawer({ products, onClose, onCreated }:
           <div className="grid grid-cols-2 gap-3">
             <div>
               <div className="flex items-center justify-between mb-1"><label className={lbl} style={{ margin: 0 }}>Supplier *</label>
-                <button type="button" onClick={() => setNewSup((v) => !v)} className="text-[11px] font-semibold text-primary hover:underline">{newSup ? "Cancel" : "+ New"}</button></div>
+                <button type="button" onClick={() => setNewSup((v) => !v)} className="text-xs font-semibold text-primary hover:underline">{newSup ? "Cancel" : "+ New"}</button></div>
               {newSup ? (
                 <div className="flex gap-1.5">
                   <input autoFocus value={supName} onChange={(e) => setSupName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") addSupplier(); }} placeholder="Supplier name" className={fld} />
@@ -226,14 +226,14 @@ export default function NewPODrawer({ products, onClose, onCreated }:
 
           {sheet && (
             <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-3 space-y-2">
-              <p className="text-[11px] font-semibold text-primary flex items-center gap-1"><M n="tune" c="text-sm" />{sheet.name}: {sheet.grid.length} rows — check the columns{supplierId ? " (remembered for this supplier)" : ""}</p>
+              <p className="text-xs font-semibold text-primary flex items-center gap-1"><M n="tune" c="text-sm" />{sheet.name}: {sheet.grid.length} rows — check the columns{supplierId ? " (remembered for this supplier)" : ""}</p>
               <div className="flex gap-2 overflow-x-auto pb-1">
                 {sheet.headers.map((h, c) => (
                   <div key={h} className="shrink-0 w-32">
                     <TeklySelect aria-label={`Field for ${h}`} value={sheet.map[c]} onChange={(e) => remapSheet(c, e.target.value as PasteField)} className="glass-input rounded-lg px-2 py-1.5 text-xs w-full">
                       {FIELD_ORDER.map((f) => <option key={f} value={f}>{FIELD_LABELS[f]}</option>)}
                     </TeklySelect>
-                    <div className="text-[11px] text-ink-tertiary mt-1 px-1 truncate" title={h}>{h}</div>
+                    <div className="text-xs text-ink-tertiary mt-1 px-1 truncate" title={h}>{h}</div>
                   </div>
                 ))}
               </div>

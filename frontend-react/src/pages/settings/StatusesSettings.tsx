@@ -127,7 +127,7 @@ export function StatusList({ statuses, recordType, onRecordType, onOpen, onAdd, 
                 <div key={k} className="rounded-full transition-all" style={{ flex: totalJobs ? Math.max(stageTotals[k], totalJobs * 0.04) : 1, background: STAGE_COLOR[k], opacity: stageTotals[k] ? 1 : 0.25 }} />
               ))}
             </div>
-            <div className="flex justify-between mt-1.5 text-[11px] text-ink-tertiary">
+            <div className="flex justify-between mt-1.5 text-xs text-ink-tertiary">
               <span>{stageTotals.arrived} just arrived</span><span>{stageTotals.working} in the shop</span><span>{stageTotals.ready} ready</span><span>{stageTotals.finished} finished in 30 days</span>
             </div>
           </div>
@@ -141,7 +141,7 @@ export function StatusList({ statuses, recordType, onRecordType, onOpen, onAdd, 
           return (
             <div key={s.id}>
               {head && (
-                <div className="flex items-center gap-1.5 px-3 pt-4 pb-1 text-[11px] font-semibold text-ink-tertiary">
+                <div className="flex items-center gap-1.5 px-3 pt-4 pb-1 text-xs font-semibold text-ink-tertiary">
                   <M n={STAGES[stage].icon} c="text-sm" />{plainStages ? STAGES[stage].label : STAGES[stage].plain}
                 </div>
               )}
@@ -159,9 +159,9 @@ export function StatusList({ statuses, recordType, onRecordType, onOpen, onAdd, 
                 </div>
                 <span className="w-3 h-3 rounded-full flex-shrink-0" style={{ background: s.color || "#94a3b8", boxShadow: `0 0 0 3px rgb(var(--c-card)), 0 0 0 4px ${(s.color || "#94a3b8")}55` }} />
                 <span className="text-sm font-medium text-ink-primary truncate">{s.name}</span>
-                {s.is_default && <span className="text-[11px] text-ink-tertiary">starts every job</span>}
+                {s.is_default && <span className="text-xs text-ink-tertiary">starts every job</span>}
                 <span className="ml-auto flex items-center gap-1.5">
-                  {counts && <span className="text-[11px] text-ink-tertiary mr-1 whitespace-nowrap">{terminal ? `${s.job_count || 0} in 30 days` : `${s.job_count || 0} ${s.job_count === 1 ? "job" : "jobs"}`}</span>}
+                  {counts && <span className="text-xs text-ink-tertiary mr-1 whitespace-nowrap">{terminal ? `${s.job_count || 0} in 30 days` : `${s.job_count || 0} ${s.job_count === 1 ? "job" : "jobs"}`}</span>}
                   {badges(s, ownMessages(s)).map((b) => (
                     <span key={b.icon} title={b.title} aria-label={b.title} className="w-6 h-6 rounded-md bg-slate-100 text-ink-secondary grid place-items-center"><M n={b.icon} c="text-[14px]" /></span>
                   ))}
@@ -244,14 +244,14 @@ function MovesPanel({ statuses, onFlash }: { statuses: any[]; onFlash: (m: strin
                     {!isEdit && (mine.length === 0
                       ? <span className="text-xs text-ink-tertiary">Any status</span>
                       : <span className="flex items-center gap-1.5 flex-wrap">
-                          <span className="text-[11px] text-ink-tertiary">Only</span>
+                          <span className="text-xs text-ink-tertiary">Only</span>
                           {mine.map((tid) => { const t = statuses.find((x) => x.id === tid); return t && (
                             <span key={tid} className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-white border border-slate-200 text-xs text-ink-primary"><Dot c={t.color} />{t.name}</span>
                           ); })}
                         </span>)}
-                    {isEdit && <span className="text-[11px] text-ink-tertiary">{mine.length ? "Only the ones you pick" : "Pick where a job can go next"}</span>}
+                    {isEdit && <span className="text-xs text-ink-tertiary">{mine.length ? "Only the ones you pick" : "Pick where a job can go next"}</span>}
                     <span className="ml-auto flex items-center gap-2">
-                      {isEdit && mine.length > 0 && <button onClick={() => reset(fr.id)} disabled={busy} className="text-[11px] text-ink-secondary hover:text-ink-primary">Allow any</button>}
+                      {isEdit && mine.length > 0 && <button onClick={() => reset(fr.id)} disabled={busy} className="text-xs text-ink-secondary hover:text-ink-primary">Allow any</button>}
                       <button onClick={() => setEditing(isEdit ? null : fr.id)} className="text-xs font-semibold text-primary">{isEdit ? "Done" : mine.length ? "Change" : "Limit"}</button>
                     </span>
                   </div>
@@ -395,7 +395,7 @@ export function StatusEditor({ status, recordType = "work_order", statuses, onCl
             {SWATCHES.map((c) => (
               <button key={c} type="button" onClick={() => set("color", c)} aria-label={`Colour ${c}`}
                 className={`w-6 h-6 rounded-full flex-shrink-0 grid place-items-center transition-transform hover:scale-110 ${f.color === c ? "ring-2 ring-offset-2 ring-slate-400" : ""}`} style={{ background: c }}>
-                {f.color === c && <M n="check" c="text-[11px] text-white" />}
+                {f.color === c && <M n="check" c="text-xs text-white" />}
               </button>
             ))}
             <label className="w-6 h-6 rounded-full border border-dashed border-slate-300 grid place-items-center cursor-pointer text-ink-tertiary hover:border-primary hover:text-primary" title="Custom colour">
@@ -425,7 +425,7 @@ export function StatusEditor({ status, recordType = "work_order", statuses, onCl
               <span className="w-8 h-8 rounded-full bg-slate-100 grid place-items-center flex-shrink-0 text-ink-secondary"><M n="smartphone" c="text-sm" /></span>
               <div>
                 <div className="bg-primary/10 text-ink-primary rounded-2xl rounded-bl-md px-3.5 py-2.5 text-[13px] leading-snug">Hi Sam, your iPhone 14 is now: <span className="font-semibold">{f.name?.trim() || "…"}</span>. Track it here: shop.link/t/8F2K</div>
-                <div className="text-[11px] text-ink-tertiary mt-1">Example. The exact wording is set in Notifications.</div>
+                <div className="text-xs text-ink-tertiary mt-1">Example. The exact wording is set in Notifications.</div>
               </div>
             </div>
           )}
@@ -507,7 +507,7 @@ export function StatusEditor({ status, recordType = "work_order", statuses, onCl
           <div className="rounded-xl border border-slate-200">
             <button type="button" onClick={() => setAdv((v) => !v)} aria-expanded={adv} className="w-full flex items-center gap-2 px-4 py-3 text-sm text-ink-secondary hover:text-ink-primary">
               <M n="tune" c="text-base" />Advanced
-              {advCount > 0 && <span className="text-[11px] px-1.5 py-0.5 rounded-md bg-primary/10 text-primary font-semibold">{advCount} on</span>}
+              {advCount > 0 && <span className="text-xs px-1.5 py-0.5 rounded-md bg-primary/10 text-primary font-semibold">{advCount} on</span>}
               <M n={adv ? "expand_less" : "expand_more"} c="ml-auto text-base" />
             </button>
             {adv && (
@@ -529,7 +529,7 @@ export function StatusEditor({ status, recordType = "work_order", statuses, onCl
                   <div className={lbl}>Needs before a job can move here</div>
                   <div className="flex gap-2 flex-wrap"><Pill k="require_comment" label="A comment" /><Pill k="require_payment" label="Full payment" /><Pill k="require_checklist" label="Checklist done" /></div>
                 </div>
-                {!isNew && <div className="text-[11px] text-ink-tertiary">Code used in reports and integrations: <span className="font-mono text-ink-secondary">{status.key}</span></div>}
+                {!isNew && <div className="text-xs text-ink-tertiary">Code used in reports and integrations: <span className="font-mono text-ink-secondary">{status.key}</span></div>}
               </div>
             )}
           </div>

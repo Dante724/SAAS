@@ -42,7 +42,7 @@ export default function SerialPassport({ unitId, onClose }: { unitId: string; on
       <div className="absolute inset-0 bg-ink-primary/35" aria-hidden="true" onClick={onClose} />
       <div className="relative h-full w-full max-w-[440px] bg-white shadow-drawer flex flex-col border-l border-slate-200">
         <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
-          <div className="min-w-0"><span className="text-[11px] font-bold text-primary block">Unit passport</span>
+          <div className="min-w-0"><span className="text-xs font-bold text-primary block">Unit passport</span>
             <h3 className="text-base font-bold text-ink-primary font-mono truncate">{p?.serial_number || "…"}</h3></div>
           <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 grid place-items-center text-ink-tertiary"><M n="close" c="text-base" /></button>
         </div>
@@ -69,11 +69,11 @@ export default function SerialPassport({ unitId, onClose }: { unitId: string; on
                 )}</div>
             </div>
             <div>
-              <div className="text-[11px] font-bold text-ink-tertiary mb-2">History</div>
+              <div className="text-xs font-bold text-ink-tertiary mb-2">History</div>
               <ol className="relative border-l border-slate-200 ml-2 space-y-3">
                 {p.history.map((h, i) => (
                   <li key={i} className="ml-4">
-                    <span className="absolute -left-[9px] w-[18px] h-[18px] rounded-full bg-white border border-slate-200 grid place-items-center"><M n={KIND[h.kind]?.icon || "circle"} c="text-[11px] text-primary" /></span>
+                    <span className="absolute -left-[9px] w-[18px] h-[18px] rounded-full bg-white border border-slate-200 grid place-items-center"><M n={KIND[h.kind]?.icon || "circle"} c="text-xs text-primary" /></span>
                     <div className="font-semibold text-ink-primary">{KIND[h.kind]?.label || h.kind}{h.ref_label ? ` · ${h.ref_label}` : ""}</div>
                     <div className="text-ink-tertiary">{[day(h.at), h.label, h.bin ? `bin ${h.bin}` : null, h.by].filter(Boolean).join(" · ")}</div>
                   </li>

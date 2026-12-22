@@ -50,14 +50,14 @@ export function SuggestedChip({ label, price, why, onAdd, onDismiss }: {
 }) {
   const [open, setOpen] = useState(false);
   return (
-    <span className="relative inline-flex items-center rounded-full border border-slate-200 bg-slate-50 text-[11px] text-ink-secondary">
+    <span className="relative inline-flex items-center rounded-full border border-slate-200 bg-slate-50 text-xs text-ink-secondary">
       <button type="button" onClick={onAdd} className="pl-2.5 pr-1.5 py-1 font-semibold text-ink-primary hover:text-primary" title="Add">
         + {label}{price != null && <span className="font-normal text-ink-tertiary"> {money(price)}</span>}
       </button>
       <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="px-1.5 py-1 text-ink-tertiary hover:text-primary underline decoration-dotted">Why?</button>
       {onDismiss && <button type="button" aria-label={`Hide ${label}`} onClick={onDismiss} className="pr-2 pl-0.5 py-1 text-ink-tertiary hover:text-rose-600"><M n="close" c="text-[12px]" /></button>}
       {open && (
-        <span role="note" className="absolute left-0 top-full z-20 mt-1 w-64 rounded-xl border border-slate-200 bg-white p-2.5 text-[11px] leading-snug text-ink-secondary shadow-lg">
+        <span role="note" className="absolute left-0 top-full z-20 mt-1 w-64 rounded-xl border border-slate-200 bg-white p-2.5 text-xs leading-snug text-ink-secondary shadow-lg">
           {why}
         </span>
       )}
@@ -88,10 +88,10 @@ export function JobSuggestions({ complaint, deviceId, onAdd }: {
   }, [complaint, deviceId, allowed, on]);
   if (!allowed || !on) return null;
   const shown = items.filter((i) => !hidden.includes(i.description));
-  if (!shown.length) return learning ? <p className="text-[11px] text-ink-tertiary flex items-center gap-1"><Spark /> Learning your shop — suggestions appear after 20 closed jobs.</p> : null;
+  if (!shown.length) return learning ? <p className="text-xs text-ink-tertiary flex items-center gap-1"><Spark /> Learning your shop — suggestions appear after 20 closed jobs.</p> : null;
   return (
     <div className="flex flex-wrap items-center gap-1.5">
-      <span className="text-[11px] font-semibold text-ink-tertiary flex items-center gap-1"><Spark /> Suggested</span>
+      <span className="text-xs font-semibold text-ink-tertiary flex items-center gap-1"><Spark /> Suggested</span>
       {shown.map((i) => (
         <SuggestedChip key={i.description} label={i.description} price={i.unit_price}
           why={`Used on ${i.why.used} of your last ${i.why.similar} similar jobs.`}
@@ -126,13 +126,13 @@ export function DeferredWork({ orderId, onFlash, onChanged }: { orderId: string;
   };
   return (
     <div className="rounded-2xl border border-slate-200 bg-white p-3.5 space-y-2">
-      <div className="text-[11px] font-semibold text-ink-tertiary flex items-center gap-1"><Spark /> Deferred last time</div>
+      <div className="text-xs font-semibold text-ink-tertiary flex items-center gap-1"><Spark /> Deferred last time</div>
       {left.map((i) => (
         <div key={i.id} className="flex items-center gap-2 text-xs">
           <span className="font-semibold text-ink-primary truncate">{i.title}</span>
           {i.unit_price != null && <span className="tabular-nums text-ink-tertiary">{money(i.unit_price)}</span>}
-          <span className="text-[11px] text-ink-tertiary truncate">· said "not now" on {i.from_order_number}</span>
-          <button type="button" onClick={() => add(i)} className="ml-auto flex-shrink-0 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-ink-secondary hover:border-primary/40 hover:text-primary">Add as draft</button>
+          <span className="text-xs text-ink-tertiary truncate">· said "not now" on {i.from_order_number}</span>
+          <button type="button" onClick={() => add(i)} className="ml-auto flex-shrink-0 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-ink-secondary hover:border-primary/40 hover:text-primary">Add as draft</button>
         </div>
       ))}
     </div>
@@ -152,7 +152,7 @@ export function MarginNote({ orderId, refreshKey }: { orderId: string; refreshKe
   }, [orderId, allowed, on, refreshKey]);
   if (!allowed || !on || !m?.flag) return null;
   return (
-    <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-[11px] text-amber-900">
+    <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-900">
       <span className="font-semibold">Margin {m.margin_pct}%</span> — your jobs usually make {m.usual_pct}%.{" "}
       <button type="button" onClick={() => setWhy((v) => !v)} className="underline decoration-dotted">Why?</button>
       {why && <span className="block mt-1 text-amber-800">Compared with the median margin of your last {m.sample} closed jobs (12 months). Check the prices and part costs before sending.</span>}
@@ -169,7 +169,7 @@ export function ReadyWhy({ sampleN, typicalMin, fmt }: { sampleN: number; typica
     <span className="relative">
       <button type="button" onClick={() => setOpen((v) => !v)} className="text-ink-tertiary underline decoration-dotted hover:text-primary">Why?</button>
       {open && (
-        <span role="note" className="absolute right-0 top-full z-20 mt-1 w-64 rounded-xl border border-slate-200 bg-white p-2.5 text-[11px] leading-snug text-ink-secondary shadow-lg">
+        <span role="note" className="absolute right-0 top-full z-20 mt-1 w-64 rounded-xl border border-slate-200 bg-white p-2.5 text-xs leading-snug text-ink-secondary shadow-lg">
           Based on how long your last {sampleN} similar job{sampleN === 1 ? "" : "s"} took in each step{typicalMin != null && typicalMin >= 1 ? ` (this step usually ~${fmt(typicalMin)})` : ""}. It gets sharper as you close more jobs.
         </span>
       )}
@@ -356,7 +356,7 @@ export function SenseSettingsSection() {
       <div className="px-5 pb-5 space-y-3">
         {lr && !lr.ready && (
           <div className="rounded-xl bg-slate-50 border border-slate-100 px-3.5 py-2.5">
-            <div className="flex justify-between text-[11px] text-ink-secondary"><span>Learning your shop</span><span className="tabular-nums">{lr.closed_jobs} of {lr.needed} closed jobs</span></div>
+            <div className="flex justify-between text-xs text-ink-secondary"><span>Learning your shop</span><span className="tabular-nums">{lr.closed_jobs} of {lr.needed} closed jobs</span></div>
             <div className="mt-1.5 h-1.5 rounded-full bg-slate-200 overflow-hidden"><div className="h-full bg-primary" style={{ width: `${pct}%` }} /></div>
           </div>
         )}
@@ -401,21 +401,21 @@ export function MorningBriefCard({ onOpen }: { onOpen: (to: string) => void }) {
       <button onClick={() => setOpen((v) => !v)} aria-expanded={open} className="w-full flex items-center gap-2 text-left focus:outline-none">
         <M n={open ? "expand_more" : "chevron_right"} c="text-ink-tertiary text-base" />
         <h3 className="text-sm font-semibold text-ink-primary flex items-center gap-1.5"><Spark /> Morning brief</h3>
-        <span className="ml-auto text-[11px] text-ink-tertiary">Learned from your own jobs</span>
+        <span className="ml-auto text-xs text-ink-tertiary">Learned from your own jobs</span>
       </button>
       {open && (
         <div className="mt-3 grid gap-3 sm:grid-cols-3">
           <div className="rounded-xl bg-slate-50 px-3.5 py-2.5">
-            <div className="text-[11px] text-ink-tertiary">Yesterday</div>
+            <div className="text-xs text-ink-tertiary">Yesterday</div>
             <div className="text-sm font-semibold text-ink-primary">{y.jobs_closed} job{y.jobs_closed === 1 ? "" : "s"} closed</div>
-            {y.paid != null && <div className="text-[11px] text-ink-secondary tabular-nums">{money(y.paid)} taken</div>}
+            {y.paid != null && <div className="text-xs text-ink-secondary tabular-nums">{money(y.paid)} taken</div>}
           </div>
           <div className="rounded-xl bg-slate-50 px-3.5 py-2.5">
-            <div className="text-[11px] text-ink-tertiary">Today</div>
+            <div className="text-xs text-ink-tertiary">Today</div>
             <div className="text-sm font-semibold text-ink-primary">{b.today.due} job{b.today.due === 1 ? "" : "s"} due</div>
           </div>
           <div className="rounded-xl bg-slate-50 px-3.5 py-2.5 sm:col-span-1">
-            <div className="text-[11px] text-ink-tertiary">Worth a look</div>
+            <div className="text-xs text-ink-tertiary">Worth a look</div>
             {items.length ? (
               <ul className="mt-0.5 space-y-1">
                 {items.map((i) => (
@@ -465,7 +465,7 @@ export function TogetherChips({ orderId, linesKey, onFlash, onChanged }: { order
   };
   return (
     <div className="flex flex-wrap items-center gap-1.5">
-      <span className="text-[11px] font-semibold text-ink-tertiary flex items-center gap-1"><Spark /> Usually added</span>
+      <span className="text-xs font-semibold text-ink-tertiary flex items-center gap-1"><Spark /> Usually added</span>
       {shown.map((i) => (
         <SuggestedChip key={i.description} label={i.description} price={i.unit_price}
           why={`On ${i.why.together} of your last ${i.why.of} jobs with ${i.why.with}.`}
@@ -501,13 +501,13 @@ export function ServiceDue({ orderId, onFlash, onChanged }: { orderId: string; o
   };
   return (
     <div className="rounded-2xl border border-slate-200 bg-white p-3.5 space-y-2">
-      <div className="text-[11px] font-semibold text-ink-tertiary flex items-center gap-1"><Spark /> Due for service</div>
+      <div className="text-xs font-semibold text-ink-tertiary flex items-center gap-1"><Spark /> Due for service</div>
       {left.map((i) => (
         <div key={i.description} className="flex items-center gap-2 text-xs">
           <span className="font-semibold text-ink-primary truncate">{i.description}</span>
           {i.unit_price != null && <span className="tabular-nums text-ink-tertiary">{money(i.unit_price)}</span>}
-          <span className="text-[11px] text-ink-tertiary truncate">· last done {ago(i.last_done_days_ago)} ago, usually every {ago(i.every_days)}{i.due_in_days < 0 ? " — overdue" : ""}</span>
-          <button type="button" onClick={() => add(i)} className="ml-auto flex-shrink-0 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-ink-secondary hover:border-primary/40 hover:text-primary">Add as draft</button>
+          <span className="text-xs text-ink-tertiary truncate">· last done {ago(i.last_done_days_ago)} ago, usually every {ago(i.every_days)}{i.due_in_days < 0 ? " — overdue" : ""}</span>
+          <button type="button" onClick={() => add(i)} className="ml-auto flex-shrink-0 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-ink-secondary hover:border-primary/40 hover:text-primary">Add as draft</button>
         </div>
       ))}
     </div>
@@ -550,11 +550,11 @@ export function WatchdogPanel() {
               <div className="flex items-center gap-2">
                 <span className="text-sm font-semibold text-amber-900">{f.title}</span>
                 <span className="text-xs tabular-nums text-amber-900/80">{f.count > 1 ? `${f.count} · ` : ""}{money(f.amount)}</span>
-                <button onClick={() => setOpen(open === f.key ? null : f.key)} aria-expanded={open === f.key} className="ml-auto text-[11px] underline decoration-dotted text-amber-900">Why?</button>
-                <button onClick={() => review(f.key)} className="text-[11px] font-semibold rounded-lg border border-amber-300 bg-white px-2 py-0.5 text-amber-900 hover:bg-amber-100">Mark reviewed</button>
+                <button onClick={() => setOpen(open === f.key ? null : f.key)} aria-expanded={open === f.key} className="ml-auto text-xs underline decoration-dotted text-amber-900">Why?</button>
+                <button onClick={() => review(f.key)} className="text-xs font-semibold rounded-lg border border-amber-300 bg-white px-2 py-0.5 text-amber-900 hover:bg-amber-100">Mark reviewed</button>
               </div>
               {open === f.key && (
-                <div className="mt-2 text-[11px] text-amber-900/90 space-y-1">
+                <div className="mt-2 text-xs text-amber-900/90 space-y-1">
                   <div>{f.rule}.{f.others_median != null ? ` ${f.employee_name}: ${f.count}; others usually ${f.others_median}.` : ""} This is a pattern worth a conversation, not a conclusion.</div>
                   <ul className="list-disc pl-4">
                     {f.evidence.map((e, i) => <li key={i}>{e.date}{e.ref ? ` · ${e.ref}` : ""} · {e.what}{e.pct != null ? ` (${e.pct}%)` : ""} · {money(e.amount)}</li>)}
@@ -568,7 +568,7 @@ export function WatchdogPanel() {
       {team && (
         <div className="overflow-x-auto">
           <table className="w-full text-xs">
-            <thead><tr className="text-left text-[11px] text-ink-tertiary">
+            <thead><tr className="text-left text-xs text-ink-tertiary">
               <th className="py-1.5 pr-3 font-medium">Person</th><th className="py-1.5 pr-3 font-medium text-right">Jobs closed</th>
               <th className="py-1.5 pr-3 font-medium text-right">Value</th><th className="py-1.5 pr-3 font-medium text-right">Comebacks</th>
               <th className="py-1.5 pr-3 font-medium text-right">Big discounts</th><th className="py-1.5 font-medium text-right">Refunds</th></tr></thead>
@@ -614,16 +614,16 @@ export function AgentDraftsCard() {
     <section aria-label="Messages waiting for your OK" className="rounded-2xl bg-white border border-slate-200/80 shadow-clay-sm p-4 space-y-2.5">
       <div className="flex items-center gap-2">
         <h3 className="text-sm font-semibold text-ink-primary flex items-center gap-1.5"><Spark /> Messages waiting for your OK</h3>
-        <span className="text-[11px] font-bold bg-blue-50 text-primary rounded-full px-1.5 py-0.5 leading-none">{items.length}</span>
+        <span className="text-xs font-bold bg-blue-50 text-primary rounded-full px-1.5 py-0.5 leading-none">{items.length}</span>
         <div className="ml-auto flex gap-1.5">
-          <button disabled={busy} onClick={() => act("approve", items.map((d) => d.id))} className="rounded-lg bg-primary px-2.5 py-1 text-[11px] font-semibold text-white disabled:opacity-50">Send all</button>
-          <button disabled={busy} onClick={() => act("discard", items.map((d) => d.id))} className="rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-ink-secondary disabled:opacity-50">Discard all</button>
+          <button disabled={busy} onClick={() => act("approve", items.map((d) => d.id))} className="rounded-lg bg-primary px-2.5 py-1 text-xs font-semibold text-white disabled:opacity-50">Send all</button>
+          <button disabled={busy} onClick={() => act("discard", items.map((d) => d.id))} className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-ink-secondary disabled:opacity-50">Discard all</button>
         </div>
       </div>
       <ul className="space-y-1.5">
         {items.map((d) => (
           <li key={d.id} className="rounded-xl border border-slate-200/80 px-3 py-2">
-            <div className="flex items-center gap-2 text-[11px] text-ink-tertiary">
+            <div className="flex items-center gap-2 text-xs text-ink-tertiary">
               <span className="font-semibold text-ink-secondary">{AGENT_LABEL[d.agent] || d.agent}</span>
               <span>· {d.customer || "Customer"} · {d.channel === "sms" ? "Text" : d.channel === "whatsapp" ? "WhatsApp" : "Email"}</span>
               <span className="ml-auto flex gap-1.5">
@@ -635,7 +635,7 @@ export function AgentDraftsCard() {
           </li>
         ))}
       </ul>
-      <p className="text-[11px] text-ink-tertiary">Sent inside opening hours. A customer who replies STOP or unsubscribes before then won't get it.</p>
+      <p className="text-xs text-ink-tertiary">Sent inside opening hours. A customer who replies STOP or unsubscribes before then won't get it.</p>
     </section>
   );
 }

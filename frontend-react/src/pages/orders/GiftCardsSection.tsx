@@ -173,7 +173,7 @@ export default function GiftCardsSection({ clientId, canIssue, sym }: { clientId
           <section aria-label="New gift card code" className="rounded-xl border border-primary/20 bg-primary/5 p-3 space-y-2">
             <div className="text-xs text-ink-secondary">New gift card · {money(issued.value, sym)}</div>
             <div className="font-mono text-base font-semibold tracking-wide text-ink-primary select-all break-all">{issued.code}</div>
-            <p className="text-2xs text-ink-tertiary">Shown once. Copy it or write it on the card now. Staff will see only the last 4 from now on.</p>
+            <p className="text-xs text-ink-tertiary">Shown once. Copy it or write it on the card now. Staff will see only the last 4 from now on.</p>
             <div className="flex flex-wrap gap-2">
               <button type="button" onClick={() => setIssued(null)} className={PRIMARY}>I've noted it</button>
               <button type="button" onClick={copy} className={GHOST}><M n={copied ? "check" : "content_copy"} c="text-sm" />{copied ? "Copied" : "Copy"}</button>
@@ -186,12 +186,12 @@ export default function GiftCardsSection({ clientId, canIssue, sym }: { clientId
           : <div className="divide-y divide-slate-100">{cards.map((g) => (
             <div key={g.id} className="py-2 flex items-center gap-2">
               <span className="font-mono font-semibold text-ink-secondary text-xs">{maskedGiftCode(g)}</span>
-              <span className="text-2xs text-ink-secondary">{money(g.balance ?? 0, sym)} left <span className="text-ink-tertiary">of {money(g.initial_value ?? 0, sym)}</span>{g.expires_at ? ` · expires ${fmtDay(g.expires_at) || ""}` : ""}</span>
+              <span className="text-xs text-ink-secondary">{money(g.balance ?? 0, sym)} left <span className="text-ink-tertiary">of {money(g.initial_value ?? 0, sym)}</span>{g.expires_at ? ` · expires ${fmtDay(g.expires_at) || ""}` : ""}</span>
               <div className="flex-1" />
               {pill(g)}
             </div>
           ))}</div>}
-        {canSee && !canExport && <p className="text-2xs text-ink-tertiary">Only the owner can export full gift-card codes.</p>}
+        {canSee && !canExport && <p className="text-xs text-ink-tertiary">Only the owner can export full gift-card codes.</p>}
       </div>
     </Section>
   );
