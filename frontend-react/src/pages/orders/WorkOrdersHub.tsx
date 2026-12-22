@@ -267,7 +267,6 @@ export default function WorkOrdersHub() {
   const dash = (n?: number) => (kpis && n != null ? String(n) : "\u00a0");
   const kpiStats: SummaryStat[] = [
     { label: "Open jobs", value: facets ? String(facets.open_jobs) : "\u00a0", onClick: () => { setFilter(null); setFPriority(""); }, active: !filter && !fPriority },
-    { label: "Waiting to start", value: dash(kpis?.new), onClick: () => setFilter(filter === "new" ? null : "new"), active: filter === "new" },
     { label: "Urgent", value: dash(kpis?.urgent), onClick: () => setFPriority(fPriority === "urgent" ? "" : "urgent"), active: fPriority === "urgent" },
     { label: "Late", value: dash(kpis?.overdue), tone: "bad", zero: !kpis?.overdue },
     { label: "To collect", value: kpis?.receivables != null ? money(kpis.receivables) : "\u00a0" },

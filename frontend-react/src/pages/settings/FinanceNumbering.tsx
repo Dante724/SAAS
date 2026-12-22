@@ -89,8 +89,6 @@ export default function FinanceNumbering({ currency, shop }: { currency: string;
   const taxLines = jobTaxes.map((t) => { const r = (Number(t.rate) || 0) / 100; return { t, amount: t.mode === "included" ? net - net / (1 + r) : net * r }; });
   const added = taxLines.filter((x) => x.t.mode !== "included").reduce((a, x) => a + x.amount, 0);
   const money = (v: number) => fmtMoney(v, cur);
-  const go = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
-  const taxSummary = jobTaxes.length ? `${jobTaxes.reduce((a, t) => a + (Number(t.rate) || 0), 0)}% ${jobTaxes.every((t) => t.mode === "included") ? "included" : "added"}` : "Not charged";
   const bizName = ent?.name || shop?.name || "Your shop";
 
   return (
@@ -99,15 +97,6 @@ export default function FinanceNumbering({ currency, shop }: { currency: string;
       <div className="mb-5">
         <h2 className="text-base font-semibold text-ink-primary">Finance & numbering</h2>
         <p className="text-xs text-ink-tertiary">Your document numbers, the tax you charge, and who the invoice is from. The invoice on the right updates as you change things.</p>
-      </div>
-
-      <div className="grid sm:grid-cols-3 gap-3 mb-5">
-        {([["sec-numbers", "tag", "Next invoice", invNo, true], ["sec-tax", "percent", "Tax on jobs", taxSummary, !jobTaxes.length], ["sec-biz", "badge", "Invoices are from", bizName, false]] as [string, string, string, string, boolean][]).map(([id, icon, label, value, mono]) => (
-          <button key={id} onClick={() => go(id)} className="text-left bg-white rounded-2xl border border-slate-200/90 shadow-clay-card px-4 py-3.5 hover:border-slate-300 transition-colors">
-            <div className="flex items-center gap-1.5 text-xs text-ink-tertiary"><M n={icon} c="text-sm" />{label}</div>
-            <div className={`mt-1 text-base font-semibold truncate ${id === "sec-tax" && !jobTaxes.length ? "text-amber-700" : "text-ink-primary"} ${mono && id === "sec-numbers" ? "tabular-nums" : ""}`}>{value}</div>
-          </button>
-        ))}
       </div>
 
       <div className="grid xl:grid-cols-[minmax(0,1fr)_300px] gap-5 items-start">

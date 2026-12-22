@@ -189,15 +189,14 @@ export default function CashPanel() {
             </div>
           ) : (
           <>
-          {/* HERO: selected cashbox balance + today's glance */}
+          {/* The selected cashbox: today's glance */}
           <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card p-6">
             <div className="flex items-center gap-2.5 mb-3">
               <div className="text-sm font-semibold text-ink-primary">{sel?.name || "—"}</div>
               {sel?.payment_option && <Badge size="sm">{payLabel(sel.payment_option)}</Badge>}
             </div>
-            <div className="text-xs font-semibold text-ink-tertiary">{sel?.payment_option === "cash" ? "In the till right now" : "Balance"}</div>
-            <div className="tabular-nums text-5xl font-bold text-ink-primary tracking-tight leading-none mt-1">{sel && sel.balance == null ? hiddenBalance : money(sel?.balance, sym)}</div>
-            <div className="grid grid-cols-3 gap-px mt-5 rounded-2xl overflow-hidden border border-slate-200/80 bg-slate-200/60">
+            {/* The balance shows once, in the list beside this (design audit 22 Dec 2026); here: today only. */}
+            <div className="grid grid-cols-3 gap-px mt-1 rounded-2xl overflow-hidden border border-slate-200/80 bg-slate-200/60">
               <div className="bg-white p-3.5"><div className="text-xs font-semibold text-ink-tertiary ">In today</div><div className={`tabular-nums text-lg font-semibold mt-0.5 ${tt.in ? "text-emerald-600" : "text-ink-primary"}`}>{money(tt.in, sym)}</div></div>
               <div className="bg-white p-3.5"><div className="text-xs font-semibold text-ink-tertiary ">Out today</div><div className={`tabular-nums text-lg font-semibold mt-0.5 ${tt.out ? "text-rose-600" : "text-ink-primary"}`}>{money(tt.out, sym)}</div></div>
               <div className="bg-white p-3.5"><div className="text-xs font-semibold text-ink-tertiary ">Net today</div><div className={`tabular-nums text-lg font-semibold mt-0.5 ${tt.net >= 0 ? "text-ink-primary" : "text-rose-600"}`}>{money(tt.net, sym)}</div></div>

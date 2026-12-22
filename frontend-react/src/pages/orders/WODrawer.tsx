@@ -2068,7 +2068,16 @@ export function InvoicesTab({ orderId, total, writtenOff = 0, nothingDone = fals
         const m = /^([^\d-]+)(.*)$/.exec(shown);   // "€9,000" -> "€" + "9,000"; leave suffix-style currencies whole
         const pct = (n: number) => (t > 0 ? Math.min(100, Math.max(0, (n / t) * 100)) : 0);
         return (
-          <section aria-label="Balance" className={`${sectionCard} relative overflow-hidden p-6`}>
+          <section aria-label="Balance" className={`${sectionCard} relative overflow-hidden ${state === "due" ? "p-6" : "px-5 py-4"}`}>
+            {state !== "due" ? (
+              // Nothing owed: say it once, in words (design audit 22 Dec 2026), not a ₹0 hero + pill + bar + totals.
+              <p className="flex flex-wrap items-center gap-x-2 text-sm">
+                <span aria-hidden="true" className={`size-2 rounded-full ${tone.dot}`} />
+                <span className="font-semibold text-ink-primary">{state === "settled" ? "Paid in full" : tone.label}</span>
+                {state === "written_off" && !nothingDone && <span className="text-ink-tertiary tabular-nums">{money(writtenOff)} written off</span>}
+                {state === "written_off" && nothingDone && <span className="text-ink-tertiary">Nothing was done, so nothing is owed</span>}
+              </p>
+            ) : (<>
             <span className="text-xs font-medium text-ink-tertiary">Still to pay</span>
             <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-2">
               <h2 className={`flex items-start tabular-nums ${state === "due" ? "text-ink-primary" : "text-ink-tertiary"}`} aria-label={`Still to pay ${shown}`}>
@@ -2090,6 +2099,7 @@ export function InvoicesTab({ orderId, total, writtenOff = 0, nothingDone = fals
               <span className="font-medium text-ink-secondary">{money(paid)}</span> of <span className="font-medium text-ink-secondary">{money(t)}</span> collected
               {writtenOff > 0 && (nothingDone ? <> · nothing was done, so nothing is owed</> : <> · <span className="font-medium text-ink-secondary">{money(writtenOff)}</span> written off</>)}
             </p>
+            </>)}
         {isForeign && (
           <p className="text-xs text-ink-secondary mt-1 tabular-nums">≈ {money(conv(due), currencySymbol)} {currencyCode} <span className="text-ink-tertiary">(1 {currencyCode} = {fxRate && (1 / fxRate).toFixed(4)} {base?.code})</span></p>
         )}
@@ -2164,7 +2174,7 @@ export function InvoicesTab({ orderId, total, writtenOff = 0, nothingDone = fals
       )}
 
       {data && data.payments.length > 0 && (
-        <Section flush title="Payments" meta={`${money(paid)} collected`}>
+        <Section flush title="Payments">
           <div className="p-3 space-y-2">
             {data.payments.map((p) => (
               <div key={p.id} className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">

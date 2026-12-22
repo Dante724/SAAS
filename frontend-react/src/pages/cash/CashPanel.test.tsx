@@ -1,7 +1,7 @@
 // Money-safety: cancelling the "Delete this transaction?" prompt must not void anything.
 // promptDialog resolves null on Cancel / Escape / backdrop, "" on OK with no reason.
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { within, describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("../../components/Shell", () => ({ M: ({ n }: { n: string }) => <i data-icon={n} />, default: ({ children }: any) => <div>{children}</div> }));
@@ -301,5 +301,16 @@ describe("CashPanel follows the cashbox's Access tab", { timeout: 15000 }, () =>
     expect(screen.getByRole("button", { name: /Transfer/ })).toBeDisabled();
     expect(await screen.findByText(/transactions are hidden/i)).toBeInTheDocument();
     expect(calls.some((c) => c.url.startsWith("/api/cash/transactions?"))).toBe(false);
+  });
+});
+
+// Design audit 22 Dec 2026: the chosen cashbox's balance showed in the side list and again as a 48px number.
+describe("CashPanel balance shown once", { timeout: 15000 }, () => {
+  it("shows the Till's balance once, in the list", async () => {
+    accountItems = [{ id: "acc1", name: "Till", payment_option: "cash", balance: 2750 }, { id: "acc2", name: "Bank", payment_option: "card", balance: 0 }];
+    const { container } = render(<CashPanel />);
+    await within(container).findByText("In today", {}, LOAD);
+    // a ledger row's "balance after" is a different figure; the cashbox balance itself shows once
+    expect(within(container).getAllByText(/2,750/).filter((e) => !e.closest("table"))).toHaveLength(1);
   });
 });
