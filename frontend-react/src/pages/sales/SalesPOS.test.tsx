@@ -620,6 +620,71 @@ describe("SalesPOS split payment", () => {
     await u.click(screen.getByRole("button", { name: "Remove this payment" }));
     await waitFor(() => expect(charge()).toBeEnabled());
   });
+
+  // QA 21 Dec 2026 (H2): a sale left unpaid (a declined card, or Pay later) couldn't be paid with a
+  // split: cash short of what's due only greyed "Take payment", with no card row and no reason.
+  async function unpaidSale(u: ReturnType<typeof userEvent.setup>) {
+    render(<SalesPOS />);
+    await u.click(await screen.findByText("Screen protector"));
+    await waitFor(() => expect(charge()).toBeEnabled());
+    await u.click(screen.getByRole("button", { name: /Charge on reader/ }));
+    await u.click(await screen.findByText("Decline card"));
+    return screen.findByTestId("pending-sale");
+  }
+  const paidWith = () => calls.find((c) => c.path === "/api/sales/s1/pay")!.body;
+
+  it("an unpaid sale: cash short of what's due offers the rest by card, and one Take payment takes both", async () => {
+    accounts = [TILL, CARD];
+    const u = userEvent.setup();
+    const box = await unpaidSale(u);
+    await u.selectOptions(within(box).getByLabelText("Take payment into"), "till");
+    await u.type(within(box).getByLabelText("Cash received"), "20");
+    expect(await within(box).findByTestId("pay-split-auto")).toHaveTextContent("$30.00 left, pay by");
+    expect(within(box).getByLabelText("Pay the rest by")).toHaveValue("card");
+    expect(within(box).queryByText(/less than/)).toBeNull();
+    const take = within(box).getByRole("button", { name: /Take payment/ });
+    expect(take).toBeEnabled();
+    await u.click(take);
+    await waitFor(() => expect(calls.some((c) => c.path === "/api/sales/s1/pay")).toBe(true));
+    expect(paidWith()).toEqual({ payments: [{ account_id: "till", amount: 20, cash_tendered: 20 }, { account_id: "card", amount: 30 }] });
+  });
+
+  it("an unpaid sale: Split payment adds a payment, the chosen account takes the rest, change only from cash", async () => {
+    accounts = [TILL, CARD];
+    const u = userEvent.setup();
+    const box = await unpaidSale(u);
+    await u.selectOptions(within(box).getByLabelText("Take payment into"), "till");
+    await u.click(within(box).getByRole("button", { name: "Split payment" }));
+    expect(within(box).getByLabelText("Also paid by")).toHaveValue("card");
+    await u.type(within(box).getByLabelText("Amount of this payment"), "40");
+    await waitFor(() => expect(within(box).getByTestId("pay-split-rest")).toHaveTextContent("$10.00"));
+    await u.type(within(box).getByLabelText("Cash received"), "15");
+    expect(within(box).getByText("Change due").parentElement).toHaveTextContent("$5.00");
+    await u.click(within(box).getByRole("button", { name: /Take payment/ }));
+    await waitFor(() => expect(calls.some((c) => c.path === "/api/sales/s1/pay")).toBe(true));
+    expect(paidWith()).toEqual({ payments: [{ account_id: "till", amount: 10, cash_tendered: 15 }, { account_id: "card", amount: 40 }] });
+  });
+
+  it("an unpaid sale: too little cash in a cash-only shop says why", async () => {
+    accounts = [TILL];
+    const u = userEvent.setup();
+    const box = await unpaidSale(u);
+    await u.type(within(box).getByLabelText("Cash received"), "20");
+    expect(within(box).queryByTestId("pay-split-auto")).toBeNull();
+    expect(within(box).getByRole("button", { name: /Take payment/ })).toBeDisabled();
+    expect(within(box).getByText(/less than the total/)).toBeInTheDocument();
+  });
+
+  it("an unpaid sale paid one way is sent exactly as before", async () => {
+    accounts = [TILL, CARD];
+    const u = userEvent.setup();
+    const box = await unpaidSale(u);
+    await u.selectOptions(within(box).getByLabelText("Take payment into"), "till");
+    await u.type(within(box).getByLabelText("Cash received"), "60");
+    await u.click(within(box).getByRole("button", { name: /Take payment/ }));
+    await waitFor(() => expect(calls.some((c) => c.path === "/api/sales/s1/pay")).toBe(true));
+    expect(paidWith()).toEqual({ account_id: "till", cash_tendered: 60 });
+  });
 });
 
 describe("Return of a split sale", () => {
