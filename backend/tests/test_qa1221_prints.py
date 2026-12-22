@@ -254,7 +254,7 @@ async def test_undiscounted_line_has_no_zero_percent(client):
 
 @pytest.mark.asyncio
 async def test_untouched_default_work_order_gets_the_aligned_table(client, db):
-    from backend.services.ai import DOC_PRESETS, _ITEMS_HTML, ITEMS_HTML_V1, _assemble
+    from backend.services.ai import _ITEMS_HTML, DOC_PRESETS, ITEMS_HTML_V1, _assemble
     H = await _register(client)
     await client.get("/api/documents/templates", headers=H)
     me = (await client.get("/api/auth/me", headers=H)).json()
@@ -303,7 +303,7 @@ async def test_orderry_variables_fill_on_job_and_invoice(client, db):
     pid = part.id
     cid = (await client.post("/api/clients", json={"name": "Ravi Kumar Singh"}, headers=H)).json()["id"]
     c = (await db.execute(select(Client).where(Client.id == cid))).scalar_one()
-    c.addr_street, c.addr_city, c.addr_postcode, c.addr_country = "12 MG Road", "Pune", "411001", "India"
+    c.addr_street, c.addr_city, c.addr_postcode, c.addr_country = "12 MG Road", "Pune", "411001", "IN"
     dev = Device(org_id=me["org_id"], client_id=cid, brand="Tata", model="Nexon",
                  custom_data={"plate": "MH12AB1234", "year": "2021"})
     db.add(dev)

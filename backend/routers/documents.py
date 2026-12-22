@@ -859,7 +859,14 @@ def _billing_parts(client) -> dict:
             "{Client Billing Address Line 2}": "",
             "{Client Billing Address City}": g("addr_city"), "{Client Billing Address State}": g("addr_region"),
             "{Client Billing Address Postal Code}": g("addr_postcode"),
-            "{Client Billing Address Country}": g("addr_country"), "{Client Billing Address Comment}": ""}
+            "{Client Billing Address Country}": _country_label(g("addr_country")),
+            "{Client Billing Address Comment}": ""}
+
+
+def _country_label(code: str) -> str:
+    """A stored ISO country code as its name where Tekly knows it ("IN" → India), else the code."""
+    from backend.services.shop_setup import COUNTRIES
+    return (COUNTRIES.get((code or "").upper()) or {}).get("label") or (code or "")
 
 
 _BILLING_KEYS = ("{Client Billing Address Line 1}", "{Client Billing Address Line 2}", "{Client Billing Address City}",
