@@ -1,10 +1,8 @@
 import { useEffect, useState } from "react";
 import Drawer from "../../components/Drawer";
 import Button from "../../components/Button";
-import LockNote from "../../components/LockNote";
 import SkeletonRows from "../../components/SkeletonRows";
 import { theadRowClass } from "../../components/Table";
-import { needsPermission } from "../../components/permissionText";
 import { api } from "../../api/client";
 import { useMe } from "../../context/Me";
 import { confirmDialog } from "../../lib/dialog";
@@ -53,7 +51,9 @@ export default function TransferDrawer({ id, onClose, onChanged }: { id: string;
   }).catch((e: any) => setLoadErr(e?.message || "Couldn't load this transfer"));
   useEffect(() => { load(); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const step = t ? nextTransferAction(t.status) : null;
+  // Send and Receive need "Manage inventory": without it the transfer is read-only and the step
+  // isn't offered at all (owner rule, like Orderry: hide what the role can't do).
+  const step = t && mayManage ? nextTransferAction(t.status) : null;
   const move = (status: string) => api.patch<{ status: string }>(`/transfers/${id}/status`, { status });
 
   async function send() {
@@ -94,8 +94,8 @@ export default function TransferDrawer({ id, onClose, onChanged }: { id: string;
   const footer = t && step ? (
     <>
       {step === "send"
-        ? <Button variant="primary" onClick={send} busy={busy} disabled={!mayManage}>Send</Button>
-        : <Button variant="primary" onClick={receive} busy={busy} disabled={!mayManage || badQty}>Receive</Button>}
+        ? <Button variant="primary" onClick={send} busy={busy}>Send</Button>
+        : <Button variant="primary" onClick={receive} busy={busy} disabled={badQty}>Receive</Button>}
       <Button onClick={onClose}>Close</Button>
     </>
   ) : <Button onClick={onClose}>Close</Button>;
@@ -107,7 +107,6 @@ export default function TransferDrawer({ id, onClose, onChanged }: { id: string;
       {!t && !loadErr && <table className="w-full"><tbody><SkeletonRows cols={3} /></tbody></table>}
       {t && (
         <>
-          {step && !mayManage && <LockNote>{needsPermission("can_manage_inventory", step === "send" ? "Send" : "Receive")}</LockNote>}
           {step === "send" && <p className="text-xs text-ink-secondary">Send takes these products off {t.from_location || "the source"}'s shelf; they show as in transit until {t.to_location || "the destination"} receives them.</p>}
           {receiving && <p className="text-xs text-ink-secondary">Check what came out of the box. Receive puts it on {t.to_location || "the destination"}'s shelf; anything missing is booked as lost in transit.</p>}
           {err && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">{err}</p>}
@@ -130,7 +129,7 @@ export default function TransferDrawer({ id, onClose, onChanged }: { id: string;
                           <legend className="sr-only">Units of {l.part_name} that arrived</legend>
                           {l.serials.map((sn) => (
                             <label key={sn} className="flex items-center gap-2 text-xs text-ink-secondary">
-                              <input type="checkbox" checked={(gotSerials[l.id] || []).includes(sn)} disabled={!mayManage}
+                              <input type="checkbox" checked={(gotSerials[l.id] || []).includes(sn)}
                                 onChange={(e) => setGotSerials((g) => ({ ...g, [l.id]: e.target.checked ? [...(g[l.id] || []), sn] : (g[l.id] || []).filter((x) => x !== sn) }))} />
                               <span className="font-mono">{sn}</span>
                             </label>
@@ -143,7 +142,7 @@ export default function TransferDrawer({ id, onClose, onChanged }: { id: string;
                       <td className="py-2.5 px-3 text-right">
                         {l.serials?.length
                           ? <span className="tabular-nums">{arrivedQty(l)}</span>
-                          : <input inputMode="decimal" value={arrived[l.id] ?? ""} disabled={!mayManage} aria-label={`Arrived: ${l.part_name || "product"}`}
+                          : <input inputMode="decimal" value={arrived[l.id] ?? ""} aria-label={`Arrived: ${l.part_name || "product"}`}
                               aria-invalid={!Number.isFinite(arrivedQty(l)) || arrivedQty(l) < 0 || arrivedQty(l) > l.qty}
                               onChange={(e) => setArrived((a) => ({ ...a, [l.id]: e.target.value.replace(/[^\d.]/g, "") }))}
                               className="glass-input w-16 rounded-lg px-2 py-1 text-right tabular-nums" />}

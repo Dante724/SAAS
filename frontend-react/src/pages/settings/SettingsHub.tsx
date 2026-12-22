@@ -184,8 +184,6 @@ export default function SettingsHub() {
   const secLock = secPicked === "overview" ? null : lockOf(secPicked);
   const sec: Section = secLock ? "locked" : secPicked;
   const lockedLabel = ALL_NAV.find((n) => n.id === secPicked)?.label || "This section";
-  const lockCls = "disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-transparent";
-  const lockIcon = (id: string) => lockOf(id) ? <M n="lock" c="ml-auto text-sm text-ink-tertiary" /> : null;
   const [q, setQ] = useState("");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [co, setCo] = useState<any>(null);
@@ -389,7 +387,7 @@ export default function SettingsHub() {
             const hits = searchSections(q).filter((n) => NAV.includes(n));
             if (!hits.length) return <div className="text-xs text-ink-tertiary px-2.5 py-3">No settings match “{q}”.</div>;
             return hits.map((n) => (
-              <button key={n.id} onClick={() => { setSec(n.id); setQ(""); }} disabled={!!lockOf(n.id)} title={lockOf(n.id) || undefined} className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2.5 mb-0.5 text-ink-secondary hover:bg-slate-100 ${lockCls}`}><M n={n.icon} c="text-base" />{n.label}<span className="ml-auto text-xs text-ink-tertiary font-medium">{CATS.find((c) => c.id === SEC_CAT[n.id])?.label}</span>{lockOf(n.id) && <M n="lock" c="text-sm text-ink-tertiary" />}</button>
+              <button key={n.id} onClick={() => { setSec(n.id); setQ(""); }} className="w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2.5 mb-0.5 text-ink-secondary hover:bg-slate-100"><M n={n.icon} c="text-base" />{n.label}<span className="ml-auto text-xs text-ink-tertiary font-medium">{CATS.find((c) => c.id === SEC_CAT[n.id])?.label}</span></button>
             ));
           })() : CATS.map((cat) => {
             const items = NAV.filter((n) => SEC_CAT[n.id] === cat.id);
@@ -401,7 +399,7 @@ export default function SettingsHub() {
                   {cat.label}<M n="expand_more" c={`text-sm ml-auto transition-transform ${col ? "-rotate-90" : ""}`} />
                 </button>
                 {!col && items.map((n) => (
-                  <button key={n.id} onClick={() => setSec(n.id)} disabled={!!lockOf(n.id)} title={lockOf(n.id) || undefined} className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2.5 mb-0.5 ${sec === n.id ? "bg-blue-50/80 text-primary" : "text-ink-secondary hover:bg-slate-100"} ${lockCls}`}><M n={n.icon} c="text-base" />{n.label}{lockIcon(n.id)}</button>
+                  <button key={n.id} onClick={() => setSec(n.id)} className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2.5 mb-0.5 ${sec === n.id ? "bg-blue-50/80 text-primary" : "text-ink-secondary hover:bg-slate-100"}`}><M n={n.icon} c="text-base" />{n.label}</button>
                 ))}
               </div>
             );
@@ -437,10 +435,10 @@ export default function SettingsHub() {
                       </div>
                       <div className="flex flex-col">
                         {items.map((n) => (
-                          <button key={n.id} onClick={() => setSec(n.id)} disabled={!!lockOf(n.id)} title={lockOf(n.id) || undefined} className={`group flex items-center gap-2.5 px-2 py-1.5 -mx-1 rounded-lg text-left hover:bg-slate-50 ${lockCls}`}>
+                          <button key={n.id} onClick={() => setSec(n.id)} className="group flex items-center gap-2.5 px-2 py-1.5 -mx-1 rounded-lg text-left hover:bg-slate-50">
                             <M n={n.icon} c="text-[15px] text-ink-tertiary group-hover:text-primary" />
                             <span className="text-xs text-ink-secondary group-hover:text-ink-primary">{n.label}</span>
-                            {lockIcon(n.id) || <M n="chevron_right" c="ml-auto text-sm text-ink-tertiary opacity-0 group-hover:opacity-100" />}
+                            <M n="chevron_right" c="ml-auto text-sm text-ink-tertiary opacity-0 group-hover:opacity-100" />
                           </button>
                         ))}
                       </div>

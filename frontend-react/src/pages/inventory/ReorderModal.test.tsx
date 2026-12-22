@@ -1,5 +1,6 @@
-// F19: the reorder list and forecast need "Manage inventory". Without it the panel stays visible
-// and its table says why in one row (owner rule: grey, don't hide), and nothing can be ordered from it.
+// F19: the reorder list and forecast need "Manage inventory". The hub only offers the panel to roles
+// with it (owner rule 22 Dec 2026, like Orderry: hide, don't grey). If the server still refuses, the
+// table says there's nothing to show and no order button is offered.
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
@@ -23,14 +24,13 @@ import { draftCount, jobsReason, lowReason, makeDraftLabel, onOrderNote, type Re
 describe("reorder panel", () => {
   beforeEach(() => get.mockReset());
 
-  it("shows the reason in the table when the role can't manage inventory (403)", async () => {
+  it("offers no order button when the server refuses the role (403)", async () => {
     get.mockImplementation((url: unknown) => String(url).includes("/inventory/reorder") ? Promise.reject(new ApiError(403, "Your role does not allow this action (can_manage_inventory)")) : Promise.resolve({ items: [] }));
     render(<ReorderModal onClose={() => {}} />);
     const note = await screen.findByTestId("reorder-denied");
-    expect(note.textContent).toBe("Suggestions appear here once you have “Manage inventory”.");
-    const btn = screen.getByRole("button", { name: /create draft pos/i }) as HTMLButtonElement;
-    expect(btn.disabled).toBe(true);
-    expect(btn.textContent).toBe("Create draft POs");   // no "(0)"
+    expect(note.textContent).toBe("Your role doesn't see reorder suggestions.");
+    expect(note.textContent).not.toMatch(/permission|Manage inventory/);
+    expect(screen.queryByRole("button", { name: /create draft pos/i })).toBeNull();
     expect(screen.queryByText(/Nothing is forecast to run out/)).toBeNull();
   });
 
@@ -110,14 +110,13 @@ describe("reorder list reasons", () => {
 describe("reorder list screen", () => {
   beforeEach(() => { get.mockReset(); (api.postOnce as any).mockReset?.(); perms.deny.clear(); });
 
-  it("greys the button with the reason when the role can't create purchase orders", async () => {
+  it("hides the button, with no permission note, when the role can't create purchase orders", async () => {
     perms.deny.add("can_create_purchase_orders");
     mockList([row({})]);
     await openList();
     await screen.findByTestId("reorder-jobs");
-    const btn = screen.getByRole("button", { name: "Make draft purchase order" }) as HTMLButtonElement;
-    expect(btn.disabled).toBe(true);
-    expect(screen.getByTestId("reorder-msg").textContent).toBe("Needs the “Create purchase orders” permission. Ask the owner to add it to your role.");
+    expect(screen.queryByRole("button", { name: "Make draft purchase order" })).toBeNull();
+    expect(screen.getByTestId("reorder-msg").textContent).toBe("");
   });
 
   it("shows waiting jobs with links, for the chosen branch", async () => {

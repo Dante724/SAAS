@@ -60,12 +60,19 @@ describe("Selling a gift card", () => {
     expect(posts[0].body.account_id).toBeNull();
   });
 
-  it("without the settings right, Free is greyed with the reason", async () => {
+  it("without the settings right, Free is not offered", async () => {
     who.denied = ["can_manage_settings"];
     const u = userEvent.setup();
     await fill(u);
+    expect(within(section()).queryByRole("option", { name: /free/i })).toBeNull();
+    expect(within(section()).queryByText(/needs/i)).toBeNull();
+  });
+
+  it("with the settings right, Free is offered and can be picked", async () => {
+    const u = userEvent.setup();
+    await fill(u);
     const free = within(section()).getByRole("option", { name: /free/i }) as HTMLOptionElement;
-    expect(free.disabled).toBe(true);
+    expect(free.disabled).toBe(false);
   });
 
   it("never falls back to a free card while the accounts are still loading", async () => {

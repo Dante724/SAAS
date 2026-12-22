@@ -1,5 +1,5 @@
 // The job's "Notifications & delivery" list is customer messages: it needs "See customer chats",
-// as the server does. Without it the section stays, greyed, with the reason, and isn't requested.
+// as the server does. Without it the section is left out (22 Dec 2026, like Orderry) and isn't requested.
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -28,15 +28,16 @@ describe("Job delivery log", () => {
   it("lists the messages sent for the job", async () => {
     open();
     expect(await screen.findByText("Ready for pickup")).toBeInTheDocument();
-    expect(screen.queryByTestId("delivery-log-denied")).toBeNull();
+    expect(screen.getByText("Notifications & delivery")).toBeInTheDocument();
   });
 
-  it("without See customer chats, greyed with the reason and not requested", async () => {
+  it("without See customer chats, the section is left out, with no note, and not requested", async () => {
     denied = ["can_view_chats"];
     open();
-    expect(await screen.findByTestId("delivery-log-denied")).toHaveTextContent(/See customer chats/);
     await waitFor(() => expect(calls.length).toBeGreaterThan(0));
     expect(calls.some((u) => u.includes("/notifications/log"))).toBe(false);
     expect(screen.queryByText("Ready for pickup")).toBeNull();
+    expect(screen.queryByText("Notifications & delivery")).toBeNull();
+    expect(screen.queryByText(/See customer chats/)).toBeNull();
   });
 });

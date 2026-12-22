@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { needsPermission } from "../../components/permissionText";
 import TeklySelect from "../../components/TeklySelect";
 import Shell, { M } from "../../components/Shell";
 import Tabs from "../../components/Tabs";
@@ -30,7 +29,6 @@ import { theadRowClass } from "../../components/Table";
 type Invoice = { id: string; invoice_number?: string; status?: string; total?: number; amount_paid?: number; credited?: number; balance_due?: number; order_number?: string; issued_at?: string; created_at?: string; due_at?: string | null; client_name?: string | null; einvoice_status?: string; einvoice_number?: string };
 const INV_PAGE_SIZE = 50;
 
-const NO_CREATE = needsPermission("Create invoices", "New invoice");
 
 export default function InvoicesHub() {
   // One server page at a time (the API serves at most 200 rows per request).
@@ -85,7 +83,7 @@ export default function InvoicesHub() {
       hidden: !can("can_delete_invoices") || ["cancelled", "canceled"].includes(i.status || "") || !!(i.amount_paid || 0) || !!(i.credited || 0) },
   ];
   const cols = einv ? 11 : 10;
-  const mayCreate = can("can_create_invoices");   // QA 12-13 P1: greyed with the reason, not a refusal later
+  const mayCreate = can("can_create_invoices");   // without it the create buttons are left out (like Orderry)
   const pageInv = invoices || [];
   const [openInv, setOpenInv] = useState<string | null>(null);
   const [view, setView] = useState<"invoices" | "credit_notes">("invoices");
@@ -98,17 +96,17 @@ export default function InvoicesHub() {
               tabs={[{ id: "invoices", label: "Invoices" }, { id: "credit_notes", label: "Credit notes" }]} />
           )}
           {view === "credit_notes" ? <CreditNotesList /> : <>
-          <div className="flex items-center gap-2">
-            <button onClick={() => setNewInv(true)} disabled={!mayCreate} title={mayCreate ? undefined : NO_CREATE} className={btnPrimary}><M n="add" c="text-sm" />New invoice</button>
+          {(mayCreate || invSel.size > 0) && <div className="flex items-center gap-2">
+            {mayCreate && <button onClick={() => setNewInv(true)} className={btnPrimary}><M n="add" c="text-sm" />New invoice</button>}
             {invSel.size > 0 && (
               <button onClick={() => setInvPrint(true)} className={btnGhost}><M n="print" c="text-sm" />Print {invSel.size} selected</button>
             )}
-          </div>
+          </div>}
           {invoices?.length === 0 && !ip.err ? (
             <div className="bg-white rounded-2xl border border-slate-200/90">
               <EmptyState size="section" icon={<M n="receipt_long" c="text-lg" />} title="No invoices yet"
                 body="Invoices you send show here, with what each customer has paid and what they still owe."
-                action={<button onClick={() => setNewInv(true)} disabled={!mayCreate} title={mayCreate ? undefined : NO_CREATE} className={btnPrimary}><M n="add" c="text-sm" />Create your first invoice</button>} />
+                action={mayCreate ? <button onClick={() => setNewInv(true)} className={btnPrimary}><M n="add" c="text-sm" />Create your first invoice</button> : undefined} />
             </div>
           ) : (
           <div className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden">

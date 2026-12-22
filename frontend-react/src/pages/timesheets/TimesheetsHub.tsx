@@ -20,11 +20,6 @@ import { theadRowClass } from "../../components/Table";
 import NeedsReviewList, { flaggedFrom, type Flagged } from "./NeedsReviewList";
 import PrintExportMenu from "./PrintExportMenu";
 import { Badge } from "../../components/Card";
-import { needsPermission } from "../../components/permissionText";
-
-// QA 12-13 P2: shown greyed with the reason, not hidden, for someone whose role lacks them.
-const NO_APPROVE = needsPermission("Approve staff hours", "Approving a range");
-const NO_SHIFTS = needsPermission("Manage staff schedules and resources", "Adding shifts and absences");
 
 // Timesheets — React port of legacy timesheets.js. Per-employee grid + approve,
 // manual entry add/void/reopen, and a live "who's on the clock" roster.
@@ -89,6 +84,7 @@ export default function TimesheetsHub() {
   const pickEmp = (id: string) => { picked.current = true; setEmpId(id); };
   // Without payroll rights the server refuses anyone else's timesheet: list only themself.
   const mayViewOthers = can("can_manage_payroll");
+  // Approve range and Add shift / absence are left out for a role without the right (like Orderry).
   const mayApprove = can("can_approve_time");
   const mayPlan = can("can_manage_staff");
   const empChoices = !mayViewOthers && me?.id && emps.some((e) => e.id === me.id) ? emps.filter((e) => e.id === me.id) : emps;
@@ -123,7 +119,7 @@ export default function TimesheetsHub() {
         {/* controls */}
         <div className="flex flex-wrap items-end gap-3">
           {/* 38px to line up with the date and employee boxes in this row. */}
-          <button onClick={approve} disabled={!mayApprove} title={mayApprove ? undefined : NO_APPROVE} className={buttonClass("primary", "md", "!h-[38px]")}>Approve range</button>
+          {mayApprove && <button onClick={approve} className={buttonClass("primary", "md", "!h-[38px]")}>Approve range</button>}
           <button onClick={() => setAdd(true)} className={buttonClass("secondary", "md", "!h-[38px]")}><M n="add" c="text-sm" />Add entry</button>
           <PrintExportMenu from={from} to={to} onError={flash} />
           <div><label className="block text-xs font-bold text-ink-tertiary mb-1">Employee</label>
@@ -186,8 +182,8 @@ export default function TimesheetsHub() {
         <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
           <div className="p-3.5 border-b border-slate-100 flex items-center justify-between">
             <div><span className="text-xs font-bold text-ink-primary ">Planned shifts</span><span className="text-xs text-ink-tertiary ml-2">what actual hours are measured against</span></div>
-            <button onClick={() => setAddSched(true)} disabled={!mayPlan} title={mayPlan ? undefined : NO_SHIFTS}
-              className="text-xs font-semibold text-primary flex items-center gap-1 disabled:text-ink-tertiary disabled:cursor-not-allowed"><M n="add" c="text-sm" />Add shift / absence</button>
+            {mayPlan && <button onClick={() => setAddSched(true)}
+              className="text-xs font-semibold text-primary flex items-center gap-1"><M n="add" c="text-sm" />Add shift / absence</button>}
           </div>
           {cmp && (
             <div className="grid grid-cols-3 divide-x divide-slate-100 border-b border-slate-100 text-center">

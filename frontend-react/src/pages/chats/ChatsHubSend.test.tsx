@@ -95,11 +95,15 @@ describe("New chat", () => {
     expect(ph).toMatch(/country code/i);
   });
 
-  it("is greyed with the reason for someone who can't reply to customers", async () => {
+  it("is hidden for someone who can't reply to customers", async () => {
     deny = new Set(["can_reply_customer"]);
     render(<ChatsHub />);
-    const b = await screen.findByRole("button", { name: "New chat" });
-    expect(b).toBeDisabled();
-    expect(b.getAttribute("title")).toMatch(/permission/);
+    await screen.findByRole("button", { name: "List" });
+    expect(screen.queryByRole("button", { name: "New chat" })).toBeNull();
+  });
+
+  it("is shown and enabled for someone who can reply to customers", async () => {
+    render(<ChatsHub />);
+    expect(await screen.findByRole("button", { name: "New chat" })).toBeEnabled();
   });
 });

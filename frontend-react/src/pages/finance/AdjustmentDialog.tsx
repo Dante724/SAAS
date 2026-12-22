@@ -1,19 +1,16 @@
 import { useRef, useState } from "react";
 import Button from "../../components/Button";
 import { Field, Input, Select } from "../../components/Field";
-import { needsPermission } from "../../components/permissionText";
 import { api, idempotencyKey } from "../../api/client";
 import Dialog from "../../components/Dialog";
 import { currencySymbol } from "../orders/types";
 
 /* Payroll calculation › an open row › "Add bonus or penalty": one manual bonus or penalty for the
-   month on screen (POST /payroll/adjustment). A type the role may not add stays in the list,
-   greyed, with the reason under it. When the server refuses (a month already confirmed or paid,
+   month on screen (POST /payroll/adjustment). A type the role may not add is left out of the
+   list (like Orderry). When the server refuses (a month already confirmed or paid,
    your own pay), its sentence shows here and the dialog stays open. */
 
 export type AdjustKind = "bonus" | "penalty";
-export const NO_BONUS = needsPermission("Create bonuses", "Adding a bonus");
-export const NO_PENALTY = needsPermission("Create penalties", "Adding a penalty");
 
 export default function AdjustmentDialog({ employeeId, name, month, mayBonus, mayPenalty, onDone, onClose }: {
   employeeId: string; name: string; month: string; mayBonus: boolean; mayPenalty: boolean;
@@ -45,7 +42,6 @@ export default function AdjustmentDialog({ employeeId, name, month, mayBonus, ma
   }
 
   const title = `Add a bonus or penalty for ${name}`;
-  const lock = !mayBonus ? NO_BONUS : !mayPenalty ? NO_PENALTY : null;
   return (
     <Dialog size="sm" title={title} onClose={onClose}
       footer={<>
@@ -53,10 +49,10 @@ export default function AdjustmentDialog({ employeeId, name, month, mayBonus, ma
         <Button onClick={onClose}>Cancel</Button>
       </>}>
         <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); void save(); }}>
-          <Field label="Type" htmlFor="pay-adjust-kind" hint={lock}>
+          <Field label="Type" htmlFor="pay-adjust-kind">
             <Select id="pay-adjust-kind" value={kind} onChange={(e) => setKind(e.target.value as AdjustKind)}>
-              <option value="bonus" disabled={!mayBonus}>Bonus</option>
-              <option value="penalty" disabled={!mayPenalty}>Penalty</option>
+              {mayBonus && <option value="bonus">Bonus</option>}
+              {mayPenalty && <option value="penalty">Penalty</option>}
             </Select>
           </Field>
           <Field label={`Amount (${currencySymbol()})`} htmlFor="pay-adjust-amount">

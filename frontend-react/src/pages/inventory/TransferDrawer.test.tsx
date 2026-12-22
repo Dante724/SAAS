@@ -114,11 +114,22 @@ describe("TransferDrawer", () => {
     expect(screen.getByText("Arrived can't be more than was sent.")).toBeInTheDocument();
   });
 
-  it("without inventory rights: Send is greyed (not hidden) with the reason written", async () => {
+  it("without inventory rights: Send isn't shown and there's no permission note", async () => {
     mayManage = false;
     render(<TransferDrawer id="t1" onClose={() => {}} onChanged={() => {}} />);
-    expect(await screen.findByRole("button", { name: "Send" })).toBeDisabled();
-    expect(screen.getByRole("note")).toHaveTextContent(/permission/i);
+    await screen.findByText("iPhone 13 screen");
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+    expect(screen.getAllByRole("button", { name: "Close" }).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("note")).toBeNull();
+  });
+
+  it("without inventory rights: an arriving transfer is read-only, no Receive and no count boxes", async () => {
+    mayManage = false; status = "in_transit";
+    render(<TransferDrawer id="t1" onClose={() => {}} onChanged={() => {}} />);
+    await screen.findByText("iPhone 13 screen");
+    expect(screen.queryByRole("button", { name: "Receive" })).toBeNull();
+    expect(screen.queryByLabelText("Arrived: iPhone 13 screen")).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: "SN-B" })).toBeNull();
   });
 
   it("a received transfer offers no action", async () => {

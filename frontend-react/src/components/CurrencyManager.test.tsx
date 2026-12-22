@@ -1,5 +1,6 @@
 // F10: changing currencies and rates needs "Manage currencies and rates" (can_manage_currencies).
-// Without it the controls are greyed, not hidden (owner rule); the rate history stays open.
+// Without it add, edit and delete are hidden, not greyed (owner rule 22 Dec 2026, like Orderry);
+// the rate history stays open.
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 
@@ -17,31 +18,24 @@ const LIST = { base: { code: "USD", symbol: "$", position: "before" },
 beforeEach(() => { perms.deny.clear(); get.mockReset(); get.mockResolvedValue(LIST); });
 
 describe("CurrencyManager", () => {
-  it("greys add, edit and delete without the right, and keeps the history open", async () => {
+  it("hides add, edit and delete without the right, and keeps the history open", async () => {
     perms.deny.add("can_manage_currencies");
     render(<CurrencyManager />);
     expect(await screen.findByText("VND")).toBeTruthy();
-    expect((screen.getByRole("button", { name: /Add currency/ }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole("button", { name: "Delete" }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByDisplayValue("₫") as HTMLInputElement).disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: /Add currency/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+    expect(screen.queryByDisplayValue("₫")).toBeNull();            // no greyed box: the value is plain text
+    expect(screen.getByText("₫")).toBeTruthy();
+    expect(screen.getByText("0.00003931")).toBeTruthy();
     expect((screen.getByRole("button", { name: "Rate history" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it("says why in visible text, not only a hover tooltip", async () => {
+  it("shows no permission note without the right", async () => {
     perms.deny.add("can_manage_currencies");
     render(<CurrencyManager />);
-    const note = await screen.findByRole("note");
-    expect(note.textContent).toBe("Changing currencies and rates needs the “Manage currencies and rates” permission. Ask the owner to add it to your role. You can still see each rate’s history.");
-  });
-
-  it("greyed symbol and rate inputs use the muted disabled look, not the white editable one", async () => {
-    perms.deny.add("can_manage_currencies");
-    render(<CurrencyManager />);
-    for (const el of [await screen.findByDisplayValue("₫"), screen.getByDisplayValue("0.00003931")]) {
-      expect(el.className).toMatch(/disabled:bg-slate-50/);
-      expect(el.className).toMatch(/disabled:opacity-50/);   // one disabled fade across the card
-      expect(el.className).toMatch(/disabled:cursor-not-allowed/);
-    }
+    expect(await screen.findByText("VND")).toBeTruthy();
+    expect(screen.queryByRole("note")).toBeNull();
+    expect(screen.queryByText(/permission/i)).toBeNull();
   });
 
   it("reads the rate line as one sentence with the home currency in it", async () => {

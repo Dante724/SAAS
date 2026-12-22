@@ -259,20 +259,21 @@ describe("CashPanel entry double-click", { timeout: 15000 }, () => {
 
 // QA 2026-12-13 P6: front desk saw a live "New cashbox" that then failed.
 describe("CashPanel new cashbox permission", { timeout: 15000 }, () => {
-  it("Cashbox is greyed with the reason when the role can't create accounts", async () => {
+  it("Cashbox is left out when the role can't create accounts (like Orderry)", async () => {
     denied = ["can_manage_accounts"];
     render(<CashPanel />);
-    const add = await screen.findByRole("button", { name: "Cashbox" }, LOAD) as HTMLButtonElement;
-    expect(add.disabled).toBe(true);
-    expect(add.title).toMatch(/“Create, edit and delete accounts” permission/);
+    await screen.findByRole("button", { name: /Income/ }, LOAD);
+    expect(screen.queryByRole("button", { name: "Cashbox" })).toBeNull();
+    expect(screen.queryByText(/Create, edit and delete accounts/)).toBeNull();
   });
 
-  it("New cashbox on the empty page is greyed with the reason too", async () => {
+  it("New cashbox on the empty page is left out too", async () => {
     denied = ["can_manage_accounts"]; accountItems = [];
     render(<CashPanel />);
-    const add = await screen.findByRole("button", { name: "New cashbox" }, LOAD) as HTMLButtonElement;
-    expect(add.disabled).toBe(true);
-    expect(screen.getByText(/“Create, edit and delete accounts” permission/)).toBeTruthy();
+    await screen.findByText("No cashboxes yet", undefined, LOAD);
+    expect(screen.queryByText("Add your first cashbox")).toBeNull();
+    expect(screen.queryByRole("button", { name: "New cashbox" })).toBeNull();
+    expect(screen.queryByText(/Create, edit and delete accounts/)).toBeNull();
   });
 
   it("with the permission, Cashbox opens the new cashbox form", async () => {

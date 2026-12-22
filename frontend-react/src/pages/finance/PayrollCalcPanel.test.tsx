@@ -148,25 +148,26 @@ describe("Payroll calculation panel", () => {
     expect(posts).toEqual([]);
   });
 
-  it("greys the action with the reason when the role can't add either", async () => {
+  it("leaves the action out when the role can't add either (like Orderry)", async () => {
     deny.add("can_create_bonuses"); deny.add("can_create_penalties");
     const u = userEvent.setup();
     renderPanel();
     await u.click(await screen.findByRole("button", { name: "Show breakdown for Ann" }));
-    const btn = await screen.findByRole("button", { name: "Add bonus or penalty" });
-    expect(btn).toBeDisabled();
-    expect(btn).toHaveAttribute("title", "Adding a bonus needs the “Create bonuses” permission; adding a penalty needs the “Create penalties” permission. Ask the owner to add them to your role.");
+    await screen.findByText("Bonuses and penalties");
+    expect(screen.queryByRole("button", { name: "Add bonus or penalty" })).toBeNull();
+    expect(screen.queryByText(/permission/)).toBeNull();
   });
 
-  it("offers only the type the role may add, and says why the other is off", async () => {
+  it("offers only the type the role may add, and leaves the other out", async () => {
     deny.add("can_create_bonuses");
     const u = userEvent.setup();
     renderPanel();
     await u.click(await screen.findByRole("button", { name: "Show breakdown for Ann" }));
     await u.click(await screen.findByRole("button", { name: "Add bonus or penalty" }));
     expect((screen.getByLabelText("Type") as HTMLSelectElement).value).toBe("penalty");
-    expect(screen.getByRole("option", { name: "Bonus" })).toBeDisabled();
-    expect(screen.getByText("Adding a bonus needs the “Create bonuses” permission. Ask the owner to add it to your role.")).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Penalty" })).toBeEnabled();
+    expect(screen.queryByRole("option", { name: "Bonus" })).toBeNull();
+    expect(screen.queryByText(/permission/)).toBeNull();
   });
 
   it("a double Enter sends one request, with one key", async () => {

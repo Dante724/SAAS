@@ -52,7 +52,8 @@ export default function InvoiceDrawer({ id, onClose, onChanged }: { id: string; 
   const voided = isVoid(inv.status);
   const due = round2(inv.balance_due || 0);
   const room = round2((inv.total || 0) - (inv.credited || 0));
-  const canEditMode = can("can_edit_invoices") && !voided && ((inv.status || "draft") === "draft" || can("can_edit_issued_invoices"));
+  // The display switch is left out for a role that may not edit this invoice (like Orderry); greyed only once it's cancelled.
+  const mayEditMode = can("can_edit_invoices") && ((inv.status || "draft") === "draft" || can("can_edit_issued_invoices"));
   const billTo = inv.payer?.name || inv.customer?.name;
   const late = daysLate(inv);
   const seeNotes = can("can_view_credit_notes");
@@ -84,13 +85,13 @@ export default function InvoiceDrawer({ id, onClose, onChanged }: { id: string; 
 
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-ink-primary">Statement</h3>
-          <div role="radiogroup" aria-label="Display on the invoice" className="inline-flex gap-0.5 rounded-lg bg-slate-100 p-0.5">
+          {mayEditMode && <div role="radiogroup" aria-label="Display on the invoice" className="inline-flex gap-0.5 rounded-lg bg-slate-100 p-0.5">
             {DISPLAY_MODES.map((m) => (
               <button key={m.key} role="radio" aria-checked={(inv.display_mode || "detailed") === m.key} title={m.hint}
-                disabled={!canEditMode || modeBusy} onClick={() => setMode(m.key)}
+                disabled={voided || modeBusy} onClick={() => setMode(m.key)}
                 className={`px-2.5 py-1 rounded-md text-xs font-semibold disabled:cursor-not-allowed ${(inv.display_mode || "detailed") === m.key ? "bg-white text-ink-primary shadow-sm" : "text-ink-tertiary hover:text-ink-primary"}`}>{m.label}</button>
             ))}
-          </div>
+          </div>}
         </div>
 
         <section aria-label="Balance due" className="-mt-1 rounded-2xl border border-slate-200 overflow-hidden">

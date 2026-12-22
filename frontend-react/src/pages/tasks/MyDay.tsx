@@ -296,15 +296,17 @@ export default function MyDay({ meId, emps, isManager, person, onPerson, onOpen,
         <Tabs look="segmented" label="Which days" value={view} onChange={setView} tabs={tabs} className="!p-0.5" itemClassName="!h-8" />
         {shopDate && <p className="hidden xl:block text-xs text-ink-tertiary">{person === "all" ? "Everyone · " : person !== "me" ? `${nameOfPerson} · ` : ""}{shopDate}</p>}
         <div className="flex items-center gap-2 w-full sm:w-auto sm:ml-auto">
-          {/* Staff see every choice; the ones that need a manager are greyed, never hidden. */}
+          {/* Everyone and other people's lists are for managers only; staff don't see them. */}
           <TeklySelect value={person} onChange={(e) => onPerson(e.target.value)} aria-label="Whose tasks"
             className="glass-input h-9 py-2 px-3 text-xs rounded-xl min-w-[136px] sm:min-w-[150px]">
             <option value="me">Me</option>
-            <option value="all" disabled={!isManager}>{isManager ? "Everyone" : "Everyone (managers only)"}</option>
+            {isManager && <option value="all">Everyone</option>}
             <option value="pool">Up for grabs</option>
-            <optgroup label={isManager ? "People" : "People (managers only)"}>
-              {people.map((e) => <option key={e.id} value={e.id} disabled={!isManager}>{e.name}</option>)}
-            </optgroup>
+            {isManager && people.length > 0 && (
+              <optgroup label="People">
+                {people.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
+              </optgroup>
+            )}
           </TeklySelect>
           <div className="relative flex-1 sm:w-64 sm:flex-none">
             <M n="search" c="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-tertiary text-sm pointer-events-none" />
@@ -719,7 +721,7 @@ function QuickAdd({ today, tz, tzFailed, meId, emps, target, mayAssign, onAdd, f
         <span className="hidden sm:block w-px h-5 bg-slate-200" aria-hidden="true" />
         <div ref={whoBox} className="relative">
           <Tabs look="chips" label="Who" value={who} onChange={chooseWho} className="!gap-1.5"
-            tabs={[{ id: "me", label: target.label }, { id: "others", label: otherName ? otherName.split(/\s+/)[0] : "Others", disabled: !mayAssign, title: mayAssign ? undefined : "Only managers can give tasks to other people" }]} />
+            tabs={[{ id: "me", label: target.label }, ...(mayAssign ? [{ id: "others" as const, label: otherName ? otherName.split(/\s+/)[0] : "Others" }] : [])]} />
           <ChipPanel open={who === "others" && otherOpen} box={whoBox} label="Choose a person" onClose={() => setOtherOpen(false)}>
             <TeklySelect value={other} onChange={(e) => { setOther(e.target.value); if (e.target.value) setOtherOpen(false); }} aria-label="Who it's for" className="glass-input w-full h-9 py-2 px-3 text-sm rounded-xl">
               <option value="">Choose a person…</option>
@@ -727,7 +729,6 @@ function QuickAdd({ today, tz, tzFailed, meId, emps, target, mayAssign, onAdd, f
             </TeklySelect>
           </ChipPanel>
         </div>
-        {!mayAssign && <span className="text-xs text-ink-tertiary">Only managers can give tasks to others.</span>}
         <span className="hidden sm:block w-px h-5 bg-slate-200" aria-hidden="true" />
         {/* Priority: one small chip (Normal by default), tinted like the row's badge once raised. */}
         <div className="relative">

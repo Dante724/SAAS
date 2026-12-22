@@ -183,13 +183,13 @@ describe("FinanceHub payroll", () => {
     await vi.waitFor(() => expect(posts).toEqual(["/api/payroll/runs/r1/accrue"]));
   });
 
-  it("Confirm pay is greyed with a reason when the role can't confirm pay", async () => {
+  it("Confirm pay and Discard are left out when the role can't confirm pay (like Orderry)", async () => {
     runStatus = "draft"; canAccrue = false;
     renderPayroll();
-    const accrue = await screen.findByRole("button", { name: "Confirm pay" }) as HTMLButtonElement;
-    expect(accrue.disabled).toBe(true);
-    expect(accrue.title).toMatch(/“Confirm pay” permission/);
-    expect((screen.getByRole("button", { name: "Discard" }) as HTMLButtonElement).disabled).toBe(true);
+    await screen.findByText("Asha");
+    expect(screen.queryByRole("button", { name: "Confirm pay" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Discard" })).toBeNull();
+    expect(screen.queryByText(/“Confirm pay” permission/)).toBeNull();
   });
 
   it("a draft for the month still running can't be confirmed yet, and says why", async () => {
@@ -354,12 +354,12 @@ describe("FinanceHub payroll", () => {
   });
 
   // The server runs, confirms and discards payroll only with Manage payroll: Confirm pay alone can't.
-  it("Confirm pay without Manage payroll greys Run payroll, Confirm pay and Discard, with the reason", async () => {
+  it("Confirm pay without Manage payroll leaves out Run payroll, Confirm pay and Discard", async () => {
     canManage = false; runStatus = "draft";
     render(<MemoryRouter><FinanceHub initialTab="payroll" /></MemoryRouter>);
-    expect(await screen.findByRole("button", { name: "Discard" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Discard" })).toHaveAttribute("title", expect.stringMatching(/Manage payroll/));
-    expect(screen.getByRole("button", { name: "Confirm pay" })).toBeDisabled();
+    await screen.findByText("Asha");
+    expect(screen.queryByRole("button", { name: "Discard" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Confirm pay" })).toBeNull();
     expect(screen.queryByRole("button", { name: /Run payroll/ })).toBeNull();
   });
 });

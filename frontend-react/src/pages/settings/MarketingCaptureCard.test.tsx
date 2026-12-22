@@ -50,12 +50,17 @@ describe("MarketingCaptureCard", () => {
     expect(puts[0].tracking_numbers).toEqual([{ number: "+15550001111", source: "Yelp", campaign: null }, { number: "+15550002222", source: "Referral" }]);
   });
 
-  it("is greyed with the reason for people without Manage settings", async () => {
+  it("is hidden for people without Manage settings, with no permission note", async () => {
     perms.manage = false;
+    const { container } = render(<MarketingCaptureCard />);
+    expect(container).toBeEmptyDOMElement();
+    expect(screen.queryByText(/Needs the Manage settings right/)).toBeNull();
+    expect(screen.queryByRole("switch", { name: "Show medium" })).toBeNull();
+  });
+
+  it("is open to people with Manage settings", async () => {
     render(<MarketingCaptureCard />);
-    expect(await screen.findByText(/Needs the Manage settings right/)).toBeInTheDocument();
-    expect(screen.getByRole("switch", { name: "Show medium" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "+ Add number" })).toBeDisabled();
-    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(await screen.findByRole("switch", { name: "Show medium" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "+ Add number" })).toBeEnabled();
   });
 });

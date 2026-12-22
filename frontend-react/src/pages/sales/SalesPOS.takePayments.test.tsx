@@ -1,5 +1,6 @@
 // QA 17 Dec 2026 (H1/H2): taking the money at the till is "Take payments", as on jobs. A role
-// without it never asks for the cashboxes, is told why, and can still save the sale unpaid.
+// without it never asks for the cashboxes, sees no cashbox picker (owner rule 22 Dec 2026, like
+// Orderry: hide, don't explain), and can still save the sale unpaid.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 
@@ -29,10 +30,13 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); });
 
 describe("SalesPOS without Take payments", () => {
-  it("doesn't load the cashboxes and says who takes the payment", async () => {
+  it("doesn't load the cashboxes, hides the picker and saves the sale instead of charging", async () => {
     who.denied = ["can_take_payments", "can_view_finance"];
     render(<SalesPOS />);
-    expect(await screen.findByTestId("no-take")).toHaveTextContent("Take payments");
+    expect(await screen.findByRole("button", { name: "Save sale" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Take payment into")).toBeNull();
+    expect(screen.queryByText(/permission|Take payments/)).toBeNull();
+    expect(screen.queryByTestId("no-take")).toBeNull();
     expect(screen.queryByText(/no cash drawer set up/i)).toBeNull();
     expect(gets).not.toContain("/api/cash/accounts");
   });
@@ -41,7 +45,7 @@ describe("SalesPOS without Take payments", () => {
     who.denied = ["can_take_payments"];
     render(<SalesPOS />);
     await waitFor(() => expect(gets).toContain("/api/cash/accounts"));
-    expect(await screen.findByTestId("no-take")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Take payment into")).toBeNull();
     expect(screen.queryByRole("option", { name: "Main Cash Drawer" })).toBeNull();
   });
 
@@ -50,7 +54,7 @@ describe("SalesPOS without Take payments", () => {
     render(<SalesPOS />);
     await waitFor(() => expect(gets).toContain("/api/cash/accounts"));
     expect(await screen.findByRole("option", { name: "Main Cash Drawer" })).toBeInTheDocument();
-    expect(screen.queryByTestId("no-take")).toBeNull();
+    expect(screen.getByRole("button", { name: /^Charge/ })).toBeInTheDocument();
     // a sale is in rupees: the USD till is never offered, so it can't be the default either
     expect(screen.queryByRole("option", { name: "Dollar till" })).toBeNull();
     expect((screen.getByLabelText("Take payment into") as HTMLSelectElement).value).toBe("a1");

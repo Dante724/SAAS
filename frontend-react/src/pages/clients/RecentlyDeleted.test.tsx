@@ -57,6 +57,15 @@ describe("Contacts › delete with Undo", () => {
     expect(screen.queryByTestId("deleted-banner")).toBeNull();
   });
 
+  it("the row menu has no Delete for a role without the delete right", async () => {
+    perms.deny = new Set(["can_delete_clients"]);
+    render(<MemoryRouter><ClientsHub /></MemoryRouter>);
+    await screen.findByText("Ada");
+    await userEvent.click(screen.getByRole("button", { name: /More actions for Ada/ }));
+    expect(await screen.findByRole("menuitem", { name: /Open/ })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /Delete/ })).toBeNull();
+  });
+
   it("words the message for one or many", () => {
     expect(deletedText(["Ada"])).toBe("Deleted Ada.");
     expect(deletedText(["Ada", "Bea"])).toBe("Deleted 2 contacts.");
@@ -81,12 +90,11 @@ describe("Contacts › Recently deleted", () => {
     expect(await screen.findByText(/Restored Zoe Old/)).toBeTruthy();
   });
 
-  it("without the delete right the view opens and says why it is empty", async () => {
+  it("without the delete right the Recently deleted button is not shown", async () => {
     perms.deny = new Set(["can_delete_clients"]);
     render(<MemoryRouter><ClientsHub /></MemoryRouter>);
     await screen.findByText("Ada");
-    await userEvent.click(screen.getByRole("button", { name: /Recently deleted/ }));
-    expect((await screen.findByTestId("deleted-denied")).textContent).toContain("Delete and merge contacts");
+    expect(screen.queryByRole("button", { name: /Recently deleted/ })).toBeNull();
     expect(calls.some((c) => c.url.includes("/clients/recently-deleted"))).toBe(false);
   });
 });

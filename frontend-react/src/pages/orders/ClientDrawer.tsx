@@ -33,24 +33,13 @@ import { MembershipDrawer } from "../memberships/MembershipsView";
 import { laborText } from "../../lib/labor";
 import { Badge } from "../../components/Card";
 import { theadRowClass } from "../../components/Table";
-import LockNote from "../../components/LockNote";
-import { needsPermission } from "../../components/permissionText";
 import GiftCardsSection from "./GiftCardsSection";
 import { changedFields, loadedClientFields } from "../../lib/changedFields";
 
 const BASE_TABS = ["Info", "Devices", "Work orders", "Purchases", "Loyalty", "Communications"];
 const COMMS_TAB = 5;
-const CHATS_PERM = "See customer chats";
-const NO_CHATS = needsPermission(CHATS_PERM, "Communications");
-const DELETE_PERM = "Delete and merge contacts";
-const INFO_PERM = "View the contact info";
-const EDIT_PERM = "Create and edit contacts";
-const NO_EDIT = needsPermission(EDIT_PERM, "Editing this customer");
-const NO_INFO = needsPermission(INFO_PERM, "Seeing this customer's details");
-const NO_PORTAL = needsPermission(INFO_PERM, "Copy portal link");
 const LABEL = "text-xs font-medium text-ink-secondary";
 const INPUT = "glass-input rounded-xl px-3 py-2 text-sm";
-const OFF = "disabled:opacity-60 disabled:cursor-not-allowed";
 const GHOST = "h-9 px-3.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-ink-secondary hover:bg-slate-50 disabled:opacity-50 inline-flex items-center gap-1.5";
 const CHANNELS: [string, string][] = [["email", "Email"], ["sms", "SMS"], ["whatsapp", "WhatsApp"], ["facebook", "Facebook"], ["instagram", "Instagram"], ["call", "Call"]];
 const channelLabel = (k?: string) => CHANNELS.find(([c]) => c === k)?.[1] || (k ? humanize(k) : "Other");
@@ -64,12 +53,11 @@ type Client = { id?: string; name?: string; phone?: string; email?: string; addr
   devices?: { id: string; brand?: string; model?: string; serial?: string; imei?: string }[] };
 
 // A read-only value: plain label and text, so it doesn't look like a field you can type in.
-// `hidden`: the role can't see it (not "Not set", which would claim it is empty).
-function F({ l, v, hidden }: { l: string; v: string; hidden?: boolean }) {
+// What the role can't see isn't drawn at all (22 Dec 2026, like Orderry).
+function F({ l, v }: { l: string; v: string }) {
   return (
     <div><div className={`${LABEL} mb-1`}>{l}</div>
-      {hidden ? <div className="text-sm text-ink-tertiary inline-flex items-center gap-1"><M n="lock" c="text-sm" />Hidden</div>
-        : v ? <div className="text-sm font-semibold text-ink-primary whitespace-pre-wrap break-words">{v}</div>
+      {v ? <div className="text-sm font-semibold text-ink-primary whitespace-pre-wrap break-words">{v}</div>
         : <div className="text-sm text-ink-tertiary">Not set</div>}</div>
   );
 }
@@ -216,22 +204,19 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
             tabs={(isSupplier ? [...BASE_TABS, "Supplier"] : BASE_TABS).map((t, i) => ({
               id: String(i), label: t,
               count: i === 1 && c.devices ? c.devices.length : i === 2 && c.order_count != null ? c.order_count : null,
-              // F14: the customer's messages need "See customer chats"; greyed with the reason, not hidden
-              ...(i === COMMS_TAB && !can("can_view_chats") ? { disabled: true, title: NO_CHATS } : {}),
-            }))} />
-          {/* The greyed tab can't be opened, so its reason sits under the tab row in plain sight. */}
-          {!can("can_view_chats") && <LockNote testId="comms-denied" className="mt-2 mb-3 !py-1.5">{NO_CHATS}</LockNote>}
+            // F14: the customer's messages need "See customer chats"; without it the tab is left out
+            // (22 Dec 2026, like Orderry). Ids stay the tab's index, so the others don't shift.
+            })).filter((t) => t.id !== String(COMMS_TAB) || can("can_view_chats"))} />
         </header>}
       footer={<>
           <button onClick={save} disabled={busy || !base} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Save"}</button>
           <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
-          {/* Without "Delete and merge clients" (the server's DELETE /clients/{id} needs it) the
-              button stays, greyed, with the reason underneath (owner rule: grey, don't hide). */}
-          <div className="ml-auto flex flex-col items-end gap-0.5">
-            <button onClick={removeClient} disabled={busy || !mayDelete} title={mayDelete ? undefined : needsPermission(DELETE_PERM)}
+          {/* Without "Delete and merge contacts" (the server's DELETE /clients/{id} needs it) the
+              button is left out (22 Dec 2026, like Orderry). */}
+          {mayDelete && <div className="ml-auto flex flex-col items-end gap-0.5">
+            <button onClick={removeClient} disabled={busy}
               className="h-9 px-3 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 disabled:text-ink-disabled disabled:cursor-not-allowed disabled:hover:bg-transparent">{isSupplier ? "Delete contact" : "Delete customer"}</button>
-            {!mayDelete && <span data-testid="delete-denied" className="text-xs text-ink-tertiary text-right">{needsPermission(DELETE_PERM)}</span>}
-          </div>
+          </div>}
       </>}>
         <div className="min-h-full p-6 bg-canvas space-y-4">
           {tab === 0 ? (
@@ -252,14 +237,13 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
                 </div>
               </div>
               <div className={`${sectionCard} p-4 space-y-3`}>
-                <div><span className={LABEL}>Account balance</span>
-                  {infoHidden ? <LockNote testId="client-info-denied" className="mt-1">{NO_INFO}</LockNote>
-                    : <div className="text-xl font-bold tabular-nums text-ink-primary">{money(balanceView(bal).amount)} <span className={`text-xs font-bold ${balanceView(bal).className}`}>({balanceView(bal).label})</span></div>}</div>
+                {!infoHidden && <div><span className={LABEL}>Account balance</span>
+                  <div className="text-xl font-bold tabular-nums text-ink-primary">{money(balanceView(bal).amount)} <span className={`text-xs font-bold ${balanceView(bal).className}`}>({balanceView(bal).label})</span></div></div>}
                 <div className="flex flex-wrap items-center gap-2">
                   {can("can_create_tickets") && <button onClick={() => setNewWO("order")} className={GHOST}><M n="add" c="text-sm" />New work order</button>}
                   {can("can_create_estimates") && <button onClick={() => setNewWO("estimate")} className={GHOST}><M n="request_quote" c="text-sm" />New estimate</button>}
-                  <button onClick={copyPortalLink} disabled={busy || !can("can_view_client_info")} title={can("can_view_client_info") ? "The customer sees their jobs, estimates and invoices without signing in" : NO_PORTAL}
-                    className={GHOST}><M n="link" c="text-sm" />Copy portal link</button>
+                  {can("can_view_client_info") && <button onClick={copyPortalLink} disabled={busy} title="The customer sees their jobs, estimates and invoices without signing in"
+                    className={GHOST}><M n="link" c="text-sm" />Copy portal link</button>}
                   {!can("can_make_client_payments") || infoHidden ? null : creditOpen ? (
                     <div className="flex items-center gap-2">
                       <input autoFocus aria-label="Credit amount" value={creditVal} onChange={(e) => setCreditVal(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") addCredit(); if (e.key === "Escape") { e.stopPropagation(); setCreditOpen(false); setCreditVal(""); } }} inputMode="decimal" placeholder="Amount" className="w-28 glass-input rounded-xl px-3 py-2 text-sm tabular-nums" />
@@ -271,54 +255,53 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
                   )}
                 </div>
               </div>
-              {/* Name always comes first and is required; the edit right greys these with the reason. */}
-              {!canEdit && <LockNote testId="edit-denied">{NO_EDIT}</LockNote>}
-              <label className="block"><span className={`${LABEL} block mb-1`}>Name <span className="text-rose-500">*</span></span>
-                <input value={info.name} disabled={!canEdit} onChange={(e) => setInfo({ ...info, name: e.target.value })} className={`${INPUT} w-full ${OFF}`} /></label>
+              {/* Name always comes first and is required. Without the edit right these show as plain
+                  read-only values, not greyed fields (22 Dec 2026, like Orderry). */}
+              {canEdit ? <label className="block"><span className={`${LABEL} block mb-1`}>Name <span className="text-rose-500">*</span></span>
+                <input value={info.name} onChange={(e) => setInfo({ ...info, name: e.target.value })} className={`${INPUT} w-full`} /></label>
+                : <F l="Name" v={info.name} />}
               {/* Built-in and custom fields in the order set in Settings → Forms → Customize. */}
-              <LayoutFields layout={layout} blocks={{
-                phone: { half: true, el: infoHidden ? <F l="Phone number" v="" hidden />
+              {/* Without "View the contact info" the contact details and custom fields are left out. */}
+              <LayoutFields layout={infoHidden && layout ? layout.filter((i) => i.kind !== "custom") : layout} blocks={{
+                phone: infoHidden ? null : { half: true, el: !canEdit ? <F l="Phone number" v={info.phone} />
                   : <label className="block"><span className={`${LABEL} block mb-1`}>Phone number{reqStar(layout, "phone")}</span>
-                    <input type="tel" value={info.phone} disabled={!canEdit} onChange={(e) => setInfo({ ...info, phone: e.target.value })} className={`${INPUT} w-full tabular-nums ${OFF}`} /></label> },
-                email: { half: true, el: infoHidden ? <F l="Email address" v="" hidden />
+                    <input type="tel" value={info.phone} onChange={(e) => setInfo({ ...info, phone: e.target.value })} className={`${INPUT} w-full tabular-nums`} /></label> },
+                email: infoHidden ? null : { half: true, el: !canEdit ? <F l="Email address" v={info.email} />
                   : <label className="block"><span className={`${LABEL} block mb-1`}>Email address{reqStar(layout, "email")}</span>
-                    <input type="email" value={info.email} disabled={!canEdit} onChange={(e) => setInfo({ ...info, email: e.target.value })} className={`${INPUT} w-full ${OFF}`} /></label> },
+                    <input type="email" value={info.email} onChange={(e) => setInfo({ ...info, email: e.target.value })} className={`${INPUT} w-full`} /></label> },
                 // P3-09: one compact field; a change is a logged correction (saved on its own)
                 source: { half: true, el: <SourceField entity="client" id={clientId} firstRight="can_create_clients" label={<>Lead source{reqStar(layout, "source")}</>}
                   value={(c as any).marketing || { source: source || null, campaign: null, medium: null }} onSaved={(m) => setSource(m.source || "")} /> },
                 loyalty_tier: { half: true, el: <F l="Loyalty tier" v={c.loyalty_tier || ""} /> },
-                discount_card: { half: true, el: <F l="Discount card or member ID" v={c.discount_card || ""} hidden={infoHidden} /> },
-                // Greyed (a disabled fieldset) when the role can't see them; a save never sends them then.
-                address: { el: infoHidden ? <F l="Address" v="" hidden />
-                  : <AddressFields value={addr} onChange={setAddr} legacy={c.address} idPrefix="cd-addr" /> },
-                notes: { el: infoHidden ? <F l="Notes" v="" hidden />
+                discount_card: infoHidden ? null : { half: true, el: <F l="Discount card or member ID" v={c.discount_card || ""} /> },
+                // Left out when the role can't see them; a save never sends them then.
+                address: infoHidden ? null : { el: <AddressFields value={addr} onChange={setAddr} legacy={c.address} idPrefix="cd-addr" /> },
+                notes: infoHidden ? null : { el: !canEdit ? <F l="Notes" v={info.notes} />
                   : <label className="block"><span className={`${LABEL} block mb-1`}>Notes{reqStar(layout, "notes")}</span>
-                    <textarea value={info.notes} disabled={!canEdit} onChange={(e) => setInfo({ ...info, notes: e.target.value })} rows={3} className={`${INPUT} w-full resize-y ${OFF}`} /></label> },
-              }} custom={(ids) => <fieldset disabled={infoHidden} className="contents disabled:opacity-60"><CustomFields entity="client" only={ids} bare={!!ids} value={cd} onChange={setCd} creating={false} inputSize="sm" /></fieldset>} />
+                    <textarea value={info.notes} onChange={(e) => setInfo({ ...info, notes: e.target.value })} rows={3} className={`${INPUT} w-full resize-y`} /></label> },
+              }} custom={(ids) => infoHidden ? null : <CustomFields entity="client" only={ids} bare={!!ids} value={cd} onChange={setCd} creating={false} inputSize="sm" />} />
               <div className={`${sectionCard} p-4`}><TeamNotes clientId={clientId} /></div>
               <div className="grid grid-cols-2 gap-3">
                 <F l="Orders" v={String(c.order_count ?? 0)} />
                 {c.currency_code && <F l="Billing currency" v={c.currency_code} />}
               </div>
-              <div className={`${sectionCard} p-4 space-y-2.5`}>
+              {!infoHidden && <div className={`${sectionCard} p-4 space-y-2.5`}>
                 <div><div className="text-sm font-semibold text-ink-primary">Billing details</div><p className="text-xs text-ink-tertiary mt-0.5">Printed on this customer's invoices.</p></div>
-                {infoHidden && <LockNote testId="client-info-denied">{NO_INFO}</LockNote>}
                 <div className="grid grid-cols-2 gap-2.5">
                   <label className="block"><span className={`${LABEL} block mb-1`}>Tax ID</span>
-                    <input value={biz.tax_id} disabled={infoHidden} onChange={(e) => setBiz({ ...biz, tax_id: e.target.value })} className={`${INPUT} w-full disabled:opacity-60 disabled:cursor-not-allowed`} /></label>
+                    <input value={biz.tax_id} onChange={(e) => setBiz({ ...biz, tax_id: e.target.value })} className={`${INPUT} w-full disabled:opacity-60 disabled:cursor-not-allowed`} /></label>
                   <label className="block"><span className={`${LABEL} block mb-1`}>Registration number</span>
-                    <input value={biz.reg_no} disabled={infoHidden} onChange={(e) => setBiz({ ...biz, reg_no: e.target.value })} className={`${INPUT} w-full disabled:opacity-60 disabled:cursor-not-allowed`} /></label>
+                    <input value={biz.reg_no} onChange={(e) => setBiz({ ...biz, reg_no: e.target.value })} className={`${INPUT} w-full disabled:opacity-60 disabled:cursor-not-allowed`} /></label>
                 </div>
                 <label className="block"><span className={`${LABEL} block mb-1`}>Billing address, if different</span>
-                  <input value={biz.billing_address} disabled={infoHidden} onChange={(e) => setBiz({ ...biz, billing_address: e.target.value })} className={`${INPUT} w-full disabled:opacity-60 disabled:cursor-not-allowed`} /></label>
+                  <input value={biz.billing_address} onChange={(e) => setBiz({ ...biz, billing_address: e.target.value })} className={`${INPUT} w-full disabled:opacity-60 disabled:cursor-not-allowed`} /></label>
                 <div className="flex items-center gap-2">
                   <span className={`${LABEL} whitespace-nowrap`}>Birthday</span>
-                  <DateField mode="date" label="Birthday" value={biz.birthday || ""} disabled={infoHidden} onChange={(v) => setBiz({ ...biz, birthday: v })} />
+                  <DateField mode="date" label="Birthday" value={biz.birthday || ""} onChange={(v) => setBiz({ ...biz, birthday: v })} />
                   <span className="text-xs text-ink-tertiary">Used for birthday messages</span>
                 </div>
-              </div>
-              {infoHidden ? <div className={`${sectionCard} p-4 space-y-2`}><div className="text-sm font-semibold text-ink-primary">Discounts</div><LockNote testId="client-info-denied">{NO_INFO}</LockNote></div>
-                : <DiscountMatrix disc={disc} onChange={setDisc} />}
+              </div>}
+              {!infoHidden && <DiscountMatrix disc={disc} onChange={setDisc} />}
               <GdprCard clientId={clientId} onErased={onClose} />
             </>
           ) : tab === 1 ? (
@@ -330,8 +313,8 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
           ) : tab === 4 ? (
             <><LoyaltyTab clientId={clientId} /><ClientCreditNotes clientId={clientId} /></>
           ) : tab === COMMS_TAB ? (
-            // Reachable only if the tab was opened before the role finished loading.
-            can("can_view_chats") ? <CommsTab clientId={clientId} /> : <div className={`${sectionCard} text-sm text-ink-tertiary p-6 text-center`}>{NO_CHATS}</div>
+            // Reachable only if the tab was opened before the role finished loading: then nothing shows.
+            can("can_view_chats") ? <CommsTab clientId={clientId} /> : null
           ) : c.supplier?.id ? (
             <SupplierPanel supplierId={c.supplier.id} onSaved={reload} />
           ) : (
@@ -471,17 +454,16 @@ function LoyaltyTab({ clientId }: { clientId: string }) {
             ? <><div className="text-lg font-bold tabular-nums text-ink-primary">{Math.round(loy.points || 0)}</div><div className="text-xs text-ink-tertiary">{`${Math.round(loy.lifetime_points || 0)} lifetime · ${loy.tier || "Standard"}`}</div></>
             : <div className="text-sm text-ink-tertiary mt-1">Loyalty isn't set up for this shop.</div>}
         </div>
-        <div className={`${sectionCard} p-3 flex flex-col`}><div className={LABEL}>Account balance</div>
-          {bal.hidden ? <LockNote testId="client-info-denied" className="mt-1">{NO_INFO}</LockNote>
-            : <div className="text-lg font-bold tabular-nums text-ink-primary">{money(bv.amount, sym)} <span className={`text-xs font-bold ${bv.className}`}>({bv.label})</span></div>}
-          {canCredit && !bal.hidden && (creditOpen ? (
+        {!bal.hidden && <div className={`${sectionCard} p-3 flex flex-col`}><div className={LABEL}>Account balance</div>
+          <div className="text-lg font-bold tabular-nums text-ink-primary">{money(bv.amount, sym)} <span className={`text-xs font-bold ${bv.className}`}>({bv.label})</span></div>
+          {canCredit && (creditOpen ? (
             <div className="mt-2 flex items-center gap-1.5">
               <input autoFocus value={creditVal} onChange={(e) => setCreditVal(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") addCredit(); if (e.key === "Escape") { e.stopPropagation(); setCreditOpen(false); setCreditVal(""); } }} inputMode="decimal" placeholder="Amount" aria-label="Credit amount" className={`w-24 ${INPUT} tabular-nums`} />
               <button onClick={addCredit} disabled={busy} className={PRIMARY}>Add</button>
               <button onClick={() => { setCreditOpen(false); setCreditVal(""); }} className="h-9 px-3 rounded-xl text-xs font-semibold text-ink-tertiary hover:text-ink-primary">Cancel</button>
             </div>
           ) : (<button onClick={() => setCreditOpen(true)} disabled={busy} className="mt-2 self-start text-xs font-semibold text-primary hover:underline">Add credit</button>))}
-        </div>
+        </div>}
       </div>
       <Section title="Coupons" meta={coupons.length || undefined} actions={canCoupon ? (couponOpen ? (
         <>

@@ -26,12 +26,9 @@ import { clickableRow } from "../../lib/clickable";
 import ImportDrawer from "../../components/ImportDrawer";
 import { buttonClass } from "../../components/Button";
 import { theadRowClass } from "../../components/Table";
-import LockNote from "../../components/LockNote";
-import { needsPermission, needsPermissions, needsPermissionShort } from "../../components/permissionText";
 import RecentlyDeletedDrawer from "./RecentlyDeletedDrawer";
 
 type BulkDeleteOut = { deleted: string[]; skipped: { id: string; name?: string | null; reason: string; message?: string }[] };
-const EXPORT_PERM = "Export the contact list", DELETE_PERM = "Delete and merge contacts";
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const andList = (xs: string[]) => xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`;
@@ -59,13 +56,6 @@ export function bulkDeleteReport(r: BulkDeleteOut): string {
   }
   if (other) out.push(`${other} couldn't be deleted (already gone or not yours).`);
   return out.join(" ");
-}
-/* One visible reason under the bulk bar for whatever is greyed in it. */
-export function bulkLockText(canExport: boolean, canDelete: boolean): string {
-  return needsPermissions([
-    ...(canExport ? [] : [{ name: EXPORT_PERM, what: ["Export"] }]),
-    ...(canDelete ? [] : [{ name: DELETE_PERM, what: ["Merge", "Delete"] }]),
-  ]);
 }
 export const bulkDeleteTitle = (n: number) => `Delete ${plural(n, "contact")}?`;
 export const BULK_DELETE_BODY = `You can restore them from Recently deleted for 30 days. Contacts with ${KEPT_WHY} are kept.`;
@@ -260,7 +250,7 @@ export default function ClientsHub() {
                 </div>
               : <a href="/catalog?tab=plans" className={`${btnGhost} bg-white`}><M n="workspace_premium" c="text-sm" />Manage plans</a>}
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-              {tab === "clients" && <button onClick={() => setShowDeleted(true)} className={`${btnGhost} bg-white`} title={canDelete ? "Contacts deleted in the last 30 days" : needsPermission(DELETE_PERM)}><M n={canDelete ? "history" : "lock"} c="text-sm" />Recently deleted</button>}
+              {tab === "clients" && canDelete && <button onClick={() => setShowDeleted(true)} className={`${btnGhost} bg-white`} title="Contacts deleted in the last 30 days"><M n="history" c="text-sm" />Recently deleted</button>}
               {tab === "clients" && <TagFilterChip value={tagId} onChange={(id) => { setTagId(id); clearSel(); }} />}
               <div className="relative w-full sm:w-72"><M n="search" c="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-tertiary text-sm pointer-events-none" /><input value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search contacts" className="glass-input w-full h-9 rounded-xl pl-8 pr-3 py-2 text-sm text-ink-primary" placeholder="Search name, phone or email…" /></div>
             </div>
@@ -300,14 +290,11 @@ export default function ClientsHub() {
             <div className="bg-primary/5 rounded-2xl border border-primary/30 shadow-clay-sm px-4 py-2.5 flex flex-wrap items-center gap-2 text-xs font-semibold">
               <span className="text-primary mr-1">{sel.size} selected</span>
               <button onClick={() => { setPrintIds(null); setPrintDlg(true); }} disabled={bulkBusy} className={btnGhost}><M n="print" c="text-sm" />Print</button>
-              <button onClick={bulkExport} disabled={bulkBusy || !canExport} title={canExport ? undefined : needsPermission(EXPORT_PERM)} className={btnGhost}><M n="download" c="text-sm" />Export</button>
-              <button onClick={bulkMerge} disabled={bulkBusy || sel.size < 2 || !canDelete} title={canDelete ? undefined : needsPermission(DELETE_PERM)} className={btnGhost}><M n="merge" c="text-sm" />Merge</button>
-              <button onClick={bulkDelete} disabled={bulkBusy || !canDelete} title={canDelete ? undefined : needsPermission(DELETE_PERM)} className={btnDanger}><M n="delete" c="text-sm" />Delete</button>
+              {canExport && <button onClick={bulkExport} disabled={bulkBusy} className={btnGhost}><M n="download" c="text-sm" />Export</button>}
+              {canDelete && <button onClick={bulkMerge} disabled={bulkBusy || sel.size < 2} className={btnGhost}><M n="merge" c="text-sm" />Merge</button>}
+              {canDelete && <button onClick={bulkDelete} disabled={bulkBusy} className={btnDanger}><M n="delete" c="text-sm" />Delete</button>}
               <button aria-label="Close" onClick={clearSel} className="ml-auto h-9 w-9 grid place-items-center rounded-xl hover:bg-slate-200/60 text-ink-tertiary"><M n="close" c="text-sm" /></button>
             </div>
-          )}
-          {tab === "clients" && sel.size > 0 && (!canExport || !canDelete) && (
-            <LockNote testId="clients-bulk-denied">{bulkLockText(canExport, canDelete)}</LockNote>
           )}
 
           {tab === "clients" && (
@@ -346,7 +333,7 @@ export default function ClientsHub() {
                         <MoreMenu label={`More actions for ${c.name || "contact"}`} items={[
                           { label: "Open", icon: "open_in_new", onClick: () => setOpenClient(c.id) },
                           { label: "Print label", icon: "print", onClick: () => { setPrintIds([c.id]); setPrintDlg(true); } },
-                          { label: "Delete", icon: "delete", danger: true, onClick: () => deleteOne(c), disabled: !canDelete, title: canDelete ? undefined : needsPermission(DELETE_PERM), note: canDelete ? undefined : needsPermissionShort(DELETE_PERM) },
+                          ...(canDelete ? [{ label: "Delete", icon: "delete", danger: true, onClick: () => deleteOne(c) }] : []),
                         ]} />
                       </td>
                     </tr>
@@ -397,7 +384,7 @@ export default function ClientsHub() {
       <BulkPrintDialog open={printDlg} onClose={() => { setPrintDlg(false); setPrintIds(null); }} ids={printIds ?? [...sel]} noun="contact"
         endpoint="/documents/render-client-labels" idKey="client_ids"
         docTypes={["client_label", "label", "contact_card"]} />
-      {showDeleted && <RecentlyDeletedDrawer canRestore={canDelete} onClose={() => setShowDeleted(false)}
+      {showDeleted && canDelete && <RecentlyDeletedDrawer canRestore={canDelete} onClose={() => setShowDeleted(false)}
         onRestored={(name, dropped) => { setDeleted(null); setRestored(restoredText(name, dropped)); loadClients(); }} />}
       {mergePrev && <MergePreviewDialog preview={mergePrev} busy={bulkBusy} onCancel={() => setMergePrev(null)} onConfirm={confirmMerge} />}
     </Shell>

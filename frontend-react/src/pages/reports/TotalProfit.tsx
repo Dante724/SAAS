@@ -113,26 +113,24 @@ export default function TotalProfit({ locs }: { locs: { id: string; name: string
       {rep && (
         <>
           <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card p-4 flex flex-wrap items-end gap-x-8 gap-y-3">
-            <div>
+            {/* A role that can't see costs gets no profit figures at all (like Orderry), just sales. */}
+            {!costsHidden && <div>
               <p className="text-xs font-bold text-ink-tertiary">Profit for the period</p>
               <p data-testid="profit-total" className={`text-3xl font-bold tabular-nums ${(n(rep.totals.profit) ?? 0) < 0 ? "text-rose-600" : "text-ink-primary"}`}>
-                {costsHidden ? "—" : money(rep.totals.profit)}
+                {money(rep.totals.profit)}
               </p>
-              {!costsHidden && <p className="text-xs text-ink-tertiary">Before running costs like rent and wages</p>}
-              {!costsHidden && (
-                <div className="mt-1 flex items-center gap-1.5 flex-wrap">
-                  <TrendChip cur={n(rep.totals.profit)} prev={n(rep.previous.profit)} />
-                  {rep.previous.range && <span className="text-xs text-ink-tertiary">vs {day(rep.previous.range.from)} – {day(rep.previous.range.to)}</span>}
-                </div>
-              )}
-            </div>
+              <p className="text-xs text-ink-tertiary">Before running costs like rent and wages</p>
+              <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+                <TrendChip cur={n(rep.totals.profit)} prev={n(rep.previous.profit)} />
+                {rep.previous.range && <span className="text-xs text-ink-tertiary">vs {day(rep.previous.range.from)} – {day(rep.previous.range.to)}</span>}
+              </div>
+            </div>}
             <div className="text-xs text-ink-secondary space-y-0.5">
               <p>Sales <span className="font-semibold text-ink-primary tabular-nums">{money(rep.totals.revenue)}</span></p>
               <p>Tax collected <span className="font-semibold text-ink-primary tabular-nums">{money(rep.totals.tax)}</span></p>
               <p>Commissions <span className="font-semibold text-ink-primary tabular-nums">{money(rep.totals.commission)}</span></p>
               {rep.totals.written_off > 0 && <p>Not charged on dropped jobs (written off, not in sales) <span className="font-semibold text-ink-primary tabular-nums">{money(rep.totals.written_off)}</span></p>}
             </div>
-            {costsHidden && <p className="text-xs text-ink-tertiary max-w-xs">Your role can't see costs, so profit is hidden. The owner can turn on "View the purchase price" for your role in Settings → Roles.</p>}
           </div>
 
           <div className={`grid grid-cols-1 gap-3 ${cards.length > 3 ? "sm:grid-cols-2 xl:grid-cols-4" : "sm:grid-cols-3"}`}>
@@ -163,17 +161,17 @@ export default function TotalProfit({ locs }: { locs: { id: string; name: string
                 <table className="w-full text-left text-xs">
                   <thead><tr className={theadRowClass}>
                     <th className="py-2 px-3">Name</th><th className="py-2 px-3 text-right">Jobs (incl. dropped) · Sales</th>
-                    <th className="py-2 px-3 text-right">Sales</th><th className="py-2 px-3 text-right">{costsHidden ? "" : "Profit"}</th>
+                    <th className="py-2 px-3 text-right">Sales</th>{!costsHidden && <th className="py-2 px-3 text-right">Profit</th>}
                   </tr></thead>
                   <tbody className="divide-y divide-slate-100">
-                    {list.length === 0 && <tr><td colSpan={4} className="py-4 px-3 text-ink-tertiary">Nothing in this period.</td></tr>}
+                    {list.length === 0 && <tr><td colSpan={costsHidden ? 3 : 4} className="py-4 px-3 text-ink-tertiary">Nothing in this period.</td></tr>}
                     {list.map((g, i) => (
                       <tr key={i} {...clickableRow(() => setDrill({ title: `${key === "location_id" ? "Location" : "Technician"}: ${key === "employee_id" && !g.employee_id ? "Nobody assigned" : g.name}`, d: { [key]: (g as any)[key] ?? "" } }))}
                         className="cursor-pointer hover:bg-blue-50/50">
                         <td className="py-2 px-3 font-semibold text-ink-primary">{key === "employee_id" && !g.employee_id ? "Nobody assigned" : g.name}</td>
                         <td className="py-2 px-3 text-right tabular-nums">{g.jobs + g.dropped} · {g.sales}</td>
                         <td className="py-2 px-3 text-right tabular-nums">{money(g.revenue)}</td>
-                        <td className={`py-2 px-3 text-right tabular-nums font-bold ${(g.profit ?? 0) < 0 ? "text-rose-600" : "text-ink-primary"}`}>{costsHidden ? "" : money(g.profit)}</td>
+                        {!costsHidden && <td className={`py-2 px-3 text-right tabular-nums font-bold ${(g.profit ?? 0) < 0 ? "text-rose-600" : "text-ink-primary"}`}>{money(g.profit)}</td>}
                       </tr>
                     ))}
                   </tbody>

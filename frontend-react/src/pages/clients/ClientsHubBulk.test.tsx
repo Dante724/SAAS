@@ -78,24 +78,23 @@ describe("Contacts › bulk actions", () => {
     expect(post).toMatchObject({ method: "POST", body: { ids: ["a", "b", "c"] } });
   });
 
-  it("export and delete are greyed with the reason without the rights", async () => {
+  it("export, merge and delete are hidden without the rights", async () => {
     perms.deny = new Set(["can_export_clients", "can_delete_clients"]);
     const bar = await selectAll();
-    const exp = within(bar).getByRole("button", { name: /Export/ });
-    const del = within(bar).getByRole("button", { name: /Delete/ });
-    expect(exp).toBeDisabled();
-    expect(exp).toHaveAttribute("title", expect.stringContaining("Export the contact list"));
-    expect(del).toBeDisabled();
-    expect(del).toHaveAttribute("title", expect.stringContaining("Delete and merge contacts"));
-    // the reason is also visible on the page, not only in a tooltip
-    const note = screen.getByTestId("clients-bulk-denied");
-    expect(note.textContent).toBe("Export needs the “Export the contact list” permission; Merge and Delete need the “Delete and merge contacts” permission. Ask the owner to add them to your role.");
-    expect(exp).toHaveTextContent(/^Export$/);   // same word as the stock bar, not "Export CSV"
+    expect(within(bar).queryByRole("button", { name: /Export/ })).toBeNull();
+    expect(within(bar).queryByRole("button", { name: /Merge/ })).toBeNull();
+    expect(within(bar).queryByRole("button", { name: /Delete/ })).toBeNull();
+    expect(within(bar).getByRole("button", { name: /Print/ })).toBeEnabled();
+    expect(screen.queryByText(/permission/i)).toBeNull();
   });
 
-  it("no lock note when the role has both permissions", async () => {
-    await selectAll();
-    expect(screen.queryByTestId("clients-bulk-denied")).toBeNull();
+  it("export, merge and delete show and work for a role with both rights", async () => {
+    const bar = await selectAll();
+    const exp = within(bar).getByRole("button", { name: /Export/ });
+    expect(exp).toBeEnabled();
+    expect(exp).toHaveTextContent(/^Export$/);   // same word as the stock bar, not "Export CSV"
+    expect(within(bar).getByRole("button", { name: /Merge/ })).toBeEnabled();
+    expect(within(bar).getByRole("button", { name: /Delete/ })).toBeEnabled();
   });
 });
 

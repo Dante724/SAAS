@@ -51,25 +51,24 @@ describe("Till line discount", () => {
     await waitFor(() => expect(quotes.at(-1)?.lines[0].discount).toBe(100));
   });
 
-  it("is greyed with the reason without the discount right", async () => {
+  // Owner rule (22 Dec 2026, like Orderry): without the discount right the boxes aren't there at all.
+  it("is hidden without the discount right", async () => {
     who.denied = ["can_set_discount"];
     const u = userEvent.setup();
     render(<SalesPOS />);
     await u.click(await screen.findByRole("button", { name: /USB-C cable/ }));
-    const box = within((await screen.findAllByTestId("cart-line"))[0]).getByLabelText(/Percent off/);
-    expect(box).toBeDisabled();
-    expect(box.getAttribute("title")).toBe("A discount needs the “Give discounts (jobs, the till, coupons)” permission. Ask the owner to add it to your role.");
+    const line = (await screen.findAllByTestId("cart-line"))[0];
+    expect(within(line).queryByLabelText(/Percent off/)).toBeNull();
+    expect(screen.queryByText(/permission/i)).toBeNull();
   });
 
-  it("greys the whole-sale Discount box with the same reason without the discount right", async () => {
+  it("hides the whole-sale Discount box too without the discount right", async () => {
     who.denied = ["can_set_discount"];
     const u = userEvent.setup();
     render(<SalesPOS />);
     await u.click(await screen.findByRole("button", { name: /USB-C cable/ }));
-    const line = within((await screen.findAllByTestId("cart-line"))[0]).getByLabelText(/Percent off/);
-    const sale = screen.getByLabelText(/^Discount/);
-    expect(sale).toBeDisabled();
-    expect(sale.getAttribute("title")).toBe(line.getAttribute("title"));
+    await screen.findAllByTestId("cart-line");
+    expect(screen.queryByLabelText(/^Discount/)).toBeNull();
   });
 
   it("leaves the whole-sale Discount box open with the right", async () => {

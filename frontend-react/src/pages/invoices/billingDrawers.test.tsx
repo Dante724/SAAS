@@ -109,7 +109,8 @@ describe("RecordPaymentDrawer", () => {
     const amount = screen.getByLabelText("Amount");
     await u.clear(amount); await u.type(amount, "80");
     expect((screen.getByRole("radio", { name: /Keep as customer balance/ }) as HTMLInputElement).disabled).toBe(true);
-    expect((screen.getByRole("radio", { name: /Refund the difference/ }) as HTMLInputElement).disabled).toBe(true);
+    expect(screen.queryByRole("radio", { name: /Refund the difference/ })).toBeNull();   // left out (like Orderry)
+    expect(screen.queryByText(/can't create refunds/)).toBeNull();
     expect((screen.getByRole("button", { name: /Record/ }) as HTMLButtonElement).disabled).toBe(true);
   });
 });

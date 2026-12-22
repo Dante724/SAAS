@@ -43,7 +43,8 @@ async function selectBoth() {
   await screen.findByText("Screen");
   await userEvent.click(screen.getByRole("checkbox", { name: "Select all" }));
   const bar = screen.getByText("2 selected").parentElement!;
-  await userEvent.click(within(bar).getByRole("button", { name: "More bulk actions" }));
+  const more = within(bar).queryByRole("button", { name: "More bulk actions" });   // gone when every item in it is
+  if (more) await userEvent.click(more);
   return bar;
 }
 
@@ -55,52 +56,50 @@ describe("Products › bulk actions", () => {
     expect(post).toMatchObject({ method: "POST", body: { ids: ["p1", "p2"] } });
   });
 
-  it("export and archive are greyed with the reason without the rights", async () => {
+  // Owner rule (22 Dec 2026, like Orderry): what a role can't do is left out, not greyed with a note.
+  it("export and archive are hidden without the rights", async () => {
     perms.deny = new Set(["can_export_products", "can_delete_products"]);
     const bar = await selectBoth();
-    const exp = screen.getByRole("menuitem", { name: /Export/ });
-    expect(exp).toBeDisabled();
-    expect(exp).toHaveAttribute("title", expect.stringContaining("Export products"));
-    const archive = within(bar).getByRole("button", { name: /Archive/ });
-    expect(archive).toBeDisabled();
-    expect(archive).toHaveAttribute("title", expect.stringContaining("Delete products"));
-    // visible reasons, not only tooltips: a sub-line on the menu item and one note under the bar
-    expect(exp).toHaveTextContent("Needs “Export products”");
-    const note = screen.getByTestId("products-bulk-denied");
-    expect(note).toHaveTextContent("“Export products”");
-    expect(note).toHaveTextContent("“Delete products”");
+    expect(screen.queryByRole("menuitem", { name: /Export/ })).toBeNull();
+    expect(screen.getByRole("menuitem", { name: /Add barcodes/ })).not.toBeDisabled();
+    expect(within(bar).queryByRole("button", { name: /Archive/ })).toBeNull();
+    expect(screen.queryByTestId("products-bulk-denied")).toBeNull();
+    expect(screen.queryByText(/permission/i)).toBeNull();
   });
 
-  it("Adjust qty, Adjust price, Add barcodes and Archive are greyed without Manage inventory, with a visible reason", async () => {
+  it("Adjust qty, Adjust price, Add barcodes and Archive are hidden without Manage inventory", async () => {
     perms.deny = new Set(["can_manage_inventory"]);
     const bar = await selectBoth();
-    for (const name of [/Adjust qty/, /Adjust price/, /Archive/]) {
-      const b = within(bar).getByRole("button", { name });
-      expect(b).toBeDisabled();
-      expect(b).toHaveAttribute("title", expect.stringContaining("“Manage inventory”"));
-    }
-    expect(screen.getByRole("menuitem", { name: /Add barcodes/ })).toBeDisabled();
-    expect(screen.getByTestId("products-bulk-denied")).toHaveTextContent(
-      "Adjust qty, Adjust price, Add barcodes and Archive need the “Manage inventory” permission. Ask the owner to add it to your role.");
+    for (const name of [/Adjust qty/, /Adjust price/, /Archive/])
+      expect(within(bar).queryByRole("button", { name })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: /Add barcodes/ })).toBeNull();
+    expect(screen.getByRole("menuitem", { name: /Export/ })).not.toBeDisabled();
+    expect(within(bar).getByRole("button", { name: /Print labels/ })).not.toBeDisabled();
+    expect(screen.queryByTestId("products-bulk-denied")).toBeNull();
   });
 
-  it("names Archive once when it needs two permissions", async () => {
-    perms.deny = new Set(["can_manage_inventory", "can_delete_products"]);
-    await selectBoth();
-    expect(screen.getByTestId("products-bulk-denied").textContent).toBe(
-      "Adjust qty, Adjust price, Add barcodes and Archive need the “Manage inventory” permission; Archive also needs “Delete products”. Ask the owner to add them to your role.");
+  it("drops the More menu when every item in it is hidden, and Merge without its right", async () => {
+    perms.deny = new Set(["can_manage_inventory", "can_export_products", "can_merge_products"]);
+    const bar = await selectBoth();
+    expect(within(bar).queryByRole("button", { name: "More bulk actions" })).toBeNull();
+    expect(within(bar).queryByRole("button", { name: /Merge/ })).toBeNull();
+    expect(within(bar).getByRole("button", { name: /Print labels/ })).toBeTruthy();
   });
 
   it("no lock note for a role with every permission", async () => {
     const bar = await selectBoth();
-    expect(within(bar).getByRole("button", { name: /Adjust qty/ })).not.toBeDisabled();
+    for (const name of [/Adjust qty/, /Adjust price/, /Archive/])
+      expect(within(bar).getByRole("button", { name })).not.toBeDisabled();
+    expect(within(bar).getByRole("button", { name: /Merge/ })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: /Export/ })).not.toBeDisabled();
+    expect(screen.getByRole("menuitem", { name: /Add barcodes/ })).not.toBeDisabled();
     expect(screen.queryByTestId("products-bulk-denied")).toBeNull();
   });
 });
 
 // Polish: New stock posting and Write off damaged stock call routes that need "Manage inventory"
-// (POST /inventory/postings/*, POST /stock-docs/write-offs). Without it they're greyed, with the
-// reason in visible text in the menu, not only a hover tooltip.
+// (POST /inventory/postings/*, POST /stock-docs/write-offs). Without it they're left out of the
+// menu (owner rule 22 Dec 2026, like Orderry), and so is the Reorder list, which needs it too.
 describe("Products › Actions menu", () => {
   const openActions = async () => {
     render(<MemoryRouter><InventoryHub /></MemoryRouter>);
@@ -108,15 +107,12 @@ describe("Products › Actions menu", () => {
     await userEvent.click(screen.getByRole("button", { name: "Actions" }));
   };
 
-  it("greys stock posting and write-off without Manage inventory, and says why", async () => {
+  it("hides stock posting, write-off and the reorder list without Manage inventory", async () => {
     perms.deny = new Set(["can_manage_inventory"]);
     await openActions();
-    for (const name of [/New stock posting/, /Write off damaged stock/]) {
-      const item = screen.getByRole("button", { name });
-      expect(item).toBeDisabled();
-      expect(item).toHaveAttribute("title", expect.stringContaining("Manage inventory"));
-      expect(item).toHaveTextContent("Needs “Manage inventory”");
-    }
+    for (const name of [/New stock posting/, /Write off damaged stock/, /Reorder list/])
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    expect(screen.queryByText(/Manage inventory/)).toBeNull();
     expect(screen.getByRole("button", { name: /Products to order for jobs/ })).not.toBeDisabled();
   });
 

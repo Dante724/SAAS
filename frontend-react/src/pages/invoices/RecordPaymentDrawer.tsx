@@ -122,12 +122,12 @@ export default function RecordPaymentDrawer({ invoice, onClose, onPaid }: { invo
             <span><span className="font-semibold text-ink-primary">Keep as customer balance</span>
               <span className="block text-ink-tertiary">{hasClient ? `${cash(excess)} stays on the customer's account to use next time.` : "This invoice has no customer to hold the credit."}</span></span>
           </label>
-          <label className={`flex items-start gap-2 text-xs ${!canRefund ? "opacity-50" : ""}`}>
-            <input type="radio" name="overpay" checked={overpay === "refund"} disabled={!canRefund}
+          {canRefund && <label className="flex items-start gap-2 text-xs">
+            <input type="radio" name="overpay" checked={overpay === "refund"}
               onChange={() => setOverpay("refund")} className="mt-0.5 accent-primary" />
             <span><span className="font-semibold text-ink-primary">Refund the difference</span>
-              <span className="block text-ink-tertiary">{canRefund ? `Hand ${cash(excess)} back now. It's recorded as a refund from the same account.` : "Your role can't create refunds."}</span></span>
-          </label>
+              <span className="block text-ink-tertiary">{`Hand ${cash(excess)} back now. It's recorded as a refund from the same account.`}</span></span>
+          </label>}
         </fieldset>
       )}
       <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-1.5 text-sm">
