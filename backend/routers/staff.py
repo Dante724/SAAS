@@ -96,6 +96,15 @@ class RoleIn(BaseModel):
     payroll_visibility_days: Optional[int] = None
 
 
+@router.get("/photos")
+async def team_photos(db: AsyncSession = Depends(get_db),
+                      current: Employee = Depends(get_current_employee)):
+    """ph01: {employee_id: small square photo as a data URL} for this shop, for the person circles.
+    Everyone signed in to the shop sees teammates' faces, as in Orderry; another shop never does."""
+    from backend.services import team_photos as tp
+    return await tp.shop_photos(db, current.org_id)
+
+
 @router.get("/employees")
 async def list_employees(
     db: AsyncSession = Depends(get_db),

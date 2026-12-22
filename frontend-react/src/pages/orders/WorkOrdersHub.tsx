@@ -515,7 +515,7 @@ export default function WorkOrdersHub() {
                   {showCol("client") && <td className="py-3.5 px-4"><span className="flex items-center gap-2.5"><Avatar name={o.client?.name} size={30} /><span className="min-w-0"><span className="block font-semibold text-sm text-ink-primary truncate">{o.client?.name || "Walk-in"}</span>{o.client?.phone && <span className="text-xs font-normal text-ink-tertiary block">{o.client.phone}</span>}</span></span></td>}
                   {showCol("device") && <td className="py-3.5 px-4 text-ink-primary font-semibold">{deviceName(o.device) === "—" ? "" : deviceName(o.device)}</td>}
                   {showCol("status") && <td className="py-3.5 px-4"><div className="flex flex-wrap items-center gap-1.5">{pill(o.status, stOf(o))}{stalledTag(o.id)}<PartArrivedTag parts={arrived[o.id]} /></div></td>}
-                  {showCol("assignee") && <td className="py-3.5 px-4">{o.assigned_to?.name ? <span className="flex items-center gap-2"><Avatar name={o.assigned_to.name} size={22} />{o.assigned_to.name}</span> : ""}</td>}
+                  {showCol("assignee") && <td className="py-3.5 px-4">{o.assigned_to?.name ? <span className="flex items-center gap-2"><Avatar personId={o.assigned_to.id} name={o.assigned_to.name} size={22} />{o.assigned_to.name}</span> : ""}</td>}
                   {showCol("scheduled") && <td className="py-3.5 px-4 whitespace-nowrap">{o.scheduled_for ? fmtDay(o.scheduled_for) : ""}{(() => { const late = dueText(o.due_at, !["closed", "dropped"].includes(stOf(o)?.status_group || "")); return late?.[1] ? <span className="block text-xs font-semibold text-rose-600">{late[0]}</span> : null; })()}</td>}
                   {showCol("estimate") && <td className="py-3.5 px-4 text-right tabular-nums font-semibold text-ink-primary">{money(o.total)}</td>}
                 </tr>
@@ -555,7 +555,7 @@ export default function WorkOrdersHub() {
                         <div className="flex items-center gap-2"><Avatar name={o.client?.name} size={22} /><span className="text-xs font-semibold text-ink-primary truncate">{o.client?.name || "Walk-in"}</span></div>
                         <div className="text-xs text-ink-secondary truncate">{deviceName(o.device) === "—" ? "" : deviceName(o.device)}</div>
                         <div className="mt-1.5 flex items-center justify-between">
-                          <span className="flex items-center gap-1.5 text-xs text-ink-tertiary">{o.assigned_to?.name && <Avatar name={o.assigned_to.name} size={18} />}{o.assigned_to?.name || "Unassigned"}</span>
+                          <span className="flex items-center gap-1.5 text-xs text-ink-tertiary">{o.assigned_to?.name && <Avatar personId={o.assigned_to.id} name={o.assigned_to.name} size={18} />}{o.assigned_to?.name || "Unassigned"}</span>
                           <span className="tabular-nums font-semibold text-ink-primary text-xs">{money(o.total)}</span>
                         </div>
                       </div>

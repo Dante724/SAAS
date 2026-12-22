@@ -127,7 +127,7 @@ export function TeamPage({ team, roles, invites, rules, catalog, payLabel, onEdi
           {team && shown.length === 0 && <div className="p-6 text-center text-xs text-ink-tertiary">{ql ? `No one matches "${q}".` : "No one here yet. Invite your first teammate."}</div>}
           {shown.map((p) => (
             <div key={p.id} {...clickable(() => onEditPerson(p))} className={`flex items-center gap-3 px-3 py-2.5 rounded-xl cursor-pointer hover:bg-slate-50 ${p.active === false ? "opacity-60" : ""}`}>
-              <Avatar name={p.name} />
+              <Avatar name={p.name} personId={p.id} />
               <span className="min-w-0">
                 <span className="block text-sm font-medium text-ink-primary truncate">{p.name}</span>
                 <span className="block text-xs text-ink-tertiary truncate">{[p.position, p.email].filter(Boolean).join(" · ")}</span>
@@ -166,7 +166,7 @@ export function TeamPage({ team, roles, invites, rules, catalog, payLabel, onEdi
                     : <span className="text-xs text-ink-tertiary">Sees all records</span>}
                 </div>
                 <div className="flex items-center gap-2 mt-3 pt-3 border-t border-slate-100">
-                  <span className="flex -space-x-1.5">{members.slice(0, 4).map((m) => <span key={m.id} className="ring-2 ring-white rounded-full"><Avatar name={m.name} size={24} /></span>)}</span>
+                  <span className="flex -space-x-1.5">{members.slice(0, 4).map((m) => <span key={m.id} className="ring-2 ring-white rounded-full"><Avatar name={m.name} personId={m.id} size={24} /></span>)}</span>
                   <span className="text-xs text-ink-tertiary">{members.length ? `${members.length} ${members.length === 1 ? "person" : "people"}` : "No one has this role"}</span>
                 </div>
               </button>
@@ -534,7 +534,7 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
                     {people.map((p) => { const on = payrollIds.includes(p.id); return (
                       <button key={p.id} type="button" onClick={() => setPayrollIds((s) => (on ? s.filter((x) => x !== p.id) : [...s, p.id]))} aria-pressed={on}
                         className={`inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-full text-xs border ${on ? "bg-white border-primary/40 text-ink-primary shadow-sm" : "border-dashed border-slate-300 text-ink-tertiary"}`}>
-                        <span aria-hidden="true" className="contents"><Avatar name={p.name} size={16} /></span>{p.name}{on && <M n="check" c="text-xs text-primary -mr-0.5" />}
+                        <span aria-hidden="true" className="contents"><Avatar name={p.name} personId={p.id} size={16} /></span>{p.name}{on && <M n="check" c="text-xs text-primary -mr-0.5" />}
                       </button>
                     ); })}
                   </div>

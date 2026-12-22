@@ -2,12 +2,17 @@
 // Used by the Work orders list and the work order drawer so both read the same.
 import { M } from "../../components/Shell";
 import { hueText, tint } from "../../lib/tint";
+import { useTeamPhoto } from "../../lib/teamPhotos";
 import type { Order } from "./types";
 
 // No red, amber or green: those mean status (overdue, waiting, done), and a customer must never look like one.
 const AVATAR_HUES = ["#378ADD", "#185FA5", "#0E7490", "#475569", "#0F766E", "#64748B"];
-export function Avatar({ name, size = 28 }: { name?: string | null; size?: number }) {
+// `personId`: an employee's id. When they have set a photo (lib/teamPhotos), it shows instead of
+// their initials. Customers have no photos and pass only a name.
+export function Avatar({ name, size = 28, personId }: { name?: string | null; size?: number; personId?: string | null }) {
+  const photo = useTeamPhoto(personId);
   const n = (name || "").trim();
+  if (photo) return <img src={photo} alt="" className="rounded-full object-cover flex-shrink-0 bg-slate-100" style={{ width: size, height: size }} />;
   if (!n) return <span className="rounded-full bg-slate-100 grid place-items-center text-ink-tertiary flex-shrink-0" style={{ width: size, height: size }}><M n="person" c="text-xs" /></span>;
   const hue = AVATAR_HUES[[...n].reduce((a, ch) => a + ch.charCodeAt(0), 0) % AVATAR_HUES.length];
   // Initials never go below 11px (the app's smallest text); a small avatar shows one letter so it fits.

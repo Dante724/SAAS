@@ -38,6 +38,8 @@ import {
 import { loadFailed } from "../lib/notice";
 import { supportContact } from "../lib/support";
 import { fmtServerTime } from "../lib/serverTime";
+import { useTeamPhoto } from "../lib/teamPhotos";
+import ProfilePhotoDialog from "./ProfilePhotoDialog";
 
 // Map the old Material-Symbols ligature names to bundled Lucide icons (no web font,
 // works under the app's Content-Security-Policy, and needs no server restart).
@@ -213,6 +215,8 @@ export default function Shell({ title, children }: { title: string; children: Re
   const [palette, setPalette] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [secOpen, setSecOpen] = useState(false);
+  const [photoOpen, setPhotoOpen] = useState(false);
+  const myPhoto = useTeamPhoto(me?.id);
   // Org requires 2FA and this user hasn't enrolled: the API refuses everything except enrollment,
   // so show a setup screen that can't be dismissed. Sticky until the page reloads, so the
   // recovery codes stay on screen after `me` refreshes to enabled.
@@ -374,7 +378,7 @@ export default function Shell({ title, children }: { title: string; children: Re
               <a href={support.href} {...supportLinkProps} aria-label={t("Help & support")} title={t("Help & support")} className="hidden sm:flex w-8 h-8 rounded-full border border-slate-200 bg-white items-center justify-center text-ink-secondary hover:text-ink-primary shadow-xs"><M n="help" c="text-sm" /></a>
               <button onClick={() => setNotifOpen((o) => !o)} aria-label="Notifications" className="w-8 h-8 rounded-full border border-slate-200 bg-white flex items-center justify-center text-ink-secondary hover:text-ink-primary shadow-xs relative"><M n="notifications" c="text-sm" />{unread > 0 && <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-primary text-white text-xs font-semibold flex items-center justify-center border-2 border-white">{unread > 9 ? "9+" : unread}</span>}</button>
               <div className="relative">
-                <button onClick={() => setAvatarOpen((o) => !o)} aria-label={t("Account menu")} className="w-8 h-8 rounded-full bg-primary text-white font-semibold text-xs flex items-center justify-center shadow-xs hover:brightness-110 relative">{initials}{me?.mfa_required && !me?.mfa_enabled && <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-amber-400 border-2 border-white" />}</button>
+                <button onClick={() => setAvatarOpen((o) => !o)} aria-label={t("Account menu")} className="w-8 h-8 rounded-full bg-primary text-white font-semibold text-xs flex items-center justify-center shadow-xs hover:brightness-110 relative">{myPhoto ? <img src={myPhoto} alt="" className="w-8 h-8 rounded-full object-cover" /> : initials}{me?.mfa_required && !me?.mfa_enabled && <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-amber-400 border-2 border-white" />}</button>
                 {avatarOpen && (
                   <>
                     <div className="fixed inset-0 z-40" aria-hidden="true" onClick={() => setAvatarOpen(false)} />
@@ -394,6 +398,9 @@ export default function Shell({ title, children }: { title: string; children: Re
                       <button onClick={() => setLang(lang === "en" ? "es" : lang === "es" ? "ar" : "en")} className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-ink-secondary hover:bg-slate-100 hover:text-ink-primary">
                         <span className="flex items-center gap-2.5"><M n="language" c="text-base" />{t("Language")}</span>
                         <span className="text-xs font-semibold bg-slate-100 text-ink-tertiary rounded px-1 ">{lang}</span>
+                      </button>
+                      <button onClick={() => { setAvatarOpen(false); setPhotoOpen(true); }} className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-ink-secondary hover:bg-slate-100 hover:text-ink-primary">
+                        <M n="account_circle" c="text-base" />{t("Your photo")}
                       </button>
                       <button onClick={() => { setAvatarOpen(false); setSecOpen(true); }} className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-ink-secondary hover:bg-slate-100 hover:text-ink-primary">
                         <span className="flex items-center gap-2.5"><M n="lock" c="text-base" />{t("Security & sign-in")}</span>
@@ -424,6 +431,7 @@ export default function Shell({ title, children }: { title: string; children: Re
       </div>
       {palette && <CommandPalette onClose={() => setPalette(false)} />}
       {notifOpen && <NotificationsPanel onClose={() => setNotifOpen(false)} onChanged={setUnread} />}
+      {photoOpen && me?.id && <ProfilePhotoDialog me={{ id: me.id, name: me.name, has_photo: me.has_photo }} onClose={() => setPhotoOpen(false)} onChanged={refresh} />}
       {(secOpen || mfaGate) && <SecurityModal me={me} forced={mfaGate} onChanged={refresh}
         onClose={() => (mfaGate ? window.location.reload() : setSecOpen(false))} />}
     </div>

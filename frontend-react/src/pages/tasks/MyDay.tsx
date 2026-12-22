@@ -478,7 +478,7 @@ function PersonBlock({ g, first, view, me, open, onToggle, row }: {
       ? <span className="w-7 h-7 rounded-full bg-white text-amber-700 border border-amber-200/80 grid place-items-center"><M n="group" c="text-sm" /></span>
       : g.id === FORMER_ID
         ? <span className="w-7 h-7 rounded-full bg-slate-100 text-ink-tertiary grid place-items-center"><M n="person_off" c="text-sm" /></span>
-        : <Avatar name={g.name} size={28} />}</span>
+        : <Avatar name={g.name} personId={g.id} size={28} />}</span>
     <span className="min-w-0 flex-1 sm:flex-none flex items-baseline gap-x-2">
       <span className="text-sm font-semibold text-ink-primary truncate">{g.name}{me && <span className="font-normal text-ink-tertiary"> (you)</span>}</span>
       {pool ? <span className="hidden sm:inline text-xs text-ink-tertiary truncate"><span className="sr-only">, </span>Nobody has these yet</span>

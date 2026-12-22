@@ -11,7 +11,7 @@ export type Order = {
   checklists_pending?: boolean;
   client?: { id?: string; name?: string; phone?: string } | null;
   device?: { id?: string; brand?: string; model?: string; serial?: string; asset_label?: string; asset_type?: string; color?: string } | null;
-  assigned_to?: { name?: string } | null;
+  assigned_to?: { id?: string; name?: string } | null;
   created_at?: string;
   scheduled_for?: string | null;
   due_at?: string | null;
