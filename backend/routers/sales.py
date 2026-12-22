@@ -358,10 +358,13 @@ async def _check_payments(db, current, payments: list, due: float) -> tuple[list
 
 async def _post_payments(db, current, sale: Sale, parts: list) -> None:
     """Each part of a split payment into its own cashbox (signed ledger legs linked to the sale)."""
-    from backend.routers.cash import post_transaction
+    from backend.routers.cash import post_processing_fee, post_transaction
     for acc, amount in parts:
         await post_transaction(db, current.org_id, acc.id, "income", amount, comment=f"Sale {sale.sale_number}",
                                ref_type="sale", ref_id=sale.id, employee_id=current.id)
+        # QA M4: a card's processing fee, as job payments and card readers already book it
+        await post_processing_fee(db, current.org_id, acc, amount, ref_type="sale", ref_id=sale.id,
+                                  number=sale.sale_number, actor_id=current.id)
     sale.account_id = parts[0][0].id      # the first part stands for the sale where one account is shown
 
 
@@ -806,10 +809,15 @@ async def _create_sale(data: SaleIn, db: AsyncSession, current: Employee):
             raise HTTPException(409, f"The total changed to {priced['due']:.2f}. Check the sale and charge again.")
         await _post_payments(db, current, sale, parts)
     elif data.account_id and priced["due"] > 0:
-        from backend.routers.cash import post_transaction
+        from backend.models import Account
+        from backend.routers.cash import post_processing_fee, post_transaction
         await post_transaction(db, current.org_id, data.account_id, "income", priced["due"],
                                comment=f"Sale {sale.sale_number}", ref_type="sale",
                                ref_id=sale.id, employee_id=current.id)
+        pay_acc = (await db.execute(select(Account).where(
+            Account.id == data.account_id, Account.org_id == current.org_id))).scalar_one()
+        await post_processing_fee(db, current.org_id, pay_acc, priced["due"], ref_type="sale",
+                                  ref_id=sale.id, number=sale.sale_number, actor_id=current.id)
     sale.paid = bool(data.account_id) or bool(parts) or priced["due"] <= 0
 
     from backend.routers.feed import log_system_event
@@ -945,9 +953,11 @@ async def _pay_sale(sale_id: str, data: SalePayIn, db: AsyncSession, current: Em
     if data.cash_tendered is not None and data.cash_tendered + 0.005 < due:
         raise HTTPException(400, f"Cash received ({data.cash_tendered:.2f}) is less than the {due:.2f} due.")
     if due > 0:
-        from backend.routers.cash import post_transaction
+        from backend.routers.cash import post_processing_fee, post_transaction
         await post_transaction(db, current.org_id, acc.id, "income", due, comment=f"Sale {sale.sale_number}",
                                ref_type="sale", ref_id=sale.id, employee_id=current.id)
+        await post_processing_fee(db, current.org_id, acc, due, ref_type="sale", ref_id=sale.id,
+                                  number=sale.sale_number, actor_id=current.id)
     sale.paid = True
     sale.account_id = acc.id
     from backend.routers.feed import log_system_event

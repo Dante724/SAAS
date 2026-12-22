@@ -27,7 +27,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.config import settings
 from backend.models import (
     Account,
-    CashFlowItem,
     Order,
     Organisation,
     PaymentTerminal,
@@ -758,17 +757,9 @@ async def settle_succeeded(db: AsyncSession, ch: TerminalCharge, *, provider_pay
 
 
 async def _post_fee(db, ch, acc, ref_type, ref_id, number) -> None:
-    if not (acc.fee_pct or acc.fee_fixed):
-        return
-    from backend.routers.cash import post_transaction
-    fee = q2(abs(ch.amount) * (acc.fee_pct or 0) / 100 + (acc.fee_fixed or 0))
-    if fee <= 0:
-        return
-    item = (await db.execute(select(CashFlowItem).where(
-        CashFlowItem.org_id == ch.org_id, CashFlowItem.name == "Transaction fees"))).scalar_one_or_none()
-    await post_transaction(db, ch.org_id, acc.id, "fee", -fee, cash_flow_item_id=item.id if item else None,
-                           comment=f"Processing fee for {number}", ref_type=ref_type, ref_id=ref_id,
-                           employee_id=ch.created_by_id)
+    from backend.routers.cash import post_processing_fee
+    await post_processing_fee(db, ch.org_id, acc, ch.amount, ref_type=ref_type, ref_id=ref_id,
+                              number=number, actor_id=ch.created_by_id)
 
 
 async def cancel(db: AsyncSession, ch: TerminalCharge, *, by: str = "Canceled by staff") -> TerminalCharge:
