@@ -373,16 +373,50 @@ export default function SalesPOS() {
   const [payAcct, setPayAcct] = useState("");
   const [payCash, setPayCash] = useState("");
   const payAccount = accounts.find((a) => a.id === (payAcct || accountId)) || accounts.find((a) => a.payment_option === "cash") || accounts[0];
-  const payTendered = payAccount?.payment_option === "cash" && payCash.trim() !== "" ? Number(payCash) : null;
-  const payKey = useRef<{ sale: string; key: string } | null>(null);   // one Idempotency-Key per sale being paid
+  const payIsCash = payAccount?.payment_option === "cash";
+  const payTendered = payIsCash && payCash.trim() !== "" ? Number(payCash) : null;
+  // QA 21 Dec 2026 (H2): a sale saved to pay later is paid with a split the same way as a new one:
+  // cash short of what's due offers the rest by card, and "Split payment" adds payments by hand.
+  const [payRows, setPayRows] = useState<{ key: number; accountId: string; amount: string }[]>([]);
+  const [payAutoAcct, setPayAutoAcct] = useState("");
+  const pendingDue = pending?.due ?? 0;
+  const payNonCash = accounts.filter((a) => a.payment_option !== "cash" && a.id !== payAccount?.id)
+    .sort((a, b) => Number(b.payment_option === "card") - Number(a.payment_option === "card"));
+  const payAuto = !!pending && payRows.length === 0 && payIsCash && payTendered != null && payTendered > 0
+    && payTendered + 0.005 < pendingDue && payNonCash.length > 0;
+  const payAutoAcctId = payNonCash.some((a) => a.id === payAutoAcct) ? payAutoAcct : payNonCash[0]?.id || "";
+  const payExtras = payRows.length ? payRows.map((r) => ({ accountId: r.accountId, amount: round2(Number(r.amount) || 0) }))
+    : payAuto ? [{ accountId: payAutoAcctId, amount: round2(pendingDue - (payTendered || 0)) }] : [];
+  const paySplitOn = payExtras.length > 0 && !!payAccount;
+  const payRest = round2(pendingDue - payExtras.reduce((t, e) => t + e.amount, 0));   // what the picked account takes
+  const payCovered = paySplitOn && payRest <= 0.004;
+  const payBad = paySplitOn && (payCovered || payExtras.some((e) => !(e.amount > 0) || !e.accountId));
+  const payShort = !!pending && payTendered != null && payTendered + 0.005 < (paySplitOn ? payRest : pendingDue);
+  const payChange = payTendered == null || payShort ? null
+    : paySplitOn ? (payTendered > payRest ? round2(payTendered - payRest) : null) : round2(payTendered - pendingDue);
+  // Another sale (or none) to pay starts with no split.
+  useEffect(() => { setPayRows([]); }, [pending?.id]);
+  function addPayRow() {
+    const used = new Set([payAccount?.id, ...payRows.map((r) => r.accountId)]);
+    const next = accounts.find((a) => !used.has(a.id) && a.payment_option === "card") || accounts.find((a) => !used.has(a.id) && a.payment_option !== "cash")
+      || accounts.find((a) => !used.has(a.id)) || accounts.find((a) => a.id !== payAccount?.id);
+    setPayRows((rs) => [...rs, { key: Date.now() + rs.length, accountId: next?.id || "", amount: "" }]);
+  }
+  const payKey = useRef<{ sale: string; sig: string; key: string } | null>(null);   // one Idempotency-Key per sale being paid
   async function payPending() {
     if (!pending || !payAccount) return;
     setBusy(true);
     try {
-      if (payKey.current?.sale !== pending.id) payKey.current = { sale: pending.id, key: idempotencyKey() };
-      const r = await api.postOnce<{ due: number; change_due: number | null }>(`/sales/${pending.id}/pay`, { account_id: payAccount.id, cash_tendered: payTendered }, payKey.current.key);
+      // The key belongs to one request body: a different split is a new request.
+      const body = paySplitOn ? { payments: [
+        { account_id: payAccount.id, amount: payRest, ...(payIsCash && payTendered != null ? { cash_tendered: payTendered } : {}) },
+        ...payExtras.map((e) => ({ account_id: e.accountId, amount: e.amount })),
+      ] } : { account_id: payAccount.id, cash_tendered: payTendered };
+      const sig = JSON.stringify(body);
+      if (payKey.current?.sale !== pending.id || payKey.current?.sig !== sig) payKey.current = { sale: pending.id, sig, key: idempotencyKey() };
+      const r = await api.postOnce<{ due: number; change_due: number | null }>(`/sales/${pending.id}/pay`, body, payKey.current.key);
       payKey.current = null;
-      setPayCash("");
+      setPayCash(""); setPayRows([]);
       paid(pending, `Sale ${pending.number} paid · ${cash(r.due)}`, r.change_due);
     } catch (e: any) { flash(e.message || "Couldn't take the payment"); } finally { setBusy(false); }
   }
@@ -550,9 +584,33 @@ export default function SalesPOS() {
                     {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
                   </TeklySelect>)}
                 </div>
-                {payAccount?.payment_option === "cash" && <div className="flex items-center justify-between gap-3 text-xs"><label htmlFor="pos-pay-cash" className="text-ink-secondary">Cash received</label><div className="w-28"><input id="pos-pay-cash" type="number" min={0} inputMode="decimal" value={payCash} onChange={(e) => setPayCash(e.target.value)} className={`${inputCls} text-right tabular-nums`} /></div></div>}
-                {payTendered != null && payTendered >= pending.due && row("Change due", cash(payTendered - pending.due), true)}
-                <button onClick={payPending} disabled={busy || !mayTake || !payAccount || (payTendered != null && payTendered + 0.005 < pending.due)} title={mayTake ? undefined : NO_TAKE} className={buttonClass("primary", "lg", "w-full tabular-nums")}>Take payment {cash(pending.due)}</button>
+                {mayTake && payIsCash && <div className="flex items-center justify-between gap-3 text-xs"><label htmlFor="pos-pay-cash" className="text-ink-secondary">Cash received</label><div className="w-28"><input id="pos-pay-cash" type="number" min={0} inputMode="decimal" value={payCash} onChange={(e) => setPayCash(e.target.value)} placeholder={cash(paySplitOn ? Math.max(payRest, 0) : pending.due)} className={`${inputCls} text-right tabular-nums`} /></div></div>}
+                {mayTake && payAuto && (
+                  <div data-testid="pay-split-auto" className="flex items-center justify-between gap-3 text-xs">
+                    <span className="text-ink-secondary tabular-nums">{cash(payExtras[0]?.amount || 0)} left, pay by</span>
+                    <div className="w-36"><TeklySelect aria-label="Pay the rest by" value={payAutoAcctId} onChange={(e) => setPayAutoAcct(e.target.value)} className={inputCls}>
+                      {payNonCash.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                    </TeklySelect></div>
+                  </div>)}
+                {mayTake && payRows.length > 0 && (
+                  <div className="space-y-2">
+                    <div data-testid="pay-split-rest" className="flex items-center justify-between text-xs"><span className="text-ink-secondary">{payAccount?.name || "This account"} takes the rest</span><span className="font-semibold tabular-nums text-ink-primary">{cash(Math.max(payRest, 0))}</span></div>
+                    {payRows.map((r) => (
+                      <div key={r.key} className="flex items-center gap-2">
+                        <div className="flex-1 min-w-0"><TeklySelect aria-label="Also paid by" value={r.accountId} onChange={(e) => setPayRows((rs) => rs.map((x) => x.key === r.key ? { ...x, accountId: e.target.value } : x))} className={inputCls}>
+                          {accounts.filter((a) => a.id !== payAccount?.id).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                        </TeklySelect></div>
+                        <div className="w-24"><input aria-label="Amount of this payment" type="number" min={0} inputMode="decimal" value={r.amount} placeholder="0.00"
+                          onChange={(e) => setPayRows((rs) => rs.map((x) => x.key === r.key ? { ...x, amount: e.target.value } : x))} className={`${inputCls} text-right tabular-nums`} /></div>
+                        <button aria-label="Remove this payment" onClick={() => setPayRows((rs) => rs.filter((x) => x.key !== r.key))} className="w-9 h-9 rounded-lg grid place-items-center text-ink-tertiary hover:text-ink-primary hover:bg-slate-100"><M n="close" c="text-base" /></button>
+                      </div>))}
+                    {payCovered && <p role="alert" className="text-xs text-rose-700">The other payments already cover the total. Lower one or remove it, so {payAccount?.name || "this account"} takes the rest.</p>}
+                  </div>)}
+                {mayTake && payAccount && accounts.length > 1 && !payAuto && pending.due > 0 && (
+                  <button onClick={addPayRow} className="text-xs font-semibold text-primary hover:underline">{payRows.length ? "Add another payment" : "Split payment"}</button>)}
+                {payChange != null && payChange >= 0 && row("Change due", cash(payChange), true)}
+                {payShort && <p role="alert" className="text-xs text-rose-700">{paySplitOn ? `Cash received is less than the cash part (${cash(payRest)}).` : "Cash received is less than the total."}</p>}
+                <button onClick={payPending} disabled={busy || !mayTake || !payAccount || payShort || payBad} title={mayTake ? undefined : NO_TAKE} className={buttonClass("primary", "lg", "w-full tabular-nums")}>Take payment {cash(pending.due)}</button>
                 <div className="flex gap-2">
                   {readerOk && pending.due > 0 && <button onClick={() => setReaderFor(pending)} disabled={busy} className="flex-1 h-9 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50 disabled:opacity-50 flex items-center justify-center gap-1.5"><M n="contactless" c="text-sm text-ink-tertiary" />Try the card again</button>}
                   {can("can_delete_sales") && <button onClick={deletePending} disabled={busy} className={buttonClass("secondary", "md", "text-rose-700")}>Delete sale</button>}
