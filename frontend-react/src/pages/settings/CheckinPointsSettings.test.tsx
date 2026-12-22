@@ -60,6 +60,14 @@ describe("CheckinPointsSettings", () => {
     await waitFor(() => expect(calls.some((c) => c.url.endsWith("/checkins/points/p1/rotate"))).toBe(true));
   });
 
+  it("opens the More menu upward when the row is near the bottom of the window", async () => {
+    render(<CheckinPointsSettings />);
+    const more = await screen.findByRole("button", { name: "More for Front door" });
+    more.getBoundingClientRect = () => ({ top: window.innerHeight - 50, bottom: window.innerHeight - 14, left: 0, right: 36, width: 36, height: 36, x: 0, y: 0, toJSON() {} }) as DOMRect;
+    await userEvent.click(more);
+    expect(screen.getByRole("menu").className).toMatch(/bottom-full/);
+  });
+
   it("is read-only without the settings permission", async () => {
     canManage = false;
     render(<CheckinPointsSettings />);

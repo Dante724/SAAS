@@ -106,7 +106,7 @@ export default function DocumentTemplatesPage({ templates, onOpen, onChanged, on
   );
 
   return (
-    <div className="max-w-5xl space-y-6 pb-10">
+    <div className="max-w-5xl space-y-6">
       <div>
         <h2 className="text-base font-semibold text-ink-primary">Documents you print</h2>
         <p className="text-xs text-ink-tertiary">Receipts, estimates, invoices and labels. Each preview is filled with your latest job so you see exactly what customers get.</p>
