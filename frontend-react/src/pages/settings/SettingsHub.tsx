@@ -1497,25 +1497,25 @@ function EmployeeEditorDrawer({ emp, roles, onClose, onSaved }: { emp: any | nul
           {tab === "general" && (
           <div className="space-y-4">
             <div className="grid grid-cols-2 gap-3">
-              <div><label className={lblc}>Full name</label><input value={f.name || ""} onChange={(e) => set("name", e.target.value)} className={fld} /></div>
-              <div><label className={lblc}>Position</label><input value={f.position || ""} onChange={(e) => set("position", e.target.value)} className={fld} placeholder="Technician" /></div>
-              <div><label className={lblc}>Email</label><input value={f.email || ""} onChange={(e) => set("email", e.target.value)} className={fld} /></div>
-              <div><label className={lblc}>Phone</label><input value={f.phone || ""} onChange={(e) => set("phone", e.target.value)} className={`${fld} tabular-nums`} /></div>
-              <div><label className={lblc}>Name on documents</label><input value={f.public_name || ""} onChange={(e) => set("public_name", e.target.value)} className={fld} /></div>
-              <div><label className={lblc}>Tax ID</label><input value={f.tax_id || ""} onChange={(e) => set("tax_id", e.target.value)} className={`${fld} font-mono`} /></div>
-              <div><label className={lblc}>Hired date</label><DateField mode="date" value={(f.hired_at || "").slice(0, 10)} onChange={(v) => set("hired_at", v)} /></div>
+              <div><label htmlFor="st-full-name" className={lblc}>Full name</label><input id="st-full-name" value={f.name || ""} onChange={(e) => set("name", e.target.value)} className={fld} /></div>
+              <div><label htmlFor="st-position" className={lblc}>Position</label><input id="st-position" value={f.position || ""} onChange={(e) => set("position", e.target.value)} className={fld} placeholder="Technician" /></div>
+              <div><label htmlFor="st-email" className={lblc}>Email</label><input id="st-email" value={f.email || ""} onChange={(e) => set("email", e.target.value)} className={fld} /></div>
+              <div><label htmlFor="st-phone" className={lblc}>Phone</label><input id="st-phone" value={f.phone || ""} onChange={(e) => set("phone", e.target.value)} className={`${fld} tabular-nums`} /></div>
+              <div><label htmlFor="st-name-on-documents" className={lblc}>Name on documents</label><input id="st-name-on-documents" value={f.public_name || ""} onChange={(e) => set("public_name", e.target.value)} className={fld} /></div>
+              <div><label htmlFor="st-tax-id" className={lblc}>Tax ID</label><input id="st-tax-id" value={f.tax_id || ""} onChange={(e) => set("tax_id", e.target.value)} className={`${fld} font-mono`} /></div>
+              <div><span className={lblc}>Hired date</span><DateField label="Hired date" mode="date" value={(f.hired_at || "").slice(0, 10)} onChange={(v) => set("hired_at", v)} /></div>
             </div>
-            <div><label className={lblc}>Note</label><textarea value={f.note || ""} onChange={(e) => set("note", e.target.value)} rows={2} className={fld} /></div>
+            <div><label htmlFor="st-note" className={lblc}>Note</label><textarea id="st-note" value={f.note || ""} onChange={(e) => set("note", e.target.value)} rows={2} className={fld} /></div>
           </div>
           )}
 
           {tab === "access" && (
           <div className="space-y-4">
             <div className="grid grid-cols-2 gap-3">
-              <div><label className={lblc}>Role</label>
-                <TeklySelect value={f.role_id || ""} onChange={(e) => set("role_id", e.target.value)} className={`${fld} appearance-none`}><option value="">{f.role_id ? "Choose a role…" : emp?.id && emp.id === me?.id && me?.is_owner ? "Owner (full access)" : "No role (no access yet)"}</option>{roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</TeklySelect></div>
-              <div><label className={lblc}>Home location</label>
-                <TeklySelect value={f.location_id || ""} onChange={(e) => set("location_id", e.target.value)} className={`${fld} appearance-none`}><option value="">All locations</option>{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>
+              <div><label htmlFor="st-role" className={lblc}>Role</label>
+                <TeklySelect id="st-role" value={f.role_id || ""} onChange={(e) => set("role_id", e.target.value)} className={`${fld} appearance-none`}><option value="">{f.role_id ? "Choose a role…" : emp?.id && emp.id === me?.id && me?.is_owner ? "Owner (full access)" : "No role (no access yet)"}</option>{roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</TeklySelect></div>
+              <div><label htmlFor="st-home-location" className={lblc}>Home location</label>
+                <TeklySelect id="st-home-location" value={f.location_id || ""} onChange={(e) => set("location_id", e.target.value)} className={`${fld} appearance-none`}><option value="">All locations</option>{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>
             </div>
             {!isNew && (
               <label className="flex items-center justify-between py-1 cursor-pointer">
@@ -1529,11 +1529,11 @@ function EmployeeEditorDrawer({ emp, roles, onClose, onSaved }: { emp: any | nul
           {tab === "payroll" && (
           <div className="space-y-4">
             <div className="grid grid-cols-3 gap-3">
-              <div><label className={lblc}>Wage type</label>
-                <TeklySelect value={f.wage_type || "fixed"} onChange={(e) => set("wage_type", e.target.value)} className={`${fld} appearance-none`}><option value="fixed">Fixed salary</option><option value="hourly">Hourly</option></TeklySelect></div>
-              <div><label className={lblc}>Wage value</label><input type="number" value={f.wage_value ?? ""} onChange={(e) => set("wage_value", e.target.value)} className={`${fld} font-mono`} /></div>
-              <div><label className={lblc}>Pay hours from</label>
-                <TeklySelect value={f.hourly_basis === "attendance" ? "attendance" : "labour"} onChange={(e) => set("hourly_basis", e.target.value)} className={`${fld} appearance-none`}><option value="labour">Approved job timesheets</option><option value="attendance">Shop clock-in / out</option></TeklySelect></div>
+              <div><label htmlFor="st-wage-type" className={lblc}>Wage type</label>
+                <TeklySelect id="st-wage-type" value={f.wage_type || "fixed"} onChange={(e) => set("wage_type", e.target.value)} className={`${fld} appearance-none`}><option value="fixed">Fixed salary</option><option value="hourly">Hourly</option></TeklySelect></div>
+              <div><label htmlFor="st-wage-value" className={lblc}>Wage value</label><input id="st-wage-value" type="number" value={f.wage_value ?? ""} onChange={(e) => set("wage_value", e.target.value)} className={`${fld} font-mono`} /></div>
+              <div><label htmlFor="st-pay-hours-from" className={lblc}>Pay hours from</label>
+                <TeklySelect id="st-pay-hours-from" value={f.hourly_basis === "attendance" ? "attendance" : "labour"} onChange={(e) => set("hourly_basis", e.target.value)} className={`${fld} appearance-none`}><option value="labour">Approved job timesheets</option><option value="attendance">Shop clock-in / out</option></TeklySelect></div>
             </div>
             <div className="divide-y divide-slate-100">
               <label className="flex items-center justify-between py-2 cursor-pointer"><span className="text-xs font-semibold text-ink-primary">Work-order / job timer</span>
@@ -1548,7 +1548,7 @@ function EmployeeEditorDrawer({ emp, roles, onClose, onSaved }: { emp: any | nul
           {tab === "security" && !isNew && (
             <div className="space-y-4">
                 <div className="flex items-end gap-2">
-                <div className="flex-1"><label className={lblc}>Set new password</label><input value={pw} onChange={(e) => setPw(e.target.value)} type="text" placeholder="Min 8 chars" className={fld} /></div>
+                <div className="flex-1"><label htmlFor="st-set-new-password" className={lblc}>Set new password</label><input id="st-set-new-password" value={pw} onChange={(e) => setPw(e.target.value)} type="text" placeholder="Min 8 chars" className={fld} /></div>
                 <button onClick={resetPassword} disabled={!pw.trim()} className={buttonClass("secondary", "md")}>Set</button>
               </div>
               <div className="flex gap-2">
@@ -1557,7 +1557,7 @@ function EmployeeEditorDrawer({ emp, roles, onClose, onSaved }: { emp: any | nul
               </div>
               {!isSelf && (
                 <div className="border-t border-slate-100 pt-4">
-                  <label className={lblc}>Signed-in devices</label>
+                  <div className={lblc}>Signed-in devices</div>
                   <DeviceList base={`/staff/employees/${emp.id}/sessions`} person={(f.name || emp.name || "This person").split(" ")[0]} />
                 </div>
               )}
@@ -1614,13 +1614,13 @@ function PayrollRuleDrawer({ rule, employees, statuses, onClose, onSaved }: { ru
 
           <div className="bg-white rounded-xl border border-slate-200/90 shadow-clay-card p-4 space-y-3">
             <h3 className="text-xs font-bold text-ink-primary">Trigger</h3>
-            <div><label className={lblc}>Rule name</label><input value={f.name || ""} onChange={(e) => set("name", e.target.value)} className={fld} /></div>
-            <div><label className={lblc}>Pays when this happens (event)</label>
-              <TeklySelect value={f.event} onChange={(e) => set("event", e.target.value)} className={fld}>
+            <div><label htmlFor="st-rule-name" className={lblc}>Rule name</label><input id="st-rule-name" value={f.name || ""} onChange={(e) => set("name", e.target.value)} className={fld} /></div>
+            <div><label htmlFor="st-pays-when-this-happens-event" className={lblc}>Pays when this happens (event)</label>
+              <TeklySelect id="st-pays-when-this-happens-event" value={f.event} onChange={(e) => set("event", e.target.value)} className={fld}>
                 {PAYROLL_EVENTS.map((ev) => <option key={ev} value={ev}>{PAYROLL_EVENT_LABELS[ev]}</option>)}
               </TeklySelect></div>
-            <div><label className={lblc}>Applies to</label>
-              <TeklySelect value={f.employee_id || ""} onChange={(e) => set("employee_id", e.target.value)} className={fld}>
+            <div><label htmlFor="st-applies-to" className={lblc}>Applies to</label>
+              <TeklySelect id="st-applies-to" value={f.employee_id || ""} onChange={(e) => set("employee_id", e.target.value)} className={fld}>
                 <option value="">All employees (or by role default)</option>
                 {employees.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
               </TeklySelect></div>
@@ -1629,35 +1629,35 @@ function PayrollRuleDrawer({ rule, employees, statuses, onClose, onSaved }: { ru
           <div className="bg-white rounded-xl border border-slate-200/90 shadow-clay-card p-4 space-y-3">
             <h3 className="text-xs font-bold text-ink-primary">Amount</h3>
             <div className="grid grid-cols-2 gap-3">
-              <div><label className={lblc}>Type</label>
-                <TeklySelect value={f.calc_type} onChange={(e) => set("calc_type", e.target.value)} className={fld}><option value="percent">Percentage</option><option value="flat">Flat amount</option></TeklySelect></div>
-              <div><label className={lblc}>{isPct ? "Percent (%)" : "Amount"}</label><input type="number" value={f.amount ?? ""} onChange={(e) => set("amount", e.target.value)} className={`${fld} font-mono`} /></div>
+              <div><label htmlFor="st-type" className={lblc}>Type</label>
+                <TeklySelect id="st-type" value={f.calc_type} onChange={(e) => set("calc_type", e.target.value)} className={fld}><option value="percent">Percentage</option><option value="flat">Flat amount</option></TeklySelect></div>
+              <div><label htmlFor="st-amount" className={lblc}>{isPct ? "Percent (%)" : "Amount"}</label><input id="st-amount" type="number" value={f.amount ?? ""} onChange={(e) => set("amount", e.target.value)} className={`${fld} font-mono`} /></div>
               {isPct && (
-                <div><label className={lblc}>Percentage of</label>
-                  <TeklySelect value={f.percent_basis} onChange={(e) => set("percent_basis", e.target.value)} className={fld}><option value="total">Line / order total</option><option value="margin">Gross profit (margin)</option></TeklySelect></div>
+                <div><label htmlFor="st-percentage-of" className={lblc}>Percentage of</label>
+                  <TeklySelect id="st-percentage-of" value={f.percent_basis} onChange={(e) => set("percent_basis", e.target.value)} className={fld}><option value="total">Line / order total</option><option value="margin">Gross profit (margin)</option></TeklySelect></div>
               )}
-              <div><label className={lblc}>Coefficient (×)</label><input type="number" step="0.1" value={f.coefficient ?? ""} onChange={(e) => set("coefficient", e.target.value)} className={`${fld} font-mono`} /></div>
+              <div><label htmlFor="st-coefficient" className={lblc}>Coefficient (×)</label><input id="st-coefficient" type="number" step="0.1" value={f.coefficient ?? ""} onChange={(e) => set("coefficient", e.target.value)} className={`${fld} font-mono`} /></div>
             </div>
           </div>
 
           <div className="bg-white rounded-xl border border-slate-200/90 shadow-clay-card p-4 space-y-3">
             <h3 className="text-xs font-bold text-ink-primary">Conditions</h3>
             <div className="grid grid-cols-2 gap-3">
-              <div><label className={lblc}>Earned</label>
-                <TeklySelect value={f.calc_timing} onChange={(e) => set("calc_timing", e.target.value)} className={fld}>{PAYROLL_TIMINGS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</TeklySelect></div>
+              <div><label htmlFor="st-earned" className={lblc}>Earned</label>
+                <TeklySelect id="st-earned" value={f.calc_timing} onChange={(e) => set("calc_timing", e.target.value)} className={fld}>{PAYROLL_TIMINGS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</TeklySelect></div>
               {f.calc_timing === "on_status" && (
-                <div><label className={lblc}>At status</label>
-                  <TeklySelect value={f.trigger_status_key || ""} onChange={(e) => set("trigger_status_key", e.target.value)} className={fld}><option value="">— pick —</option>{statuses.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}</TeklySelect></div>
+                <div><label htmlFor="st-at-status" className={lblc}>At status</label>
+                  <TeklySelect id="st-at-status" value={f.trigger_status_key || ""} onChange={(e) => set("trigger_status_key", e.target.value)} className={fld}><option value="">— pick —</option>{statuses.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}</TeklySelect></div>
               )}
-              <div><label className={lblc}>Only for orders</label>
-                <TeklySelect value={f.term_condition} onChange={(e) => set("term_condition", e.target.value)} className={fld}>{PAYROLL_TERMS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</TeklySelect></div>
-              <div><label className={lblc}>Level</label>
-                <TeklySelect value={f.rule_level} onChange={(e) => set("rule_level", e.target.value)} className={fld}>{PAYROLL_LEVELS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</TeklySelect></div>
+              <div><label htmlFor="st-only-for-orders" className={lblc}>Only for orders</label>
+                <TeklySelect id="st-only-for-orders" value={f.term_condition} onChange={(e) => set("term_condition", e.target.value)} className={fld}>{PAYROLL_TERMS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</TeklySelect></div>
+              <div><label htmlFor="st-level" className={lblc}>Level</label>
+                <TeklySelect id="st-level" value={f.rule_level} onChange={(e) => set("rule_level", e.target.value)} className={fld}>{PAYROLL_LEVELS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</TeklySelect></div>
               {f.rule_level === "category" && (
-                <div className="col-span-2"><label className={lblc}>Category name</label><input value={f.category || ""} onChange={(e) => set("category", e.target.value)} className={fld} placeholder="e.g. Screens" /></div>
+                <div className="col-span-2"><label htmlFor="st-category-name" className={lblc}>Category name</label><input id="st-category-name" value={f.category || ""} onChange={(e) => set("category", e.target.value)} className={fld} placeholder="e.g. Screens" /></div>
               )}
               {(f.rule_level === "product" || f.rule_level === "service") && (
-                <div className="col-span-2"><label className={lblc}>{f.rule_level === "product" ? "Product" : "Service"} ID</label><input value={(f.rule_level === "product" ? f.product_id : f.service_id) || ""} onChange={(e) => set(f.rule_level === "product" ? "product_id" : "service_id", e.target.value)} className={`${fld} font-mono`} placeholder="Paste the catalog item ID" /></div>
+                <div className="col-span-2"><label htmlFor="st-item-id" className={lblc}>{f.rule_level === "product" ? "Product" : "Service"} ID</label><input id="st-item-id" value={(f.rule_level === "product" ? f.product_id : f.service_id) || ""} onChange={(e) => set(f.rule_level === "product" ? "product_id" : "service_id", e.target.value)} className={`${fld} font-mono`} placeholder="Paste the catalog item ID" /></div>
               )}
             </div>
             <label className="flex items-center justify-between py-1 cursor-pointer">
