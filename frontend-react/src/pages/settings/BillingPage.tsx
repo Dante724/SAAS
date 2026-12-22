@@ -3,7 +3,6 @@ import { buttonClass } from "../../components/Button";
 import { M } from "../../components/Shell";
 import { api } from "../../api/client";
 import { useMe, type PlanId, type PlanLimits } from "../../context/Me";
-import { Badge } from "../../components/Card";
 
 /* Settings › Billing — the shop's Tekly plan: trial days left, read-only state, Solo / Shop / Pro
    with monthly or yearly billing (yearly = 10 months), and the Stripe Customer Portal for cards,
@@ -216,7 +215,7 @@ export default function BillingPage({ load, post, go }: Deps = {}) {
                 className={`bg-white rounded-2xl border p-5 flex flex-col ${plan.id === "shop" ? "border-primary/40 shadow-clay-card" : "border-slate-200/90"}`}>
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-sm font-semibold text-ink-primary">{plan.name}</span>
-                  {fits && <Badge tone="success" size="sm">Fits your shop</Badge>}
+                  {fits && <span className="text-xs font-medium text-primary">Fits your shop</span>}
                 </div>
                 <div className="mt-2">
                   <span className="text-2xl font-bold text-ink-primary tabular-nums">{money(pr.base[period])}</span>
