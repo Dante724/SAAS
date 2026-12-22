@@ -1439,6 +1439,8 @@ async def sale_receipt(
         "payments": pays,
         "sale_number": sale.sale_number, "shop_name": org.name if org else "",
         "total": sale.total, "discount": sale.discount, "paid": sale.paid,
+        # QA 21 Dec 2026 (M6): what went back, so a refunded sale's receipt doesn't say "Paid"
+        "refunded": (await _refunded_by_sale(db, [sale.id])).get(sale.id, 0.0) if sale.paid else 0.0,
         "tax": sale_tax_added(sale, lines), "gift_card": gift,
         "tax_lines": taxes, "shop_tax_id": tax_id,     # QA wave 3: GST / VAT inside the prices, ABN / VAT no.
         "created_at": utc_iso(sale.created_at),   # launch B6: "Z" so the browser reads UTC
