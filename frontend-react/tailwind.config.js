@@ -11,6 +11,8 @@ export default {
   darkMode: "class",
   theme: {
     extend: {
+      keyframes: { 'drawer-in': { from: { transform: 'translateX(100%)' }, to: { transform: 'translateX(0)' } } },
+      animation: { 'drawer-in': 'drawer-in .3s cubic-bezier(.16,1,.3,1)' },
       colors: {
         // Printed-document previews (receipts, estimates) stay white paper in dark mode too.
         paper: "#ffffff",

@@ -3,6 +3,8 @@
 //  2. No "AI" icons (sparkles / magic wand). They make a work tool look generated.
 //  3. No purple, violet, indigo or fuchsia: off-brand (sapphire plus meaning colours only).
 //  4. No decorative icon tiles: the hex tile and the generic product glyph are gone for good.
+//  5. One side panel and one pop-up: a dimmed backdrop is drawn only by components/Drawer and
+//     components/Dialog, so every panel has the same header, close button, widths and footer.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -17,9 +19,10 @@ function sourceFiles(dir: string): string[] {
   });
 }
 
-function offenders(pattern: RegExp): string[] {
+function offenders(pattern: RegExp, allow: string[] = []): string[] {
   const hits: string[] = [];
   for (const file of sourceFiles(SRC)) {
+    if (allow.some((a) => relative(SRC, file).startsWith(a))) continue;
     readFileSync(file, "utf8").split("\n").forEach((line, i) => {
       if (pattern.test(line)) hits.push(`${relative(SRC, file)}:${i + 1}`);
     });
@@ -42,5 +45,14 @@ describe("design rules", () => {
 
   it("has no hex icon tiles or generic product glyph tiles", () => {
     expect(offenders(/\bHexTile\b|\bproductGlyph\b/)).toEqual([]);
+  });
+
+  // Full-screen views that are not a panel or a pop-up keep their own backdrop: the mobile Go app,
+  // the customer's public pages, photo viewers and the camera, and the app shell (menu, search).
+  it("draws a dimmed backdrop only in the shared Drawer and Dialog", () => {
+    expect(offenders(/\bbg-(?:ink-primary|black|slate-900)\/\d+/, [
+      "components/Drawer.tsx", "components/Dialog.tsx", "components/Shell.tsx",
+      "go/", "public/", "pages/orders/PhotoAnnotator.tsx", "components/ScanButton.tsx",
+    ])).toEqual([]);
   });
 });
