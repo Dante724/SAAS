@@ -188,3 +188,19 @@ input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible { outlin
 /* A full-screen layer (scrim, dialog wrapper) never takes a margin. Inside a space-y-* parent it
    otherwise inherits a top margin and the dark backdrop stops short of the top edge. */
 .fixed.inset-0 { margin: 0 !important; }
+
+/* One sheet instead of boxes inside boxes (design audit, owner OK 22 Dec 2026). Each direct
+   section loses its own box and is split from the next by one thin line; a two-up row (.grid)
+   splits its halves with a line too. Fields, inputs and buttons inside keep their look. */
+.flat-sheet { background: #fff; }
+.flat-sheet > *, .flat-sheet > .grid > * {
+  border: 0 !important; box-shadow: none !important; border-radius: 0 !important;
+  background: transparent !important; padding-left: 0 !important; padding-right: 0 !important;
+}
+.flat-sheet > * { margin-top: 0 !important; padding-top: 1.25rem !important; padding-bottom: 1.25rem !important; }
+.flat-sheet > *:first-child { padding-top: 0 !important; }
+.flat-sheet > * + * { border-top: 1px solid rgb(232 236 241) !important; }
+.flat-sheet > .grid > * { padding-top: 0 !important; padding-bottom: 0 !important; }
+@media (min-width: 768px) {
+  .flat-sheet > .grid > * + * { border-left: 1px solid rgb(232 236 241) !important; padding-left: 1.25rem !important; }
+}

@@ -644,9 +644,9 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
           </div>
       </>}>
         {/* Body */}
-        <div className="min-h-full p-6 bg-slate-50/70 space-y-6">
+        <div className={`min-h-full p-6 space-y-6 ${tab === "general" ? "bg-white" : "bg-slate-50/70"}`}>
           {tab === "general" && (
-            <div className="space-y-5">
+            <div className="flat-sheet">
               {(urgent || d.scheduled_for || d.due_at) && (
                 <div className={`${sectionCard} p-3.5 flex items-center justify-between`}>
                   <div className="flex items-center gap-3">

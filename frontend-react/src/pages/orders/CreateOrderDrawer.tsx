@@ -495,9 +495,9 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
           )}
       </>}>
         {/* Body */}
-        <div className="min-h-full bg-slate-50 overflow-x-hidden px-7 py-6 space-y-4">
+        <div className={`min-h-full overflow-x-hidden px-7 py-6 space-y-4 ${step === 1 ? "bg-white" : "bg-slate-50"}`}>
           {step === 1 && (
-            <section className="space-y-4">
+            <section className="flat-sheet">
               <div className={`${sectionCard} p-5`}>
                 <h3 className="mb-3 text-sm font-semibold text-ink-primary">{estimate ? "Estimate" : "Work order"} type</h3>
                 <div className="flex flex-wrap items-center gap-2">

@@ -85,6 +85,12 @@ describe("design rules", () => {
     expect(offenders(/text-\[13px\]/)).toEqual([]);
   });
 
+  it("lays the job and the new work order form out as one sheet, not boxes inside boxes", () => {
+    for (const f of ["pages/orders/WODrawer.tsx", "pages/orders/CreateOrderDrawer.tsx"])
+      expect(readFileSync(join(SRC, f), "utf8")).toContain('className="flat-sheet"');
+    expect(readFileSync(join(SRC, "index.css"), "utf8")).toMatch(/\.flat-sheet > \* \+ \*/);
+  });
+
   it("never greys a control just because the role lacks a right: it is left out instead (like Orderry)", () => {
     expect(offenders(/disabled=\{[^}]*!can\(/)).toEqual([]);
   });

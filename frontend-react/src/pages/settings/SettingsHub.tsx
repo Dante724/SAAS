@@ -1293,9 +1293,10 @@ function IntegrationsHub({ data, goSection, reload, pro = { accounting: true, ap
         {groups.map((g) => (
           <div key={g.group}>
             <p className="text-xs font-semibold text-ink-tertiary px-1 pb-2">{g.group}</p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {/* One list per group, not boxes inside the card (design audit 22 Dec 2026). */}
+            <div className="border-t border-slate-100 divide-y divide-slate-100">
               {g.cards.map((c) => (
-                <div key={c.name} className="border border-slate-200/90 rounded-xl p-3.5 flex flex-col gap-1.5 bg-white hover:border-slate-300 transition-colors">
+                <div key={c.name} className="px-1 py-3.5 flex flex-col gap-1.5">
                   <div className="flex items-start justify-between gap-2">
                     <span className="text-sm font-semibold text-ink-primary leading-tight">{c.name}</span>
                     <Badge tone={B[c.badge.tone]} size="sm">{c.badge.text}</Badge>
