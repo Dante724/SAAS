@@ -29,16 +29,22 @@ let runPeriod = ["2020-10-01", "2020-10-31"];
 let tillBalance = 5000;
 let tillSymbol: string | undefined;
 let deletes: string[] = [];
+let usdTill = false;      // a second till held in another currency
+let onlyUsd = false;      // the foreign till is the only one
 const reply = (status: number, body: unknown) => ({ ok: status < 400, status, statusText: "", headers: new Headers(), json: async () => body, text: async () => (typeof body === "string" ? body : JSON.stringify(body)) }) as Response;
 
 beforeEach(() => {
-  posts = []; bodies = []; keys = []; failPost = false; runStatus = "accrued"; runPeriod = ["2020-10-01", "2020-10-31"]; tillBalance = 5000; tillSymbol = undefined; shopTz = null; deletes = []; canAccrue = true;
+  posts = []; bodies = []; keys = []; failPost = false; runStatus = "accrued"; runPeriod = ["2020-10-01", "2020-10-31"]; tillBalance = 5000; tillSymbol = undefined; shopTz = null; deletes = []; canAccrue = true; usdTill = false; onlyUsd = false;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === "DELETE") { deletes.push(url); return reply(200, { ok: true }); }
     if (init?.method === "POST") { posts.push(url); keys.push((init.headers as Record<string, string> | undefined)?.["Idempotency-Key"]); bodies.push(JSON.parse(String(init.body || "{}"))); return failPost ? reply(500, "boom") : reply(200, {}); }
     if (url.startsWith("/api/payroll/runs")) return reply(200, { items: [{ id: "r1", employee_name: "Asha", period_start: runPeriod[0], period_end: runPeriod[1], status: runStatus, gross_total: 1000 }] });
     if (url.startsWith("/api/finance/reports/summary")) return reply(200, { total_revenue: 900, total_expenses: 700, profit_before_tax: 35, gross_profit: 35, profit_period: { date_from: "2026-12-01", date_to: "2026-12-16" } });
-    if (url.startsWith("/api/cash/summary")) return reply(200, { accounts: [{ id: "a1", name: "Main till", balance: tillBalance, currency_symbol: tillSymbol }] });
+    if (url.startsWith("/api/cash/summary")) {
+      const usd = { id: "u1", name: "USD till", balance: 100, currency_code: "USD", currency_symbol: "$" };
+      const main = { id: "a1", name: "Main till", balance: tillBalance, currency_symbol: tillSymbol };
+      return reply(200, { accounts: onlyUsd ? [usd] : usdTill ? [main, usd] : [main] });
+    }
     return reply(200, { items: [] });
   }));
 });
@@ -215,6 +221,30 @@ describe("FinanceHub payroll", () => {
     expect(msg.textContent).toMatch(/takes £1,000 out/);
     expect(msg.textContent).toMatch(/at \D?£800\b/);
     await u.click(screen.getByRole("button", { name: "Cancel" }));
+  });
+
+  // QA 2026-12-22 H3: a dollar till was offered, and the pay was shown (and posted) as dollars.
+  it("Mark paid never offers a till held in another currency", async () => {
+    const u = userEvent.setup();
+    usdTill = true;
+    renderPayroll();
+    await u.click(await screen.findByRole("button", { name: "Mark paid" }));
+    // Only the home-currency till is left, so there's nothing to pick: straight to the confirmation.
+    const msg = await screen.findByText(/Mark this payroll run as paid/);
+    expect(msg.textContent).toMatch(/from Main till\?/);
+    expect(screen.queryByText(/USD till/)).toBeNull();
+    await u.click(screen.getAllByRole("button", { name: "Mark paid" }).pop()!);
+    await vi.waitFor(() => expect(bodies).toEqual([{ account_id: "a1" }]));
+  });
+
+  it("Mark paid with only a foreign-currency till says why and posts nothing", async () => {
+    const u = userEvent.setup();
+    onlyUsd = true;
+    renderPayroll();
+    await u.click(await screen.findByRole("button", { name: "Mark paid" }));
+    expect(await screen.findByText(/none of your accounts hold it/)).toBeTruthy();
+    expect(screen.queryByText(/Mark this payroll run as paid/)).toBeNull();
+    expect(posts).toHaveLength(0);
   });
 
   it("Mark paid gives no warning when the account covers the pay", async () => {

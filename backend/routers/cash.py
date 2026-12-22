@@ -211,6 +211,38 @@ async def list_accounts(
     return {"items": [_ser_account(a) for a in rows]}
 
 
+async def assert_may_take_payments(db, current: Employee) -> None:
+    """Money into a cashbox: "Take payments", or finance. One rule for the till, gift cards and jobs."""
+    if not (await has_perm(db, current, "can_take_payments") or await has_perm(db, current, "can_view_finance")):
+        raise permission_refused("can_take_payments")
+
+
+@router.get("/payment-accounts")
+async def list_payment_accounts(
+    location_id: Optional[str] = None,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    """The cashboxes a payment can go into (the till, selling a gift card), for anyone who takes
+    payments, not only finance. Balances are finance information: only finance sees them here."""
+    from sqlalchemy import or_
+    await assert_may_take_payments(db, current)
+    q = select(Account).where(Account.org_id == current.org_id, Account.active == True)  # noqa: E712
+    if location_id:
+        q = q.where(or_(Account.location_id == location_id, Account.location_id.is_(None)))
+    rows = (await db.execute(q.order_by(Account.name))).scalars().all()
+    finance = await has_perm(db, current, "can_view_finance")
+    items = []
+    for a in rows:
+        if not scoping.account_allowed(db, a.id):   # SEC-02: only the cashboxes this role may use
+            continue
+        s = _ser_account(a)
+        if not finance:
+            s["balance"] = None
+        items.append(s)
+    return {"items": items}
+
+
 @router.get("/total-money")
 async def total_money(
     db: AsyncSession = Depends(get_db),
@@ -910,8 +942,7 @@ async def order_payment_context(
 ):
     """What the close-order payment window needs: order total, and the accounts
     available per payment method. Open to anyone who can take payments, not only finance."""
-    if not (await has_perm(db, current, "can_take_payments") or await has_perm(db, current, "can_view_finance")):
-        raise permission_refused("can_take_payments")
+    await assert_may_take_payments(db, current)
     o = (await db.execute(select(Order).where(Order.id == order_id, Order.org_id == current.org_id))).scalar_one_or_none()
     if not o:
         raise HTTPException(404, "Order not found")

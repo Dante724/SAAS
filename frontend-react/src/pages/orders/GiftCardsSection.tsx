@@ -12,6 +12,10 @@ import { money } from "./types";
 import TeklySelect from "../../components/TeklySelect";
 import { newKey } from "../../go/lib/photos";
 import type { PayAccount } from "../../components/AccountPicker";
+import { needsPermission } from "../../components/permissionText";
+
+// Selling a card takes the customer's money; giving one free is an owner-level act (server: BE-8).
+const NO_ISSUE = needsPermission("Take payments on jobs (cash, card, pay link)", "Selling a gift card");
 
 // Customer › Loyalty › Gift cards (PR C2). A gift-card code is a bearer token, so staff see it
 // masked ("GC-…1A2B"). A new card's full code is shown once, right after issuing, to copy or write
@@ -74,7 +78,7 @@ export default function GiftCardsSection({ clientId, canIssue, sym }: { clientId
   useEffect(() => {
     if (!open || !maySell) return;
     setAcctState("loading");
-    api.get<{ items: PayAccount[] }>("/cash/accounts").then((r) => {
+    api.get<{ items: PayAccount[] }>("/cash/payment-accounts").then((r) => {
       const items = r.items || [];
       setAccounts(items);
       const pick = defaultPaidInto(items, me?.currency_code);
@@ -153,7 +157,7 @@ export default function GiftCardsSection({ clientId, canIssue, sym }: { clientId
     </>
   ) : (
     <>
-      {canIssue && <button type="button" onClick={() => setOpen(true)} disabled={busy} className={GHOST}><M n="add" c="text-sm" />Issue gift card</button>}
+      <button type="button" onClick={() => setOpen(true)} disabled={busy || !canIssue} title={canIssue ? undefined : NO_ISSUE} className={`${GHOST} disabled:opacity-50`}><M n="add" c="text-sm" />Issue gift card</button>
       {canSee && exportBtn}
     </>
   );

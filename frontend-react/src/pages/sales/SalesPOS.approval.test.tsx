@@ -9,6 +9,11 @@ import userEvent from "@testing-library/user-event";
 vi.mock("../../components/Shell", () => ({ M: ({ n }: { n: string }) => <i data-icon={n} />, default: ({ children }: any) => <div>{children}</div> }));
 vi.mock("../../lib/scanner", async (orig) => ({ ...(await orig<typeof import("../../lib/scanner")>()), scanBeep: vi.fn() }));
 vi.mock("../../lib/cardReaders", () => ({ useCardReaders: () => false }));
+// The signed-in profile is in (the till waits for it before asking for the cashboxes).
+vi.mock("../../context/Me", async (orig) => {
+  const real = await orig<any>();
+  return { ...real, useMe: () => ({ ...real.useMe(), loading: false }) };
+});
 
 import SalesPOS, { ReturnSheet } from "./SalesPOS";
 
@@ -39,7 +44,7 @@ beforeEach(() => {
     if (u.pathname === "/api/sales/quote") return reply(quoteFor(body));
     if (u.pathname === "/api/sales" && method === "POST") return sale(body);
     if (u.pathname === "/api/catalog/products") return reply({ items: [CASE] });
-    if (u.pathname === "/api/cash/accounts") return reply({ items: [{ id: "cash", name: "Till", payment_option: "cash" }] });
+    if (u.pathname === "/api/cash/payment-accounts") return reply({ items: [{ id: "cash", name: "Till", payment_option: "cash" }] });
     if (u.pathname === "/api/manager-approvals/approvers") return reply({ items: [{ id: "m1", name: "Maya Manager" }] });
     if (u.pathname === "/api/manager-approvals" && method === "POST") return reply({ approval_id: "ap1" }, 201);
     if (u.pathname === "/api/sales/s1/receipt") return reply({ sale_number: "S-1", shop_name: "Shop", total: 70, paid: true, lines: [], text: "" });

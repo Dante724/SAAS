@@ -18,6 +18,13 @@ vi.mock("../../components/ReaderCharge", () => ({ default: ({ onApproved, onClos
 const readers = vi.hoisted(() => ({ on: true }));
 vi.mock("../../lib/cardReaders", () => ({ useCardReaders: () => readers.on }));
 
+// Rights the signed-in person lacks (everything else is on).
+const denied = vi.hoisted(() => ({ codes: new Set<string>() }));
+vi.mock("../../context/Me", async (orig) => {
+  const real = await orig<any>();
+  return { ...real, useMe: () => ({ ...real.useMe(), loading: false, can: (c?: string) => !c || !denied.codes.has(c) }) };
+});
+
 import SalesPOS from "./SalesPOS";
 import { scanBeep } from "../../lib/scanner";
 
@@ -47,6 +54,7 @@ let quote = plainQuote;
 beforeAll(() => { getComputedStyle(document.body); });
 
 beforeEach(() => {
+  denied.codes = new Set();
   lookups = [];
   calls = [];
   accounts = [];
@@ -61,7 +69,7 @@ beforeEach(() => {
     calls.push({ method, path: u.pathname, body });
     if (u.pathname === "/api/sales/quote") return reply(quote(body));
     if (u.pathname === "/api/cash/accounts" && method === "POST") return reply({ id: "new-till", ...body }, 201);
-    if (u.pathname === "/api/cash/accounts") return reply({ items: accounts });
+    if (u.pathname === "/api/cash/payment-accounts") return reply({ items: accounts });
     if (u.pathname === "/api/sales" && method === "POST") {
       const q = quote(body);
       return reply({ id: "s1", sale_number: "S-1", total: q.total, due: q.due, paid: !!body.account_id, redeemed: {}, change_due: q.change_due }, 201);
@@ -457,6 +465,42 @@ describe("SalesPOS pay dialog", () => {
     await u.click(await within(box).findByRole("button", { name: /Take payment/ }));
     await vi.waitFor(() => expect(calls.some((c) => c.path === "/api/sales/s1/pay")).toBe(true));
     expect(calls.find((c) => c.path === "/api/sales/s1/pay")!.body).toMatchObject({ account_id: "new-till" });
+  });
+});
+
+// QA 2026-12-22 H1/H2: taking the money needs "Take payments" (or finance); selling alone saves it.
+describe("SalesPOS for someone who sells but can't take payments", () => {
+  const chargeNow = () => screen.getByRole("button", { name: /^Charge (?!on reader)/ });
+  it("saves the sale unpaid, says why, and never asks for the cashboxes", async () => {
+    denied.codes = new Set(["can_take_payments", "can_view_finance"]);
+    accounts = [{ id: "cash", name: "Till", payment_option: "cash" }];
+    const u = userEvent.setup();
+    render(<SalesPOS />);
+    await u.click(await screen.findByText("USB-C cable"));
+    expect(await screen.findByText(/The sale is saved unpaid/)).toBeInTheDocument();
+    expect(screen.getByText(/Take payments on jobs/)).toBeInTheDocument();
+    const into = screen.getByLabelText("Take payment into") as HTMLSelectElement;
+    expect(Array.from(into.options).map((o) => o.value)).toEqual([""]);
+    expect(screen.queryByRole("button", { name: "Set up a cashbox" })).not.toBeInTheDocument();
+    expect(calls.some((c) => c.path === "/api/cash/payment-accounts")).toBe(false);
+    await waitFor(() => expect(chargeNow()).toBeEnabled());
+    await u.click(chargeNow());
+    await waitFor(() => expect(calls.some((c) => c.path === "/api/sales" && c.method === "POST")).toBe(true));
+    expect(calls.find((c) => c.path === "/api/sales" && c.method === "POST")!.body.account_id).toBeNull();
+  });
+
+  it("the front desk (Take payments, no finance) gets the cashboxes and charges into one", async () => {
+    denied.codes = new Set(["can_view_finance"]);
+    accounts = [{ id: "cash", name: "Till", payment_option: "cash" }];
+    const u = userEvent.setup();
+    render(<SalesPOS />);
+    await u.click(await screen.findByText("USB-C cable"));
+    await waitFor(() => expect((screen.getByLabelText("Take payment into") as HTMLSelectElement).value).toBe("cash"));
+    expect(screen.queryByText(/The sale is saved unpaid/)).not.toBeInTheDocument();
+    await waitFor(() => expect(chargeNow()).toBeEnabled());
+    await u.click(chargeNow());
+    await waitFor(() => expect(calls.some((c) => c.path === "/api/sales" && c.method === "POST")).toBe(true));
+    expect(calls.find((c) => c.path === "/api/sales" && c.method === "POST")!.body.account_id).toBe("cash");
   });
 });
 

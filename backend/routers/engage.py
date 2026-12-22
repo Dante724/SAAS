@@ -374,9 +374,10 @@ async def issue_giftcard(
     data: GiftCardIn,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_view_finance")),
+    current: Employee = Depends(get_current_employee),
 ):
     """Sell a gift card into a cashbox (account_id) or issue a promotional one (no account).
+    QA 22-12 H1: the right checked below is the whole gate; finance isn't needed to sell one.
 
     BE-8: selling takes a customer's money, so it needs can_take_payments; a promotional card has
     no money behind it, so it needs can_manage_settings and is audited. Value is capped at

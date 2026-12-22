@@ -11,7 +11,8 @@ from sqlalchemy import select
 
 from backend.tests import secfix_c_helpers as C
 
-SELL = {"can_create_sales": True, "can_sell_services": True}
+# A cashier charges into the till, which needs "Take payments" (QA 22-12 H2).
+SELL = {"can_create_sales": True, "can_sell_services": True, "can_take_payments": True}
 # What the old "Cashier" role stored: discounts and price edits explicitly off.
 DENY = {**SELL, "can_set_discount": False, "can_edit_sale_price": False, "can_approve_discount": False}
 # The same role after c1a1 (owner call C2): "may not discount" became "Needs approval".

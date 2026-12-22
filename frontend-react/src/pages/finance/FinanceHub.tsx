@@ -115,19 +115,28 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
     payingRef.current = true;
     try {
       // The pay leaves a real cashbox: it's posted there as a Payroll expense (and shows in the P&L).
-      const tills = accounts.filter((a) => !a.is_virtual);
-      if (!tills.length) { await alertDialog("Add a cashbox or bank account first. The pay is taken out of it."); return; }
-      const labels = tills.map((a, i) => `${a.name || "Account"}${tills.findIndex((b) => b.name === a.name) !== i ? ` (${i + 1})` : ""}`);
-      const picked = tills.length === 1 ? labels[0] : await selectDialog("Which account is the pay coming out of?", labels, { title: "Mark paid", confirmLabel: "Next" });
-      if (!picked) return;
-      const acct = tills[labels.indexOf(picked)];
-      // Say what's in the account, and warn (not block) when the pay is more than that. Only for an
-      // account in the shop's own currency: a foreign till's balance can't be compared with the pay.
+      // Pay is in the shop's own currency, so only accounts held in it are offered (the server
+      // refuses the others): a dollar till would otherwise lose ₹9,500 as $9,500.
+      const home = (a: { currency_code?: string | null }) => !a.currency_code || a.currency_code === me?.currency_code;
+      const real = accounts.filter((a) => !a.is_virtual);
+      const tills = real.filter(home);
+      if (!tills.length) {
+        await alertDialog(real.length
+          ? `Pay is in ${me?.currency_code || "the shop's currency"}, and none of your accounts hold it. Add a cashbox or bank account in ${me?.currency_code || "that currency"} first. The pay is taken out of it.`
+          : "Add a cashbox or bank account first. The pay is taken out of it.");
+        return;
+      }
+      const names = tills.map((a, i) => `${a.name || "Account"}${tills.findIndex((b) => b.name === a.name) !== i ? ` (${i + 1})` : ""}`);
+      // Each choice says what's in the account, so the one that can cover the pay is easy to pick.
+      const labels = names.map((n, i) => `${n} · ${money(tills[i].balance ?? 0, tills[i].currency_symbol || undefined)}`);
+      const choice = tills.length === 1 ? labels[0] : await selectDialog("Which account is the pay coming out of?", labels, { title: "Mark paid", confirmLabel: "Next" });
+      if (!choice) return;
+      const at = labels.indexOf(choice), acct = tills[at], picked = names[at];
+      // Say what's in the account, and warn (not block) when the pay is more than that.
       const bal = acct.balance ?? 0, gross = run.gross_total ?? 0;
-      const sameCurrency = !acct.currency_code || acct.currency_code === me?.currency_code;
-      const sym = acct.currency_symbol || undefined;
-      const has = sameCurrency ? ` ${picked} has ${money(bal, sym)}.` : "";
-      const short = sameCurrency && gross > bal ? ` That's more than ${picked} has, so it will be left below zero, at ${money(bal - gross, sym)}.` : "";
+      const sym = acct.currency_symbol || undefined;   // the shop's own currency: only those accounts are offered
+      const has = ` ${picked} has ${money(bal, sym)}.`;
+      const short = gross > bal ? ` That's more than ${picked} has, so it will be left below zero, at ${money(bal - gross, sym)}.` : "";
       if (!(await confirmDialog(`Mark this payroll run as paid from ${picked}?${has} This posts the payout and takes ${money(gross, sym)} out of that account.${short}`, { title: "Mark paid", confirmLabel: "Mark paid" }))) return;
       setPayingId(id);
       // One key per run until it is paid: retrying a failed or timed-out pay posts it once.

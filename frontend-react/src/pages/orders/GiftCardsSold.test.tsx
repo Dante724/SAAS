@@ -17,9 +17,9 @@ beforeEach(() => {
   posts = []; who.denied = []; who.accounts = "ok"; who.items = STD; who.postHang = false;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const u = new URL(url, "http://x"); const method = init?.method || "GET";
-    if (u.pathname === "/api/cash/accounts" && who.accounts === "hang") return new Promise<Response>(() => {});
-    if (u.pathname === "/api/cash/accounts" && who.accounts === "fail") return reply({ detail: "Server error" }, 500);
-    if (u.pathname === "/api/cash/accounts") return reply({ items: who.items });
+    if (u.pathname === "/api/cash/payment-accounts" && who.accounts === "hang") return new Promise<Response>(() => {});
+    if (u.pathname === "/api/cash/payment-accounts" && who.accounts === "fail") return reply({ detail: "Server error" }, 500);
+    if (u.pathname === "/api/cash/payment-accounts") return reply({ items: who.items });
     if (u.pathname === "/api/giftcards" && method === "GET") return reply({ items: [] });
     if (u.pathname === "/api/giftcards" && method === "POST") {
       posts.push({ body: JSON.parse(String(init!.body)), key: new Headers(init?.headers as any).get("Idempotency-Key") });

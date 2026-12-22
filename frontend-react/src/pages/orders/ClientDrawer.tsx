@@ -419,12 +419,12 @@ function PurchasesTab({ clientId }: { clientId: string }) {
 
 function LoyaltyTab({ clientId }: { clientId: string }) {
   const { can } = useMe();
-  // Same gates the server uses: credit = client payments, coupons = discounts, gift cards = finance.
+  // Same gates the server uses: credit = client payments, coupons = discounts, gift cards = take payments.
   const canCredit = can("can_make_client_payments");
   const canCoupon = can("can_set_discount");
   // BE-8: this issues a promotional card (no money behind it), an owner-level act on the server
   // Bug 14: selling a card needs Take payments; giving one free needs the settings right (server: BE-8).
-  const canGift = can("can_view_finance") && (can("can_take_payments") || can("can_manage_settings"));
+  const canGift = can("can_take_payments") || can("can_manage_settings");
   const [loy, setLoy] = useState<any>(null);
   const [coupons, setCoupons] = useState<any[] | null>(null);
   const [bal, setBal] = useState<any>(null);

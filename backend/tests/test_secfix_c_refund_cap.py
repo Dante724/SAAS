@@ -216,7 +216,8 @@ async def test_a_cash_refund_needs_an_open_drawer_where_drawers_are_used(client,
 async def test_sale_returns_need_the_refund_right(client, db):
     H, org, loc = await C.shop(client)
     till = await C.account(client, H, "Till")
-    rid = await C.role(db, org, "Desk", can_create_sales=True, can_sell_services=True, can_create_returns=True,
+    rid = await C.role(db, org, "Desk", can_create_sales=True, can_sell_services=True, can_take_payments=True,
+                       can_create_returns=True,
                        can_refund_cash=False)
     S, _ = await C.staff(client, H, rid, location_id=loc)
     s = (await client.post("/api/sales", json={"account_id": till, "lines": [

@@ -1343,6 +1343,13 @@ async def _mark_run_paid(run_id: str, data: Optional[PayIn], db: AsyncSession, c
     allowed = scoping.allowed_accounts(await scoping.role_for(db, current))
     if allowed is not None and acct.id not in allowed:
         raise HTTPException(403, "You can't pay out of this account")
+    # Pay is worked out in the shop's own currency. A till held in another currency would take the
+    # same number out in its own money (₹9,500 as $9,500), so it's refused before anything is posted.
+    from backend.routers.cash import _org_base_code
+    base = await _org_base_code(db, current.org_id)
+    if acct.currency_code and acct.currency_code.upper() != base.upper():
+        raise HTTPException(422, f"“{acct.name}” holds {acct.currency_code.upper()}, but pay is in {base}. "
+                                 f"Pay out of a {base} account, or move the money into one first.")
     gross = _money(run.gross_total)
     eng = CommissionEngine(db, current.org_id)
     await eng._post(employee_id=run.employee_id, entry_type="payout", amount=-gross,

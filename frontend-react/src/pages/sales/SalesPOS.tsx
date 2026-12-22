@@ -91,6 +91,8 @@ const cash = (n?: number | null) => money(n ?? 0, undefined, true);
 
 // One reason for both discount boxes on the till (per line "% off" and the whole sale).
 const NO_DISCOUNT = needsPermission("Give discounts (jobs, the till, coupons)", "Discounts");
+// Selling without "Take payments": the sale is saved, and someone who takes payments charges it.
+const NO_TAKE = `The sale is saved unpaid. ${needsPermission("Take payments on jobs (cash, card, pay link)", "Taking the money")}`;
 
 export default function SalesPOS() {
   const [mode, setMode] = useState<"products" | "services">("products");
@@ -112,7 +114,7 @@ export default function SalesPOS() {
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const flash = (m: string) => { setToast(m); setTimeout(() => setToast(null), 2600); };
-  const { can } = useMe();
+  const { can, loading: meLoading } = useMe();
   const mayDiscount = can("can_set_discount");
   // Card readers switched off on the server: no "Charge on reader", no reader payments list.
   const readerOk = useCardReaders() && can("can_take_card_payments");
@@ -123,7 +125,13 @@ export default function SalesPOS() {
   const loadProducts = () => api.get<{ items: Product[] }>("/catalog/products").then((r) => setProducts(r.items || [])).catch(loadFailed("products"));
   useEffect(() => { loadProducts(); }, []);
   useEffect(() => { api.get<{ items: Service[] }>("/catalog/services").then((r) => setServices(r.items || [])).catch(loadFailed("services")); }, []);
-  useEffect(() => { api.get<{ items: Account[] }>("/cash/accounts").then((r) => { setAccounts(r.items || []); setAccountId(defaultAccount(r.items || [])); }).catch(loadFailed("cash accounts")); }, []);
+  // Taking the money needs "Take payments" (or finance); selling alone saves the sale unpaid.
+  // The rights are read once the profile is in: before that every right reads as allowed.
+  const mayTake = can("can_take_payments") || can("can_view_finance");
+  useEffect(() => {
+    if (meLoading || !mayTake) return;
+    api.get<{ items: Account[] }>("/cash/payment-accounts").then((r) => { setAccounts(r.items || []); setAccountId(defaultAccount(r.items || [])); }).catch(loadFailed("cash accounts"));
+  }, [meLoading, mayTake]);
   const [receiptFor, setReceiptFor] = useState<{ id: string; change: number | null; paid: boolean } | null>(null);   // the after-sale receipt choices
   const [returnFor, setReturnFor] = useState<string | null>(null);
   const [cOpen, setCOpen] = useState(false);
@@ -489,7 +497,7 @@ export default function SalesPOS() {
                 </div>
                 <div className="flex items-baseline justify-between"><span className="text-sm font-semibold text-ink-primary">To pay</span><span className="text-2xl font-semibold tabular-nums text-ink-primary">{cash(pending.due)}</span></div>
                 <div><label htmlFor="pos-pay-account" className="block text-xs font-semibold text-ink-tertiary mb-1">Take payment into</label>
-                  {accounts.length === 0 ? <SetUpCashbox option="cash" onCreated={(a) => cashboxCreated(a, setPayAcct)} /> : (
+                  {!mayTake ? <p role="note" className="text-xs text-ink-secondary">{NO_TAKE}</p> : accounts.length === 0 ? <SetUpCashbox option="cash" onCreated={(a) => cashboxCreated(a, setPayAcct)} /> : (
                   <TeklySelect id="pos-pay-account" value={payAccount?.id || ""} onChange={(e) => setPayAcct(e.target.value)} className={inputCls}>
                     {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
                   </TeklySelect>)}
@@ -532,7 +540,8 @@ export default function SalesPOS() {
                 <option value="">Pay later (save the sale)</option>
                 {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
               </TeklySelect>
-              {accounts.length === 0 && <div className="mt-2"><SetUpCashbox option="cash" onCreated={(a) => cashboxCreated(a, setAccountId)} /></div>}
+              {!mayTake ? <p role="note" className="mt-2 text-xs text-ink-secondary">{NO_TAKE}</p>
+                : accounts.length === 0 && <div className="mt-2"><SetUpCashbox option="cash" onCreated={(a) => cashboxCreated(a, setAccountId)} /></div>}
             </div>
             {/* B5: cash — what the customer handed over, and the change to give back */}
             {isCash && <div className="flex items-center justify-between gap-3 text-xs"><label htmlFor="pos-cash" className="text-ink-secondary">Cash received</label><div className="w-28"><input id="pos-cash" type="number" min={0} inputMode="decimal" value={cashGiven} onChange={(e) => setCashGiven(e.target.value)} placeholder={cash(due)} className={`${inputCls} text-right tabular-nums`} /></div></div>}

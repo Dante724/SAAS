@@ -532,9 +532,27 @@ async def create_sale(
     return result
 
 
+async def _payment_cashbox(db: AsyncSession, current: Employee, account_id: str):
+    """Money into a cashbox at the till: the seller must be allowed to take payments (or have
+    finance) and to use this cashbox. Selling alone ("Create sales") only saves the sale unpaid."""
+    from backend.models import Account
+    from backend.routers.cash import assert_may_take_payments
+    from backend.services import scoping
+    await assert_may_take_payments(db, current)
+    acc = (await db.execute(select(Account).where(
+        Account.id == account_id, Account.org_id == current.org_id,
+        Account.active == True))).scalar_one_or_none()  # noqa: E712
+    if not acc:
+        raise HTTPException(404, "Cashbox not found")
+    scoping.assert_account_allowed(db, acc.id)
+    return acc
+
+
 async def _create_sale(data: SaleIn, db: AsyncSession, current: Employee):
     if not data.lines:
         raise HTTPException(400, "A sale needs at least one line")
+    if data.account_id:
+        await _payment_cashbox(db, current, data.account_id)
     if any(ln.kind == "service" for ln in data.lines):
         await assert_perm(db, current, "can_sell_services")
     loc_id = await _sale_location(db, current)
@@ -793,10 +811,7 @@ async def _pay_sale(sale_id: str, data: SalePayIn, db: AsyncSession, current: Em
     from backend.services.terminal import open_sale_charge
     if await open_sale_charge(db, sale.id):
         raise HTTPException(409, "A card reader is still waiting for this sale's payment. Cancel that charge first.")
-    acc = (await db.execute(select(Account).where(
-        Account.id == data.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
-    if not acc:
-        raise HTTPException(404, "Cashbox not found")
+    acc = await _payment_cashbox(db, current, data.account_id)
     due = await sale_amount_due(db, sale)
     if data.cash_tendered is not None and data.cash_tendered + 0.005 < due:
         raise HTTPException(400, f"Cash received ({data.cash_tendered:.2f}) is less than the {due:.2f} due.")
