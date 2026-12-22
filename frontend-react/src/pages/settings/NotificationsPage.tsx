@@ -188,7 +188,7 @@ export default function CustomerMessages({ rules, templates, statusesFor, shopNa
             return (
               <button key={ch} type="button" role="switch" aria-checked={on} disabled={busy === `${row.id}:${ch}`} aria-label={`${l} when ${row.label}`} onClick={() => toggle(row, ch)}
                 className={`inline-flex items-center gap-1 h-8 px-2.5 rounded-full text-xs font-semibold border transition-colors disabled:opacity-50 ${on ? "bg-primary/10 border-primary/30 text-primary" : "border-dashed border-slate-300 text-ink-tertiary hover:text-ink-secondary hover:border-slate-400"}`}>
-                <M n={on ? "check" : icon} c="text-[13px]" />{l}
+                <M n={on ? "check" : icon} c="text-sm" />{l}
               </button>
             );
           })}
@@ -415,7 +415,7 @@ function MessageEditor({ row, rt, channels, rules, templates, shopName, flash, s
               {channels.map(([k, l, icon]) => (
                 <button key={k} onClick={() => setCh(k)} aria-pressed={ch === k}
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${ch === k ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>
-                  <M n={icon} c="text-[13px]" />{l}{ruleFor(k)?.active && <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />}
+                  <M n={icon} c="text-sm" />{l}{ruleFor(k)?.active && <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />}
                 </button>
               ))}
             </div>

@@ -72,7 +72,7 @@ export default function SerialEntry({ value, onChange, target, partId, onState, 
             placeholder={done ? "All units have a serial" : "Scan or type an IMEI / serial, then Enter, or paste a list"}
             className="glass-input w-full pl-8 pr-3 py-1.5 text-xs rounded-lg font-mono disabled:opacity-60" />
         </div>
-        <span className={`text-xs font-bold tabular-nums whitespace-nowrap ${target && value.length === target ? "text-emerald-700" : "text-ink-secondary"}`}>
+        <span className={`text-xs font-semibold tabular-nums whitespace-nowrap ${target && value.length === target ? "text-emerald-700" : "text-ink-secondary"}`}>
           {target ? `${value.length} of ${target}` : `${value.length} entered`}
         </span>
       </div>

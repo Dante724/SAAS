@@ -44,7 +44,7 @@ export default function BayChecklist({ orderId, onChange }: { orderId: string; o
     <div className="space-y-2.5">
       {lists.map((cl) => (
         <div key={cl.id} className="space-y-1.5">
-          {cl.title && <div className="text-xs font-bold text-ink-tertiary">{cl.title}</div>}
+          {cl.title && <div className="text-xs font-semibold text-ink-tertiary">{cl.title}</div>}
           {cl.items.map((it) => (
             <div key={it.id} className="flex items-center justify-between gap-2 rounded-lg bg-white border border-slate-200/80 px-2.5 py-1.5">
               <div className="min-w-0">
@@ -59,7 +59,7 @@ export default function BayChecklist({ orderId, onChange }: { orderId: string; o
                     const active = String(it.value).toLowerCase() === s.k;
                     return (
                       <button key={s.k} disabled={busy === it.id} onClick={() => setValue(cl.id, it, s.k)}
-                        className={`px-2 py-0.5 rounded-md text-xs font-bold border ${active ? s.on : s.cls + " bg-white hover:bg-slate-50"} disabled:opacity-50`}>
+                        className={`px-2 py-0.5 rounded-md text-xs font-semibold border ${active ? s.on : s.cls + " bg-white hover:bg-slate-50"} disabled:opacity-50`}>
                         {s.label}
                       </button>
                     );

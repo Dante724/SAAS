@@ -1,4 +1,5 @@
 import SkeletonRows from "../../components/SkeletonRows";
+import { laborText } from "../../lib/labor";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
 import PageSummary, { type SummaryStat } from "../../components/PageSummary";
@@ -223,7 +224,7 @@ function Dashboard() {
               className="w-full flex items-center gap-2 py-0.5 text-left focus:outline-none">
               <M n={expanded ? "expand_more" : "chevron_right"} c="text-ink-tertiary text-base" />
               <h3 className="text-sm font-semibold text-ink-primary">Needs you</h3>
-              {n > 0 && <span className="text-xs font-bold bg-rose-100 text-rose-600 rounded-full px-1.5 py-0.5 leading-none">{n}</span>}
+              {n > 0 && <span className="text-xs font-semibold bg-rose-100 text-rose-600 rounded-full px-1.5 py-0.5 leading-none">{n}</span>}
               {feed.ok && <span className="text-xs font-semibold text-emerald-600 flex items-center gap-1"><M n="check_circle" c="text-xs" />All caught up</span>}
             </button>
             {expanded && (
@@ -261,7 +262,7 @@ function Dashboard() {
       <PageSummary stats={stats} fill />
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className="rounded-2xl bg-white border border-slate-200/80 shadow-clay-sm p-5">
-          <h3 className="text-sm font-bold text-ink-primary mb-3">This month</h3>
+          <h3 className="text-sm font-semibold text-ink-primary mb-3">This month</h3>
           <div className="grid grid-cols-2 gap-4 text-sm">
             <Metric l="Jobs in" v={String(m.work_orders_created ?? 0)} loading={loading} />
             <Metric l="Jobs finished" v={String(m.work_orders_won ?? 0)} loading={loading} />
@@ -272,7 +273,7 @@ function Dashboard() {
           </div>
         </div>
         <div className="rounded-2xl bg-white border border-slate-200/80 shadow-clay-sm p-5">
-          <h3 className="text-sm font-bold text-ink-primary mb-3">Open jobs by stage</h3>
+          <h3 className="text-sm font-semibold text-ink-primary mb-3">Open jobs by stage</h3>
           {loading ? (
             <div className="space-y-2" aria-hidden>{[0, 1, 2].map((i) => <div key={i} className="h-5 flex items-center"><span className="sk h-3.5 w-40" /></div>)}</div>
           ) : (d?.status_mix ?? []).length === 0 ? (
@@ -311,11 +312,11 @@ export function EmployeeHours() {
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="text-xl font-bold text-ink-primary">Employee hours</h2>
-        <p className="text-sm text-ink-tertiary">Who's on the clock and recent labour time entries.</p>
+        <h2 className="text-xl font-semibold text-ink-primary">Employee hours</h2>
+        <p className="text-sm text-ink-tertiary">Who's on the clock and recent {laborText("labour")} time entries.</p>
       </div>
       <div className="rounded-2xl bg-white border border-slate-200/80 shadow-clay-sm p-5">
-        <h3 className="text-sm font-bold text-ink-primary mb-3">On the clock now</h3>
+        <h3 className="text-sm font-semibold text-ink-primary mb-3">On the clock now</h3>
         {!roster ? <p className="text-sm text-ink-tertiary">Loading…</p> :
           onClock.length === 0 ? <p className="text-sm text-ink-tertiary">Nobody is currently clocked in.</p> :
           <div className="flex flex-wrap gap-3">
@@ -339,11 +340,11 @@ export function EmployeeHours() {
             {entries?.length === 0 && <TableEmpty cols={6} icon={<M n="schedule" c="text-lg" />} title="No time entries yet." />}
             {pageEntries.map((e) => (
               <tr key={e.id} className="hover:bg-blue-50/30">
-                <td className="py-3 px-5 font-bold text-ink-primary">{e.employee_name || "—"}</td>
+                <td className="py-3 px-5 font-semibold text-ink-primary">{e.employee_name || "—"}</td>
                 <td className="py-3 px-3 text-primary font-mono">{e.order_number || "—"}</td>
                 <td className="py-3 px-3 text-ink-secondary capitalize">{e.category || "—"}</td>
                 <td className="py-3 px-3 text-ink-secondary">{fmtServerTime(e.started_at, {}) || "—"}</td>
-                <td className="py-3 px-3 text-right tabular-nums font-bold text-ink-primary">{hm(e.duration_min)}</td>
+                <td className="py-3 px-3 text-right tabular-nums font-semibold text-ink-primary">{hm(e.duration_min)}</td>
                 <td className="py-3 px-3">{e.running
                   ? <Badge tone="success" size="sm">Running</Badge>
                   : <Badge size="sm">Done</Badge>}</td>
@@ -541,9 +542,9 @@ export function Bundles({ onOpen, refresh }: { onOpen: (b?: Bundle) => void; ref
         )}
         {items?.map((bd) => (
           <div key={bd.id} {...clickable(() => onOpen(bd))} className="border border-slate-200/80 rounded-xl p-4 bg-white flex items-center justify-between shadow-clay-sm hover:border-primary/40 cursor-pointer transition-all">
-            <div><div className="font-bold text-ink-primary text-sm flex items-center gap-1.5">{bd.name}{bd.broken && <span className="text-xs font-bold bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded">Needs fixing</span>}</div><div className="text-xs text-ink-tertiary">{(bd.components || []).length} components{bd.broken ? " · an item no longer exists" : ""}</div></div>
+            <div><div className="font-semibold text-ink-primary text-sm flex items-center gap-1.5">{bd.name}{bd.broken && <span className="text-xs font-semibold bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded">Needs fixing</span>}</div><div className="text-xs text-ink-tertiary">{(bd.components || []).length} components{bd.broken ? " · an item no longer exists" : ""}</div></div>
             <div className="text-right">
-              <span className="tabular-nums font-bold text-ink-primary text-sm">{money(bd.price)}</span>
+              <span className="tabular-nums font-semibold text-ink-primary text-sm">{money(bd.price)}</span>
               {bd.total_std && bd.total_std > (bd.price || 0) && <span className="text-xs text-emerald-600 block font-semibold">Save {money(bd.total_std - (bd.price || 0))}</span>}
             </div>
           </div>

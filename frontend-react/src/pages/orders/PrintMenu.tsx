@@ -208,7 +208,7 @@ export default function PrintMenu({ orderId, status, canInvoices = true, onStick
                   return (
                     <div key={t.id} className="flex min-h-10 items-center gap-3 px-3 py-1.5">
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[13px] text-ink-primary">{t.name}</span>
+                        <span className="block truncate text-sm text-ink-primary">{t.name}</span>
                         <span className="block text-xs text-ink-tertiary">when a job closes</span>
                       </span>
                       <Switch size="sm" on={on} disabled={!autoPrint.canChange || autoSaving === t.id} onChange={() => toggleAuto(t)}

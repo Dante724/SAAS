@@ -3,6 +3,7 @@
 // documents, filled in with its latest real records, at the real paper size — click a section to
 // hide, move or resize it, click text to type over it, "+ Add detail" for more fields.
 // Changes save by themselves (like the editor), into the same templates and fields as before.
+import { laborText } from "../../../lib/labor";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Check, ChevronRight, ImagePlus, LayoutTemplate, Plus, Search, Trash2 } from "lucide-react";
 import { api } from "../../../api/client";
@@ -286,7 +287,7 @@ export default function BrandDocumentsPage({ templates, reload, onOpenEditor, on
 
         <Card title="Terms and footer">
           <textarea value={brand?.note ?? ""} onChange={(e) => setNote(e.target.value)} rows={4} aria-label="Terms and footer text"
-            placeholder="e.g. All repairs carry a 90-day warranty on parts and labour."
+            placeholder={laborText("e.g. All repairs carry a 90-day warranty on parts and labour.")}
             className="glass-input w-full rounded-xl px-3 py-2 text-sm" />
           <p className="text-xs text-ink-tertiary mt-1">Prints where “Warranty and terms” is on.</p>
         </Card>

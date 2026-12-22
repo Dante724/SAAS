@@ -80,7 +80,7 @@ export default function NeedsReviewList({ items, onDone }: { items: Flagged[]; o
       <Card padded={false}>
         <div className="p-3.5 border-b border-slate-100 flex items-center gap-2">
           {rows.length > 1 && <Button variant="primary" size="sm" busy={busy === "all"} disabled={!!busy && busy !== "all"} onClick={confirmAll}>Confirm all</Button>}
-          <span className="text-xs font-bold text-ink-primary">Needs review</span>
+          <span className="text-xs font-semibold text-ink-primary">Needs review</span>
           <Badge tone="warning" size="sm">{rows.length}</Badge>
           <span className="text-xs text-ink-tertiary">Confirm or edit each one, then approve again.</span>
         </div>
@@ -94,7 +94,7 @@ export default function NeedsReviewList({ items, onDone }: { items: Flagged[]; o
               </div>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
-                  <span className="font-bold text-ink-primary">{f.employee_name}</span>
+                  <span className="font-semibold text-ink-primary">{f.employee_name}</span>
                   <span className="text-ink-secondary tabular-nums">{dayText(f.date)}</span>
                   {f.kind === "shift" && <Badge size="sm">Shift</Badge>}
                   {f.request && <Badge size="sm">Request</Badge>}

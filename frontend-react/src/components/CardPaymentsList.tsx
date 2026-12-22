@@ -56,7 +56,7 @@ export default function CardPaymentsList({ orderId, sales, reloadKey, onChanged 
   return (
     <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden">
       <div className="p-3.5 border-b border-slate-100 flex items-center justify-between">
-        <h5 className="text-xs font-bold text-ink-primary flex items-center gap-1.5"><M n="contactless" c="text-sm text-primary" />Card reader payments</h5>
+        <h5 className="text-xs font-semibold text-ink-primary flex items-center gap-1.5"><M n="contactless" c="text-sm text-primary" />Card reader payments</h5>
         {msg && <span className="text-xs font-semibold text-ink-secondary">{msg}</span>}
       </div>
       {!rows && !err && <p className="p-3.5 text-xs text-ink-tertiary">Loading…</p>}
@@ -69,11 +69,11 @@ export default function CardPaymentsList({ orderId, sales, reloadKey, onChanged 
             return (
               <li key={r.id} className="flex flex-wrap items-center gap-2 px-3.5 py-2.5 text-xs">
                 <div className="min-w-0 flex-1">
-                  <div className="font-bold text-ink-primary">{sales && r.document ? `${r.document} · ` : ""}{r.terminal_label || "Card reader"}</div>
+                  <div className="font-semibold text-ink-primary">{sales && r.document ? `${r.document} · ` : ""}{r.terminal_label || "Card reader"}</div>
                   <div className="text-xs text-ink-tertiary">{serverDate(r.created_at)?.toLocaleString() || ""}
                     {r.refunded_amount > 0 ? ` · refunded ${money(r.refunded_amount)}` : ""}</div>
                 </div>
-                <span className="tabular-nums font-bold text-ink-primary">{money(r.amount)}</span>
+                <span className="tabular-nums font-semibold text-ink-primary">{money(r.amount)}</span>
                 {can("can_refund_card_payments") && left > 0.004 && (
                   <button onClick={() => refund(r)} disabled={busy === r.id} className="px-2 py-1 rounded-lg text-xs font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-50">{busy === r.id ? "Refunding…" : "Refund"}</button>
                 )}

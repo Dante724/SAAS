@@ -19,9 +19,9 @@ import { Badge } from "../../components/Card";
 
 type Svc = { id: string; name: string; price?: number };
 const STARTER_TEMPLATES = [
-  { k: "marine", label: "Boat Care", hint: "Spring launch, winterisation, haul-out, 10% off labour" },
-  { k: "auto", label: "Auto Care", hint: "3 oil changes, 2 tyre rotations, an inspection, 10% off labour" },
-  { k: "electronics", label: "Device Protect", hint: "A screen repair, 2 battery checks, 15% off labour, a loaner" },
+  { k: "marine", label: "Boat Care", get hint() { return laborText("Spring launch, winterisation, haul-out, 10% off labour"); } },
+  { k: "auto", label: "Auto Care", get hint() { return laborText("3 oil changes, 2 tyre rotations, an inspection, 10% off labour"); } },
+  { k: "electronics", label: "Device Protect", get hint() { return laborText("A screen repair, 2 battery checks, 15% off labour, a loaner"); } },
 ];
 const SWATCHES = ["#0059ba", "#0f766e", "#7c3aed", "#b45309", "#be123c", "#334155"];
 
@@ -148,7 +148,7 @@ function PlanEditor({ plan, onClose, onSaved }: { plan: Omit<Plan, "id" | "membe
   const setItem = (i: number, patch: Partial<PlanItem>) => set({ items: p.items.map((it, j) => (j === i ? { ...it, ...patch } : it)) });
   const box = "glass-input h-10 rounded-xl px-3 text-sm";
   const inp = `${box} w-full`;
-  const lbl = "block text-xs font-bold text-ink-tertiary mb-1";
+  const lbl = "block text-xs font-semibold text-ink-tertiary mb-1";
 
   async function save() {
     setBusy(true); setErr(null);

@@ -103,13 +103,13 @@ export default function CurrencyManager() {
       {items.length === 0 && !adding && <div className="text-xs text-ink-tertiary py-2">No additional currencies yet.</div>}
       {items.length > 0 && (
         <div className="divide-y divide-slate-100">
-          <div className="grid grid-cols-12 gap-2 pb-1.5 text-xs font-bold text-ink-tertiary ">
+          <div className="grid grid-cols-12 gap-2 pb-1.5 text-xs font-semibold text-ink-tertiary ">
             <div className="col-span-2">Code</div><div className="col-span-2">Symbol</div><div className="col-span-2">Position</div>
             <div className="col-span-3">Rate (1 = {base?.code})</div><div className="col-span-3 text-right">Actions</div>
           </div>
           {items.map((c) => (
             <div key={c.id} className="grid grid-cols-12 gap-2 items-center py-2">
-              <div className="col-span-2 font-mono text-xs font-bold text-ink-primary flex items-center gap-1">{c.code}{c.in_use && <span className="text-xs px-1 py-0.5 rounded bg-emerald-50 text-emerald-700 font-bold">in use</span>}</div>
+              <div className="col-span-2 font-mono text-xs font-semibold text-ink-primary flex items-center gap-1">{c.code}{c.in_use && <span className="text-xs px-1 py-0.5 rounded bg-emerald-50 text-emerald-700 font-semibold">in use</span>}</div>
               <div className="col-span-2">{mayEdit
                 ? <input defaultValue={c.symbol} onBlur={(e) => { if (e.target.value !== c.symbol) saveField(c, { symbol: e.target.value }); }} className={field} />
                 : <span className={readOnly}>{c.symbol}</span>}</div>
@@ -149,7 +149,7 @@ function RateHistory({ currency, onClose }: { currency: Cur; onClose: () => void
           <div className="divide-y divide-slate-100 max-h-72 overflow-auto">
             {rows.map((r, i) => (
               <div key={i} className="flex items-center justify-between py-2 text-xs">
-                <span className="tabular-nums font-bold text-ink-primary">1 = {r.rate}</span>
+                <span className="tabular-nums font-semibold text-ink-primary">1 = {r.rate}</span>
                 <span className="text-ink-tertiary">{fmtServerTime(r.changed_at, {})}</span>
               </div>
             ))}

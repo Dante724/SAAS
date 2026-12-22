@@ -355,7 +355,7 @@ export default function WorkOrdersHub() {
             </div>
             <div className="ml-auto flex shrink-0 items-center gap-2">
               <div className="relative w-56"><M n="search" c="absolute left-3 top-1/2 -translate-y-1/2 text-ink-tertiary text-sm pointer-events-none" /><input value={q} onChange={(e) => setQ(e.target.value)} className="glass-input w-full h-9 rounded-xl pl-9 pr-3 py-0 text-sm" aria-label="Search work orders" placeholder="Search work orders…" /></div>
-              <button data-wo-menu="filter" aria-expanded={menu === "filter"} aria-label="Filter" title="Filter" onClick={() => toggleMenu("filter")} className={`${toolBtn} flex-shrink-0 ${activeFacets ? "!bg-primary/10 !text-primary !border-primary/30" : ""}`}><M n="filter_list" c="text-sm" /><span className="hidden xl:inline">Filter</span>{/* The count keeps its space (hidden at 0), so Search never shifts when a filter is applied. */}<span className={`ml-0.5 px-1.5 rounded-lg bg-primary text-white text-xs font-bold tabular-nums ${activeFacets ? "" : "invisible"}`} aria-hidden={!activeFacets || undefined}>{activeFacets || 0}</span></button>
+              <button data-wo-menu="filter" aria-expanded={menu === "filter"} aria-label="Filter" title="Filter" onClick={() => toggleMenu("filter")} className={`${toolBtn} flex-shrink-0 ${activeFacets ? "!bg-primary/10 !text-primary !border-primary/30" : ""}`}><M n="filter_list" c="text-sm" /><span className="hidden xl:inline">Filter</span>{/* The count keeps its space (hidden at 0), so Search never shifts when a filter is applied. */}<span className={`ml-0.5 px-1.5 rounded-lg bg-primary text-white text-xs font-semibold tabular-nums ${activeFacets ? "" : "invisible"}`} aria-hidden={!activeFacets || undefined}>{activeFacets || 0}</span></button>
               {/* Always rendered, so Search and Filter never slide when the view changes; greyed out off the table. */}
               <button data-wo-menu="cols" aria-expanded={menu === "cols"} aria-label="Columns" title={view === "table" ? "Columns" : "Columns apply to the table view"} disabled={view !== "table"} onClick={() => toggleMenu("cols")} className={`${toolBtn} disabled:opacity-40 disabled:cursor-not-allowed`}><M n="view_column" c="text-sm" /><span className="hidden xl:inline">Columns</span></button>
             </div>
@@ -484,8 +484,8 @@ export default function WorkOrdersHub() {
                     <span className="ml-auto">{pill(o.status, stOf(o))}</span>
                   </span>
                   <span className="flex items-baseline gap-2">
-                    <span className="text-[13px] font-semibold text-ink-primary truncate">{o.client?.name || "Walk-in"}</span>
-                    <span className="ml-auto tabular-nums font-bold text-ink-primary text-xs">{money(o.total)}</span>
+                    <span className="text-sm font-semibold text-ink-primary truncate">{o.client?.name || "Walk-in"}</span>
+                    <span className="ml-auto tabular-nums font-semibold text-ink-primary text-xs">{money(o.total)}</span>
                   </span>
                   <span className="text-xs text-ink-secondary truncate">{[deviceName(o.device), o.assigned_to?.name].filter((x) => x && x !== "—").join(" · ")}</span>
                 </button>
@@ -513,12 +513,12 @@ export default function WorkOrdersHub() {
                 <tr key={o.id} {...clickableRow(() => setOpen(o))} className={`hover:bg-slate-50/80 cursor-pointer transition-colors group ${sel.has(o.id) ? "bg-primary/5" : ""}`}>
                   <td className="py-3.5 px-4" onClick={(e) => e.stopPropagation()}><input className="rounded text-primary border-slate-300" type="checkbox" aria-label={`Select ${o.order_number || o.id}`} checked={sel.has(o.id)} onChange={() => toggle(o.id)} /></td>
                   {showCol("order_id") && <td className="py-3.5 px-4 font-medium tabular-nums text-primary whitespace-nowrap"><span className="inline-flex items-center gap-1.5">{o.order_number || o.id}{(o.priority || 0) >= 1 && <span role="img" aria-label="Urgent" title="Urgent"><M n="flag" c="text-[14px] text-rose-600" /></span>}{!!(o.client_msg_unread && o.client_msg_unread > 0) && <span role="img" aria-label={`${o.client_msg_unread} unread customer message${o.client_msg_unread === 1 ? "" : "s"}`} title={`${o.client_msg_unread} unread customer message${o.client_msg_unread === 1 ? "" : "s"}`} className="inline-flex items-center gap-0.5 text-xs font-semibold text-primary"><M n="forum" c="text-xs" />{o.client_msg_unread}</span>}{(o as any).checklists_pending && <span role="img" aria-label="Checklist incomplete" title="Checklist incomplete" className="w-2 h-2 rounded-full bg-amber-500" />}</span></td>}
-                  {showCol("client") && <td className="py-3.5 px-4"><span className="flex items-center gap-2.5"><Avatar name={o.client?.name} size={30} /><span className="min-w-0"><span className="block font-semibold text-[13px] text-ink-primary truncate">{o.client?.name || "Walk-in"}</span>{o.client?.phone && <span className="text-xs font-normal text-ink-tertiary block">{o.client.phone}</span>}</span></span></td>}
+                  {showCol("client") && <td className="py-3.5 px-4"><span className="flex items-center gap-2.5"><Avatar name={o.client?.name} size={30} /><span className="min-w-0"><span className="block font-semibold text-sm text-ink-primary truncate">{o.client?.name || "Walk-in"}</span>{o.client?.phone && <span className="text-xs font-normal text-ink-tertiary block">{o.client.phone}</span>}</span></span></td>}
                   {showCol("device") && <td className="py-3.5 px-4 text-ink-primary font-semibold">{deviceName(o.device) === "—" ? "" : deviceName(o.device)}</td>}
                   {showCol("status") && <td className="py-3.5 px-4"><div className="flex flex-wrap items-center gap-1.5">{pill(o.status, stOf(o))}{stalledTag(o.id)}<PartArrivedTag parts={arrived[o.id]} /></div></td>}
                   {showCol("assignee") && <td className="py-3.5 px-4">{o.assigned_to?.name ? <span className="flex items-center gap-2"><Avatar name={o.assigned_to.name} size={22} />{o.assigned_to.name}</span> : ""}</td>}
                   {showCol("scheduled") && <td className="py-3.5 px-4 whitespace-nowrap">{o.scheduled_for ? fmtDay(o.scheduled_for) : ""}{(() => { const late = dueText(o.due_at, !["closed", "dropped"].includes(stOf(o)?.status_group || "")); return late?.[1] ? <span className="block text-xs font-semibold text-rose-600">{late[0]}</span> : null; })()}</td>}
-                  {showCol("estimate") && <td className="py-3.5 px-4 text-right tabular-nums font-bold text-ink-primary">{money(o.total)}</td>}
+                  {showCol("estimate") && <td className="py-3.5 px-4 text-right tabular-nums font-semibold text-ink-primary">{money(o.total)}</td>}
                 </tr>
               ))}
             </tbody>
@@ -549,7 +549,7 @@ export default function WorkOrdersHub() {
                       <div key={o.id} draggable onDragStart={() => setDrag(o.id)} onDragEnd={() => setDrag(null)} {...clickable(() => setOpen(o))}
                         className={`bg-white rounded-xl border border-slate-200/80 shadow-clay-sm p-3 cursor-grab active:cursor-grabbing hover:border-primary/40 transition-colors ${drag === o.id ? "opacity-50" : ""}`}>
                         <div className="flex items-center justify-between mb-1">
-                          <span className="inline-flex items-center gap-1 font-medium tabular-nums text-primary text-xs">{o.order_number || o.id}{(o.priority || 0) >= 1 && <span role="img" aria-label="Urgent" title="Urgent"><M n="flag" c="text-[13px] text-rose-600" /></span>}</span>
+                          <span className="inline-flex items-center gap-1 font-medium tabular-nums text-primary text-xs">{o.order_number || o.id}{(o.priority || 0) >= 1 && <span role="img" aria-label="Urgent" title="Urgent"><M n="flag" c="text-sm text-rose-600" /></span>}</span>
                           <span className="text-xs text-ink-tertiary">{o.scheduled_for ? fmtDay(o.scheduled_for) : ""}</span>
                         </div>
                         {(flags[o.id]?.stalled || arrived[o.id]) && <div className="mb-1 flex flex-wrap gap-1">{stalledTag(o.id)}<PartArrivedTag parts={arrived[o.id]} /></div>}
@@ -590,7 +590,7 @@ export default function WorkOrdersHub() {
                   <span className="font-medium tabular-nums text-primary text-xs truncate">{o.order_number || o.id?.slice(0, 6)}</span>
                   {showTime && <span className="text-xs font-semibold text-ink-tertiary flex-shrink-0">{hhmm(o.scheduled_for)}</span>}
                 </div>
-                <div className="text-xs font-bold text-ink-primary truncate">{o.client_name || "Walk-in"}</div>
+                <div className="text-xs font-semibold text-ink-primary truncate">{o.client_name || "Walk-in"}</div>
                 <div className="mt-1 flex items-center justify-between gap-1">
                   {pill(o.status, stOf(o), true)}
                   {o.assigned_to_name && <span className="text-xs text-ink-tertiary truncate">{o.assigned_to_name}</span>}
@@ -613,7 +613,7 @@ export default function WorkOrdersHub() {
                 <button aria-label="Previous" onClick={() => step(-1)} className="w-8 h-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 flex items-center justify-center text-ink-secondary"><M n="chevron_left" c="text-base" /></button>
                 <button onClick={() => { const d = new Date(); d.setHours(0, 0, 0, 0); setAnchor(d); }} className="px-3 h-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-ink-secondary">Today</button>
                 <button aria-label="Next" onClick={() => step(1)} className="w-8 h-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 flex items-center justify-center text-ink-secondary"><M n="chevron_right" c="text-base" /></button>
-                <span className="text-sm font-bold text-ink-primary ml-1">{label}</span>
+                <span className="text-sm font-semibold text-ink-primary ml-1">{label}</span>
                 {sched === null && <span className="text-xs text-ink-tertiary ml-2">Loading…</span>}
                 <span className="ml-auto text-xs text-ink-tertiary">{list.length} scheduled</span>
               </div>
@@ -639,8 +639,8 @@ export default function WorkOrdersHub() {
                     return (
                       <div key={d.toISOString()} className={`rounded-2xl border flex flex-col min-h-[200px] max-h-[calc(100vh-340px)] ${isToday ? "border-slate-200/70 ring-1 ring-primary/30 bg-primary/[0.03]" : "border-slate-200/70 bg-slate-50/60"}`}>
                         <div className={`px-2.5 py-2 border-b text-center border-slate-200/70`}>
-                          <div className="text-xs font-bold text-ink-tertiary">{d.toLocaleDateString([], { weekday: "short" })}</div>
-                          <div className={`text-sm font-bold ${isToday ? "text-primary" : "text-ink-primary"}`}>{d.getDate()}</div>
+                          <div className="text-xs font-semibold text-ink-tertiary">{d.toLocaleDateString([], { weekday: "short" })}</div>
+                          <div className={`text-sm font-semibold ${isToday ? "text-primary" : "text-ink-primary"}`}>{d.getDate()}</div>
                         </div>
                         <div className="p-1.5 space-y-1.5 overflow-y-auto">
                                                     {items.map((o) => Card(o))}
@@ -655,14 +655,14 @@ export default function WorkOrdersHub() {
               {schedMode === "month" && (
                 <div>
                   <div className="grid grid-cols-7 gap-1 mb-1">
-                    {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((w) => <div key={w} className="text-xs font-bold text-ink-tertiary text-center py-1">{w}</div>)}
+                    {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((w) => <div key={w} className="text-xs font-semibold text-ink-tertiary text-center py-1">{w}</div>)}
                   </div>
                   <div className="grid grid-cols-7 gap-1">
                     {Array.from({ length: 42 }, (_, i) => { const d = new Date(rFrom); d.setDate(d.getDate() + i); return d; }).map((d) => {
                       const items = dayItems(d); const inMonth = d.getMonth() === anchor.getMonth(); const isToday = d.getTime() === today.getTime();
                       return (
                         <div key={d.toISOString()} className={`rounded-lg border p-1 min-h-[92px] ${isToday ? "border-slate-200/70 ring-1 ring-primary/30 bg-primary/[0.03]" : inMonth ? "border-slate-200/70 bg-white" : "border-slate-100 bg-slate-50/40"}`}>
-                          <div className={`text-xs font-bold mb-1 ${isToday ? "text-primary" : inMonth ? "text-ink-secondary" : "text-ink-tertiary"}`}>{d.getDate()}</div>
+                          <div className={`text-xs font-semibold mb-1 ${isToday ? "text-primary" : inMonth ? "text-ink-secondary" : "text-ink-tertiary"}`}>{d.getDate()}</div>
                           <div className="space-y-0.5">
                             {items.slice(0, 3).map((o) => {
                               const t = statusTone(o.status, stOf(o));
@@ -687,12 +687,12 @@ export default function WorkOrdersHub() {
                   <div className="overflow-x-auto">
                     <div className="min-w-[900px]">
                       <div className="grid" style={{ gridTemplateColumns: `160px repeat(7, 1fr)` }}>
-                        <div className="px-2 py-2 text-xs font-bold text-ink-tertiary">Technician</div>
-                        {weekDays.map((d) => { const isToday = d.getTime() === today.getTime(); return <div key={d.toISOString()} className={`px-2 py-2 text-center border-l border-slate-200/60 ${isToday ? "bg-primary/[0.03]" : ""}`}><div className="text-xs font-bold text-ink-tertiary">{d.toLocaleDateString([], { weekday: "short" })}</div><div className={`text-xs font-bold ${isToday ? "text-primary" : "text-ink-primary"}`}>{d.getDate()}</div></div>; })}
+                        <div className="px-2 py-2 text-xs font-semibold text-ink-tertiary">Technician</div>
+                        {weekDays.map((d) => { const isToday = d.getTime() === today.getTime(); return <div key={d.toISOString()} className={`px-2 py-2 text-center border-l border-slate-200/60 ${isToday ? "bg-primary/[0.03]" : ""}`}><div className="text-xs font-semibold text-ink-tertiary">{d.toLocaleDateString([], { weekday: "short" })}</div><div className={`text-xs font-semibold ${isToday ? "text-primary" : "text-ink-primary"}`}>{d.getDate()}</div></div>; })}
                       </div>
                       {techs.map(([tid, tname]) => (
                         <div key={tid} className="grid border-t border-slate-200/60" style={{ gridTemplateColumns: `160px repeat(7, 1fr)` }}>
-                          <div className="px-2 py-2 text-xs font-bold text-ink-primary flex items-center gap-1.5"><span className="w-6 h-6 rounded-full bg-primary grid place-items-center text-white text-xs font-bold flex-shrink-0">{(tname || "?").slice(0, 2).toUpperCase()}</span><span className="truncate">{tname}</span></div>
+                          <div className="px-2 py-2 text-xs font-semibold text-ink-primary flex items-center gap-1.5"><span className="w-6 h-6 rounded-full bg-primary grid place-items-center text-white text-xs font-semibold flex-shrink-0">{(tname || "?").slice(0, 2).toUpperCase()}</span><span className="truncate">{tname}</span></div>
                           {weekDays.map((d) => {
                             const items = dayItems(d).filter((o) => (o.assigned_to_id || "__un") === tid);
                             const isToday = d.getTime() === today.getTime();
@@ -723,7 +723,7 @@ export default function WorkOrdersHub() {
                       <span className="font-medium tabular-nums text-ink-primary">{o.order_number || o.id?.slice(0, 8)}</span>
                       <span className="flex-1 text-ink-secondary truncate">{[o.client, o.archive_reason].filter(Boolean).join(" · ")}</span>
                       <span className="text-ink-tertiary capitalize">{stOf(o)?.name || (o.status || "").replace(/_/g, " ")}</span>
-                      {canArchive && <button onClick={() => restoreOne(o.id)} className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold text-primary border border-primary/30 hover:bg-primary/10"><M n="restore" c="text-[13px]" />Restore</button>}
+                      {canArchive && <button onClick={() => restoreOne(o.id)} className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold text-primary border border-primary/30 hover:bg-primary/10"><M n="restore" c="text-sm" />Restore</button>}
                     </div>
                   ))}
                 </div>

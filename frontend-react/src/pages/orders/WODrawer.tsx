@@ -786,7 +786,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
               {d.signature && (
                 <div className="bg-white rounded-xl border border-slate-200/90 p-3.5 flex items-center gap-3">
                   <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2"><M n="draw" c="text-base text-primary" /><h5 className="text-xs font-bold text-ink-primary">Customer signature</h5></div>
+                    <div className="flex items-center gap-2"><M n="draw" c="text-base text-primary" /><h5 className="text-xs font-semibold text-ink-primary">Customer signature</h5></div>
                     <img src={d.signature} alt="Customer signature" style={{ background: "#fff" }} className="mt-2 h-16 max-w-[260px] object-contain rounded-lg border border-slate-200" />
                   </div>
                   <button onClick={() => setSigOpen(true)} className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-ink-secondary hover:bg-slate-50">Sign again</button>
@@ -858,7 +858,7 @@ export function DevicePasscode({ assetId, hasPasscode, onFlash, onChanged }: {
     <div onClick={(e) => e.stopPropagation()} className="mt-2.5 pt-2.5 border-t border-slate-100 text-xs text-ink-tertiary cursor-default">
       {editing ? (
         <div className="flex flex-wrap items-center gap-1.5">
-          <button type="button" disabled={busy || !val.trim()} onClick={() => save(val.trim())} className="px-2.5 py-1 rounded-lg bg-primary text-white text-xs font-bold disabled:opacity-50">Save</button>
+          <button type="button" disabled={busy || !val.trim()} onClick={() => save(val.trim())} className="px-2.5 py-1 rounded-lg bg-primary text-white text-xs font-semibold disabled:opacity-50">Save</button>
           <input type="password" autoComplete="off" autoFocus value={val} onChange={(e) => setVal(e.target.value)} aria-label="Device passcode"
             onKeyDown={(e) => { if (e.key === "Enter" && val.trim()) save(val.trim()); if (e.key === "Escape") { e.stopPropagation(); setEditing(false); } }}
             placeholder="New passcode" className="glass-input flex-1 min-w-[120px] py-1 px-2 text-xs font-mono rounded-lg" />
@@ -1511,7 +1511,7 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
     return (
       <div key={l.id} className={`group/row ${rowGrid} px-4 py-3 min-h-[56px] gap-y-1.5 hover:bg-slate-50/50 transition-colors`}>
         <div className="min-w-0">
-          <h5 className="text-[13px] font-medium text-ink-primary truncate" title={full}>{displayName(full, kit?.name)}</h5>
+          <h5 className="text-sm font-medium text-ink-primary truncate" title={full}>{displayName(full, kit?.name)}</h5>
           <p className="text-xs text-ink-secondary tabular-nums">{lineKindLabel(l)}{" · "}
             {editable ? <span {...clickable(() => setQtyOpen(l.id))} className="cursor-pointer hover:text-ink-primary">{amountTxt}</span> : amountTxt}
             {onPlan && (l as any).kind !== "membership" && <Badge tone="info" size="sm" className="ml-1.5 gap-1"><M n="workspace_premium" c="text-xs" />{Number(l.discount) >= 100 ? "Covered by plan" : `Plan ${l.discount}% off`}</Badge>}</p>
@@ -1527,7 +1527,7 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
             _runningLine(l.id)
               ? <span className="flex items-center gap-1.5 text-xs font-medium text-emerald-700"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />Running</span>
               : <button type="button" onClick={() => onClockIn(l.id)} title={`Clock into ${l.description || "this line"}`}
-                  className="h-8 px-2.5 rounded-lg border border-slate-200 text-xs font-medium text-ink-secondary hover:bg-slate-50 flex items-center gap-1 whitespace-nowrap"><M n="play_arrow" c="text-[13px]" />Clock in</button>
+                  className="h-8 px-2.5 rounded-lg border border-slate-200 text-xs font-medium text-ink-secondary hover:bg-slate-50 flex items-center gap-1 whitespace-nowrap"><M n="play_arrow" c="text-sm" />Clock in</button>
           )}
         </div>
         <div className="text-right">
@@ -1536,16 +1536,16 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
             <button type="button" data-qty-anchor={l.id} onClick={() => setQtyOpen(qtyOpen === l.id ? null : l.id)} aria-haspopup="dialog" aria-expanded={qtyOpen === l.id}
               aria-label={`Change quantity${can("can_set_discount") && !kit?.fixed ? " or discount" : ""} for ${full}`} title="Change quantity or discount"
               className={`group -my-1 -mr-2 inline-flex min-h-10 min-w-[72px] items-center justify-end gap-1.5 rounded-lg border px-2 py-1 transition-colors group-hover/row:border-slate-200 group-hover/row:bg-white hover:shadow-sm ${qtyOpen === l.id ? "border-primary/40 bg-white shadow-sm" : "border-transparent"}`}>
-              <M n="edit" c="text-[13px] text-ink-tertiary opacity-0 transition-opacity group-hover/row:opacity-100" />
+              <M n="edit" c="text-sm text-ink-tertiary opacity-0 transition-opacity group-hover/row:opacity-100" />
               <span>
                 {seePrices && onPlan && Number(l.discount) > 0 && <span className="block tabular-nums text-xs text-ink-tertiary line-through">{money(qtyN * (l.unit_price ?? 0))}</span>}
-                <span className={`block tabular-nums text-[13px] font-medium ${kit?.fixed ? "text-ink-tertiary" : "text-ink-primary"}`}>{seePrices ? money(l.total) : `Qty ${qtyN}`}</span>
+                <span className={`block tabular-nums text-sm font-medium ${kit?.fixed ? "text-ink-tertiary" : "text-ink-primary"}`}>{seePrices ? money(l.total) : `Qty ${qtyN}`}</span>
               </span>
             </button>
           ) : seePrices && <>
             {/* A plan-covered line shows what the member would have paid, struck through. */}
             {onPlan && Number(l.discount) > 0 && <p className="tabular-nums text-xs text-ink-tertiary line-through">{money(qtyN * (l.unit_price ?? 0))}</p>}
-            <p className={`tabular-nums text-[13px] font-medium ${kit?.fixed ? "text-ink-tertiary" : "text-ink-primary"}`}>{money(l.total)}</p>
+            <p className={`tabular-nums text-sm font-medium ${kit?.fixed ? "text-ink-tertiary" : "text-ink-primary"}`}>{money(l.total)}</p>
           </>}
           {qtyOpen === l.id && (
             <LineQtyEditor lineId={l.id} label={full} qty={qtyN} discount={Number(l.discount || 0)}
@@ -1572,7 +1572,7 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
                   <Avatar name={empAvatarName(l.technician_id)} size={18} />
                 )}
                 <span className="font-medium text-ink-secondary">{co.length > 1 ? `${co.length} techs · split` : empName(l.technician_id)}</span>
-                <M n="expand_more" c="text-[13px] text-ink-tertiary" />
+                <M n="expand_more" c="text-sm text-ink-tertiary" />
               </button>
               {openPick && (
                 <FloatingMenu anchorSel={`[data-assign-for="${l.id}"]`} onClose={() => setAssignOpen(null)} width={264}>
@@ -1584,12 +1584,12 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
                     const check = <M n="check" c="ml-auto text-primary" />;
                     const first = (id?: string | null) => empName(id).split(" ")[0];
                     return (
-                      <div className="text-[13px]">
+                      <div className="text-sm">
                         <div className="px-2.5 pt-1 pb-1.5 text-xs font-semibold text-ink-tertiary">Technician for this line</div>
                         {(emps || []).length > 6 && (
                           <input autoFocus value={techQuery} onChange={(e) => setTechQuery(e.target.value)} placeholder="Search technicians"
                             onKeyDown={(e) => { if (e.key === "Enter" && list[0]) pickTech(list[0].id); }}
-                            className="mb-1 w-full h-8 px-2.5 rounded-lg border border-slate-200 bg-slate-50 text-[13px] outline-none focus:border-primary/50 focus:bg-white" />
+                            className="mb-1 w-full h-8 px-2.5 rounded-lg border border-slate-200 bg-slate-50 text-sm outline-none focus:border-primary/50 focus:bg-white" />
                         )}
                         {!q && (
                           <button type="button" onClick={() => pickTech(null)} className={`${row} text-ink-secondary`}>
@@ -1907,7 +1907,7 @@ function ChecklistsTab({ orderId, typeId }: { orderId: string; typeId?: string }
                         </span>
                       ))}
                       <label className="flex items-center gap-1 text-xs font-semibold text-primary cursor-pointer px-2 py-1 rounded-lg border border-dashed border-slate-300 hover:bg-slate-50">
-                        <M n="attach_file" c="text-[13px]" />Attach
+                        <M n="attach_file" c="text-sm" />Attach
                         <input type="file" multiple accept="image/*,video/*,application/pdf" className="hidden" onChange={(e) => { attach(c.id, i, e.target.files); e.currentTarget.value = ""; }} />
                       </label>
                     </div>
@@ -2091,7 +2091,7 @@ export function InvoicesTab({ orderId, total, writtenOff = 0, nothingDone = fals
               {writtenOff > 0 && (nothingDone ? <> · nothing was done, so nothing is owed</> : <> · <span className="font-medium text-ink-secondary">{money(writtenOff)}</span> written off</>)}
             </p>
         {isForeign && (
-          <p className="text-xs text-ink-secondary mt-1 tabular-nums">≈ {currencySymbol}{conv(due).toFixed(2)} {currencyCode} <span className="text-ink-tertiary">(1 {currencyCode} = {fxRate && (1 / fxRate).toFixed(4)} {base?.code})</span></p>
+          <p className="text-xs text-ink-secondary mt-1 tabular-nums">≈ {money(conv(due), currencySymbol)} {currencyCode} <span className="text-ink-tertiary">(1 {currencyCode} = {fxRate && (1 / fxRate).toFixed(4)} {base?.code})</span></p>
         )}
         {multiCurrency && (
           <div className="mt-3 flex items-center gap-2">
@@ -2189,7 +2189,7 @@ export function InvoicesTab({ orderId, total, writtenOff = 0, nothingDone = fals
             <div className="text-xs text-ink-secondary">Remaining balance: <b className="tabular-nums">{money(ctx.remaining)}</b></div>
             <div><label className="block text-xs font-medium text-ink-secondary mb-1">{isForeign && base?.code ? `Amount (${base.code})` : "Amount"}</label><input value={amount} onChange={(e) => setAmount(e.target.value)} type="number" className="glass-input w-full h-10 px-3 text-sm font-semibold tabular-nums rounded-xl" />
               {isForeign && amount && !isNaN(parseFloat(amount)) && (
-                <p className="mt-1 text-xs text-ink-tertiary tabular-nums">≈ {currencySymbol}{conv(parseFloat(amount)).toFixed(2)} {currencyCode} <span className="text-ink-tertiary">at the document rate</span></p>
+                <p className="mt-1 text-xs text-ink-tertiary tabular-nums">≈ {money(conv(parseFloat(amount)), currencySymbol)} {currencyCode} <span className="text-ink-tertiary">at the document rate</span></p>
               )}</div>
             <div className="grid grid-cols-2 gap-3 items-start">
               <div><label className="block text-xs font-medium text-ink-secondary mb-1">Method</label>
@@ -2238,7 +2238,7 @@ export function VisibilitySwitch({ value, onChange }: { value: Vis; onChange: (v
       {opts.map(([k, l, icon]) => (
         <button key={k} type="button" role="radio" aria-checked={value === k} onClick={() => onChange(k)}
           className={`px-2 py-1 rounded-md text-xs font-semibold flex items-center gap-1 ${value === k ? (k === "client" ? "bg-white text-amber-800 shadow-sm" : "bg-white text-ink-primary shadow-sm") : "text-ink-tertiary hover:text-ink-primary"}`}>
-          <M n={icon} c="text-[13px]" />{l}
+          <M n={icon} c="text-sm" />{l}
         </button>
       ))}
     </div>
@@ -2277,7 +2277,7 @@ export function JobNotes({ orderId, filter, onFlash }: { orderId: string; filter
   const icon = (t: string) => t === "photo" ? "image" : t === "file" ? "attach_file" : t === "signature" ? "draw" : t === "client_message" ? "forum" : t === "comment" ? "sticky_note_2" : "bolt";
   return (
     <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-sm space-y-3">
-      <div className="flex items-center gap-2"><M n="sticky_note_2" c="text-primary text-base" /><h5 className="text-xs font-bold text-ink-primary">Notes &amp; files</h5></div>
+      <div className="flex items-center gap-2"><M n="sticky_note_2" c="text-primary text-base" /><h5 className="text-xs font-semibold text-ink-primary">Notes &amp; files</h5></div>
       <div className="space-y-2">
         <textarea value={text} onChange={(e) => setText(e.target.value)} rows={2} aria-label="Add a note" placeholder="Add a note, e.g. ordered the screen, back Thursday"
           className="glass-input w-full py-2 px-3 text-xs rounded-xl resize-none" />
@@ -2405,7 +2405,7 @@ export function ActivityTab({ orderId, clientPhone, onFlash, threadKey, onSent }
         )}
       </Section>}
       {showThread && <Section title="Messages with the customer" icon="chat"
-        meta={<span className="inline-flex items-center gap-1"><M n="call" c="text-[13px]" />{clientPhone || "No phone number"}</span>}>
+        meta={<span className="inline-flex items-center gap-1"><M n="call" c="text-sm" />{clientPhone || "No phone number"}</span>}>
         <div className="space-y-3">
           {msgs && msgs.length > 0 && (
             <div className="space-y-3 p-2 bg-slate-50/70 rounded-xl max-h-48 overflow-y-auto">

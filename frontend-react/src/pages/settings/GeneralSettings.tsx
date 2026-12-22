@@ -278,7 +278,7 @@ export default function GeneralSettings({ co, setCo, saved, onSave, rebuilding, 
             <Section title="Time tracking" save={saveOf("time")}>
               {sw("clock_wo_enabled", "Job and task timer")}
               {sw("clock_attendance_enabled", "Clock in and out")}
-              {sw("clock_labour_billing", "Bill labour from the timer", "Time × the tech's rate")}
+              {sw("clock_labour_billing", laborText("Bill labour from the timer"), "Time × the tech's rate")}
             </Section>
             <Section title="Rules and security" save={saveOf("rules")}>
               {sw("prohibit_dup_phone", "No duplicate phone numbers")}
@@ -334,7 +334,7 @@ export default function GeneralSettings({ co, setCo, saved, onSave, rebuilding, 
             </div>
           </div>
           <div className="flex items-end gap-2">
-            <span className="w-7 h-7 rounded-full bg-slate-100 grid place-items-center flex-shrink-0 text-ink-secondary"><M n="smartphone" c="text-[13px]" /></span>
+            <span className="w-7 h-7 rounded-full bg-slate-100 grid place-items-center flex-shrink-0 text-ink-secondary"><M n="smartphone" c="text-sm" /></span>
             <div className="bg-white border border-slate-200/90 rounded-2xl rounded-bl-md px-3 py-2 text-[12px] text-ink-primary leading-snug shadow-clay-card">
               {first}: Hi Sam, your repair is ready for pickup. Total {co.currency || "$"}229.00.
             </div>

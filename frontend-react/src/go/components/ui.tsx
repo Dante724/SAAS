@@ -43,7 +43,7 @@ export function Page({ title, caption, subtitle, right, back, footer, children }
       {/* the "+" button floats over lists: leave room so it never covers the last row */}
       <div className={`px-4 ${footer ? "pb-6" : FAB_CLEARANCE}`}>
         {caption && <p className="text-go-caption font-medium text-ink-tertiary tabular-nums">{caption}</p>}
-        <h1 className="text-go-display font-bold tracking-tight text-ink-primary">{title}</h1>
+        <h1 className="text-go-display font-semibold tracking-tight text-ink-primary">{title}</h1>
         {subtitle && <div className="mt-0.5 text-go-body text-ink-secondary">{subtitle}</div>}
         <div className="mt-4">{children}</div>
       </div>

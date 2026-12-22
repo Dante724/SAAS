@@ -46,7 +46,7 @@ export default function VoidableList({ load, deletePath, perm, noun, empty, onFl
             <div className="font-semibold text-ink-primary truncate">{r.title}</div>
             <div className="text-xs text-ink-tertiary truncate">{[r.sub, serverDate(r.created_at)?.toLocaleString(getLocale()) ?? null].filter(Boolean).join(" · ")}</div>
           </div>
-          <span className={`tabular-nums font-bold ${r.voided_at ? "line-through text-ink-tertiary" : "text-ink-primary"}`}>{money(r.amount)}</span>
+          <span className={`tabular-nums font-semibold ${r.voided_at ? "line-through text-ink-tertiary" : "text-ink-primary"}`}>{money(r.amount)}</span>
           {actions?.(r)}
           {r.voided_at
             ? <span className="text-xs px-1.5 py-0.5 rounded-md bg-slate-100 text-ink-tertiary" title={r.void_reason || undefined}>Deleted</span>

@@ -101,7 +101,7 @@ export default function CatalogPicker({ type = "all", placeholder = "Search serv
                   <button type="button" aria-expanded={isOpen} onClick={() => toggleCat(g.title)}
                     className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left hover:bg-slate-50">
                     <M n="expand_more" c={`text-base text-ink-tertiary transition-transform ${isOpen ? "" : "-rotate-90"}`} />
-                    <span className="flex-1 text-[13px] font-semibold text-ink-primary">{g.title}</span>
+                    <span className="flex-1 text-sm font-semibold text-ink-primary">{g.title}</span>
                     <span className="rounded-full bg-slate-100 px-2 py-px text-xs font-medium tabular-nums text-ink-secondary">{g.items.length}</span>
                   </button>
                 )}

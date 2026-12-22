@@ -95,7 +95,7 @@ export default function ConversationPanel({ orderId, onFlash, reloadKey, onSent 
           return (
             <div key={m.id} className={`flex ${staff ? "justify-end" : "justify-start"}`}>
               <div className={`max-w-[78%] rounded-2xl px-3 py-2 ${staff ? "bg-primary text-white rounded-br-sm" : "bg-white border border-slate-200 text-ink-primary rounded-bl-sm"}`}>
-                <div className="text-[13px] leading-snug whitespace-pre-wrap break-words">{m.body}</div>
+                <div className="text-sm leading-snug whitespace-pre-wrap break-words">{m.body}</div>
                 <div className={`text-xs mt-1 ${staff ? "text-white/70" : "text-ink-tertiary"}`}>{m.who || (staff ? "Staff" : "Customer")} · {fmtServerTime(m.at)}</div>
               </div>
             </div>

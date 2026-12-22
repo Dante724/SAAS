@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { money } from "../orders/types";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
 import { M } from "../../components/Shell";
@@ -126,7 +127,7 @@ export function PricingPage({ types, currency, onAdd, onEdit, onDelete, tiers }:
                       className="ml-auto w-6 h-6 rounded-md grid place-items-center text-ink-tertiary hover:bg-rose-50 hover:text-rose-600 opacity-0 group-hover:opacity-100 focus:opacity-100"><M n="close" c="text-sm" /></button>
                   </div>
                   <div className="text-xl font-semibold text-ink-primary mt-1">+{mk}%</div>
-                  <div className="text-xs text-ink-tertiary">{cur}100 cost sells for {cur}{(100 * (1 + mk / 100)).toFixed(2)} · {pct(mk).toFixed(0)}% margin</div>
+                  <div className="text-xs text-ink-tertiary">{money(100, cur)} cost sells for {money(100 * (1 + mk / 100), cur)} · {pct(mk).toFixed(0)}% margin</div>
                   {(t.location_scope && t.location_scope !== "all") || t.starts_at || t.ends_at ? (
                     <div className="flex gap-1 mt-2">
                       {t.location_scope && t.location_scope !== "all" && <span className="text-xs px-1.5 py-0.5 rounded-md bg-slate-100 text-ink-secondary">Some locations</span>}
@@ -154,7 +155,7 @@ export function PricingPage({ types, currency, onAdd, onEdit, onDelete, tiers }:
               return (
                 <div key={t.id} className="flex items-center gap-3 px-3 py-2 text-sm">
                   <span className="text-ink-secondary flex-1 truncate">{t.name}</span>
-                  <span className="font-semibold text-ink-primary">{cur}{(c * (1 + mk / 100)).toFixed(2)}</span>
+                  <span className="font-semibold text-ink-primary">{money(c * (1 + mk / 100), cur)}</span>
                   <span className={`w-24 text-right text-xs ${low ? "text-rose-600 font-semibold" : "text-ink-tertiary"}`}>{m.toFixed(0)}% margin{low ? " ⚠" : ""}</span>
                 </div>
               );

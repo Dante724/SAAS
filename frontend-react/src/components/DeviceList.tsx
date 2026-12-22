@@ -31,7 +31,7 @@ export function DeviceRow({ d, action }: { d: Device; action?: React.ReactNode }
   return (
     <div className="flex items-center gap-3 py-2.5">
       <div className="min-w-0 flex-1">
-        <p className="flex items-center gap-2 text-[13px] font-semibold text-ink-primary">
+        <p className="flex items-center gap-2 text-sm font-semibold text-ink-primary">
           <span className="truncate">{d.device}</span>
           {d.this_device && <span className="shrink-0 rounded-md bg-slate-100 px-1.5 py-0.5 text-xs font-semibold text-ink-secondary">This device</span>}
         </p>

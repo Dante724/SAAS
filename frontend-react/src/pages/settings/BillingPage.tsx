@@ -129,7 +129,7 @@ export default function BillingPage({ load, post, go }: Deps = {}) {
   return (
     <div className="max-w-4xl space-y-5">
       <div>
-        <h2 className="text-base font-bold text-ink-primary">Billing</h2>
+        <h2 className="text-base font-semibold text-ink-primary">Billing</h2>
         <p className="text-[12px] text-ink-tertiary mt-0.5">{custom ? "Your Tekly plan." : "Your Tekly plan. Prices are in US dollars; checkout shows them in your currency and adds any tax."}</p>
       </div>
 
@@ -144,7 +144,7 @@ export default function BillingPage({ load, post, go }: Deps = {}) {
         <div className="flex items-start gap-3">
           <M n={st.tone === "ok" ? "verified" : st.tone === "warn" ? "schedule" : "lock"} c="text-xl mt-0.5" />
           <div className="flex-1 min-w-0">
-            <div className="text-sm font-bold">{st.title}</div>
+            <div className="text-sm font-semibold">{st.title}</div>
             <p className="text-[12px] mt-0.5 opacity-90">{st.text}</p>
             {locked && <p className="text-[12px] mt-1 font-semibold">Founding price locked until {fmtDate(b.price_locked_until)}.</p>}
             {trialPct !== null && (
@@ -169,10 +169,10 @@ export default function BillingPage({ load, post, go }: Deps = {}) {
             const seats = k === "team_members" && !!b.extra_seat_price;   // Shop and Pro: more are billed, not refused
             return (
               <div key={k} className="bg-white rounded-xl border border-slate-200/90 px-4 py-3">
-                <div className="text-xs font-bold text-ink-tertiary">{label}</div>
+                <div className="text-xs font-semibold text-ink-tertiary">{label}</div>
                 {seats
-                  ? <div className="text-lg font-bold tabular-nums text-ink-primary">{used} <span className="text-xs font-semibold text-ink-tertiary">{cap} included{b.extra_seats ? ` + ${b.extra_seats} extra at ${money(b.extra_seat_price!)} a month` : ""}</span></div>
-                  : <div className={`text-lg font-bold tabular-nums ${used >= cap ? "text-amber-700" : "text-ink-primary"}`}>{used} <span className="text-xs font-semibold text-ink-tertiary">of {cap}</span></div>}
+                  ? <div className="text-lg font-semibold tabular-nums text-ink-primary">{used} <span className="text-xs font-semibold text-ink-tertiary">{cap} included{b.extra_seats ? ` + ${b.extra_seats} extra at ${money(b.extra_seat_price!)} a month` : ""}</span></div>
+                  : <div className={`text-lg font-semibold tabular-nums ${used >= cap ? "text-amber-700" : "text-ink-primary"}`}>{used} <span className="text-xs font-semibold text-ink-tertiary">of {cap}</span></div>}
               </div>
             );
           })}
@@ -181,7 +181,7 @@ export default function BillingPage({ load, post, go }: Deps = {}) {
 
       {custom ? (
         <section aria-label="Managed plan" className="bg-white rounded-2xl border border-slate-200/90 p-5">
-          <div className="text-sm font-bold text-ink-primary">{PLAN_NAME[b.plan]} plan</div>
+          <div className="text-sm font-semibold text-ink-primary">{PLAN_NAME[b.plan]} plan</div>
           <ul className="mt-2 space-y-1.5">
             {limitLines(b.plans.find((p) => p.id === b.plan)?.limits ?? null, b.prices[b.plan]?.extra_seat?.month).map((t) => (
               <li key={t} className="flex gap-2 text-[12px] text-ink-secondary"><M n="check" c="text-sm text-emerald-600" />{t}</li>
@@ -198,7 +198,7 @@ export default function BillingPage({ load, post, go }: Deps = {}) {
         {err && <p role="alert" className="text-[12px] font-semibold text-rose-700">{err}</p>}
 
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-bold text-ink-primary">{b.has_subscription ? "Change plan" : "Choose a plan"}</h3>
+          <h3 className="text-sm font-semibold text-ink-primary">{b.has_subscription ? "Change plan" : "Choose a plan"}</h3>
           <div role="radiogroup" aria-label="Billing period" className="inline-flex p-0.5 rounded-lg bg-slate-100 text-xs font-semibold">
             {(["month", "year"] as const).map((p) => (
               <button key={p} role="radio" aria-checked={period === p} onClick={() => setPeriod(p)}
@@ -221,7 +221,7 @@ export default function BillingPage({ load, post, go }: Deps = {}) {
               <section key={plan.id} aria-label={`${plan.name} plan`}
                 className={`bg-white rounded-2xl border p-5 flex flex-col ${plan.id === "shop" ? "border-primary/40 shadow-clay-card" : "border-slate-200/90"}`}>
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm font-bold text-ink-primary">{plan.name}</span>
+                  <span className="text-sm font-semibold text-ink-primary">{plan.name}</span>
                   {plan.id === "shop" && <Badge tone="info" size="sm">Most popular</Badge>}
                   {fits && <Badge tone="success" size="sm">Fits your shop</Badge>}
                 </div>

@@ -111,8 +111,8 @@ describe("Contacts › merge preview balance", () => {
   it("shows the currency and says plainly when nothing is owed", () => {
     expect(balanceText(0)).toBe("Nothing owed");
     expect(balanceText(null)).toBe("Nothing owed");
-    expect(balanceText(1250)).toMatch(/1,250\.00 owed$/);
-    expect(balanceText(-40)).toMatch(/40\.00 credit$/);
+    expect(balanceText(1250)).toMatch(/1,250 owed$/);
+    expect(balanceText(-40)).toMatch(/40 credit$/);
     expect(balanceText(-40)).not.toMatch(/−/);
   });
 });

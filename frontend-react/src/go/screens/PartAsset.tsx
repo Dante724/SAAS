@@ -46,7 +46,7 @@ export function Part() {
     <Page title={p.name} back={back} subtitle={p.brand}>
       <Card className="p-5">
         <div>
-          <p className="text-go-display font-bold leading-none tabular-nums text-ink-primary">{qty}<span className="ml-1.5 text-go-body font-medium text-ink-secondary">{p.uom || "in stock"}</span></p>
+          <p className="text-go-display font-semibold leading-none tabular-nums text-ink-primary">{qty}<span className="ml-1.5 text-go-body font-medium text-ink-secondary">{p.uom || "in stock"}</span></p>
           <p className={`mt-1 text-go-sub font-medium ${p.low_stock ? "text-amber-700" : "text-ink-secondary"}`}>{p.low_stock ? "Low stock" : "In stock"}{p.qty_reserved ? ` · ${p.qty_reserved} reserved` : ""}</p>
         </div>
       </Card>

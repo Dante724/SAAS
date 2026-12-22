@@ -333,7 +333,7 @@ export default function Job() {
             : <button disabled className={action}><Phone size={20} />Call</button>}
           <button onClick={() => setOpen("msg")} disabled={!order.client} className={`${action} relative`}>
             <MessageCircle size={20} />Message
-            {!!order.client_msg_unread && <span className="absolute right-1.5 top-1.5 min-w-[1.125rem] h-[1.125rem] px-1 rounded-full bg-rose-500 text-white text-go-caption font-bold leading-[1.125rem] text-center">{order.client_msg_unread}</span>}
+            {!!order.client_msg_unread && <span className="absolute right-1.5 top-1.5 min-w-[1.125rem] h-[1.125rem] px-1 rounded-full bg-rose-500 text-white text-go-caption font-semibold leading-[1.125rem] text-center">{order.client_msg_unread}</span>}
           </button>
           <button onClick={() => setOpen("shoot")} disabled={isClosed} className={action}>{uploading ? <Loader2 size={20} className="animate-spin" /> : <Camera size={20} />}Photo</button>
           {roleAddsItems && <button onClick={() => setOpen("items")} disabled={isClosed} className={action}><Plus size={20} />Item</button>}
@@ -448,7 +448,7 @@ export default function Job() {
           <div className="px-2">
             <div className="flex items-center justify-center gap-6 py-4">
               <button onClick={() => setLineQty(line, (line.qty ?? 1) - 1)} aria-label="One less" className="h-14 w-14 rounded-full border border-slate-200 bg-white inline-flex items-center justify-center text-ink-primary"><Minus size={22} /></button>
-              <span className="text-go-display font-bold tabular-nums text-ink-primary">{line.qty ?? 1}</span>
+              <span className="text-go-display font-semibold tabular-nums text-ink-primary">{line.qty ?? 1}</span>
               <button onClick={() => setLineQty(line, (line.qty ?? 1) + 1)} aria-label="One more" className="h-14 w-14 rounded-full border border-slate-200 bg-white inline-flex items-center justify-center text-ink-primary"><Plus size={22} /></button>
             </div>
             <p className="text-center text-ink-secondary">{fmt(line.unit_price)} each</p>

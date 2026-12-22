@@ -67,7 +67,7 @@ export default function ScanStockPanel({ onClose, onPosted }: { onClose: () => v
             <ScanButton title="Scan with camera" onScan={(c) => { setCode(c); post(c); }} />
           </div>
           {mode !== "writeoff" && (
-            <div><label className="block text-xs font-bold text-ink-tertiary mb-1">IMEI / serial (serial-tracked items)</label>
+            <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">IMEI / serial (serial-tracked items)</label>
               <input value={serial} onChange={(e) => setSerial(e.target.value)} placeholder="Fill in before scanning a phone's barcode" className="glass-input rounded-lg px-3 py-2 text-sm w-full font-mono" /></div>
           )}
           <div className="text-xs text-ink-tertiary">{verb} {qty} to the selected location per scan. Enter posts each one. To write off a phone, scan its IMEI.</div>

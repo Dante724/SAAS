@@ -469,7 +469,7 @@ function Confirmation({ accent, title, kind, queueNo, line, wait, qr, qrNote, ro
       <Check size={32} className="mx-auto" style={{ color: accent }} aria-hidden="true" />
       <h1 className="mt-3 text-2xl font-semibold leading-tight tracking-tight">{title}</h1>
       {kind === "walk_in" && queueNo != null ? (<>
-        <div className="mt-4 text-7xl font-bold leading-none tracking-tight tabular-nums" style={{ color: accent }}>#{queueNo}</div>
+        <div className="mt-4 text-7xl font-semibold leading-none tracking-tight tabular-nums" style={{ color: accent }}>#{queueNo}</div>
         {line && <div className="mt-3"><WaitPill accent={accent}>{line}{wait ? ` · about ${wait} min` : ""}</WaitPill></div>}
       </>) : kind === "key_drop" ? <p className="mt-2 text-base text-ink-tertiary">We've got your keys and details. We'll be in touch once we've looked at it.</p> : null}
       {rows && rows.length > 0 && (

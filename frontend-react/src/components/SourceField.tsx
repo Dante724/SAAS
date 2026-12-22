@@ -82,7 +82,7 @@ export default function SourceField({ entity, id, value, onSaved, label = "Sourc
 
   return (
     <div title={allowed ? undefined : NO_RIGHT}>
-      <span className="block text-xs font-bold text-ink-tertiary mb-1">{label}</span>
+      <span className="block text-xs font-semibold text-ink-tertiary mb-1">{label}</span>
       <div className={`flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2 ${allowed ? "bg-white" : "bg-slate-50 opacity-70"}`}>
         <M n="campaign" c="text-sm text-ink-tertiary" />
         <span className={`flex-1 min-w-0 truncate text-sm ${cur.source ? "font-semibold text-ink-primary" : "text-ink-tertiary"}`}>{describeSource(cur, medium)}</span>

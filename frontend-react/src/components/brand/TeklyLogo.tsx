@@ -34,7 +34,7 @@ export function TeklyLogo({ size = 32, className = "" }: { size?: number; classN
   return (
     <span className={`inline-flex items-center ${className}`} style={{ gap: Math.round(size * 0.28) }}>
       <TeklyMark size={size} />
-      <span className="font-bold text-ink-primary" style={{ fontSize: Math.round(size * 0.78), letterSpacing: "-0.05em", lineHeight: 1 }}>tekly</span>
+      <span className="font-semibold text-ink-primary" style={{ fontSize: Math.round(size * 0.78), letterSpacing: "-0.05em", lineHeight: 1 }}>tekly</span>
     </span>
   );
 }

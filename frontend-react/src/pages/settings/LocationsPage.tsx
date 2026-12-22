@@ -329,12 +329,12 @@ function LocationDetail({ loc, companyTz, resources, onSaved, onResChanged, onCa
       <div className="px-5 pb-5 grid sm:grid-cols-2 gap-3">
         <button type="button" onClick={() => setPanel(panel === "bays" ? null : "bays")} aria-expanded={panel === "bays"}
           className={`text-left rounded-xl px-4 py-3 transition-colors ${panel === "bays" ? "bg-primary/5 ring-1 ring-primary/20" : "bg-slate-50 hover:bg-slate-100"}`}>
-          <div className="flex items-center gap-1.5 text-xs text-ink-tertiary"><M n="view_column" c="text-[13px]" />Bays and rooms</div>
+          <div className="flex items-center gap-1.5 text-xs text-ink-tertiary"><M n="view_column" c="text-sm" />Bays and rooms</div>
           <div className="text-sm text-ink-primary mt-0.5 truncate">{isNew ? "Add after saving" : resources.length ? resources.map((r) => r.name).join(" · ") : "None yet"}</div>
         </button>
         <button type="button" onClick={() => setPanel(panel === "billing" ? null : "billing")} aria-expanded={panel === "billing"}
           className={`text-left rounded-xl px-4 py-3 transition-colors ${panel === "billing" ? "bg-primary/5 ring-1 ring-primary/20" : "bg-slate-50 hover:bg-slate-100"}`}>
-          <div className="flex items-center gap-1.5 text-xs text-ink-tertiary"><M n="receipt_long" c="text-[13px]" />Invoices and pricing</div>
+          <div className="flex items-center gap-1.5 text-xs text-ink-tertiary"><M n="receipt_long" c="text-sm" />Invoices and pricing</div>
           <div className="text-sm text-ink-primary mt-0.5 truncate">{legalName || priceName || f.receipt_header ? [legalName, priceName].filter(Boolean).join(" · ") || "Custom receipt line" : "Company default"}</div>
         </button>
         {panel === "bays" && (

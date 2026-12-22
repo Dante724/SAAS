@@ -51,7 +51,7 @@ export default function CreditNotesList() {
                 <span className="ml-auto text-xs text-ink-tertiary">{fmtDate(c.issued_at || c.created_at)}</span>
               </span>
               <span className="flex items-baseline gap-2">
-                <span className="text-[13px] font-semibold text-ink-primary truncate">{c.client_name || "—"}</span>
+                <span className="text-sm font-semibold text-ink-primary truncate">{c.client_name || "—"}</span>
                 <span className={`ml-auto text-sm font-semibold tabular-nums ${c.status === "canceled" ? "line-through text-ink-tertiary" : "text-ink-primary"}`}>{cash(c.total)}</span>
               </span>
               <span className="text-xs text-ink-tertiary truncate">{c.invoice_number ? <>Invoice <span className="tabular-nums">{c.invoice_number}</span></> : "Standalone credit"}</span>

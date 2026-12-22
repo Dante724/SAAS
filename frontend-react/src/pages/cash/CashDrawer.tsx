@@ -85,7 +85,7 @@ export default function CashDrawer({ sym, currencyCode }: { sym?: string; curren
     return (
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card p-4 flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <div><h4 className="text-sm font-bold text-ink-primary">Cash drawer closed</h4>
+          <div><h4 className="text-sm font-semibold text-ink-primary">Cash drawer closed</h4>
             <p className="text-xs text-ink-tertiary">Open the drawer to start taking cash and tracking the till.</p></div>
         </div>
         <div className="flex items-center gap-2">
@@ -104,8 +104,8 @@ export default function CashDrawer({ sym, currencyCode }: { sym?: string; curren
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div className="flex items-center gap-3">
           <div>
-            <h4 className="text-sm font-bold text-ink-primary flex items-center gap-2">Drawer open
-              <span className="text-xs px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold ">Live</span></h4>
+            <h4 className="text-sm font-semibold text-ink-primary flex items-center gap-2">Drawer open
+              <span className="text-xs px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-semibold ">Live</span></h4>
             <p className="text-xs text-ink-tertiary">Opened with {money(shift.opening_float, sym)}{shift.opened_by ? ` · ${shift.opened_by}` : ""}</p>
           </div>
         </div>
@@ -124,7 +124,7 @@ export default function CashDrawer({ sym, currencyCode }: { sym?: string; curren
               <span className={`tabular-nums font-semibold ${m.direction === "in" ? "text-emerald-600" : "text-rose-600"}`}>{m.direction === "in" ? "+" : "−"}{money(m.amount, sym)}</span>
             </div>
           ))}
-          <div className="flex items-center justify-between text-xs font-bold text-ink-tertiary pt-1"><span>Net pay-in/out</span><span className="tabular-nums">{net >= 0 ? "+" : "−"}{money(Math.abs(net), sym)}</span></div>
+          <div className="flex items-center justify-between text-xs font-semibold text-ink-tertiary pt-1"><span>Net pay-in/out</span><span className="tabular-nums">{net >= 0 ? "+" : "−"}{money(Math.abs(net), sym)}</span></div>
         </div>
       )}
       {count === "close" && <DenomCountModal title="Close drawer — count the till" currencyCode={currencyCode} sym={sym} confirmLabel="Close drawer" busy={busy} onConfirm={doClose} onCancel={() => setCount(null)} />}

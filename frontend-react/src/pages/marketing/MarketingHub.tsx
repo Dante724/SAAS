@@ -122,7 +122,7 @@ export default function MarketingHub() {
                         <div className="flex items-center gap-2.5">
                           <Avatar name={name} size={28} />
                           <div className="min-w-0">
-                            <div className="text-[13px] font-medium text-ink-primary truncate">{name || theirs || "Unknown number"}</div>
+                            <div className="text-sm font-medium text-ink-primary truncate">{name || theirs || "Unknown number"}</div>
                             {sub && <div className="text-xs text-ink-tertiary tabular-nums whitespace-nowrap">{sub}</div>}
                           </div>
                         </div>

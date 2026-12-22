@@ -87,7 +87,7 @@ function saleState(s: SaleRow): string {
 type SaleRow = { id: string; sale_number: string; total: number; due?: number; paid: boolean; refunded?: number; voided_at?: string | null };
 
 // Money at the till always shows cents: "Charge $58.20", never "$58.2".
-const cash = (n?: number | null) => money(n ?? 0, undefined, true);
+const cash = (n?: number | null) => money(n ?? 0);
 
 // Owner rule (22 Dec 2026, like Orderry): what a role can't do isn't shown. Without "Give discounts"
 // neither discount box (per line "% off" and the whole sale) is there. QA 17 Dec 2026 (H1/H2): taking

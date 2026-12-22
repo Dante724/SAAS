@@ -35,7 +35,7 @@ export default function JobPicker({ value, onChange, className = "" }: {
   if (value && !editing) {
     return (
       <div className={`flex items-center gap-3 ${className}`}>
-        <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-blue-100 text-blue-800 inline-flex items-center gap-1"><M n="handyman" c="text-xs" />{value.order_number || "Job"}</span>
+        <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-100 text-blue-800 inline-flex items-center gap-1"><M n="handyman" c="text-xs" />{value.order_number || "Job"}</span>
         <button type="button" onClick={() => setEditing(true)} className="text-xs font-semibold text-primary hover:underline">Change</button>
         <button type="button" onClick={() => onChange(null)} className="text-xs font-semibold text-ink-secondary hover:text-ink-primary">Remove</button>
       </div>
@@ -55,7 +55,7 @@ export default function JobPicker({ value, onChange, className = "" }: {
               <button type="button" role="option" aria-selected={false}
                 onClick={() => { onChange({ id: h.id, order_number: h.order_number }); setQ(""); setOpen(false); setEditing(false); }}
                 className="w-full text-left px-3 py-2 text-xs hover:bg-slate-50 flex items-center gap-2">
-                <span className="font-mono font-bold text-ink-primary">{h.order_number || "Job"}</span>
+                <span className="font-mono font-semibold text-ink-primary">{h.order_number || "Job"}</span>
                 <span className="truncate text-ink-secondary">{[h.client, h.device].filter(Boolean).join(" · ")}</span>
               </button>
             </li>

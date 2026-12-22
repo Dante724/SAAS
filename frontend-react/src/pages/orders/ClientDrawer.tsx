@@ -187,15 +187,15 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
           <div className="flex items-center gap-2 mb-3">
             <button onClick={onClose} className="flex items-center gap-1.5 text-xs font-semibold text-primary"><M n="arrow_back" c="text-sm" /> {woNum ? `Back to ${woNum}` : "Back"}</button>
             <Badge tone="success" size="sm">Customer</Badge>
-            {isSupplier && <Badge tone="info" size="sm" className="gap-1"><M n="local_shipping" c="text-[13px]" />Supplier</Badge>}
-            {c.created_from === "call" && <Badge size="sm" className="gap-1"><M n="smartphone" c="text-[13px]" />Created from call</Badge>}
+            {isSupplier && <Badge tone="info" size="sm" className="gap-1"><M n="local_shipping" c="text-sm" />Supplier</Badge>}
+            {c.created_from === "call" && <Badge size="sm" className="gap-1"><M n="smartphone" c="text-sm" />Created from call</Badge>}
             <div className="flex-1" />
             <CallButton phone={c.phone} clientId={clientId} />
             <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-full flex items-center justify-center text-ink-tertiary hover:text-ink-primary hover:bg-slate-100"><M n="close" c="text-lg" /></button>
           </div>
           <div className="flex items-center gap-3 pb-3">
-            <div className="w-11 h-11 rounded-full bg-primary grid place-items-center text-white font-bold shadow-clay-sm">{initials}</div>
-            <div><div className="text-base font-bold text-ink-primary">{c.name || "Customer"}</div><div className="text-xs text-ink-tertiary">{c.order_count ?? 0} work orders · {c.loyalty_tier?.toLowerCase() === "vip" ? "VIP" : humanize(c.loyalty_tier) || "Standard"}</div></div>
+            <div className="w-11 h-11 rounded-full bg-primary grid place-items-center text-white font-semibold shadow-clay-sm">{initials}</div>
+            <div><div className="text-base font-semibold text-ink-primary">{c.name || "Customer"}</div><div className="text-xs text-ink-tertiary">{c.order_count ?? 0} work orders · {c.loyalty_tier?.toLowerCase() === "vip" ? "VIP" : humanize(c.loyalty_tier) || "Standard"}</div></div>
           </div>
           <div className="pb-3"><TagChips entityType="contact" entityId={clientId} /></div>
           {/* Six or seven sections in a 680px drawer: a tighter gap, and the row scrolls with a fade
@@ -229,16 +229,16 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
               <div className={`${sectionCard} p-4`}>
                 <div className={`${LABEL} mb-2`}>Roles</div>
                 <div className="flex items-center gap-2">
-                  <span className="px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center gap-1.5"><M n="check_circle" c="text-sm" />Customer</span>
+                  <span className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center gap-1.5"><M n="check_circle" c="text-sm" />Customer</span>
                   <button type="button" onClick={() => setIsSupplier((v) => !v)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition-colors ${isSupplier ? "bg-blue-50 text-blue-700 border-blue-200" : "bg-white text-ink-tertiary border-slate-200 hover:bg-slate-50"}`}>
+                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold border flex items-center gap-1.5 transition-colors ${isSupplier ? "bg-blue-50 text-blue-700 border-blue-200" : "bg-white text-ink-tertiary border-slate-200 hover:bg-slate-50"}`}>
                     <M n={isSupplier ? "check_circle" : "add_circle"} c="text-sm" />Supplier</button>
                   <span className="text-xs text-ink-tertiary">{isSupplier ? "Also a supplier, so they show in Purchasing too." : "Turn on to buy from this customer with purchase orders and a price list."}</span>
                 </div>
               </div>
               <div className={`${sectionCard} p-4 space-y-3`}>
                 {!infoHidden && <div><span className={LABEL}>Account balance</span>
-                  <div className="text-xl font-bold tabular-nums text-ink-primary">{money(balanceView(bal).amount)} <span className={`text-xs font-bold ${balanceView(bal).className}`}>({balanceView(bal).label})</span></div></div>}
+                  <div className="text-xl font-semibold tabular-nums text-ink-primary">{money(balanceView(bal).amount)} <span className={`text-xs font-semibold ${balanceView(bal).className}`}>({balanceView(bal).label})</span></div></div>}
                 <div className="flex flex-wrap items-center gap-2">
                   {can("can_create_tickets") && <button onClick={() => setNewWO("order")} className={GHOST}><M n="add" c="text-sm" />New work order</button>}
                   {can("can_create_estimates") && <button onClick={() => setNewWO("estimate")} className={GHOST}><M n="request_quote" c="text-sm" />New estimate</button>}
@@ -341,7 +341,7 @@ function DevicesTab({ devices, onOpen }: { devices?: any[]; onOpen: (id?: string
       {devices.map((dv) => (
         <button type="button" key={dv.id} disabled={!dv.id} onClick={() => onOpen(dv.id)}
           className={`${sectionCard} w-full text-left p-3.5 flex items-center gap-3 transition-colors ${dv.id ? "hover:border-slate-300" : "cursor-default"}`}>
-          <div className="flex-1"><div className="text-xs font-bold text-ink-primary">{[dv.brand, dv.model].filter(Boolean).join(" ") || term.asset}</div>
+          <div className="flex-1"><div className="text-xs font-semibold text-ink-primary">{[dv.brand, dv.model].filter(Boolean).join(" ") || term.asset}</div>
             {(dv.serial || dv.imei) && <div className="text-xs text-ink-tertiary font-mono">{[dv.serial ? `SN: ${dv.serial}` : "", dv.imei ? `IMEI: ${dv.imei}` : ""].filter(Boolean).join(" · ")}</div>}</div>
           {dv.id && <M n="chevron_right" c="text-ink-tertiary text-base" />}
         </button>
@@ -360,9 +360,9 @@ function WorkOrdersTab({ clientId, onOpen }: { clientId: string; onOpen: (id: st
       {rows.map((o) => (
         <button type="button" key={o.id} onClick={() => onOpen(o.id)} aria-label={`Open work order ${o.order_number || o.code || ""}`.trim()}
           className={`${sectionCard} w-full text-left p-3.5 flex items-center gap-3 hover:border-slate-300 transition-colors`}>
-          <div className="flex-1"><div className="text-xs font-bold text-ink-primary">{o.order_number || o.code || "Work order"}</div><div className="text-xs text-ink-tertiary">{[d(o.created_at), o.device_name].filter(Boolean).join(" · ")}</div></div>
+          <div className="flex-1"><div className="text-xs font-semibold text-ink-primary">{o.order_number || o.code || "Work order"}</div><div className="text-xs text-ink-tertiary">{[d(o.created_at), o.device_name].filter(Boolean).join(" · ")}</div></div>
           {o.status && <Badge size="sm" className="capitalize">{String(o.status).replace(/_/g, " ")}</Badge>}
-          <span className="tabular-nums font-bold text-ink-primary text-xs">{money(o.total ?? o.grand_total ?? 0)}</span>
+          <span className="tabular-nums font-semibold text-ink-primary text-xs">{money(o.total ?? o.grand_total ?? 0)}</span>
           <M n="chevron_right" c="text-ink-tertiary text-base" />
         </button>
       ))}
@@ -378,9 +378,9 @@ function PurchasesTab({ clientId }: { clientId: string }) {
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-3 gap-2">
-        <div className={`${sectionCard} p-3`}><div className={LABEL}>Total spent</div><div className="text-base font-bold tabular-nums text-ink-primary">{money(s.total_spent || 0)}</div></div>
-        <div className={`${sectionCard} p-3`}><div className={LABEL}>Items</div><div className="text-base font-bold tabular-nums text-ink-primary">{s.item_count ?? 0}</div></div>
-        <div className={`${sectionCard} p-3`}><div className={LABEL}>Transactions</div><div className="text-base font-bold tabular-nums text-ink-primary">{s.transaction_count ?? 0}</div></div>
+        <div className={`${sectionCard} p-3`}><div className={LABEL}>Total spent</div><div className="text-base font-semibold tabular-nums text-ink-primary">{money(s.total_spent || 0)}</div></div>
+        <div className={`${sectionCard} p-3`}><div className={LABEL}>Items</div><div className="text-base font-semibold tabular-nums text-ink-primary">{s.item_count ?? 0}</div></div>
+        <div className={`${sectionCard} p-3`}><div className={LABEL}>Transactions</div><div className="text-base font-semibold tabular-nums text-ink-primary">{s.transaction_count ?? 0}</div></div>
       </div>
       {items.length === 0 ? <Empty t="Nothing purchased yet." /> : (
         <div className={`${sectionCard} overflow-hidden`}>
@@ -388,7 +388,7 @@ function PurchasesTab({ clientId }: { clientId: string }) {
             <thead><tr className={theadRowClass}><th className="py-2 px-3">Date</th><th className="py-2 px-3">Item</th><th className="py-2 px-3 text-right">Qty</th><th className="py-2 px-3 text-right">Total</th></tr></thead>
             <tbody className="divide-y divide-slate-100">
               {items.map((it: any, i: number) => (
-                <tr key={i}><td className="py-2 px-3 text-ink-tertiary whitespace-nowrap">{d(it.date)}</td><td className="py-2 px-3"><span className="font-semibold text-ink-primary">{it.item}</span> <span className="text-xs text-ink-tertiary">({it.kind})</span>{it.source_ref ? <span className="block text-xs text-ink-tertiary">{it.source_ref}</span> : null}</td><td className="py-2 px-3 text-right font-mono">{it.qty}</td><td className="py-2 px-3 text-right font-mono font-bold text-ink-primary">{money(it.total)}</td></tr>
+                <tr key={i}><td className="py-2 px-3 text-ink-tertiary whitespace-nowrap">{d(it.date)}</td><td className="py-2 px-3"><span className="font-semibold text-ink-primary">{it.item}</span> <span className="text-xs text-ink-tertiary">({it.kind})</span>{it.source_ref ? <span className="block text-xs text-ink-tertiary">{it.source_ref}</span> : null}</td><td className="py-2 px-3 text-right font-mono">{it.qty}</td><td className="py-2 px-3 text-right font-mono font-semibold text-ink-primary">{money(it.total)}</td></tr>
               ))}
             </tbody>
           </table>
@@ -451,11 +451,11 @@ function LoyaltyTab({ clientId }: { clientId: string }) {
       <div className="grid grid-cols-2 gap-2">
         <div className={`${sectionCard} p-3`}><div className={LABEL}>Loyalty points</div>
           {loy.enabled
-            ? <><div className="text-lg font-bold tabular-nums text-ink-primary">{Math.round(loy.points || 0)}</div><div className="text-xs text-ink-tertiary">{`${Math.round(loy.lifetime_points || 0)} lifetime · ${loy.tier || "Standard"}`}</div></>
+            ? <><div className="text-lg font-semibold tabular-nums text-ink-primary">{Math.round(loy.points || 0)}</div><div className="text-xs text-ink-tertiary">{`${Math.round(loy.lifetime_points || 0)} lifetime · ${loy.tier || "Standard"}`}</div></>
             : <div className="text-sm text-ink-tertiary mt-1">Loyalty isn't set up for this shop.</div>}
         </div>
         {!bal.hidden && <div className={`${sectionCard} p-3 flex flex-col`}><div className={LABEL}>Account balance</div>
-          <div className="text-lg font-bold tabular-nums text-ink-primary">{money(bv.amount, sym)} <span className={`text-xs font-bold ${bv.className}`}>({bv.label})</span></div>
+          <div className="text-lg font-semibold tabular-nums text-ink-primary">{money(bv.amount, sym)} <span className={`text-xs font-semibold ${bv.className}`}>({bv.label})</span></div>
           {canCredit && (creditOpen ? (
             <div className="mt-2 flex items-center gap-1.5">
               <input autoFocus value={creditVal} onChange={(e) => setCreditVal(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") addCredit(); if (e.key === "Escape") { e.stopPropagation(); setCreditOpen(false); setCreditVal(""); } }} inputMode="decimal" placeholder="Amount" aria-label="Credit amount" className={`w-24 ${INPUT} tabular-nums`} />
@@ -475,7 +475,7 @@ function LoyaltyTab({ clientId }: { clientId: string }) {
       ) : <button onClick={() => setCouponOpen(true)} disabled={busy} className={GHOST}><M n="add" c="text-sm" />Generate coupon</button>) : undefined}>
         {coupons.length === 0 ? <div className="text-xs text-ink-tertiary">No coupons issued to this customer.</div> : <div className="divide-y divide-slate-100">{coupons.map((c) => (
           <div key={c.id} className="py-2 flex items-center gap-2">
-            <span className="font-mono font-bold text-primary text-xs">{c.code}</span>
+            <span className="font-mono font-semibold text-primary text-xs">{c.code}</span>
             <span className="text-xs text-ink-secondary">{c.kind === "pct" ? `${c.value}% off` : `${money(c.value, sym)} off`}{c.name ? ` · ${c.name}` : ""}</span>
             <div className="flex-1" />
             {c.spent ? pill("muted", "Used") : c.active ? pill("ok", "Active") : pill("bad", "Inactive")}
@@ -522,7 +522,7 @@ function CommsTab({ clientId }: { clientId: string }) {
         <div className="space-y-2">
           {msgs.map((m) => (
             <div key={m.id} className={`rounded-xl border p-3 shadow-sm ${m.direction === "outbound" ? "bg-blue-50/60 border-blue-100 ml-6" : "bg-white border-slate-200/90 mr-6"}`}>
-              <div className="flex items-center gap-2 mb-1 text-xs font-bold text-ink-tertiary"><span className="px-1.5 py-0.5 rounded bg-slate-100">{channelLabel(m.channel)}</span><span>{DIRECTION[m.direction] || humanize(m.direction)}</span>{m.author ? <span>· {m.author}</span> : null}<div className="flex-1" /><span>{d(m.created_at)}</span></div>
+              <div className="flex items-center gap-2 mb-1 text-xs font-semibold text-ink-tertiary"><span className="px-1.5 py-0.5 rounded bg-slate-100">{channelLabel(m.channel)}</span><span>{DIRECTION[m.direction] || humanize(m.direction)}</span>{m.author ? <span>· {m.author}</span> : null}<div className="flex-1" /><span>{d(m.created_at)}</span></div>
               <div className="text-xs text-ink-primary whitespace-pre-wrap">{m.body}</div>
             </div>
           ))}
