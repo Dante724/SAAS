@@ -81,7 +81,7 @@ export default function MyWorkHub() {
   return (
     <Shell title="My work">
       <div className="flex-1 overflow-y-auto p-6">
-      <div className="max-w-4xl mx-auto space-y-5">
+      <div className="space-y-5">
         {flash && <div role={flashErr ? "alert" : "status"} className={`text-xs font-semibold rounded-lg px-3 py-2 border ${flashErr ? "text-rose-700 bg-rose-50 border-rose-200" : "text-emerald-700 bg-emerald-50 border-emerald-200"}`}>{flash}</div>}
 
         {/* live timer + totals */}

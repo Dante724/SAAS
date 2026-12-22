@@ -190,7 +190,7 @@ export default function CheckinPointsSettings() {
   for (const p of points || []) byLoc.set(p.location || "", [...(byLoc.get(p.location || "") || []), p]);
 
   return (
-    <section className="max-w-4xl space-y-4">
+    <section className="space-y-4">
       <div className="flex flex-col items-start gap-3">
         <div className="min-w-0">
           <h2 className="text-base font-semibold text-ink-primary">Self check-in</h2>

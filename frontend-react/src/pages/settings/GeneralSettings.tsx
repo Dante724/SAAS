@@ -187,7 +187,7 @@ export default function GeneralSettings({ co, setCo, saved, onSave, rebuilding, 
   const first = (co.name || "Your shop").trim();
 
   return (
-    <div className="max-w-5xl">
+    <div>
       <h2 className="mb-5 text-base font-semibold text-ink-primary">Your shop</h2>
 
       <div className="grid xl:grid-cols-[minmax(0,1fr)_300px] gap-5 items-start">

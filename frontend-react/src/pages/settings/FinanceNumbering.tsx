@@ -92,7 +92,7 @@ export default function FinanceNumbering({ currency, shop }: { currency: string;
   const bizName = ent?.name || shop?.name || "Your shop";
 
   return (
-    <div className="max-w-5xl">
+    <div>
       {toast && <div className="fixed bottom-6 left-1/2 -translate-x-1/2 bg-ink-primary text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-clay-drawer z-[70]">{toast}</div>}
       <div className="mb-5">
         <h2 className="text-base font-semibold text-ink-primary">Finance & numbering</h2>

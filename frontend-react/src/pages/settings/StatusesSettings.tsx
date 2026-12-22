@@ -104,7 +104,7 @@ export function StatusList({ statuses, recordType, onRecordType, onOpen, onAdd, 
   const inMore = more.some(([rt]) => rt === recordType);
 
   return (
-    <div className="max-w-3xl space-y-4">
+    <div className="space-y-4">
       <div className="flex items-center gap-2 flex-wrap">
         <button onClick={onAdd} className={buttonClass("primary", "md")}><M n="add" c="text-sm" />Add status</button>
         <div className="inline-flex items-center bg-slate-100 rounded-xl p-1">

@@ -85,6 +85,12 @@ describe("design rules", () => {
     expect(offenders(/text-\[13px\]/)).toEqual([]);
   });
 
+  it("runs Settings pages, My work and Tasks full width (no narrow page column)", () => {
+    const capped = offenders(/className="(?:space-y-\d+ )?max-w-(?:[3-6]xl|\[1120px\])\b/)
+      .filter((f) => /^pages\/(settings|tasks)\/|^pages\/timesheets\/MyWorkHub/.test(f));
+    expect(capped).toEqual([]);
+  });
+
   it("lays the job and the new work order form out as one sheet, not boxes inside boxes", () => {
     for (const f of ["pages/orders/WODrawer.tsx", "pages/orders/CreateOrderDrawer.tsx"])
       expect(readFileSync(join(SRC, f), "utf8")).toContain('className="flat-sheet"');

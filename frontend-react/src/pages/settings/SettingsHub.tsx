@@ -415,7 +415,7 @@ export default function SettingsHub() {
             <button onClick={() => setSec("overview")} className="md:hidden mb-3 -ml-1 flex items-center gap-1.5 px-1 py-2 text-xs font-semibold text-primary"><M n="arrow_back" c="text-sm" />All settings</button>
           )}
           {sec === "overview" && (
-            <div className="max-w-3xl space-y-5">
+            <div className="space-y-5">
               <p className="text-sm text-ink-secondary">Set up your shop once, change anything later.</p>
               {canRunSetup(can) && <SetupChecklist goSection={setSec} navigate={(to) => navigate(to)} />}
               {/* The second search is for phones only: wider screens have the one above the left menu. */}
@@ -458,7 +458,7 @@ export default function SettingsHub() {
             <GeneralSettings co={co} setCo={setCo} saved={coSaved} onSave={saveCompany} rebuilding={rebuilding} onRebuild={rebuildBalances}
               opts={{ countries: COUNTRY_META, timezones: TIMEZONES, currencies: CURRENCIES, docLangs: DOC_LANGS, industries: INDUSTRIES }} />
           )}
-          {sec === "general" && co && <div className="max-w-4xl mt-5"><RetentionCard Card={SectionCard} /></div>}
+          {sec === "general" && co && <div className="mt-5"><RetentionCard Card={SectionCard} /></div>}
 
           {sec === "statuses" && (
             <StatusList statuses={statuses} recordType={statusRT} onRecordType={(rt) => { setStatusRT(rt); setStatuses([]); }}
@@ -533,7 +533,7 @@ export default function SettingsHub() {
           )}
 
           {sec === "industry" && (
-            <div className="max-w-4xl space-y-5">
+            <div className="space-y-5">
               <IndustryNote onChange={() => setSec("general")} />
               <MultiAssetSwitch />
               <AssetCatalog />
@@ -553,7 +553,7 @@ export default function SettingsHub() {
           {sec === "public" && <div className="mt-8"><CheckinPointsSettings /></div>}
 
           {sec === "integrations" && (
-            <div className="max-w-4xl space-y-5">
+            <div className="space-y-5">
               <IntegrationsHub data={integrations} goSection={setSec} reload={() => setIntegrations(null)} pro={{ accounting: proOk("accounting_sync"), api: proOk("api_keys") }} />
               {cardReaders && <CardReadersCard />}
               <TelephonySettings />
@@ -709,7 +709,7 @@ function NotificationsSettings({ fixedView, rules, templates, automations, reloa
   const modLabel = mods.find((m) => m.key === module)?.label || module;
 
   return (
-    <div className="max-w-3xl space-y-5">
+    <div className="space-y-5">
       {!fixedView && <DeliveryStatusBanner />}
 
       {/* External / Internal / Automations */}
@@ -1165,7 +1165,7 @@ export function FeedbackSettingsEditor() {
   }
   const inp = "glass-input w-72 max-w-full rounded-xl px-3 py-2 text-sm text-ink-primary";
   return (
-    <div className="max-w-3xl"><SectionCard title="Customer feedback">
+    <div><SectionCard title="Customer feedback">
       {!c ? <div className="p-5 text-xs text-ink-tertiary">Loading…</div> : (
         <>
           <SettingGroup title="When to ask">
@@ -2099,7 +2099,7 @@ function EcommerceSettings() {
   }
   const platformName = (p: string) => (p === "woocommerce" ? "WooCommerce" : p === "shopify" ? "Shopify" : humanize(p));
   return (
-    <div className="max-w-3xl"><SectionCard title="E-commerce stores" count={items?.length}>
+    <div><SectionCard title="E-commerce stores" count={items?.length}>
       <div className="px-5 py-3 border-b border-slate-100">
         {!open && <button type="button" onClick={() => setOpen(true)} className={btnPrimary}><M n="add" c="text-sm" />Connect store</button>}
         {open && (
@@ -2161,7 +2161,7 @@ function SsoSettings() {
     <div><label htmlFor={`sso-${k}`} className={lbl}>{label}</label><input id={`sso-${k}`} type={extra.type || "text"} value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} placeholder={extra.placeholder} className={field} /></div>
   );
   return (
-    <div className="max-w-3xl"><SectionCard title="SSO connections" count={items?.length}>
+    <div><SectionCard title="SSO connections" count={items?.length}>
       <div className="px-5 py-3 border-b border-slate-100">
         {!open && <button type="button" onClick={() => setOpen(true)} className={btnPrimary}><M n="add" c="text-sm" />Add connection</button>}
         {open && (
@@ -2223,7 +2223,7 @@ function ApprovalsSettings() {
   }
   const pill = (s: string): BadgeTone => s === "approved" ? "success" : s === "rejected" ? "danger" : "warning";
   return (
-    <div className="max-w-3xl"><SectionCard title="Approval requests" count={items?.length}>
+    <div><SectionCard title="Approval requests" count={items?.length}>
       <div className="px-5 py-2.5 border-b border-slate-100">
         <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1">
           {([["pending", "Pending"], ["all", "All"]] as const).map(([s, l]) => <button key={s} type="button" onClick={() => setFilter(s)} aria-pressed={filter === s}
@@ -2557,7 +2557,7 @@ function FormsDesigner({ types, onAddType, onEditType, onDeleteType, onAdvanced,
   const menu = "absolute top-full mt-1.5 z-40 bg-white rounded-2xl border border-slate-200/90 shadow-drawer p-1.5";
   const item = "w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-left text-xs transition-colors";
   return (
-    <div className="max-w-6xl space-y-4">
+    <div className="space-y-4">
       <Tabs label="Forms" value={group} onChange={(id) => { setGroup(id); setOpen(""); }}
         tabs={FORM_GROUPS.map((x) => ({ id: x.id, label: x.label, icon: <M n={x.icon} c="text-sm" /> }))} />
 

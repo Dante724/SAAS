@@ -103,7 +103,7 @@ export function PricingPage({ types, currency, onAdd, onEdit, onDelete, tiers }:
   );
 
   return (
-    <div className="max-w-3xl space-y-5">
+    <div className="space-y-5">
       <div>
         <h2 className="text-base font-semibold text-ink-primary">Pricing</h2>
         <p className="text-xs text-ink-tertiary">How parts are priced from their cost, and the guardrails that stop a job from losing money.</p>
@@ -256,7 +256,7 @@ export function InventoryPage({ warehouses, currency, onAdd, onEdit, onDelete }:
   );
 
   return (
-    <div className="max-w-3xl space-y-5">
+    <div className="space-y-5">
       <div>
         <h2 className="text-base font-semibold text-ink-primary">Inventory</h2>
         <p className="text-xs text-ink-tertiary">Where parts and customers' items are kept, and how stock is tracked.</p>

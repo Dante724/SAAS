@@ -199,7 +199,7 @@ export default function CustomerMessages({ rules, templates, statusesFor, shopNa
   };
 
   return (
-    <div className="max-w-4xl space-y-4">
+    <div className="space-y-4">
       <div className="flex items-start gap-3">
         <div>
           <h2 className="text-base font-semibold text-ink-primary">Notifications</h2>

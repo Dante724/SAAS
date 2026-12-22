@@ -119,7 +119,7 @@ export function ChecklistList({ templates, onOpen, onNew, onChanged, onFlash }: 
   }
 
   return (
-    <div className="max-w-3xl space-y-4">
+    <div className="space-y-4">
       <div>
         <h2 className="text-base font-semibold text-ink-primary">Checklists</h2>
         <p className="text-xs text-ink-tertiary">Steps your team works through on a job. Customers see the checks you choose on their tracking page.</p>

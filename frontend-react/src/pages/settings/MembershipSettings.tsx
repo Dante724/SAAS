@@ -34,7 +34,7 @@ export default function MembershipSettings() {
   }
   const offer = s.membership_checkout_prompt;
   return (
-    <section className="max-w-3xl space-y-5">
+    <section className="space-y-5">
       <div className="flex items-start gap-4">
         <div className="min-w-0 flex-1">
           <h2 className="text-base font-semibold text-ink-primary">Memberships</h2>

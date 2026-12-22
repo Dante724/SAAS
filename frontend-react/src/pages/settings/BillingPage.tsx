@@ -113,21 +113,20 @@ export default function BillingPage({ load, post, go }: Deps = {}) {
   });
   const manage = () => act("portal", async () => { leave((await doPost("/billing/portal")).url); });
 
-  if (!b) return <div className="max-w-4xl text-xs text-ink-tertiary">{err || "Loading billing…"}</div>;
+  if (!b) return <div className="text-xs text-ink-tertiary">{err || "Loading billing…"}</div>;
 
   const custom = b.billing_mode === "custom";
   const st = statusLine(b);
-  const tone = { ok: "bg-emerald-50 border-emerald-200 text-emerald-900", warn: "bg-amber-50 border-amber-200 text-amber-900",
+  const tone = { ok: "bg-white border-slate-200 text-ink-primary", warn: "bg-amber-50 border-amber-200 text-amber-900",
     bad: "bg-rose-50 border-rose-200 text-rose-900" }[st.tone];
   const isCurrent = (plan: PlanId) => b.has_subscription && b.plan === plan && b.period === period;
-  const trialPct = b.status === "trial" && !b.read_only ? Math.max(4, Math.min(100, ((14 - (b.trial_days_left ?? 0)) / 14) * 100)) : null;
   const locked = b.price_locked_until && new Date(`${b.price_locked_until}T00:00:00`) > new Date();
   const limits = b.limits;
   const usageTiles = ([["team_members", "Active team members"], ["locations", "Locations"], ["jobs_per_month", "New jobs this month"]] as const)
     .filter(([k]) => limits && limits[k] != null);
 
   return (
-    <div className="max-w-4xl space-y-5">
+    <div className="space-y-5">
       <div>
         <h2 className="text-base font-semibold text-ink-primary">Billing</h2>
         <p className="text-[12px] text-ink-tertiary mt-0.5">{custom ? "Your Tekly plan." : "Your Tekly plan. Prices are in US dollars; checkout shows them in your currency and adds any tax."}</p>
@@ -142,16 +141,11 @@ export default function BillingPage({ load, post, go }: Deps = {}) {
 
       <section aria-label="Current plan" className={`rounded-2xl border px-5 py-4 ${tone}`}>
         <div className="flex items-start gap-3">
-          <M n={st.tone === "ok" ? "verified" : st.tone === "warn" ? "schedule" : "lock"} c="text-xl mt-0.5" />
+          {st.tone !== "ok" && <M n={st.tone === "warn" ? "schedule" : "lock"} c="text-xl mt-0.5" />}
           <div className="flex-1 min-w-0">
             <div className="text-sm font-semibold">{st.title}</div>
             <p className="text-[12px] mt-0.5 opacity-90">{st.text}</p>
             {locked && <p className="text-[12px] mt-1 font-semibold">Founding price locked until {fmtDate(b.price_locked_until)}.</p>}
-            {trialPct !== null && (
-              <div className="mt-3 h-1.5 rounded-full bg-white/70 overflow-hidden" aria-hidden>
-                <div className="h-full bg-emerald-500" style={{ width: `${trialPct}%` }} />
-              </div>
-            )}
             {b.has_billing_account && !custom && (
               <button onClick={manage} disabled={!!busy || !b.configured}
                 className={buttonClass("secondary", "md", "mt-3")}>
@@ -184,7 +178,7 @@ export default function BillingPage({ load, post, go }: Deps = {}) {
           <div className="text-sm font-semibold text-ink-primary">{PLAN_NAME[b.plan]} plan</div>
           <ul className="mt-2 space-y-1.5">
             {limitLines(b.plans.find((p) => p.id === b.plan)?.limits ?? null, b.prices[b.plan]?.extra_seat?.month).map((t) => (
-              <li key={t} className="flex gap-2 text-[12px] text-ink-secondary"><M n="check" c="text-sm text-emerald-600" />{t}</li>
+              <li key={t} className="flex gap-2 text-[12px] text-ink-secondary"><span aria-hidden className="text-ink-tertiary">·</span>{t}</li>
             ))}
           </ul>
           <p className="text-[12px] text-ink-secondary mt-3">Your plan is managed by Tekly. Contact us to make changes.</p>
@@ -222,7 +216,6 @@ export default function BillingPage({ load, post, go }: Deps = {}) {
                 className={`bg-white rounded-2xl border p-5 flex flex-col ${plan.id === "shop" ? "border-primary/40 shadow-clay-card" : "border-slate-200/90"}`}>
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-sm font-semibold text-ink-primary">{plan.name}</span>
-                  {plan.id === "shop" && <Badge tone="info" size="sm">Most popular</Badge>}
                   {fits && <Badge tone="success" size="sm">Fits your shop</Badge>}
                 </div>
                 <div className="mt-2">
@@ -235,7 +228,7 @@ export default function BillingPage({ load, post, go }: Deps = {}) {
                 </div>
                 <ul className="mt-3 space-y-1.5 flex-1">
                   {points.map((t) => (
-                    <li key={t} className="flex gap-2 text-[12px] text-ink-secondary"><M n="check" c="text-sm text-emerald-600" />{t}</li>
+                    <li key={t} className="flex gap-2 text-[12px] text-ink-secondary"><span aria-hidden className="text-ink-tertiary">·</span>{t}</li>
                   ))}
                 </ul>
                 <button onClick={() => choose(plan.id)} disabled={current || !!busy || !b.configured}
