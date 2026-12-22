@@ -86,6 +86,26 @@ describe("TransactionDrawer", { timeout: 15000 }, () => {
     expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
     expect(screen.queryByTestId("txn-lock")).toBeNull();
   });
+
+  it("shows category, comment and tags as plain text, with no greyed boxes, without the right (like Orderry)", async () => {
+    detail = { ...BASE, editable: false, locked_reason: 'Needs the "Correct account transactions" right' };
+    render(<TransactionDrawer txnId="t1" onClose={() => {}} />);
+    const details = await screen.findByLabelText("Details", undefined, { timeout: 5000 });
+    expect(details).toHaveTextContent("Repairs");
+    expect(details).toHaveTextContent("Walk-in");
+    expect(screen.queryByLabelText("Category")).toBeNull();
+    expect(screen.queryByLabelText("Comment")).toBeNull();
+  });
+
+  it("leaves Remove off a file, with no note, when the role can't correct transactions", async () => {
+    detail = { ...BASE, editable: false, locked_reason: 'Needs the "Correct account transactions" right',
+      remove_blocked_reason: 'Needs the "Correct account transactions" right',
+      attachments: [{ id: "f1", url: "/api/media/b1", name: "slip.pdf", mime: "application/pdf", size_bytes: 2048 }] };
+    render(<TransactionDrawer txnId="t1" onClose={() => {}} />);
+    await screen.findByText("slip.pdf", undefined, { timeout: 5000 });
+    expect(screen.queryByRole("button", { name: "Remove slip.pdf" })).toBeNull();
+    expect(screen.queryByTestId("attachments-remove-lock")).toBeNull();
+  });
 });
 
 describe("history and lock wording", () => {

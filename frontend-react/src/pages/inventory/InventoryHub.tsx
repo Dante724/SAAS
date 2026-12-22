@@ -1145,7 +1145,7 @@ export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCr
       footer={<>
           <div className="flex gap-2">
             {mode === "min" && canPO && !denied && <button onClick={makeDrafts} disabled={busy || !loc || drafts === 0} className={buttonClass("primary", "md")}>{busy ? "Making…" : makeDraftLabel(drafts)}</button>}
-            {mode === "forecast" && !denied && <button onClick={createPOs} disabled={busy || chosen.length === 0} className={buttonClass("primary", "md")}>{busy ? "Creating…" : poCount ? `Create draft POs (${poCount})` : "Create draft POs"}</button>}
+            {mode === "forecast" && canPO && !denied && <button onClick={createPOs} disabled={busy || chosen.length === 0} className={buttonClass("primary", "md")}>{busy ? "Creating…" : poCount ? `Create draft POs (${poCount})` : "Create draft POs"}</button>}
             <button onClick={onClose} className={buttonClass("secondary", "md")}>Close</button>
           </div>
           <span data-testid="reorder-msg" className="ml-auto text-xs text-ink-tertiary text-right">{mode === "min" ? (listMsg || (canPO && !denied ? "Drafts are never sent. You send them from the purchase order." : "")) : msg || (mode === "forecast" && noSupplier ? `${noSupplier} greyed out: no default supplier yet.` : "")}</span>
@@ -1164,7 +1164,7 @@ export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCr
               <p className="text-xs text-ink-tertiary mb-3">Parts that jobs are waiting for, and products at or below their minimum stock. What's already on order is taken off.</p>
               {listErr && <LockNote className="mb-3" testId="reorder-branch-denied">{listErr}</LockNote>}
               <table className="w-full text-xs">
-                <thead><tr className={theadRowClass}><th className="py-2 w-6"></th><th className="text-left py-2">Product</th><th className="text-right py-2 pl-3">Available</th><th className="text-right py-2 pl-4">Buy</th><th className="text-left py-2 pl-4">Supplier</th></tr></thead>
+                <thead><tr className={theadRowClass}>{canPO && <th className="py-2 w-6"></th>}<th className="text-left py-2">Product</th><th className="text-right py-2 pl-3">Available</th><th className="text-right py-2 pl-4">Buy</th><th className="text-left py-2 pl-4">Supplier</th></tr></thead>
                 <tbody className="divide-y divide-slate-100">
                   {denied && <tr data-testid="reorder-denied"><td colSpan={5} className="py-6 text-center text-ink-tertiary">Your role doesn't see reorder suggestions.</td></tr>}
                   {items == null && <SkeletonRows cols={5} />}
@@ -1176,7 +1176,7 @@ export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCr
                     const coming = onOrderNote(p);
                     return (
                       <tr key={p.id} data-testid="reorder-row" className={none ? "text-ink-tertiary" : ""}>
-                        <td className="py-2 align-top"><input type="checkbox" aria-label={`Order ${p.name}`} checked={!!lsel[p.id] && !none && !!sup} disabled={none || !sup} title={why} onChange={(e) => setLsel((s) => ({ ...s, [p.id]: e.target.checked }))} className="w-4 h-4 rounded border-slate-300 text-primary disabled:opacity-40 disabled:cursor-not-allowed" /></td>
+                        {canPO && <td className="py-2 align-top"><input type="checkbox" aria-label={`Order ${p.name}`} checked={!!lsel[p.id] && !none && !!sup} disabled={none || !sup} title={why} onChange={(e) => setLsel((s) => ({ ...s, [p.id]: e.target.checked }))} className="w-4 h-4 rounded border-slate-300 text-primary disabled:opacity-40 disabled:cursor-not-allowed" /></td>}
                         <td className="py-2 align-top">
                           <span className={`font-semibold ${none ? "text-ink-tertiary" : "text-ink-primary"}`}>{p.name}{p.sku ? ` · ${p.sku}` : ""}</span>
                           {p.waiting_jobs.length > 0 && (
@@ -1191,7 +1191,7 @@ export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCr
                         <td className="py-2 pl-3 text-right align-top">{p.available}</td>
                         <td className={`py-2 pl-4 text-right align-top font-semibold ${none ? "text-ink-tertiary" : "text-primary"}`}>{p.suggested_qty}</td>
                         <td className="py-2 pl-4 align-top text-ink-secondary">
-                          {p.supplier_id ? p.supplier_name : (
+                          {p.supplier_id ? p.supplier_name : !canPO ? "No supplier" : (
                             <TeklySelect aria-label={`Supplier for ${p.name}`} value={picked[p.id] || ""} disabled={none}
                               onChange={(e) => { const v = e.target.value; setPicked((s) => ({ ...s, [p.id]: v })); setLsel((s) => ({ ...s, [p.id]: !!v })); }}
                               className={filterSel(false)}>
@@ -1210,14 +1210,14 @@ export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCr
             <>
               <p className="text-xs text-ink-tertiary mb-3">Based on 28-day sales velocity. Suggested qty covers each supplier's lead time plus a 14-day buffer, netting off what's already on order. Check the ones to buy, then create draft POs grouped by supplier.</p>
               <table className="w-full text-xs">
-                <thead><tr className={theadRowClass}><th className="py-2 w-6"></th><th className="text-left py-2">Product</th><th className="text-right py-2">Free</th><th className="text-right py-2">Days left</th><th className="text-right py-2">Order</th><th className="text-left py-2 pl-2">Supplier</th></tr></thead>
+                <thead><tr className={theadRowClass}>{canPO && <th className="py-2 w-6"></th>}<th className="text-left py-2">Product</th><th className="text-right py-2">Free</th><th className="text-right py-2">Days left</th><th className="text-right py-2">Order</th><th className="text-left py-2 pl-2">Supplier</th></tr></thead>
                 <tbody className="divide-y divide-slate-100">
                   {denied && <tr data-testid="reorder-denied"><td colSpan={6} className="py-6 text-center text-ink-tertiary">Your role doesn't see reorder suggestions.</td></tr>}
                   {fc == null && <SkeletonRows cols={6} />}
                   {fc?.length === 0 && !denied && <tr><td colSpan={6} className="py-6 text-center text-ink-tertiary">Nothing is forecast to run out.</td></tr>}
                   {fc?.map((p) => (
                     <tr key={p.part_id} className={p.supplier_id ? "" : "text-ink-tertiary"} data-testid={p.supplier_id ? undefined : "reorder-no-supplier"}>
-                      <td className="py-2"><input type="checkbox" aria-label="Select row" checked={!!sel[p.part_id] && !!p.supplier_id} disabled={!p.supplier_id} title={p.supplier_id ? undefined : NO_SUPPLIER_REASON} onChange={(e) => setSel((s) => ({ ...s, [p.part_id]: e.target.checked }))} className="w-4 h-4 rounded border-slate-300 text-primary disabled:opacity-40 disabled:cursor-not-allowed" /></td>
+                      {canPO && <td className="py-2"><input type="checkbox" aria-label="Select row" checked={!!sel[p.part_id] && !!p.supplier_id} disabled={!p.supplier_id} title={p.supplier_id ? undefined : NO_SUPPLIER_REASON} onChange={(e) => setSel((s) => ({ ...s, [p.part_id]: e.target.checked }))} className="w-4 h-4 rounded border-slate-300 text-primary disabled:opacity-40 disabled:cursor-not-allowed" /></td>}
                       <td className={`py-2 font-semibold ${p.supplier_id ? "text-ink-primary" : "text-ink-tertiary"}`}>{p.name}{p.sku ? ` · ${p.sku}` : ""}{!p.supplier_id && <span className="block font-normal text-xs leading-snug">{NO_SUPPLIER_REASON}</span>}</td>
                       <td className="py-2 text-right">{p.free}</td>
                       <td className={`py-2 text-right font-semibold ${p.days_left != null && p.days_left <= 7 ? "text-rose-600" : "text-ink-secondary"}`}>{p.days_left != null ? `${p.days_left}d` : ""}</td>

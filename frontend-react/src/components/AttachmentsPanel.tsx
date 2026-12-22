@@ -23,6 +23,9 @@ export default function AttachmentsPanel({ recordType, recordId, initial, canAdd
   removeBlockedReason?: string | null;  // from the server: no "Correct account transactions", or already sent to QuickBooks
   onChange?: (count: number) => void;
 }) {
+  // A role without "Correct account transactions" sees no Remove at all (like Orderry); a QuickBooks
+  // lock is not about the role, so that one keeps the greyed button and its reason.
+  const noRemoveRight = !!removeBlockedReason && /Correct account transactions/.test(removeBlockedReason);
   const [items, setItems] = useState<Attachment[] | null>(initial ?? null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -83,16 +86,16 @@ export default function AttachmentsPanel({ recordType, recordId, initial, canAdd
                   <span className="block text-xs text-ink-tertiary">{size(a.size_bytes)}</span>
                 </span>
               </button>
-              <button type="button" onClick={() => remove(a)} disabled={!!removeBlockedReason}
+              {!noRemoveRight && <button type="button" onClick={() => remove(a)} disabled={!!removeBlockedReason}
                 aria-label={`Remove ${a.name || "file"}`} title={removeBlockedReason || undefined}
                 className="absolute top-1.5 right-1.5 rounded-lg bg-white/90 border border-slate-200 p-1 text-ink-tertiary hover:text-rose-700 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:text-ink-tertiary">
                 <Trash2 size={14} aria-hidden />
-              </button>
+              </button>}
             </li>
           ))}
         </ul>
       )}
-      {!!items?.length && removeBlockedReason && removeBlockedReason !== blocked && (
+      {!!items?.length && removeBlockedReason && !noRemoveRight && removeBlockedReason !== blocked && (
         <LockNote testId="attachments-remove-lock">{`Remove is off. ${removeBlockedReason}.`}</LockNote>
       )}
     </section>

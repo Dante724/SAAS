@@ -74,6 +74,10 @@ describe("design rules", () => {
   // A page must end where its content ends. Settings had pb-80 (320px of blank) under every
   // section so dropdowns could open downward; TeklySelect now opens upward when there is no room
   // (owner, 22 Dec: "most of the pages under settings over scroll").
+  it("never greys a control just because the role lacks a right: it is left out instead (like Orderry)", () => {
+    expect(offenders(/disabled=\{[^}]*!can\(/)).toEqual([]);
+  });
+
   it("adds no huge blank space under a page to scroll into", () => {
     expect(offenders(/\bpb-(?:6\d|[7-9]\d|\[\d{3}px\])\b/)).toEqual([]);
     // Settings sections sit in a pane that already ends 40px under the content; a section adding
