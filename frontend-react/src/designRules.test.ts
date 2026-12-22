@@ -5,6 +5,9 @@
 //  4. No decorative icon tiles: the hex tile and the generic product glyph are gone for good.
 //  5. One side panel and one pop-up: a dimmed backdrop is drawn only by components/Drawer and
 //     components/Dialog, so every panel has the same header, close button, widths and footer.
+//  6. Hide what a role can't do, like Orderry (owner, 22 Dec): no greyed button or "Needs the …
+//     right" note for a missing permission. Grey with a reason only for other blocks. The one
+//     exception is the plain "no access" page for an address typed by hand (RequirePermission).
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -53,6 +56,12 @@ describe("design rules", () => {
     expect(offenders(/\bbg-(?:ink-primary|black|slate-900)\/\d+/, [
       "components/Drawer.tsx", "components/Dialog.tsx", "components/Shell.tsx",
       "go/", "public/", "pages/orders/PhotoAnnotator.tsx", "components/ScanButton.tsx",
+    ])).toEqual([]);
+  });
+
+  it("hides what a role can't do instead of greying it with a permission note", () => {
+    expect(offenders(/\bneedsPermissions?\b|\bneedsPermissionShort\b/, [
+      "components/permissionText.ts", "components/RequirePermission.tsx",
     ])).toEqual([]);
   });
 });
