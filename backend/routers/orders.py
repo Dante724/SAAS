@@ -1966,6 +1966,20 @@ async def get_order(
         _Inv.order_id == order.id,
         _Inv.status.notin_(["draft", "cancelled", "canceled"])))).scalar() or 0
     data["payment_due"] = q2(float(_due)) > 0
+    # QA L6: a reopened, paid job read "Credit ₹7,328" on its client card. Closing bills the job;
+    # reopening reverses the bill and keeps the payments, so that money is this job's prepayment,
+    # not credit. Split the client's credit: what this job holds (its own ledger rows: the money
+    # taken for it less what it was charged; 0 for a job paid from credit or billed at close),
+    # and what is really free (not held for any open job, the figure "Pay from balance" spends).
+    if order.client_id and float(getattr(order.client, "balance", 0) or 0) < 0:
+        from backend.models import ClientLedgerEntry as _CLE, Payment as _Pay
+        from backend.services.ledger import available_credit as _free
+        own = float((await db.execute(select(func.coalesce(func.sum(_CLE.amount), 0)).where(
+            _CLE.client_id == order.client_id,
+            ((_CLE.ref_type == "payment") & _CLE.ref_id.in_(select(_Pay.id).where(_Pay.order_id == order.id)))
+            | ((_CLE.ref_type == "order") & (_CLE.ref_id == order.id))))).scalar() or 0)
+        data["client_held_here"] = q2(max(0.0, -own))
+        data["client_credit_free"] = await _free(db, current.org_id, order.client_id)
     if data["payment_due"] and float(order.written_off or 0) > 0:
         # A dropped job's unpaid balance is written off: the job isn't owed, even while an issued
         # invoice keeps its balance until the shop credits it.
