@@ -658,7 +658,7 @@ function ReportsPage() {
                 <h3 className="text-sm font-bold text-ink-primary">{result?.title || "Select a report"}</h3>
                 <div className="ml-auto flex items-center gap-2 flex-wrap text-xs">
                   {locs.length > 1 && (
-                    <TeklySelect value={locId} onChange={(e) => { setLocId(e.target.value); remember(active, filters, e.target.value); }} className="glass-input px-2.5 py-1.5 rounded-lg">
+                    <TeklySelect value={locId} onChange={(e) => { setLocId(e.target.value); remember(active, filters, e.target.value); }} className="glass-input h-9 px-2.5 py-0 rounded-lg">
                       <option value="">All locations</option>
                       {locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
                     </TeklySelect>
@@ -666,7 +666,7 @@ function ReportsPage() {
                   <DateField mode="date" value={from} onChange={setFrom} className="w-36" />
                   <span className="text-ink-tertiary">→</span>
                   <DateField mode="date" value={to} onChange={setTo} className="w-36" />
-                  <button onClick={() => active && run(active)} className="px-3 py-1.5 rounded-lg bg-primary text-white text-xs font-bold shadow-clay-sm hover:brightness-110">Run</button>
+                  <button onClick={() => active && run(active)} className={buttonClass("primary", "md")}>Run</button>
                 </div>
               </div>
               {active && (REPORT_FILTERS[active] || []).length > 0 && (

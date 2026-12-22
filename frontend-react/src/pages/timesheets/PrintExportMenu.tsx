@@ -36,7 +36,7 @@ export default function PrintExportMenu({ from, to, onError }: { from: string; t
   return (
     <>
       <button type="button" data-print-export aria-haspopup="menu" aria-expanded={open} disabled={busy}
-        onClick={() => setOpen((v) => !v)} className={buttonClass("secondary", "md", "!h-[38px]")}>
+        onClick={() => setOpen((v) => !v)} className={buttonClass("secondary", "md")}>
         <M n="print" c="text-sm" />{busy ? "Preparing…" : "Print & export"}<M n="expand_more" c="text-sm" />
       </button>
       {open && (

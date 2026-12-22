@@ -205,7 +205,7 @@ export default function ChatsHub() {
     <Shell title="Chats">
       <div className="px-4 md:px-6 pt-3 pb-2 border-b border-slate-200/60 flex items-center gap-2 flex-shrink-0">
         {canReply && <button type="button" onClick={() => setNewChat({ channel: "sms", phone: "", name: "", busy: false, err: null })}
-          className={buttonClass("primary", "sm")}><M n="add" c="text-sm" />New chat</button>}
+          className={buttonClass("primary", "md")}><M n="add" c="text-sm" />New chat</button>}
         <div className="h-9 flex items-center bg-slate-100 p-0.5 rounded-xl border border-slate-200/60 text-xs">
           <button onClick={() => setLayout("split")} className={`h-full px-2.5 rounded-lg font-semibold flex items-center gap-1.5 ${layout === "split" ? "bg-white text-ink-primary shadow-xs" : "text-ink-tertiary hover:text-ink-primary"}`}><M n="chat_bubble" c="text-xs" />Conversation</button>
           <button onClick={() => setLayout("list")} className={`h-full px-2.5 rounded-lg font-semibold flex items-center gap-1.5 ${layout === "list" ? "bg-white text-ink-primary shadow-xs" : "text-ink-tertiary hover:text-ink-primary"}`}><M n="table_rows" c="text-xs" />List</button>
