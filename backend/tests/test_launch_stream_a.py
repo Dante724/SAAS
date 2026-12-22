@@ -208,9 +208,9 @@ async def test_b4_invoice_pdf_is_a_usable_tax_invoice(client, db, monkeypatch):
     assert "1 High St, London" in seen["header_lines"]
     assert ("VAT no.", "GB123456789") in seen["meta"]
     totals = {row[2]: row[3] for row in seen["totals"]}
-    assert totals["Total"] == "£120.00"
-    assert totals["VAT 20% (included)"] == "£20.00"
-    assert seen["rows"][0][3] == "£120.00"
+    assert totals["Total"] == "£120"
+    assert totals["VAT 20% (included)"] == "£20"
+    assert seen["rows"][0][3] == "£120"
     assert seen["tz"] == "Europe/London"
 
 
@@ -225,8 +225,8 @@ async def test_b4_imposed_tax_pdf_lists_lines_before_tax(client, db, monkeypatch
     monkeypatch.setattr(printing, "render_document", lambda **kw: seen.update(kw) or b"%PDF")
     await client.get(f"/api/print/invoices/{inv.id}", headers=H)
     totals = [(row[2], row[3]) for row in seen["totals"]]
-    assert totals == [("Subtotal", "$100.00"), ("GST 5%", "$5.00"), ("Total", "$105.00")]
-    assert seen["rows"][0][3] == "$100.00"
+    assert totals == [("Subtotal", "$100"), ("GST 5%", "$5"), ("Total", "$105")]
+    assert seen["rows"][0][3] == "$100"
 
 
 # ── B6: every location runs on UTC ─────────────────────────────────────────────────────────────

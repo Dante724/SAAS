@@ -121,10 +121,18 @@ def _base(org: Optional[Organisation]) -> dict:
     return {"code": code, "symbol": (org.currency if org else None) or symbol_for(code, ""), "rate": 1.0}
 
 
+def group_amount(amount, zero_decimal: bool = False) -> str:
+    """`1,234.50` / `1,200`: grouped, cents only when there are some (owner, 22 Dec 2026: one money
+    format, matching the app screens; whole amounts never show .00)."""
+    v = d2(amount or 0) + 0           # + 0 turns -0.00 into 0.00, so a rounded-away refund isn't "-0"
+    if zero_decimal or v == v.to_integral_value():
+        return f"{v:,.0f}"
+    return f"{v:,.2f}"
+
+
 def format_money(amount, symbol: Optional[str], code: Optional[str] = None) -> str:
-    """`$1,234.50` — symbol + grouped amount, cents kept (none for zero-decimal currencies)."""
-    v = d2(amount or 0)
-    num = f"{v:,.0f}" if (code or "").lower() in ZERO_DECIMAL else f"{v:,.2f}"
+    """`$1,234.50`, `$1,200` — symbol + grouped amount; cents only when there are some."""
+    num = group_amount(amount, (code or "").lower() in ZERO_DECIMAL)
     sym = symbol or ""
     if sym and len(sym) > 1 and sym.isalpha():        # "AED 1,200.00", "kr 99.00"
         return f"{sym} {num}"

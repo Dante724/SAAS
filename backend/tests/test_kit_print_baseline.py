@@ -156,7 +156,7 @@ async def test_job_printout_and_track_page_list_every_component(client, tenant, 
     html = await k.job_print(client, tenant, oid)
     for name in ("iPhone 13 Screen", "Adhesive strip", "Screen fitting", "SCR-13"):
         assert name in html
-    assert "200.00" in html
+    assert "200" in html and "200.00" not in html
     t = await k.track(client, db, oid)
     assert sorted(x["label"] for x in t["lines"]) == [
         "Adhesive strip (Screen Replacement)", "Screen fitting (Screen Replacement)",

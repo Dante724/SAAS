@@ -184,7 +184,7 @@ async def test_closing_an_unpaid_job_needs_the_payments_right(client):
     r = await client.patch(f"/api/orders/{o['id']}/status", json={"status": "done"}, headers=T)
     assert r.status_code == 403, r.text
     msg = r.json()["detail"]
-    assert msg.startswith(f"{o['order_number']} still has ") and "100.00 to pay. Take the payment first, " \
+    assert msg.startswith(f"{o['order_number']} still has ") and "$100 to pay. Take the payment first, " \
         "or ask someone who takes payments to close it." in msg and "can_" not in msg, msg
     assert (await client.get(f"/api/orders/{o['id']}", headers=H)).json()["status"] == "ready"
     # the right to take client payments is what lets someone close it unpaid (no finance needed)
