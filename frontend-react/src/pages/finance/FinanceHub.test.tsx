@@ -12,6 +12,7 @@ let canAccrue = true;
 let canManage = true;   // the server's right for running, accruing and discarding payroll
 // A bookkeeper with payroll rights only (no finance right): Finance opens on Payroll for them.
 let payrollOnly = false;
+let payReply: Record<string, unknown> = {};   // what POST /payroll/runs/{id}/pay answers
 vi.mock("../../context/Me", async (orig) => {
   const real = await orig<any>();
   return { ...real, useMe: () => ({ ...real.useMe(), me: { ...(real.useMe().me || {}), currency_code: "INR" },
@@ -40,11 +41,11 @@ let profitPeriod: { date_from: string; date_to: string } | undefined = { date_fr
 const reply = (status: number, body: unknown) => ({ ok: status < 400, status, statusText: "", headers: new Headers(), json: async () => body, text: async () => (typeof body === "string" ? body : JSON.stringify(body)) }) as Response;
 
 beforeEach(() => {
-  posts = []; bodies = []; keys = []; failPost = false; runStatus = "accrued"; runPeriod = ["2020-10-01", "2020-10-31"]; tillBalance = 5000; tillSymbol = undefined; usdTill = false; shopTz = null; deletes = []; canAccrue = true; canManage = true; payrollOnly = false; gets = [];
+  posts = []; bodies = []; keys = []; failPost = false; runStatus = "accrued"; runPeriod = ["2020-10-01", "2020-10-31"]; tillBalance = 5000; tillSymbol = undefined; usdTill = false; shopTz = null; deletes = []; canAccrue = true; canManage = true; payrollOnly = false; payReply = {}; gets = [];
   profitPeriod = { date_from: "2026-12-01", date_to: "2026-12-16" }; summaryHeld = null;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === "DELETE") { deletes.push(url); return reply(200, { ok: true }); }
-    if (init?.method === "POST") { posts.push(url); keys.push((init.headers as Record<string, string> | undefined)?.["Idempotency-Key"]); bodies.push(JSON.parse(String(init.body || "{}"))); return failPost ? reply(500, "boom") : reply(200, {}); }
+    if (init?.method === "POST") { posts.push(url); keys.push((init.headers as Record<string, string> | undefined)?.["Idempotency-Key"]); bodies.push(JSON.parse(String(init.body || "{}"))); return failPost ? reply(500, "boom") : reply(200, url.endsWith("/pay") ? payReply : {}); }
     gets.push(url);
     if (url.startsWith("/api/payroll/pay-accounts")) return reply(200, { items: [{ id: "a1", name: "Main till" }] });
     if (url.startsWith("/api/payroll/runs")) return reply(200, { items: [{ id: "r1", employee_name: "Asha", period_start: runPeriod[0], period_end: runPeriod[1], status: runStatus, gross_total: 1000 }] });
@@ -222,6 +223,43 @@ describe("FinanceHub payroll", () => {
     await vi.waitFor(() => expect(deletes).toEqual(["/api/payroll/runs/r1"]));
   });
 
+  // QA 21 Dec 2026 (M1): a payroll-only role sees no balances, so it got no warning at all. The
+  // server's answer says the pay took the account below zero; that is said, without the amount.
+  it("a payroll-only role is told when the pay took the account below zero", async () => {
+    payrollOnly = true; payReply = { ok: true, overdrawn: true, account_balance: -800 };
+    const u = userEvent.setup();
+    render(<MemoryRouter><FinanceHub /></MemoryRouter>);
+    await u.click(await screen.findByRole("button", { name: "Mark paid" }));
+    await screen.findByText(/Mark this payroll run as paid/);
+    await u.click(screen.getAllByRole("button", { name: "Mark paid" }).pop()!);
+    const note = await screen.findByText(/Main till is now below zero/);
+    expect(note.textContent).not.toMatch(/800/);                     // the balance is finance data
+    await u.click(screen.getByRole("button", { name: "OK" }));
+    await vi.waitFor(() => expect(screen.queryByText(/is now below zero/)).toBeNull());
+  });
+
+  it("a payroll-only role gets no note when the account covers the pay", async () => {
+    payrollOnly = true; payReply = { ok: true, overdrawn: false };
+    const u = userEvent.setup();
+    render(<MemoryRouter><FinanceHub /></MemoryRouter>);
+    await u.click(await screen.findByRole("button", { name: "Mark paid" }));
+    await screen.findByText(/Mark this payroll run as paid/);
+    await u.click(screen.getAllByRole("button", { name: "Mark paid" }).pop()!);
+    await vi.waitFor(() => expect(posts).toEqual(["/api/payroll/runs/r1/pay"]));
+    expect(screen.queryByText(/below zero/)).toBeNull();
+  });
+
+  it("a finance role, already warned before paying, gets no second note", async () => {
+    tillBalance = 200; payReply = { ok: true, overdrawn: true, account_balance: -800 };
+    const u = userEvent.setup();
+    renderPayroll();
+    await u.click(await screen.findByRole("button", { name: "Mark paid" }));
+    await screen.findByText(/left below zero/);
+    await u.click(screen.getAllByRole("button", { name: "Mark paid" }).pop()!);
+    await vi.waitFor(() => expect(posts).toEqual(["/api/payroll/runs/r1/pay"]));
+    expect(screen.queryByText(/is now below zero/)).toBeNull();
+  });
+
   // QA 2026-12-13 bug 26: paying could take a till below zero without a word.
   it("Mark paid shows what's in the account and warns when the pay is more than that", async () => {
     const u = userEvent.setup();
@@ -353,14 +391,22 @@ describe("FinanceHub payroll", () => {
     expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Payroll"]);
   });
 
-  // The server runs, confirms and discards payroll only with Manage payroll: Confirm pay alone can't.
-  it("Confirm pay without Manage payroll leaves out Run payroll, Confirm pay and Discard", async () => {
-    canManage = false; runStatus = "draft";
+  // QA 21 Dec 2026 (H1): the payroll data needs View payroll calculation and Manage payroll, so a
+  // role missing either gets no Payroll tab (it used to show everyone's pay with the finance right).
+  it("without Manage payroll there is no Payroll tab, even with the finance right", async () => {
+    canManage = false;
+    render(<MemoryRouter><FinanceHub initialTab="payroll" /></MemoryRouter>);
+    expect((await screen.findAllByRole("tab")).map((t) => t.textContent)).not.toContain("Payroll");
+    expect(gets.some((g) => g.startsWith("/api/payroll/"))).toBe(false);
+  });
+
+  // QA H1: paying out of a cashbox and voiding need Confirm pay, as the server does.
+  it("without Confirm pay, Mark paid and Void are left out", async () => {
+    canAccrue = false;
     render(<MemoryRouter><FinanceHub initialTab="payroll" /></MemoryRouter>);
     await screen.findByText("Asha");
-    expect(screen.queryByRole("button", { name: "Discard" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Confirm pay" })).toBeNull();
-    expect(screen.queryByRole("button", { name: /Run payroll/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Mark paid" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Void" })).toBeNull();
   });
 });
 
