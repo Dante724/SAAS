@@ -6,8 +6,8 @@ import userEvent from "@testing-library/user-event";
 
 vi.mock("../../components/Shell", () => ({ M: ({ n }: { n: string }) => <i data-icon={n} />, default: ({ children }: any) => <div>{children}</div> }));
 vi.mock("../../lib/cardReaders", () => ({ useCardReaders: () => false }));
-const who = vi.hoisted(() => ({ denied: [] as string[] }));
-vi.mock("../../context/Me", async (orig) => ({ ...(await orig<any>()), useMe: () => ({ me: null, loading: false, can: (c?: string) => !c || !who.denied.includes(c), fmt: (n: number) => `${n}` }) }));
+const who = vi.hoisted(() => ({ denied: [] as string[], levels: null as any }));
+vi.mock("../../context/Me", async (orig) => ({ ...(await orig<any>()), useMe: () => ({ me: who.levels ? { levels: who.levels } : null, loading: false, can: (c?: string) => !c || !who.denied.includes(c), fmt: (n: number) => `${n}` }) }));
 
 import SalesPOS from "./SalesPOS";
 
@@ -15,7 +15,7 @@ const reply = (body: unknown, status = 200) => ({ ok: status < 400, status, head
 const CABLE = { id: "p1", name: "USB-C cable", sku: "USB-C-1M", sell_price: 20, qty_available: 4 };
 let quotes: any[] = [];
 beforeEach(() => {
-  quotes = []; who.denied = [];
+  quotes = []; who.denied = []; who.levels = null;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const u = new URL(url, "http://x");
     const body = init?.body ? JSON.parse(String(init.body)) : null;
@@ -70,6 +70,25 @@ describe("Till line discount", () => {
     const sale = screen.getByLabelText(/^Discount/);
     expect(sale).toBeDisabled();
     expect(sale.getAttribute("title")).toBe(line.getAttribute("title"));
+  });
+
+  // QA 21 Dec 2026 (M5): /auth/me reports can_set_discount false for "Needs approval" (jobs and
+  // coupons need Yes), but at the till such a role discounts with a manager's PIN.
+  it("leaves both discount boxes open for a role whose discounts need approval", async () => {
+    who.denied = ["can_set_discount"]; who.levels = { sale_discount: "approval" };
+    const u = userEvent.setup();
+    render(<SalesPOS />);
+    await u.click(await screen.findByRole("button", { name: /USB-C cable/ }));
+    expect(within((await screen.findAllByTestId("cart-line"))[0]).getByLabelText(/Percent off/)).toBeEnabled();
+    expect(screen.getByLabelText(/^Discount/)).toBeEnabled();
+  });
+
+  it("still greys them when discounts are No", async () => {
+    who.denied = ["can_set_discount"]; who.levels = { sale_discount: "deny" };
+    const u = userEvent.setup();
+    render(<SalesPOS />);
+    await u.click(await screen.findByRole("button", { name: /USB-C cable/ }));
+    expect(within((await screen.findAllByTestId("cart-line"))[0]).getByLabelText(/Percent off/)).toBeDisabled();
   });
 
   it("leaves the whole-sale Discount box open with the right", async () => {
