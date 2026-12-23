@@ -406,9 +406,8 @@ export default function SettingsHub() {
           })}
         </aside>
 
-        {/* pb-80: scroll room below the last card so dropdowns near the bottom
-            (e.g. the Public-pages status pickers) have space to open downward. */}
-        <div className="flex-1 min-w-0 overflow-y-auto p-6 pb-80">
+        {/* The page ends where its content ends; dropdowns near the bottom open upward (TeklySelect). */}
+        <div className="flex-1 min-w-0 overflow-y-auto p-6 pb-10">
           <Suspense fallback={sectionLoading}>
           {/* Narrow screens hide the section list; the Overview's category cards are the menu. */}
           {sec !== "overview" && (

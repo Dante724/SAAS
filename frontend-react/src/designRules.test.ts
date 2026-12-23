@@ -70,4 +70,15 @@ describe("design rules", () => {
   it("never asks a full-width input style to be auto width", () => {
     expect(offenders(/\binputCls\}\s+w-auto\b|(?<![:\w-])w-full\b[^"`]*(?<![:\w-])w-auto\b/)).toEqual([]);
   });
+
+  // A page must end where its content ends. Settings had pb-80 (320px of blank) under every
+  // section so dropdowns could open downward; TeklySelect now opens upward when there is no room
+  // (owner, 22 Dec: "most of the pages under settings over scroll").
+  it("adds no huge blank space under a page to scroll into", () => {
+    expect(offenders(/\bpb-(?:6\d|[7-9]\d|\[\d{3}px\])\b/)).toEqual([]);
+    // Settings sections sit in a pane that already ends 40px under the content; a section adding
+    // its own bottom space on top of that made some pages end 80-120px below their last card.
+    const extra = offenders(/className="max-w-[^"]*\bpb-\d+\b/).filter((h) => h.startsWith("pages/settings/"));
+    expect(extra).toEqual([]);
+  });
 });
