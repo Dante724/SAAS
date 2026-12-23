@@ -28,12 +28,12 @@ export default function SendMenu({ label, busy, onSend, primary = true, small, w
   return (
     <div className="relative inline-flex">
       <button type="button" disabled={busy} onClick={() => onSend(undefined)}
-        className={`${pad} rounded-l-xl border font-bold flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60 ${tone}`}>
+        className={`${pad} rounded-l-xl border font-semibold flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60 ${tone}`}>
         <M n="send" c="text-xs" />{busy ? "Sending…" : label}
       </button>
       <button ref={caret} type="button" disabled={busy} aria-label={`${label}: choose email or text`} aria-haspopup="menu" aria-expanded={!!pos}
         onClick={toggle}
-        className={`${small ? "px-1" : "px-1.5"} rounded-r-xl border border-l-0 font-bold disabled:opacity-60 ${tone}`}>
+        className={`${small ? "px-1" : "px-1.5"} rounded-r-xl border border-l-0 font-semibold disabled:opacity-60 ${tone}`}>
         <M n="expand_more" c="text-sm" />
       </button>
       {pos && createPortal(<>

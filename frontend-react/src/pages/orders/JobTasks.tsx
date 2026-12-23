@@ -49,7 +49,7 @@ export default function JobTasks({ orderId, emps, onFlash }: { orderId: string; 
     <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-clay-sm space-y-3">
       <div className="flex items-center gap-2">
         <button type="button" onClick={() => setAdding((v) => !v)}
-          className="px-3 py-1.5 rounded-lg text-xs font-bold text-white bg-primary hover:opacity-90 flex items-center gap-1.5"><M n="add" c="text-xs" />Add task</button>
+          className="px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-primary hover:opacity-90 flex items-center gap-1.5"><M n="add" c="text-xs" />Add task</button>
         <h4 className="text-sm font-semibold text-ink-primary ml-1">Tasks</h4>
         {items && items.length > 0 && <span className="text-xs text-ink-tertiary">{open ? `${open} open` : "All done"}</span>}
       </div>

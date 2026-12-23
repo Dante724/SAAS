@@ -104,7 +104,7 @@ export function StatusList({ statuses, recordType, onRecordType, onOpen, onAdd, 
   const inMore = more.some(([rt]) => rt === recordType);
 
   return (
-    <div className="max-w-3xl space-y-4">
+    <div className="space-y-4">
       <div className="flex items-center gap-2 flex-wrap">
         <button onClick={onAdd} className={buttonClass("primary", "md")}><M n="add" c="text-sm" />Add status</button>
         <div className="inline-flex items-center bg-slate-100 rounded-xl p-1">
@@ -421,7 +421,7 @@ export function StatusEditor({ status, recordType = "work_order", statuses, onCl
             <div className="flex items-start gap-2.5">
               <span className="w-8 h-8 rounded-full bg-slate-100 grid place-items-center flex-shrink-0 text-ink-secondary"><M n="smartphone" c="text-sm" /></span>
               <div>
-                <div className="bg-primary/10 text-ink-primary rounded-2xl rounded-bl-md px-3.5 py-2.5 text-[13px] leading-snug">Hi Sam, your iPhone 14 is now: <span className="font-semibold">{f.name?.trim() || "…"}</span>. Track it here: shop.link/t/8F2K</div>
+                <div className="bg-primary/10 text-ink-primary rounded-2xl rounded-bl-md px-3.5 py-2.5 text-sm leading-snug">Hi Sam, your iPhone 14 is now: <span className="font-semibold">{f.name?.trim() || "…"}</span>. Track it here: shop.link/t/8F2K</div>
                 <div className="text-xs text-ink-tertiary mt-1">Example. The exact wording is set in Notifications.</div>
               </div>
             </div>

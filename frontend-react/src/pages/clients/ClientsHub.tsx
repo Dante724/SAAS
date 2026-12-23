@@ -394,8 +394,8 @@ export default function ClientsHub() {
 /* Combined balance after a merge: what they owe, their credit, or nothing at all. */
 export function balanceText(b?: number | null): string {
   const v = Math.round((b ?? 0) * 100) / 100;
-  if (v > 0) return `${money(v, undefined, true)} owed`;
-  if (v < 0) return `${money(-v, undefined, true)} credit`;
+  if (v > 0) return `${money(v)} owed`;
+  if (v < 0) return `${money(-v)} credit`;
   return "Nothing owed";
 }
 const balanceTone = (b?: number | null) => ((b ?? 0) > 0.004 ? "text-rose-600" : (b ?? 0) < -0.004 ? "text-emerald-600" : "text-ink-secondary");
@@ -409,30 +409,30 @@ function MergePreviewDialog({ preview, busy, onCancel, onConfirm }: { preview: a
   const FLD: Record<string, string> = { phone: "Phone", email: "Email", address: "Address", notes: "Notes", discount_card: "Discount card", source: "Lead source", campaign: "Campaign", medium: "Medium", manager_id: "Manager" };
   return (
     <Dialog size="sm" title={`Merge ${p.sources.length} contact${p.sources.length === 1 ? "" : "s"}`} onClose={busy ? () => {} : onCancel}
-      sub={<>Everything below moves into <span className="font-bold text-ink-primary">{p.target.name}</span>.</>}
+      sub={<>Everything below moves into <span className="font-semibold text-ink-primary">{p.target.name}</span>.</>}
       footer={<>
         <button onClick={onConfirm} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Merging…" : "Merge contacts"}</button>
         <button onClick={onCancel} disabled={busy} className={buttonClass("secondary", "md")}>Cancel</button>
       </>}>
         <div className="space-y-4 text-xs">
           <div>
-            <div className="text-xs font-bold text-ink-tertiary mb-1.5">Merging in</div>
+            <div className="text-xs font-semibold text-ink-tertiary mb-1.5">Merging in</div>
             {p.sources.map((s: any) => <div key={s.id} className="flex items-center justify-between py-0.5"><span className="font-semibold text-ink-primary">{s.name}</span><span className="text-ink-tertiary">→ removed</span></div>)}
           </div>
           <div>
-            <div className="text-xs font-bold text-ink-tertiary mb-1.5">What moves {totalMoved ? `(${totalMoved})` : ""}</div>
+            <div className="text-xs font-semibold text-ink-tertiary mb-1.5">What moves {totalMoved ? `(${totalMoved})` : ""}</div>
             {moveRows.length === 0 ? <div className="text-ink-tertiary">No linked records — just the contact details.</div> :
-              <div className="grid grid-cols-2 gap-1.5">{moveRows.map(([k, n]) => <div key={k} className="flex items-center gap-1.5"><span className="tabular-nums font-bold text-ink-primary">{n}</span><span className="text-ink-secondary">{LABELS[k] || k}</span></div>)}</div>}
+              <div className="grid grid-cols-2 gap-1.5">{moveRows.map(([k, n]) => <div key={k} className="flex items-center gap-1.5"><span className="tabular-nums font-semibold text-ink-primary">{n}</span><span className="text-ink-secondary">{LABELS[k] || k}</span></div>)}</div>}
           </div>
           {p.field_fills.length > 0 && (
             <div>
-              <div className="text-xs font-bold text-ink-tertiary mb-1.5">Blank fields filled</div>
+              <div className="text-xs font-semibold text-ink-tertiary mb-1.5">Blank fields filled</div>
               {p.field_fills.map((f: any, i: number) => <div key={i} className="flex items-center justify-between py-0.5 gap-2"><span className="text-ink-secondary whitespace-nowrap">{FLD[f.field] || f.field}</span><span className="font-semibold text-ink-primary truncate" title={String(f.value)}>{String(f.value)}</span></div>)}
             </div>
           )}
           <div className="flex items-center justify-between pt-1 border-t border-slate-100">
-            <span className="text-xs font-bold text-ink-tertiary">Combined balance</span>
-            <span className={`tabular-nums font-bold ${balanceTone(p.result_balance)}`}>{balanceText(p.result_balance)}</span>
+            <span className="text-xs font-semibold text-ink-tertiary">Combined balance</span>
+            <span className={`tabular-nums font-semibold ${balanceTone(p.result_balance)}`}>{balanceText(p.result_balance)}</span>
           </div>
           <div className="flex items-start gap-1.5 p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-xs text-ink-secondary"><M n="history" c="text-sm mt-0.5" /><span>The source contacts are removed, but you can undo this right after if it's wrong.</span></div>
         </div>

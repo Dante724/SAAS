@@ -113,7 +113,7 @@ export default function FormCustomizer({ form, typeId, title }: { form: FormKey;
 
   const addSlot = (at: number) => addAt === at ? (
     <div className="rounded-xl border border-dashed border-primary/60 bg-blue-50/40 p-3 space-y-2.5">
-      <div className="flex items-center justify-between"><span className="text-xs font-bold text-primary">Add a field here</span>
+      <div className="flex items-center justify-between"><span className="text-xs font-semibold text-primary">Add a field here</span>
         <button onClick={() => setAddAt(null)} className="text-ink-tertiary hover:text-ink-primary"><M n="close" c="text-sm" /></button></div>
       {sugg.length > 0 && <div className="flex flex-wrap gap-1.5">
         {sugg.map((s) => <button key={s.label} onClick={() => createField(s.label, s.field_type, s.options, at)}
@@ -141,7 +141,7 @@ export default function FormCustomizer({ form, typeId, title }: { form: FormKey;
     <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] gap-5 items-start">
       <div className="bg-slate-50/80 rounded-2xl border border-slate-200/80 p-4">
         <div className="flex items-center gap-2 mb-3">
-          <span className="text-sm font-bold text-ink-primary">{title || "Form"}</span>
+          <span className="text-sm font-semibold text-ink-primary">{title || "Form"}</span>
           <span className="text-xs text-ink-tertiary">Drag to reorder · click to edit</span>
           <span className={`ml-auto text-xs font-semibold flex items-center gap-1 ${state === "error" ? "text-rose-600" : "text-emerald-700"}`}>
             {state === "saving" && "Saving…"}{state === "saved" && <><M n="check" c="text-sm" />Saved</>}{state === "error" && "Couldn't save — try again"}</span>
@@ -171,7 +171,7 @@ export default function FormCustomizer({ form, typeId, title }: { form: FormKey;
                 {it.kind === "header" ? (
                   <div className="flex items-center gap-2 px-3 py-2">
                     <M n="drag_indicator" c="text-ink-tertiary cursor-grab text-base" />
-                    <span className="text-xs font-bold text-ink-primary flex-1">{it.label}</span>
+                    <span className="text-xs font-semibold text-ink-primary flex-1">{it.label}</span>
                     <span className="text-xs font-semibold text-ink-tertiary">Section</span>
                     <Arrows idx={idx} n={items.length} move={move} />
                   </div>
@@ -201,7 +201,7 @@ export default function FormCustomizer({ form, typeId, title }: { form: FormKey;
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm p-4 lg:sticky lg:top-4 space-y-3.5 text-sm">
         {!selected ? (
           <div className="text-ink-tertiary text-sm space-y-2">
-            <div className="font-bold text-ink-primary">Customize this form</div>
+            <div className="font-semibold text-ink-primary">Customize this form</div>
             <p>Drag a field to move it, or click it to rename it, make it required, change the answer type or hide it.</p>
             <p>Use <span className="font-semibold text-primary">Add a field</span> between fields to add one exactly where it belongs.</p>
           </div>
@@ -235,7 +235,7 @@ function FieldPanel({ it, dirs, form, onLabel, onField, onRequired, onHide, onDe
   const [opts, setOpts] = useState((it.field?.options || []).join(", "));
   const [ph, setPh] = useState(it.field?.placeholder || "");
   const f = it.field;
-  const lbl = "block text-xs font-bold   text-ink-tertiary mb-1.5";
+  const lbl = "block text-xs font-semibold   text-ink-tertiary mb-1.5";
   const chip = (on: boolean) => `px-3 py-1.5 rounded-lg text-xs font-semibold border ${on ? "bg-primary text-white border-primary" : "bg-white text-ink-secondary border-slate-200 hover:border-slate-300"}`;
   const isChoice = f && (f.field_type === "select" || f.field_type === "multiselect");
   // A yes/no always has an answer at intake, so "required" for it only means "ticked before closing".
@@ -243,7 +243,7 @@ function FieldPanel({ it, dirs, form, onLabel, onField, onRequired, onHide, onDe
   return (
     <>
       <div className="flex items-center gap-2">
-        <span className="font-bold text-ink-primary flex-1 truncate">{it.label}</span>
+        <span className="font-semibold text-ink-primary flex-1 truncate">{it.label}</span>
         <span className="text-xs font-semibold text-ink-tertiary">{it.kind === "system" ? "Built-in field" : it.kind === "header" ? "Section" : TYPE_LABEL[f?.field_type || ""] || f?.field_type}</span>
       </div>
       {it.kind !== "system" && (

@@ -72,7 +72,7 @@ export default function TasksHub() {
           <div className={`pointer-events-auto flex items-center gap-3 pl-4 pr-2 py-2 rounded-xl border text-xs font-semibold shadow-clay-drawer max-w-md
             ${/^Couldn't|isn't available|lost the connection/.test(toast.msg) ? "bg-rose-50 border-rose-200 text-rose-800" : "bg-white border-slate-200 text-ink-primary"}`}>
             <span className="py-0.5">{toast.msg}</span>
-            {toast.undo && <button onClick={() => { const u = toast.undo!; setToast(null); u(); }} className="px-2.5 py-1 rounded-lg text-primary font-bold hover:bg-primary/10">{toast.label || "Undo"}</button>}
+            {toast.undo && <button onClick={() => { const u = toast.undo!; setToast(null); u(); }} className="px-2.5 py-1 rounded-lg text-primary font-semibold hover:bg-primary/10">{toast.label || "Undo"}</button>}
           </div>
         )}
       </div>

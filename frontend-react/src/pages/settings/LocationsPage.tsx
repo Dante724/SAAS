@@ -151,7 +151,7 @@ export default function LocationsPage({ companyTz }: { companyTz?: string }) {
   }
 
   return (
-    <div className="max-w-5xl">
+    <div>
       {toast && <div className="fixed bottom-6 left-1/2 -translate-x-1/2 bg-ink-primary text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-clay-drawer z-[70]">{toast}</div>}
       <div className="mb-5">
         <h2 className="text-base font-semibold text-ink-primary">Locations</h2>
@@ -326,19 +326,20 @@ function LocationDetail({ loc, companyTz, resources, onSaved, onResChanged, onCa
         </div>
       </div>
 
-      <div className="px-5 pb-5 grid sm:grid-cols-2 gap-3">
+      {/* Bays and invoice settings are rows of the same card, not boxes inside it (design audit 22 Dec 2026). */}
+      <div className="border-t border-slate-100 grid sm:grid-cols-2 sm:divide-x divide-slate-100">
         <button type="button" onClick={() => setPanel(panel === "bays" ? null : "bays")} aria-expanded={panel === "bays"}
-          className={`text-left rounded-xl px-4 py-3 transition-colors ${panel === "bays" ? "bg-primary/5 ring-1 ring-primary/20" : "bg-slate-50 hover:bg-slate-100"}`}>
-          <div className="flex items-center gap-1.5 text-xs text-ink-tertiary"><M n="view_column" c="text-[13px]" />Bays and rooms</div>
+          className={`text-left px-5 py-3.5 transition-colors ${panel === "bays" ? "bg-primary/5" : "hover:bg-slate-50"}`}>
+          <div className="flex items-center gap-1.5 text-xs text-ink-tertiary"><M n="view_column" c="text-sm" />Bays and rooms</div>
           <div className="text-sm text-ink-primary mt-0.5 truncate">{isNew ? "Add after saving" : resources.length ? resources.map((r) => r.name).join(" · ") : "None yet"}</div>
         </button>
         <button type="button" onClick={() => setPanel(panel === "billing" ? null : "billing")} aria-expanded={panel === "billing"}
-          className={`text-left rounded-xl px-4 py-3 transition-colors ${panel === "billing" ? "bg-primary/5 ring-1 ring-primary/20" : "bg-slate-50 hover:bg-slate-100"}`}>
-          <div className="flex items-center gap-1.5 text-xs text-ink-tertiary"><M n="receipt_long" c="text-[13px]" />Invoices and pricing</div>
+          className={`text-left px-5 py-3.5 transition-colors ${panel === "billing" ? "bg-primary/5" : "hover:bg-slate-50"}`}>
+          <div className="flex items-center gap-1.5 text-xs text-ink-tertiary"><M n="receipt_long" c="text-sm" />Invoices and pricing</div>
           <div className="text-sm text-ink-primary mt-0.5 truncate">{legalName || priceName || f.receipt_header ? [legalName, priceName].filter(Boolean).join(" · ") || "Custom receipt line" : "Company default"}</div>
         </button>
         {panel === "bays" && (
-          <div className="sm:col-span-2 rounded-xl border border-slate-200 p-4 space-y-3">
+          <div className="sm:col-span-2 border-t border-slate-100 px-5 py-4 space-y-3">
             {isNew ? <div className="text-xs text-ink-tertiary">Save the location first, then add its bays and rooms.</div> : (<>
               <div className="flex flex-wrap gap-1.5">
                 {resources.map((r) => (
@@ -360,7 +361,7 @@ function LocationDetail({ loc, companyTz, resources, onSaved, onResChanged, onCa
           </div>
         )}
         {panel === "billing" && (
-          <div className="sm:col-span-2 rounded-xl border border-slate-200 p-4 space-y-3">
+          <div className="sm:col-span-2 border-t border-slate-100 px-5 py-4 space-y-3">
             <div className="grid sm:grid-cols-2 gap-3">
               <label className="block"><span className="block text-sm font-medium text-ink-primary mb-1.5">Invoices are from</span>
                 <TeklySelect value={f.legal_entity_id || ""} onChange={(e) => set("legal_entity_id", e.target.value)} className={inp}><option value="">Company default</option>{legals.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</TeklySelect></label>

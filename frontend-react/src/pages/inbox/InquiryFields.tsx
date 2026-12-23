@@ -39,7 +39,7 @@ export default function InquiryFields({ value, onChange, types, creating, showSl
         : <div className="w-1/2 pr-1.5"><label htmlFor="inq-sla" className={lbl}>Respond within (minutes)</label>
             <input id="inq-sla" type="number" min={1} value={value.sla_minutes ?? 60} onChange={(e) => set("sla_minutes", e.target.value)} className={`${fld} font-mono`} /></div>)}
       <fieldset className="p-3 rounded-xl bg-slate-50/90 border border-slate-200/80 space-y-3">
-        <legend className="px-1 text-xs font-bold text-ink-primary">Device</legend>
+        <legend className="px-1 text-xs font-semibold text-ink-primary">Device</legend>
         <div className="grid grid-cols-2 gap-3">
           <div><label htmlFor="inq-brand" className={lbl}>Brand</label><input id="inq-brand" value={value.device_brand || ""} onChange={(e) => set("device_brand", e.target.value)} placeholder="Apple" className={fld} /></div>
           <div><label htmlFor="inq-model" className={lbl}>Model</label><input id="inq-model" value={value.device_model || ""} onChange={(e) => set("device_model", e.target.value)} placeholder="iPhone 14" className={fld} /></div>

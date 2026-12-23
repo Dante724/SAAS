@@ -69,7 +69,7 @@ export default function CategoryManager({ entity, onClose, onChanged }: {
           {flat.map(({ n, depth }) => (
             <div key={n.id} className="flex items-center gap-2 py-1.5 border-b border-slate-50" style={{ paddingLeft: depth * 16 }}>
               <M n="chevron_right" c="text-xs text-ink-tertiary" />
-              <span className="flex-1 text-sm font-semibold text-ink-primary truncate">{n.name}{typeof n.count === "number" && <span className="ml-1.5 text-xs text-ink-tertiary font-normal">({n.count})</span>}{entity === "bundle" && n.auto_deduct && <span className="ml-1.5 text-xs px-1 rounded bg-amber-100 text-amber-700 font-bold ">auto-deduct</span>}</span>
+              <span className="flex-1 text-sm font-semibold text-ink-primary truncate">{n.name}{typeof n.count === "number" && <span className="ml-1.5 text-xs text-ink-tertiary font-normal">({n.count})</span>}{entity === "bundle" && n.auto_deduct && <span className="ml-1.5 text-xs px-1 rounded bg-amber-100 text-amber-700 font-semibold ">auto-deduct</span>}</span>
               <TeklySelect value={n.__parentId || ""} onChange={(e) => move(n.id, e.target.value)} title="Move under…" className="text-xs border border-slate-200 rounded-md px-1 py-0.5 bg-white max-w-[110px]">
                 <option value="">Top level</option>
                 {flat.filter((x) => x.n.id !== n.id).map((x) => <option key={x.n.id} value={x.n.id}>{"— ".repeat(x.depth)}{x.n.name}</option>)}

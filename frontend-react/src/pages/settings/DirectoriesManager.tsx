@@ -48,7 +48,7 @@ export default function DirectoriesManager() {
   }
 
   return (
-    <div className="max-w-5xl">
+    <div>
       <div className="mb-5">
         <h2 className="text-base font-semibold text-ink-primary">Directories</h2>
         <p className="text-xs text-ink-tertiary">The lists your team picks from: where customers came from, why a job was cancelled, and any list a form field uses.</p>

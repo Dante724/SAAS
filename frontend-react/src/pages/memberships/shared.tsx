@@ -134,7 +134,7 @@ export function MembershipsCard({ clientId, deviceId, devices, refreshKey = 0, o
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between">
-        <div className="text-xs font-bold text-ink-tertiary">Membership</div>
+        <div className="text-xs font-semibold text-ink-tertiary">Membership</div>
         {canSell && data.live.length > 0 && <button onClick={() => setSell(true)} className="text-xs font-semibold text-primary">+ Add a plan</button>}
       </div>
       {data.live.map((m) => <MemberCard key={m.id} m={m} onOpen={onOpen ? () => onOpen(m.id) : undefined} />)}
@@ -228,7 +228,7 @@ export function SellPlanDialog({ clientId, deviceId, devices, orderId, presetPla
           ) : null}
           {!deviceId && (
             <div className="mt-4">
-              <label htmlFor="sell-asset" className="block text-xs font-bold text-ink-tertiary mb-1">Covers</label>
+              <label htmlFor="sell-asset" className="block text-xs font-semibold text-ink-tertiary mb-1">Covers</label>
               <TeklySelect id="sell-asset" value={device} onChange={(e) => setDevice(e.target.value)} className="glass-input w-full h-10 rounded-xl px-3 text-sm">
                 <option value="">Choose the boat, vehicle or device…</option>
                 {assets.map((d) => <option key={d.id} value={d.id}>{[d.brand, d.model].filter(Boolean).join(" ") || "Asset"}</option>)}

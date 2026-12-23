@@ -16,7 +16,7 @@ import { useTerminology } from "../../lib/useTerminology";
 import { getLocale } from "../../i18n";
 import { useMe } from "../../context/Me";
 import { useNavigate } from "react-router-dom";
-import { buildReportConfig, pickChartColumns } from "./reportConfig";
+import { buildReportConfig, isMoneyColumn, pickChartColumns } from "./reportConfig";
 import TotalProfit from "./TotalProfit";
 import MarketingReport from "./MarketingReport";
 import { DEFAULT_FILTERS, REPORTS_PREF, REPORT_FILTERS, filterParams, readReportsPref, type ReportFilters } from "./profitView";
@@ -168,8 +168,8 @@ export function CustomView() {
       <div className="flex flex-col md:flex-row gap-4">
         {/* saved reports */}
         <aside className="md:w-52 flex-shrink-0 bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm p-2 h-fit">
-          <button onClick={() => pickSource("")} className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-bold text-primary hover:bg-blue-50 flex items-center gap-1.5"><M n="add" c="text-sm" />New report</button>
-          <div className="text-xs font-bold text-ink-tertiary px-2 py-1.5 mt-1">Saved</div>
+          <button onClick={() => pickSource("")} className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-semibold text-primary hover:bg-blue-50 flex items-center gap-1.5"><M n="add" c="text-sm" />New report</button>
+          <div className="text-xs font-semibold text-ink-tertiary px-2 py-1.5 mt-1">Saved</div>
           {saved.length === 0 && <div className="px-2.5 py-1 text-xs text-ink-tertiary">None yet.</div>}
           {saved.map((r) => (
             <button key={r.id} onClick={() => loadReport(r)} className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-2 ${curId === r.id ? "bg-blue-50/80 text-primary font-semibold" : "text-ink-secondary hover:bg-slate-100"}`}><span className="truncate">{r.name}</span></button>
@@ -180,7 +180,7 @@ export function CustomView() {
         <div className="flex-1 min-w-0 space-y-3">
           <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm p-3.5 space-y-3">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-xs font-bold text-ink-tertiary">Source</span>
+              <span className="text-xs font-semibold text-ink-tertiary">Source</span>
               <TeklySelect value={src} onChange={(e) => pickSource(e.target.value)} className="glass-input px-2.5 py-1.5 rounded-lg text-xs">
                 <option value="">Choose data…</option>
                 {sources && Object.entries(sources).map(([k, s]) => <option key={k} value={k}>{s.label}</option>)}
@@ -206,7 +206,7 @@ export function CustomView() {
                 ? <div className="text-xs text-ink-tertiary flex items-center gap-1.5"><M n="info" c="text-xs" />Columns are set by <span className="font-semibold text-ink-secondary">Group by</span> + <span className="font-semibold text-ink-secondary">Aggregates</span> below.</div>
                 : (
                 <div>
-                  <span className="text-xs font-bold text-ink-tertiary">Columns</span>
+                  <span className="text-xs font-semibold text-ink-tertiary">Columns</span>
                   <div className="flex flex-wrap gap-1.5 mt-1.5">
                     {fieldsOf.map((f) => {
                       const on = cols.includes(f.key);
@@ -220,7 +220,7 @@ export function CustomView() {
 
               {/* filters */}
               <div>
-                <div className="flex items-center gap-2"><span className="text-xs font-bold text-ink-tertiary">Filters</span>
+                <div className="flex items-center gap-2"><span className="text-xs font-semibold text-ink-tertiary">Filters</span>
                   <button onClick={() => setFilters((f) => [...f, { field: fieldsOf[0]?.key || "", op: "eq", value: "" }])} className="text-xs font-semibold text-primary hover:underline">+ Add</button></div>
                 {filters.map((flt, i) => (
                   <div key={i} className="flex items-center gap-1.5 mt-1.5">
@@ -241,7 +241,7 @@ export function CustomView() {
               {/* group by + aggregates — the "shape the output" panel */}
               <div className="rounded-xl bg-slate-50/70 border border-slate-200/70 p-3 flex flex-wrap items-start gap-x-6 gap-y-3">
                 <div className="min-w-[160px]">
-                  <span className="block text-xs font-bold text-ink-tertiary mb-1.5">Group by</span>
+                  <span className="block text-xs font-semibold text-ink-tertiary mb-1.5">Group by</span>
                   <TeklySelect value={groupBy} onChange={(e) => setGroupBy(e.target.value)} className="glass-input px-2.5 py-1.5 rounded-lg text-xs w-full">
                     <option value="">— none (list rows) —</option>
                     {fieldsOf.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
@@ -250,7 +250,7 @@ export function CustomView() {
                 {groupBy && (
                   <div className="min-w-[200px]">
                     <div className="flex items-center justify-between gap-3 mb-1.5">
-                      <span className="text-xs font-bold text-ink-tertiary">Aggregates</span>
+                      <span className="text-xs font-semibold text-ink-tertiary">Aggregates</span>
                       <button onClick={() => setAggs((a) => [...a, { fn: "sum", field: numFields[0]?.key || "" }])} className="flex items-center gap-0.5 text-xs font-semibold text-primary hover:underline"><M n="add" c="text-xs" />Add</button>
                     </div>
                     <div className="space-y-1.5">
@@ -289,7 +289,7 @@ export function CustomView() {
 
           {res && chartRows.length > 0 && (
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm p-3.5">
-              <h4 className="text-xs font-bold text-ink-primary mb-3">Chart</h4>
+              <h4 className="text-xs font-semibold text-ink-primary mb-3">Chart</h4>
               <BarChart rows={chartRows} />
             </div>
           )}
@@ -471,7 +471,7 @@ function ReportsPage() {
   const colLabel = (c: any) => typeof c === "string" ? c : (c.label || c.key);
   const colKey = (c: any, i: number) => typeof c === "string" ? c : (c.key ?? i);
   // Raw keys from the server ("technician", "in_repair") read as words; names and emails are left alone.
-  const cell = (v: any) => (typeof v === "number" ? <span className={`tabular-nums ${v < 0 ? "text-rose-600 font-semibold" : ""}`}>{v.toLocaleString(getLocale())}</span>
+  const cell = (v: any, c?: any) => (typeof v === "number" ? <span className={`tabular-nums ${v < 0 ? "text-rose-600 font-semibold" : ""}`}>{c != null && isMoneyColumn(colLabel(c)) ? money(v) : v.toLocaleString(getLocale())}</span>
     : typeof v === "string" && /^[a-z]+(_[a-z]+)*$/.test(v) ? humanize(v) : String(v ?? "—"));
   const cellVal = (row: any, c: any, ci: number) => Array.isArray(row) ? row[ci] : row[colKey(c, ci)];
 
@@ -536,7 +536,7 @@ function ReportsPage() {
         <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
           {view === "profitability" && (
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
-              <div className="p-3.5 border-b border-slate-100 text-xs font-bold text-ink-primary ">Job profitability</div>
+              <div className="p-3.5 border-b border-slate-100 text-xs font-semibold text-ink-primary ">Job profitability</div>
               <table className="w-full text-left border-collapse text-xs">
                 <thead><tr className={theadRowClass}>
                   <th className="py-3 px-4">Order</th><th className="py-3 px-4">Customer</th><th className="py-3 px-4 text-right">Sales</th><th className="py-3 px-4 text-right">Costs</th><th className="py-3 px-4 text-right">Profit</th><th className="py-3 px-4 text-right">Margin</th>
@@ -547,11 +547,11 @@ function ReportsPage() {
                   {profit?.slice((Math.min(ppage, Math.max(1, Math.ceil(profit.length / REPORT_PAGE))) - 1) * REPORT_PAGE,
                                  Math.min(ppage, Math.max(1, Math.ceil(profit.length / REPORT_PAGE))) * REPORT_PAGE).map((r, i) => (
                     <tr key={r?.id || i} className="odd:bg-slate-50/40 hover:bg-blue-50/50 transition-colors">
-                      <td className="py-2.5 px-4 font-bold text-primary font-mono">{gv(r, ["order_number", "order_id", "order"])}</td>
+                      <td className="py-2.5 px-4 font-semibold text-primary font-mono">{gv(r, ["order_number", "order_id", "order"])}</td>
                       <td className="py-2.5 px-4">{gv(r, ["client_name", "client"])}</td>
                       <td className="py-2.5 px-4 text-right tabular-nums">{money(r?.revenue ?? r?.total_revenue)}</td>
                       <td className="py-2.5 px-4 text-right tabular-nums">{r?.parts_cost === undefined ? "—" : money((r.parts_cost || 0) + (r.labour_cost || 0) + (r.commission || 0))}</td>
-                      <td className="py-2.5 px-4 text-right tabular-nums font-bold text-ink-primary">{r?.margin === undefined ? "—" : money(r.margin)}</td>
+                      <td className="py-2.5 px-4 text-right tabular-nums font-semibold text-ink-primary">{r?.margin === undefined ? "—" : money(r.margin)}</td>
                       <td className="py-2.5 px-4 text-right tabular-nums">{gv(r, ["margin_pct", "margin"], "—")}{(r?.margin_pct != null || r?.margin != null) ? "%" : ""}</td>
                     </tr>
                   ))}
@@ -598,18 +598,18 @@ function ReportsPage() {
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                   {cards.map((k) => (
                     <div key={k.l} className="bg-white rounded-xl p-3 border border-slate-200/80 shadow-clay-sm">
-                      <span className="text-xs font-medium text-ink-tertiary">{k.l}</span><p className="text-lg font-bold text-ink-primary tabular-nums">{k.v}</p>
+                      <span className="text-xs font-medium text-ink-tertiary">{k.l}</span><p className="text-lg font-semibold text-ink-primary tabular-nums">{k.v}</p>
                     </div>
                   ))}
                 </div>
                 {hasDist && (
                   <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm p-3.5">
-                    <h4 className="text-xs font-bold text-ink-primary mb-3">Rating distribution</h4>
+                    <h4 className="text-xs font-semibold text-ink-primary mb-3">Rating distribution</h4>
                     <BarChart rows={dist} color="bg-amber-400" fmt={(n) => String(n)} />
                   </div>
                 )}
                 <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
-                  <div className="p-3.5 border-b border-slate-100 text-xs font-bold text-ink-primary ">Comments</div>
+                  <div className="p-3.5 border-b border-slate-100 text-xs font-semibold text-ink-primary ">Comments</div>
                   <table className="w-full text-left border-collapse text-xs">
                     <thead><tr className={theadRowClass}>
                       <th className="py-3 px-4">Date</th><th className="py-3 px-4">Order</th><th className="py-3 px-4">Rating</th><th className="py-3 px-4">Comment</th>
@@ -619,7 +619,7 @@ function ReportsPage() {
                       {submitted.map((f: any, i: number) => (
                         <tr key={f?.id || i} className="odd:bg-slate-50/40 hover:bg-blue-50/50 transition-colors">
                           <td className="py-2.5 px-4">{serverDate(f?.submitted_at)?.toLocaleDateString() ?? "—"}</td>
-                          <td className="py-2.5 px-4 font-bold text-primary font-mono">{f?.order_number ?? "—"}</td>
+                          <td className="py-2.5 px-4 font-semibold text-primary font-mono">{f?.order_number ?? "—"}</td>
                           <td className="py-2.5 px-4 tabular-nums">{f?.rating ?? "—"}</td>
                           <td className="py-2.5 px-4 text-ink-tertiary truncate max-w-[360px]">{f?.comment || "—"}</td>
                         </tr>
@@ -643,7 +643,7 @@ function ReportsPage() {
             {!cat && <div className="p-3 text-xs text-ink-tertiary">Loading…</div>}
             {cat?.tabs.map((t) => (
               <div key={t.name} className="mb-2">
-                <div className="text-xs font-bold text-ink-tertiary px-2 py-1.5">{t.name === "Work Orders" ? "Work orders" : t.name}</div>
+                <div className="text-xs font-semibold text-ink-tertiary px-2 py-1.5">{t.name === "Work Orders" ? "Work orders" : t.name}</div>
                 {t.reports.map((r) => (
                   <button key={r.key} onClick={() => run(r.key)} className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-2 transition-colors ${active === r.key ? "bg-blue-50/80 text-primary font-semibold" : "text-ink-secondary hover:bg-slate-100"}`} title={r.title}><span className="line-clamp-2">{r.title}</span></button>
                 ))}
@@ -655,7 +655,7 @@ function ReportsPage() {
           <div className="flex-1 min-w-0 space-y-3">
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm p-3.5 space-y-2.5">
               <div className="flex items-center gap-3 flex-wrap">
-                <h3 className="text-sm font-bold text-ink-primary">{result?.title || "Select a report"}</h3>
+                <h3 className="text-sm font-semibold text-ink-primary">{result?.title || "Select a report"}</h3>
                 <div className="ml-auto flex items-center gap-2 flex-wrap text-xs">
                   {locs.length > 1 && (
                     <TeklySelect value={locId} onChange={(e) => { setLocId(e.target.value); remember(active, filters, e.target.value); }} className="glass-input h-9 px-2.5 py-0 rounded-lg">
@@ -716,7 +716,7 @@ function ReportsPage() {
             {!loading && result && numericIdxs.length > 0 && anyNonZero && (
               <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm p-3.5">
                 <div className="flex items-center gap-2 mb-3">
-                  <h4 className="text-xs font-bold text-ink-primary ">Chart</h4>
+                  <h4 className="text-xs font-semibold text-ink-primary ">Chart</h4>
                   {numericIdxs.length > 1 && (
                     <TeklySelect value={activeChartCol} onChange={(e) => setChartCol(Number(e.target.value))} className="glass-input px-2 py-1 rounded-lg text-xs">
                       {numericIdxs.map((i) => <option key={i} value={i}>{colLabel(cols[i])}</option>)}
@@ -753,12 +753,12 @@ function ReportsPage() {
                       {viewRows.length === 0 && <tr><td colSpan={cols.length} className="py-10 px-4 text-center"><M n={q.trim() ? "search_off" : "bar_chart"} c="text-3xl text-ink-placeholder" /><p className="mt-1 text-xs text-ink-tertiary">{q.trim() ? "No rows match your search." : "No data for this range."}</p></td></tr>}
                       {pagedRows.map((row, ri) => (
                         <tr key={(safePage - 1) * REPORT_PAGE + ri} className="odd:bg-slate-50/40 hover:bg-blue-50/50 transition-colors">
-                          {cols.map((c, ci) => <td key={ci} className="py-2.5 px-4 text-ink-primary">{cell(cellVal(row, c, ci))}</td>)}
+                          {cols.map((c, ci) => <td key={ci} className="py-2.5 px-4 text-ink-primary">{cell(cellVal(row, c, ci), c)}</td>)}
                         </tr>
                       ))}
                     </tbody>
                     {hasTotals && viewRows.length > 0 && (
-                      <tfoot><tr className="bg-slate-50/80 border-t-2 border-slate-200 font-bold text-ink-primary">
+                      <tfoot><tr className="bg-slate-50/80 border-t-2 border-slate-200 font-semibold text-ink-primary">
                         {cols.map((_c, ci) => {
                           if (ci === totalsLabelIdx) return <td key={ci} className="py-2.5 px-4">Total{prevTotals && <span className="ml-1 font-normal text-xs text-ink-tertiary">vs prev period</span>}</td>;
                           if (totals[ci] == null) return <td key={ci} className="py-2.5 px-4" />;
@@ -768,14 +768,12 @@ function ReportsPage() {
                           const flat = prev != null && totals[ci]! === prev;   // includes 0 vs 0: no arrow, no colour
                           return (
                             <td key={ci} className="py-2.5 px-4">
-                              <span className="tabular-nums block">{totals[ci]!.toLocaleString(getLocale(), { maximumFractionDigits: 2 })}</span>
-                              {prev != null && (flat ? (
-                                <span className="text-xs font-semibold text-ink-tertiary" title={`Previous: ${prev.toLocaleString(getLocale())}`}>—</span>
-                              ) : (
+                              <span className="tabular-nums block">{isMoneyColumn(colLabel(cols[ci])) ? money(totals[ci]!) : totals[ci]!.toLocaleString(getLocale(), { maximumFractionDigits: 2 })}</span>
+                              {prev != null && !flat && (
                                 <span className={`text-xs font-semibold ${up ? "text-emerald-600" : "text-rose-600"}`} title={`Previous: ${prev.toLocaleString(getLocale())}`}>
                                   {up ? "▲" : "▼"} {d == null ? "—" : `${Math.abs(d).toFixed(1)}%`}
                                 </span>
-                              ))}
+                              )}
                             </td>
                           );
                         })}
@@ -824,11 +822,11 @@ function FleetAnalytics() {
     { l: "Avg turnaround", v: `${ins.avg_turnaround_hours ?? 0}h` },
   ] : [];
   const box = "bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden";
-  const th = "px-4 py-2.5 border-b border-slate-100 text-xs font-bold   text-ink-tertiary";
+  const th = "px-4 py-2.5 border-b border-slate-100 text-xs font-semibold   text-ink-tertiary";
   return (
     <div className="space-y-5">
       <div className="flex items-center gap-2">
-        <span className="text-xs font-bold text-ink-tertiary">Period</span>
+        <span className="text-xs font-semibold text-ink-tertiary">Period</span>
         <div className="flex bg-slate-100 rounded-lg p-0.5 border border-slate-200/60">
           {[7, 30, 90].map((d) => <button key={d} type="button" onClick={() => setDays(d)} className={`px-3 py-1 rounded-md text-xs font-semibold ${days === d ? "bg-white text-primary shadow-xs" : "text-ink-secondary"}`}>{d}d</button>)}
         </div>
@@ -859,8 +857,8 @@ function FleetAnalytics() {
             {fleet.length === 0 && <EmptyState size="section" icon={<M n="business" c="text-lg" />} title="No business accounts yet." />}
             {fleet.map((c) => (
               <div key={c.client_id} className="px-4 py-2.5 flex items-center justify-between text-xs">
-                <span className="font-bold text-ink-primary truncate">{c.name}</span>
-                <span className="text-ink-secondary shrink-0">{c.vehicle_count} {assetsLc} · <span className={c.open_tickets ? "text-amber-600 font-bold" : ""}>{c.open_tickets} open</span></span>
+                <span className="font-semibold text-ink-primary truncate">{c.name}</span>
+                <span className="text-ink-secondary shrink-0">{c.vehicle_count} {assetsLc} · <span className={c.open_tickets ? "text-amber-600 font-semibold" : ""}>{c.open_tickets} open</span></span>
               </div>
             ))}
           </div>
@@ -872,7 +870,7 @@ function FleetAnalytics() {
             {techs.length === 0 && <p className="px-4 py-3 text-xs text-ink-tertiary">No technician activity in range.</p>}
             {techs.map((t, i) => (
               <div key={i} className="px-4 py-2.5 flex items-center justify-between text-xs">
-                <span className="font-bold text-ink-primary truncate">{t.technician}</span>
+                <span className="font-semibold text-ink-primary truncate">{t.technician}</span>
                 <span className="text-ink-secondary shrink-0">{t.jobs_closed ?? 0} jobs{t.revenue != null ? ` · ${m(t.revenue)}` : ""}</span>
               </div>
             ))}
@@ -886,7 +884,7 @@ function FleetAnalytics() {
           <div className="divide-y divide-slate-100">
             {locs.map((l, i) => (
               <div key={i} className="px-4 py-2.5 flex items-center justify-between text-xs">
-                <span className="font-bold text-ink-primary truncate">{l.location || l.name || "—"}</span>
+                <span className="font-semibold text-ink-primary truncate">{l.location || l.name || "—"}</span>
                 <span className="text-ink-secondary shrink-0">{l.orders_closed ?? l.jobs_closed ?? 0} closed{l.revenue != null ? ` · ${m(l.revenue)}` : ""}</span>
               </div>
             ))}

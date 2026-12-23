@@ -129,7 +129,7 @@ export function SetUpCashbox({ option, locationId, onCreated }: { option: Paymen
           onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); create(); } }}
           className="glass-input flex-1 min-w-0 py-2 px-3 text-xs font-semibold rounded-xl" />
         <button type="button" onClick={create} disabled={busy}
-          className="shrink-0 px-3 py-2 rounded-xl bg-primary text-white text-xs font-bold disabled:opacity-60">{busy ? "Setting up…" : "Set up a cashbox"}</button>
+          className="shrink-0 px-3 py-2 rounded-xl bg-primary text-white text-xs font-semibold disabled:opacity-60">{busy ? "Setting up…" : "Set up a cashbox"}</button>
       </div>
       {err && <p className="text-xs text-rose-600">{err}</p>}
     </div>

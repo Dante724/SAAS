@@ -74,6 +74,29 @@ describe("design rules", () => {
   // A page must end where its content ends. Settings had pb-80 (320px of blank) under every
   // section so dropdowns could open downward; TeklySelect now opens upward when there is no room
   // (owner, 22 Dec: "most of the pages under settings over scroll").
+  it("shows money one way: whole amounts never get .00 (₹9,400, not ₹9,400.00)", () => {
+    expect(offenders(/money\([^)]*,\s*true\)/)).toEqual([]);
+    expect(offenders(/\{(?:cur|currency|currencySymbol|docCur\.symbol)\}\{[^}]*toFixed\(2\)/)).toEqual([]);
+    expect(offenders(/const money = \(v: number\) => `\$\{cur\}\$\{v\.toFixed\(2\)\}`/)).toEqual([]);
+  });
+
+  it("keeps text on the type scale: bold only for the one big amount, no 13px", () => {
+    expect(offenders(/^(?!.*text-[2-5]xl).*(?<![\w:-])font-bold\b/)).toEqual([]);
+    expect(offenders(/text-\[13px\]/)).toEqual([]);
+  });
+
+  it("runs Settings pages, My work and Tasks full width (no narrow page column)", () => {
+    const capped = offenders(/className="(?:space-y-\d+ )?max-w-(?:[3-6]xl|\[1120px\])\b/)
+      .filter((f) => /^pages\/(settings|tasks)\/|^pages\/timesheets\/MyWorkHub/.test(f));
+    expect(capped).toEqual([]);
+  });
+
+  it("lays the job and the new work order form out as one sheet, not boxes inside boxes", () => {
+    for (const f of ["pages/orders/WODrawer.tsx", "pages/orders/CreateOrderDrawer.tsx"])
+      expect(readFileSync(join(SRC, f), "utf8")).toContain('className="flat-sheet"');
+    expect(readFileSync(join(SRC, "index.css"), "utf8")).toMatch(/\.flat-sheet > \* \+ \*/);
+  });
+
   it("never greys a control just because the role lacks a right: it is left out instead (like Orderry)", () => {
     expect(offenders(/disabled=\{[^}]*!can\(/)).toEqual([]);
   });

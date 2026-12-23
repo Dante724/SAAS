@@ -58,7 +58,7 @@ export default function AutoPrintPicker({ event }: { event: AutoPrintEvent }) {
       {open && (
         <FloatingMenu anchorSel={`[data-auto-print="${event}"]`} onClose={() => setOpen(false)} width={264}>
           <div>
-            <div className="text-xs font-bold text-ink-tertiary px-2 py-1">Print automatically when {WHEN[event]}</div>
+            <div className="text-xs font-semibold text-ink-tertiary px-2 py-1">Print automatically when {WHEN[event]}</div>
             {(tpls || []).map((t) => {
               const checked = (t.auto_print_events || []).includes(event);
               return (

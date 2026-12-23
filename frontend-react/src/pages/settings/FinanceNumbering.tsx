@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { money as fmtMoney } from "../orders/types";
 import TeklySelect from "../../components/TeklySelect";
 import { M } from "../../components/Shell";
 import { api } from "../../api/client";
@@ -87,26 +88,15 @@ export default function FinanceNumbering({ currency, shop }: { currency: string;
   const net = lines.reduce((a, [, v]) => a + v, 0);
   const taxLines = jobTaxes.map((t) => { const r = (Number(t.rate) || 0) / 100; return { t, amount: t.mode === "included" ? net - net / (1 + r) : net * r }; });
   const added = taxLines.filter((x) => x.t.mode !== "included").reduce((a, x) => a + x.amount, 0);
-  const money = (v: number) => `${cur}${v.toFixed(2)}`;
-  const go = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
-  const taxSummary = jobTaxes.length ? `${jobTaxes.reduce((a, t) => a + (Number(t.rate) || 0), 0)}% ${jobTaxes.every((t) => t.mode === "included") ? "included" : "added"}` : "Not charged";
+  const money = (v: number) => fmtMoney(v, cur);
   const bizName = ent?.name || shop?.name || "Your shop";
 
   return (
-    <div className="max-w-5xl">
+    <div>
       {toast && <div className="fixed bottom-6 left-1/2 -translate-x-1/2 bg-ink-primary text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-clay-drawer z-[70]">{toast}</div>}
       <div className="mb-5">
         <h2 className="text-base font-semibold text-ink-primary">Finance & numbering</h2>
         <p className="text-xs text-ink-tertiary">Your document numbers, the tax you charge, and who the invoice is from. The invoice on the right updates as you change things.</p>
-      </div>
-
-      <div className="grid sm:grid-cols-3 gap-3 mb-5">
-        {([["sec-numbers", "tag", "Next invoice", invNo, true], ["sec-tax", "percent", "Tax on jobs", taxSummary, !jobTaxes.length], ["sec-biz", "badge", "Invoices are from", bizName, false]] as [string, string, string, string, boolean][]).map(([id, icon, label, value, mono]) => (
-          <button key={id} onClick={() => go(id)} className="text-left bg-white rounded-2xl border border-slate-200/90 shadow-clay-card px-4 py-3.5 hover:border-slate-300 transition-colors">
-            <div className="flex items-center gap-1.5 text-xs text-ink-tertiary"><M n={icon} c="text-[13px]" />{label}</div>
-            <div className={`mt-1 text-base font-semibold truncate ${id === "sec-tax" && !jobTaxes.length ? "text-amber-700" : "text-ink-primary"} ${mono && id === "sec-numbers" ? "tabular-nums" : ""}`}>{value}</div>
-          </button>
-        ))}
       </div>
 
       <div className="grid xl:grid-cols-[minmax(0,1fr)_300px] gap-5 items-start">
@@ -169,7 +159,7 @@ function Numbering({ rows, onSaved }: { rows: any[] | null; onSaved: (m: string)
             <button key={id} onClick={() => setOpen(on ? null : id)} aria-pressed={on}
               className={`text-left rounded-xl border p-3 transition-colors ${on ? "border-primary bg-primary/5 ring-2 ring-primary/15" : "border-slate-200 hover:border-slate-300 hover:bg-slate-50/60"}`}>
               <div className="flex items-center gap-1.5 text-xs text-ink-tertiary">
-                <M n={DOC_ICON[r.doc_type] || "description"} c="text-[13px]" />{docLabel(r.doc_type)}{r.scope_key !== "org" ? " · one location" : ""}
+                <M n={DOC_ICON[r.doc_type] || "description"} c="text-sm" />{docLabel(r.doc_type)}{r.scope_key !== "org" ? " · one location" : ""}
               </div>
               <div className="mt-1.5 tabular-nums text-[15px] font-semibold text-ink-primary truncate">{renderNumber(r.template, Number(r.next_value) || 1)}</div>
             </button>
@@ -278,7 +268,7 @@ function Taxes({ taxes, stacks, exc, locations, currency, onChanged }: {
               ))}
             </div>
             <span className={`ml-auto text-xs ${on.length ? "text-ink-secondary" : "text-amber-700"}`}>
-              {on.length ? (addedRate ? <>{currency}{sample} becomes <span className="font-semibold text-ink-primary">{currency}{(sample * (1 + addedRate / 100)).toFixed(2)}</span></> : "Tax is included in your prices") : "No tax is charged"}
+              {on.length ? (addedRate ? <>{fmtMoney(sample, currency)} becomes <span className="font-semibold text-ink-primary">{fmtMoney(sample * (1 + addedRate / 100), currency)}</span></> : "Tax is included in your prices") : "No tax is charged"}
             </span>
           </div>
         )}

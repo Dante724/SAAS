@@ -53,7 +53,7 @@ export default function PartRequestSheet({ open, onClose, orderId, initialName, 
           <span className="text-go-body text-ink-secondary">How many</span>
           <div className="flex items-center gap-4">
             <button onClick={() => setQty((n) => Math.max(1, n - 1))} aria-label="One less" className="h-11 w-11 rounded-full border border-slate-200 inline-flex items-center justify-center"><Minus size={18} /></button>
-            <span className="w-6 text-center text-go-title font-bold tabular-nums">{qty}</span>
+            <span className="w-6 text-center text-go-title font-semibold tabular-nums">{qty}</span>
             <button onClick={() => setQty((n) => Math.min(99, n + 1))} aria-label="One more" className="h-11 w-11 rounded-full border border-slate-200 inline-flex items-center justify-center"><Plus size={18} /></button>
           </div>
         </div>

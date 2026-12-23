@@ -287,7 +287,7 @@ export default function MyDay({ meId, emps, isManager, person, onPerson, onOpen,
   const shopDate = today ? new Date(`${today}T00:00`).toLocaleDateString(shopLocale() ?? [], { weekday: "long", month: "long", day: "numeric" }) : "";
 
   return (
-    <div className="space-y-4 max-w-[1120px]">
+    <div className="space-y-4">
       {/* Row 1: the main action, full width. */}
       <QuickAdd today={today} tz={tz} tzFailed={tzFailed} meId={meId} emps={emps} target={target} mayAssign={isManager} onAdd={add} flash={flash} focusKey={focusAdd} />
 

@@ -44,7 +44,7 @@ export const isVoid = (s?: string) => ["cancelled", "canceled", "void", "voided"
 // Money in the org currency, always with cents (the shared money() formatter, sign in front).
 export function cash(n?: number | null) {
   const v = Number(n || 0);
-  return `${v < 0 ? "−" : ""}${money(Math.abs(v), undefined, true)}`;
+  return `${v < 0 ? "−" : ""}${money(Math.abs(v))}`;
 }
 
 // Mirrors services/money.d2: round half-up to the cent.

@@ -24,7 +24,7 @@ type Loc = { id: string; active?: boolean; working_hours?: Record<string, DayHou
 const STATUS: Record<string, string> = { booked: "bg-amber-100 text-amber-800 border-amber-200", done: "bg-emerald-100 text-emerald-800 border-emerald-200", canceled: "bg-rose-100 text-rose-800 border-rose-200", no_show: "bg-slate-200 text-slate-700 border-slate-300" };
 const STATUS_LABEL: Record<string, string> = { booked: "Booked", done: "Done", canceled: "Canceled", no_show: "No-show" };
 function F({ l, v }: { l: string; v: string }) {
-  return <div><div className="text-xs font-bold text-ink-tertiary mb-0.5">{l}</div><div className="text-sm font-semibold text-ink-primary">{v || "—"}</div></div>;
+  return <div><div className="text-xs font-semibold text-ink-tertiary mb-0.5">{l}</div><div className="text-sm font-semibold text-ink-primary">{v || "—"}</div></div>;
 }
 // scheduled_for / ends_at are shop wall-clock times: read them with wallDate, never new Date(iso).
 const dayKey = (iso?: string) => { const d = wallDate(iso); return d ? d.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" }) : "Unscheduled"; };
@@ -184,7 +184,7 @@ export default function AppointmentsHub() {
           return (
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
               <div className="px-5 py-3 border-b border-slate-100 flex flex-wrap items-center gap-x-3 gap-y-1">
-                <span className="text-sm font-bold text-ink-primary" data-testid="scheduler-day">{dayLabel(day)}</span>
+                <span className="text-sm font-semibold text-ink-primary" data-testid="scheduler-day">{dayLabel(day)}</span>
                 <span className="text-xs text-ink-tertiary flex items-center gap-1"><M n="schedule" c="text-xs" />{win.closed ? "Closed" : win.open ? `Open ${fmtHm(win.open.open)}–${fmtHm(win.open.close)}` : "No opening hours saved"}</span>
                 {list.length > 0 && <span className="text-xs text-ink-tertiary">· Drag an appointment to another hour to reschedule</span>}
               </div>
@@ -203,12 +203,12 @@ export default function AppointmentsHub() {
                   const cards = list.filter((b) => wallDate(b.scheduled_for)?.getHours() === h);
                   return (
                     <div key={h} onDragOver={(e) => e.preventDefault()} onDrop={() => { if (drag) { moveToHour(drag, h); setDrag(null); } }} className="flex gap-3 px-5 py-2 min-h-[52px] hover:bg-blue-50/20">
-                      <div className="w-14 flex-shrink-0 text-xs tabular-nums font-bold text-ink-tertiary pt-1.5">{pad(h)}:00</div>
+                      <div className="w-14 flex-shrink-0 text-xs tabular-nums font-semibold text-ink-tertiary pt-1.5">{pad(h)}:00</div>
                       <div className="flex-1 flex flex-wrap gap-2">
                         {cards.length === 0 && <div className="text-xs text-ink-tertiary pt-1.5">—</div>}
                         {cards.map((b) => (
                           <div key={b.id} draggable onDragStart={() => setDrag(b.id)} onDragEnd={() => setDrag(null)} {...clickable(() => { setSel(b); setReDate(""); setReTime(""); })} className={`bg-white rounded-xl border border-slate-200/80 shadow-clay-sm px-3 py-1.5 cursor-pointer hover:border-primary/40 ${drag === b.id ? "opacity-50" : ""}`}>
-                            <div className="text-xs font-bold text-ink-primary">{b.service_name || "Appointment"} · {time(b.scheduled_for)}</div>
+                            <div className="text-xs font-semibold text-ink-primary">{b.service_name || "Appointment"} · {time(b.scheduled_for)}</div>
                             <div className="text-xs text-ink-tertiary">{b.client_name || "Walk-in"}{b.employee_name ? ` · ${b.employee_name}` : ""}</div>
                           </div>
                         ))}
@@ -224,15 +224,15 @@ export default function AppointmentsHub() {
         {view === "agenda" && rows?.length === 0 && <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card"><EmptyState size="section" icon={<M n="calendar_month" c="text-lg" />} title="No appointments yet" body="Create an appointment or wait for online requests." action={<button onClick={() => openNew()} className={buttonClass("secondary", "sm")}>New appointment</button>} /></div>}
         {view === "agenda" && Object.entries(groups).map(([day, list]) => (
           <div key={day}>
-            <div className="text-xs font-bold text-ink-tertiary mb-2">{day}</div>
+            <div className="text-xs font-semibold text-ink-tertiary mb-2">{day}</div>
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden divide-y divide-slate-100">
               {list.map((b) => {
                 const st = (b.status || "booked").toLowerCase();
                 return (
                   <div key={b.id} {...clickable(() => { setSel(b); setReDate(""); setReTime(""); })} className="px-5 py-3.5 flex items-center gap-4 hover:bg-blue-50/30 transition-colors cursor-pointer">
-                    <div className="text-center flex-shrink-0 w-16"><div className="text-sm font-bold tabular-nums text-ink-primary">{time(b.scheduled_for)}</div>{b.duration_min && <div className="text-xs text-ink-tertiary">{b.duration_min}m</div>}</div>
+                    <div className="text-center flex-shrink-0 w-16"><div className="text-sm font-semibold tabular-nums text-ink-primary">{time(b.scheduled_for)}</div>{b.duration_min && <div className="text-xs text-ink-tertiary">{b.duration_min}m</div>}</div>
                     <div className="w-px h-9 bg-slate-200" />
-                    <div className="flex-1 min-w-0"><div className="text-sm font-bold text-ink-primary truncate">{b.service_name || "Appointment"}</div><div className="text-xs text-ink-tertiary">{b.client_name || "Walk-in"}{b.employee_name ? ` · ${b.employee_name}` : ""}</div></div>
+                    <div className="flex-1 min-w-0"><div className="text-sm font-semibold text-ink-primary truncate">{b.service_name || "Appointment"}</div><div className="text-xs text-ink-tertiary">{b.client_name || "Walk-in"}{b.employee_name ? ` · ${b.employee_name}` : ""}</div></div>
                     {b.order_id && <Badge tone="info" size="sm">Work order created</Badge>}
                     <span className={`px-2.5 py-1 rounded-full text-xs font-semibold border ${STATUS[st] || STATUS.booked}`}>{STATUS_LABEL[st] || st}</span>
                   </div>
@@ -323,10 +323,10 @@ export default function AppointmentsHub() {
               {sel.note && <F l="Note" v={sel.note} />}
 
               <div>
-                <div className="text-xs font-bold text-ink-tertiary mb-1.5">Status — changing it notifies the customer</div>
+                <div className="text-xs font-semibold text-ink-tertiary mb-1.5">Status — changing it notifies the customer</div>
                 <div className="flex flex-wrap gap-1.5">
                   {["booked", "done", "canceled", "no_show"].map((s) => (
-                    <button key={s} disabled={selBusy} onClick={() => setStatus(s)} className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border transition-colors ${(sel.status || "booked") === s ? STATUS[s] : "bg-white text-ink-secondary border-slate-200 hover:bg-slate-50"}`}>{STATUS_LABEL[s]}</button>
+                    <button key={s} disabled={selBusy} onClick={() => setStatus(s)} className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${(sel.status || "booked") === s ? STATUS[s] : "bg-white text-ink-secondary border-slate-200 hover:bg-slate-50"}`}>{STATUS_LABEL[s]}</button>
                   ))}
                 </div>
               </div>
@@ -336,18 +336,18 @@ export default function AppointmentsHub() {
               ) : (
                 <div>
                   <div className="flex gap-2">
-                    <button disabled={selBusy} onClick={() => convert("work_order")} className="flex-1 px-3 py-2 rounded-xl bg-primary text-white text-xs font-bold shadow-clay-sm hover:brightness-110 disabled:opacity-60 flex items-center justify-center gap-1"><M n="handyman" c="text-sm" />Create work order</button>
-                    <button disabled={selBusy} onClick={() => convert("estimate")} className="flex-1 px-3 py-2 rounded-xl bg-white text-primary border border-blue-100 text-xs font-bold hover:bg-blue-50 disabled:opacity-60 flex items-center justify-center gap-1"><M n="request_quote" c="text-sm" />Create estimate</button>
+                    <button disabled={selBusy} onClick={() => convert("work_order")} className="flex-1 px-3 py-2 rounded-xl bg-primary text-white text-xs font-semibold shadow-clay-sm hover:brightness-110 disabled:opacity-60 flex items-center justify-center gap-1"><M n="handyman" c="text-sm" />Create work order</button>
+                    <button disabled={selBusy} onClick={() => convert("estimate")} className="flex-1 px-3 py-2 rounded-xl bg-white text-primary border border-blue-100 text-xs font-semibold hover:bg-blue-50 disabled:opacity-60 flex items-center justify-center gap-1"><M n="request_quote" c="text-sm" />Create estimate</button>
                   </div>
                 </div>
               )}
 
               <div>
-                <div className="text-xs font-bold text-ink-tertiary mb-1.5">Reschedule</div>
+                <div className="text-xs font-semibold text-ink-tertiary mb-1.5">Reschedule</div>
                 <div className="flex gap-2">
                   <DateField mode="date" value={reDate} onChange={setReDate} className="flex-1" />
                   <DateField mode="time" value={reTime} onChange={setReTime} className="w-28" />
-                  <button disabled={selBusy} onClick={reschedule} className="px-3 py-2 rounded-lg bg-blue-50 text-primary border border-blue-100 text-xs font-bold hover:bg-blue-100 disabled:opacity-60">Move</button>
+                  <button disabled={selBusy} onClick={reschedule} className="px-3 py-2 rounded-lg bg-blue-50 text-primary border border-blue-100 text-xs font-semibold hover:bg-blue-100 disabled:opacity-60">Move</button>
                 </div>
               </div>
             </div>

@@ -154,7 +154,7 @@ export function MembershipDrawer({ id, onClose, onChanged }: { id: string; onClo
           )}
           {!!m?.periods?.length && (
             <div className="rounded-2xl bg-white border border-slate-200/90 overflow-hidden">
-              <div className="px-4 pt-3 pb-2 text-xs font-bold text-ink-tertiary">Payments</div>
+              <div className="px-4 pt-3 pb-2 text-xs font-semibold text-ink-tertiary">Payments</div>
               {m.periods.map((p) => (
                 <div key={p.id} className="flex items-center gap-3 px-4 py-2.5 border-t border-slate-100 text-xs">
                   <span className="text-ink-secondary">{fmtDate(p.start)} – {fmtDate(p.end)}</span>

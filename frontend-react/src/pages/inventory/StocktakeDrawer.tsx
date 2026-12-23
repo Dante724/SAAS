@@ -190,7 +190,7 @@ export default function StocktakeDrawer({ id, onClose, onDone }:
                 <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 space-y-2">
                   <div className="flex items-center justify-between">
                     <label className="block text-xs font-semibold text-ink-tertiary">Scan or type a code — a bin label, a barcode, SKU, MPN or serial</label>
-                    {curBin && <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-blue-50 border border-blue-100 text-primary text-xs font-bold"><M n="warehouse" c="text-sm" />In bin {curBin.name}
+                    {curBin && <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-blue-50 border border-blue-100 text-primary text-xs font-semibold"><M n="warehouse" c="text-sm" />In bin {curBin.name}
                       {!sheet?.bin_id && <button aria-label="Stop counting in this bin" onClick={() => setCurBin(null)} className="ml-0.5"><M n="close" c="text-sm" /></button>}</span>}
                   </div>
                   <div className="flex items-center gap-2">
@@ -224,7 +224,7 @@ export default function StocktakeDrawer({ id, onClose, onDone }:
                     {lines?.map((l) => (
                       <tr key={l.id}>
                         <td className="py-2 px-3"><span className="font-semibold text-ink-primary">{l.part_name}</span>{l.sku && <span className="ml-1.5 font-mono text-ink-tertiary">{l.sku}</span>}
-                          {l.is_unknown && <span className="ml-1.5 px-1.5 rounded bg-amber-50 text-amber-700 text-xs font-bold">New</span>}
+                          {l.is_unknown && <span className="ml-1.5 px-1.5 rounded bg-amber-50 text-amber-700 text-xs font-semibold">New</span>}
                           {l.serial_mismatch && <div className="text-xs text-amber-700">{l.note || "Serial is somewhere else in the system"}</div>}</td>
                         {showBin && <td className="py-2 px-3">{l.bin || "No bin"}</td>}
                         <td className="py-2 px-3 text-right tabular-nums">{hideBook ? "•" : l.system_qty}</td>
@@ -232,7 +232,7 @@ export default function StocktakeDrawer({ id, onClose, onDone }:
                           {posted ? <span className="tabular-nums">{l.counted_qty ?? "—"}</span> :
                             <input type="number" min={0} value={l.counted_qty ?? ""} onChange={(e) => setCount(l, e.target.value === "" ? 0 : Math.max(0, Number(e.target.value)))} aria-label={`Counted ${l.part_name}`} className="w-20 bg-white border border-slate-200 rounded-lg text-xs px-2 py-1 text-right" />}
                         </td>
-                        <td className={`py-2 px-3 text-right tabular-nums font-bold ${hideBook || (l.variance || 0) === 0 ? "text-ink-tertiary" : (l.variance || 0) < 0 ? "text-rose-600" : "text-emerald-600"}`}>{hideBook || l.counted_qty == null ? "—" : `${(l.variance || 0) > 0 ? "+" : ""}${l.variance || 0}`}</td>
+                        <td className={`py-2 px-3 text-right tabular-nums font-semibold ${hideBook || (l.variance || 0) === 0 ? "text-ink-tertiary" : (l.variance || 0) < 0 ? "text-rose-600" : "text-emerald-600"}`}>{hideBook || l.counted_qty == null ? "—" : `${(l.variance || 0) > 0 ? "+" : ""}${l.variance || 0}`}</td>
                       </tr>
                     ))}
                   </tbody>

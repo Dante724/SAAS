@@ -119,7 +119,7 @@ export function ChecklistList({ templates, onOpen, onNew, onChanged, onFlash }: 
   }
 
   return (
-    <div className="max-w-3xl space-y-4">
+    <div className="space-y-4">
       <div>
         <h2 className="text-base font-semibold text-ink-primary">Checklists</h2>
         <p className="text-xs text-ink-tertiary">Steps your team works through on a job. Customers see the checks you choose on their tracking page.</p>
@@ -157,8 +157,8 @@ export function ChecklistList({ templates, onOpen, onNew, onChanged, onFlash }: 
                 </span>
                 <span className="ml-auto flex items-center gap-1.5 flex-shrink-0">
                   {(t.auto_status_keys || []).length > 0 && <span title="Attaches itself when a job reaches a chosen status" className="inline-flex items-center h-6 px-2 rounded-md bg-primary/10 text-xs font-medium text-primary">Adds itself</span>}
-                  {c.visible > 0 && <span title={`${c.visible} shown to the customer`} className="hidden sm:inline-flex items-center gap-1 h-6 px-2 rounded-md bg-slate-100 text-xs text-ink-secondary"><M n="visibility" c="text-[13px]" />{c.visible}</span>}
-                  {c.required > 0 && <span title={`${c.required} must be filled in`} className="hidden sm:inline-flex items-center gap-1 h-6 px-2 rounded-md bg-slate-100 text-xs text-ink-secondary"><M n="priority_high" c="text-[13px]" />{c.required}</span>}
+                  {c.visible > 0 && <span title={`${c.visible} shown to the customer`} className="hidden sm:inline-flex items-center gap-1 h-6 px-2 rounded-md bg-slate-100 text-xs text-ink-secondary"><M n="visibility" c="text-sm" />{c.visible}</span>}
+                  {c.required > 0 && <span title={`${c.required} must be filled in`} className="hidden sm:inline-flex items-center gap-1 h-6 px-2 rounded-md bg-slate-100 text-xs text-ink-secondary"><M n="priority_high" c="text-sm" />{c.required}</span>}
                   <button aria-label={`More actions for ${t.name}`} onClick={(e) => { e.stopPropagation(); setMenu(menu === t.id ? null : t.id); }}
                     className="w-8 h-8 rounded-lg grid place-items-center text-ink-tertiary hover:bg-slate-100 hover:text-ink-primary sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100"><M n="more_horiz" c="text-base" /></button>
                 </span>
@@ -227,7 +227,7 @@ export function ChecklistEditor({ tpl, onClose, onSaved }: { tpl: any | null; on
   const Toggle = ({ on, onClick, icon, label }: { on: boolean; onClick: () => void; icon: string; label: string }) => (
     <button type="button" onClick={onClick} aria-pressed={on}
       className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border transition-colors ${on ? "bg-primary/10 text-primary border-primary/30" : "border-slate-200 text-ink-tertiary hover:text-ink-secondary hover:border-slate-300"}`}>
-      <M n={icon} c="text-[13px]" />{label}
+      <M n={icon} c="text-sm" />{label}
     </button>
   );
 
@@ -262,7 +262,7 @@ export function ChecklistEditor({ tpl, onClose, onSaved }: { tpl: any | null; on
                 {types.map((t) => { const on = typeIds.includes(t.id); return (
                   <button key={t.id} type="button" onClick={() => setTypeIds((s) => (on ? s.filter((x) => x !== t.id) : [...s, t.id]))} aria-pressed={on}
                     className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs border transition-colors ${on ? "bg-white border-primary/40 text-ink-primary shadow-sm" : "border-dashed border-slate-300 text-ink-tertiary hover:text-ink-secondary"}`}>
-                    <Dot color={t.color} />{t.name}{on && <M n="check" c="text-[13px] text-primary -mr-0.5" />}
+                    <Dot color={t.color} />{t.name}{on && <M n="check" c="text-sm text-primary -mr-0.5" />}
                   </button>
                 ); })}
               </div>
@@ -312,7 +312,7 @@ export function ChecklistEditor({ tpl, onClose, onSaved }: { tpl: any | null; on
                             {KINDS.map((x) => (
                               <button key={x.k} type="button" onClick={() => upItem(si, ii, { field_kind: x.k })} aria-pressed={it.field_kind === x.k}
                                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs border transition-colors ${it.field_kind === x.k ? "bg-white border-primary/40 text-ink-primary shadow-sm font-semibold" : "border-slate-200 text-ink-secondary hover:border-slate-300"}`}>
-                                <M n={x.icon} c="text-[13px]" />{x.label}
+                                <M n={x.icon} c="text-sm" />{x.label}
                               </button>
                             ))}
                           </div>
@@ -369,7 +369,7 @@ export function AutoAttachPicker({ value, onChange, statuses }: {
             {statuses[rt].map((s: any) => { const on = has(rt, s.key); return (
               <button key={s.key} type="button" onClick={() => flip(rt, s.key)} aria-pressed={on}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs border transition-colors ${on ? "bg-white border-primary/40 text-ink-primary shadow-sm" : "border-dashed border-slate-300 text-ink-tertiary hover:text-ink-secondary"}`}>
-                <Dot color={s.color} />{s.name}{on && <M n="check" c="text-[13px] text-primary -mr-0.5" />}
+                <Dot color={s.color} />{s.name}{on && <M n="check" c="text-sm text-primary -mr-0.5" />}
               </button>
             ); })}
           </div>

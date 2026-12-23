@@ -107,13 +107,13 @@ export default function CustomFields({ entity, typeId, value, onChange, creating
 
   return (
     <div className={bare ? "space-y-3.5 text-xs" : "p-4 rounded-xl bg-slate-50/90 border border-slate-200/80 space-y-3 text-xs"}>
-      {!bare && <div className="text-xs font-bold text-ink-primary ">Custom fields</div>}
+      {!bare && <div className="text-xs font-semibold text-ink-primary ">Custom fields</div>}
       {shown.filter((f) => isVisible(f, value)).map((f) => {
         const v = (value || {})[f.field_key] ?? "";
         const locked = f.lock_after_create && !creating;
         const closeTag = closeIds?.includes(f.id) && <span className="ml-1.5 px-1.5 py-px rounded bg-amber-50 text-xs font-semibold text-amber-700">Needed to close</span>;
         const label = <label className={lbl}>{f.field_label}{f.required && <span className="text-rose-500"> *</span>}{closeTag}{locked && <span className="ml-1 text-xs text-ink-tertiary">(locked)</span>}</label>;
-        if (f.field_type === "header") return <div key={f.id} className="text-xs font-bold text-ink-primary pt-1">{f.field_label}</div>;
+        if (f.field_type === "header") return <div key={f.id} className="text-xs font-semibold text-ink-primary pt-1">{f.field_label}</div>;
         if (f.field_type === "bool") return <label key={f.id} className="flex items-center justify-between cursor-pointer"><span className="text-xs text-ink-secondary font-semibold">{f.field_label}{closeTag}</span><input type="checkbox" disabled={locked} checked={!!v} onChange={(e) => set(f.field_key, e.target.checked)} className="w-4 h-4 rounded text-primary border-slate-300" /></label>;
         return (
           <div key={f.id}>

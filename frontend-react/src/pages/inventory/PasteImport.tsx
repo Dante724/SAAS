@@ -88,7 +88,7 @@ export default function PasteImport({ onAdd, onClose, canCreate }: { onAdd: (lin
   return (
     <div className="rounded-2xl border border-slate-200 bg-slate-50/60 p-3 space-y-3">
       <div className="flex items-center justify-between">
-        <span className="text-xs font-bold text-ink-primary flex items-center gap-1.5"><M n="content_paste" c="text-sm text-primary" />Paste from Excel</span>
+        <span className="text-xs font-semibold text-ink-primary flex items-center gap-1.5"><M n="content_paste" c="text-sm text-primary" />Paste from Excel</span>
         <button type="button" aria-label="Close paste" onClick={onClose} className="text-ink-tertiary hover:text-ink-primary"><M n="close" c="text-sm" /></button>
       </div>
       {!review && (<>
@@ -116,7 +116,7 @@ export default function PasteImport({ onAdd, onClose, canCreate }: { onAdd: (lin
               <input type="checkbox" checked={r.include} aria-label={`Include ${r.name || r.code}`} onChange={(e) => setReview(review.map((x, j) => j === i ? { ...x, include: e.target.checked } : x))} />
               {(() => {
                 const unsure = r.match_status === "unsure" && !isNew(r);
-                return <span className={`text-xs font-bold px-1.5 py-0.5 rounded border ${unsure ? "bg-amber-50 text-amber-800 border-amber-200" : "bg-slate-50 text-ink-secondary border-slate-200"}`}>{isNew(r) ? "new" : unsure ? "check" : "match"}</span>;
+                return <span className={`text-xs font-semibold px-1.5 py-0.5 rounded border ${unsure ? "bg-amber-50 text-amber-800 border-amber-200" : "bg-slate-50 text-ink-secondary border-slate-200"}`}>{isNew(r) ? "new" : unsure ? "check" : "match"}</span>;
               })()}
               <div className="flex-1 min-w-0">
                 <div className="text-xs font-semibold text-ink-primary truncate">{r.name || r.code || r.mpn}</div>

@@ -3,7 +3,6 @@ import { buttonClass } from "../../components/Button";
 import { M } from "../../components/Shell";
 import { api } from "../../api/client";
 import { useMe, type PlanId, type PlanLimits } from "../../context/Me";
-import { Badge } from "../../components/Card";
 
 /* Settings › Billing — the shop's Tekly plan: trial days left, read-only state, Solo / Shop / Pro
    with monthly or yearly billing (yearly = 10 months), and the Stripe Customer Portal for cards,
@@ -113,23 +112,22 @@ export default function BillingPage({ load, post, go }: Deps = {}) {
   });
   const manage = () => act("portal", async () => { leave((await doPost("/billing/portal")).url); });
 
-  if (!b) return <div className="max-w-4xl text-xs text-ink-tertiary">{err || "Loading billing…"}</div>;
+  if (!b) return <div className="text-xs text-ink-tertiary">{err || "Loading billing…"}</div>;
 
   const custom = b.billing_mode === "custom";
   const st = statusLine(b);
-  const tone = { ok: "bg-emerald-50 border-emerald-200 text-emerald-900", warn: "bg-amber-50 border-amber-200 text-amber-900",
+  const tone = { ok: "bg-white border-slate-200 text-ink-primary", warn: "bg-amber-50 border-amber-200 text-amber-900",
     bad: "bg-rose-50 border-rose-200 text-rose-900" }[st.tone];
   const isCurrent = (plan: PlanId) => b.has_subscription && b.plan === plan && b.period === period;
-  const trialPct = b.status === "trial" && !b.read_only ? Math.max(4, Math.min(100, ((14 - (b.trial_days_left ?? 0)) / 14) * 100)) : null;
   const locked = b.price_locked_until && new Date(`${b.price_locked_until}T00:00:00`) > new Date();
   const limits = b.limits;
   const usageTiles = ([["team_members", "Active team members"], ["locations", "Locations"], ["jobs_per_month", "New jobs this month"]] as const)
     .filter(([k]) => limits && limits[k] != null);
 
   return (
-    <div className="max-w-4xl space-y-5">
+    <div className="space-y-5">
       <div>
-        <h2 className="text-base font-bold text-ink-primary">Billing</h2>
+        <h2 className="text-base font-semibold text-ink-primary">Billing</h2>
         <p className="text-[12px] text-ink-tertiary mt-0.5">{custom ? "Your Tekly plan." : "Your Tekly plan. Prices are in US dollars; checkout shows them in your currency and adds any tax."}</p>
       </div>
 
@@ -142,16 +140,11 @@ export default function BillingPage({ load, post, go }: Deps = {}) {
 
       <section aria-label="Current plan" className={`rounded-2xl border px-5 py-4 ${tone}`}>
         <div className="flex items-start gap-3">
-          <M n={st.tone === "ok" ? "verified" : st.tone === "warn" ? "schedule" : "lock"} c="text-xl mt-0.5" />
+          {st.tone !== "ok" && <M n={st.tone === "warn" ? "schedule" : "lock"} c="text-xl mt-0.5" />}
           <div className="flex-1 min-w-0">
-            <div className="text-sm font-bold">{st.title}</div>
+            <div className="text-sm font-semibold">{st.title}</div>
             <p className="text-[12px] mt-0.5 opacity-90">{st.text}</p>
             {locked && <p className="text-[12px] mt-1 font-semibold">Founding price locked until {fmtDate(b.price_locked_until)}.</p>}
-            {trialPct !== null && (
-              <div className="mt-3 h-1.5 rounded-full bg-white/70 overflow-hidden" aria-hidden>
-                <div className="h-full bg-emerald-500" style={{ width: `${trialPct}%` }} />
-              </div>
-            )}
             {b.has_billing_account && !custom && (
               <button onClick={manage} disabled={!!busy || !b.configured}
                 className={buttonClass("secondary", "md", "mt-3")}>
@@ -169,10 +162,10 @@ export default function BillingPage({ load, post, go }: Deps = {}) {
             const seats = k === "team_members" && !!b.extra_seat_price;   // Shop and Pro: more are billed, not refused
             return (
               <div key={k} className="bg-white rounded-xl border border-slate-200/90 px-4 py-3">
-                <div className="text-xs font-bold text-ink-tertiary">{label}</div>
+                <div className="text-xs font-semibold text-ink-tertiary">{label}</div>
                 {seats
-                  ? <div className="text-lg font-bold tabular-nums text-ink-primary">{used} <span className="text-xs font-semibold text-ink-tertiary">{cap} included{b.extra_seats ? ` + ${b.extra_seats} extra at ${money(b.extra_seat_price!)} a month` : ""}</span></div>
-                  : <div className={`text-lg font-bold tabular-nums ${used >= cap ? "text-amber-700" : "text-ink-primary"}`}>{used} <span className="text-xs font-semibold text-ink-tertiary">of {cap}</span></div>}
+                  ? <div className="text-lg font-semibold tabular-nums text-ink-primary">{used} <span className="text-xs font-semibold text-ink-tertiary">{cap} included{b.extra_seats ? ` + ${b.extra_seats} extra at ${money(b.extra_seat_price!)} a month` : ""}</span></div>
+                  : <div className={`text-lg font-semibold tabular-nums ${used >= cap ? "text-amber-700" : "text-ink-primary"}`}>{used} <span className="text-xs font-semibold text-ink-tertiary">of {cap}</span></div>}
               </div>
             );
           })}
@@ -181,10 +174,10 @@ export default function BillingPage({ load, post, go }: Deps = {}) {
 
       {custom ? (
         <section aria-label="Managed plan" className="bg-white rounded-2xl border border-slate-200/90 p-5">
-          <div className="text-sm font-bold text-ink-primary">{PLAN_NAME[b.plan]} plan</div>
+          <div className="text-sm font-semibold text-ink-primary">{PLAN_NAME[b.plan]} plan</div>
           <ul className="mt-2 space-y-1.5">
             {limitLines(b.plans.find((p) => p.id === b.plan)?.limits ?? null, b.prices[b.plan]?.extra_seat?.month).map((t) => (
-              <li key={t} className="flex gap-2 text-[12px] text-ink-secondary"><M n="check" c="text-sm text-emerald-600" />{t}</li>
+              <li key={t} className="flex gap-2 text-[12px] text-ink-secondary"><span aria-hidden className="text-ink-tertiary">·</span>{t}</li>
             ))}
           </ul>
           <p className="text-[12px] text-ink-secondary mt-3">Your plan is managed by Tekly. Contact us to make changes.</p>
@@ -198,7 +191,7 @@ export default function BillingPage({ load, post, go }: Deps = {}) {
         {err && <p role="alert" className="text-[12px] font-semibold text-rose-700">{err}</p>}
 
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-bold text-ink-primary">{b.has_subscription ? "Change plan" : "Choose a plan"}</h3>
+          <h3 className="text-sm font-semibold text-ink-primary">{b.has_subscription ? "Change plan" : "Choose a plan"}</h3>
           <div role="radiogroup" aria-label="Billing period" className="inline-flex p-0.5 rounded-lg bg-slate-100 text-xs font-semibold">
             {(["month", "year"] as const).map((p) => (
               <button key={p} role="radio" aria-checked={period === p} onClick={() => setPeriod(p)}
@@ -221,9 +214,8 @@ export default function BillingPage({ load, post, go }: Deps = {}) {
               <section key={plan.id} aria-label={`${plan.name} plan`}
                 className={`bg-white rounded-2xl border p-5 flex flex-col ${plan.id === "shop" ? "border-primary/40 shadow-clay-card" : "border-slate-200/90"}`}>
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm font-bold text-ink-primary">{plan.name}</span>
-                  {plan.id === "shop" && <Badge tone="info" size="sm">Most popular</Badge>}
-                  {fits && <Badge tone="success" size="sm">Fits your shop</Badge>}
+                  <span className="text-sm font-semibold text-ink-primary">{plan.name}</span>
+                  {fits && <span className="text-xs font-medium text-primary">Fits your shop</span>}
                 </div>
                 <div className="mt-2">
                   <span className="text-2xl font-bold text-ink-primary tabular-nums">{money(pr.base[period])}</span>
@@ -235,7 +227,7 @@ export default function BillingPage({ load, post, go }: Deps = {}) {
                 </div>
                 <ul className="mt-3 space-y-1.5 flex-1">
                   {points.map((t) => (
-                    <li key={t} className="flex gap-2 text-[12px] text-ink-secondary"><M n="check" c="text-sm text-emerald-600" />{t}</li>
+                    <li key={t} className="flex gap-2 text-[12px] text-ink-secondary"><span aria-hidden className="text-ink-tertiary">·</span>{t}</li>
                   ))}
                 </ul>
                 <button onClick={() => choose(plan.id)} disabled={current || !!busy || !b.configured}

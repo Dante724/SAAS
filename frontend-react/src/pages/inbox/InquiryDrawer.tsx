@@ -23,7 +23,7 @@ export function Timeline({ leadId }: { leadId: string }) {
   }
   return (
     <section aria-label="Activity" className="space-y-3">
-      <h4 className="text-xs font-bold text-ink-primary">Activity</h4>
+      <h4 className="text-xs font-semibold text-ink-primary">Activity</h4>
       <div className="flex gap-2">
         <label htmlFor="inq-comment" className="sr-only">Add a note</label>
         <input id="inq-comment" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") add(); }}
@@ -86,7 +86,7 @@ export default function InquiryDrawer({ lead, types, onClose, onChanged, onOpenO
             ) : (
               <>
                 <div className="relative flex">
-                  <button onClick={() => convert(false)} disabled={busy} className="px-4 py-2 rounded-l-lg bg-primary text-white font-bold text-xs shadow-clay-sm hover:brightness-110 disabled:opacity-50 flex items-center gap-1.5"><M n="check" c="text-sm" />Create work order</button>
+                  <button onClick={() => convert(false)} disabled={busy} className="px-4 py-2 rounded-l-lg bg-primary text-white font-semibold text-xs shadow-clay-sm hover:brightness-110 disabled:opacity-50 flex items-center gap-1.5"><M n="check" c="text-sm" />Create work order</button>
                   <button aria-label="More ways to create" onClick={() => setMenu((v) => !v)} disabled={busy} className="px-2 py-2 rounded-r-lg bg-primary-container text-white border-l border-white/25 hover:brightness-110 disabled:opacity-50"><M n="expand_more" c="text-sm" /></button>
                   {menu && (
                     <div className="absolute bottom-full left-0 mb-1.5 bg-white border border-slate-200 rounded-xl shadow-clay-drawer p-1.5 w-48">
@@ -102,13 +102,13 @@ export default function InquiryDrawer({ lead, types, onClose, onChanged, onOpenO
       </>}>
         <div className="space-y-5 text-xs">
           <div className="flex flex-wrap gap-2">
-            {s && <span className={`px-2.5 py-1 rounded-full border text-xs font-bold flex items-center gap-1 ${s.cls}`}><M n="timer" c="text-sm" />Respond by {fmt(lead.sla_due_at)} · {s.label}</span>}
-            {calls && <span className="px-2.5 py-1 rounded-full border border-rose-200 bg-rose-50 text-rose-700 text-xs font-bold flex items-center gap-1"><M n="phone_missed" c="text-sm" />{calls}{lead.last_call_at ? ` · last ${fmt(lead.last_call_at)}` : ""}</span>}
+            {s && <span className={`px-2.5 py-1 rounded-full border text-xs font-semibold flex items-center gap-1 ${s.cls}`}><M n="timer" c="text-sm" />Respond by {fmt(lead.sla_due_at)} · {s.label}</span>}
+            {calls && <span className="px-2.5 py-1 rounded-full border border-rose-200 bg-rose-50 text-rose-700 text-xs font-semibold flex items-center gap-1"><M n="phone_missed" c="text-sm" />{calls}{lead.last_call_at ? ` · last ${fmt(lead.last_call_at)}` : ""}</span>}
           </div>
           {closed && (
             <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between">
-              <span className="text-xs font-bold text-emerald-800 flex items-center gap-1.5"><M n="check_circle" c="text-sm" />Converted to {lead.converted_order_number}</span>
-              <button onClick={() => onOpenOrder(lead.converted_order_id!)} className="text-xs font-bold text-primary hover:underline">Open work order</button>
+              <span className="text-xs font-semibold text-emerald-800 flex items-center gap-1.5"><M n="check_circle" c="text-sm" />Converted to {lead.converted_order_number}</span>
+              <button onClick={() => onOpenOrder(lead.converted_order_id!)} className="text-xs font-semibold text-primary hover:underline">Open work order</button>
             </div>
           )}
           <InquiryFields value={form} onChange={setForm} types={types} creating={false} />

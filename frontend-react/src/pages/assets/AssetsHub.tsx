@@ -46,7 +46,7 @@ export default function AssetsHub() {
       <div className="flex-1 overflow-y-auto p-6 space-y-4">
         <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm p-3.5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <button onClick={() => setCreating(true)} className="px-4 py-2 rounded-xl bg-primary text-white text-xs font-semibold shadow-clay-sm hover:brightness-110 flex items-center gap-1.5 transition-all"><M n="add" c="text-sm font-bold" />New {term.asset.toLowerCase()}</button>
+            <button onClick={() => setCreating(true)} className="px-4 py-2 rounded-xl bg-primary text-white text-xs font-semibold shadow-clay-sm hover:brightness-110 flex items-center gap-1.5 transition-all"><M n="add" c="text-sm font-semibold" />New {term.asset.toLowerCase()}</button>
             {can("can_view_asset_info") && <button onClick={() => setImporting(true)} className="px-4 py-2 rounded-xl bg-white border border-slate-200 text-ink-secondary text-xs font-semibold hover:bg-slate-50 flex items-center gap-1.5"><M n="upload" c="text-sm" />Import</button>}
           </div>
           <div className="flex flex-wrap items-center gap-3">
@@ -67,7 +67,7 @@ export default function AssetsHub() {
               {pageRows.map((a) => (
                 <tr key={a.id} className="hover:bg-blue-50/40 cursor-pointer transition-colors group" {...clickableRow(() => setOpen(a.id))}>
                   <td className="py-3 px-4 text-ink-tertiary">{a.asset_type && a.asset_type !== "Device" ? a.asset_type : assetNoun(a, term)}</td>
-                  <td className="py-3 px-4 font-bold text-ink-primary">{[a.brand, a.model].filter(Boolean).join(" ") || "—"}{a.asset_status === "written_off" && <span className="ml-2 px-1.5 py-0.5 rounded text-xs font-semibold bg-slate-100 text-ink-tertiary border border-slate-200">Written off</span>}</td>
+                  <td className="py-3 px-4 font-semibold text-ink-primary">{[a.brand, a.model].filter(Boolean).join(" ") || "—"}{a.asset_status === "written_off" && <span className="ml-2 px-1.5 py-0.5 rounded text-xs font-semibold bg-slate-100 text-ink-tertiary border border-slate-200">Written off</span>}</td>
                   <td className="py-3 px-4 font-mono text-xs">{a.imei || a.serial || a.vin || a.hin || "—"}</td>
                   <td className="py-3 px-4"><span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-100 text-blue-800 border border-blue-200">{a.owner_type === "company" ? "Company" : a.owner_name || "Customer"}</span></td>
                   <td className="py-3 px-4">{a.condition || "—"}</td>

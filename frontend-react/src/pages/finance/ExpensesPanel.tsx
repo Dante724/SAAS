@@ -60,7 +60,7 @@ export default function ExpensesPanel() {
                   <td className="py-2.5 px-4 whitespace-nowrap">{fmtDay(e.expense_date) || "—"}</td>
                   <td className="py-2.5 px-4 font-semibold text-ink-primary">{e.description || "—"}</td>
                   <td className="py-2.5 px-4">{e.category || "—"}</td>
-                  <td className="py-2.5 px-4 text-right tabular-nums font-semibold text-ink-primary">{money(e.amount, undefined, true)}</td>
+                  <td className="py-2.5 px-4 text-right tabular-nums font-semibold text-ink-primary">{money(e.amount)}</td>
                   <td className="py-2.5 px-4">{e.attachment_count ? <span className="inline-flex items-center gap-1 text-ink-secondary"><Paperclip size={13} aria-hidden />{e.attachment_count}</span> : <Badge tone="warning" size="sm">Missing</Badge>}</td>
                 </tr>
               ))}
@@ -77,7 +77,7 @@ export default function ExpensesPanel() {
                   <td className="py-2.5 px-4 whitespace-nowrap">{fmtDay(m.date) || "—"}</td>
                   <td className="py-2.5 px-4 font-semibold text-ink-primary">{m.description || "—"}</td>
                   <td className="py-2.5 px-4">{m.kind === "transaction" ? m.account || "Cashbox" : "Business expense"}</td>
-                  <td className="py-2.5 px-4 text-right tabular-nums font-semibold text-ink-primary">{money(m.amount, undefined, true)}</td>
+                  <td className="py-2.5 px-4 text-right tabular-nums font-semibold text-ink-primary">{money(m.amount)}</td>
                   <td className="py-2.5 px-4 text-right"><Button size="sm" variant="secondary" icon={<Paperclip size={13} aria-hidden />} onClick={() => setOpen({ kind: m.kind, id: m.id })}>Add receipt</Button></td>
                 </tr>
               ))}
@@ -99,7 +99,7 @@ function ExpenseDrawer({ id, canAdd, onClose }: { id: string; canAdd: boolean; o
   useEffect(() => { api.get<ExpenseDetail>(`/finance/expenses/${id}`).then(setE).catch(() => setE(null)); }, [id]);
   return (
     <Drawer label="Expense" title={e ? e.description || "Expense" : "Expense"} size="sm"
-      sub={e ? `${money(e.amount, undefined, true)} · ${fmtDay(e.expense_date) || "—"}${e.category ? ` · ${e.category}` : ""}` : undefined}
+      sub={e ? `${money(e.amount)} · ${fmtDay(e.expense_date) || "—"}${e.category ? ` · ${e.category}` : ""}` : undefined}
       onClose={onClose} footer={<Button variant="secondary" onClick={onClose}>Close</Button>}>
       {!e && <div className="h-40 rounded-xl bg-slate-50 animate-pulse" />}
       {e && <AttachmentsPanel recordType="expense" recordId={e.id} initial={e.attachments} removeBlockedReason={e.remove_blocked_reason}

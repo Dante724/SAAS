@@ -81,27 +81,27 @@ export default function MyWorkHub() {
   return (
     <Shell title="My work">
       <div className="flex-1 overflow-y-auto p-6">
-      <div className="max-w-4xl mx-auto space-y-5">
+      <div className="space-y-5">
         {flash && <div role={flashErr ? "alert" : "status"} className={`text-xs font-semibold rounded-lg px-3 py-2 border ${flashErr ? "text-rose-700 bg-rose-50 border-rose-200" : "text-emerald-700 bg-emerald-50 border-emerald-200"}`}>{flash}</div>}
 
         {/* live timer + totals */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div className={`${card} p-4`}>
-            <div className="text-xs font-bold text-ink-tertiary">On the clock</div>
+            <div className="text-xs font-semibold text-ink-tertiary">On the clock</div>
             {w?.active ? (
               <div className="mt-1 flex items-center justify-between">
-                <span className="flex items-center gap-1.5 text-sm font-bold text-emerald-700"><span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />{w.active.order_number || "running"}</span>
+                <span className="flex items-center gap-1.5 text-sm font-semibold text-emerald-700"><span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />{w.active.order_number || "running"}</span>
                 <button onClick={stop} className={buttonClass("success", "sm")}>Stop</button>
               </div>
             ) : <div className="mt-1 text-sm text-ink-tertiary">Not clocked in</div>}
           </div>
-          <div className={`${card} p-4`}><div className="text-xs font-bold text-ink-tertiary">Today</div><div className="mt-1 text-xl font-bold tabular-nums text-ink-primary">{hm(w?.today_seconds || 0)}</div></div>
-          <div className={`${card} p-4`}><div className="text-xs font-bold text-ink-tertiary">This week</div><div className="mt-1 text-xl font-bold tabular-nums text-ink-primary">{hm(w?.week_seconds || 0)}</div></div>
+          <div className={`${card} p-4`}><div className="text-xs font-semibold text-ink-tertiary">Today</div><div className="mt-1 text-xl font-semibold tabular-nums text-ink-primary">{hm(w?.today_seconds || 0)}</div></div>
+          <div className={`${card} p-4`}><div className="text-xs font-semibold text-ink-tertiary">This week</div><div className="mt-1 text-xl font-semibold tabular-nums text-ink-primary">{hm(w?.week_seconds || 0)}</div></div>
         </div>
 
         {/* my bay — one card per job: status + one-tap advance + checklist + clock-in */}
         <div className={card}>
-          <div className="px-4 py-2.5 border-b border-slate-200 flex items-center gap-2"><M n="engineering" c="text-primary text-sm" /><h3 className="text-xs font-bold text-ink-primary">My bay</h3><span className="ml-auto text-xs text-ink-tertiary font-semibold">{jobs} job{jobs === 1 ? "" : "s"}</span></div>
+          <div className="px-4 py-2.5 border-b border-slate-200 flex items-center gap-2"><M n="engineering" c="text-primary text-sm" /><h3 className="text-xs font-semibold text-ink-primary">My bay</h3><span className="ml-auto text-xs text-ink-tertiary font-semibold">{jobs} job{jobs === 1 ? "" : "s"}</span></div>
           {(w?.orders || []).length === 0 ? (
             <p className="p-4 text-xs text-ink-tertiary">Nothing assigned to you on open work orders.</p>
           ) : (
@@ -113,13 +113,13 @@ export default function MyWorkHub() {
                     <div className="flex items-center justify-between gap-2">
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
-                          <span className="text-xs font-bold text-ink-primary font-mono">{o.order_number}</span>
-                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-xs font-bold text-white" style={{ backgroundColor: o.status_color || "#64748b" }}>{o.status_label}</span>
+                          <span className="text-xs font-semibold text-ink-primary font-mono">{o.order_number}</span>
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-xs font-semibold text-white" style={{ backgroundColor: o.status_color || "#64748b" }}>{o.status_label}</span>
                         </div>
                         <div className="text-xs text-ink-tertiary truncate">{[o.client, o.device].filter(Boolean).join(" · ") || "—"}</div>
                       </div>
                       {o.next_status
-                        ? <button onClick={() => advance(o)} className="flex-none flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold text-white bg-primary hover:opacity-90 shadow-clay-sm"><M n="arrow_forward" c="text-[13px]" />{o.next_label}</button>
+                        ? <button onClick={() => advance(o)} className="flex-none flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-white bg-primary hover:opacity-90 shadow-clay-sm"><M n="arrow_forward" c="text-sm" />{o.next_label}</button>
                         : <span className="flex-none text-xs font-semibold text-ink-tertiary ">Final</span>}
                     </div>
 
@@ -167,7 +167,7 @@ export default function MyWorkHub() {
 
         {/* my recent entries + dispute */}
         <div className={card}>
-          <div className="px-4 py-2.5 border-b border-slate-200 flex items-center gap-2"><M n="history" c="text-primary text-sm" /><h3 className="text-xs font-bold text-ink-primary">My recent time</h3></div>
+          <div className="px-4 py-2.5 border-b border-slate-200 flex items-center gap-2"><M n="history" c="text-primary text-sm" /><h3 className="text-xs font-semibold text-ink-primary">My recent time</h3></div>
           {entries.length === 0 ? <EmptyState size="section" icon={<M n="history" c="text-lg" />} title="No time logged yet." /> : (
             <div className="divide-y divide-slate-100">
               {entries.map((e) => (

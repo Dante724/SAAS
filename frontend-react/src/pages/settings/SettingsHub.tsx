@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { laborText } from "../../lib/labor";
 import type { RoleLevels, RoleLimits } from "./TeamSettings";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
@@ -148,8 +149,8 @@ const DOC_LANGS: [string, string][] = [["en", "English"], ["hi", "हिन्�
 const PAYROLL_EVENT_LABELS: Record<string, string> = {
   order_created: "Order created", order_closed: "Order closed (any outcome)",
   order_closed_success: "Order closed — success", order_closed_fail: "Order closed — declined / fail",
-  labor_performed: "Labour performed", product_sold: "Product sold",
-  assignee_labor: "Assignee's labour", assignee_product: "Assignee's product sale",
+  get labor_performed() { return laborText("Labour performed"); }, product_sold: "Product sold",
+  get assignee_labor() { return laborText("Assignee's labour"); }, assignee_product: "Assignee's product sale",
   task_closed: "Task closed",
 };
 const PAYROLL_EVENTS = Object.keys(PAYROLL_EVENT_LABELS);
@@ -395,7 +396,7 @@ export default function SettingsHub() {
             const col = !!collapsed[cat.id];
             return (
               <div key={cat.id} className="mb-1">
-                <button onClick={() => setCollapsed((s) => ({ ...s, [cat.id]: !s[cat.id] }))} className="w-full flex items-center gap-1.5 px-2 py-1.5 text-xs font-bold text-ink-tertiary hover:text-ink-secondary">
+                <button onClick={() => setCollapsed((s) => ({ ...s, [cat.id]: !s[cat.id] }))} className="w-full flex items-center gap-1.5 px-2 py-1.5 text-xs font-semibold text-ink-tertiary hover:text-ink-secondary">
                   {cat.label}<M n="expand_more" c={`text-sm ml-auto transition-transform ${col ? "-rotate-90" : ""}`} />
                 </button>
                 {!col && items.map((n) => (
@@ -414,7 +415,7 @@ export default function SettingsHub() {
             <button onClick={() => setSec("overview")} className="md:hidden mb-3 -ml-1 flex items-center gap-1.5 px-1 py-2 text-xs font-semibold text-primary"><M n="arrow_back" c="text-sm" />All settings</button>
           )}
           {sec === "overview" && (
-            <div className="max-w-3xl space-y-5">
+            <div className="space-y-5">
               <p className="text-sm text-ink-secondary">Set up your shop once, change anything later.</p>
               {canRunSetup(can) && <SetupChecklist goSection={setSec} navigate={(to) => navigate(to)} />}
               {/* The second search is for phones only: wider screens have the one above the left menu. */}
@@ -457,7 +458,7 @@ export default function SettingsHub() {
             <GeneralSettings co={co} setCo={setCo} saved={coSaved} onSave={saveCompany} rebuilding={rebuilding} onRebuild={rebuildBalances}
               opts={{ countries: COUNTRY_META, timezones: TIMEZONES, currencies: CURRENCIES, docLangs: DOC_LANGS, industries: INDUSTRIES }} />
           )}
-          {sec === "general" && co && <div className="max-w-4xl mt-5"><RetentionCard Card={SectionCard} /></div>}
+          {sec === "general" && co && <div className="mt-5"><RetentionCard Card={SectionCard} /></div>}
 
           {sec === "statuses" && (
             <StatusList statuses={statuses} recordType={statusRT} onRecordType={(rt) => { setStatusRT(rt); setStatuses([]); }}
@@ -532,7 +533,7 @@ export default function SettingsHub() {
           )}
 
           {sec === "industry" && (
-            <div className="max-w-4xl space-y-5">
+            <div className="space-y-5">
               <IndustryNote onChange={() => setSec("general")} />
               <MultiAssetSwitch />
               <AssetCatalog />
@@ -552,7 +553,7 @@ export default function SettingsHub() {
           {sec === "public" && <div className="mt-8"><CheckinPointsSettings /></div>}
 
           {sec === "integrations" && (
-            <div className="max-w-4xl space-y-5">
+            <div className="space-y-5">
               <IntegrationsHub data={integrations} goSection={setSec} reload={() => setIntegrations(null)} pro={{ accounting: proOk("accounting_sync"), api: proOk("api_keys") }} />
               {cardReaders && <CardReadersCard />}
               <TelephonySettings />
@@ -623,7 +624,7 @@ function DeliveryStatusBanner() {
   const anySim = order.some((k) => ch[k] === "simulated");
   return (
     <div className={"rounded-xl border p-4 " + (anySim ? "border-amber-300 bg-amber-50" : "border-emerald-300 bg-emerald-50")}>
-      <div className="text-[13px] font-bold text-ink-primary">Message delivery</div>
+      <div className="text-sm font-semibold text-ink-primary">Message delivery</div>
       <div className="mt-2 flex flex-wrap gap-2">
         {order.map((k) => (
           <span key={k} className={"inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-semibold " + (ch[k] === "live" ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-ink-secondary")}>
@@ -708,7 +709,7 @@ function NotificationsSettings({ fixedView, rules, templates, automations, reloa
   const modLabel = mods.find((m) => m.key === module)?.label || module;
 
   return (
-    <div className="max-w-3xl space-y-5">
+    <div className="space-y-5">
       {!fixedView && <DeliveryStatusBanner />}
 
       {/* External / Internal / Automations */}
@@ -1164,7 +1165,7 @@ export function FeedbackSettingsEditor() {
   }
   const inp = "glass-input w-72 max-w-full rounded-xl px-3 py-2 text-sm text-ink-primary";
   return (
-    <div className="max-w-3xl"><SectionCard title="Customer feedback">
+    <div><SectionCard title="Customer feedback">
       {!c ? <div className="p-5 text-xs text-ink-tertiary">Loading…</div> : (
         <>
           <SettingGroup title="When to ask">
@@ -1292,9 +1293,10 @@ function IntegrationsHub({ data, goSection, reload, pro = { accounting: true, ap
         {groups.map((g) => (
           <div key={g.group}>
             <p className="text-xs font-semibold text-ink-tertiary px-1 pb-2">{g.group}</p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {/* One list per group, not boxes inside the card (design audit 22 Dec 2026). */}
+            <div className="border-t border-slate-100 divide-y divide-slate-100">
               {g.cards.map((c) => (
-                <div key={c.name} className="border border-slate-200/90 rounded-xl p-3.5 flex flex-col gap-1.5 bg-white hover:border-slate-300 transition-colors">
+                <div key={c.name} className="px-1 py-3.5 flex flex-col gap-1.5">
                   <div className="flex items-start justify-between gap-2">
                     <span className="text-sm font-semibold text-ink-primary leading-tight">{c.name}</span>
                     <Badge tone={B[c.badge.tone]} size="sm">{c.badge.text}</Badge>
@@ -1595,7 +1597,7 @@ function PayrollRuleDrawer({ rule, employees, statuses, onClose, onSaved }: { ru
     try { await api.del(`/payroll/rules/${rule.id}`); onSaved("Rule deleted"); } catch (e: any) { setErr(e?.message || "Failed"); }
   }
 
-  const lblc = "block text-xs font-bold text-ink-tertiary  mb-1";
+  const lblc = "block text-xs font-semibold text-ink-tertiary  mb-1";
   const fld = "glass-input w-full py-2 px-3 text-xs font-semibold text-ink-primary rounded-lg";
   const isPct = f.calc_type === "percent";
   return (
@@ -1605,12 +1607,12 @@ function PayrollRuleDrawer({ rule, employees, statuses, onClose, onSaved }: { ru
             <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : isNew ? "Add rule" : "Save"}</button>
             <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
           </div>
-          {!isNew ? <button onClick={del} className="px-3 py-2 rounded-lg text-xs font-bold text-rose-600 hover:bg-rose-50">Delete</button> : <span />}
+          {!isNew ? <button onClick={del} className="px-3 py-2 rounded-lg text-xs font-semibold text-rose-600 hover:bg-rose-50">Delete</button> : <span />}
       </div>}>
           {err && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
 
           <div className="bg-white rounded-xl border border-slate-200/90 shadow-clay-card p-4 space-y-3">
-            <h3 className="text-xs font-bold text-ink-primary">Trigger</h3>
+            <h3 className="text-xs font-semibold text-ink-primary">Trigger</h3>
             <div><label htmlFor="st-rule-name" className={lblc}>Rule name</label><input id="st-rule-name" value={f.name || ""} onChange={(e) => set("name", e.target.value)} className={fld} /></div>
             <div><label htmlFor="st-pays-when-this-happens-event" className={lblc}>Pays when this happens (event)</label>
               <TeklySelect id="st-pays-when-this-happens-event" value={f.event} onChange={(e) => set("event", e.target.value)} className={fld}>
@@ -1624,7 +1626,7 @@ function PayrollRuleDrawer({ rule, employees, statuses, onClose, onSaved }: { ru
           </div>
 
           <div className="bg-white rounded-xl border border-slate-200/90 shadow-clay-card p-4 space-y-3">
-            <h3 className="text-xs font-bold text-ink-primary">Amount</h3>
+            <h3 className="text-xs font-semibold text-ink-primary">Amount</h3>
             <div className="grid grid-cols-2 gap-3">
               <div><label htmlFor="st-type" className={lblc}>Type</label>
                 <TeklySelect id="st-type" value={f.calc_type} onChange={(e) => set("calc_type", e.target.value)} className={fld}><option value="percent">Percentage</option><option value="flat">Flat amount</option></TeklySelect></div>
@@ -1638,7 +1640,7 @@ function PayrollRuleDrawer({ rule, employees, statuses, onClose, onSaved }: { ru
           </div>
 
           <div className="bg-white rounded-xl border border-slate-200/90 shadow-clay-card p-4 space-y-3">
-            <h3 className="text-xs font-bold text-ink-primary">Conditions</h3>
+            <h3 className="text-xs font-semibold text-ink-primary">Conditions</h3>
             <div className="grid grid-cols-2 gap-3">
               <div><label htmlFor="st-earned" className={lblc}>Earned</label>
                 <TeklySelect id="st-earned" value={f.calc_timing} onChange={(e) => set("calc_timing", e.target.value)} className={fld}>{PAYROLL_TIMINGS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</TeklySelect></div>
@@ -1695,13 +1697,13 @@ function FormFieldsDrawer({ type, onClose, onChanged }: { type: any; onClose: ()
             {fields?.length === 0 && <EmptyState size="section" icon={<M n="tune" c="text-lg" />} title="No custom fields yet." />}
             {fields?.map((f) => (
               <div key={f.id} className="flex items-center justify-between px-4 py-2.5 text-xs">
-                <div><span className="font-bold text-ink-primary">{f.field_label}</span><span className="ml-2 text-xs bg-slate-100 text-ink-tertiary px-1.5 py-0.5 rounded">{f.field_type}</span>{f.required && <span className="ml-1 text-xs text-rose-600 font-semibold">required</span>}{f.show_when_field_key && <span className="ml-1 text-xs text-primary font-semibold">conditional</span>}{f.upsell_comparator && <span className="ml-1 text-xs text-amber-700 font-semibold">upsell</span>}{f.gate_status_key && <span className="ml-1 text-xs text-rose-600 font-semibold">gate</span>}</div>
+                <div><span className="font-semibold text-ink-primary">{f.field_label}</span><span className="ml-2 text-xs bg-slate-100 text-ink-tertiary px-1.5 py-0.5 rounded">{f.field_type}</span>{f.required && <span className="ml-1 text-xs text-rose-600 font-semibold">required</span>}{f.show_when_field_key && <span className="ml-1 text-xs text-primary font-semibold">conditional</span>}{f.upsell_comparator && <span className="ml-1 text-xs text-amber-700 font-semibold">upsell</span>}{f.gate_status_key && <span className="ml-1 text-xs text-rose-600 font-semibold">gate</span>}</div>
                 <button onClick={() => del(f.id)} className="text-rose-600 font-semibold hover:underline">Delete</button>
               </div>
             ))}
           </div>
           <div className="rounded-xl border border-slate-200 p-4 space-y-3">
-            <div className="text-xs font-bold text-ink-tertiary">Add a field</div>
+            <div className="text-xs font-semibold text-ink-tertiary">Add a field</div>
             <input value={nf.field_label} onChange={(e) => setNf({ ...nf, field_label: e.target.value })} placeholder="Field label" className="w-full bg-white border border-slate-200 rounded-lg text-sm px-3 py-2 focus:outline-none focus:ring-1 focus:ring-primary" />
             <div className="flex items-center gap-3">
               <TeklySelect value={nf.field_type} onChange={(e) => setNf({ ...nf, field_type: e.target.value })} className="bg-white border border-slate-200 rounded-lg text-sm px-3 py-2 capitalize">
@@ -1765,14 +1767,14 @@ function SecTable({ rows, cols, onRowClick, onDelete }: { rows: any[] | null | u
   if (rows.length === 0) return <div className="p-5 text-xs text-ink-tertiary">Nothing here yet.</div>;
   return (
     <table className="w-full text-left border-collapse text-xs">
-      <thead><tr className="bg-slate-50/60 border-b border-slate-100 text-ink-tertiary text-xs font-bold ">
+      <thead><tr className="bg-slate-50/60 border-b border-slate-100 text-ink-tertiary text-xs font-semibold ">
         {cols.map(([h]) => <th key={h} className="py-2.5 px-4">{h}</th>)}
         {(onRowClick || onDelete) && <th className="py-2.5 px-4 text-right">Actions</th>}
       </tr></thead>
       <tbody className="divide-y divide-slate-100 font-medium text-ink-secondary">
         {rows.map((r, i) => (
           <tr key={r?.id || i} className={`hover:bg-blue-50/30 ${onRowClick ? "cursor-pointer" : ""}`} {...clickableRow(onRowClick ? () => onRowClick(r) : undefined)}>
-            {cols.map(([h, fn], j) => <td key={h} className={`py-2.5 px-4 ${j === 0 ? "font-bold text-ink-primary" : ""}`}>{fn(r)}</td>)}
+            {cols.map(([h, fn], j) => <td key={h} className={`py-2.5 px-4 ${j === 0 ? "font-semibold text-ink-primary" : ""}`}>{fn(r)}</td>)}
             {(onRowClick || onDelete) && (
               <td className="py-2.5 px-4 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                 {onRowClick && <button onClick={() => onRowClick(r)} className="text-primary font-semibold hover:underline mr-3">Edit</button>}
@@ -1822,7 +1824,7 @@ function VarPicker({ onInsert, module }: { onInsert: (tok: string) => void; modu
             <div key={g.group}>
               <button type="button" onClick={() => setOpen((o) => ({ ...o, [g.group]: !isOpen }))}
                 className="w-full flex items-center justify-between px-2 py-1.5 rounded-md hover:bg-slate-200/60 text-left">
-                <span className="text-xs font-bold text-ink-secondary ">{g.group}</span>
+                <span className="text-xs font-semibold text-ink-secondary ">{g.group}</span>
                 <M n={isOpen ? "expand_less" : "expand_more"} c="text-sm text-ink-tertiary" />
               </button>
               {isOpen && (
@@ -2057,7 +2059,7 @@ function StatusMultiSelect({ value, list, onChange, single, placeholder }: {
             {shown.length === 0 && <div className="px-2 py-3 text-xs text-ink-tertiary text-center">{list.length === 0 ? "No statuses yet." : "No match"}</div>}
             {groups.map((g) => (
               <div key={g}>
-                <p className="px-2.5 pt-2 pb-0.5 text-xs font-bold text-ink-tertiary ">{grpLabel(g)}</p>
+                <p className="px-2.5 pt-2 pb-0.5 text-xs font-semibold text-ink-tertiary ">{grpLabel(g)}</p>
                 {shown.filter((s) => (s.status_group || "other") === g).map((s) => {
                   const sel = cur.includes(s.key);
                   return (
@@ -2097,7 +2099,7 @@ function EcommerceSettings() {
   }
   const platformName = (p: string) => (p === "woocommerce" ? "WooCommerce" : p === "shopify" ? "Shopify" : humanize(p));
   return (
-    <div className="max-w-3xl"><SectionCard title="E-commerce stores" count={items?.length}>
+    <div><SectionCard title="E-commerce stores" count={items?.length}>
       <div className="px-5 py-3 border-b border-slate-100">
         {!open && <button type="button" onClick={() => setOpen(true)} className={btnPrimary}><M n="add" c="text-sm" />Connect store</button>}
         {open && (
@@ -2159,7 +2161,7 @@ function SsoSettings() {
     <div><label htmlFor={`sso-${k}`} className={lbl}>{label}</label><input id={`sso-${k}`} type={extra.type || "text"} value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} placeholder={extra.placeholder} className={field} /></div>
   );
   return (
-    <div className="max-w-3xl"><SectionCard title="SSO connections" count={items?.length}>
+    <div><SectionCard title="SSO connections" count={items?.length}>
       <div className="px-5 py-3 border-b border-slate-100">
         {!open && <button type="button" onClick={() => setOpen(true)} className={btnPrimary}><M n="add" c="text-sm" />Add connection</button>}
         {open && (
@@ -2221,7 +2223,7 @@ function ApprovalsSettings() {
   }
   const pill = (s: string): BadgeTone => s === "approved" ? "success" : s === "rejected" ? "danger" : "warning";
   return (
-    <div className="max-w-3xl"><SectionCard title="Approval requests" count={items?.length}>
+    <div><SectionCard title="Approval requests" count={items?.length}>
       <div className="px-5 py-2.5 border-b border-slate-100">
         <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1">
           {([["pending", "Pending"], ["all", "All"]] as const).map(([s, l]) => <button key={s} type="button" onClick={() => setFilter(s)} aria-pressed={filter === s}
@@ -2318,13 +2320,13 @@ function AssetCatalog() {
         <div className={box}>
           <div className="px-4 py-2.5 border-b border-slate-100 text-sm font-semibold text-ink-primary">Groups ({groups.length})</div>
           <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto">
-            <button type="button" onClick={() => { setGsel(""); setBsel(""); }} className={`w-full text-left px-4 py-2 text-xs font-bold ${!gsel ? "bg-blue-50/60 text-primary" : "text-ink-secondary hover:bg-slate-50"}`}>All groups</button>
+            <button type="button" onClick={() => { setGsel(""); setBsel(""); }} className={`w-full text-left px-4 py-2 text-xs font-semibold ${!gsel ? "bg-blue-50/60 text-primary" : "text-ink-secondary hover:bg-slate-50"}`}>All groups</button>
             {groups.map((g) => {
               const rule = ruleFor(g.id);
               return (
                 <div key={g.id} className={`px-4 py-2 flex items-center gap-2 ${gsel === g.id ? "bg-blue-50/60" : "hover:bg-slate-50"}`}>
                   <button type="button" onClick={() => { setGsel(g.id); setBsel(""); }} className="flex-1 text-left min-w-0">
-                    <div className="text-xs font-bold text-ink-primary truncate">{g.label}</div>
+                    <div className="text-xs font-semibold text-ink-primary truncate">{g.label}</div>
                     {rule && <div className="text-xs text-ink-tertiary">ID: {(rule.allowed_kinds || []).map((k: string) => ID_LABEL[k] || k).join(" / ") || "—"}</div>}
                   </button>
                   {!g.is_system && <button aria-label="Close" type="button" onClick={() => delRow("groups", g.id)} className="text-ink-tertiary hover:text-rose-600"><M n="close" c="text-sm" /></button>}
@@ -2342,7 +2344,7 @@ function AssetCatalog() {
             {shownBrands.length === 0 && <p className="px-4 py-3 text-xs text-ink-tertiary">No brands.</p>}
             {shownBrands.map((b) => (
               <div key={b.id} className={`px-4 py-2 flex items-center gap-2 ${bsel === b.id ? "bg-blue-50/60" : "hover:bg-slate-50"}`}>
-                <button type="button" onClick={() => setBsel(b.id)} className="flex-1 text-left text-xs font-bold text-ink-primary truncate">{b.name}</button>
+                <button type="button" onClick={() => setBsel(b.id)} className="flex-1 text-left text-xs font-semibold text-ink-primary truncate">{b.name}</button>
                 {!b.is_system && <button aria-label="Close" type="button" onClick={() => delRow("brands", b.id)} className="text-ink-tertiary hover:text-rose-600"><M n="close" c="text-sm" /></button>}
               </div>
             ))}
@@ -2358,7 +2360,7 @@ function AssetCatalog() {
             {bsel && shownModels.length === 0 && <p className="px-4 py-3 text-xs text-ink-tertiary">No models for this brand.</p>}
             {bsel && shownModels.map((m) => (
               <div key={m.id} className="px-4 py-2 flex items-center gap-2 hover:bg-slate-50">
-                <span className="flex-1 text-xs font-bold text-ink-primary truncate">{m.name}{(m.year_from || m.year_to) ? <span className="text-ink-tertiary font-normal"> · {m.year_from || "…"}–{m.year_to || "…"}</span> : null}</span>
+                <span className="flex-1 text-xs font-semibold text-ink-primary truncate">{m.name}{(m.year_from || m.year_to) ? <span className="text-ink-tertiary font-normal"> · {m.year_from || "…"}–{m.year_to || "…"}</span> : null}</span>
                 {!m.is_system && <button aria-label="Close" type="button" onClick={() => delRow("models", m.id)} className="text-ink-tertiary hover:text-rose-600"><M n="close" c="text-sm" /></button>}
               </div>
             ))}
@@ -2555,7 +2557,7 @@ function FormsDesigner({ types, onAddType, onEditType, onDeleteType, onAdvanced,
   const menu = "absolute top-full mt-1.5 z-40 bg-white rounded-2xl border border-slate-200/90 shadow-drawer p-1.5";
   const item = "w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-left text-xs transition-colors";
   return (
-    <div className="max-w-6xl space-y-4">
+    <div className="space-y-4">
       <Tabs label="Forms" value={group} onChange={(id) => { setGroup(id); setOpen(""); }}
         tabs={FORM_GROUPS.map((x) => ({ id: x.id, label: x.label, icon: <M n={x.icon} c="text-sm" /> }))} />
 

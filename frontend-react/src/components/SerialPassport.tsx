@@ -63,7 +63,7 @@ export default function SerialPassport({ unitId, onClose }: { unitId: string; on
                 )}</div>
             </div>
             <div>
-              <div className="text-xs font-bold text-ink-tertiary mb-2">History</div>
+              <div className="text-xs font-semibold text-ink-tertiary mb-2">History</div>
               <ol className="relative border-l border-slate-200 ml-2 space-y-3">
                 {p.history.map((h, i) => (
                   <li key={i} className="ml-4">

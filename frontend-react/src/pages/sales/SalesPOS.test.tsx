@@ -503,7 +503,7 @@ describe("SalesPOS split payment", () => {
     render(<SalesPOS />);
     await u.click(await screen.findByText("Screen protector"));
     await u.type(await screen.findByLabelText("Cash received"), "60");
-    await waitFor(() => expect(screen.getByTestId("change-due")).toHaveTextContent("$10.00"));
+    await waitFor(() => expect(screen.getByTestId("change-due")).toHaveTextContent("$10"));
     expect(screen.queryByTestId("split-auto")).toBeNull();
     await u.click(charge());
     await waitFor(() => expect(calls.some((c) => c.path === "/api/sales" && c.method === "POST")).toBe(true));
@@ -518,7 +518,7 @@ describe("SalesPOS split payment", () => {
     await u.click(await screen.findByText("Screen protector"));
     await u.type(await screen.findByLabelText("Cash received"), "20");
     const row = await screen.findByTestId("split-auto");
-    expect(row).toHaveTextContent("$30.00 left, pay by");
+    expect(row).toHaveTextContent("$30 left, pay by");
     expect(screen.getByLabelText("Pay the rest by")).toHaveValue("card");
     expect(screen.queryByText(/less than the total/)).toBeNull();
     await waitFor(() => expect(charge()).toBeEnabled());
@@ -539,7 +539,7 @@ describe("SalesPOS split payment", () => {
     await u.click(screen.getByRole("button", { name: "Split payment" }));
     expect(screen.getByLabelText("Also paid by")).toHaveValue("card");
     await u.type(screen.getByLabelText("Amount of this payment"), "15");
-    await waitFor(() => expect(screen.getByLabelText("Cash received")).toHaveAttribute("placeholder", "$35.00"));
+    await waitFor(() => expect(screen.getByLabelText("Cash received")).toHaveAttribute("placeholder", "$35"));
   });
 
   it("Clear drops the split payments with the items", async () => {
@@ -586,7 +586,7 @@ describe("SalesPOS split payment", () => {
     await waitFor(() => expect(charge()).toBeDisabled());          // no amount yet
     await u.selectOptions(screen.getByLabelText("Also paid by"), "card2");
     await u.type(amount, "15");
-    await waitFor(() => expect(screen.getByTestId("split-rest")).toHaveTextContent("$35.00"));
+    await waitFor(() => expect(screen.getByTestId("split-rest")).toHaveTextContent("$35"));
     await waitFor(() => expect(charge()).toBeEnabled());
     await u.click(charge());
     await waitFor(() => expect(calls.some((c) => c.path === "/api/sales" && c.method === "POST")).toBe(true));
@@ -659,7 +659,7 @@ describe("SalesPOS split payment", () => {
     const box = await unpaidSale(u);
     await u.selectOptions(within(box).getByLabelText("Take payment into"), "till");
     await u.type(within(box).getByLabelText("Cash received"), "20");
-    expect(await within(box).findByTestId("pay-split-auto")).toHaveTextContent("$30.00 left, pay by");
+    expect(await within(box).findByTestId("pay-split-auto")).toHaveTextContent("$30 left, pay by");
     expect(within(box).getByLabelText("Pay the rest by")).toHaveValue("card");
     expect(within(box).queryByText(/less than/)).toBeNull();
     const take = within(box).getByRole("button", { name: /Take payment/ });
@@ -677,9 +677,9 @@ describe("SalesPOS split payment", () => {
     await u.click(within(box).getByRole("button", { name: "Split payment" }));
     expect(within(box).getByLabelText("Also paid by")).toHaveValue("card");
     await u.type(within(box).getByLabelText("Amount of this payment"), "40");
-    await waitFor(() => expect(within(box).getByTestId("pay-split-rest")).toHaveTextContent("$10.00"));
+    await waitFor(() => expect(within(box).getByTestId("pay-split-rest")).toHaveTextContent("$10"));
     await u.type(within(box).getByLabelText("Cash received"), "15");
-    expect(within(box).getByText("Change due").parentElement).toHaveTextContent("$5.00");
+    expect(within(box).getByText("Change due").parentElement).toHaveTextContent("$5");
     await u.click(within(box).getByRole("button", { name: /Take payment/ }));
     await waitFor(() => expect(calls.some((c) => c.path === "/api/sales/s1/pay")).toBe(true));
     expect(paidWith()).toEqual({ payments: [{ account_id: "till", amount: 10, cash_tendered: 15 }, { account_id: "card", amount: 40 }] });
@@ -718,7 +718,7 @@ describe("Return of a split sale", () => {
     const u = userEvent.setup();
     const done = vi.fn();
     render(<ReturnSheet saleId="s9" accounts={accts} onClose={() => {}} onDone={done} />);
-    expect(await screen.findByText(/Goes back the way it was paid: Till \$20\.00, Card \$30\.00/)).toBeInTheDocument();
+    expect(await screen.findByText(/Goes back the way it was paid: Till \$20, Card \$30/)).toBeInTheDocument();
     expect(screen.queryByLabelText("Refund from")).toBeNull();
     await u.click(screen.getByRole("button", { name: "Return one more Screen protector" }));
     await u.click(screen.getByRole("button", { name: /Return and refund/ }));

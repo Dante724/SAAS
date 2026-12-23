@@ -25,7 +25,7 @@ function Row({ w, children }: { w: Walkin; children: React.ReactNode }) {
   const reading = w.reading != null ? `${Number(w.reading).toLocaleString()} ${READING[w.reading_kind || ""] || ""}`.trim() : "";
   return (
     <div className="flex flex-wrap items-center gap-3 px-4 py-3 border-t border-slate-100 first:border-t-0">
-      <span className="w-9 text-sm font-bold text-ink-primary tabular-nums">{w.kind === "key_drop" ? <M n="key" c="text-base text-ink-tertiary" /> : `#${w.queue_no}`}</span>
+      <span className="w-9 text-sm font-semibold text-ink-primary tabular-nums">{w.kind === "key_drop" ? <M n="key" c="text-base text-ink-tertiary" /> : `#${w.queue_no}`}</span>
       <div className="min-w-0 flex-1">
         <div className="text-xs font-semibold text-ink-primary flex items-center gap-1.5">
           {w.name}
@@ -102,7 +102,7 @@ export default function WalkinsView() {
       {!q && <div className="text-xs text-ink-tertiary">Loading…</div>}
       {q && (<>
         <section className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
-          <div className="px-4 py-2.5 text-xs font-bold text-ink-primary border-b border-slate-100">Waiting <span className="font-normal text-ink-tertiary">· {q.waiting.length}</span></div>
+          <div className="px-4 py-2.5 text-xs font-semibold text-ink-primary border-b border-slate-100">Waiting <span className="font-normal text-ink-tertiary">· {q.waiting.length}</span></div>
           {q.waiting.length === 0 && <p className="px-4 py-4 text-xs text-ink-tertiary">Nobody waiting. Customers check in by scanning the QR at the door.</p>}
           {q.waiting.map((w, i) => (
             <Row key={w.id} w={w}>
@@ -114,7 +114,7 @@ export default function WalkinsView() {
 
         {q.called.length > 0 && (
           <section className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
-            <div className="px-4 py-2.5 text-xs font-bold text-ink-primary border-b border-slate-100">Being served</div>
+            <div className="px-4 py-2.5 text-xs font-semibold text-ink-primary border-b border-slate-100">Being served</div>
             {q.called.map((w) => (
               <Row key={w.id} w={w}>
                 <button className={btn} disabled={busy === w.id} onClick={() => noShow(w)}>No-show</button>
@@ -126,7 +126,7 @@ export default function WalkinsView() {
 
         {q.key_drops.length > 0 && (
           <section className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
-            <div className="px-4 py-2.5 text-xs font-bold text-ink-primary border-b border-slate-100">Overnight drop-offs <span className="font-normal text-ink-tertiary">· {q.key_drops.length}</span></div>
+            <div className="px-4 py-2.5 text-xs font-semibold text-ink-primary border-b border-slate-100">Overnight drop-offs <span className="font-normal text-ink-tertiary">· {q.key_drops.length}</span></div>
             {q.key_drops.map((w) => (
               <Row key={w.id} w={w}>
                 {canConvert && <button className={primary} disabled={busy === w.id} onClick={() => convert(w)}>Create work order</button>}

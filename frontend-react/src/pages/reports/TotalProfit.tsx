@@ -85,7 +85,7 @@ export default function TotalProfit({ locs }: { locs: { id: string; name: string
   return (
     <div className="space-y-4">
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm p-3.5 flex items-center gap-2 flex-wrap text-xs">
-        <h3 className="text-sm font-bold text-ink-primary mr-auto">Total profit</h3>
+        <h3 className="text-sm font-semibold text-ink-primary mr-auto">Total profit</h3>
         {locs.length > 1 && (
           <TeklySelect aria-label="Location" value={locId} onChange={(e) => setLocId(e.target.value)} className="glass-input px-2.5 py-1.5 rounded-lg">
             <option value="">All locations</option>
@@ -99,7 +99,7 @@ export default function TotalProfit({ locs }: { locs: { id: string; name: string
         <DateField mode="date" value={from} onChange={setFrom} className="w-36" />
         <span className="text-ink-tertiary">→</span>
         <DateField mode="date" value={to} onChange={setTo} className="w-36" />
-        <button onClick={() => load()} className="px-3 py-1.5 rounded-lg bg-primary text-white text-xs font-bold shadow-clay-sm hover:brightness-110">Show</button>
+        <button onClick={() => load()} className="px-3 py-1.5 rounded-lg bg-primary text-white text-xs font-semibold shadow-clay-sm hover:brightness-110">Show</button>
         {/* the CSV route also checks this permission */}
         {can("can_export_sales") && (
           <button type="button" onClick={exportCsv}
@@ -115,7 +115,7 @@ export default function TotalProfit({ locs }: { locs: { id: string; name: string
           <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card p-4 flex flex-wrap items-end gap-x-8 gap-y-3">
             {/* A role that can't see costs gets no profit figures at all (like Orderry), just sales. */}
             {!costsHidden && <div>
-              <p className="text-xs font-bold text-ink-tertiary">Profit for the period</p>
+              <p className="text-xs font-semibold text-ink-tertiary">Profit for the period</p>
               <p data-testid="profit-total" className={`text-3xl font-bold tabular-nums ${(n(rep.totals.profit) ?? 0) < 0 ? "text-rose-600" : "text-ink-primary"}`}>
                 {money(rep.totals.profit)}
               </p>
@@ -142,10 +142,10 @@ export default function TotalProfit({ locs }: { locs: { id: string; name: string
                   className="text-left bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm p-3.5 hover:border-primary/40 hover:shadow-clay-card transition-colors">
                   <div className="flex items-center gap-2">
                     <M n={c.icon} c="text-base text-primary" />
-                    <span className="text-xs font-bold text-ink-primary">{c.title}</span>
+                    <span className="text-xs font-semibold text-ink-primary">{c.title}</span>
                     {c.key !== "other" && <span className="ml-auto text-xs text-ink-tertiary">{b.count}</span>}
                   </div>
-                  <p data-testid="card-amount" className={`mt-2 text-xl font-bold tabular-nums ${(costsHidden ? b.revenue : b.profit ?? 0) < 0 ? "text-rose-600" : "text-ink-primary"}`}>{costsHidden ? money(b.revenue) : money(b.profit)}</p>
+                  <p data-testid="card-amount" className={`mt-2 text-xl font-semibold tabular-nums ${(costsHidden ? b.revenue : b.profit ?? 0) < 0 ? "text-rose-600" : "text-ink-primary"}`}>{costsHidden ? money(b.revenue) : money(b.profit)}</p>
                   <p className="text-xs text-ink-tertiary">{costsHidden ? "Sales" : `Profit on ${money(b.revenue)} of sales`}</p>
                   {!costsHidden && pb && <div className="mt-1.5"><TrendChip cur={n(b.profit)} prev={n(pb.profit)} /></div>}
                   <p className="mt-1.5 text-xs text-ink-tertiary">{c.hint}</p>
@@ -157,7 +157,7 @@ export default function TotalProfit({ locs }: { locs: { id: string; name: string
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
             {([["By location", rep.by_location, "location_id"], ["By technician", rep.by_technician, "employee_id"]] as const).map(([title, list, key]) => (
               <div key={title} className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm overflow-hidden">
-                <div className="p-3 border-b border-slate-100 text-xs font-bold text-ink-primary">{title}</div>
+                <div className="p-3 border-b border-slate-100 text-xs font-semibold text-ink-primary">{title}</div>
                 <table className="w-full text-left text-xs">
                   <thead><tr className={theadRowClass}>
                     <th className="py-2 px-3">Name</th><th className="py-2 px-3 text-right">Jobs (incl. dropped) · Sales</th>
@@ -171,7 +171,7 @@ export default function TotalProfit({ locs }: { locs: { id: string; name: string
                         <td className="py-2 px-3 font-semibold text-ink-primary">{key === "employee_id" && !g.employee_id ? "Nobody assigned" : g.name}</td>
                         <td className="py-2 px-3 text-right tabular-nums">{g.jobs + g.dropped} · {g.sales}</td>
                         <td className="py-2 px-3 text-right tabular-nums">{money(g.revenue)}</td>
-                        {!costsHidden && <td className={`py-2 px-3 text-right tabular-nums font-bold ${(g.profit ?? 0) < 0 ? "text-rose-600" : "text-ink-primary"}`}>{money(g.profit)}</td>}
+                        {!costsHidden && <td className={`py-2 px-3 text-right tabular-nums font-semibold ${(g.profit ?? 0) < 0 ? "text-rose-600" : "text-ink-primary"}`}>{money(g.profit)}</td>}
                       </tr>
                     ))}
                   </tbody>
@@ -183,7 +183,7 @@ export default function TotalProfit({ locs }: { locs: { id: string; name: string
           {drill && (
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
               <div className="p-3 border-b border-slate-100 flex items-center gap-2">
-                <span className="text-xs font-bold text-ink-primary">{drill.title}</span>
+                <span className="text-xs font-semibold text-ink-primary">{drill.title}</span>
                 <span className="text-xs text-ink-tertiary">{shown.length} {shown.length === 1 ? "entry" : "entries"}</span>
                 <button type="button" onClick={() => setDrill(null)} className="ml-auto text-xs font-semibold text-ink-secondary hover:text-primary">Close</button>
               </div>
@@ -215,7 +215,7 @@ export default function TotalProfit({ locs }: { locs: { id: string; name: string
                         {!costsHidden && <td className="py-2 px-3 text-right tabular-nums">{money(r.cogs)}</td>}
                         <td className="py-2 px-3 text-right tabular-nums">{money(r.labour_cost)}</td>
                         <td className="py-2 px-3 text-right tabular-nums">{money(r.commission)}</td>
-                        {!costsHidden && <td className={`py-2 px-3 text-right tabular-nums whitespace-nowrap font-bold ${(r.profit ?? 0) < 0 ? "text-rose-600" : "text-ink-primary"}`}>{money(r.profit)}</td>}
+                        {!costsHidden && <td className={`py-2 px-3 text-right tabular-nums whitespace-nowrap font-semibold ${(r.profit ?? 0) < 0 ? "text-rose-600" : "text-ink-primary"}`}>{money(r.profit)}</td>}
                       </tr>
                     ))}
                   </tbody>

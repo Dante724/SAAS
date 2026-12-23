@@ -346,7 +346,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
                     <IdentifyHint value={idState[primaryId.kind][0]} kind={primaryId.kind} clientId={client?.id} usingId={deviceId}
                       onUse={pickExisting} onUndo={() => setDeviceId(null)} />
                     <div className="space-y-1">
-                      <label htmlFor="intake-passcode" className="block text-xs font-bold text-ink-tertiary">Device passcode <span className="font-normal">(optional)</span></label>
+                      <label htmlFor="intake-passcode" className="block text-xs font-semibold text-ink-tertiary">Device passcode <span className="font-normal">(optional)</span></label>
                       <div className="flex items-center space-x-1.5">
                         <input id="intake-passcode" type={showPass ? "text" : "password"} autoComplete="off" value={passcode} onChange={(e) => setPasscode(e.target.value)}
                           className="glass-input font-mono block w-full py-2 px-3 text-xs font-semibold text-ink-primary rounded-lg" placeholder="So the technician can test it" />
@@ -365,7 +365,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
                 ) : (
                   <div className="rounded-xl bg-slate-50/70 border border-slate-200/80 p-4 space-y-3">
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold text-ink-tertiary">More {term.asset.toLowerCase()} details</span>
+                      <span className="text-xs font-semibold text-ink-tertiary">More {term.asset.toLowerCase()} details</span>
                       <button type="button" onClick={() => setMoreOpen(false)} className="text-xs font-semibold text-ink-tertiary hover:text-ink-primary">Hide</button>
                     </div>
                     <div className="grid grid-cols-2 gap-3">
@@ -459,7 +459,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
         <nav className="px-7 pb-4 bg-white border-b border-slate-200/80 flex items-center justify-between text-xs">
           <div className="flex items-center space-x-3 w-full">
             <button type="button" onClick={() => setStep(1)} className="flex items-center space-x-2 cursor-pointer">
-              <span className={`w-6 h-6 rounded-full font-semibold flex items-center justify-center text-xs transition-all ${step === 1 ? "bg-primary text-white" : "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200"}`}>{step === 1 ? "1" : <M n="check" c="text-[13px]" />}</span>
+              <span className={`w-6 h-6 rounded-full font-semibold flex items-center justify-center text-xs transition-all ${step === 1 ? "bg-primary text-white" : "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200"}`}>{step === 1 ? "1" : <M n="check" c="text-sm" />}</span>
               <span className={`font-semibold transition-colors ${step === 1 ? "text-ink-primary" : "text-ink-secondary"}`}>General info</span>
             </button>
             <div className={`flex-1 h-px mx-3 transition-colors ${step === 2 ? "bg-primary/40" : "bg-slate-200"}`} />
@@ -495,9 +495,9 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
           )}
       </>}>
         {/* Body */}
-        <div className="min-h-full bg-slate-50 overflow-x-hidden px-7 py-6 space-y-4">
+        <div className={`min-h-full overflow-x-hidden px-7 py-6 space-y-4 ${step === 1 ? "bg-white" : "bg-slate-50"}`}>
           {step === 1 && (
-            <section className="space-y-4">
+            <section className="flat-sheet">
               <div className={`${sectionCard} p-5`}>
                 <h3 className="mb-3 text-sm font-semibold text-ink-primary">{estimate ? "Estimate" : "Work order"} type</h3>
                 <div className="flex flex-wrap items-center gap-2">
@@ -577,7 +577,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
                 {showConv && docCur && (
                   <div className="pt-2 border-t border-dashed border-slate-200 flex justify-between items-baseline">
                     <span className="text-xs text-ink-tertiary">≈ in {docCur.code} <span className="font-mono">(1 {docCur.code} = {docCur.rate} {base?.code})</span></span>
-                    <span className="text-sm font-bold tabular-nums text-ink-secondary">{docCur.symbol}{conv(total).toFixed(2)}</span>
+                    <span className="text-sm font-semibold tabular-nums text-ink-secondary">{money(conv(total), docCur.symbol)}</span>
                   </div>
                 )}
               </div>

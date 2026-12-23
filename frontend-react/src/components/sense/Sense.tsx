@@ -613,7 +613,7 @@ export function AgentDraftsCard() {
     <section aria-label="Messages waiting for your OK" className="rounded-2xl bg-white border border-slate-200/80 shadow-clay-sm p-4 space-y-2.5">
       <div className="flex items-center gap-2">
         <h3 className="text-sm font-semibold text-ink-primary flex items-center gap-1.5"><Spark /> Messages waiting for your OK</h3>
-        <span className="text-xs font-bold bg-blue-50 text-primary rounded-full px-1.5 py-0.5 leading-none">{items.length}</span>
+        <span className="text-xs font-semibold bg-blue-50 text-primary rounded-full px-1.5 py-0.5 leading-none">{items.length}</span>
         <div className="ml-auto flex gap-1.5">
           <button disabled={busy} onClick={() => act("approve", items.map((d) => d.id))} className="rounded-lg bg-primary px-2.5 py-1 text-xs font-semibold text-white disabled:opacity-50">Send all</button>
           <button disabled={busy} onClick={() => act("discard", items.map((d) => d.id))} className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-ink-secondary disabled:opacity-50">Discard all</button>

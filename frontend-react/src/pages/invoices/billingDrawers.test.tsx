@@ -48,7 +48,7 @@ describe("RecordPaymentDrawer", () => {
     expect((amount as HTMLInputElement).value).toBe("60");          // defaults to the balance due
     await u.clear(amount); await u.type(amount, "25");
     await screen.findByRole("option", { name: "Front till" });
-    await u.click(screen.getByRole("button", { name: /Record .*25\.00/ }));
+    await u.click(screen.getByRole("button", { name: /Record .*25\b/ }));
     await vi.waitFor(() => expect(onPaid).toHaveBeenCalled());
     expect(posted("/finance/invoices/i1/pay")[0].body).toMatchObject({ amount: 25, method: "cash", account_id: "a1", overpay: null, paid_at: null });
   });
@@ -142,7 +142,7 @@ describe("CreditNoteDrawer", () => {
     const price = screen.getByLabelText("Line 1 unit price");
     await u.clear(price); await u.type(price, "20");
     await u.type(screen.getByLabelText("Reason"), "Cracked bezel");
-    await u.click(screen.getByRole("button", { name: /Issue .*20\.00/ }));
+    await u.click(screen.getByRole("button", { name: /Issue .*20\b/ }));
     await screen.findByText("Credit note CN-00001");
     const body = posted("/finance/credit-notes")[0].body;
     expect(body).toMatchObject({ invoice_id: "i1", client_id: null, reason: "Cracked bezel" });
@@ -177,8 +177,8 @@ describe("InvoiceDrawer", () => {
     routes["PATCH /api/finance/invoices/i1"] = (b) => inv({ display_mode: b.display_mode });
     render(<InvoiceDrawer id="i1" onClose={() => {}} onChanged={() => {}} />);
     const block = await screen.findByRole("region", { name: "Balance due" });
-    expect(within(block).getByText(/50\.00/)).toBeTruthy();
-    expect(within(block).getByText(/10\.00/)).toBeTruthy();
+    expect(within(block).getByText(/50\b/)).toBeTruthy();
+    expect(within(block).getByText(/10\b/)).toBeTruthy();
     expect(screen.getByText("CN-00001")).toBeTruthy();
     await u.click(screen.getByRole("radio", { name: "One line" }));
     expect(posted("/finance/invoices/i1")[0].body).toEqual({ display_mode: "one_line" });
@@ -194,8 +194,8 @@ describe("InvoiceDrawer", () => {
     const statement = await screen.findByRole("list", { name: "Statement" });
     const rows = [...statement.querySelectorAll("[data-row]")].map((r) => r.getAttribute("data-row"));
     expect(rows).toEqual(["total", "payment", "credit", "balance"]);
-    expect(statement.querySelector('[data-row="payment"]')!.textContent).toMatch(/−\s*\$?40\.00/);
-    expect(statement.querySelector('[data-row="credit"]')!.textContent).toMatch(/−\s*\$?10\.00/);
+    expect(statement.querySelector('[data-row="payment"]')!.textContent).toMatch(/−\s*\$?40\b/);
+    expect(statement.querySelector('[data-row="credit"]')!.textContent).toMatch(/−\s*\$?10\b/);
   });
 
   it("keeps Balance due in ink until the due date has passed, then shows it red with the days late", async () => {

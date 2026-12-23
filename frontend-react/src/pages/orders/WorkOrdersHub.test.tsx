@@ -43,6 +43,12 @@ describe("WorkOrdersHub selection", () => {
     expect(screen.queryByRole("region", { name: "Selected work orders" })).toBeNull();
   });
 
+  it("has no Waiting to start tile: the New chip already says it (design audit 22 Dec 2026)", async () => {
+    render(<MemoryRouter><WorkOrdersHub /></MemoryRouter>);
+    await screen.findByText("Open jobs");
+    expect(screen.queryByText("Waiting to start")).toBeNull();
+  });
+
   it("shows status chips as a label with a quiet count", async () => {
     render(<MemoryRouter><WorkOrdersHub /></MemoryRouter>);
     const all = await screen.findByRole("button", { name: "All 2" });

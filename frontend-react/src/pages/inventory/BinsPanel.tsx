@@ -70,14 +70,14 @@ export default function BinsPanel() {
   const fld = "bg-white border border-slate-200 rounded-lg text-sm px-3 py-2";
   return (
     <div className="max-w-5xl space-y-4">
-      <div><h3 className="text-sm font-bold text-ink-primary">Storage bins</h3><p className="text-xs text-ink-tertiary">Give every product an address inside a location. Stock received without a bin goes to the location's default bin. Print a label for each shelf and scan it when you count, move or receive stock.</p></div>
+      <div><h3 className="text-sm font-semibold text-ink-primary">Storage bins</h3><p className="text-xs text-ink-tertiary">Give every product an address inside a location. Stock received without a bin goes to the location's default bin. Print a label for each shelf and scan it when you count, move or receive stock.</p></div>
       {err && <div role="alert" className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
 
       <div className="bg-white rounded-2xl border border-slate-200/90 p-3 flex items-end gap-2 flex-wrap">
-        <div><label className="block text-xs font-bold text-ink-tertiary mb-1">Location</label><TeklySelect value={nf.location_id} onChange={(e) => setNf({ ...nf, location_id: e.target.value })} aria-label="Location" className={fld}>{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>
-        <div><label className="block text-xs font-bold text-ink-tertiary mb-1">Bin name</label><input value={nf.name} onChange={(e) => setNf({ ...nf, name: e.target.value })} placeholder="Blank = its code" aria-label="Bin name" className={`${fld} w-36`} /></div>
-        <div><label className="block text-xs font-bold text-ink-tertiary mb-1">Zone</label><input value={nf.zone} onChange={(e) => setNf({ ...nf, zone: e.target.value })} aria-label="Zone" className={`${fld} w-24`} /></div>
-        <div><label className="block text-xs font-bold text-ink-tertiary mb-1">Shelf</label><input value={nf.shelf} onChange={(e) => setNf({ ...nf, shelf: e.target.value })} aria-label="Shelf" className={`${fld} w-24`} /></div>
+        <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Location</label><TeklySelect value={nf.location_id} onChange={(e) => setNf({ ...nf, location_id: e.target.value })} aria-label="Location" className={fld}>{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>
+        <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Bin name</label><input value={nf.name} onChange={(e) => setNf({ ...nf, name: e.target.value })} placeholder="Blank = its code" aria-label="Bin name" className={`${fld} w-36`} /></div>
+        <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Zone</label><input value={nf.zone} onChange={(e) => setNf({ ...nf, zone: e.target.value })} aria-label="Zone" className={`${fld} w-24`} /></div>
+        <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Shelf</label><input value={nf.shelf} onChange={(e) => setNf({ ...nf, shelf: e.target.value })} aria-label="Shelf" className={`${fld} w-24`} /></div>
         <label className="flex items-center gap-1.5 text-xs text-ink-secondary pb-2.5"><input type="checkbox" checked={nf.is_default} onChange={(e) => setNf({ ...nf, is_default: e.target.checked })} />Default bin</label>
         <button onClick={add} disabled={busy} className={buttonClass("primary", "md")}><M n="add" c="text-sm" />Add bin</button>
       </div>
@@ -102,7 +102,7 @@ export default function BinsPanel() {
               <Fragment key={b.id}>
                 <tr id={`bin-${b.id}`} className={open === b.id ? "bg-blue-50/40" : ""}>
                   <td className="py-2.5 pl-4"><input type="checkbox" aria-label={`Select bin ${b.name}`} checked={sel.has(b.id)} onChange={() => { const n = new Set(sel); n.has(b.id) ? n.delete(b.id) : n.add(b.id); setSel(n); }} /></td>
-                  <td className="py-2.5 px-3 font-bold text-ink-primary">
+                  <td className="py-2.5 px-3 font-semibold text-ink-primary">
                     <button onClick={() => toggleOpen(b.id)} className="inline-flex items-center gap-1 hover:text-primary"><M n={open === b.id ? "expand_less" : "expand_more"} c="text-sm text-ink-tertiary" />{b.name}</button>
                     {b.is_default && <Badge tone="success" size="sm" className="ml-2">Default</Badge>}
                   </td>

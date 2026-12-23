@@ -57,7 +57,7 @@ async function cartWithDiscount(u: ReturnType<typeof userEvent.setup>, off: stri
   await u.click(await screen.findByText("Phone case"));
   const discount = screen.getByLabelText(/Discount/);
   await u.clear(discount); await u.type(discount, off);
-  await waitFor(() => expect(charge()).toHaveTextContent(`Charge $${(100 - Number(off)).toFixed(2)}`));
+  await waitFor(() => expect(charge()).toHaveTextContent(`Charge $${100 - Number(off)}`));
 }
 
 async function approveInDialog() {

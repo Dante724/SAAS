@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { money } from "../orders/types";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
 import { M } from "../../components/Shell";
@@ -102,7 +103,7 @@ export function PricingPage({ types, currency, onAdd, onEdit, onDelete, tiers }:
   );
 
   return (
-    <div className="max-w-3xl space-y-5">
+    <div className="space-y-5">
       <div>
         <h2 className="text-base font-semibold text-ink-primary">Pricing</h2>
         <p className="text-xs text-ink-tertiary">How parts are priced from their cost, and the guardrails that stop a job from losing money.</p>
@@ -114,21 +115,24 @@ export function PricingPage({ types, currency, onAdd, onEdit, onDelete, tiers }:
         {types == null ? <div className="text-xs text-ink-tertiary">Loading…</div> : list.length === 0 ? (
           <div className="rounded-xl border border-dashed border-slate-300 p-5 text-center text-xs text-ink-tertiary">No price levels yet. Parts sell at the price you set on each one.</div>
         ) : (
-          <div className="grid sm:grid-cols-2 gap-2.5">
+          // Price levels are rows in one list, not boxes inside the card (design audit 22 Dec 2026).
+          <div className="rounded-xl border border-slate-200 divide-y divide-slate-100">
             {list.map((t) => {
               const mk = Number(t.markup_pct ?? t.percent ?? t.value) || 0;
               return (
-                <div key={t.id} {...clickable(() => onEdit(t))} className="group relative rounded-xl border border-slate-200 p-3.5 cursor-pointer hover:border-slate-300 hover:bg-slate-50/60">
-                  <div className="flex items-center gap-2">
+                <div key={t.id} {...clickable(() => onEdit(t))} className="group relative flex flex-wrap items-center gap-x-4 gap-y-1 px-3.5 py-3 cursor-pointer hover:bg-slate-50/60">
+                  <div className="flex items-center gap-2 min-w-0">
                     <span className="text-sm font-medium text-ink-primary truncate">{t.name}</span>
                     {t.is_default && <span className="text-xs font-semibold px-1.5 py-0.5 rounded-md bg-primary/10 text-primary">Default</span>}
-                    <button aria-label={`Delete ${t.name}`} onClick={(e) => { e.stopPropagation(); onDelete(t); }}
-                      className="ml-auto w-6 h-6 rounded-md grid place-items-center text-ink-tertiary hover:bg-rose-50 hover:text-rose-600 opacity-0 group-hover:opacity-100 focus:opacity-100"><M n="close" c="text-sm" /></button>
                   </div>
-                  <div className="text-xl font-semibold text-ink-primary mt-1">+{mk}%</div>
-                  <div className="text-xs text-ink-tertiary">{cur}100 cost sells for {cur}{(100 * (1 + mk / 100)).toFixed(2)} · {pct(mk).toFixed(0)}% margin</div>
+                  <div className="text-xs text-ink-tertiary">{money(100, cur)} cost sells for {money(100 * (1 + mk / 100), cur)} · {pct(mk).toFixed(0)}% margin</div>
+                  <div className="ml-auto flex items-center gap-2">
+                    <span className="text-sm font-semibold text-ink-primary tabular-nums">+{mk}%</span>
+                    <button aria-label={`Delete ${t.name}`} onClick={(e) => { e.stopPropagation(); onDelete(t); }}
+                      className="w-6 h-6 rounded-md grid place-items-center text-ink-tertiary hover:bg-rose-50 hover:text-rose-600 opacity-0 group-hover:opacity-100 focus:opacity-100"><M n="close" c="text-sm" /></button>
+                  </div>
                   {(t.location_scope && t.location_scope !== "all") || t.starts_at || t.ends_at ? (
-                    <div className="flex gap-1 mt-2">
+                    <div className="flex gap-1 basis-full">
                       {t.location_scope && t.location_scope !== "all" && <span className="text-xs px-1.5 py-0.5 rounded-md bg-slate-100 text-ink-secondary">Some locations</span>}
                       {(t.starts_at || t.ends_at) && <span className="text-xs px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-700">Limited dates</span>}
                     </div>
@@ -154,7 +158,7 @@ export function PricingPage({ types, currency, onAdd, onEdit, onDelete, tiers }:
               return (
                 <div key={t.id} className="flex items-center gap-3 px-3 py-2 text-sm">
                   <span className="text-ink-secondary flex-1 truncate">{t.name}</span>
-                  <span className="font-semibold text-ink-primary">{cur}{(c * (1 + mk / 100)).toFixed(2)}</span>
+                  <span className="font-semibold text-ink-primary">{money(c * (1 + mk / 100), cur)}</span>
                   <span className={`w-24 text-right text-xs ${low ? "text-rose-600 font-semibold" : "text-ink-tertiary"}`}>{m.toFixed(0)}% margin{low ? " ⚠" : ""}</span>
                 </div>
               );
@@ -252,7 +256,7 @@ export function InventoryPage({ warehouses, currency, onAdd, onEdit, onDelete }:
   );
 
   return (
-    <div className="max-w-3xl space-y-5">
+    <div className="space-y-5">
       <div>
         <h2 className="text-base font-semibold text-ink-primary">Inventory</h2>
         <p className="text-xs text-ink-tertiary">Where parts and customers' items are kept, and how stock is tracked.</p>

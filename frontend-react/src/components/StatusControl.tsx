@@ -146,7 +146,7 @@ export default function StatusControl({
         <span className="flex items-center gap-2 min-w-0">
           <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ background: s.color || DEFAULT_COLOR }} />
           <span className="text-xs font-semibold text-ink-primary truncate">{s.name}</span>
-          {recommended && <span className="text-xs font-bold" style={{ color: hueText(s.color || DEFAULT_COLOR) }}>next</span>}
+          {recommended && <span className="text-xs font-semibold" style={{ color: hueText(s.color || DEFAULT_COLOR) }}>next</span>}
         </span>
         {h && <span className="text-xs text-ink-tertiary whitespace-nowrap flex-shrink-0">{h}</span>}
       </button>
@@ -184,7 +184,7 @@ export default function StatusControl({
             {showNext && nextRec && <Row s={nextRec} recommended />}
             {grouped.map(({ g, items }) => (
               <div key={g}>
-                <p className="text-xs font-bold text-ink-tertiary px-2.5 pt-2 pb-0.5">{GROUP_LABEL[g]}</p>
+                <p className="text-xs font-semibold text-ink-tertiary px-2.5 pt-2 pb-0.5">{GROUP_LABEL[g]}</p>
                 {items.map((s) => <Row key={s.id} s={s} />)}
               </div>
             ))}

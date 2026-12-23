@@ -276,7 +276,7 @@ export default function ChatsHub() {
                     <Avatar name={nameOf(t)} size={36} />
                     <div className="flex-1 min-w-0">
                       <div className="flex items-baseline justify-between gap-2">
-                        <span className={`text-[13px] text-ink-primary truncate ${waiting ? "font-semibold" : "font-medium"}`}>{nameOf(t)}</span>
+                        <span className={`text-sm text-ink-primary truncate ${waiting ? "font-semibold" : "font-medium"}`}>{nameOf(t)}</span>
                         <span className="text-xs text-ink-tertiary tabular-nums flex-shrink-0">{fmt(t.last_message_at)}</span>
                       </div>
                       <div className="flex items-center gap-2 mt-0.5">
@@ -364,7 +364,7 @@ export default function ChatsHub() {
                   const out = m.direction === "out" || m.direction === "outbound";
                   return (
                     <div key={m.id} className={`flex flex-col max-w-[85%] md:max-w-[70%] ${out ? "ml-auto items-end" : "items-start"}`}>
-                      <div className={`px-3 py-2 rounded-2xl text-[13px] leading-relaxed ${out ? "bg-primary text-white rounded-br-md" : "bg-white border border-slate-200 text-ink-primary rounded-bl-md shadow-2xs"}`}>{m.body}</div>
+                      <div className={`px-3 py-2 rounded-2xl text-sm leading-relaxed ${out ? "bg-primary text-white rounded-br-md" : "bg-white border border-slate-200 text-ink-primary rounded-bl-md shadow-2xs"}`}>{m.body}</div>
                       <span className={`text-xs mt-1 tabular-nums ${m.status === "not_delivered" ? "text-rose-600" : "text-ink-tertiary"}`}>{fmt(m.created_at)}{m.status ? ` · ${msgStatus(m.status, sel.channel)}` : ""}</span>
                     </div>
                   );

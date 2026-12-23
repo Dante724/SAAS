@@ -70,7 +70,7 @@ export function TeamPage({ team, roles, invites, rules, catalog, payLabel, onEdi
     : tab === "roles" ? { label: "New role", icon: "add", on: onNewRole } : { label: "New rule", icon: "add", on: onNewRule };
 
   return (
-    <div className="max-w-3xl space-y-4">
+    <div className="space-y-4">
       <div>
         <h2 className="text-base font-semibold text-ink-primary">Your team</h2>
         <p className="text-xs text-ink-tertiary">Who works here, what they can do, and how commission is paid.</p>

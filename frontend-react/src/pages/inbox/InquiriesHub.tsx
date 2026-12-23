@@ -44,7 +44,7 @@ export function TypesManager({ types, onClose, onChanged }: { types: LeadType[];
           <div className="flex-1"><label htmlFor="type-name" className="block font-semibold text-ink-secondary mb-1">New type</label><input id="type-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Repair" className="glass-input w-full rounded-xl px-3 py-2 text-sm" /></div>
           <div className="w-28"><label htmlFor="type-mins" className="block font-semibold text-ink-secondary mb-1">Respond within (min)</label><input id="type-mins" type="number" min={1} value={mins} onChange={(e) => setMins(e.target.value)} className="glass-input w-full rounded-xl px-3 py-2 text-sm font-mono" /></div>
           <button disabled={!name.trim()} onClick={() => act(async () => { await api.post("/leads/types", { name: name.trim(), sla_minutes: Number(mins) || 60 }); setName(""); })}
-            className="h-9 px-4 rounded-xl bg-primary text-white text-xs font-bold disabled:opacity-40">Add</button>
+            className="h-9 px-4 rounded-xl bg-primary text-white text-xs font-semibold disabled:opacity-40">Add</button>
         </div>
         {err && <p role="alert" className="text-rose-600 font-semibold">{err}</p>}
       </div>
@@ -100,7 +100,7 @@ export default function InquiriesHub() {
   const EmptyLeads = () => (
     <EmptyState size="section" icon={<M n="inbox" c="text-lg" />} title="No inquiries yet"
       body="Missed calls show up here on their own. Create a work order from one to start the job."
-      action={<button onClick={() => { setCreate(true); setCreateErr(null); }} className="h-9 px-4 rounded-xl bg-primary text-white text-xs font-bold shadow-clay-sm hover:brightness-110 inline-flex items-center gap-1.5"><M n="add" c="text-sm" />New inquiry</button>} />
+      action={<button onClick={() => { setCreate(true); setCreateErr(null); }} className="h-9 px-4 rounded-xl bg-primary text-white text-xs font-semibold shadow-clay-sm hover:brightness-110 inline-flex items-center gap-1.5"><M n="add" c="text-sm" />New inquiry</button>} />
   );
   const Chips = ({ l }: { l: Lead }) => {
     const s = sla(l); const calls = callsLabel(l);
@@ -114,7 +114,7 @@ export default function InquiriesHub() {
     <Shell title="Inquiries">
       <div className="flex-1 overflow-hidden flex flex-col">
         <div className="px-6 pt-4 pb-2 flex flex-wrap items-center gap-2 flex-shrink-0">
-          <button onClick={() => { setCreate(true); setCreateErr(null); }} className="h-9 px-4 rounded-xl bg-primary text-white text-xs font-bold shadow-clay-sm hover:brightness-110 flex items-center gap-1.5"><M n="add" c="text-sm" />New inquiry</button>
+          <button onClick={() => { setCreate(true); setCreateErr(null); }} className="h-9 px-4 rounded-xl bg-primary text-white text-xs font-semibold shadow-clay-sm hover:brightness-110 flex items-center gap-1.5"><M n="add" c="text-sm" />New inquiry</button>
           <div className="h-9 flex items-center bg-slate-100/90 p-0.5 rounded-xl border border-slate-200/60 text-xs">
             <button onClick={() => setView("board")} aria-pressed={view === "board"} className={`h-full px-2.5 rounded-lg font-semibold flex items-center gap-1.5 ${view === "board" ? "bg-white text-ink-primary shadow-xs" : "text-ink-tertiary hover:text-ink-primary"}`}><M n="view_kanban" c="text-xs" />Pipeline</button>
             <button onClick={() => setView("list")} aria-pressed={view === "list"} className={`h-full px-2.5 rounded-lg font-semibold flex items-center gap-1.5 ${view === "list" ? "bg-white text-ink-primary shadow-xs" : "text-ink-tertiary hover:text-ink-primary"}`}><M n="table_rows" c="text-xs" />List</button>
@@ -136,13 +136,13 @@ export default function InquiriesHub() {
                   {cols && allLeads.length === 0 && <tr><td colSpan={7} className="p-0"><EmptyLeads /></td></tr>}
                   {pageLeads.map((l) => (
                     <tr key={l.id} {...clickableRow(() => setSel(l))} className="hover:bg-blue-50/30 cursor-pointer">
-                      <td className="py-3 px-4 font-bold text-ink-primary">{l.name || "Inquiry"}{l.lead_type && <span className="block text-xs font-semibold text-ink-tertiary">{l.lead_type}</span>}</td>
+                      <td className="py-3 px-4 font-semibold text-ink-primary">{l.name || "Inquiry"}{l.lead_type && <span className="block text-xs font-semibold text-ink-tertiary">{l.lead_type}</span>}</td>
                       <td className="py-3 px-4"><span className="inline-flex items-center gap-1.5"><M n={SRC_ICON[l.source || "other"] || "help"} c="text-xs text-primary" />{channelLabel(l.source)}</span></td>
                       <td className="py-3 px-4">{deviceLine(l) || "—"}</td>
                       <td className="py-3 px-4 text-ink-tertiary truncate max-w-[240px]">{l.inquiry || "—"}</td>
                       <td className="py-3 px-4"><Badge tone={l.status === "won" ? "success" : l.status === "lost" ? "neutral" : l.status === "in_progress" ? "warning" : "info"} size="sm">{STATUS_LABEL[l.status || "new"] || "New"}</Badge></td>
                       <td className="py-3 px-4"><div className="flex items-center gap-1"><Chips l={l} />{!sla(l) && !callsLabel(l) && "—"}</div></td>
-                      <td className="py-3 px-4">{l.converted_order_number ? <span className="text-primary font-bold">{l.converted_order_number}</span> : "—"}</td>
+                      <td className="py-3 px-4">{l.converted_order_number ? <span className="text-primary font-semibold">{l.converted_order_number}</span> : "—"}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -160,7 +160,7 @@ export default function InquiriesHub() {
               <div key={c.key} className="w-[80vw] sm:w-72 flex-shrink-0 flex flex-col">
                 <div className="flex items-center gap-2 px-1 pb-2">
                   <span className={`w-2 h-2 rounded-full ${COL_ACCENT[c.key] || "bg-slate-400"}`} />
-                  <span className="text-xs font-bold text-ink-primary ">{c.label}</span>
+                  <span className="text-xs font-semibold text-ink-primary ">{c.label}</span>
                   <Badge size="sm">{c.cards.length}</Badge>
                 </div>
                 <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
@@ -168,14 +168,14 @@ export default function InquiriesHub() {
                   {c.cards.map((l) => (
                     <button key={l.id} onClick={() => setSel(l)} className="w-full text-left bg-white rounded-xl border border-slate-200/90 shadow-clay-sm p-3 hover:border-primary/50 hover:-translate-y-0.5 transition-all">
                       <div className="flex items-center gap-2 mb-1.5">
-                        <span className="text-xs font-bold text-ink-primary truncate flex-1">{l.name || "Inquiry"}</span>
+                        <span className="text-xs font-semibold text-ink-primary truncate flex-1">{l.name || "Inquiry"}</span>
                         <Chips l={l} />
                       </div>
                       {(l.lead_type || deviceLine(l)) && <p className="text-xs font-semibold text-ink-secondary truncate">{[l.lead_type, deviceLine(l)].filter(Boolean).join(" · ")}</p>}
                       {l.inquiry && <p className="text-xs text-ink-secondary line-clamp-2">{l.inquiry}</p>}
                       <div className="flex items-center justify-between mt-2 text-xs text-ink-tertiary">
                         <span>{channelLabel(l.source)}</span>
-                        {l.converted_order_number ? <span className="text-primary font-bold">{l.converted_order_number}</span> : <span>{fmt(l.created_at)}</span>}
+                        {l.converted_order_number ? <span className="text-primary font-semibold">{l.converted_order_number}</span> : <span>{fmt(l.created_at)}</span>}
                       </div>
                     </button>
                   ))}

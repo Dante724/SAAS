@@ -125,7 +125,7 @@ export default function InvoicesHub() {
                         <span className="ml-auto text-xs text-ink-tertiary whitespace-nowrap">{fmtDate(i.issued_at || i.created_at)}</span>
                       </span>
                       <span className="flex items-baseline gap-2">
-                        <span className="text-[13px] font-semibold text-ink-primary truncate">{i.client_name || "Walk-in"}</span>
+                        <span className="text-sm font-semibold text-ink-primary truncate">{i.client_name || "Walk-in"}</span>
                         <span className="ml-auto tabular-nums font-semibold text-ink-primary text-sm">{cash(i.total)}</span>
                       </span>
                       <span className="flex items-baseline gap-2 text-xs">

@@ -85,7 +85,7 @@ export default function MarketingReport({ locs }: { locs: { id: string; name: st
       {rep && (
         <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
           <div className="p-3.5 border-b border-slate-100 flex items-baseline justify-between gap-3">
-            <h3 className="text-sm font-bold text-ink-primary">Where your paying customers came from</h3>
+            <h3 className="text-sm font-semibold text-ink-primary">Where your paying customers came from</h3>
             <p className="text-xs text-ink-tertiary">Jobs finished in the period, as in Job profitability</p>
           </div>
           <table className="w-full text-left border-collapse text-xs">
@@ -114,7 +114,7 @@ export default function MarketingReport({ locs }: { locs: { id: string; name: st
               })}
             </tbody>
             {rep.sources.length > 0 && (
-              <tfoot><tr className="border-t border-slate-200 font-bold text-ink-primary">
+              <tfoot><tr className="border-t border-slate-200 font-semibold text-ink-primary">
                 <td className="py-2.5 px-4">Total</td><td className={num}>{rep.totals.jobs}</td><td className={num}>{money(rep.totals.revenue)}</td>
                 {showProfit && <td className={num}>{profitCell(rep.totals)}</td>}
                 <td className={num}>{money(rep.totals.spend)}</td>

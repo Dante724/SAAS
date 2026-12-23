@@ -74,3 +74,13 @@ describe("pickChartColumns", () => {
     expect(pickChartColumns(["status", "count"], []).valueIdx).toBe(-1);
   });
 });
+
+import { isMoneyColumn } from "./reportConfig";
+describe("money columns in report tables", () => {
+  it("reads money columns by their name, so they show ₹0 not 0", () => {
+    for (const c of ["Total", "Paid", "Order value", "Labor cost", "Labour cost", "Gross pay", "Commission", "Written off", "Job total", "Avg paid / new customer", "Revenue", "Profit"])
+      expect(isMoneyColumn(c)).toBe(true);
+    for (const c of ["Work orders", "Share", "Hours", "Order #", "Customer", "Jobs", "New customers"])
+      expect(isMoneyColumn(c)).toBe(false);
+  });
+});
