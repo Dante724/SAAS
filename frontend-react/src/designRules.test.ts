@@ -64,4 +64,10 @@ describe("design rules", () => {
       "components/permissionText.ts", "components/RequirePermission.tsx",
     ])).toEqual([]);
   });
+
+  // A filter that borrows the full-width text-box style and then asks for w-auto still stretches
+  // across the page (w-full wins), pushing search onto its own line (owner, 22 Dec: Assets ownership).
+  it("never asks a full-width input style to be auto width", () => {
+    expect(offenders(/\binputCls\}\s+w-auto\b|(?<![:\w-])w-full\b[^"`]*(?<![:\w-])w-auto\b/)).toEqual([]);
+  });
 });

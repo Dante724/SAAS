@@ -118,12 +118,11 @@ export default function TimesheetsHub() {
       <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
         {/* controls */}
         <div className="flex flex-wrap items-end gap-3">
-          {/* 38px to line up with the date and employee boxes in this row. */}
-          {mayApprove && <button onClick={approve} className={buttonClass("primary", "md", "!h-[38px]")}>Approve range</button>}
-          <button onClick={() => setAdd(true)} className={buttonClass("secondary", "md", "!h-[38px]")}><M n="add" c="text-sm" />Add entry</button>
+          {mayApprove && <button onClick={approve} className={buttonClass("primary", "md")}>Approve range</button>}
+          <button onClick={() => setAdd(true)} className={buttonClass("secondary", "md")}><M n="add" c="text-sm" />Add entry</button>
           <PrintExportMenu from={from} to={to} onError={flash} />
           <div><label className="block text-xs font-bold text-ink-tertiary mb-1">Employee</label>
-            <TeklySelect value={empId} onChange={(e) => pickEmp(e.target.value)} aria-label="Employee" className="glass-input rounded-lg px-3 py-2 text-sm font-semibold text-ink-primary">{empChoices.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</TeklySelect></div>
+            <TeklySelect value={empId} onChange={(e) => pickEmp(e.target.value)} aria-label="Employee" className="glass-input h-9 rounded-lg px-3 py-0 text-sm font-semibold text-ink-primary">{empChoices.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</TeklySelect></div>
           <div><label className="block text-xs font-bold text-ink-tertiary mb-1">From</label><DateField mode="date" value={from} onChange={setFrom} className="w-40" /></div>
           <div><label className="block text-xs font-bold text-ink-tertiary mb-1">To</label><DateField mode="date" value={to} onChange={setTo} className="w-40" /></div>
         </div>
