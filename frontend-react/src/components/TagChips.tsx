@@ -54,7 +54,7 @@ export default function TagChips({ entityType, entityId, className = "" }:
               style={{ backgroundColor: t.color || "#64748b" }}>
           {t.name}
           {/* Membership tags are added and removed with the plan, not by hand. */}
-          {t.system ? <span className="w-1" /> : <button onClick={() => detach(t.id)} className="w-4 h-4 rounded-full grid place-items-center hover:bg-black/20" title="Remove">×</button>}
+          {t.system ? <span className="w-1" /> : <button onClick={() => detach(t.id)} className="w-4 h-4 rounded-full grid place-items-center hover:bg-slate-800/20" title="Remove">×</button>}
         </span>
       ))}
       <button onClick={() => setOpen((v) => !v)}

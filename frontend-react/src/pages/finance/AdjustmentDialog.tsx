@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import Button from "../../components/Button";
 import { Field, Input, Select } from "../../components/Field";
 import { needsPermission } from "../../components/permissionText";
 import { api, idempotencyKey } from "../../api/client";
-import { dialogLook } from "../../lib/dialog";
+import Dialog from "../../components/Dialog";
 import { currencySymbol } from "../orders/types";
 
 /* Payroll calculation › an open row › "Add bonus or penalty": one manual bonus or penalty for the
@@ -28,10 +28,6 @@ export default function AdjustmentDialog({ employeeId, name, month, mayBonus, ma
   // one key per open dialog makes a retry after a timeout come back as the same entry.
   const busyRef = useRef(false);
   const key = useRef(idempotencyKey());
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k);
-  }, [onClose]);
 
   async function save() {
     if (busyRef.current) return;
@@ -48,14 +44,14 @@ export default function AdjustmentDialog({ employeeId, name, month, mayBonus, ma
     }
   }
 
-  const { overlay, scrim, card, footer } = dialogLook;
   const title = `Add a bonus or penalty for ${name}`;
   const lock = !mayBonus ? NO_BONUS : !mayPenalty ? NO_PENALTY : null;
   return (
-    <div className={overlay}>
-      <div className={scrim} aria-hidden="true" onClick={onClose} />
-      <div className={card} role="dialog" aria-modal="true" aria-labelledby="pay-adjust-title">
-        <h3 id="pay-adjust-title" className="text-sm font-semibold text-ink-primary">{title}</h3>
+    <Dialog size="sm" title={title} onClose={onClose}
+      footer={<>
+        <Button variant="primary" onClick={() => void save()} busy={busy}>{busy ? "Adding…" : kind === "bonus" ? "Add bonus" : "Add penalty"}</Button>
+        <Button onClick={onClose}>Cancel</Button>
+      </>}>
         <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); void save(); }}>
           <Field label="Type" htmlFor="pay-adjust-kind" hint={lock}>
             <Select id="pay-adjust-kind" value={kind} onChange={(e) => setKind(e.target.value as AdjustKind)}>
@@ -74,11 +70,6 @@ export default function AdjustmentDialog({ employeeId, name, month, mayBonus, ma
           <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
         </form>
         {err && <p role="alert" className="rounded-xl text-xs px-3 py-2 border bg-rose-50 border-rose-100 text-rose-700">{err}</p>}
-        <div className={footer}>
-          <Button variant="primary" onClick={() => void save()} busy={busy}>{busy ? "Adding…" : kind === "bonus" ? "Add bonus" : "Add penalty"}</Button>
-          <Button onClick={onClose}>Cancel</Button>
-        </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }

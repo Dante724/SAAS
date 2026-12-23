@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { M } from "../../components/Shell";
+import Drawer from "../../components/Drawer";
 import { api } from "../../api/client";
 import { alertDialog, confirmDialog } from "../../lib/dialog";
 import { loadFailed } from "../../lib/notice";
@@ -196,10 +197,6 @@ export function ChecklistEditor({ tpl, onClose, onSaved }: { tpl: any | null; on
     Promise.all((["work_order", "estimate"] as const).map((rt) => api.get<any>(`/statuses?record_type=${rt}`).then((r) => (r.items || r || []).filter((s: any) => s.active !== false)).catch(() => [])))
       .then(([wo, est]) => setStatuses({ work_order: wo, estimate: est }));
   }, []);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKey); return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
 
   const upStep = (si: number, patch: Partial<Step>) => setSteps((s) => s.map((st, i) => (i === si ? { ...st, ...patch } : st)));
   const upItem = (si: number, ii: number, patch: Partial<Item>) => setSteps((s) => s.map((st, i) => (i !== si ? st : { ...st, items: st.items.map((it, j) => (j === ii ? { ...it, ...patch } : it)) })));
@@ -235,10 +232,8 @@ export function ChecklistEditor({ tpl, onClose, onSaved }: { tpl: any | null; on
   );
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 bg-ink-primary/30" aria-hidden="true" onClick={onClose} />
-      <div role="dialog" aria-label={isEdit ? `Edit ${name}` : "New checklist"} className="relative w-[600px] max-w-full bg-white h-full shadow-clay-drawer flex flex-col border-l border-slate-200/90 animate-[slideIn_.28s_cubic-bezier(.16,1,.3,1)]">
-        <style>{`@keyframes slideIn{from{transform:translateX(100%)}to{transform:translateX(0)}}`}</style>
+    <Drawer size="md" flush label={isEdit ? `Edit ${name}` : "New checklist"} onClose={onClose}
+      header={
         <div className="flex items-center gap-3 px-5 pt-5 pb-3">
           <div className="flex-1 min-w-0">
             <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Checklist name, like Intake check" autoFocus={!isEdit} aria-label="Checklist name"
@@ -247,8 +242,12 @@ export function ChecklistEditor({ tpl, onClose, onSaved }: { tpl: any | null; on
           </div>
           <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-100 grid place-items-center text-ink-tertiary flex-shrink-0"><M n="close" c="text-base" /></button>
         </div>
-
-        <div className="flex-1 overflow-y-auto px-5 pb-6 space-y-5">
+      }
+      footer={<>
+          <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : isEdit ? "Save" : "Create checklist"}</button>
+          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
+      </>}>
+        <div className="px-5 pb-6 space-y-5">
           <div>
             <div className="text-xs font-semibold text-ink-secondary mb-1.5">Use on</div>
             <div className="inline-flex rounded-xl bg-slate-100 p-1">
@@ -340,13 +339,7 @@ export function ChecklistEditor({ tpl, onClose, onSaved }: { tpl: any | null; on
           <button onClick={() => setSteps((s) => [...s, { title: `Step ${s.length + 1}`, items: [blank()] }])}
             className="w-full py-3 rounded-2xl border border-dashed border-slate-300 text-xs font-semibold text-ink-secondary hover:bg-slate-50 hover:border-slate-400 inline-flex items-center justify-center gap-1.5"><M n="add" c="text-sm" />Add step</button>
         </div>
-
-        <div className="px-5 py-4 border-t border-slate-100 flex items-center gap-2">
-          <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : isEdit ? "Save" : "Create checklist"}</button>
-          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
-        </div>
-      </div>
-    </div>
+    </Drawer>
   );
 }
 

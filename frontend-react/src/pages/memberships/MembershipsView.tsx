@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { buttonClass } from "../../components/Button";
 import { M } from "../../components/Shell";
+import Drawer from "../../components/Drawer";
 import { api } from "../../api/client";
 import { useMe } from "../../context/Me";
 import { money } from "../orders/types";
@@ -126,16 +127,23 @@ export function MembershipDrawer({ id, onClose, onChanged }: { id: string; onClo
 
   const btn = buttonClass("secondary", "md");
   return (
-    <div className="fixed inset-0 flex justify-end" style={{ zIndex: 55 }}>
-      <div className="absolute inset-0 bg-ink-primary/35" aria-hidden="true" onClick={onClose} />
-      <div className="relative h-full w-full max-w-[520px] bg-white shadow-clay-drawer flex flex-col border-l border-slate-200/90">
+    <Drawer z={55} size="md" flush label={m?.client || "Membership"} onClose={onClose}
+      header={
         <header className="px-6 py-4 border-b border-slate-200/90 flex items-center gap-2">
           {m && <Avatar name={m.client} size={44} />}
           <div className="min-w-0"><div className="text-base font-semibold text-ink-primary truncate">{m?.client || "Membership"}</div>
             {m && <div className="text-xs text-ink-tertiary">Member since {fmtDate(m.starts_on)}</div>}</div>
           <button aria-label="Close" onClick={onClose} className="ml-auto h-8 w-8 rounded-full grid place-items-center text-ink-tertiary hover:bg-slate-100"><M n="close" c="text-lg" /></button>
         </header>
-        <div className="flex-1 overflow-y-auto bg-canvas p-6 space-y-4">
+      }
+      footer={m && ["scheduled", "active", "paused"].includes(m.status) ? (<>
+            {m.unpaid && can("can_create_payment_links") && <button disabled={busy} onClick={link} className={buttonClass("primary", "md")}>Copy payment link</button>}
+            {canChange && <button disabled={busy} className={btn} onClick={() => act(() => api.post(`/memberships/${m.id}/billing`, { billing: m.billing === "monthly" ? "yearly" : "monthly" }), `Switches to ${m.billing === "monthly" ? "yearly" : "monthly"} from the next payment`)}>
+              Switch to {m.billing === "monthly" ? "yearly" : "monthly"}</button>}
+            {canChange && (!m.renews || m.status === "paused") && <button disabled={busy} className={btn} onClick={() => act(() => api.post(`/memberships/${m.id}/resume`, {}), "Back on")}>Resume</button>}
+            {canChange && m.renews && <button disabled={busy} onClick={() => setAsking(true)} className="ml-auto h-9 px-3.5 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50">Cancel plan</button>}
+      </>) : undefined}>
+        <div className="min-h-full bg-canvas p-6 space-y-4">
           {m && <MemberCard m={m} />}
           {m && (m.paid != null || m.value_given != null) && (
             <PageSummary stats={[
@@ -170,16 +178,6 @@ export function MembershipDrawer({ id, onClose, onChanged }: { id: string; onClo
           )}
           {msg && <p role="status" className="rounded-lg bg-white border border-slate-200 px-3 py-2 text-xs text-ink-secondary">{msg}</p>}
         </div>
-        {m && ["scheduled", "active", "paused"].includes(m.status) && (
-          <footer className="border-t border-slate-200/90 p-4 bg-white flex flex-wrap gap-2">
-            {m.unpaid && can("can_create_payment_links") && <button disabled={busy} onClick={link} className={buttonClass("primary", "md")}>Copy payment link</button>}
-            {canChange && <button disabled={busy} className={btn} onClick={() => act(() => api.post(`/memberships/${m.id}/billing`, { billing: m.billing === "monthly" ? "yearly" : "monthly" }), `Switches to ${m.billing === "monthly" ? "yearly" : "monthly"} from the next payment`)}>
-              Switch to {m.billing === "monthly" ? "yearly" : "monthly"}</button>}
-            {canChange && (!m.renews || m.status === "paused") && <button disabled={busy} className={btn} onClick={() => act(() => api.post(`/memberships/${m.id}/resume`, {}), "Back on")}>Resume</button>}
-            {canChange && m.renews && <button disabled={busy} onClick={() => setAsking(true)} className="ml-auto h-9 px-3.5 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50">Cancel plan</button>}
-          </footer>
-        )}
-      </div>
-    </div>
+    </Drawer>
   );
 }

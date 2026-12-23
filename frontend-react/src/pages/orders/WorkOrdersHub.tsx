@@ -2,6 +2,7 @@ import { askCancelReason, droppedStatus } from "../../lib/cancelReason";
 import { theadRowClass } from "../../components/Table";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
+import Drawer from "../../components/Drawer";
 import { fmtDay } from "../../lib/serverTime";
 import { tint } from "../../lib/tint";
 import PageSummary, { type SummaryStat } from "../../components/PageSummary";
@@ -723,15 +724,8 @@ export default function WorkOrdersHub() {
       {open && <WODrawer key={open.id} order={open} onClose={() => setOpen(null)} onChanged={refetch} />}
       {create && <CreateOrderDrawer isEstimate={create === "estimate"} onClose={() => setCreate(null)} onCreated={refetch} />}
       {archived !== null && (
-        <div className="fixed inset-0 flex justify-end" style={{ zIndex: 50 }}>
-          <div className="absolute inset-0 bg-ink-primary/35" aria-hidden="true" onClick={() => setArchived(null)} />
-          <div className="relative h-full w-full max-w-[560px] bg-white shadow-clay-drawer flex flex-col border-l border-slate-200/90 animate-[slideIn_.3s_cubic-bezier(.16,1,.3,1)]">
-            <style>{`@keyframes slideIn{from{transform:translateX(100%)}to{transform:translateX(0)}}`}</style>
-            <div className="px-6 py-5 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
-              <h3 className="text-base font-bold text-ink-primary">Archived work orders</h3>
-              <button aria-label="Close" onClick={() => setArchived(null)} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button>
-            </div>
-            <div className="flex-1 overflow-y-auto p-4 text-xs">
+        <Drawer title="Archived work orders" label="Archived work orders" onClose={() => setArchived(null)} size="md" z={50} flush>
+            <div className="p-4 text-xs">
               {archived === "loading" && <p className="text-ink-tertiary p-4">Loading…</p>}
               {Array.isArray(archived) && archived.length === 0 && <p className="text-ink-tertiary p-4">No archived work orders.</p>}
               {Array.isArray(archived) && archived.length > 0 && (
@@ -747,8 +741,7 @@ export default function WorkOrdersHub() {
                 </div>
               )}
             </div>
-          </div>
-        </div>
+        </Drawer>
       )}
     </Shell>
   );

@@ -1,6 +1,7 @@
 import NameSuggestInput from "../../components/NameSuggestInput";
 import Tabs from "../../components/Tabs";
 import { buttonClass } from "../../components/Button";
+import Drawer from "../../components/Drawer";
 import { useEffect, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { balanceView } from "../../lib/balance";
@@ -99,11 +100,8 @@ export default function AssetDrawer({ woNum, assetId, onClose, onSaved }: { woNu
   );
 
   return (
-    <div className="fixed inset-0 flex justify-end" style={{ zIndex: 60 }}>
-      <div className="absolute inset-0 bg-ink-primary/30" aria-hidden="true" onClick={onClose} />
-      <div className="relative h-full w-full max-w-[680px] bg-white shadow-clay-drawer flex flex-col border-l border-slate-200/90 animate-[slideIn_.3s_cubic-bezier(.16,1,.3,1)]">
-        <style>{`@keyframes slideIn{from{transform:translateX(100%)}to{transform:translateX(0)}}`}</style>
-        <header className="px-6 pt-4 border-b border-slate-200/90 bg-white">
+    <Drawer label={creating ? `New ${assetNoun(a, term).toLowerCase()}` : title} onClose={onClose} size="md" z={60} flush
+      header={<header className="px-6 pt-4 border-b border-slate-200/90 bg-white">
           <div className="flex items-center gap-2 mb-3">
             <button onClick={onClose} className="flex items-center gap-1.5 text-xs font-semibold text-primary"><M n="arrow_back" c="text-sm" /> {woNum ? `Back to ${woNum}` : "Back"}</button>
             <Badge size="sm">{assetNoun(a, term)}</Badge>
@@ -115,8 +113,13 @@ export default function AssetDrawer({ woNum, assetId, onClose, onSaved }: { woNu
           </div>
           <Tabs look="underline" label="Asset sections" className="border-b-0" value={String(tab)} onChange={(id) => setTab(Number(id))}
             tabs={(creating ? [TABS[0]] : TABS).map((t, i) => ({ id: String(i), label: t }))} />
-        </header>
-        <div className="flex-1 overflow-y-auto p-6 bg-canvas space-y-4">
+        </header>}
+      footer={<>
+          <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : creating ? `Create ${assetNoun(a, term).toLowerCase()}` : "Save"}</button>
+          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
+          {!creating && <button onClick={archive} disabled={busy} className="ml-auto h-9 px-3 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-50">Archive {assetNoun(a, term).toLowerCase()}</button>}
+      </>}>
+        <div className="min-h-full p-6 bg-canvas space-y-4">
           {tab === 0 ? (
             <>
               {/* Memberships: the plan on this boat / vehicle / device (docs/SPEC_memberships.md) */}
@@ -142,7 +145,7 @@ export default function AssetDrawer({ woNum, assetId, onClose, onSaved }: { woNu
                     </div>
                   ) : (
                     <div className="relative">
-                      <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") setPicking(false); }} autoComplete="off" aria-label="Search customers" placeholder="Search customer by name or phone…" className="glass-input rounded-xl px-3 py-2.5 text-sm font-semibold text-ink-primary w-full" />
+                      <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); setPicking(false); } }} autoComplete="off" aria-label="Search customers" placeholder="Search customer by name or phone…" className="glass-input rounded-xl px-3 py-2.5 text-sm font-semibold text-ink-primary w-full" />
                       {(results.length > 0 || q.trim()) && (
                         <div className="absolute z-10 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-clay-drawer p-1.5 max-h-72 overflow-y-auto">
                           {!q.trim() && <div className="px-2.5 pt-1 pb-0.5 text-xs text-ink-tertiary">Recent customers</div>}
@@ -224,13 +227,7 @@ export default function AssetDrawer({ woNum, assetId, onClose, onSaved }: { woNu
                   </div>
           )}
         </div>
-        <footer className="px-6 py-3.5 border-t border-slate-200/90 bg-white flex items-center gap-2">
-          <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : creating ? `Create ${assetNoun(a, term).toLowerCase()}` : "Save"}</button>
-          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
-          {!creating && <button onClick={archive} disabled={busy} className="ml-auto h-9 px-3 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-50">Archive {assetNoun(a, term).toLowerCase()}</button>}
-        </footer>
         {toast && <div className="absolute bottom-16 left-1/2 -translate-x-1/2 bg-ink-primary text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-drawer">{toast}</div>}
-      </div>
-    </div>
+    </Drawer>
   );
 }

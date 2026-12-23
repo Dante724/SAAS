@@ -6,6 +6,7 @@ import { useMe } from "../../context/Me";
 import { useVisibleInterval } from "../../hooks/useVisibleInterval";
 import Shell, { M } from "../../components/Shell";
 import Tabs from "../../components/Tabs";
+import Drawer from "../../components/Drawer";
 import DateField from "../../components/DateField";
 import { api } from "../../api/client";
 import { money } from "../orders/types";
@@ -243,11 +244,8 @@ function ManualEntryDrawer({ employees, defaultEmp, onClose, onDone }: { employe
   const fld = "glass-input rounded-lg px-3 py-2 text-sm w-full";
   const lbl = "block text-xs font-bold text-ink-tertiary  mb-1";
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={onClose} />
-      <div className="relative w-[460px] max-w-full bg-white h-full shadow-drawer flex flex-col">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200"><h2 className="font-bold text-ink-primary">Add time entry</h2><button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button></div>
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+    <Drawer size="sm" title="Add time entry" label="Add time entry" onClose={onClose}
+      footer={<><button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Add entry"}</button><button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button></>}>
           {err && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
           <div><label className={lbl}>Employee</label><TeklySelect value={f.employee_id} onChange={(e) => set("employee_id", e.target.value)} className={fld}>{employees.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</TeklySelect></div>
           <div className="grid grid-cols-2 gap-3">
@@ -259,10 +257,7 @@ function ManualEntryDrawer({ employees, defaultEmp, onClose, onDone }: { employe
           <div><label className={lbl}>Note</label><textarea value={f.note} onChange={(e) => set("note", e.target.value)} rows={2} className={fld} /></div>
           <div><label htmlFor="me-reason" className={lbl}>Why are you adding this?</label><input id="me-reason" value={f.reason} onChange={(e) => set("reason", e.target.value)} maxLength={500} placeholder="e.g. forgot to start the timer" className={fld} />
             <p className="mt-1 text-xs text-ink-tertiary">Time you add for yourself waits for a manager to confirm it.</p></div>
-        </div>
-        <div className="px-5 py-4 border-t border-slate-200 flex justify-start gap-2"><button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Add entry"}</button><button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button></div>
-      </div>
-    </div>
+    </Drawer>
   );
 }
 
@@ -284,11 +279,8 @@ function ScheduleDrawer({ employees, defaultEmp, onClose, onDone }: { employees:
   const fld = "glass-input rounded-lg px-3 py-2 text-sm w-full";
   const lbl = "block text-xs font-bold text-ink-tertiary  mb-1";
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={onClose} />
-      <div className="relative w-[460px] max-w-full bg-white h-full shadow-drawer flex flex-col">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200"><h2 className="font-bold text-ink-primary">Add planned shift</h2><button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button></div>
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+    <Drawer size="sm" title="Add planned shift" label="Add planned shift" onClose={onClose}
+      footer={<><button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Add to schedule"}</button><button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button></>}>
           {err && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
           <div><label className={lbl}>Employee</label><TeklySelect value={f.employee_id} onChange={(e) => set("employee_id", e.target.value)} className={fld}>{employees.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</TeklySelect></div>
           <div className="grid grid-cols-2 gap-3">
@@ -302,9 +294,6 @@ function ScheduleDrawer({ employees, defaultEmp, onClose, onDone }: { employees:
             </div>
           )}
           <div><label className={lbl}>Note</label><input value={f.note} onChange={(e) => set("note", e.target.value)} placeholder="Optional" className={fld} /></div>
-        </div>
-        <div className="px-5 py-4 border-t border-slate-200 flex justify-start gap-2"><button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Add to schedule"}</button><button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button></div>
-      </div>
-    </div>
+    </Drawer>
   );
 }

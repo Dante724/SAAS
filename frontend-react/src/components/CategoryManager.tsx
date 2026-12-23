@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import TeklySelect from "./TeklySelect";
 import { M } from "./Shell";
+import Drawer from "./Drawer";
 import { api } from "../api/client";
 import { confirmDialog, promptDialog } from "../lib/dialog";
 
@@ -46,14 +47,22 @@ export default function CategoryManager({ entity, onClose, onChanged }: {
   }
 
   return (
-    <div className="fixed inset-0 z-[60] flex justify-end">
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={onClose} />
-      <div className="relative w-[460px] max-w-full bg-white h-full shadow-drawer flex flex-col">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
-          <h2 className="font-bold text-ink-primary capitalize">{entity} categories</h2>
-          <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button>
+    <Drawer z={60} size="sm" flush label={`${entity} categories`} title={<span className="capitalize">{entity} categories</span>} onClose={onClose}
+      footer={
+        <div className="w-full space-y-2">
+          <div className="text-xs font-semibold text-ink-tertiary ">Add category</div>
+          <div className="flex items-center gap-2">
+            <input value={nf.name} onChange={(e) => setNf({ ...nf, name: e.target.value })} placeholder="Name" className="glass-input flex-1 px-3 py-2 rounded-lg text-xs" />
+            <TeklySelect value={nf.parent_id} onChange={(e) => setNf({ ...nf, parent_id: e.target.value })} className="text-xs border border-slate-200 rounded-lg px-2 py-2 bg-white max-w-[130px]">
+              <option value="">Top level</option>
+              {flat.map((x) => <option key={x.n.id} value={x.n.id}>{"— ".repeat(x.depth)}{x.n.name}</option>)}
+            </TeklySelect>
+            <button onClick={add} className="px-3 py-2 rounded-lg bg-primary text-white text-xs font-semibold hover:bg-primary-container">Add</button>
+          </div>
+          {entity === "bundle" && <label className="flex items-center gap-2 text-xs font-medium text-ink-secondary"><input type="checkbox" checked={nf.auto_deduct} onChange={(e) => setNf({ ...nf, auto_deduct: e.target.checked })} className="accent-primary" />Auto-deduct component stock (set on create)</label>}
         </div>
-        <div className="flex-1 overflow-y-auto p-5 space-y-1">
+      }>
+      <div className="p-5 space-y-1">
           {err && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2 mb-2">{err}</div>}
           {tree == null && <div className="text-xs text-ink-tertiary">Loading…</div>}
           {tree && flat.length === 0 && <div className="text-xs text-ink-tertiary">No categories yet — add one below.</div>}
@@ -69,20 +78,7 @@ export default function CategoryManager({ entity, onClose, onChanged }: {
               <button aria-label="Delete" onClick={() => del(n)} className="text-ink-tertiary hover:text-rose-600" title="Delete"><M n="delete" c="text-xs" /></button>
             </div>
           ))}
-        </div>
-        <div className="px-5 py-4 border-t border-slate-200 space-y-2">
-          <div className="text-xs font-semibold text-ink-tertiary ">Add category</div>
-          <div className="flex items-center gap-2">
-            <input value={nf.name} onChange={(e) => setNf({ ...nf, name: e.target.value })} placeholder="Name" className="glass-input flex-1 px-3 py-2 rounded-lg text-xs" />
-            <TeklySelect value={nf.parent_id} onChange={(e) => setNf({ ...nf, parent_id: e.target.value })} className="text-xs border border-slate-200 rounded-lg px-2 py-2 bg-white max-w-[130px]">
-              <option value="">Top level</option>
-              {flat.map((x) => <option key={x.n.id} value={x.n.id}>{"— ".repeat(x.depth)}{x.n.name}</option>)}
-            </TeklySelect>
-            <button onClick={add} className="px-3 py-2 rounded-lg bg-primary text-white text-xs font-semibold hover:bg-primary-container">Add</button>
-          </div>
-          {entity === "bundle" && <label className="flex items-center gap-2 text-xs font-medium text-ink-secondary"><input type="checkbox" checked={nf.auto_deduct} onChange={(e) => setNf({ ...nf, auto_deduct: e.target.checked })} className="accent-primary" />Auto-deduct component stock (set on create)</label>}
-        </div>
       </div>
-    </div>
+    </Drawer>
   );
 }

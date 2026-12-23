@@ -3,6 +3,7 @@ import { ArrowLeft, Code, Copy, CheckCircle2, Info, MoreHorizontal, Plus, Printe
 import TeklySelect from "../../components/TeklySelect";
 import Tabs from "../../components/Tabs";
 import { buttonClass } from "../../components/Button";
+import Dialog from "../../components/Dialog";
 import LabelBarcodePicker, { LABEL_DOC_TYPES } from "./LabelBarcodePicker";
 import { M } from "../../components/Shell";
 import { api } from "../../api/client";
@@ -478,10 +479,11 @@ export default function TemplateEditorDrawer({ initial, onClose, reload }: {
       )}
 
       {fixing && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center p-6" role="dialog" aria-modal="true" aria-label="Make this editable visually">
-          <div className="absolute inset-0 bg-ink-primary/40" onClick={() => setFixing(null)} aria-hidden="true" />
-          <div className="relative w-full max-w-2xl max-h-full overflow-y-auto bg-white rounded-2xl border border-slate-200 shadow-clay-drawer p-5 space-y-3">
-            <h2 className="text-sm font-semibold text-ink-primary">Make this template editable in {MODE_NAME[fixing.mode]}</h2>
+        <Dialog z={70} size="lg" label="Make this editable visually" title={<>Make this template editable in {MODE_NAME[fixing.mode]}</>} onClose={() => setFixing(null)}
+          footer={<>
+              <button type="button" onClick={applyFix} className={buttonClass("primary", "md")}>Make editable</button>
+              <button type="button" onClick={() => setFixing(null)} className={buttonClass("secondary", "md")}>Cancel</button>
+          </>}>
             <p className="text-xs text-ink-secondary">These changes rewrite the template so the visual views can hold it. It prints the same. Nothing is saved until you confirm.</p>
             <ol className="space-y-2.5">
               {fixing.fix.changes.map((c, i) => (
@@ -492,27 +494,18 @@ export default function TemplateEditorDrawer({ initial, onClose, reload }: {
                 </li>
               ))}
             </ol>
-            <div className="flex gap-2 pt-1">
-              <button type="button" onClick={applyFix} className={buttonClass("primary", "md")}>Make editable</button>
-              <button type="button" onClick={() => setFixing(null)} className={buttonClass("secondary", "md")}>Cancel</button>
-            </div>
-          </div>
-        </div>
+        </Dialog>
       )}
 
       {leaving && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center p-6" role="dialog" aria-modal="true" aria-label="Unsaved changes">
-          <div className="absolute inset-0 bg-ink-primary/40" onClick={() => setLeaving(null)} aria-hidden="true" />
-          <div className="relative w-full max-w-sm bg-white rounded-2xl border border-slate-200 shadow-clay-drawer p-5 space-y-3">
-            <h2 className="text-sm font-semibold text-ink-primary">Unsaved changes</h2>
-            <p className="text-xs text-ink-secondary">{currentId ? "Your last changes haven't been saved yet." : "This template hasn't been saved yet."}</p>
-            <div className="flex flex-wrap gap-2">
+        <Dialog z={70} size="sm" title="Unsaved changes" onClose={() => setLeaving(null)}
+          footer={<>
               <button type="button" onClick={async () => { const next = leaving; if (await save(false)) { setLeaving(null); next(); } }} className={buttonClass("primary", "md")}>Save and continue</button>
               <button type="button" onClick={() => { const next = leaving; setLeaving(null); next(); }} className={buttonClass("secondary", "md")}>Don't save</button>
               <button type="button" onClick={() => setLeaving(null)} className={buttonClass("ghost", "md")}>Keep editing</button>
-            </div>
-          </div>
-        </div>
+          </>}>
+            <p className="text-xs text-ink-secondary">{currentId ? "Your last changes haven't been saved yet." : "This template hasn't been saved yet."}</p>
+        </Dialog>
       )}
     </div>
   );

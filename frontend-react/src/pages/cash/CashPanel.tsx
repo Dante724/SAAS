@@ -2,6 +2,7 @@ import SkeletonRows from "../../components/SkeletonRows";
 import TeklySelect from "../../components/TeklySelect";
 import { useEffect, useRef, useState } from "react";
 import { M } from "../../components/Shell";
+import Dialog from "../../components/Dialog";
 import { api, idempotencyKey } from "../../api/client";
 import { useMe } from "../../context/Me";
 import NewAccountDrawer, { Account } from "./NewAccountDrawer";
@@ -272,10 +273,8 @@ export default function CashPanel() {
 
       {/* income/expense/transfer modal */}
       {modal && sel && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={() => setModal(null)} />
-          <div className="relative bg-white rounded-2xl shadow-clay-drawer border border-slate-200 w-full max-w-md p-5 space-y-4">
-            <div className="flex items-center justify-between"><h4 className="text-sm font-bold text-ink-primary">{modal === "transfer" ? "Transfer money" : `Record ${modal}`} · {sel.name}</h4><button aria-label="Close" onClick={() => setModal(null)} className="text-ink-tertiary hover:text-ink-primary"><M n="close" c="text-lg" /></button></div>
+        <Dialog size="sm" title={`${modal === "transfer" ? "Transfer money" : `Record ${modal}`} · ${sel.name}`} onClose={() => setModal(null)}
+          footer={<><button onClick={submit} disabled={saving} className={btnPrimary}>{KIND_LABEL[modal]}</button><button onClick={() => setModal(null)} className={btnGhost}>Cancel</button></>}>
             {modal === "transfer" && (
               <div><label className="block text-xs font-bold text-ink-tertiary mb-1">To account</label><TeklySelect value={form.to_account_id} onChange={(e) => setForm({ ...form, to_account_id: e.target.value })} className="glass-input w-full py-2 px-3 text-xs font-semibold rounded-xl">{accounts.filter((a) => a.id !== sel.id).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</TeklySelect></div>
             )}
@@ -284,9 +283,7 @@ export default function CashPanel() {
               <div><label className="block text-xs font-bold text-ink-tertiary mb-1">Category</label><TeklySelect value={form.cash_flow_item_id} onChange={(e) => setForm({ ...form, cash_flow_item_id: e.target.value })} className="glass-input w-full py-2 px-3 text-xs font-semibold rounded-xl"><option value="">— None —</option>{flow.filter((f) => !f.direction || f.direction === modal).map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}</TeklySelect></div>
             )}
             <div><label className="block text-xs font-bold text-ink-tertiary mb-1">Comment</label><input value={form.comment} onChange={(e) => setForm({ ...form, comment: e.target.value })} className="glass-input w-full py-2 px-3 text-xs rounded-xl" placeholder="Optional…" /></div>
-            <div className="flex justify-start gap-2 pt-1"><button onClick={submit} disabled={saving} className={btnPrimary}>{KIND_LABEL[modal]}</button><button onClick={() => setModal(null)} className={btnGhost}>Cancel</button></div>
-          </div>
-        </div>
+        </Dialog>
       )}
 
       {editTxn && <TransactionDrawer txnId={editTxn} sym={sym} onClose={() => setEditTxn(null)} onSaved={() => { tp.reload(); flash("Transaction updated"); }} />}

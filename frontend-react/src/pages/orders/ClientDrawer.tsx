@@ -2,6 +2,7 @@ import SourceField from "../../components/SourceField";
 import Tabs from "../../components/Tabs";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
+import Drawer from "../../components/Drawer";
 import { humanize } from "../../lib/humanize";
 import { balanceView } from "../../lib/balance";
 import { useEffect, useState } from "react";
@@ -192,11 +193,9 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
   }
 
   return (
-    <div className="fixed inset-0 flex justify-end" style={{ zIndex: 50 }}>
-      <div className="absolute inset-0 bg-ink-primary/30" aria-hidden="true" onClick={onClose} />
-      <div className="relative h-full w-full max-w-[680px] bg-white shadow-clay-drawer flex flex-col border-l border-slate-200/90 animate-[slideIn_.3s_cubic-bezier(.16,1,.3,1)]">
-        <style>{`@keyframes slideIn{from{transform:translateX(100%)}to{transform:translateX(0)}}`}</style>
-        <header className="px-6 pt-4 border-b border-slate-200/90 bg-white">
+    <>
+    <Drawer label={c.name || "Customer"} onClose={onClose} size="md" z={50} flush
+      header={<header className="px-6 pt-4 border-b border-slate-200/90 bg-white">
           <div className="flex items-center gap-2 mb-3">
             <button onClick={onClose} className="flex items-center gap-1.5 text-xs font-semibold text-primary"><M n="arrow_back" c="text-sm" /> {woNum ? `Back to ${woNum}` : "Back"}</button>
             <Badge tone="success" size="sm">Customer</Badge>
@@ -222,8 +221,19 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
             }))} />
           {/* The greyed tab can't be opened, so its reason sits under the tab row in plain sight. */}
           {!can("can_view_chats") && <LockNote testId="comms-denied" className="mt-2 mb-3 !py-1.5">{NO_CHATS}</LockNote>}
-        </header>
-        <div className="flex-1 overflow-y-auto p-6 bg-canvas space-y-4">
+        </header>}
+      footer={<>
+          <button onClick={save} disabled={busy || !base} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Save"}</button>
+          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
+          {/* Without "Delete and merge clients" (the server's DELETE /clients/{id} needs it) the
+              button stays, greyed, with the reason underneath (owner rule: grey, don't hide). */}
+          <div className="ml-auto flex flex-col items-end gap-0.5">
+            <button onClick={removeClient} disabled={busy || !mayDelete} title={mayDelete ? undefined : needsPermission(DELETE_PERM)}
+              className="h-9 px-3 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 disabled:text-ink-disabled disabled:cursor-not-allowed disabled:hover:bg-transparent">{isSupplier ? "Delete contact" : "Delete customer"}</button>
+            {!mayDelete && <span data-testid="delete-denied" className="text-xs text-ink-tertiary text-right">{needsPermission(DELETE_PERM)}</span>}
+          </div>
+      </>}>
+        <div className="min-h-full p-6 bg-canvas space-y-4">
           {tab === 0 ? (
             <>
               {/* Memberships: the client's plans across their boats, vehicles and devices */}
@@ -252,7 +262,7 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
                     className={GHOST}><M n="link" c="text-sm" />Copy portal link</button>
                   {!can("can_make_client_payments") || infoHidden ? null : creditOpen ? (
                     <div className="flex items-center gap-2">
-                      <input autoFocus aria-label="Credit amount" value={creditVal} onChange={(e) => setCreditVal(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") addCredit(); if (e.key === "Escape") { setCreditOpen(false); setCreditVal(""); } }} inputMode="decimal" placeholder="Amount" className="w-28 glass-input rounded-xl px-3 py-2 text-sm tabular-nums" />
+                      <input autoFocus aria-label="Credit amount" value={creditVal} onChange={(e) => setCreditVal(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") addCredit(); if (e.key === "Escape") { e.stopPropagation(); setCreditOpen(false); setCreditVal(""); } }} inputMode="decimal" placeholder="Amount" className="w-28 glass-input rounded-xl px-3 py-2 text-sm tabular-nums" />
                       <button onClick={addCredit} disabled={busy} className={buttonClass("primary", "md")}>Add</button>
                       <button onClick={() => { setCreditOpen(false); setCreditVal(""); }} className="h-9 px-3 rounded-xl text-xs font-semibold text-ink-tertiary hover:text-ink-primary">Cancel</button>
                     </div>
@@ -328,22 +338,11 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
             <div className={`${sectionCard} text-sm text-ink-tertiary p-6 text-center`}>Save to create this supplier profile, then its purchasing details appear here.</div>
           )}
         </div>
-        <footer className="px-6 py-3.5 border-t border-slate-200/90 bg-white flex items-center gap-2">
-          <button onClick={save} disabled={busy || !base} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Save"}</button>
-          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
-          {/* Without "Delete and merge clients" (the server's DELETE /clients/{id} needs it) the
-              button stays, greyed, with the reason underneath (owner rule: grey, don't hide). */}
-          <div className="ml-auto flex flex-col items-end gap-0.5">
-            <button onClick={removeClient} disabled={busy || !mayDelete} title={mayDelete ? undefined : needsPermission(DELETE_PERM)}
-              className="h-9 px-3 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 disabled:text-ink-disabled disabled:cursor-not-allowed disabled:hover:bg-transparent">{isSupplier ? "Delete contact" : "Delete customer"}</button>
-            {!mayDelete && <span data-testid="delete-denied" className="text-xs text-ink-tertiary text-right">{needsPermission(DELETE_PERM)}</span>}
-          </div>
-        </footer>
         {toast && <div className="absolute bottom-16 left-1/2 -translate-x-1/2 bg-ink-primary text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-drawer">{toast}</div>}
-      </div>
+    </Drawer>
       {assetOpen && <AssetDrawer assetId={assetOpen} onClose={() => setAssetOpen(null)} />}
       {newWO && <CreateOrderDrawer key={newWO} isEstimate={newWO === "estimate"} prefillClient={{ id: clientId, name: c.name, phone: c.phone, email: c.email }} onClose={() => setNewWO(null)} onCreated={() => { setNewWO(null); reload(); }} />}
-    </div>
+    </>
   );
 }
 
@@ -477,7 +476,7 @@ function LoyaltyTab({ clientId }: { clientId: string }) {
             : <div className="text-lg font-bold tabular-nums text-ink-primary">{money(bv.amount, sym)} <span className={`text-xs font-bold ${bv.className}`}>({bv.label})</span></div>}
           {canCredit && !bal.hidden && (creditOpen ? (
             <div className="mt-2 flex items-center gap-1.5">
-              <input autoFocus value={creditVal} onChange={(e) => setCreditVal(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") addCredit(); if (e.key === "Escape") { setCreditOpen(false); setCreditVal(""); } }} inputMode="decimal" placeholder="Amount" aria-label="Credit amount" className={`w-24 ${INPUT} tabular-nums`} />
+              <input autoFocus value={creditVal} onChange={(e) => setCreditVal(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") addCredit(); if (e.key === "Escape") { e.stopPropagation(); setCreditOpen(false); setCreditVal(""); } }} inputMode="decimal" placeholder="Amount" aria-label="Credit amount" className={`w-24 ${INPUT} tabular-nums`} />
               <button onClick={addCredit} disabled={busy} className={PRIMARY}>Add</button>
               <button onClick={() => { setCreditOpen(false); setCreditVal(""); }} className="h-9 px-3 rounded-xl text-xs font-semibold text-ink-tertiary hover:text-ink-primary">Cancel</button>
             </div>
@@ -487,7 +486,7 @@ function LoyaltyTab({ clientId }: { clientId: string }) {
       <Section title="Coupons" meta={coupons.length || undefined} actions={canCoupon ? (couponOpen ? (
         <>
           <label className="flex items-center gap-1.5"><span className={LABEL}>Discount</span>
-            <input autoFocus value={couponPct} onChange={(e) => setCouponPct(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") genCoupon(); if (e.key === "Escape") setCouponOpen(false); }} inputMode="decimal" className={`w-20 ${INPUT} tabular-nums`} /><span className="text-xs text-ink-tertiary">%</span></label>
+            <input autoFocus value={couponPct} onChange={(e) => setCouponPct(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") genCoupon(); if (e.key === "Escape") { e.stopPropagation(); setCouponOpen(false); } }} inputMode="decimal" className={`w-20 ${INPUT} tabular-nums`} /><span className="text-xs text-ink-tertiary">%</span></label>
           <button onClick={genCoupon} disabled={busy} className={PRIMARY}>Create coupon</button>
           <button onClick={() => { setCouponOpen(false); setCouponPct(""); }} className={GHOST}>Cancel</button>
         </>

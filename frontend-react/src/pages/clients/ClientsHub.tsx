@@ -7,6 +7,8 @@ import { TableEmpty } from "../../components/EmptyState";
 import { api, downloadAuthed } from "../../api/client";
 import { money } from "../orders/types";
 import ClientDrawer from "../orders/ClientDrawer";
+import Drawer from "../../components/Drawer";
+import Dialog from "../../components/Dialog";
 import NewClientDrawer from "../../components/NewClientDrawer";
 import BulkPrintDialog from "../../components/BulkPrintDialog";
 import { Supplier } from "../inventory/types";
@@ -419,14 +421,13 @@ function MergePreviewDialog({ preview, busy, onCancel, onConfirm }: { preview: a
   const LABELS: Record<string, string> = { devices: "devices / assets", orders: "work orders", invoices: "invoices", payments: "payments", feedback: "feedback", ledger: "balance entries" };
   const FLD: Record<string, string> = { phone: "Phone", email: "Email", address: "Address", notes: "Notes", discount_card: "Discount card", source: "Lead source", campaign: "Campaign", medium: "Medium", manager_id: "Manager" };
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={busy ? undefined : onCancel} />
-      <div className="relative bg-white rounded-2xl shadow-clay-drawer border border-slate-200 w-full max-w-md max-h-[85vh] overflow-y-auto">
-        <div className="p-5 border-b border-slate-200">
-          <div><h3 className="text-sm font-bold text-ink-primary">Merge {p.sources.length} contact{p.sources.length === 1 ? "" : "s"}</h3>
-            <p className="text-xs text-ink-tertiary">Everything below moves into <span className="font-bold text-ink-primary">{p.target.name}</span>.</p></div>
-        </div>
-        <div className="p-5 space-y-4 text-xs">
+    <Dialog size="sm" title={`Merge ${p.sources.length} contact${p.sources.length === 1 ? "" : "s"}`} onClose={busy ? () => {} : onCancel}
+      sub={<>Everything below moves into <span className="font-bold text-ink-primary">{p.target.name}</span>.</>}
+      footer={<>
+        <button onClick={onConfirm} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Merging…" : "Merge contacts"}</button>
+        <button onClick={onCancel} disabled={busy} className={buttonClass("secondary", "md")}>Cancel</button>
+      </>}>
+        <div className="space-y-4 text-xs">
           <div>
             <div className="text-xs font-bold text-ink-tertiary mb-1.5">Merging in</div>
             {p.sources.map((s: any) => <div key={s.id} className="flex items-center justify-between py-0.5"><span className="font-semibold text-ink-primary">{s.name}</span><span className="text-ink-tertiary">→ removed</span></div>)}
@@ -448,12 +449,7 @@ function MergePreviewDialog({ preview, busy, onCancel, onConfirm }: { preview: a
           </div>
           <div className="flex items-start gap-1.5 p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-xs text-ink-secondary"><M n="history" c="text-sm mt-0.5" /><span>The source contacts are removed, but you can undo this right after if it's wrong.</span></div>
         </div>
-        <div className="p-4 border-t border-slate-200 flex justify-start gap-2">
-          <button onClick={onConfirm} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Merging…" : "Merge contacts"}</button>
-          <button onClick={onCancel} disabled={busy} className={buttonClass("secondary", "md")}>Cancel</button>
-        </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }
 
@@ -475,14 +471,11 @@ function NewSupplierDrawer({ onClose, onCreated }: { onClose: () => void; onCrea
     } catch (e: any) { setErr(e.message || "Could not create supplier"); setBusy(false); }
   }
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={onClose} />
-      <div className="relative w-[440px] max-w-full bg-white h-full shadow-drawer flex flex-col">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
-          <h2 className="font-bold text-ink-primary">New supplier</h2>
-          <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button>
-        </div>
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+    <Drawer size="sm" title="New supplier" label="New supplier" onClose={onClose}
+      footer={<>
+        <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Create supplier"}</button>
+        <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
+      </>}>
           {err && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
           {[["name", "Supplier name *"], ["contact_name", "Contact person"], ["phone", "Phone"], ["email", "Email"], ["lead_days", "Lead time (days)"]].map(([k, l]) => (
             <div key={k}>
@@ -490,12 +483,6 @@ function NewSupplierDrawer({ onClose, onCreated }: { onClose: () => void; onCrea
               <input value={f[k]} onChange={set(k)} type={k === "lead_days" ? "number" : "text"} className="w-full bg-white border border-slate-200 rounded-lg text-sm px-3 py-2 focus:outline-none focus:ring-1 focus:ring-primary" />
             </div>
           ))}
-        </div>
-        <div className="px-5 py-4 border-t border-slate-200 flex justify-start gap-2">
-          <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Create supplier"}</button>
-          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
-        </div>
-      </div>
-    </div>
+    </Drawer>
   );
 }
