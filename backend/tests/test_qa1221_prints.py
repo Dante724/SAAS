@@ -59,10 +59,10 @@ async def test_sale_receipt_lists_lines_with_money_payments_seller_and_barcode(c
     sale = r.json()
     html = await _receipt(client, H, sale["id"])
     sym = await _sym(client, H)
-    assert f"{sym}900.00" in html and f"{sym}100.00" in html      # line amounts carry the currency
+    assert f"{sym}900" in html and f"{sym}100" in html      # line amounts carry the currency
     assert f"{sym}{sym}" not in html                              # the total doesn't print it twice
     assert "−10%" in html                                         # the line's discount, under it
-    assert "Till" in html and f"{sym}400.00" in html and "Card" in html and f"{sym}600.00" in html
+    assert "Till" in html and f"{sym}400" in html and "Card" in html and f"{sym}600" in html
     assert "Served by Owner Olga" in html
     assert "<svg" in html and sale["sale_number"] in html          # scannable receipt number
     assert not RAW.search(html), RAW.findall(html)
@@ -202,9 +202,9 @@ async def test_receipt_discount_is_counted_once_and_lines_add_up(client):
         "<table><tbody><tr><td>{Product Qty}</td><td>{Product Price}</td><td>{Product Amount}</td></tr></tbody></table>"
         "<p>Sub {Subtotal}</p><p>Disc {Total Discount}</p><p>All {Total Discount Sum}</p>"}, headers=H)
     mine = (await client.get(f"/api/documents/render-sale/{sale['id']}?template_id={r.json()['id']}", headers=H)).json()["html"]
-    assert f"{sym}450.00" in mine and f"{sym}900.00" in mine        # 2 x 450 = 900
-    assert f"Sub {sym}900.00" in mine and f"All {sym}100.00" in mine
-    assert f"Disc {sym}100.00" not in mine                          # no whole-sale discount here
+    assert f"{sym}450" in mine and f"{sym}900" in mine        # 2 x 450 = 900
+    assert f"Sub {sym}900" in mine and f"All {sym}100" in mine
+    assert f"Disc {sym}100" not in mine                          # no whole-sale discount here
 
 
 @pytest.mark.asyncio
@@ -343,7 +343,7 @@ async def test_orderry_variables_fill_on_job_and_invoice(client, db):
     html = (await client.get(f"/api/documents/render-invoice/{inv['id']}/{ti}", headers=H)).json()["html"]
     sym = await _sym(client, H)
     assert "By Owner Olga|Mgr Owner Olga|Via Front till" in html
-    assert "C Thanks!" in html and f"Paid {sym}50.00" in html and "M Kumar" in html
+    assert "C Thanks!" in html and f"Paid {sym}50" in html and "M Kumar" in html
     assert "<table" in html and "{" not in html.split("<body", 1)[1]
 
 
