@@ -197,7 +197,7 @@ describe("SalesPOS look", () => {
 });
 
 // B5: Charge is enabled once the server has priced the cart (POST /sales/quote).
-const chargeBtn = () => screen.getByRole("button", { name: /^Charge [^o]/ });
+const chargeBtn = () => screen.getByRole("button", { name: /^(Charge [^o]|Save sale)/ });
 
 describe("SalesPOS charge", () => {
   it("sends an Idempotency-Key and re-sends it when a failed charge is retried", async () => {
@@ -300,7 +300,7 @@ describe("SalesPOS serialized items", () => {
 
 describe("SalesPOS charges what the button says (B5)", () => {
   const CASE = { id: "p68", name: "Phone case", sku: "CASE", sell_price: 68, qty_available: 9 };
-  const charge = () => screen.getByRole("button", { name: /^Charge (?!on reader)/ });
+  const charge = () => screen.getByRole("button", { name: /^(Charge (?!on reader)|Save sale)/ });
   const lastQuote = () => [...calls].reverse().find((c) => c.path === "/api/sales/quote")!.body;
 
   it("the reviewer's case: ₹68, ₹3 off and SAVE10 charges the server's 58.20, not 65", async () => {
@@ -315,7 +315,7 @@ describe("SalesPOS charges what the button says (B5)", () => {
     await u.clear(discount); await u.type(discount, "3");
     await u.click(screen.getByRole("button", { name: /Rewards/ }));
     await u.type(screen.getByLabelText("Coupon code"), "save10");
-    await waitFor(() => expect(charge()).toHaveTextContent("Charge $58.20"));
+    await waitFor(() => expect(charge()).toHaveTextContent("$58.20"));
     expect(charge()).toBeEnabled();
     expect(lastQuote()).toMatchObject({ discount: 3, coupon_code: "SAVE10" });
     expect(screen.getByText("Coupon")).toBeInTheDocument();
@@ -333,11 +333,11 @@ describe("SalesPOS charges what the button says (B5)", () => {
     const u = userEvent.setup();
     render(<SalesPOS />);
     await u.click(await screen.findByText("Phone case"));
-    await waitFor(() => expect(charge()).toHaveTextContent("Charge $74.80"));
+    await waitFor(() => expect(charge()).toHaveTextContent("$74.80"));
     expect(screen.getByText("VAT 10%")).toBeInTheDocument();
     await u.click(screen.getByRole("button", { name: /Rewards/ }));
     await u.type(screen.getByLabelText("Gift card"), "gc-1");
-    await waitFor(() => expect(charge()).toHaveTextContent("Charge $44.80"));
+    await waitFor(() => expect(charge()).toHaveTextContent("$44.80"));
     expect(screen.getByText("Paid by gift card")).toBeInTheDocument();
   });
 
@@ -402,7 +402,7 @@ describe("SalesPOS charges what the button says (B5)", () => {
 // Launch B2: the after-sale dialog says "Sale complete" only when money was taken, and a shop with
 // no cashbox can set one up right in the checkout instead of only parking the sale.
 describe("SalesPOS pay dialog", () => {
-  const chargeNow = () => screen.getByRole("button", { name: /^Charge (?!on reader)/ });
+  const chargeNow = () => screen.getByRole("button", { name: /^(Charge (?!on reader)|Save sale)/ });
 
   it("a sale saved to pay later never says Sale complete", async () => {
     accounts = [{ id: "till", name: "Till", payment_option: "cash" }];
@@ -412,6 +412,9 @@ describe("SalesPOS pay dialog", () => {
     await u.click(await screen.findByText("USB-C cable"));
     await u.selectOptions(await screen.findByLabelText("Take payment into"), "");
     await vi.waitFor(() => expect(chargeNow()).toBeEnabled());
+    // QA L7: nothing is charged, so the button doesn't say Charge
+    expect(chargeNow()).toHaveTextContent(/^Save sale · .+ to pay$/);
+    expect(screen.queryByRole("button", { name: /^Charge (?!on reader)/ })).toBeNull();
     await u.click(chargeNow());
     const dlg = await screen.findByRole("dialog", { name: "Receipt" });
     expect(calls.find((c) => c.path === "/api/sales" && c.method === "POST")!.body.account_id).toBeNull();
@@ -426,6 +429,7 @@ describe("SalesPOS pay dialog", () => {
     render(<SalesPOS />);
     await u.click(await screen.findByText("USB-C cable"));
     await vi.waitFor(() => expect(chargeNow()).toBeEnabled());
+    expect(chargeNow()).toHaveTextContent(/^Charge /);
     await u.click(chargeNow());
     const dlg = await screen.findByRole("dialog", { name: "Receipt" });
     expect(within(dlg).getByText("Sale complete")).toBeInTheDocument();
@@ -489,7 +493,7 @@ describe("SalesPOS split payment", () => {
   const TILL = { id: "till", name: "Till", payment_option: "cash" };
   const CARD = { id: "card", name: "Card", payment_option: "card" };
   const CARD2 = { id: "card2", name: "Card 2", payment_option: "card" };
-  const charge = () => screen.getByRole("button", { name: /^Charge (?!on reader)/ });
+  const charge = () => screen.getByRole("button", { name: /^(Charge (?!on reader)|Save sale)/ });
   const sent = () => calls.find((c) => c.path === "/api/sales" && c.method === "POST")!.body;
   beforeEach(() => { products = [PHONE]; try { localStorage.clear(); } catch { /* ignore */ } });
 
@@ -589,6 +593,22 @@ describe("SalesPOS split payment", () => {
     expect(sent().payments).toEqual([{ account_id: "card", amount: 35 }, { account_id: "card2", amount: 15 }]);
   });
 
+  it("a second split row can't pick a cashbox already used, and the button goes once all are used (QA L8)", async () => {
+    accounts = [CARD, CARD2, TILL];
+    const u = userEvent.setup();
+    render(<SalesPOS />);
+    await u.click(await screen.findByText("Screen protector"));
+    await u.selectOptions(await screen.findByLabelText("Take payment into"), "card");
+    await u.click(screen.getByRole("button", { name: "Split payment" }));
+    await u.selectOptions(screen.getByLabelText("Also paid by"), "card2");
+    await u.click(screen.getByRole("button", { name: "Add another payment" }));
+    const rows = screen.getAllByLabelText("Also paid by") as HTMLSelectElement[];
+    const second = [...rows[1].options].map((o) => o.value);
+    expect(second).toEqual(["till"]);                              // not card (main) nor card2 (first row)
+    expect(rows[1]).toHaveValue("till");
+    expect(screen.queryByRole("button", { name: "Add another payment" })).toBeNull();   // nothing left to add
+  });
+
   it("moving the main account onto a split row's account moves that row off it", async () => {
     accounts = [CARD, CARD2, TILL];
     const u = userEvent.setup();
@@ -619,6 +639,71 @@ describe("SalesPOS split payment", () => {
     expect(screen.getByText(/already cover the total/)).toBeInTheDocument();
     await u.click(screen.getByRole("button", { name: "Remove this payment" }));
     await waitFor(() => expect(charge()).toBeEnabled());
+  });
+
+  // QA 21 Dec 2026 (H2): a sale left unpaid (a declined card, or Pay later) couldn't be paid with a
+  // split: cash short of what's due only greyed "Take payment", with no card row and no reason.
+  async function unpaidSale(u: ReturnType<typeof userEvent.setup>) {
+    render(<SalesPOS />);
+    await u.click(await screen.findByText("Screen protector"));
+    await waitFor(() => expect(charge()).toBeEnabled());
+    await u.click(screen.getByRole("button", { name: /Charge on reader/ }));
+    await u.click(await screen.findByText("Decline card"));
+    return screen.findByTestId("pending-sale");
+  }
+  const paidWith = () => calls.find((c) => c.path === "/api/sales/s1/pay")!.body;
+
+  it("an unpaid sale: cash short of what's due offers the rest by card, and one Take payment takes both", async () => {
+    accounts = [TILL, CARD];
+    const u = userEvent.setup();
+    const box = await unpaidSale(u);
+    await u.selectOptions(within(box).getByLabelText("Take payment into"), "till");
+    await u.type(within(box).getByLabelText("Cash received"), "20");
+    expect(await within(box).findByTestId("pay-split-auto")).toHaveTextContent("$30.00 left, pay by");
+    expect(within(box).getByLabelText("Pay the rest by")).toHaveValue("card");
+    expect(within(box).queryByText(/less than/)).toBeNull();
+    const take = within(box).getByRole("button", { name: /Take payment/ });
+    expect(take).toBeEnabled();
+    await u.click(take);
+    await waitFor(() => expect(calls.some((c) => c.path === "/api/sales/s1/pay")).toBe(true));
+    expect(paidWith()).toEqual({ payments: [{ account_id: "till", amount: 20, cash_tendered: 20 }, { account_id: "card", amount: 30 }] });
+  });
+
+  it("an unpaid sale: Split payment adds a payment, the chosen account takes the rest, change only from cash", async () => {
+    accounts = [TILL, CARD];
+    const u = userEvent.setup();
+    const box = await unpaidSale(u);
+    await u.selectOptions(within(box).getByLabelText("Take payment into"), "till");
+    await u.click(within(box).getByRole("button", { name: "Split payment" }));
+    expect(within(box).getByLabelText("Also paid by")).toHaveValue("card");
+    await u.type(within(box).getByLabelText("Amount of this payment"), "40");
+    await waitFor(() => expect(within(box).getByTestId("pay-split-rest")).toHaveTextContent("$10.00"));
+    await u.type(within(box).getByLabelText("Cash received"), "15");
+    expect(within(box).getByText("Change due").parentElement).toHaveTextContent("$5.00");
+    await u.click(within(box).getByRole("button", { name: /Take payment/ }));
+    await waitFor(() => expect(calls.some((c) => c.path === "/api/sales/s1/pay")).toBe(true));
+    expect(paidWith()).toEqual({ payments: [{ account_id: "till", amount: 10, cash_tendered: 15 }, { account_id: "card", amount: 40 }] });
+  });
+
+  it("an unpaid sale: too little cash in a cash-only shop says why", async () => {
+    accounts = [TILL];
+    const u = userEvent.setup();
+    const box = await unpaidSale(u);
+    await u.type(within(box).getByLabelText("Cash received"), "20");
+    expect(within(box).queryByTestId("pay-split-auto")).toBeNull();
+    expect(within(box).getByRole("button", { name: /Take payment/ })).toBeDisabled();
+    expect(within(box).getByText(/less than the total/)).toBeInTheDocument();
+  });
+
+  it("an unpaid sale paid one way is sent exactly as before", async () => {
+    accounts = [TILL, CARD];
+    const u = userEvent.setup();
+    const box = await unpaidSale(u);
+    await u.selectOptions(within(box).getByLabelText("Take payment into"), "till");
+    await u.type(within(box).getByLabelText("Cash received"), "60");
+    await u.click(within(box).getByRole("button", { name: /Take payment/ }));
+    await waitFor(() => expect(calls.some((c) => c.path === "/api/sales/s1/pay")).toBe(true));
+    expect(paidWith()).toEqual({ account_id: "till", cash_tendered: 60 });
   });
 });
 

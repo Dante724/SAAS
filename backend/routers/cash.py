@@ -1027,6 +1027,24 @@ async def _before_new_invoice(db, org_id, o, check_backdating):
         await _check_backdating(db, org_id)
 
 
+async def post_processing_fee(db, org_id, acc, amount, *, ref_type, ref_id, number, actor_id) -> float:
+    """The card or payment service's cut of money taken into `acc` (its fee % and fixed fee), as
+    its own expense under "Transaction fees", linked to the document so deleting it takes the fee
+    back too. One rule for every way money comes in (job payments, till sales, card readers), as
+    the account says: takings into it cost that much. Returns the fee (0 when none is set)."""
+    if not (acc.fee_pct or acc.fee_fixed):
+        return 0.0
+    fee = q2(abs(amount) * (acc.fee_pct or 0) / 100 + (acc.fee_fixed or 0))
+    if fee <= 0:
+        return 0.0
+    item = (await db.execute(select(CashFlowItem).where(
+        CashFlowItem.org_id == org_id, CashFlowItem.name == "Transaction fees"))).scalar_one_or_none()
+    await post_transaction(db, org_id, acc.id, "fee", -fee, cash_flow_item_id=item.id if item else None,
+                           comment=f"Processing fee for {number}", ref_type=ref_type, ref_id=ref_id,
+                           employee_id=actor_id)
+    return fee
+
+
 async def post_order_payment(db, org_id, o, amount, acc, method, *, actor_id=None, reference=None,
                              provider_ref=None, comment=None, check_backdating=True):
     """Money in for a work order, into a cashbox: income transaction (+ the account's processing
@@ -1055,18 +1073,8 @@ async def post_order_payment(db, org_id, o, amount, acc, method, *, actor_id=Non
                            comment=comment or f"Payment for {o.order_number}", ref_type="order",
                            ref_id=o.id, employee_id=actor_id)
 
-    # transaction fee (auto-deduct as expense)
-    fee = 0.0
-    if acc.fee_pct or acc.fee_fixed:
-        fee = q2(abs(amount) * acc.fee_pct / 100 + acc.fee_fixed)
-        if fee > 0:
-            fee_item = (await db.execute(
-                select(CashFlowItem).where(CashFlowItem.org_id == org_id, CashFlowItem.name == "Transaction fees")
-            )).scalar_one_or_none()
-            await post_transaction(db, org_id, acc.id, "fee", -fee,
-                                   cash_flow_item_id=fee_item.id if fee_item else None,
-                                   comment=f"Processing fee for {o.order_number}", ref_type="order",
-                                   ref_id=o.id, employee_id=actor_id)
+    fee = await post_processing_fee(db, org_id, acc, amount, ref_type="order", ref_id=o.id,
+                                    number=o.order_number, actor_id=actor_id)
 
     pays = await apply_order_payment(
         db, o, amount, method=method, account_id=acc.id, received_by_id=actor_id,
