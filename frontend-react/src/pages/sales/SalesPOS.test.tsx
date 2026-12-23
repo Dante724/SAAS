@@ -659,7 +659,7 @@ describe("SalesPOS split payment", () => {
     const box = await unpaidSale(u);
     await u.selectOptions(within(box).getByLabelText("Take payment into"), "till");
     await u.type(within(box).getByLabelText("Cash received"), "20");
-    expect(await within(box).findByTestId("pay-split-auto")).toHaveTextContent("$30.00 left, pay by");
+    expect(await within(box).findByTestId("pay-split-auto")).toHaveTextContent("$30 left, pay by");
     expect(within(box).getByLabelText("Pay the rest by")).toHaveValue("card");
     expect(within(box).queryByText(/less than/)).toBeNull();
     const take = within(box).getByRole("button", { name: /Take payment/ });
@@ -677,9 +677,9 @@ describe("SalesPOS split payment", () => {
     await u.click(within(box).getByRole("button", { name: "Split payment" }));
     expect(within(box).getByLabelText("Also paid by")).toHaveValue("card");
     await u.type(within(box).getByLabelText("Amount of this payment"), "40");
-    await waitFor(() => expect(within(box).getByTestId("pay-split-rest")).toHaveTextContent("$10.00"));
+    await waitFor(() => expect(within(box).getByTestId("pay-split-rest")).toHaveTextContent("$10"));
     await u.type(within(box).getByLabelText("Cash received"), "15");
-    expect(within(box).getByText("Change due").parentElement).toHaveTextContent("$5.00");
+    expect(within(box).getByText("Change due").parentElement).toHaveTextContent("$5");
     await u.click(within(box).getByRole("button", { name: /Take payment/ }));
     await waitFor(() => expect(calls.some((c) => c.path === "/api/sales/s1/pay")).toBe(true));
     expect(paidWith()).toEqual({ payments: [{ account_id: "till", amount: 10, cash_tendered: 15 }, { account_id: "card", amount: 40 }] });
