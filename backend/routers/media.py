@@ -109,7 +109,7 @@ async def _assert_may_open(db: AsyncSession, current: Employee, blob: MediaBlob)
 # is saved; the uploader's preview reads it back meanwhile. Within this window an unreferenced
 # file is that pending upload. Older and still unreferenced, it is an orphan: owner only.
 PENDING_UPLOAD_WINDOW = timedelta(hours=24)
-OPEN_KINDS = ("logo", "product_image", "pending_upload")     # shop-wide, as before F21
+OPEN_KINDS = ("logo", "product_image", "employee_photo", "pending_upload")     # shop-wide, as before F21
 NOT_YOURS_MEDIA = "Only the shop owner can open this file."
 PO_FILE_MEDIA = ("This is a supplier's invoice, which shows purchase prices. It needs the "
                  "\"View the purchase price\" right.")
@@ -135,6 +135,10 @@ async def _unbound_kind(db: AsyncSession, blob: MediaBlob) -> tuple[str, Optiona
     if (await db.execute(select(Organisation.id).where(
             Organisation.id == blob.org_id, Organisation.logo_data.in_((url, ref))))).scalar_one_or_none():
         return "logo", None
+    # ph01: a person's own photo, which every teammate sees in the person circles.
+    if (await db.execute(select(Employee.id).where(
+            Employee.org_id == blob.org_id, Employee.avatar_blob_id == blob.id).limit(1))).scalar_one_or_none():
+        return "employee_photo", None
     # N1: the indexed blob id first. Only a file it misses reads image_data (an unindexed text
     # column holding photos), and a migration moved old /api/media links into the blob id.
     part = (await db.execute(select(Part.id).where(

@@ -80,7 +80,7 @@ export default function JobTasks({ orderId, emps, onFlash }: { orderId: string; 
                 {t.due_at && tz && !t.completed_at && <span className={`text-xs whitespace-nowrap ${t.overdue ? "font-semibold text-rose-600" : "text-ink-tertiary"}`}>{t.overdue ? "Overdue · " : "Due "}{fmtShop(t.due_at, tz)}</span>}
                 {t.overdue && !t.completed_at && !(t.due_at && tz) && <span className="text-xs font-semibold text-rose-600">Overdue</span>}
                 <span className="flex items-center gap-1.5">
-                  {t.assigned_to_id && <Avatar name={t.assignee_name || ""} size={20} />}
+                  {t.assigned_to_id && <Avatar name={t.assignee_name || ""} personId={t.assigned_to_id} size={20} />}
                   <TeklySelect value={t.assigned_to_id || ""} onChange={(e) => assign(t, e.target.value)} aria-label={`Assignee for ${t.title}`}
                     className="bg-transparent text-xs text-ink-secondary max-w-[130px] truncate">
                     <option value="">Unassigned</option>

@@ -18,7 +18,7 @@ export type Me = {
   country?: string | null;   // ISO alpha-2; decides "Labor" vs "Labour"
   clock_wo_enabled?: boolean; clock_attendance_enabled?: boolean;
   track_job_hours?: boolean; track_attendance?: boolean;
-  mfa_enabled?: boolean; mfa_required?: boolean; email_verified?: boolean;
+  mfa_enabled?: boolean; mfa_required?: boolean; email_verified?: boolean; has_photo?: boolean;
   pin_set?: boolean;   // Tekly Go payment PIN
   // PR C1: three-way rights. "approval" = allowed at the till with a manager's PIN; `permissions`
   // keeps saying only what this person may do outright.

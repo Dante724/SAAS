@@ -758,7 +758,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                         <div className="text-xs font-medium text-ink-tertiary">On this job</div>
                         {byEmp.map((b: any) => (
                           <div key={b.employee_id} className="flex items-center justify-between text-xs">
-                            <span className="flex items-center gap-1.5"><Avatar name={b.employee_name} size={20} />{b.running && <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />}<span className="font-semibold text-ink-primary">{b.employee_name}</span></span>
+                            <span className="flex items-center gap-1.5"><Avatar name={b.employee_name} personId={b.employee_id} size={20} />{b.running && <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />}<span className="font-semibold text-ink-primary">{b.employee_name}</span></span>
                             <span className="flex items-center gap-2">
                               <span className="tabular-nums text-ink-secondary">{secHM(b.total_seconds)}{b.running ? " · running" : ""}</span>
                               {b.running && <button type="button" onClick={() => stopEntry(b.employee_id)} className="px-1.5 py-0.5 rounded-md bg-rose-50 text-rose-600 border border-rose-200 text-xs font-semibold hover:bg-rose-100">Stop</button>}
@@ -1118,7 +1118,7 @@ function ReadOnly({ children }: { children: React.ReactNode }) {
 function SelEmp({ value, emps, onChange, label }: { value: string; emps: Emp[]; onChange: (id: string) => void; label?: string }) {
   return (
     <div className="relative">
-      <span className="absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none"><Avatar name={emps.find((e) => e.id === value)?.name} size={22} /></span>
+      <span className="absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none"><Avatar name={emps.find((e) => e.id === value)?.name} personId={value} size={22} /></span>
       <TeklySelect value={value} onChange={(e) => onChange(e.target.value)} aria-label={label} className="glass-input bg-none w-full h-9 pl-9 pr-8 text-sm font-medium text-ink-primary rounded-xl appearance-none">
         <option value="">Unassigned</option>
         {emps.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
@@ -1590,9 +1590,9 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
               <button type="button" data-assign-for={l.id} aria-haspopup="menu" aria-expanded={openPick} onClick={() => { setAssignOpen(openPick ? null : l.id); setSplitOpen(false); setTechQuery(""); }}
                 className="-ml-1 flex items-center gap-1.5 h-8 pl-1 pr-1.5 rounded-lg hover:bg-slate-100">
                 {co.length > 1 ? (
-                  <span className="flex -space-x-1.5">{co.map((c) => <span key={c.employee_id} className="rounded-full ring-1 ring-white"><Avatar name={empAvatarName(c.employee_id)} size={18} /></span>)}</span>
+                  <span className="flex -space-x-1.5">{co.map((c) => <span key={c.employee_id} className="rounded-full ring-1 ring-white"><Avatar name={empAvatarName(c.employee_id)} personId={c.employee_id} size={18} /></span>)}</span>
                 ) : (
-                  <Avatar name={empAvatarName(l.technician_id)} size={18} />
+                  <Avatar name={empAvatarName(l.technician_id)} personId={l.technician_id} size={18} />
                 )}
                 <span className="font-medium text-ink-secondary">{co.length > 1 ? `${co.length} techs · split` : empName(l.technician_id)}</span>
                 <M n="expand_more" c="text-sm text-ink-tertiary" />
@@ -1623,7 +1623,7 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
                         {list.map((e) => (
                           <button type="button" key={e.id} onClick={() => pickTech(e.id)}
                             className={`${row} ${l.technician_id === e.id && co.length < 2 ? "font-semibold text-ink-primary" : "text-ink-primary"}`}>
-                            <Avatar name={e.name} size={24} />
+                            <Avatar name={e.name} personId={e.id} size={24} />
                             <span className="truncate">{e.name}</span>{l.technician_id === e.id && co.length < 2 && check}
                           </button>
                         ))}
@@ -1654,7 +1654,7 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
                                 {(emps || []).filter((e) => e.id !== l.technician_id).map((e) => (
                                   <button type="button" key={"sp" + e.id} onClick={() => { patchLine(l.id, { co_technicians: [{ employee_id: l.technician_id, share: splitRatio }, { employee_id: e.id, share: Math.round((1 - splitRatio) * 100) / 100 }] }); setAssignOpen(null); }}
                                     className={`${row} text-ink-primary`}>
-                                    <Avatar name={e.name} size={24} />
+                                    <Avatar name={e.name} personId={e.id} size={24} />
                                     <span className="truncate">+ {e.name}</span><span className="ml-auto text-[12px] tabular-nums text-ink-tertiary">{Math.round((1 - splitRatio) * 100)}%</span>
                                   </button>
                                 ))}

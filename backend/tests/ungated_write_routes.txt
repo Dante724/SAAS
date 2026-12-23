@@ -115,6 +115,8 @@ POST /api/assets/scan-resolve [staff]  # read-only scan lookup in the caller's s
 # auth
 POST /api/auth/email/resend [staff]  # self-service: resends the caller's own verification email
 POST /api/auth/logout [staff]  # self-service: signs the caller out
+PUT /api/auth/me/photo [staff]  # self-service: sets the caller's own photo (Orderry: each person edits their own avatar)
+DELETE /api/auth/me/photo [staff]  # self-service: removes the caller's own photo
 POST /api/auth/step-up [staff]  # self-service: the caller confirms their own password or 2-step code (PR E)
 POST /api/auth/logout-all-devices [staff]  # self-service: signs the caller out everywhere
 POST /api/auth/sessions/sign-out-others [staff]  # self-service: the caller's own devices only

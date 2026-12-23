@@ -447,6 +447,8 @@ class Employee(OrgScoped, Base):
     tax_id: Mapped[Optional[str]] = mapped_column(String(60))       # Employee ITN / tax number
     public_name: Mapped[Optional[str]] = mapped_column(String(200))  # name shown on public documents
     note: Mapped[Optional[str]] = mapped_column(Text)              # internal note
+    # ph01: the person's own photo (Orderry's personal avatar), a media blob; null = initials.
+    avatar_blob_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("media_blobs.id", ondelete="SET NULL"), index=True)  # the file guard looks photos up by it
     token_version: Mapped[int] = mapped_column(Integer, default=0)
     must_reset_password: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))  # H1: still on the old default password
     mfa_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
