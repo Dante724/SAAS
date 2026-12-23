@@ -293,6 +293,22 @@ async def test_wrong_pins_lock_that_approver_without_signing_them_out(client, db
 
 
 @pytest.mark.asyncio
+def _shows_pin(text: str) -> bool:
+    """True if the PIN is in `text` as itself. IDs and hashes are cut out first: a random UUID or
+    hex hash can hold the same four digits by chance ('3cb46cd5-4826-…' failed CI once) without
+    the PIN being stored."""
+    import re
+    text = re.sub(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", "", text)
+    text = re.sub(r"[0-9a-fA-F]{16,}", "", text)
+    return C.GOOD_PIN in text
+
+
+def test_the_pin_check_ignores_ids_but_still_finds_the_pin():
+    assert not _shows_pin(f"{{'sale_id': '3cb46cd5-{C.GOOD_PIN}-44fd-9a90-f14fe4d56cd0'}}")
+    assert not _shows_pin(f"sha256 ab12{C.GOOD_PIN}cd34ef56ab12cd34ef56")
+    assert _shows_pin(f"{{'pin': '{C.GOOD_PIN}'}}")
+
+
 async def test_the_pin_is_never_stored_and_the_log_names_both_people(client, db):
     from backend.models import AuditLog, IdempotencyRecord
     H, org, loc, pid, acc, S, sid, M, mid = await _approval_setup(client, db)
@@ -305,10 +321,10 @@ async def test_the_pin_is_never_stored_and_the_log_names_both_people(client, db)
                           headers={**S, "Idempotency-Key": "c1-sale-key"})
     assert r.status_code == 201, r.text
     for rec in (await db.execute(select(IdempotencyRecord))).scalars():
-        assert C.GOOD_PIN not in str(rec.response or "") + str(getattr(rec, "request_hash", "") or "")
+        assert not _shows_pin(str(rec.response or "") + " " + str(getattr(rec, "request_hash", "") or ""))
     rows = (await db.execute(select(AuditLog).where(AuditLog.org_id == org,
                                                     AuditLog.action == "sale.discount_approved"))).scalars().all()
     assert len(rows) == 1 and rows[0].approver_id == mid and rows[0].actor_id == sid
     assert rows[0].reason == "Regular"
     for row in (await db.execute(select(AuditLog).where(AuditLog.org_id == org))).scalars():
-        assert C.GOOD_PIN not in str(row.diff or "") + str(row.after or "")
+        assert not _shows_pin(str(row.diff or "") + " " + str(row.after or ""))
