@@ -5,7 +5,7 @@ import { hueText, tint } from "../../lib/tint";
 import type { Order } from "./types";
 
 // No red, amber or green: those mean status (overdue, waiting, done), and a customer must never look like one.
-const AVATAR_HUES = ["#378ADD", "#7F77DD", "#185FA5", "#D4537E", "#0E7490", "#6D5BD0", "#475569", "#A855F7"];
+const AVATAR_HUES = ["#378ADD", "#185FA5", "#0E7490", "#475569", "#0F766E", "#64748B"];
 export function Avatar({ name, size = 28 }: { name?: string | null; size?: number }) {
   const n = (name || "").trim();
   if (!n) return <span className="rounded-full bg-slate-100 grid place-items-center text-ink-tertiary flex-shrink-0" style={{ width: size, height: size }}><M n="person" c="text-xs" /></span>;

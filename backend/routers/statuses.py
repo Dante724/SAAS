@@ -30,7 +30,7 @@ DEFAULT_STATUSES = [
     ("new",            "New",            "new",         "#4f8ef7", True,  False, True,  False, False),
     ("diagnosed",      "Diagnosed",      "in_progress", "#f5a623", False, False, True,  False, False),
     ("waiting_parts",  "Waiting parts",  "pending",     "#f06daa", False, False, True,  False, False),
-    ("in_repair",      "In repair",      "in_progress", "#9b7bf4", False, False, False, False, False),
+    ("in_repair",      "In repair",      "in_progress", "#0891b2", False, False, False, False, False),
     ("ready",          "Ready",          "ready",       "#2cd4c0", False, True,  True,  False, False),
     ("done",           "Done",           "closed",      "#3dca7a", False, True,  True,  True,  True),
     ("delivered",      "Delivered",      "closed",      "#2cd4c0", False, False, True,  True,  True),
@@ -41,7 +41,7 @@ DEFAULT_STATUSES = [
 # tuple: key, name, group, color, shows_accept, converts_to_order
 ESTIMATE_STATUSES = [
     ("est_draft",       "Draft",          "new",         "#4f8ef7", False, False),
-    ("est_progress",    "In progress",    "in_progress", "#9b7bf4", False, False),
+    ("est_progress",    "In progress",    "in_progress", "#0891b2", False, False),
     ("est_sent",        "Sent",           "ready",       "#2cd4c0", True,  False),
     ("est_pending",     "Pending",        "pending",     "#f5a623", True,  False),
     ("est_accepted",    "Accepted",       "closed",      "#3dca7a", False, False),
@@ -67,7 +67,7 @@ RECORD_TYPE_DEFAULTS: dict[str, list[tuple]] = {
     # Invoice.status: draft|issued|paid|canceled
     "invoice": [
         ("inv_draft",       "Draft",        "new",         "#4f8ef7", True,  False),
-        ("inv_issued",      "Issued",       "in_progress", "#9b7bf4", False, False),
+        ("inv_issued",      "Issued",       "in_progress", "#0891b2", False, False),
         ("inv_paid",        "Paid",         "closed",      "#3dca7a", False, True),
         ("inv_canceled",    "Canceled",     "dropped",     "#90a0c0", False, True),
     ],
@@ -88,7 +88,7 @@ RECORD_TYPE_DEFAULTS: dict[str, list[tuple]] = {
     "purchase_order": [
         ("po_draft",        "Draft",            "new",         "#4f8ef7", True,  False),
         ("po_awaiting",     "Awaiting approval","new",         "#f5a623", False, False),
-        ("po_approved",     "Approved",         "in_progress", "#9b7bf4", False, False),
+        ("po_approved",     "Approved",         "in_progress", "#0891b2", False, False),
         ("po_ordered",      "Ordered",          "in_progress", "#4f8ef7", False, False),
         ("po_in_transit",   "In transit",       "pending",     "#f06daa", False, False),
         ("po_delayed",      "Delayed",          "pending",     "#e8833a", False, False),

@@ -206,8 +206,7 @@ export default function RecommendationsPanel({ orderId, items, onFlash, onChange
             const itemName = r.order_item_id ? items.find((it) => it.id === r.order_item_id)?.name : null;
             return (
               <li key={r.id} className="flex gap-3 py-3">
-                {r.media_url ? <AuthedImage src={r.media_url} alt="" className="h-12 w-12 shrink-0 rounded-lg object-cover border border-slate-200" />
-                  : <span className="grid h-12 w-12 shrink-0 place-items-center rounded-lg bg-slate-100 text-ink-tertiary"><M n={r.kind === "product" ? "inventory_2" : "build"} c="text-base" /></span>}
+                {r.media_url && <AuthedImage src={r.media_url} alt="" className="h-12 w-12 shrink-0 rounded-lg object-cover border border-slate-200" />}
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="text-sm font-semibold text-ink-primary">{r.title}</span>

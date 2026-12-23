@@ -134,7 +134,7 @@ export default function BillingPage({ load, post, go }: Deps = {}) {
       </div>
 
       {returned === "success" && !b.has_subscription && !custom && (
-        <div role="status" className="rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-[13px] text-indigo-900">
+        <div role="status" className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">
           Thanks! We're confirming your payment with Stripe. This takes a few seconds.
           <button onClick={() => { reload(); refresh(); }} className="ml-2 font-semibold underline">Check again</button>
         </div>

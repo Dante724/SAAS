@@ -28,8 +28,8 @@ export default function RequirePermission({ path, children }: { path: string; ch
     <Shell title={a.area}>
       <div className="flex-1 overflow-y-auto grid place-items-center p-10">
         <div className="max-w-md rounded-2xl border border-slate-200 bg-white p-6">
-          <span className="grid h-10 w-10 place-items-center rounded-xl border border-slate-200 bg-slate-50 text-ink-tertiary"><M n="lock" c="text-lg" /></span>
-          <h1 className="mt-3 text-base font-semibold text-ink-primary">You don't have access to {a.area}</h1>
+          <M n="lock" c="text-lg text-ink-tertiary" />
+          <h1 className="mt-2 text-base font-semibold text-ink-primary">You don't have access to {a.area}</h1>
           <p className="mt-1.5 text-sm text-ink-secondary">{needsPermission(a.perm)}</p>
           <div className="mt-5 flex">
             <Link to="/" className={buttonClass("primary")}>Go to Home</Link>

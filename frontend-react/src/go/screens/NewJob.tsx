@@ -7,7 +7,7 @@
 // the deposit and the signature follow once the job exists and never block it.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { CalendarClock, Camera, Check, ChevronLeft, Loader2, PenLine, Plus, Search, Smartphone, User, UserPlus, X } from "lucide-react";
+import { CalendarClock, Camera, Check, ChevronLeft, Loader2, PenLine, Plus, Search, Smartphone, UserPlus, X } from "lucide-react";
 import { api } from "../../api/client";
 import { useMe } from "../../context/Me";
 import { needsPermission } from "../../components/permissionText";
@@ -255,8 +255,7 @@ export default function NewJob() {
         <Label>Customer</Label>
         {client ? (
           <Card className="p-3 flex items-center gap-3">
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-primary"><User size={20} /></span>
-            <div className="min-w-0 flex-1"><p className="font-semibold text-ink-primary truncate">{client.name}</p>{client.phone && <p className="text-go-sub text-ink-secondary">{client.phone}</p>}</div>
+            <div className="min-w-0 flex-1 pl-1"><p className="font-semibold text-ink-primary truncate">{client.name}</p>{client.phone && <p className="text-go-sub text-ink-secondary">{client.phone}</p>}</div>
             <IconButton label="Change customer" tone="tertiary" onClick={() => { setClient(null); setDeviceId(null); setNewDevice(null); }} icon={<X size={20} />} />
           </Card>
         ) : adding ? (

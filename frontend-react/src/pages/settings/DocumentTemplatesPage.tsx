@@ -121,8 +121,7 @@ export default function DocumentTemplatesPage({ templates, onOpen, onChanged, on
         if (!mine.length && (k.key === "other" || k.key === "receipt")) return null;
         return (
           <section key={k.key}>
-            <div className="flex items-center gap-2 mb-2.5">
-              <span className="w-7 h-7 rounded-lg bg-primary/10 text-primary grid place-items-center"><M n={k.icon} c="text-[15px]" /></span>
+            <div className="flex items-baseline gap-2 mb-2.5">
               <span className="text-sm font-semibold text-ink-primary">{k.label}</span>
               <span className="text-xs text-ink-tertiary">{k.hint}</span>
             </div>
@@ -142,8 +141,7 @@ export default function DocumentTemplatesPage({ templates, onOpen, onChanged, on
 
       {blocks.length > 0 && (
         <section>
-          <div className="flex items-center gap-2 mb-2.5">
-            <span className="w-7 h-7 rounded-lg bg-slate-100 text-ink-secondary grid place-items-center"><M n="dashboard" c="text-[15px]" /></span>
+          <div className="flex items-baseline gap-2 mb-2.5">
             <span className="text-sm font-semibold text-ink-primary">Reusable blocks</span>
             <span className="text-xs text-ink-tertiary">Pieces you drop into several documents, like a footer</span>
           </div>

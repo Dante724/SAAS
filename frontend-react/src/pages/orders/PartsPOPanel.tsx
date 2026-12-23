@@ -180,7 +180,6 @@ export default function PartsPOPanel({ orderId, lines, canBuy, isEstimate, onClo
         <style>{`@keyframes panelIn{from{transform:translateX(24px);opacity:0}to{transform:none;opacity:1}}`}</style>
         <div className="px-5 pt-4 pb-3 bg-white border-b border-slate-200/90">
           <div className="flex items-center gap-3">
-            <span className="w-9 h-9 rounded-xl bg-primary/10 text-primary grid place-items-center"><M n="local_shipping" c="text-lg" /></span>
             <div className="flex-1 min-w-0">
               <div className="text-sm font-semibold text-ink-primary">Parts &amp; purchase orders</div>
               <div className="text-xs text-ink-tertiary flex items-center gap-1">
@@ -206,7 +205,6 @@ export default function PartsPOPanel({ orderId, lines, canBuy, isEstimate, onClo
               <div className="rounded-2xl border border-amber-200/80 bg-white divide-y divide-slate-100">
                 {owed.map((l) => (
                   <div key={l.id} className="flex items-center gap-3 px-3.5 py-2.5">
-                    <span className="w-7 h-7 rounded-lg bg-amber-50 text-amber-700 grid place-items-center flex-shrink-0"><M n="inventory_2" c="text-sm" /></span>
                     <span className="text-xs text-ink-primary truncate flex-1">{l.description || "Part"}</span>
                     <span className="text-xs tabular-nums text-amber-700">{n(l.pending_stock || 0)} owed</span>
                     {canBuy && <button type="button" onClick={() => writeOff(l)} disabled={busy !== null}
@@ -244,7 +242,6 @@ export default function PartsPOPanel({ orderId, lines, canBuy, isEstimate, onClo
                 <div className="rounded-2xl border border-slate-200/90 bg-white divide-y divide-slate-100">
                   {holds.map((h) => (
                     <div key={h.id} className="flex items-center gap-3 px-3.5 py-2.5 text-xs">
-                      <span className="w-7 h-7 rounded-lg bg-slate-100 text-ink-secondary grid place-items-center flex-shrink-0"><M n="lock_clock" c="text-sm" /></span>
                       <span className="text-ink-primary truncate flex-1">{h.part}</span>
                       <span className="tabular-nums text-ink-secondary">×{n(h.qty)}</span>
                       {h.expires_at && <span className="text-xs text-ink-tertiary">until {day(h.expires_at)}</span>}

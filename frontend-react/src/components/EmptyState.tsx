@@ -15,7 +15,7 @@ export default function EmptyState({ icon, title, body, action, size = "section"
   if (size === "inline") return <p className={`text-xs text-ink-tertiary py-3 ${className}`}>{title}</p>;
   return (
     <div className={`text-center px-4 ${size === "page" ? "py-16" : "py-10"} ${className}`}>
-      {icon && <div className="mx-auto mb-3 h-10 w-10 rounded-full bg-slate-100 text-ink-tertiary grid place-items-center">{icon}</div>}
+      {icon && <div className="mb-2 flex justify-center text-ink-tertiary">{icon}</div>}
       <p className="text-sm font-semibold text-ink-primary">{title}</p>
       {body && <p className="mt-1 text-xs text-ink-tertiary max-w-sm mx-auto">{body}</p>}
       {action && <div className="mt-4 flex justify-center">{action}</div>}

@@ -11,7 +11,6 @@ export type CatalogItem = {
   available?: number | null; sku?: string | null; components?: number;
 };
 
-const ICON = { service: "build", product: "inventory_2", bundle: "package_2" } as const;
 const KIND = { service: "Service", product: "Product", bundle: "Kit" } as const;
 
 // How much is on the shelf, so nobody adds a part that isn't there without knowing.
@@ -113,7 +112,6 @@ export default function CatalogPicker({ type = "all", placeholder = "Search serv
                   return (
                     <button key={i.kind + i.ref_id} role="option" aria-selected={false} onClick={() => { onPick(i); setQ(""); setItems([]); setBrowse(false); setOpen(false); }}
                       className={`flex items-center gap-3 w-full text-left ${g.title ? "pl-8 pr-2.5" : "px-2.5"} py-2 rounded-xl hover:bg-slate-50 focus-visible:bg-slate-50 outline-none`}>
-                      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-slate-100 text-ink-secondary"><M n={ICON[i.kind]} c="text-base" /></span>
                       <span className="min-w-0 flex-1">
                         <span className="flex items-center gap-1.5">
                           <span className="truncate text-sm font-medium text-ink-primary">{i.name}</span>

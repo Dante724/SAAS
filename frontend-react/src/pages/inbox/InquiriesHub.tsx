@@ -169,7 +169,6 @@ export default function InquiriesHub() {
                   {c.cards.map((l) => (
                     <button key={l.id} onClick={() => setSel(l)} className="w-full text-left bg-white rounded-xl border border-slate-200/90 shadow-clay-sm p-3 hover:border-primary/50 hover:-translate-y-0.5 transition-all">
                       <div className="flex items-center gap-2 mb-1.5">
-                        <div className="w-7 h-7 rounded-lg bg-blue-50 text-primary flex items-center justify-center flex-shrink-0"><M n={(l.call_count || 0) > 0 ? "phone_missed" : SRC_ICON[l.source || "other"] || "help"} c="text-sm" /></div>
                         <span className="text-xs font-bold text-ink-primary truncate flex-1">{l.name || "Inquiry"}</span>
                         <Chips l={l} />
                       </div>

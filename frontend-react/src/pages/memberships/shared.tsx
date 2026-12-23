@@ -95,7 +95,6 @@ export function MemberCard({ m, onOpen }: { m: Member; onOpen?: () => void }) {
     <Tag type={onOpen ? "button" : undefined} onClick={onOpen}
       className={`block w-full text-left rounded-2xl border border-slate-200/90 bg-white shadow-clay-sm overflow-hidden ${onOpen ? "hover:border-slate-300 transition" : ""}`}>
       <div className="flex items-start gap-3 px-4 py-3" style={{ background: tint(m.color, 10) }}>
-        <div className="h-10 w-10 shrink-0 rounded-xl grid place-items-center bg-white/70" style={{ color: hueText(m.color) }}><M n="workspace_premium" c="text-[20px]" /></div>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2"><span className="text-sm font-semibold text-ink-primary">{m.plan}</span><StatusPill m={m} /></div>
           <div className="text-xs text-ink-secondary leading-snug">{sub}</div>
@@ -139,8 +138,7 @@ export function MembershipsCard({ clientId, deviceId, devices, refreshKey = 0, o
       </div>
       {data.live.map((m) => <MemberCard key={m.id} m={m} onOpen={onOpen ? () => onOpen(m.id) : undefined} />)}
       {!data.live.length && canSell && (
-        <button onClick={() => setSell(true)} className="w-full rounded-2xl border border-dashed border-slate-300 bg-white/60 p-4 text-left hover:border-primary/50 transition flex items-center gap-3">
-          <div className="h-9 w-9 rounded-xl grid place-items-center bg-primary/10 text-primary"><M n="workspace_premium" c="text-[18px]" /></div>
+        <button onClick={() => setSell(true)} className="w-full rounded-2xl border border-dashed border-slate-300 bg-white/60 p-4 text-left hover:border-primary/50 transition">
           <div><div className="text-sm font-semibold text-ink-primary">Add a membership plan</div>
             <div className="text-xs text-ink-tertiary">Included services, member discounts and renewal reminders.</div></div>
         </button>
@@ -210,8 +208,7 @@ export function SellPlanDialog({ clientId, deviceId, devices, orderId, presetPla
               const on = p.id === planId;
               return (
                 <button key={p.id} type="button" onClick={() => setPlanId(p.id)} aria-pressed={on}
-                  className={`w-full text-left rounded-xl border p-3 transition flex items-start gap-3 ${on ? "border-primary ring-2 ring-primary/15" : "border-slate-200 hover:border-slate-300"}`}>
-                  <span className="h-9 w-9 shrink-0 rounded-lg grid place-items-center" style={{ background: tint(p.color, 14), color: hueText(p.color) }}><M n="workspace_premium" c="text-[18px]" /></span>
+                  className={`w-full text-left rounded-xl border p-3 transition flex items-start ${on ? "border-primary ring-2 ring-primary/15" : "border-slate-200 hover:border-slate-300"}`}>
                   <span className="min-w-0 flex-1">
                     <span className="flex items-baseline gap-2"><span className="text-sm font-semibold text-ink-primary">{p.name}</span>
                       <span className="ml-auto text-xs font-semibold text-ink-primary tabular-nums">{priceLine(p)}</span></span>

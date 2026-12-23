@@ -150,7 +150,7 @@ export default function CashPanel() {
             const active = sel?.id === a.id;
             return (
               <div key={a.id} {...clickable(() => setSel(a))} className={`relative flex items-center gap-2.5 bg-white rounded-2xl border p-2.5 cursor-pointer transition-all shadow-clay-sm ${active ? "border-primary ring-2 ring-primary/15" : "border-slate-200/90 hover:border-primary/40"}`}>
-                <div className="w-9 h-9 rounded-full bg-primary text-white flex items-center justify-center shadow-clay-sm shrink-0"><M n={iconFor(a)} c="text-base" /></div>
+                <M n={iconFor(a)} c="text-base text-ink-tertiary shrink-0" />
                 <div className="min-w-0 flex-1">
                   <div className="text-xs font-bold text-ink-primary truncate">{a.name}</div>
                   <div className="font-mono text-xs font-bold text-ink-secondary">{money(a.balance, accountSymbol(a.currency_code))}</div>
@@ -176,7 +176,7 @@ export default function CashPanel() {
         <div className="flex-1 min-w-0 md:overflow-y-auto p-6 space-y-4">
           {!accounts.length ? (
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card p-12 flex flex-col items-center text-center">
-              <div className="w-14 h-14 rounded-2xl bg-primary text-white flex items-center justify-center shadow-clay-sm mb-3"><M n="point_of_sale" c="text-3xl" /></div>
+              <M n="point_of_sale" c="text-3xl text-ink-tertiary mb-3" />
               <h3 className="text-base font-bold text-ink-primary">Add your first cashbox</h3>
               <p className="text-xs text-ink-tertiary max-w-sm mt-1">A cashbox is where money lands — your till, a card account, UPI, petty cash. Create one to start taking payments and tracking the drawer.</p>
               <button onClick={() => setDrawer({ edit: null })} disabled={!!newBoxWhy} className={`${btnPrimary} mt-4`}><M n="add" c="text-sm" />New cashbox</button>
@@ -187,7 +187,6 @@ export default function CashPanel() {
           {/* HERO: selected cashbox balance + today's glance */}
           <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card p-6">
             <div className="flex items-center gap-2.5 mb-3">
-              <div className="w-9 h-9 rounded-full bg-primary text-white flex items-center justify-center shadow-clay-sm"><M n={sel ? iconFor(sel) : "account_balance"} c="text-base" /></div>
               <div className="text-sm font-bold text-ink-primary">{sel?.name || "—"}</div>
               {sel?.payment_option && <Badge size="sm">{payLabel(sel.payment_option)}</Badge>}
             </div>

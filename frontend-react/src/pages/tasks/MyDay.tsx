@@ -336,12 +336,9 @@ export default function MyDay({ meId, emps, isManager, person, onPerson, onOpen,
         {day.catch_up.length > 0 && (
           <section aria-labelledby="catchup-h" className="bg-white rounded-2xl border border-amber-200/80 shadow-clay-card overflow-hidden">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 bg-amber-50/60 border-b border-amber-100">
-              <div className="flex items-center gap-3 min-w-0">
-                <span className="w-7 h-7 rounded-full bg-amber-100 text-amber-700 grid place-items-center flex-shrink-0"><M n="history" c="text-sm" /></span>
-                <div className="min-w-0">
-                  <h2 id="catchup-h" className="text-sm font-semibold text-ink-primary">Catch up<span className="sr-only">, {day.counts.catch_up === 1 ? "1 task" : `${day.counts.catch_up} tasks`}</span></h2>
-                  <p className="text-xs text-ink-secondary" aria-hidden="true">{day.counts.catch_up === 1 ? "1 task from earlier" : `${day.counts.catch_up} tasks from earlier`}, oldest first</p>
-                </div>
+              <div className="min-w-0">
+                <h2 id="catchup-h" className="text-sm font-semibold text-ink-primary">Catch up<span className="sr-only">, {day.counts.catch_up === 1 ? "1 task" : `${day.counts.catch_up} tasks`}</span></h2>
+                <p className="text-xs text-ink-secondary" aria-hidden="true">{day.counts.catch_up === 1 ? "1 task from earlier" : `${day.counts.catch_up} tasks from earlier`}, oldest first</p>
               </div>
               <Button size="sm" onClick={moveAll} busy={busyMove} icon={<M n="event_available" c="text-sm" />}>Move all to today</Button>
             </div>
@@ -357,7 +354,6 @@ export default function MyDay({ meId, emps, isManager, person, onPerson, onOpen,
               // Nothing today but something soon: a small line that leads there, not a big empty box.
               : day.counts.upcoming > 0 ? (
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
-                  <span className="w-7 h-7 rounded-full bg-emerald-50 text-emerald-700 grid place-items-center flex-shrink-0"><M n="task_alt" c="text-sm" /></span>
                   <p className="text-sm text-ink-secondary"><span className="font-semibold text-ink-primary">{person === "me" ? "Nothing due today" : `Nothing due today for ${nameOfPerson}`}</span> · {day.counts.upcoming} coming up</p>
                   <Button variant="link" onClick={() => setView("upcoming")}>Show upcoming</Button>
                 </div>
@@ -370,8 +366,7 @@ export default function MyDay({ meId, emps, isManager, person, onPerson, onOpen,
 
         {poolMode && pool.length > 0 && (
           <section aria-labelledby="pool-h" className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
-            <div className="flex items-center gap-3 px-4 py-3 border-b border-slate-100">
-              <span className="w-7 h-7 rounded-full bg-blue-50 text-primary grid place-items-center flex-shrink-0"><M n="group" c="text-sm" /></span>
+            <div className="px-4 py-3 border-b border-slate-100">
               <div className="min-w-0">
                 <h2 id="pool-h" className="text-sm font-semibold text-ink-primary">Up for grabs<span className="sr-only">, {pool.length === 1 ? "1 task" : `${pool.length} tasks`}</span></h2>
                 <p className="text-xs text-ink-secondary" aria-hidden="true">Shop tasks nobody has taken yet. Take one and it moves to your day.</p>

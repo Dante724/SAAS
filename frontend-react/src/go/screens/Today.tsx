@@ -37,7 +37,7 @@ export function JobRow({ job, meta, active, overdue, showStatus }: { job: JobCar
       <span className="flex items-baseline gap-3">
         <span className="min-w-0 flex-1 flex items-baseline gap-2">
           <span className="truncate text-go-body font-semibold text-ink-primary">{rowTitle(job)}</span>
-          {pri && <span className={`shrink-0 text-go-caption font-semibold ${job.priority! >= 2 ? "text-violet-700" : "text-rose-700"}`}>{pri}</span>}
+          {pri && <span className={`shrink-0 text-go-caption font-semibold ${job.priority! >= 2 ? "text-primary" : "text-rose-700"}`}>{pri}</span>}
         </span>
         {when && <span className={`shrink-0 text-go-sub tabular-nums ${when.late ? "font-semibold text-rose-700" : "text-ink-secondary"}`}>{when.text}</span>}
       </span>

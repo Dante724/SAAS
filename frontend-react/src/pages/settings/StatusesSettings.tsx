@@ -25,7 +25,7 @@ const STAGES: Record<string, { label: string; icon: string; plain: string }> = {
   ready: { label: "Ready for pickup", icon: "notifications", plain: "Ready" },
   finished: { label: "Finished", icon: "check_circle", plain: "Closed" },
 };
-const STAGE_COLOR: Record<string, string> = { arrived: "#378ADD", working: "#7F77DD", ready: "#1D9E75", finished: "#639922" };
+const STAGE_COLOR: Record<string, string> = { arrived: "#378ADD", working: "#0E7490", ready: "#1D9E75", finished: "#639922" };
 
 export const GROUP_OPTIONS: [string, string][] = [["new", "Just arrived"], ["in_progress", "Being worked on"], ["pending", "Waiting (parts, approval…)"],
   ["ready", "Ready for pickup"], ["closed", "Finished"], ["dropped", "Not collected / cancelled"]];
@@ -163,7 +163,7 @@ export function StatusList({ statuses, recordType, onRecordType, onOpen, onAdd, 
                 <span className="ml-auto flex items-center gap-1.5">
                   {counts && <span className="text-xs text-ink-tertiary mr-1 whitespace-nowrap">{terminal ? `${s.job_count || 0} in 30 days` : `${s.job_count || 0} ${s.job_count === 1 ? "job" : "jobs"}`}</span>}
                   {badges(s, ownMessages(s)).map((b) => (
-                    <span key={b.icon} title={b.title} aria-label={b.title} className="w-6 h-6 rounded-md bg-slate-100 text-ink-secondary grid place-items-center"><M n={b.icon} c="text-[14px]" /></span>
+                    <span key={b.icon} title={b.title} aria-label={b.title} className="inline-flex"><M n={b.icon} c="text-[16px] text-ink-tertiary" /></span>
                   ))}
                   <button aria-label={`More actions for ${s.name}`} onClick={(e) => { e.stopPropagation(); setMenu(menu === s.id ? null : s.id); }}
                     className="w-7 h-7 rounded-lg grid place-items-center text-ink-tertiary hover:bg-slate-100 hover:text-ink-primary opacity-0 group-hover:opacity-100 focus:opacity-100"><M n="more_horiz" c="text-base" /></button>
@@ -219,7 +219,6 @@ function MovesPanel({ statuses, onFlash }: { statuses: any[]; onFlash: (m: strin
   return (
     <div className="mt-2 border-t border-slate-100">
       <button onClick={() => { setOpen((v) => !v); setEditing(null); }} aria-expanded={open} className="w-full flex items-center gap-3 px-3 py-3 text-left">
-        <span className="w-8 h-8 rounded-lg bg-slate-100 text-ink-secondary grid place-items-center flex-shrink-0"><M n="swap_horiz" c="text-base" /></span>
         <span className="min-w-0">
           <span className="block text-sm text-ink-primary">Which status can follow which</span>
           <span className="block text-xs text-ink-tertiary">{limited ? `${limited} ${limited === 1 ? "status has" : "statuses have"} limits. The rest can move anywhere.` : "Jobs can move to any status"}</span>
@@ -364,9 +363,8 @@ export function StatusEditor({ status, recordType = "work_order", statuses, onCl
   const order = [...statuses.filter((s) => s.id !== status?.id)];
   const lbl = "block text-sm font-medium text-ink-primary mb-1.5";
   // A plain function (not a component), so the rows aren't remounted on every keystroke.
-  const switchRow = (k: string, icon: string, label: string, hint?: string) => (
+  const switchRow = (k: string, label: string, hint?: string) => (
     <div key={k} className="flex items-center gap-3 py-2.5 border-t border-slate-100 first:border-0">
-      <span className="w-8 h-8 rounded-lg bg-slate-100 text-ink-secondary grid place-items-center flex-shrink-0"><M n={icon} c="text-base" /></span>
       <span className="min-w-0"><span className="block text-sm text-ink-primary">{label}</span>{hint && <span className="block text-xs text-ink-tertiary">{hint}</span>}</span>
       <span className="ml-auto"><Switch label={label} on={!!f[k]} onChange={(v) => set(k, v)} /></span>
     </div>
@@ -435,7 +433,6 @@ export function StatusEditor({ status, recordType = "work_order", statuses, onCl
             {jobs && (
               <div className="py-2.5" data-testid="status-messages">
                 <div className="flex items-start gap-3">
-                  <span className="w-8 h-8 rounded-lg bg-slate-100 text-ink-secondary grid place-items-center flex-shrink-0"><M n="chat" c="text-base" /></span>
                   <span className="min-w-0">
                     <span className="block text-sm text-ink-primary">Message the customer</span>
                     <span className="block text-xs text-ink-tertiary">
@@ -461,10 +458,9 @@ export function StatusEditor({ status, recordType = "work_order", statuses, onCl
                 <p className="text-xs text-ink-tertiary mt-1.5 pl-11">{key ? "Switches save right away." : "Save the status first to give it its own message."}</p>
               </div>
             )}
-            {switchRow("triggers_invoice", "receipt_long", "Create an invoice")}
-            {switchRow("triggers_payment", "payments", "Ask for payment")}
+            {switchRow("triggers_invoice", "Create an invoice")}
+            {switchRow("triggers_payment", "Ask for payment")}
             <div className="flex items-center gap-3 py-2.5 border-t border-slate-100">
-              <span className="w-8 h-8 rounded-lg bg-slate-100 text-ink-secondary grid place-items-center flex-shrink-0"><M n="timer" c="text-base" /></span>
               <span className="text-sm text-ink-primary">Alert if a job is stuck here</span>
               {customLimit ? (
                 <span className="ml-auto flex items-center gap-1.5">
@@ -481,8 +477,8 @@ export function StatusEditor({ status, recordType = "work_order", statuses, onCl
               )}
             </div>
             {rt === "estimate" && <>
-              {switchRow("shows_accept", "verified", "Let the customer accept or decline", "Shows Accept / Decline on their estimate page")}
-              {switchRow("converts_to_order", "autorenew", "Turn into a work order")}
+              {switchRow("shows_accept", "Let the customer accept or decline", "Shows Accept / Decline on their estimate page")}
+              {switchRow("converts_to_order", "Turn into a work order")}
             </>}
           </div>
 
@@ -513,10 +509,9 @@ export function StatusEditor({ status, recordType = "work_order", statuses, onCl
             {adv && (
               <div className="px-4 pb-4 space-y-4">
                 <div>
-                  {switchRow("is_default", "flag", "Start every new job here")}
-                  {switchRow("locks_edits", "lock", "Lock the job", "No edits once a job is here")}
+                  {switchRow("is_default", "Start every new job here")}
+                  {switchRow("locks_edits", "Lock the job", "No edits once a job is here")}
                   <div className="flex items-center gap-3 py-2.5 border-t border-slate-100">
-                    <span className="w-8 h-8 rounded-lg bg-slate-100 text-ink-secondary grid place-items-center flex-shrink-0"><M n="inventory_2" c="text-base" /></span>
                     <span className="text-sm text-ink-primary">Move the item to</span>
                     <TeklySelect value={f.moves_asset_to || ""} onChange={(e) => set("moves_asset_to", e.target.value)} className="ml-auto glass-input py-1.5 px-2 text-xs rounded-lg w-40">
                       <option value="">Don't move</option>

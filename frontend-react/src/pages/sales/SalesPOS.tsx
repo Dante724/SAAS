@@ -20,7 +20,7 @@ import CardPaymentsList from "../../components/CardPaymentsList";
 import { useCardReaders } from "../../lib/cardReaders";
 import { scanBeep, useWedgeScanner } from "../../lib/scanner";
 import { inputCls } from "../invoices/billing";
-import { Avatar, deviceIcon } from "../orders/look";
+import { Avatar } from "../orders/look";
 import { loadFailed } from "../../lib/notice";
 import { approvalNeeded, managerApprovalDialog } from "../../lib/dialog";
 import { SetUpCashbox, type PayAccount } from "../../components/AccountPicker";
@@ -64,14 +64,6 @@ function defaultAccount(items: Account[]): string {
   try { last = localStorage.getItem(LAST_ACCT) || ""; } catch { /* ignore */ }
   return (items.find((a) => a.id === last) || items.find((a) => a.payment_option === "cash") || items[0])?.id || "";
 }
-// A neutral glyph for a product tile: the device it fits when the name says so, else a box.
-export function productGlyph(name?: string | null, brand?: string | null) {
-  const t = `${brand || ""} ${name || ""}`;
-  if (/\bcards?\b|cartridge|charger|cable/i.test(t)) return "inventory_2";
-  const g = deviceIcon({ model: t });
-  return g === "devices" && !/ipad|tablet|watch/i.test(t) ? "inventory_2" : g;
-}
-
 // Stock on a product tile: a quiet count, amber only when it is running low or gone.
 export function stockChip(qty?: number | null, low?: boolean) {
   const q = qty ?? 0;
@@ -497,7 +489,7 @@ export default function SalesPOS() {
                 return (
                   <button key={p.id} onClick={() => add("product", p.id, p.name, p.sell_price || 0, p.qty_available, { serialized: p.serialized })} className={tileCls}>
                     <div className="flex items-start gap-2 mb-2.5">
-                      {p.image_data ? <img src={p.image_data} alt="" className="w-9 h-9 rounded-lg object-cover border border-slate-200" /> : <span className="w-9 h-9 rounded-lg bg-slate-100 text-ink-tertiary flex items-center justify-center flex-shrink-0"><M n={productGlyph(p.name, p.brand)} c="text-base" /></span>}
+                      {p.image_data && <img src={p.image_data} alt="" className="w-9 h-9 rounded-lg object-cover border border-slate-200" />}
                       <span data-testid="stock-chip" data-warn={chip.warn ? "true" : "false"}
                         className={`ml-auto text-xs tabular-nums whitespace-nowrap ${chip.warn ? "font-semibold px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200/70" : "text-ink-tertiary pt-0.5"}`}>{chip.label}</span>
                     </div>
@@ -508,7 +500,6 @@ export default function SalesPOS() {
               })}
               {mode === "services" && grid.map((s: any) => (
                 <button key={s.id} onClick={() => add("service", s.id, s.name, s.price || 0)} className={tileCls}>
-                  <span className="w-9 h-9 rounded-lg bg-slate-100 text-ink-tertiary flex items-center justify-center mb-2.5"><M n="build" c="text-base" /></span>
                   <div className="text-xs font-semibold text-ink-primary leading-snug line-clamp-2 min-h-[32px]">{s.name}</div>
                   <div className="flex items-center justify-between mt-1"><span className="text-sm font-semibold tabular-nums text-ink-primary">{money(s.price)}</span>{s.duration_min ? <span className="text-xs text-ink-tertiary tabular-nums">{s.duration_min} min</span> : null}</div>
                 </button>
@@ -750,7 +741,6 @@ function MatchPicker({ code, items, onPick, onClose }: { code: string; items: Ma
         <div className="mt-3 space-y-1.5 max-h-80 overflow-y-auto">
           {items.map((m) => (
             <button key={m.id} onClick={() => onPick(m)} className="w-full text-left flex items-center gap-2.5 px-3 py-2.5 rounded-xl border border-slate-200 hover:border-primary/40 hover:bg-slate-50">
-              <span className="w-8 h-8 rounded-lg bg-slate-100 text-ink-tertiary flex items-center justify-center flex-shrink-0"><M n={productGlyph(m.name)} c="text-sm" /></span>
               <div className="min-w-0 flex-1"><div className="text-xs font-semibold text-ink-primary truncate">{m.name}</div>
                 <div className="text-xs text-ink-tertiary truncate">{[m.sku && `SKU ${m.sku}`, m.barcode && `Barcode ${m.barcode}`, m.mpn && `MPN ${m.mpn}`].filter(Boolean).join(" · ")} · {m.qty_available} in stock</div></div>
               <span className="text-xs font-semibold tabular-nums text-ink-primary">{money(m.sell_price)}</span>

@@ -1,6 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import TeklySelect from "../../components/TeklySelect";
-import HexTile from "../../components/HexTile";
 import { buttonClass } from "../../components/Button";
 import { M } from "../../components/Shell";
 import CurrencyManager from "../../components/CurrencyManager";
@@ -45,10 +44,6 @@ const VIS_KEYS: readonly string[] = SECTIONS.visibility;
 const patchOf = (co: any, keys: readonly string[]) =>
   Object.fromEntries(keys.map((k) => [k, VIS_KEYS.includes(k) ? (co?.[k] || "private") : co?.[k]]));
 
-const INDUSTRY_ICON: Record<string, string> = {
-  general: "inventory_2", auto: "directions_car", powersports: "bolt", marine: "sailing", mobile_phone: "smartphone",
-  computer: "laptop", small_engine: "settings_suggest", tools: "hammer", bike: "pedal_bike", fleet_truck: "local_shipping",
-};
 const LEGACY: Record<string, string> = { generic: "general", device_repair: "mobile_phone", auto_repair: "auto", tool_repair: "tools", appliance_repair: "general" };
 
 /** One section's Save: main button on the left, on only while the section has unsaved changes.
@@ -64,12 +59,11 @@ function SectionSave({ dirty, state, error, onSave }: SaveState) {
   );
 }
 
-function Section({ icon, title, hint, save, children }: { icon: string; title: string; hint?: string; save?: SaveState; children: ReactNode }) {
+function Section({ title, hint, save, children }: { title: string; hint?: string; save?: SaveState; children: ReactNode }) {
   const hid = useId();
   return (
     <section aria-labelledby={hid} className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card">
-      <div className="flex items-start gap-3 px-5 pt-4 pb-3">
-        <span className="w-9 h-9 grid place-items-center flex-shrink-0"><HexTile icon={icon} /></span>
+      <div className="px-5 pt-4 pb-3">
         <div className="min-w-0">
           <h3 id={hid} className="text-sm font-semibold text-ink-primary">{title}</h3>
           {hint && <p className="text-xs text-ink-tertiary">{hint}</p>}
@@ -198,7 +192,7 @@ export default function GeneralSettings({ co, setCo, saved, onSave, rebuilding, 
 
       <div className="grid xl:grid-cols-[minmax(0,1fr)_300px] gap-5 items-start">
         <div className="space-y-5 min-w-0">
-          <Section icon="storefront" title="Shop details" save={saveOf("details")}>
+          <Section title="Shop details" save={saveOf("details")}>
             <div className="flex items-center gap-4 mb-5">
               <button type="button" onClick={() => fileRef.current?.click()}
                 onDragOver={(e) => { e.preventDefault(); setDragOver(true); }} onDragLeave={() => setDragOver(false)}
@@ -224,7 +218,7 @@ export default function GeneralSettings({ co, setCo, saved, onSave, rebuilding, 
             {co.account_id && <AccountId value={co.account_id} />}
           </Section>
 
-          <Section icon="language" title="Region, money and language" save={saveOf("region")}>
+          <Section title="Region, money and language" save={saveOf("region")}>
             <div className="grid sm:grid-cols-2 gap-4">
               <Field label="Country">
                 <TeklySelect value={co.country || ""} onChange={(e) => pickCountry(e.target.value)} className={inp}>
@@ -255,7 +249,7 @@ export default function GeneralSettings({ co, setCo, saved, onSave, rebuilding, 
             </div>
           </Section>
 
-          <Section icon="description" title="On your paperwork" save={saveOf("paperwork")}>
+          <Section title="On your paperwork" save={saveOf("paperwork")}>
             <div className="grid gap-4">
               <Field label="Registration or tax ID"><input value={co.company_details || ""} onChange={(e) => set("company_details", e.target.value)} placeholder="EIN 12-3456789" className={inp} /></Field>
               <Field label="Note at the bottom of documents"><textarea value={co.company_note || ""} onChange={(e) => set("company_note", e.target.value)} rows={2} placeholder="90-day warranty on all repairs. Thank you for your business!" className={`${inp} resize-y`} /></Field>
@@ -264,7 +258,7 @@ export default function GeneralSettings({ co, setCo, saved, onSave, rebuilding, 
 
           <CurrencyManager />
 
-          <Section icon="handyman" title="What you repair" hint="Sets the app's wording and starter brands. Existing jobs keep theirs." save={saveOf("industry")}>
+          <Section title="What you repair" hint="Sets the app's wording and starter brands. Existing jobs keep theirs." save={saveOf("industry")}>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
               {industryTiles.map(({ key: v, name, noun }) => {
                 const on = currentIndustry === v;
@@ -272,7 +266,6 @@ export default function GeneralSettings({ co, setCo, saved, onSave, rebuilding, 
                   <button key={v} type="button" onClick={() => set("industry_template", v)} aria-pressed={on}
                     className={`relative text-left rounded-xl border p-3 transition-colors ${on ? "border-primary bg-primary/5 ring-2 ring-primary/15" : "border-slate-200 hover:border-slate-300 hover:bg-slate-50"}`}>
                     {on && <span className="absolute top-2 right-2 w-5 h-5 rounded-full bg-primary text-white grid place-items-center"><M n="check" c="text-[12px]" /></span>}
-                    <span className={`w-8 h-8 rounded-lg grid place-items-center mb-2 ${on ? "bg-primary text-white" : "bg-slate-100 text-ink-secondary"}`}><M n={INDUSTRY_ICON[v] || "inventory_2"} c="text-base" /></span>
                     <span className="block text-xs font-semibold text-ink-primary pr-5">{name}</span>
                     {noun && <span className="block text-xs text-ink-tertiary">{noun}</span>}
                   </button>
@@ -282,12 +275,12 @@ export default function GeneralSettings({ co, setCo, saved, onSave, rebuilding, 
           </Section>
 
           <div className="grid md:grid-cols-2 gap-5">
-            <Section icon="timer" title="Time tracking" save={saveOf("time")}>
+            <Section title="Time tracking" save={saveOf("time")}>
               {sw("clock_wo_enabled", "Job and task timer")}
               {sw("clock_attendance_enabled", "Clock in and out")}
               {sw("clock_labour_billing", "Bill labour from the timer", "Time × the tech's rate")}
             </Section>
-            <Section icon="verified_user" title="Rules and security" save={saveOf("rules")}>
+            <Section title="Rules and security" save={saveOf("rules")}>
               {sw("prohibit_dup_phone", "No duplicate phone numbers")}
               {sw("prohibit_dup_email", "No duplicate emails")}
               {sw("rounding_enabled", "Round invoice totals")}
@@ -295,18 +288,17 @@ export default function GeneralSettings({ co, setCo, saved, onSave, rebuilding, 
             </Section>
           </div>
 
-          <Section icon="inventory_2" title="Waiting for parts" save={saveOf("parts")}>
+          <Section title="Waiting for parts" save={saveOf("parts")}>
             {sw("part_arrived_alerts", "Part arrived alerts", "Tells the job's technician. Customers aren't messaged.")}
           </Section>
 
           {(me?.is_shop_owner || me?.is_owner) && <SenseSettingsSection />}
-          <Section icon="chat" title="Comments and files on jobs" hint="How new ones start. Each can still be switched." save={saveOf("visibility")}>
+          <Section title="Comments and files on jobs" hint="How new ones start. Each can still be switched." save={saveOf("visibility")}>
             {visibility("default_comment_visibility", "New comments")}
             {visibility("default_file_visibility", "New files and photos")}
           </Section>
 
           <div className="flex items-start gap-3 rounded-2xl border border-slate-200/90 bg-white px-5 py-4">
-            <span className="w-9 h-9 rounded-xl bg-slate-100 text-ink-secondary grid place-items-center flex-shrink-0"><M n="refresh" c="text-lg" /></span>
             <div className="min-w-0">
               <div className="text-sm text-ink-primary">Recalculate balances</div>
               <div className="text-xs text-ink-tertiary">Rebuilds customer and supplier balances from history.</div>

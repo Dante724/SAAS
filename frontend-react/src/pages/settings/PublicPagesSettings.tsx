@@ -24,11 +24,10 @@ const inp = "glass-input w-full rounded-xl px-3 py-2 text-sm text-ink-primary";
 
 // A settings card. Defined here (not inside the page) so typing in it doesn't remount it.
 // `control` is the card's own on/off switch, shown beside the title.
-function Card({ icon, title, hint, control, children, onEnter }: { icon: string; title: string; hint?: string; control?: ReactNode; children?: ReactNode; onEnter?: () => void }) {
+function Card({ title, hint, control, children, onEnter }: { title: string; hint?: string; control?: ReactNode; children?: ReactNode; onEnter?: () => void }) {
   return (
     <section className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card" onMouseEnter={onEnter}>
       <div className="flex items-start gap-3 px-5 pt-4 pb-3">
-        <span className="w-9 h-9 rounded-xl bg-primary/10 text-primary grid place-items-center flex-shrink-0"><M n={icon} c="text-lg" /></span>
         <div className="min-w-0 flex-1"><h3 className="text-sm font-semibold text-ink-primary">{title}</h3>{hint && <p className="text-xs text-ink-tertiary">{hint}</p>}</div>
         {control && <div className="flex-shrink-0 pt-0.5">{control}</div>}
       </div>
@@ -105,7 +104,7 @@ export default function PublicPagesSettings({ shopName, logo, StatusPicker }: { 
     const acc = prefix === "oe" ? "oe_estimate_accept_status" : "oe_wo_accept_status";
     const dec = prefix === "oe" ? "oe_estimate_decline_status" : "oe_wo_decline_status";
     return (
-      <Card icon={prefix === "oe" ? "request_quote" : "assignment_late"} title={`Customers approve ${noun}s`} hint={`Adds Approve and Decline buttons to the ${noun} link.`}
+      <Card title={`Customers approve ${noun}s`} hint={`Adds Approve and Decline buttons to the ${noun} link.`}
         onEnter={() => setPage("estimate")} control={bigSwitch(on, `Customers approve ${noun}s`)}>
         {cfg[on] && (
           <div className="space-y-4">
@@ -142,7 +141,7 @@ export default function PublicPagesSettings({ shopName, logo, StatusPicker }: { 
 
       <div className="grid xl:grid-cols-[minmax(0,1fr)_300px] gap-5 items-start">
         <div className="space-y-5 min-w-0">
-          <Card icon="public" title="Your brand on every page" hint="Name and logo come from General. Pick the colour for buttons and highlights.">
+          <Card title="Your brand on every page" hint="Name and logo come from General. Pick the colour for buttons and highlights.">
             <div className="flex items-center gap-2 flex-wrap">
               {ACCENTS.map((c) => (
                 <button key={c} type="button" onClick={() => save({ page_color: c })} aria-label={`Colour ${c}`}
@@ -159,7 +158,7 @@ export default function PublicPagesSettings({ shopName, logo, StatusPicker }: { 
             </div>
           </Card>
 
-          <Card icon="calendar_month" title="Online booking" hint="Customers pick a time and tell you what's wrong." onEnter={() => setPage("booking")}
+          <Card title="Online booking" hint="Customers pick a time and tell you what's wrong." onEnter={() => setPage("booking")}
             control={bigSwitch("appointment_enabled", "Online booking")}>
             <div className={cfg.appointment_enabled ? "" : "opacity-60"}>
               <div className="flex items-center gap-2 mb-4">
@@ -192,7 +191,7 @@ export default function PublicPagesSettings({ shopName, logo, StatusPicker }: { 
             </div>
           </Card>
 
-          <Card icon="visibility" title="Repair tracking page" hint="Every job gets a private link the customer can open any time." onEnter={() => setPage("tracking")}>
+          <Card title="Repair tracking page" hint="Every job gets a private link the customer can open any time." onEnter={() => setPage("tracking")}>
             {sw("oe_allow_messages", "Customers can message you", "Each status can allow or block it too (Statuses).", "tracking")}
             {cfg.oe_allow_messages !== false && (
               <div className="py-3 border-t border-slate-100" onBlur={() => save({ oe_msg_days_after_close: Number(cfg.oe_msg_days_after_close) || 0 })}>
@@ -210,7 +209,7 @@ export default function PublicPagesSettings({ shopName, logo, StatusPicker }: { 
           {approval("oe", est, "estimate")}
           {approval("oe_wo", wo, "work order")}
 
-          <Card icon="draw" title="Drop-off terms" hint="What the customer reads and signs on the tablet when they leave an item (Tekly Go). Leave empty to use the standard wording.">
+          <Card title="Drop-off terms" hint="What the customer reads and signs on the tablet when they leave an item (Tekly Go). Leave empty to use the standard wording.">
             <textarea value={cfg.dropoff_terms ?? ""} maxLength={4000} rows={4} aria-label="Drop-off terms"
               onChange={(e) => setCfg({ ...cfg, dropoff_terms: e.target.value })}
               onBlur={() => save({ dropoff_terms: (cfg.dropoff_terms || "").trim() })}

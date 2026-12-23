@@ -141,7 +141,7 @@ export function SkeletonRows({ n = 4 }: { n?: number }) {
 export function Empty({ icon, title, body, action }: { icon: ReactNode; title: string; body?: string; action?: ReactNode }) {
   return (
     <Card className="px-6 py-10 text-center">
-      <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-slate-50 text-ink-tertiary">{icon}</div>
+      <div className="mb-3 flex justify-center text-ink-tertiary" aria-hidden="true">{icon}</div>
       <p className="text-go-body font-semibold text-ink-primary">{title}</p>
       {body && <p className="mt-1 text-go-body text-ink-secondary">{body}</p>}
       {action && <div className="mt-4">{action}</div>}

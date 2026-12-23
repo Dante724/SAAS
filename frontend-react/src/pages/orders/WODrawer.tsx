@@ -27,7 +27,7 @@ import FloatingMenu from "../../components/FloatingMenu";
 import PrintMenu from "./PrintMenu";
 import { autoPrintIfClosed } from "../../lib/autoPrint";
 import { Order, deviceName, money } from "./types";
-import { Avatar, deviceIcon, dueText, friendlyDate } from "./look";
+import { Avatar, dueText, friendlyDate } from "./look";
 import { api, idempotencyKey, openAuthedDoc } from "../../api/client";
 import { dataUrlMime, fileForUpload } from "../../lib/media";
 import { confirmDialog, alertDialog, promptDialog } from "../../lib/dialog";
@@ -695,7 +695,6 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                 <div {...clickable(() => setSub("asset"))} className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-clay-sm hover:border-primary/40 hover:shadow-clay-card transition-all cursor-pointer group">
                   <div className="flex items-start justify-between">
                     <div className="flex items-center gap-2.5">
-                      <div className="w-10 h-10 rounded-xl bg-slate-100 text-ink-secondary flex items-center justify-center"><M n={deviceIcon(d.device)} c="text-xl" /></div>
                       <div>
                         <div className="flex items-center gap-1.5"><h4 className="text-sm font-semibold text-ink-primary group-hover:text-primary transition-colors">{devTitle}</h4>
                           {d.warranty_until && <span className="text-xs px-1.5 py-0.5 rounded-md bg-emerald-50 text-emerald-700 font-semibold">Under warranty</span>}
@@ -715,7 +714,6 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                 ) : (
                 <div className="bg-slate-50/60 rounded-2xl border border-dashed border-slate-200 p-4 flex items-center justify-between">
                   <div className="flex items-center gap-2.5">
-                    <div className="w-10 h-10 rounded-xl bg-slate-100 text-ink-tertiary flex items-center justify-center border border-slate-200"><M n="smartphone" c="text-xl" /></div>
                     <div>
                       <h4 className="text-sm font-semibold text-ink-secondary">No device on this job</h4>
                       <p className="text-xs text-ink-tertiary">Estimates and non-device jobs don't need one.</p>
@@ -1512,8 +1510,9 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
   const dot = ["bg-slate-400", "bg-slate-400", "bg-slate-400", "bg-slate-400"];   // neutral: names tell technicians apart, not colours
   const [bookedEdit, setBookedEdit] = useState<string | null>(null);   // line whose booked-hours box is open
   // One column grid for every row (and the kit header) so all amounts line up:
-  // icon | name + meta | actions | amount | remove slot (always reserved).
-  const rowGrid = "grid grid-cols-[28px_minmax(0,1fr)_auto_88px_40px] items-center gap-x-3";
+  // name + meta | actions | amount | remove slot (always reserved). Rows under a kit header are
+  // indented by KitGroupHeader so their names line up with the kit name.
+  const rowGrid = "grid grid-cols-[minmax(0,1fr)_auto_88px_40px] items-center gap-x-3";
   const hrs = (h: number) => `${+h.toFixed(2)} h`;
 
   // 144av #1+#2+#3 — one line row; service/labour lines add assignee and booked-vs-actual.
@@ -1533,10 +1532,8 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
     const discTxt = l.discount && !onPlan ? (l.discount_type === "pct" ? `−${l.discount}%` : `−${money(Number(l.discount))}`) : "";
     const amountTxt = [seePrices ? `${qtyN} × ${money(l.unit_price)}` : `Qty ${qtyN}`, seePrices ? discTxt : ""].filter(Boolean).join(" · ");
     const editable = !locked && (l as any).kind !== "membership" && !onPlan;
-    const icon = isServ ? "build" : k.includes("bundle") ? "package_2" : "inventory_2";
     return (
       <div key={l.id} className={`group/row ${rowGrid} px-4 py-3 min-h-[56px] gap-y-1.5 hover:bg-slate-50/50 transition-colors`}>
-        <div className="w-7 h-7 rounded-lg grid place-items-center bg-slate-100 text-ink-secondary"><M n={icon} c="" /></div>
         <div className="min-w-0">
           <h5 className="text-[13px] font-medium text-ink-primary truncate" title={full}>{displayName(full, kit?.name)}</h5>
           <p className="text-xs text-ink-secondary tabular-nums">{lineKindLabel(l)}{" · "}
@@ -1588,7 +1585,7 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
         </div>
         {/* 144av — assignee + booked/actual on service & labour lines only */}
         {isServ && (
-          <div className="col-start-2 col-span-4 -mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-secondary">
+          <div className="col-start-1 col-span-4 -mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-secondary">
             {/* #1 assignee chip + #3 any co-techs */}
             <div>
               <button type="button" data-assign-for={l.id} aria-haspopup="menu" aria-expanded={openPick} onClick={() => { setAssignOpen(openPick ? null : l.id); setSplitOpen(false); setTechQuery(""); }}
@@ -2334,7 +2331,7 @@ export function JobNotes({ orderId, filter, onFlash }: { orderId: string; filter
             const isImg = i.item_type === "photo" || i.item_type === "signature" || (i.media_mime || "").startsWith("image/");
             return (
               <li key={i.id} className="flex gap-2.5">
-                <span className="mt-0.5 w-6 h-6 rounded-full flex items-center justify-center flex-shrink-0 bg-slate-100 text-ink-tertiary"><M n={icon(i.item_type)} c="text-[13px]" /></span>
+                <M n={icon(i.item_type)} c="mt-0.5 flex-shrink-0 text-base text-ink-tertiary" />
                 <div className="min-w-0 flex-1">
                   {i.body && <p className="text-xs text-ink-primary whitespace-pre-line break-words">{i.body}</p>}
                   {isImg && (i.media_url || i.media_data) && (i.media_url

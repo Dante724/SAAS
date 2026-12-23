@@ -6,7 +6,7 @@ import EmptyState from "../../components/EmptyState";
 import { api } from "../../api/client";
 import { useMe } from "../../context/Me";
 import { money } from "../orders/types";
-import { tint, hueText } from "../../lib/tint";
+import { tint } from "../../lib/tint";
 import { type Plan, type PlanItem } from "./shared";
 import { loadFailed } from "../../lib/notice";
 import { NumField } from "../../components/SettingRow";
@@ -18,9 +18,9 @@ import { Badge } from "../../components/Card";
 
 type Svc = { id: string; name: string; price?: number };
 const STARTER_TEMPLATES = [
-  { k: "marine", label: "Boat Care", icon: "sailing", hint: "Spring launch, winterisation, haul-out, 10% off labour" },
-  { k: "auto", label: "Auto Care", icon: "directions_car", hint: "3 oil changes, 2 tyre rotations, an inspection, 10% off labour" },
-  { k: "electronics", label: "Device Protect", icon: "devices", hint: "A screen repair, 2 battery checks, 15% off labour, a loaner" },
+  { k: "marine", label: "Boat Care", hint: "Spring launch, winterisation, haul-out, 10% off labour" },
+  { k: "auto", label: "Auto Care", hint: "3 oil changes, 2 tyre rotations, an inspection, 10% off labour" },
+  { k: "electronics", label: "Device Protect", hint: "A screen repair, 2 battery checks, 15% off labour, a loaner" },
 ];
 const SWATCHES = ["#0059ba", "#0f766e", "#7c3aed", "#b45309", "#be123c", "#334155"];
 
@@ -78,8 +78,7 @@ export default function PlansTab() {
                 <div className="px-3 pt-2 pb-1.5 text-xs font-semibold text-ink-tertiary">Start from your trade</div>
                 {STARTER_TEMPLATES.map((t) => (
                   <button key={t.k} role="menuitem" onClick={() => fromStarter(t.k)}
-                    className="w-full flex items-start gap-3 rounded-xl px-3 py-2.5 text-left hover:bg-slate-50 focus-visible:outline-none focus-visible:bg-slate-50">
-                    <span className="h-9 w-9 shrink-0 rounded-xl grid place-items-center bg-primary/10 text-primary"><M n={t.icon} c="text-lg" /></span>
+                    className="w-full flex items-start rounded-xl px-3 py-2.5 text-left hover:bg-slate-50 focus-visible:outline-none focus-visible:bg-slate-50">
                     <span className="min-w-0">
                       <span className="block text-sm font-semibold text-ink-primary">{t.label}</span>
                       <span className="block text-xs text-ink-tertiary leading-snug">{laborText(t.hint)}</span>
@@ -106,8 +105,7 @@ export default function PlansTab() {
           return (
             <button key={p.id} type="button" onClick={() => canEdit && setEdit(p)} className={`text-left rounded-2xl border border-slate-200/90 bg-white shadow-clay-card overflow-hidden transition ${canEdit ? "hover:border-slate-300" : "cursor-default"} ${p.active ? "" : "opacity-60"}`}>
               <div className="px-5 pt-4 pb-3.5" style={{ background: tint(p.color, 14) }}>
-                <div className="flex items-center gap-3">
-                  <div className="h-10 w-10 rounded-xl grid place-items-center bg-white/75" style={{ color: hueText(p.color) }}><M n="workspace_premium" c="text-lg" /></div>
+                <div className="flex items-center">
                   <div className="min-w-0 flex-1"><div className="text-sm font-semibold text-ink-primary truncate">{p.name}</div>
                     <div className="text-xs text-ink-secondary">{p.members} member{p.members === 1 ? "" : "s"}{!p.active ? " · not on sale" : ""}</div></div>
                 </div>

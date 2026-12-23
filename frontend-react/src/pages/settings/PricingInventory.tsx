@@ -16,11 +16,10 @@ const inp = "glass-input w-full rounded-xl px-3 py-2 text-sm text-ink-primary";
 const addBtn = buttonClass("primary", "md");
 
 // `actions` sit under the title on the left, main action first.
-function Card({ icon, title, hint, actions, children }: { icon: string; title: string; hint?: string; actions?: ReactNode; children?: ReactNode }) {
+function Card({ title, hint, actions, children }: { title: string; hint?: string; actions?: ReactNode; children?: ReactNode }) {
   return (
     <section className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card">
-      <div className="flex items-start gap-3 px-5 pt-4 pb-3">
-        <span className="w-9 h-9 rounded-xl bg-primary/10 text-primary grid place-items-center flex-shrink-0"><M n={icon} c="text-lg" /></span>
+      <div className="px-5 pt-4 pb-3">
         <div className="min-w-0">
           <h3 className="text-sm font-semibold text-ink-primary">{title}</h3>{hint && <p className="text-xs text-ink-tertiary">{hint}</p>}
           {actions && <div className="mt-3 flex flex-wrap items-center gap-2">{actions}</div>}
@@ -110,7 +109,7 @@ export function PricingPage({ types, currency, onAdd, onEdit, onDelete, tiers }:
       </div>
       {msg && <div className={`text-xs ${msg === "Saved" ? "text-emerald-700" : "text-rose-600"}`}>{msg}</div>}
 
-      <Card icon="sell" title="Price levels" hint="Each level adds a markup on cost. Use them for retail, trade, insurance customers…"
+      <Card title="Price levels" hint="Each level adds a markup on cost. Use them for retail, trade, insurance customers…"
         actions={<button onClick={onAdd} className={addBtn}><M n="add" c="text-sm" />Add level</button>}>
         {types == null ? <div className="text-xs text-ink-tertiary">Loading…</div> : list.length === 0 ? (
           <div className="rounded-xl border border-dashed border-slate-300 p-5 text-center text-xs text-ink-tertiary">No price levels yet. Parts sell at the price you set on each one.</div>
@@ -142,7 +141,7 @@ export function PricingPage({ types, currency, onAdd, onEdit, onDelete, tiers }:
       </Card>
 
       {list.length > 0 && (
-        <Card icon="percent" title="Try a price" hint="See what a part sells for at each level, and whether it clears your margin floor.">
+        <Card title="Try a price" hint="See what a part sells for at each level, and whether it clears your margin floor.">
           <div className="flex items-center gap-2 mb-3">
             <span className="text-xs text-ink-secondary">Part costs</span>
             <span className="relative"><span className="absolute left-3 top-2 text-sm text-ink-tertiary">{cur}</span>
@@ -165,7 +164,7 @@ export function PricingPage({ types, currency, onAdd, onEdit, onDelete, tiers }:
       )}
 
       {d && (<>
-        <Card icon="description" title="Which price each document uses" hint="Picked automatically when you add a part. Staff can still change it on the line.">
+        <Card title="Which price each document uses" hint="Picked automatically when you add a part. Staff can still change it on the line.">
           <div className="grid sm:grid-cols-3 gap-3">
             {docPick("price_type_tickets_id", "Work orders")}
             {docPick("price_type_sales_id", "Counter sales")}
@@ -173,7 +172,7 @@ export function PricingPage({ types, currency, onAdd, onEdit, onDelete, tiers }:
           </div>
         </Card>
 
-        <Card icon="verified_user" title="Protect your margin" hint="Stop discounts and low prices from turning a job into a loss.">
+        <Card title="Protect your margin" hint="Stop discounts and low prices from turning a job into a loss.">
           <div className="space-y-4">
             <div>
               <div className="text-sm font-medium text-ink-primary mb-1.5">When a line's margin is below the floor</div>
@@ -199,7 +198,6 @@ export function PricingPage({ types, currency, onAdd, onEdit, onDelete, tiers }:
       {list.length > 0 && (
         <div className="rounded-2xl border border-slate-200/90 bg-white">
           <button onClick={() => setShowTiers((v) => !v)} aria-expanded={showTiers} className="w-full flex items-center gap-3 px-5 py-4 text-left">
-            <span className="w-9 h-9 rounded-xl bg-slate-100 text-ink-secondary grid place-items-center"><M n="trending_down" c="text-lg" /></span>
             <span><span className="block text-sm text-ink-primary">Quantity breaks</span><span className="block text-xs text-ink-tertiary">Lower the markup when someone buys more. Optional.</span></span>
             <M n={showTiers ? "expand_less" : "expand_more"} c="ml-auto text-base text-ink-tertiary" />
           </button>
@@ -245,7 +243,6 @@ export function InventoryPage({ warehouses, currency, onAdd, onEdit, onDelete }:
   const parts = list.filter((w) => w.kind !== "asset"); const items = list.filter((w) => w.kind === "asset");
   const place = (w: any) => (
     <div key={w.id} {...clickable(() => onEdit(w))} className={`group flex items-center gap-3 px-3 py-2.5 rounded-xl cursor-pointer hover:bg-slate-50 ${w.active === false ? "opacity-50" : ""}`}>
-      <span className={`w-9 h-9 rounded-xl grid place-items-center flex-shrink-0 ${w.kind === "asset" ? "bg-violet-50 text-violet-700" : "bg-amber-50 text-amber-700"}`}><M n={w.kind === "asset" ? "devices" : "inventory_2"} c="text-lg" /></span>
       <span className="min-w-0"><span className="block text-sm text-ink-primary truncate">{w.name}</span>
         <span className="block text-xs text-ink-tertiary">{w.scope === "company" ? "Shared by all locations" : "One location"}{w.active === false ? " · Not in use" : ""}</span></span>
       <button aria-label={`Delete ${w.name}`} onClick={(e) => { e.stopPropagation(); onDelete(w); }}
@@ -262,7 +259,7 @@ export function InventoryPage({ warehouses, currency, onAdd, onEdit, onDelete }:
       </div>
       {msg && <div className={`text-xs ${msg === "Saved" ? "text-emerald-700" : "text-rose-600"}`}>{msg}</div>}
 
-      <Card icon="warehouse" title="Where things are kept" hint="Parts you sell, and the customers' items you're repairing, each have their own places."
+      <Card title="Where things are kept" hint="Parts you sell, and the customers' items you're repairing, each have their own places."
         actions={<button onClick={onAdd} className={addBtn}><M n="add" c="text-sm" />Add place</button>}>
         {warehouses == null ? <div className="text-xs text-ink-tertiary">Loading…</div> : (
           <div className="grid md:grid-cols-2 gap-4">
@@ -279,7 +276,7 @@ export function InventoryPage({ warehouses, currency, onAdd, onEdit, onDelete }:
       </Card>
 
       {c && (<>
-        <Card icon="inventory_2" title="Tracking stock">
+        <Card title="Tracking stock">
           {sw("enable_bins", "Shelf and bin locations", "Record exactly where each part sits.")}
           {sw("enable_reservations", "Hold parts for a job", "A part added to a job is set aside so it isn't sold.")}
           {c.enable_reservations && (
@@ -308,7 +305,7 @@ export function InventoryPage({ warehouses, currency, onAdd, onEdit, onDelete }:
           </div>
         </Card>
 
-        <Card icon="qr_code_2" title="Product codes" hint="How products are identified and how new codes are made. Codes you already have are never changed.">
+        <Card title="Product codes" hint="How products are identified and how new codes are made. Codes you already have are never changed.">
           <div className="space-y-4">
             <div>
               <div className="text-sm font-medium text-ink-primary mb-1.5">Each product is unique by</div>
@@ -341,7 +338,7 @@ export function InventoryPage({ warehouses, currency, onAdd, onEdit, onDelete }:
           </div>
         </Card>
 
-        <Card icon="devices" title="Customers' items" hint="Defaults when an item is checked in without these details.">
+        <Card title="Customers' items" hint="Defaults when an item is checked in without these details.">
           <div className="grid sm:grid-cols-2 gap-3">
             <Field label="Default item type"><input value={c.default_vehicle_type || "Car"} onChange={(e) => set("default_vehicle_type", e.target.value)} className={inp} /></Field>
             <Field label="Serial number pattern" hint="For items checked in without a serial. {T} = first letters of the item type.">
@@ -349,7 +346,7 @@ export function InventoryPage({ warehouses, currency, onAdd, onEdit, onDelete }:
           </div>
         </Card>
 
-        <Card icon="shopping_cart" title="Purchasing">
+        <Card title="Purchasing">
           <Field label="Purchase orders over this need approval" hint="0 = no approval needed">
             <div className="relative max-w-[200px]"><span className="absolute left-3 top-2.5 text-sm text-ink-tertiary">{currency || "$"}</span>
               <input type="number" min={0} value={c.po_approval_threshold ?? 0} onChange={(e) => set("po_approval_threshold", Number(e.target.value))} className={`${inp} pl-8`} /></div>

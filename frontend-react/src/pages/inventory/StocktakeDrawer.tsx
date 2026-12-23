@@ -141,7 +141,7 @@ export default function StocktakeDrawer({ id, onClose, onDone }:
       <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={onClose} />
       <div className="relative w-[680px] max-w-full bg-white h-full shadow-drawer flex flex-col">
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
-          <h2 className="font-bold text-ink-primary flex items-center gap-2"><M n="fact_check" c="text-base text-primary" />{stId ? (posted ? "Stock take (posted)" : "Count in progress") : "New stock take"}
+          <h2 className="font-bold text-ink-primary flex items-center gap-2">{stId ? (posted ? "Stock take (posted)" : "Count in progress") : "New stock take"}
             {sheet && !posted && <Badge tone="warning" size="sm">Draft</Badge>}
             {sheet?.blind && <Badge size="sm">Blind</Badge>}
             {sheet?.by_bin && <Badge tone="info" size="sm">Bin by bin</Badge>}

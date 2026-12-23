@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from "react";
-import { Laptop, Smartphone } from "lucide-react";
 import { api, readableError } from "../api/client";
 import { confirmDialog } from "../lib/dialog";
 import { serverDate } from "../lib/serverTime";
@@ -12,8 +11,6 @@ export type Device = {
   id: string; device: string; ip: string | null;
   signed_in_at: string | null; last_active_at: string | null; this_device: boolean;
 };
-
-const PHONE = /iPhone|iPad|Android|Tekly Go/;
 
 export function ago(iso: string | null, now = Date.now()): string {
   if (!iso) return "";
@@ -30,11 +27,9 @@ const day = (iso: string | null) =>
   serverDate(iso)?.toLocaleDateString([], { month: "short", day: "numeric" }) ?? "";
 
 export function DeviceRow({ d, action }: { d: Device; action?: React.ReactNode }) {
-  const Icon = PHONE.test(d.device) ? Smartphone : Laptop;
   const meta = [d.ip, d.signed_in_at && `Signed in ${day(d.signed_in_at)}`, ago(d.last_active_at)].filter(Boolean).join(" · ");
   return (
     <div className="flex items-center gap-3 py-2.5">
-      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-slate-100 text-ink-secondary"><Icon size={16} /></span>
       <div className="min-w-0 flex-1">
         <p className="flex items-center gap-2 text-[13px] font-semibold text-ink-primary">
           <span className="truncate">{d.device}</span>

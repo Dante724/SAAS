@@ -84,7 +84,6 @@ function PointRow({ p, types, canEdit, onSaved, onFlash }: { p: Point; types: Jo
   return (
     <div className={p.active ? "" : "bg-slate-50/60"}>
       <div className="flex items-center gap-3 px-5 py-4">
-        <span className={`h-10 w-10 shrink-0 rounded-xl grid place-items-center ${p.active ? "bg-primary/10 text-primary" : "bg-slate-100 text-ink-tertiary"}`}><M n="qr_code_2" c="text-xl" /></span>
         <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="min-w-0 flex-1 text-left">
           <span className="flex items-center gap-2">
             <span className="text-sm font-semibold text-ink-primary truncate">{p.name}</span>

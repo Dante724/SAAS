@@ -32,7 +32,7 @@ export default function ShiftHistoryModal({ sym, onClose }: { sym?: string; onCl
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-ink-primary/40 p-4" role="presentation" onClick={onClose}>
       <div className="relative bg-white rounded-2xl shadow-clay-drawer border border-slate-200 w-full max-w-2xl p-5" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between mb-3">
-          <h3 className="text-sm font-bold text-ink-primary flex items-center gap-2"><M n="history" c="text-base text-primary" />Drawer history &amp; reconciliation</h3>
+          <h3 className="text-sm font-bold text-ink-primary">Drawer history &amp; reconciliation</h3>
           <button aria-label="Close" onClick={onClose} className="w-7 h-7 rounded-full flex items-center justify-center text-ink-tertiary hover:bg-slate-100"><M n="close" c="text-base" /></button>
         </div>
         {err && <p className="text-xs text-rose-600 py-4">{err}</p>}

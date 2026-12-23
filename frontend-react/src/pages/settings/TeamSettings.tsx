@@ -154,7 +154,6 @@ export function TeamPage({ team, roles, invites, rules, catalog, payLabel, onEdi
             return (
               <button key={r.id} onClick={() => onEditRole(r)} className="text-left bg-white rounded-2xl border border-slate-200/90 shadow-clay-card p-4 hover:border-slate-300 transition-colors">
                 <div className="flex items-center gap-2">
-                  <span className="w-9 h-9 rounded-xl bg-primary/10 text-primary grid place-items-center"><M n="badge" c="text-lg" /></span>
                   <span className="min-w-0">
                     <span className="block text-sm font-semibold text-ink-primary truncate">{r.name}</span>
                     <span className="block text-xs text-ink-tertiary">{allowedN == null ? "" : denied === 0 ? "Can do everything" : `Can do ${allowedN} of ${totalPerms} things`}</span>
@@ -192,7 +191,6 @@ export function TeamPage({ team, roles, invites, rules, catalog, payLabel, onEdi
             const l = payLabel(r);
             return (
               <div key={r.id} {...clickable(() => onEditRule(r))} className="flex items-center gap-3 px-3 py-3 rounded-xl cursor-pointer hover:bg-slate-50">
-                <span className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-700 grid place-items-center flex-shrink-0"><M n="payments" c="text-lg" /></span>
                 <span className="min-w-0">
                   <span className="block text-sm font-medium text-ink-primary truncate">{r.name}</span>
                   <span className="block text-xs text-ink-tertiary truncate">{l.event} · {who ? who.name : "Everyone it applies to"}</span>
@@ -249,7 +247,6 @@ export function TaskCommissionCard({ onFlash }: { onFlash: (m: string) => void }
   const hint = TASK_COMMISSION_MODES.find(([v]) => v === (mode || "split"))?.[2];
   return (
     <section aria-labelledby="task-commission-h" className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card p-4 flex flex-col sm:flex-row sm:items-center gap-3">
-      <span className="w-9 h-9 rounded-xl bg-primary/10 text-primary grid place-items-center flex-shrink-0"><M n="group" c="text-lg" /></span>
       <div className="min-w-0 flex-1">
         <h3 id="task-commission-h" className="text-sm font-semibold text-ink-primary">When a task has several people</h3>
         <p className="text-xs text-ink-tertiary">How commission on a task is paid when more than one person is on it. {state === "ready" && hint} Changes apply to tasks closed from now on.</p>
@@ -391,9 +388,8 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
     catch (e: any) { setErr(e?.message || "Couldn't delete the role"); setBusy(false); }
   }
 
-  const Row = ({ icon, title, hint, children }: { icon: string; title: string; hint?: string; children: React.ReactNode }) => (
+  const Row = ({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) => (
     <div className="flex items-start gap-3 py-3.5 border-t border-slate-100 first:border-0">
-      <span className="w-8 h-8 rounded-lg bg-slate-100 text-ink-secondary grid place-items-center flex-shrink-0"><M n={icon} c="text-base" /></span>
       <div className="flex-1 min-w-0">
         <div className="text-sm text-ink-primary">{title}</div>
         {hint && <div className="text-xs text-ink-tertiary mb-2">{hint}</div>}
@@ -409,7 +405,6 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
         <style>{`@keyframes slideIn{from{transform:translateX(100%)}to{transform:translateX(0)}}`}</style>
         <div className="px-5 pt-5 pb-3">
           <div className="flex items-center gap-3">
-            <span className="w-9 h-9 rounded-xl bg-primary/10 text-primary grid place-items-center flex-shrink-0"><M n="badge" c="text-lg" /></span>
             <div className="flex-1 min-w-0">
               <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Role name, like Front desk" autoFocus={isNew} aria-label="Role name"
                 className="w-full text-lg font-semibold text-ink-primary bg-transparent outline-none placeholder:text-ink-tertiary placeholder:font-normal border-b border-transparent focus:border-slate-200 py-0.5" />
@@ -510,13 +505,13 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
 
           {tab === "sees" && (
             <div>
-              <Row icon="assignment_late" title="Work orders">
+              <Row title="Work orders">
                 <Choice value={orderScope} set={setOrderScope} options={[["all", "All jobs"], ["own", "Only jobs assigned to them"]]} />
               </Row>
-              <Row icon="contacts" title="Contacts">
+              <Row title="Contacts">
                 <Choice value={contactScope} set={setContactScope} options={[["all", "All contacts"], ["own", "Only their own"]]} />
               </Row>
-              <Row icon="storefront" title="Locations" hint={locations.length < 2 ? "You have one location, so this only matters once you add another." : undefined}>
+              <Row title="Locations" hint={locations.length < 2 ? "You have one location, so this only matters once you add another." : undefined}>
                 <Choice value={locScope === "all" ? "all" : "some"} set={(v) => setLocScope(v === "all" ? "all" : "selected")} options={[["all", "All locations"], ["some", "Only some"]]} />
                 {locScope !== "all" && (
                   <div className="flex flex-wrap gap-1.5 mt-2">
@@ -529,7 +524,7 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
                   </div>
                 )}
               </Row>
-              <Row icon="group" title="Whose pay" hint="Whose pay they can see. Their own pay is set below.">
+              <Row title="Whose pay" hint="Whose pay they can see. Their own pay is set below.">
                 <Choice value={payrollScope} set={setPayrollScope} options={[["all", "Everyone"], ["own", "Only themselves"], ["selected", "Only some people"]]} />
                 {payrollScope === "selected" && (
                   <div className="flex flex-wrap gap-1.5 mt-2" role="group" aria-label="People whose pay they can see">
@@ -543,14 +538,14 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
                   </div>
                 )}
               </Row>
-              <Row icon="payments" title="Pay history" hint="How far back they can see payroll. Leave empty for all of it.">
+              <Row title="Pay history" hint="How far back they can see payroll. Leave empty for all of it.">
                 <div className="flex items-center gap-2">
                   <input type="number" min={0} value={payrollDays} onChange={(e) => setPayrollDays(e.target.value)} placeholder="All" aria-label="Days of pay history"
                     className="w-24 bg-white border border-slate-200 rounded-xl px-3 py-2 text-sm outline-none focus:border-primary" />
                   <span className="text-xs text-ink-secondary">days</span>
                 </div>
               </Row>
-              <Row icon="visibility_off" title="Hidden statuses" hint="Jobs in these statuses don't appear for this role.">
+              <Row title="Hidden statuses" hint="Jobs in these statuses don't appear for this role.">
                 {statuses.length === 0 ? <EmptyState size="inline" title="No statuses yet." /> : (
                   <div className="flex flex-wrap gap-1.5">
                     {statuses.map((s) => { const on = hiddenStatuses.includes(s.key); return (
@@ -567,13 +562,13 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
 
           {tab === "home" && (
             <div>
-              <Row icon="dashboard" title="Opens on" hint="Where someone with this role lands when they open the app.">
+              <Row title="Opens on" hint="Where someone with this role lands when they open the app.">
                 <TeklySelect value={homeRoute} onChange={(e) => setHomeRoute(e.target.value)} aria-label="Landing page"
                   className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-sm outline-none focus:border-primary">
                   {LANDING_PAGES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
                 </TeklySelect>
               </Row>
-              <Row icon="notifications" title="Alerts on Home" hint="Pick what shows up. Pick none to show everything.">
+              <Row title="Alerts on Home" hint="Pick what shows up. Pick none to show everything.">
                 <div className="flex flex-wrap gap-1.5">
                   {FEED_SIGNALS.map(([key, label]) => { const on = feedSources.includes(key); return (
                     <button key={key} type="button" onClick={() => setFeedSources((s) => (on ? s.filter((k) => k !== key) : [...s, key]))} aria-pressed={on}

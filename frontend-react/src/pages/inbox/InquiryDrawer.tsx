@@ -6,7 +6,7 @@ import { api } from "../../api/client";
 import { autoPrintForJob } from "../../lib/autoPrint";
 import InquiryFields from "./InquiryFields";
 import SourceField from "../../components/SourceField";
-import { callsLabel, changes, channelLabel, fmt, sla, SRC_ICON, type FeedItem, type Lead, type LeadType } from "./inquiries";
+import { callsLabel, changes, channelLabel, fmt, sla, type FeedItem, type Lead, type LeadType } from "./inquiries";
 import { buttonClass } from "../../components/Button";
 
 export function Timeline({ leadId }: { leadId: string }) {
@@ -34,9 +34,7 @@ export function Timeline({ leadId }: { leadId: string }) {
       {items?.length === 0 && !err && <p className="text-xs text-ink-tertiary">Nothing yet.</p>}
       <ol className="space-y-2">
         {items?.map((i) => (
-          <li key={i.id} className="flex gap-2.5">
-            <span className={`mt-0.5 w-6 h-6 rounded-full flex items-center justify-center flex-shrink-0 ${i.item_type === "system" ? "bg-slate-100 text-ink-tertiary" : "bg-blue-50 text-primary"}`}>
-              <M n={i.item_type === "system" ? "bolt" : "chat_bubble"} c="text-xs" /></span>
+          <li key={i.id}>
             <div className="min-w-0">
               <p className="text-xs text-ink-primary whitespace-pre-line break-words">{i.body}</p>
               <p className="text-xs text-ink-tertiary">{i.item_type === "system" ? "Automatic" : i.author_name || "Staff"} · {fmt(i.created_at)}</p>
@@ -83,11 +81,8 @@ export default function InquiryDrawer({ lead, types, onClose, onChanged, onOpenO
       <div className="absolute inset-0 bg-ink-primary/35" aria-hidden="true" onClick={onClose} />
       <div role="dialog" aria-label={`Inquiry from ${lead.name || "a customer"}`} className="relative h-full w-full max-w-[520px] bg-white shadow-clay-drawer flex flex-col border-l border-slate-200/90">
         <header className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-lg bg-blue-50 text-primary flex items-center justify-center flex-shrink-0"><M n={SRC_ICON[lead.source || "other"] || "help"} c="text-base" /></div>
-            <div className="min-w-0"><h3 className="text-base font-bold text-ink-primary truncate">{lead.name || "Inquiry"}</h3>
-              <p className="text-xs text-ink-tertiary">{channelLabel(lead.source)}{lead.lead_type ? ` · ${lead.lead_type}` : ""} · logged {fmt(lead.created_at)}</p></div>
-          </div>
+          <div className="min-w-0"><h3 className="text-base font-bold text-ink-primary truncate">{lead.name || "Inquiry"}</h3>
+            <p className="text-xs text-ink-tertiary">{channelLabel(lead.source)}{lead.lead_type ? ` · ${lead.lead_type}` : ""} · logged {fmt(lead.created_at)}</p></div>
           <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button>
         </header>
         <div className="flex-1 overflow-y-auto p-6 space-y-5 text-xs">

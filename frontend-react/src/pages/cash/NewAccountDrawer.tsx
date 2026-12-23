@@ -71,11 +71,8 @@ export default function NewAccountDrawer({ edit, onClose, onSaved }: Props) {
 
         <div className="flex-1 overflow-y-auto p-6 space-y-5 text-xs">
           {tab === "general" ? (<>
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-full bg-primary text-white flex items-center justify-center shadow-clay-sm"><M n={icon} c="text-xl" /></div>
-              <div className="flex items-center gap-1.5 flex-wrap">
-                {ICONS.map((ic) => <button key={ic} type="button" aria-label={`Select icon ${ic}`} onClick={() => setIcon(ic)} className={`w-8 h-8 rounded-lg border flex items-center justify-center ${icon === ic ? "border-primary bg-blue-50 text-primary" : "border-slate-200 text-ink-tertiary hover:bg-slate-50"}`}><M n={ic} c="text-base" /></button>)}
-              </div>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {ICONS.map((ic) => <button key={ic} type="button" aria-label={`Select icon ${ic}`} onClick={() => setIcon(ic)} className={`w-8 h-8 rounded-lg border flex items-center justify-center ${icon === ic ? "border-primary bg-blue-50 text-primary" : "border-slate-200 text-ink-tertiary hover:bg-slate-50"}`}><M n={ic} c="text-base" /></button>)}
             </div>
             <div><label className="block font-semibold text-ink-secondary mb-1">Title <span className="text-rose-500">*</span></label><input autoFocus value={name} onChange={(e) => setName(e.target.value)} className="glass-input w-full px-3 py-2.5 rounded-lg text-sm font-semibold text-ink-primary" placeholder="e.g. Main Register" /></div>
             <div><label className="block font-semibold text-ink-secondary mb-1">Currency <span className="text-rose-500">*</span></label>
