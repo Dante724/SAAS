@@ -127,7 +127,7 @@ async def test_a_sale_prints_the_receipt_only_when_switched_on(client, tenant):
     docs = (await client.post(f"/api/documents/auto-print-sale/{s['id']}", headers=tenant)).json()["docs"]
     assert [d["name"] for d in docs] == ["Sales receipt"]
     html = docs[0]["html"]
-    assert s["sale_number"] in html and "Screen protector" in html and "30.00" in html
+    assert s["sale_number"] in html and "Screen protector" in html and "30" in html and "30.00" not in html
     assert "80mm" in html                                          # thermal receipt width
     # a sale-only receipt doesn't print for jobs
     o = await _job(client, tenant)

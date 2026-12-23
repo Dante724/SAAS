@@ -725,7 +725,8 @@ def _fmt_date(dt):
 
 
 def _money(n):
-    return f"{float(n or 0):,.2f}"
+    from backend.services.currency import group_amount
+    return group_amount(n)   # 1,200 / 12.50, as on the app screens
 
 
 _ONES = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",

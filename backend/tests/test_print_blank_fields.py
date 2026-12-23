@@ -95,7 +95,7 @@ async def test_an_invoice_document_carries_the_currency(client):
         headers=H)).json()["id"]
     html = (await client.get(f"/api/documents/render-invoice/{inv}/{tid}", headers=H)).json()["html"]
     sym = me.get("currency") or "$"
-    assert f"Total {sym}50.00" in html
+    assert f"Total {sym}50" in html and "50.00" not in html
     assert "Note:" not in html and "—" not in html
 
 
