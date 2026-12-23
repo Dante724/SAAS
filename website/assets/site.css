@@ -1141,3 +1141,18 @@ p a:not(.btn):not(.link):hover, .lede a:not(.btn):hover { text-decoration-color:
   .foot { grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: var(--gutter); }
   .foot > :first-child { grid-column: span 2; } .foot > :not(:first-child) { grid-column: span 2; }
 }
+
+/* ── Text on navy and on the hero photo: light enough to read at a glance ── */
+.hero .hero-fine a:not(.btn):not(.link), .navy p a:not(.btn):not(.link) { color: #fff; text-decoration-color: rgba(255,255,255,.5); }
+.hero .hero-kicker { color: rgba(255,255,255,.9); }
+.hero-tag .ln:last-child { color: rgba(255,255,255,.86); }
+.hero .hero-fine, .hero .trades-row > span { color: rgba(255,255,255,.86); }
+.gest-top, .gest-asset, .gest-fine { color: rgba(255,255,255,.78); }
+.gest-sum { color: rgba(255,255,255,.88); }
+.navy .eyebrow, .on-dark .eyebrow { color: rgba(255,255,255,.78); }
+.navy .lede, .navy .row .d { color: #cbd5e8; }
+.navy .row .num { color: #a9b8d4; }
+.navy .row[aria-selected="false"] .t { color: rgba(255,255,255,.7); }
+.navy .row .go { color: rgba(255,255,255,.65); }
+.plan.is-featured li svg, .cta-list svg, .agenda li span, .stage .tour-cta .link { color: rgba(255,255,255,.85); }
+@media (min-width: 1025px) { .flow .row[aria-selected="false"] .d { opacity: .8; } }
