@@ -86,7 +86,7 @@ describe("Make this editable visually", () => {
     const hidden = Array.from(doc.querySelectorAll('tr[data-tk-show=""]')).map((r) => r.textContent);
     const shown = Array.from(doc.querySelectorAll('tr[data-tk-show="yes"]')).map((r) => r.textContent);
     expect(hidden).toEqual(["Discount−{Total Discount}", "Gift card−{Gift Card}"]);
-    expect(shown).toEqual(["Tax{Tax Value}"]);
+    expect(shown).toEqual(["Tax {Tax Rate}{Tax Value}"]);
   });
   it("is offered for the sales receipt: after the fix both views open it and save it unchanged", async () => {
     const f = proposeFix(receipt)!;

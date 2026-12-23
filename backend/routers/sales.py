@@ -322,6 +322,19 @@ async def sale_payments(db, sale: Sale) -> list[dict]:
     return rows
 
 
+async def _cash_tender_only(db: AsyncSession, org_id: str, account_id: str) -> None:
+    """Cash received (and the change worked out from it) belongs to a cash payment only.
+
+    QA L17: the split path refused "Cash received" on a card line, but one card cashbox took it and
+    told the cashier to hand back change the card terminal never gave."""
+    from backend.models import Account
+    from backend.services import refunds
+    acc = (await db.execute(select(Account).where(
+        Account.id == account_id, Account.org_id == org_id))).scalar_one_or_none()
+    if acc is not None and refunds.tender_of(acc) != "cash":
+        raise HTTPException(400, f"Cash received can only be entered on a cash payment, not on “{acc.name}”.")
+
+
 async def _check_payments(db, current, payments: list, due: float) -> tuple[list, float]:
     """Split payment, checked before anything is written: each part's cashbox is this shop's, one
     this role may use and held in the shop's currency; cash handed over only on a cash part (its
@@ -332,7 +345,13 @@ async def _check_payments(db, current, payments: list, due: float) -> tuple[list
     from backend.services import refunds, scoping
     base = (await _org_base_code(db, current.org_id)).upper()
     parts, change = [], 0.0
+    seen: set[str] = set()
     for p in payments:
+        # QA L8: one line per cashbox. Two lines on the same one would post two takings legs and,
+        # with cash, two separate change sums for one drawer.
+        if p.account_id in seen:
+            raise HTTPException(400, "The same cashbox is chosen twice. Put that amount on one line.")
+        seen.add(p.account_id)
         acc = (await db.execute(select(Account).where(
             Account.id == p.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
         if acc is None:
@@ -358,10 +377,13 @@ async def _check_payments(db, current, payments: list, due: float) -> tuple[list
 
 async def _post_payments(db, current, sale: Sale, parts: list) -> None:
     """Each part of a split payment into its own cashbox (signed ledger legs linked to the sale)."""
-    from backend.routers.cash import post_transaction
+    from backend.routers.cash import post_processing_fee, post_transaction
     for acc, amount in parts:
         await post_transaction(db, current.org_id, acc.id, "income", amount, comment=f"Sale {sale.sale_number}",
                                ref_type="sale", ref_id=sale.id, employee_id=current.id)
+        # QA M4: a card's processing fee, as job payments and card readers already book it
+        await post_processing_fee(db, current.org_id, acc, amount, ref_type="sale", ref_id=sale.id,
+                                  number=sale.sale_number, actor_id=current.id)
     sale.account_id = parts[0][0].id      # the first part stands for the sale where one account is shown
 
 
@@ -677,6 +699,8 @@ async def _create_sale(data: SaleIn, db: AsyncSession, current: Employee):
         if data.account_id or data.cash_tendered is not None:
             raise HTTPException(422, "Send one account or a list of payments, not both.")
         parts, split_change = await _check_payments(db, current, data.payments, pre["due"])
+    if data.account_id and data.cash_tendered is not None:
+        await _cash_tender_only(db, current.org_id, data.account_id)
     if data.account_id and data.cash_tendered is not None and data.cash_tendered + 0.005 < pre["due"]:
         raise HTTPException(400, f"Cash received ({data.cash_tendered:.2f}) is less than the "
                                  f"{pre['due']:.2f} due.")
@@ -806,10 +830,15 @@ async def _create_sale(data: SaleIn, db: AsyncSession, current: Employee):
             raise HTTPException(409, f"The total changed to {priced['due']:.2f}. Check the sale and charge again.")
         await _post_payments(db, current, sale, parts)
     elif data.account_id and priced["due"] > 0:
-        from backend.routers.cash import post_transaction
+        from backend.models import Account
+        from backend.routers.cash import post_processing_fee, post_transaction
         await post_transaction(db, current.org_id, data.account_id, "income", priced["due"],
                                comment=f"Sale {sale.sale_number}", ref_type="sale",
                                ref_id=sale.id, employee_id=current.id)
+        pay_acc = (await db.execute(select(Account).where(
+            Account.id == data.account_id, Account.org_id == current.org_id))).scalar_one()
+        await post_processing_fee(db, current.org_id, pay_acc, priced["due"], ref_type="sale",
+                                  ref_id=sale.id, number=sale.sale_number, actor_id=current.id)
     sale.paid = bool(data.account_id) or bool(parts) or priced["due"] <= 0
 
     from backend.routers.feed import log_system_event
@@ -941,13 +970,17 @@ async def _pay_sale(sale_id: str, data: SalePayIn, db: AsyncSession, current: Em
         Account.id == data.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
     if not acc:
         raise HTTPException(404, "Cashbox not found")
+    if data.cash_tendered is not None:
+        await _cash_tender_only(db, current.org_id, acc.id)
     due = await sale_amount_due(db, sale)
     if data.cash_tendered is not None and data.cash_tendered + 0.005 < due:
         raise HTTPException(400, f"Cash received ({data.cash_tendered:.2f}) is less than the {due:.2f} due.")
     if due > 0:
-        from backend.routers.cash import post_transaction
+        from backend.routers.cash import post_processing_fee, post_transaction
         await post_transaction(db, current.org_id, acc.id, "income", due, comment=f"Sale {sale.sale_number}",
                                ref_type="sale", ref_id=sale.id, employee_id=current.id)
+        await post_processing_fee(db, current.org_id, acc, due, ref_type="sale", ref_id=sale.id,
+                                  number=sale.sale_number, actor_id=current.id)
     sale.paid = True
     sale.account_id = acc.id
     from backend.routers.feed import log_system_event
@@ -1439,6 +1472,8 @@ async def sale_receipt(
         "payments": pays,
         "sale_number": sale.sale_number, "shop_name": org.name if org else "",
         "total": sale.total, "discount": sale.discount, "paid": sale.paid,
+        # QA 21 Dec 2026 (M6): what went back, so a refunded sale's receipt doesn't say "Paid"
+        "refunded": (await _refunded_by_sale(db, [sale.id])).get(sale.id, 0.0) if sale.paid else 0.0,
         "tax": sale_tax_added(sale, lines), "gift_card": gift,
         "tax_lines": taxes, "shop_tax_id": tax_id,     # QA wave 3: GST / VAT inside the prices, ABN / VAT no.
         "created_at": utc_iso(sale.created_at),   # launch B6: "Z" so the browser reads UTC

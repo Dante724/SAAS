@@ -126,6 +126,9 @@ CATALOG = {
     ],
     "Payroll": [
         ("can_view_payroll", "View payroll calculation"),
+        # QA 21 Dec 2026 (H1): this sat under Administration, so switching the Payroll group off
+        # in the role editor left it on.
+        ("can_manage_payroll", "Manage payroll runs and schedules"),
         ("can_view_own_payroll", "See their own earnings (My earnings)"),
         ("can_accrue_payroll", "Confirm pay"),
         # PR D: confirm hand-logged time ("Requests") and approve timesheets. Never your own.
@@ -156,7 +159,6 @@ CATALOG = {
     ],
     "Administration": [
         ("can_view_finance", "Use finance: invoices, payments, cash shifts"),
-        ("can_manage_payroll", "Manage payroll runs and schedules"),
         ("can_manage_staff", "Manage staff schedules and resources"),
         ("can_delete_orders", "Delete and archive work orders"),
         ("can_recommend", "Create recommendations on work orders"),

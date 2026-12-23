@@ -44,9 +44,10 @@ export function dayRange(from?: string | null, to?: string | null): string {
 }
 
 /** The Finance tabs this role can use. A role with payroll rights but no finance right (a
- *  bookkeeper who only runs payroll) gets just Payroll; the rest are left out, as in Settings. */
+ *  bookkeeper who only runs payroll) gets just Payroll; the rest are left out, as in Settings.
+ *  Payroll needs its own rights even with the finance right: it shows everyone's pay (QA H1). */
 export function financeTabs(can: (code?: string) => boolean, payrollOn: boolean): Tab[] {
-  const payroll: Tab[] = payrollOn && (can("can_view_finance") || PAYROLL_PERMS.some((c) => can(c))) ? ["payroll"] : [];
+  const payroll: Tab[] = payrollOn && PAYROLL_PERMS.every((c) => can(c)) ? ["payroll"] : [];
   if (!can("can_view_finance")) return payroll;
   return [...(can("can_view_cashbox") ? ["cashboxes" as Tab] : []), "overview", "pnl", "expenses", "reconcile", "balances", "refunds", ...payroll];
 }
@@ -163,10 +164,13 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
       setPayingId(id);
       // One key per run until it is paid: retrying a failed or timed-out pay posts it once.
       const key = (payKeys.current[id] ||= idempotencyKey());
-      await api.postOnce(`/payroll/runs/${id}/pay`, { account_id: acct.id }, key);
+      const res = await api.postOnce<{ overdrawn?: boolean }>(`/payroll/runs/${id}/pay`, { account_id: acct.id }, key);
       delete payKeys.current[id];
       loadRuns();
       if (financeOk) api.get<any>("/cash/summary").then(setCash).catch(loadFailed("the cash summary"));
+      // QA 21 Dec 2026 (M1): without balances there was no warning at all. The server says when the
+      // pay took the account below zero; say so, without the amount (that's finance data).
+      if (res?.overdrawn && !hasBal) await alertDialog(`Marked paid. ${picked} is now below zero. Let whoever handles the money know, so they can top it up.`, "Account below zero");
     } catch (e: any) { await alertDialog(`Could not mark paid: ${e.message}`); } finally { payingRef.current = false; setPayingId(null); }
   }
   // A draft is a preview: Confirm pay makes it final (and payable), Discard throws it away.
@@ -396,8 +400,9 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
                         <td className="py-2.5 px-4 text-right space-x-3">
                           {draft && <button onClick={() => accrueRun(r.id)} disabled={!!payingId || !!accrueWhy} title={accrueWhy || undefined} className="text-primary font-semibold hover:underline disabled:text-ink-placeholder disabled:no-underline disabled:cursor-not-allowed">{payingId === r.id ? "Confirming…" : "Confirm pay"}</button>}
                           {draft && <button onClick={() => discardRun(r.id)} disabled={!!payingId || !can("can_accrue_payroll") || !can("can_manage_payroll")} title={!can("can_accrue_payroll") ? needsPermission("Confirm pay") : !can("can_manage_payroll") ? needsPermission("Manage payroll") : undefined} className="text-ink-secondary font-semibold hover:underline disabled:text-ink-placeholder disabled:no-underline disabled:cursor-not-allowed">Discard</button>}
-                          {!draft && !paid && !voided && <button onClick={() => markPaid(r)} disabled={!!payingId} className="text-primary font-semibold hover:underline disabled:opacity-50 disabled:no-underline">{payingId === r.id ? "Marking…" : "Mark paid"}</button>}
-                          {!draft && !voided && <button onClick={() => voidRun(r.id)} disabled={!!payingId} className="text-rose-600 font-semibold hover:underline disabled:opacity-50 disabled:no-underline">Void</button>}
+                          {/* QA H1: paying out or voiding needs Confirm pay; greyed with the reason, never hidden */}
+                          {!draft && !paid && !voided && <button onClick={() => markPaid(r)} disabled={!!payingId || !can("can_accrue_payroll")} title={!can("can_accrue_payroll") ? needsPermission("Confirm pay") : undefined} className="text-primary font-semibold hover:underline disabled:text-ink-placeholder disabled:no-underline disabled:cursor-not-allowed">{payingId === r.id ? "Marking…" : "Mark paid"}</button>}
+                          {!draft && !voided && <button onClick={() => voidRun(r.id)} disabled={!!payingId || !can("can_accrue_payroll")} title={!can("can_accrue_payroll") ? needsPermission("Confirm pay") : undefined} className="text-rose-600 font-semibold hover:underline disabled:text-ink-placeholder disabled:no-underline disabled:cursor-not-allowed">Void</button>}
                         </td>
                       </tr>
                     );

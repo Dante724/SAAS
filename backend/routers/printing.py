@@ -407,7 +407,9 @@ async def print_payroll_statement(
     # the same check as require_perm: the owner, or a role allowed to manage payroll. Someone
     # with no role is not the owner (launch B10), so they print only their own.
     from backend.services.auth import has_perm
-    if current.id != employee_id and not await has_perm(db, current, "can_manage_payroll"):
+    # QA 21 Dec 2026 (H1): someone else's pay also needs View payroll calculation.
+    if current.id != employee_id and not (await has_perm(db, current, "can_manage_payroll")
+                                          and await has_perm(db, current, "can_view_payroll")):
         raise HTTPException(403, "You can only print your own payroll statement")
     if current.id != employee_id:
         from backend.services.payroll_views import assert_payroll_scope

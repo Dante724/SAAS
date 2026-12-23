@@ -36,6 +36,27 @@ from backend.services.commission_input import check_commission_basis, check_comm
 
 router = APIRouter(prefix="/api/payroll", tags=["payroll"])
 
+
+def require_perms(*codes: str):
+    """Like require_perm, for several rights at once: each is checked in turn, so a refusal names
+    the first one missing."""
+    async def _checker(
+        db: AsyncSession = Depends(get_db),
+        current: Employee = Depends(get_current_employee),
+    ) -> Employee:
+        for code in codes:
+            await assert_perm(db, current, code)
+        return current
+    return _checker
+
+
+# QA 21 Dec 2026 (H1): Manage payroll alone (it sat under Administration, so a role built with the
+# Payroll group switched off kept it) showed everyone's pay and paid salaries out of a cashbox.
+# Anything that shows pay amounts also needs View payroll calculation; paying out or voiding a run
+# also needs Confirm pay.
+SEES_PAY = require_perms("can_manage_payroll", "can_view_payroll")
+PAYS_OUT = require_perms("can_manage_payroll", "can_view_payroll", "can_accrue_payroll")
+
 EVENTS = ["order_created", "order_closed", "order_closed_success", "order_closed_fail",
           "labor_performed", "product_sold",
           "assignee_labor", "assignee_product", "task_closed"]  # Build 86 / 144ds
@@ -142,7 +163,7 @@ async def update_payroll_settings(
 @router.get("/rules")
 async def list_rules(
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_manage_payroll")),
+    current: Employee = Depends(SEES_PAY),
 ):
     rows = (await db.execute(select(CommissionRule).where(
         CommissionRule.org_id == current.org_id, CommissionRule.active == True))).scalars().all()  # noqa: E712
@@ -312,9 +333,11 @@ async def employee_balance(
     current: Employee = Depends(get_current_employee),
 ):
     # Payroll managers see anyone's balance; everyone else only their own, if their role lets them.
-    if not await has_perm(db, current, "can_manage_payroll"):
+    manager = await has_perm(db, current, "can_manage_payroll") and await has_perm(db, current, "can_view_payroll")
+    if not manager:
         if employee_id != current.id:
             await assert_perm(db, current, "can_manage_payroll")
+            await assert_perm(db, current, "can_view_payroll")
         await assert_perm(db, current, "can_view_own_compensation")
     else:
         await assert_payroll_scope(db, current, employee_id)
@@ -745,7 +768,7 @@ async def payroll_calculation(
     role_id: Optional[str] = None,
     employee_id: Optional[str] = None,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_manage_payroll")),
+    current: Employee = Depends(SEES_PAY),
 ):
     """Live, non-mutating preview of the month's payroll for every employee the caller's payroll
     scope covers, optionally narrowed to a location, a role (position) or one employee."""
@@ -818,7 +841,7 @@ async def export_calculation(
     role_id: Optional[str] = None,
     employee_id: Optional[str] = None,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_manage_payroll")),
+    current: Employee = Depends(SEES_PAY),
 ):
     """E2 — the payroll calculation as it is on screen (same scope and filters), as CSV."""
     import csv
@@ -975,7 +998,7 @@ async def remove_adjustment(
 async def calculation_detail(
     employee_id: str, month: str,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_manage_payroll")),
+    current: Employee = Depends(SEES_PAY),
 ):
     """Per-employee breakdown for the payroll-calculation drawer: itemized
     commissions (flat, and grouped rule → document → line item), plus the manual
@@ -1198,7 +1221,7 @@ async def post_attendance_wages(
 @router.get("/runs")
 async def list_runs(
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_manage_payroll")),
+    current: Employee = Depends(SEES_PAY),
 ):
     q = select(PayrollRun).where(PayrollRun.org_id == current.org_id)
     scope = await payroll_scope_ids(db, current)
@@ -1323,7 +1346,7 @@ async def _get_run(db, org_id, run_id) -> PayrollRun:
 @router.get("/pay-accounts")
 async def pay_accounts(
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_manage_payroll")),
+    current: Employee = Depends(PAYS_OUT),
 ):
     """The accounts pay can come out of, for Mark paid. Someone who runs payroll without the finance
     right (owner 2026-12-17: Finance opens on Payroll for them) still has to pick one; they get
@@ -1357,7 +1380,7 @@ async def mark_run_paid(
     request: Request,
     data: Optional[PayIn] = None,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_manage_payroll")),
+    current: Employee = Depends(PAYS_OUT),
 ):
     """Pay an accrued run: draw the employee's balance down (payout ledger entry) and take the
     money out of the chosen cashbox as a Payroll expense, which is what the P&L counts.
@@ -1435,7 +1458,7 @@ async def void_run(
     run_id: str,
     data: VoidIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_manage_payroll")),
+    current: Employee = Depends(PAYS_OUT),
 ):
     """Void an accrued or paid run. Everything it posted is reversed by new entries (the ledger
     stays append-only): the base/bonus/penalty accruals and the payout come back off the
@@ -1508,7 +1531,7 @@ def _ser_coeff(c) -> dict:
 async def list_coefficients(
     employee_id: Optional[str] = None,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_manage_payroll")),
+    current: Employee = Depends(SEES_PAY),
 ):
     from backend.models import EmployeeCoefficient
     q = select(EmployeeCoefficient).where(EmployeeCoefficient.org_id == current.org_id)

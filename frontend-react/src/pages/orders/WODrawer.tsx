@@ -70,6 +70,7 @@ type Line = { id: string; kind?: string; line_type?: string; description?: strin
 type Detail = Order & {
   complaint?: string; tech_notes?: string; conclusion?: string;   // diagnosis ("Manager notes") is no longer shown here: team notes replaced it
   warranty_until?: string | null; due_at?: string | null;
+  client_held_here?: number; client_credit_free?: number;   // QA L6: the client's credit this open job holds; what's free
   manager?: { id?: string; name?: string } | null;
   assigned_to?: { id?: string; name?: string } | null;
   client?: { id?: string; name?: string; phone?: string; email?: string; balance?: number; watch_out?: string | null } | null;
@@ -355,24 +356,31 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
     for (const b of byEmp.filter((x: any) => x.running)) await stopEntry(b.employee_id);
   }
   async function printWO() {
-    const css = `body{font-family:Inter,system-ui,sans-serif;margin:0;color:#14213f}.s{padding:22px;page-break-after:always}.s:last-child{page-break-after:auto}h1{font-size:16px;margin:0 0 4px}.k{font-size:10px;font-weight:800;text-transform:uppercase;color:#9aa7c4;letter-spacing:.05em;margin-top:12px}.v{font-size:14px;font-weight:600}.n{font-size:22px;font-weight:800;font-family:monospace}hr{border:none;border-top:1px dashed #c9d3ea;margin:12px 0}`;
+    const css = `body{font-family:Inter,system-ui,sans-serif;margin:0;color:#14213f}.s{padding:22px;page-break-after:always}.s:last-child{page-break-after:auto}h1{font-size:16px;margin:0 0 4px}.k{font-size:10px;font-weight:800;text-transform:uppercase;color:#9aa7c4;letter-spacing:.05em;margin-top:12px}.v{font-size:14px;font-weight:600}.n{font-size:22px;font-weight:800;font-family:monospace}hr{border:none;border-top:1px dashed #c9d3ea;margin:12px 0}.b{margin-top:12px}.b svg{max-width:100%;height:auto}`;
     const head = `<h1>${escapeHtml(me?.org_name || "Tekly")}</h1>`;   // the shop's own name on its stickers
     const client = `<div class="k">Customer</div><div class="v">${escapeHtml(c.name || "Walk-in")} ${c.phone ? "· " + escapeHtml(c.phone) : ""}</div>`;
     // Several items per job: one bench sticker per item, so each tool on the shelf carries its own.
     let items: JobItem[] = [];
     try { const r = await api.get<any>(`/orders/${order.id}/items`); if (r.enabled) items = r.items || []; } catch { /* print the job sticker */ }
+    // QA 21 Dec 2026 (L5): the status printed as its raw key ("in repair") and empty fields as "—".
+    // The status prints by its name; a field with nothing in it is left out. The job's barcode goes
+    // at the foot, so scanning the sticker on the shelf opens the job.
+    const field = (label: string, value?: string | null) => value ? `<div class="k">${escapeHtml(label)}</div><div class="v">${escapeHtml(value)}</div>` : "";
+    const statusName = statuses.find((st) => st.key === d.status)?.name || (d.status || "").replace(/_/g, " ");
+    let code = "";
+    try { const b = await api.get<{ svg: string }>(`/documents/order-barcode/${encodeURIComponent(order.id)}`); code = b?.svg ? `<div class="b">${b.svg}</div>` : ""; } catch { /* print it without */ }
     const stickers = items.length > 1
       ? items.map((it, i) => `<div class="s">${head}<div class="n">${escapeHtml(woNum)}-${i + 1}</div><div class="v">Item ${i + 1} of ${items.length}</div><hr/>
           ${client}
           <div class="k">Item</div><div class="v">${escapeHtml(itemName(it))}${it.asset?.serial ? " · SN " + escapeHtml(it.asset.serial) : ""}</div>
-          <div class="k">Problem</div><div class="v">${escapeHtml(it.complaint || (it.is_primary ? d.complaint : "") || "—")}</div>
-          ${it.collected_at ? `<div class="k">Collected</div><div class="v">Yes</div>` : ""}</div>`).join("")
+          ${field("Problem", it.complaint || (it.is_primary ? d.complaint : ""))}
+          ${it.collected_at ? field("Collected", "Yes") : ""}${code}</div>`).join("")
       : `<div class="s">${head}<div class="v" style="font-family:monospace">${escapeHtml(woNum)}</div><hr/>
       ${client}
-      <div class="k">${escapeHtml(dev.asset_label || "Device")}</div><div class="v">${escapeHtml(hasDevice ? devTitle : "No device")}${dev.serial ? " · SN " + escapeHtml(dev.serial) : ""}</div>
-      <div class="k">Status</div><div class="v">${escapeHtml((d.status || "").replace(/_/g, " "))}</div>
-      <div class="k">Complaint</div><div class="v">${escapeHtml(d.complaint || "—")}</div>
-      <div class="k">Total</div><div class="v">${escapeHtml(money(d.total))}</div></div>`;
+      ${field(dev.asset_label || "Device", hasDevice ? devTitle + (dev.serial ? " · SN " + dev.serial : "") : "")}
+      ${field("Status", statusName)}
+      ${field("Complaint", d.complaint)}
+      ${field("Total", money(d.total))}${code}</div>`;
     // Hidden sandboxed frame instead of a pop-up window, so pop-up blockers can't stop it.
     printHtmlInFrame(`<html><head><title>${escapeHtml(woNum)}</title><style>${css}</style></head><body>${stickers}</body></html>`);
   }
@@ -664,8 +672,23 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                   </div>
                   <div className="mt-3 pt-2.5 border-t border-slate-100 text-xs text-ink-tertiary flex items-center justify-between">
                     <span className="truncate">{c.email || "No email"}</span>
-                    {c.balance ? <span className={`text-xs font-semibold ${c.balance > 0 ? "text-rose-600" : "text-emerald-600"}`}>{c.balance > 0 ? "Owes " : "Credit "}{money(Math.abs(c.balance))}</span>
-                      : <span className="text-xs font-semibold text-emerald-600 flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500" /> Nothing owed</span>}
+                    {(() => {
+                      // QA L6: money taken on an open job sits on the customer's account until the job
+                      // is billed at close, so a reopened, paid job read "Credit ₹7,328". Split it into
+                      // what this job prepaid, what other open jobs hold, and credit that's really free.
+                      const bal = Number(c.balance) || 0;
+                      if (bal > 0.004) return <span className="text-xs font-semibold text-rose-600">Owes {money(bal)}</span>;
+                      const credit = bal < 0 ? -bal : 0;
+                      if (credit <= 0.004) return <span className="text-xs font-semibold text-emerald-600 flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500" /> Nothing owed</span>;
+                      const r2 = (n: number) => Math.round(n * 100) / 100;
+                      const free = d.client_credit_free == null ? credit : Math.min(Math.max(d.client_credit_free, 0), credit);
+                      const held = r2(credit - free);
+                      const here = !isClosed ? r2(Math.min(held, Math.max(Number(d.client_held_here) || 0, 0))) : 0;
+                      const elsewhere = r2(held - here);
+                      const parts = [here > 0.004 && `Prepaid ${money(here)} on this job`, elsewhere > 0.004 && `${money(elsewhere)} on other open jobs`,
+                        free > 0.004 && `Credit ${money(free)}`].filter(Boolean) as string[];
+                      return <span data-testid="client-balance" className="text-xs font-semibold text-emerald-600 text-right">{parts.join(" · ")}</span>;
+                    })()}
                   </div>
                 </div>
                 {hasDevice ? (
