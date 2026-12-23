@@ -1,5 +1,5 @@
 // QA 18 Dec 2026 (M5): asking for a deposit at check-in needs "Take payments", as on the server.
-// Without it the field is greyed and says why, instead of the job saving and the deposit failing.
+// Without it the field is not shown (like Orderry), instead of the job saving and the deposit failing.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -18,12 +18,11 @@ afterEach(() => vi.unstubAllGlobals());
 const app = () => render(<MemoryRouter initialEntries={["/new"]}><NewJob /></MemoryRouter>);
 
 describe("New job deposit", () => {
-  it("is greyed with the reason for a role that can't take payments", () => {
+  it("is hidden for a role that can't take payments, with no permission note", () => {
     allowed.set = new Set(["can_create_tickets"]);
     app();
-    const box = screen.getByLabelText("Ask for a deposit");
-    expect(box).toBeDisabled();
-    expect(box).toHaveAccessibleDescription(/Needs the “Take payments at the till and on jobs \(cash, card, pay link\)” permission/);
+    expect(screen.queryByLabelText("Ask for a deposit")).toBeNull();
+    expect(screen.queryByText(/permission/i)).toBeNull();
   });
   it("is open to someone who takes payments", () => {
     allowed.set = new Set(["can_create_tickets", "can_take_payments"]);

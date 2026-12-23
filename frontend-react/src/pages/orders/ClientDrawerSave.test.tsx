@@ -70,15 +70,15 @@ describe("ClientDrawer save", () => {
     expect(patches).toHaveLength(0);
   });
 
-  it("without the client info right, the details are greyed with the reason and never sent", async () => {
+  it("without the client info right, the details are left out and never sent", async () => {
     denied = ["can_view_client_info"];
     open({ ...STORED, phone: null, email: null, tax_id: null, reg_no: null, billing_address: null, birthday: null,
       balance: null, disc_services_mode: null, disc_services_value: null, custom_data: null, client_info_hidden: true });
     await screen.findByText("Ana Diaz");
-    expect(screen.getByLabelText("Tax ID")).toBeDisabled();
-    expect(screen.getByLabelText("Registration number")).toBeDisabled();
-    expect(screen.getAllByTestId("client-info-denied").length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/View the contact info/).length).toBeGreaterThan(0);
+    expect(screen.queryByLabelText("Tax ID")).toBeNull();
+    expect(screen.queryByLabelText("Registration number")).toBeNull();
+    expect(screen.queryByText("Billing details")).toBeNull();
+    expect(screen.queryByText(/View the contact info/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await screen.findByText("Nothing to save");
     expect(patches).toHaveLength(0);

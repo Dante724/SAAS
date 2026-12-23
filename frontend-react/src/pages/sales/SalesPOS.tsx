@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { needsPermission } from "../../components/permissionText";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
 import Shell, { M } from "../../components/Shell";
@@ -101,10 +100,9 @@ type SaleRow = { id: string; sale_number: string; total: number; due?: number; p
 // Money at the till always shows cents: "Charge $58.20", never "$58.2".
 const cash = (n?: number | null) => money(n ?? 0, undefined, true);
 
-// One reason for both discount boxes on the till (per line "% off" and the whole sale).
-const NO_DISCOUNT = needsPermission("Give discounts (jobs, the till, coupons)", "A discount");
-// QA 17 Dec 2026 (H1/H2): taking the money is its own right, as on jobs; without it the sale is saved unpaid.
-const NO_TAKE = needsPermission("Take payments at the till and on jobs (cash, card, pay link)", "Taking the payment");
+// Owner rule (22 Dec 2026, like Orderry): what a role can't do isn't shown. Without "Give discounts"
+// neither discount box (per line "% off" and the whole sale) is there. QA 17 Dec 2026 (H1/H2): taking
+// the money is its own right, as on jobs; without it there's no cashbox picker and the sale is saved unpaid.
 
 export default function SalesPOS() {
   const [mode, setMode] = useState<"products" | "services">("products");
@@ -566,13 +564,13 @@ export default function SalesPOS() {
                     <span className="text-sm font-semibold tabular-nums min-w-[28px] text-center text-ink-primary">{l.qty}</span>
                     <button aria-label="Increase quantity" disabled={locked} onClick={() => setQty(l.key, 1)} className={qtyBtn}><M n="add" c="text-sm" /></button>
                   </div>
-                  <label className="ml-auto mr-3 flex items-center gap-1 text-xs text-ink-tertiary">
+                  {mayDiscount && <label className="ml-auto mr-3 flex items-center gap-1 text-xs text-ink-tertiary">
                     <input type="number" min={0} max={100} inputMode="decimal" aria-label={`Percent off ${l.description}`}
                       value={l.discount || ""} placeholder="0" onChange={(e) => setLineDiscount(l.key, e.target.value)}
-                      disabled={locked || !mayDiscount} title={mayDiscount ? "Percent off this line" : NO_DISCOUNT}
+                      disabled={locked} title="Percent off this line"
                       className={`${inputCls} !w-14 !px-2 !py-1 text-right tabular-nums disabled:opacity-60`} />% off
-                  </label>
-                  <span className="text-sm font-semibold tabular-nums text-ink-primary">{money(l.unit_price * l.qty * (1 - l.discount / 100))}</span>
+                  </label>}
+                  <span className={`${mayDiscount ? "" : "ml-auto "}text-sm font-semibold tabular-nums text-ink-primary`}>{money(l.unit_price * l.qty * (1 - l.discount / 100))}</span>
                 </div>
                 {l.serialized && <UnitSerials partId={l.ref_id} need={l.qty} value={l.serials || []} label={l.description} onChange={(v) => setSerials(l.key, v)} disabled={locked} />}
               </div>
@@ -585,16 +583,15 @@ export default function SalesPOS() {
               <div data-testid="pending-sale" className="space-y-2.5">
                 <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5">
                   <div className="text-xs font-semibold text-amber-900">Sale {pending.number} isn't paid yet</div>
-                  <div className="text-xs text-amber-800 mt-0.5">{pending.fromCart ? "The items stay in the cart until it's paid." : "Take the payment, or delete the sale."}</div>
+                  <div className="text-xs text-amber-800 mt-0.5">{pending.fromCart ? "The items stay in the cart until it's paid." : mayTake ? "Take the payment, or delete the sale." : "It stays saved, to be paid later."}</div>
                 </div>
                 <div className="flex items-baseline justify-between"><span className="text-sm font-semibold text-ink-primary">To pay</span><span className="text-2xl font-semibold tabular-nums text-ink-primary">{cash(pending.due)}</span></div>
-                <div><label htmlFor="pos-pay-account" className="block text-xs font-semibold text-ink-tertiary mb-1">Take payment into</label>
-                  {!mayTake ? <p data-testid="no-take" className="text-xs text-ink-tertiary">{NO_TAKE}</p>
-                  : accounts.length === 0 ? <SetUpCashbox option="cash" onCreated={(a) => cashboxCreated(a, setPayAcct)} /> : (
+                {mayTake && <div><label htmlFor="pos-pay-account" className="block text-xs font-semibold text-ink-tertiary mb-1">Take payment into</label>
+                  {accounts.length === 0 ? <SetUpCashbox option="cash" onCreated={(a) => cashboxCreated(a, setPayAcct)} /> : (
                   <TeklySelect id="pos-pay-account" value={payAccount?.id || ""} onChange={(e) => setPayAcct(e.target.value)} className={inputCls}>
                     {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
                   </TeklySelect>)}
-                </div>
+                </div>}
                 {mayTake && payIsCash && <div className="flex items-center justify-between gap-3 text-xs"><label htmlFor="pos-pay-cash" className="text-ink-secondary">Cash received</label><div className="w-28"><input id="pos-pay-cash" type="number" min={0} inputMode="decimal" value={payCash} onChange={(e) => setPayCash(e.target.value)} placeholder={cash(paySplitOn ? Math.max(payRest, 0) : pending.due)} className={`${inputCls} text-right tabular-nums`} /></div></div>}
                 {mayTake && payAuto && (
                   <div data-testid="pay-split-auto" className="flex items-center justify-between gap-3 text-xs">
@@ -622,7 +619,7 @@ export default function SalesPOS() {
                   <button onClick={addPayRow} className="text-xs font-semibold text-primary hover:underline">{payRows.length ? "Add another payment" : "Split payment"}</button>)}
                 {payChange != null && payChange >= 0 && row("Change due", cash(payChange), true)}
                 {payShort && <p role="alert" className="text-xs text-rose-700">{paySplitOn ? `Cash received is less than the cash part (${cash(payRest)}).` : "Cash received is less than the total."}</p>}
-                <button onClick={payPending} disabled={busy || !mayTake || !payAccount || payShort || payBad} title={mayTake ? undefined : NO_TAKE} className={buttonClass("primary", "lg", "w-full tabular-nums")}>Take payment {cash(pending.due)}</button>
+                {mayTake && <button onClick={payPending} disabled={busy || !payAccount || payShort || payBad} className={buttonClass("primary", "lg", "w-full tabular-nums")}>Take payment {cash(pending.due)}</button>}
                 <div className="flex gap-2">
                   {readerOk && pending.due > 0 && <button onClick={() => setReaderFor(pending)} disabled={busy} className="flex-1 h-9 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50 disabled:opacity-50 flex items-center justify-center gap-1.5"><M n="contactless" c="text-sm text-ink-tertiary" />Try the card again</button>}
                   {can("can_delete_sales") && <button onClick={deletePending} disabled={busy} className={buttonClass("secondary", "md", "text-rose-700")}>Delete sale</button>}
@@ -631,8 +628,8 @@ export default function SalesPOS() {
               </div>
             ) : (<>
             {row("Subtotal", cash(quote?.subtotal ?? subtotal), true)}
-            <div className="flex items-center justify-between gap-3 text-xs"><label htmlFor="pos-discount" className="text-ink-secondary">Discount ({currencySymbol()})</label><div className="w-28"><input id="pos-discount" type="number" min={0} inputMode="decimal" value={discount} onChange={(e) => setDiscount(Math.max(0, Number(e.target.value) || 0))}
-              disabled={!mayDiscount} title={mayDiscount ? undefined : NO_DISCOUNT} className={`${inputCls} text-right tabular-nums disabled:opacity-60`} /></div></div>
+            {mayDiscount && <div className="flex items-center justify-between gap-3 text-xs"><label htmlFor="pos-discount" className="text-ink-secondary">Discount ({currencySymbol()})</label><div className="w-28"><input id="pos-discount" type="number" min={0} inputMode="decimal" value={discount} onChange={(e) => setDiscount(Math.max(0, Number(e.target.value) || 0))}
+              className={`${inputCls} text-right tabular-nums`} /></div></div>}
             {!!quote?.coupon && row("Coupon", `−${cash(quote.coupon)}`)}
             {!!quote?.loyalty && row("Loyalty points", `−${cash(quote.loyalty)}`)}
             {quote?.taxes.map((t) => <div key={`${t.name}-${t.rate}-${t.mode}`}>{row(`${t.name} ${t.rate}%${t.mode === "included" ? " (included)" : ""}`, cash(t.amount))}</div>)}
@@ -653,7 +650,7 @@ export default function SalesPOS() {
 
             <div className="flex items-baseline justify-between pt-3 border-t border-slate-200"><span className="text-sm font-semibold text-ink-primary">Total</span><span className="text-2xl font-semibold tabular-nums text-ink-primary">{cash(quote?.total ?? Math.max(subtotal - discount, 0))}</span></div>
             {!!quote?.gift_card && <>{row("Paid by gift card", `−${cash(quote.gift_card)}`)}{row("To pay", cash(quote.due), true)}</>}
-            <div><label htmlFor="pos-account" className="block text-xs font-semibold text-ink-tertiary mb-1">Take payment into</label>
+            {mayTake && <div><label htmlFor="pos-account" className="block text-xs font-semibold text-ink-tertiary mb-1">Take payment into</label>
               <TeklySelect id="pos-account" value={accountId} onChange={(e) => {
                 const id = e.target.value;
                 setAccountId(id);
@@ -665,9 +662,8 @@ export default function SalesPOS() {
                 <option value="">Pay later (save the sale)</option>
                 {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
               </TeklySelect>
-              {!mayTake ? <p data-testid="no-take" className="mt-2 text-xs text-ink-tertiary">{NO_TAKE} The sale is saved, and someone who takes payments charges it.</p>
-                : accounts.length === 0 && <div className="mt-2"><SetUpCashbox option="cash" onCreated={(a) => cashboxCreated(a, setAccountId)} /></div>}
-            </div>
+              {accounts.length === 0 && <div className="mt-2"><SetUpCashbox option="cash" onCreated={(a) => cashboxCreated(a, setAccountId)} /></div>}
+            </div>}
             {/* B5: cash — what the customer handed over, and the change to give back */}
             {isCash && <div className="flex items-center justify-between gap-3 text-xs"><label htmlFor="pos-cash" className="text-ink-secondary">Cash received</label><div className="w-28"><input id="pos-cash" type="number" min={0} inputMode="decimal" value={cashGiven} onChange={(e) => setCashGiven(e.target.value)} placeholder={cash(splitOn ? Math.max(rest, 0) : due)} className={`${inputCls} text-right tabular-nums`} /></div></div>}
             {autoSplit && (
@@ -698,7 +694,7 @@ export default function SalesPOS() {
             {splitChange != null && !short && <div data-testid="change-due">{row("Change due", cash(splitChange), true)}</div>}
             {short && <p role="alert" className="text-xs text-rose-700">{splitOn ? `Cash received is less than the cash part (${cash(rest)}).` : "Cash received is less than the total."}</p>}
             {quoteErr && <p role="alert" className="text-xs text-rose-700">{quoteErr}</p>}
-            <button onClick={() => charge()} disabled={busy || !quote || blocked || short || splitBad} className="w-full h-11 rounded-xl bg-primary text-white text-sm font-semibold hover:bg-primary-container disabled:opacity-50 flex items-center justify-center gap-2 tabular-nums">{busy ? "Processing…" : cart.length === 0 ? (accountId ? "Charge" : "Save sale") : quote ? (accountId ? `Charge ${cash(quote.due)}` : `Save sale · ${cash(quote.due)} to pay`) : quoteErr ? "Can't price this sale" : "Pricing…"}</button>
+            <button onClick={() => charge()} disabled={busy || !quote || blocked || short || splitBad} className="w-full h-11 rounded-xl bg-primary text-white text-sm font-semibold hover:bg-primary-container disabled:opacity-50 flex items-center justify-center gap-2 tabular-nums">{busy ? "Processing…" : cart.length === 0 ? (mayTake && accountId ? "Charge" : "Save sale") : quote ? (mayTake && accountId ? `Charge ${cash(quote.due)}` : `Save sale · ${cash(quote.due)} to pay`) : quoteErr ? "Can't price this sale" : "Pricing…"}</button>
             {quote?.approval?.needed && !quote.approval.denied && <p className="text-xs text-ink-tertiary text-center">Needs a manager's PIN</p>}
             {readerOk && <button onClick={() => charge(true)} disabled={busy || !quote || blocked || quote.due <= 0 || splitOn} title={splitOn ? "A split payment is taken at the counter. Charge the card part on your own terminal." : undefined} className="w-full h-9 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50 disabled:opacity-50 flex items-center justify-center gap-2"><M n="contactless" c="text-base text-ink-tertiary" />Charge on reader</button>}
             <div className="flex justify-center"><AutoPrintPicker event="sale" /></div>

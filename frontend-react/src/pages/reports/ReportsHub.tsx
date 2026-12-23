@@ -523,16 +523,14 @@ function ReportsPage() {
   return (
     <Shell title="Reports">
       <Tabs label="Reports sections" className="px-6 pt-3 bg-white/40 flex-shrink-0" value={view} onChange={setView}
-        tabs={([["reports", "Reports", "summarize"], ...(can("can_see_profit") ? [["total_profit", "Total profit", "savings"]] : []), ["custom", "Custom report", "tune"], ["fleet", "Business & analytics", "insights"], ["profitability", "Job profitability", "payments"], ["marketing", "Marketing", "campaign"], ["insights", "Insights", "lightbulb"], ["feedback", "Feedback", "reviews"], ...(can("can_manage_settings") ? [["gopilot", "Go pilot", "qr_code_scanner"]] : [])] as [typeof view, string, string][]).map(([id, label, icon]) => ({ id, label, icon: <M n={icon} c="text-sm" /> }))} />
+        tabs={([["reports", "Reports", "summarize"], ...(can("can_see_profit") ? [["total_profit", "Total profit", "savings"]] : []), ["custom", "Custom report", "tune"], ["fleet", "Business & analytics", "insights"], ["profitability", "Job profitability", "payments"], ...(can("can_view_cashflow") ? [["marketing", "Marketing", "campaign"]] : []), ["insights", "Insights", "lightbulb"], ["feedback", "Feedback", "reviews"], ...(can("can_manage_settings") ? [["gopilot", "Go pilot", "qr_code_scanner"]] : [])] as [typeof view, string, string][]).map(([id, label, icon]) => ({ id, label, icon: <M n={icon} c="text-sm" /> }))} />
 
       {view === "custom" && <CustomView />}
       {view === "total_profit" && <div className="flex-1 overflow-y-auto px-6 py-5"><TotalProfit locs={locs} /></div>}
       {view === "fleet" && <div className="flex-1 overflow-y-auto px-6 py-5"><FleetAnalytics /></div>}
       {view === "gopilot" && <GoPilotReport />}
-      {view === "marketing" && <div className="flex-1 overflow-y-auto px-6 py-5">
-        {can("can_view_cashflow") ? <MarketingReport locs={locs} />
-          : <div className="bg-white rounded-2xl border border-slate-200/90 p-6 text-sm text-ink-tertiary opacity-80">Marketing is greyed out: it needs the View the cash flow right.</div>}
-      </div>}
+      {/* Marketing needs "View the cash flow": without it the tab is left out (like Orderry). */}
+      {view === "marketing" && can("can_view_cashflow") && <div className="flex-1 overflow-y-auto px-6 py-5"><MarketingReport locs={locs} /></div>}
 
       {view !== "reports" && view !== "custom" && view !== "fleet" && view !== "total_profit" && view !== "gopilot" && view !== "marketing" && (
         <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">

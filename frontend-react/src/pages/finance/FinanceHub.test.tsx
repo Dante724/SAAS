@@ -184,13 +184,13 @@ describe("FinanceHub payroll", () => {
     await vi.waitFor(() => expect(posts).toEqual(["/api/payroll/runs/r1/accrue"]));
   });
 
-  it("Confirm pay is greyed with a reason when the role can't confirm pay", async () => {
+  it("Confirm pay and Discard are left out when the role can't confirm pay (like Orderry)", async () => {
     runStatus = "draft"; canAccrue = false;
     renderPayroll();
-    const accrue = await screen.findByRole("button", { name: "Confirm pay" }) as HTMLButtonElement;
-    expect(accrue.disabled).toBe(true);
-    expect(accrue.title).toMatch(/“Confirm pay” permission/);
-    expect((screen.getByRole("button", { name: "Discard" }) as HTMLButtonElement).disabled).toBe(true);
+    await screen.findByText("Asha");
+    expect(screen.queryByRole("button", { name: "Confirm pay" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Discard" })).toBeNull();
+    expect(screen.queryByText(/“Confirm pay” permission/)).toBeNull();
   });
 
   it("a draft for the month still running can't be confirmed yet, and says why", async () => {
@@ -401,14 +401,12 @@ describe("FinanceHub payroll", () => {
   });
 
   // QA H1: paying out of a cashbox and voiding need Confirm pay, as the server does.
-  it("without Confirm pay, Mark paid and Void are greyed with the reason", async () => {
+  it("without Confirm pay, Mark paid and Void are left out", async () => {
     canAccrue = false;
     render(<MemoryRouter><FinanceHub initialTab="payroll" /></MemoryRouter>);
-    const pay = await screen.findByRole("button", { name: "Mark paid" });
-    expect(pay).toBeDisabled();
-    expect(pay).toHaveAttribute("title", expect.stringMatching(/Confirm pay/));
-    expect(screen.getByRole("button", { name: "Void" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Void" })).toHaveAttribute("title", expect.stringMatching(/Confirm pay/));
+    await screen.findByText("Asha");
+    expect(screen.queryByRole("button", { name: "Mark paid" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Void" })).toBeNull();
   });
 });
 

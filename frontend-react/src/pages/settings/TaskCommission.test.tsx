@@ -60,14 +60,25 @@ describe("When a task has several people", () => {
     expect(sel).toBeDisabled();
   });
 
-  it("is greyed with a reason for people who don't manage payroll, and says it applies from now on", async () => {
-    payrollOk = false; getStatus = 403;   // what the real GET answers someone without payroll rights
+  it("is hidden for people who don't manage payroll, with no reason note", async () => {
+    payrollOk = false; getStatus = 403;
+    const { container } = render(<TaskCommissionCard onFlash={vi.fn()} />);
+    expect(screen.queryByRole("combobox", { name: "When a task has several people" })).toBeNull();
+    expect(screen.queryByText("Only people who manage payroll can change this.")).toBeNull();
+    expect(container).toBeEmptyDOMElement();
+    expect(calls.some((c) => c.url === "/api/payroll/settings")).toBe(false);
+  });
+
+  it("is hidden if the server says no even though the role looked allowed", async () => {
+    getStatus = 403;
+    const { container } = render(<TaskCommissionCard onFlash={vi.fn()} />);
+    await waitFor(() => expect(container).toBeEmptyDOMElement());
+  });
+
+  it("says it applies from now on for people who manage payroll", async () => {
     render(<TaskCommissionCard onFlash={vi.fn()} />);
     const sel = screen.getByRole("combobox", { name: "When a task has several people" });
-    expect(await screen.findByText("Only people who manage payroll can change this.")).toBeVisible();   // on screen, not a tooltip
-    expect(screen.queryByText("Couldn't load this setting.")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
-    expect(sel).toBeDisabled();
+    await waitFor(() => expect(sel).not.toBeDisabled());
     expect(screen.getByText(/Changes apply to tasks closed from now on/)).toBeInTheDocument();
     expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Split the amount between them", "Pay each person the full amount", "Pay only the main person"]);
   });

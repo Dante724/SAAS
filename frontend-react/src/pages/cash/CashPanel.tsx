@@ -26,7 +26,6 @@ import { clickable } from "../../lib/clickable";
 import { Badge } from "../../components/Card";
 import { theadRowClass } from "../../components/Table";
 import TransactionDrawer from "./TransactionDrawer";
-import { needsPermission } from "../../components/permissionText";
 
 const ROW_TIME: Intl.DateTimeFormatOptions = { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" };
 type TxnSummary = { count: number; income: number; expense: number; today_in?: number; today_out?: number; today_net?: number };
@@ -45,8 +44,8 @@ const iconFor = (a: Account) => a.icon || (a.payment_option === "cash" ? "paymen
 
 export default function CashPanel() {
   const { can, me } = useMe();
-  // Greyed with the reason, never hidden: creating a cashbox needs this permission (P6).
-  const newBoxWhy = can("can_manage_accounts") ? null : needsPermission("Create, edit and delete accounts");
+  // Creating a cashbox needs this permission (P6); without it the add buttons are left out (like Orderry).
+  const mayNewBox = can("can_manage_accounts");
   // The server counts "today" on the shop's clock, so the day asked for and each row's date are
   // on the shop's clock too (the browser's put a late-evening row on the wrong day).
   const { tz } = useShopClock();
@@ -176,8 +175,7 @@ export default function CashPanel() {
               </div>
             );
           })}
-          <button onClick={() => setDrawer({ edit: null })} disabled={!!newBoxWhy} title={newBoxWhy || undefined} className="w-full rounded-2xl border-2 border-dashed border-slate-300 text-ink-tertiary hover:border-primary/60 hover:text-primary hover:bg-blue-50/20 py-3 flex items-center justify-center gap-1.5 text-xs font-bold transition-all disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:border-slate-300 disabled:hover:text-ink-tertiary disabled:hover:bg-transparent"><M n="add" c="text-base" />Cashbox</button>
-          {newBoxWhy && accounts.length > 0 && <p className="text-xs text-ink-tertiary px-1">{newBoxWhy}</p>}
+          {mayNewBox && <button onClick={() => setDrawer({ edit: null })} className="w-full rounded-2xl border-2 border-dashed border-slate-300 text-ink-tertiary hover:border-primary/60 hover:text-primary hover:bg-blue-50/20 py-3 flex items-center justify-center gap-1.5 text-xs font-bold transition-all"><M n="add" c="text-base" />Cashbox</button>}
         </aside>
 
         {/* RIGHT: hero + drawer controls + activity */}
@@ -185,10 +183,9 @@ export default function CashPanel() {
           {!accounts.length ? (
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card p-12 flex flex-col items-center text-center">
               <M n="point_of_sale" c="text-3xl text-ink-tertiary mb-3" />
-              <h3 className="text-base font-bold text-ink-primary">Add your first cashbox</h3>
-              <p className="text-xs text-ink-tertiary max-w-sm mt-1">A cashbox is where money lands — your till, a card account, UPI, petty cash. Create one to start taking payments and tracking the drawer.</p>
-              <button onClick={() => setDrawer({ edit: null })} disabled={!!newBoxWhy} className={`${btnPrimary} mt-4`}><M n="add" c="text-sm" />New cashbox</button>
-              {newBoxWhy && <p className="text-xs text-ink-tertiary max-w-sm mt-2">{newBoxWhy}</p>}
+              <h3 className="text-base font-bold text-ink-primary">{mayNewBox ? "Add your first cashbox" : "No cashboxes yet"}</h3>
+              <p className="text-xs text-ink-tertiary max-w-sm mt-1">{mayNewBox ? "A cashbox is where money lands — your till, a card account, UPI, petty cash. Create one to start taking payments and tracking the drawer." : "A cashbox is where money lands — your till, a card account, UPI, petty cash. None have been set up for you yet."}</p>
+              {mayNewBox && <button onClick={() => setDrawer({ edit: null })} className={`${btnPrimary} mt-4`}><M n="add" c="text-sm" />New cashbox</button>}
             </div>
           ) : (
           <>

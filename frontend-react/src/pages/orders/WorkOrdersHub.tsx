@@ -26,7 +26,6 @@ import { clickable, clickableRow } from "../../lib/clickable";
 import { Badge } from "../../components/Card";
 import BulkPreview, { type BulkRequest, type BulkRunResult } from "./BulkPreview";
 import UndoBar, { type UndoRun } from "./UndoBar";
-import { needsPermission } from "../../components/permissionText";
 import { PartArrivedTag, usePartArrivedFlags } from "./PartArrived";
 
 type Kpis = { new?: number; urgent?: number; overdue?: number; receivables?: number };
@@ -298,17 +297,11 @@ export default function WorkOrdersHub() {
   function toggleAll() { setSel((s) => s.size === rows.length && rows.length > 0 ? new Set() : new Set(rows.map((o) => o.id))); }
   // P2-04: every bulk action opens the preview (BulkPreview: dry run, what it sets off, confirm);
   // on success the Undo bar shows the result with the main "Undo". Rights are the single-job ones:
-  // an action this role can't do stays in the bar, greyed, with the reason.
+  // an action this role can't do is left out of the bar (22 Dec 2026, like Orderry).
   const [bulk, setBulk] = useState<BulkRequest | null>(null);
   const [undoRun, setUndoRun] = useState<UndoRun | null>(null);
   const [emps, setEmps] = useState<{ id: string; name: string; in_assignees?: boolean; active?: boolean }[] | null>(null);
   const canAssign = can("can_assign_staff"), canPriority = can("can_create_tickets"), canInvoice = can("can_create_invoices");
-  const lockWhy = {
-    assign: canAssign ? null : needsPermission("Assign managers and technicians"),
-    priority: canPriority ? null : needsPermission("Create tickets"),
-    invoice: canInvoice ? null : needsPermission("Create invoices"),
-    archive: canArchive ? null : needsPermission("Delete and archive work orders"),
-  };
   function openAssign() {
     toggleMenu("bulk-assign");
     if (!emps) api.get<any>("/staff/employees").then((r) => setEmps((r.items || r || []).filter((e: any) => e.active !== false && e.in_assignees !== false))).catch(loadFailed("the staff list"));
@@ -429,18 +422,13 @@ export default function WorkOrdersHub() {
             <span className="tabular-nums pr-1">{sel.size} selected</span>
             <div className="h-4 w-px bg-slate-200 mr-1" />
             <button data-wo-menu="bulk-status" aria-expanded={menu === "bulk-status"} onClick={() => toggleMenu("bulk-status")} className={bulkBtn}><M n="flag" c="text-sm" />Status<M n="expand_more" c="text-sm" /></button>
-            <button data-wo-menu="bulk-assign" aria-expanded={menu === "bulk-assign"} disabled={!canAssign} title={lockWhy.assign || undefined} onClick={openAssign} className={bulkBtn}><M n="engineering" c="text-sm" />Assign<M n="expand_more" c="text-sm" /></button>
-            <button data-wo-menu="bulk-priority" aria-expanded={menu === "bulk-priority"} disabled={!canPriority} title={lockWhy.priority || undefined} onClick={() => toggleMenu("bulk-priority")} className={bulkBtn}><M n="priority_high" c="text-sm" />Priority<M n="expand_more" c="text-sm" /></button>
-            <button disabled={!canInvoice} title={lockWhy.invoice || undefined} onClick={() => setBulk({ action: "create_invoice", title: "Create an invoice for each work order" })} className={bulkBtn}><M n="request_quote" c="text-sm" />Invoice</button>
-            <button disabled={!canArchive} title={lockWhy.archive || undefined} onClick={() => setBulk({ action: "archive", title: `Archive ${sel.size} work order${sel.size === 1 ? "" : "s"}` })} className={bulkBtn}><M n="archive" c="text-sm" />Archive</button>
+            {canAssign && <button data-wo-menu="bulk-assign" aria-expanded={menu === "bulk-assign"} onClick={openAssign} className={bulkBtn}><M n="engineering" c="text-sm" />Assign<M n="expand_more" c="text-sm" /></button>}
+            {canPriority && <button data-wo-menu="bulk-priority" aria-expanded={menu === "bulk-priority"} onClick={() => toggleMenu("bulk-priority")} className={bulkBtn}><M n="priority_high" c="text-sm" />Priority<M n="expand_more" c="text-sm" /></button>}
+            {canInvoice && <button onClick={() => setBulk({ action: "create_invoice", title: "Create an invoice for each work order" })} className={bulkBtn}><M n="request_quote" c="text-sm" />Invoice</button>}
+            {canArchive && <button onClick={() => setBulk({ action: "archive", title: `Archive ${sel.size} work order${sel.size === 1 ? "" : "s"}` })} className={bulkBtn}><M n="archive" c="text-sm" />Archive</button>}
             <button data-wo-menu="bulk-more" aria-expanded={menu === "bulk-more"} onClick={() => toggleMenu("bulk-more")} className={bulkBtn}><M n="more_horiz" c="text-sm" />More</button>
             <button onClick={() => setSel(new Set())} className="ml-auto px-2.5 py-1 rounded-lg text-ink-secondary hover:bg-slate-100">Clear selection</button>
           </div>
-        )}
-        {sel.size > 0 && (lockWhy.assign || lockWhy.priority || lockWhy.invoice || lockWhy.archive) && (
-          <p className="-mt-2 px-1 text-xs text-ink-tertiary" data-testid="bulk-locks">
-            {[lockWhy.assign && `Assign: ${lockWhy.assign}`, lockWhy.priority && `Priority: ${lockWhy.priority}`, lockWhy.invoice && `Invoice: ${lockWhy.invoice}`, lockWhy.archive && `Archive: ${lockWhy.archive}`].filter(Boolean).join(" ")}
-          </p>
         )}
         {menu === "bulk-status" && (
           <FloatingMenu anchorSel='[data-wo-menu="bulk-status"]' onClose={closeMenu} width={220}>
@@ -448,7 +436,7 @@ export default function WorkOrdersHub() {
             {statuses.map((st) => <button key={st.id} onClick={() => pickStatus(st.key || norm(st.name), st.name || st.key || "")} className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 focus:bg-slate-50 outline-none text-left text-xs font-medium text-ink-primary">{pill(st.key, st, true)}</button>)}
           </FloatingMenu>
         )}
-        {menu === "bulk-assign" && (
+        {menu === "bulk-assign" && canAssign && (
           <FloatingMenu anchorSel='[data-wo-menu="bulk-assign"]' onClose={closeMenu} width={220}>
             <div className="px-2 py-1 text-xs font-semibold text-ink-tertiary">Assign to</div>
             {!emps && <div className="px-2 py-1.5 text-xs text-ink-tertiary">Loading…</div>}
@@ -457,7 +445,7 @@ export default function WorkOrdersHub() {
             <button onClick={() => { closeMenu(); setBulk({ action: "assign", value: "", title: "Remove the technician" }); }} className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 focus:bg-slate-50 outline-none text-left text-xs font-medium text-ink-secondary">Nobody (unassign)</button>
           </FloatingMenu>
         )}
-        {menu === "bulk-priority" && (
+        {menu === "bulk-priority" && canPriority && (
           <FloatingMenu anchorSel='[data-wo-menu="bulk-priority"]' onClose={closeMenu} width={200}>
             {([["0", "Normal"], ["1", "High"], ["2", "Urgent, same day"]] as const).map(([v, l]) => (
               <button key={v} onClick={() => { closeMenu(); setBulk({ action: "set_priority", value: v, title: `Set priority to ${l}` }); }} className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 focus:bg-slate-50 outline-none text-left text-xs font-medium text-ink-primary">{l}</button>
@@ -466,9 +454,9 @@ export default function WorkOrdersHub() {
         )}
         {menu === "bulk-more" && (
           <FloatingMenu anchorSel='[data-wo-menu="bulk-more"]' onClose={closeMenu} width={248}>
-            <button disabled={!canInvoice} onClick={() => { closeMenu(); setBulk({ action: "group_invoice", title: "One invoice per customer" }); }} className="w-full flex flex-col items-start px-2 py-1.5 rounded-lg hover:bg-slate-50 focus:bg-slate-50 outline-none text-left text-xs font-medium text-ink-primary disabled:text-ink-disabled disabled:hover:bg-transparent">
-              One invoice per customer{!canInvoice && <span className="text-xs font-normal text-ink-tertiary">Needs “Create invoices”</span>}
-            </button>
+            {canInvoice && <button onClick={() => { closeMenu(); setBulk({ action: "group_invoice", title: "One invoice per customer" }); }} className="w-full flex flex-col items-start px-2 py-1.5 rounded-lg hover:bg-slate-50 focus:bg-slate-50 outline-none text-left text-xs font-medium text-ink-primary">
+              One invoice per customer
+            </button>}
             <button disabled className="w-full flex flex-col items-start px-2 py-1.5 rounded-lg outline-none text-left text-xs font-medium text-ink-disabled cursor-not-allowed">
               Restore<span className="text-xs font-normal text-ink-tertiary">These aren't archived. Open Archived to restore work orders.</span>
             </button>

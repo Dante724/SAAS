@@ -9,7 +9,7 @@ vi.mock("../../context/Me", async (orig) => {
   return { ...real, useMe: () => ({ ...real.useMe?.(), can: (c: string) => (c === "can_create_expenses" ? perms.expenses : true) }) };
 });
 import { resetShopTz } from "../../lib/shopTime";
-import MarketingReport, { SPEND_LOCKED, type MarketingData } from "./MarketingReport";
+import MarketingReport, { type MarketingData } from "./MarketingReport";
 
 const data = (locked: string | null = null): MarketingData => ({
   profit_locked: locked,
@@ -68,20 +68,29 @@ describe("MarketingReport", () => {
     expect(toggle).toHaveAttribute("aria-expanded", "true");
   });
 
-  it("greys profit with the reason for people without See estimated profit", async () => {
+  it("leaves the Profit column out for people without See estimated profit (like Orderry)", async () => {
     serve(data("Needs the See estimated profit right"));
     render(<MarketingReport locs={[]} />);
-    expect(await screen.findByText(/Needs the See estimated profit right/)).toBeInTheDocument();
-    const yelp = screen.getByText("Yelp").closest("tr")!;
-    expect(within(yelp).getAllByRole("cell")[3]).toHaveTextContent("—");
+    const yelp = (await screen.findByText("Yelp")).closest("tr")!;
+    expect(screen.queryByRole("columnheader", { name: "Profit" })).toBeNull();
+    expect(within(yelp).getAllByRole("cell")).toHaveLength(5);
+    expect(screen.queryByText(/See estimated profit/)).toBeNull();
     expect(screen.queryByText("$110")).toBeNull();
   });
 
-  it("greys Add spend with the reason without Record expenses", async () => {
+  it("shows the Profit column for people who may see it", async () => {
+    render(<MarketingReport locs={[]} />);
+    const yelp = (await screen.findByText("Yelp")).closest("tr")!;
+    expect(screen.getByRole("columnheader", { name: "Profit" })).toBeInTheDocument();
+    expect(within(yelp).getAllByRole("cell")).toHaveLength(6);
+  });
+
+  it("leaves Add spend out without Record expenses", async () => {
     perms.expenses = false;
     render(<MarketingReport locs={[]} />);
-    expect(await screen.findByRole("button", { name: "Add spend" })).toBeDisabled();
-    expect(screen.getByText(SPEND_LOCKED)).toBeInTheDocument();
+    await screen.findByText("Yelp");
+    expect(screen.queryByRole("button", { name: "Add spend" })).toBeNull();
+    expect(screen.queryByText(/Record expenses/)).toBeNull();
   });
 
   it("adds spend for a month, source and campaign", async () => {

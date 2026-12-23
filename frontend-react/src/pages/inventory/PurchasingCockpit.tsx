@@ -14,7 +14,7 @@ type Cockpit = { buckets: Record<string, Row[]>; counts: Record<string, number> 
 const d = (s?: string | null) => fmtDay(s) || "";
 
 export default function PurchasingCockpit({ onClose, onOpenPO, onReorder }: {
-  onClose: () => void; onOpenPO: (id: string) => void; onReorder: () => void;
+  onClose: () => void; onOpenPO: (id: string) => void; onReorder?: () => void;   // left out for a role without "Manage inventory"
 }) {
   const [c, setC] = useState<Cockpit | null>(null);
   const load = () => api.get<Cockpit>("/inventory/purchasing/cockpit").then(setC).catch(() => setC({ buckets: {}, counts: {} }));
@@ -57,7 +57,7 @@ export default function PurchasingCockpit({ onClose, onOpenPO, onReorder }: {
               {(r) => (<>{poCell(r)}<span className="font-mono text-ink-tertiary">{money(r.total)}</span>{openBtn(r.po_id, "Add invoice")}</>)}
             </Section>
             <Section k="below_min" title="Below minimum, not on order" icon="inventory_2" tone="bg-orange-50 text-orange-700">
-              {(r) => (<><span className="font-semibold text-ink-primary truncate">{r.name}</span><span className="text-ink-tertiary">{r.available}/{r.min_stock}</span><button onClick={onReorder} className={buttonClass("secondary", "sm", "ml-auto text-primary")}>Create PO</button></>)}
+              {(r) => (<><span className="font-semibold text-ink-primary truncate">{r.name}</span><span className="text-ink-tertiary">{r.available}/{r.min_stock}</span>{onReorder && <button onClick={onReorder} className={buttonClass("secondary", "sm", "ml-auto text-primary")}>Create PO</button>}</>)}
             </Section>
             <Section k="supplier_balances" title="Supplier balances owed" icon="account_balance_wallet" tone="bg-slate-100 text-ink-secondary">
               {(r) => (<><span className="font-semibold text-ink-primary truncate">{r.name}</span><span className="ml-auto tabular-nums font-semibold text-rose-600">{money(r.balance)}</span></>)}

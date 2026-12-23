@@ -231,7 +231,7 @@ export function TaskCommissionCard({ onFlash }: { onFlash: (m: string) => void }
       .then((r) => { setMode(r?.task_commission_mode || "split"); setAllowed(Array.isArray(r?.task_commission_modes) && r.task_commission_modes.length ? r.task_commission_modes : null); setState("ready"); })
       .catch((e: any) => setState(e?.status === 404 ? "missing" : e?.status === 403 ? "forbidden" : "error"));
   }
-  useEffect(() => { load(); }, []);
+  useEffect(() => { if (mayEdit) load(); }, [mayEdit]);
   async function save(next: string) {
     const prev = mode;
     setMode(next); setSaving(true);
@@ -239,10 +239,10 @@ export function TaskCommissionCard({ onFlash }: { onFlash: (m: string) => void }
     catch (e: any) { setMode(prev); onFlash(e?.status === 403 ? "Only people who manage payroll can change this" : "Couldn't save. Try again."); }
     finally { setSaving(false); }
   }
-  const off = state !== "ready" || saving || !mayEdit;
-  const forbidden = state === "forbidden" || !mayEdit;
+  // Like Orderry: a role without payroll rights doesn't see this card at all.
+  if (!mayEdit || state === "forbidden") return null;
+  const off = state !== "ready" || saving;
   const reason = state === "missing" ? "Coming soon."
-    : forbidden ? "Only people who manage payroll can change this."
     : state === "error" ? "Couldn't load this setting."
     : undefined;
   const hint = TASK_COMMISSION_MODES.find(([v]) => v === (mode || "split"))?.[2];
@@ -253,7 +253,7 @@ export function TaskCommissionCard({ onFlash }: { onFlash: (m: string) => void }
         <p className="text-xs text-ink-tertiary">How commission on a task is paid when more than one person is on it. {state === "ready" && hint} Changes apply to tasks closed from now on.</p>
         {/* The reason is on screen (not a hover tooltip), so it reads on a phone too. */}
         {reason && <p id="task-commission-why" className="mt-1 text-xs font-medium text-ink-secondary">{reason}</p>}
-        {state === "error" && !forbidden && <button onClick={load} className={buttonClass("link", "sm", "mt-1")}>Try again</button>}
+        {state === "error" && <button onClick={load} className={buttonClass("link", "sm", "mt-1")}>Try again</button>}
       </div>
       <span className="sm:w-64 flex-shrink-0">
         <TeklySelect value={mode || "split"} onChange={(e) => save(e.target.value)} disabled={off} aria-label="When a task has several people" aria-describedby={reason ? "task-commission-why" : undefined}

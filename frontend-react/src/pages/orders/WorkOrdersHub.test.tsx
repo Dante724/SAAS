@@ -8,6 +8,11 @@ vi.mock("../../components/Shell", () => ({ M: ({ n }: { n: string }) => <i data-
 vi.mock("./WODrawer", () => ({ default: ({ order }: any) => <div data-testid="drawer">{order.id}</div> }));
 vi.mock("./CreateOrderDrawer", () => ({ default: () => null }));
 vi.mock("./JobLabels", () => ({ JobLabelsButton: ({ label }: any) => <button>{label}</button> }));
+const perms = vi.hoisted(() => ({ deny: new Set<string>() }));
+vi.mock("../../context/Me", async (orig) => {
+  const real = await orig<typeof import("../../context/Me")>();
+  return { ...real, useMe: () => ({ ...real.useMe(), can: (c?: string) => !c || !perms.deny.has(c) }) };
+});
 
 import WorkOrdersHub from "./WorkOrdersHub";
 
@@ -25,7 +30,7 @@ beforeEach(() => {
     return reply({ items: {} });
   }));
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); perms.deny = new Set(); });
 
 describe("WorkOrdersHub selection", () => {
   it("clears the selection when the search changes", async () => {
@@ -42,5 +47,27 @@ describe("WorkOrdersHub selection", () => {
     render(<MemoryRouter><WorkOrdersHub /></MemoryRouter>);
     const all = await screen.findByRole("button", { name: "All 2" });
     expect(all.getAttribute("aria-pressed")).toBe("true");
+  });
+});
+
+// 22 Dec 2026 (owner, like Orderry): a bulk action the role can't do is left out of the bar, not greyed.
+describe("WorkOrdersHub bulk bar rights", () => {
+  const bar = () => screen.getByRole("region", { name: "Selected work orders" });
+  it("leaves out Assign, Priority, Invoice and Archive for a role without those rights, with no note", async () => {
+    perms.deny = new Set(["can_assign_staff", "can_create_tickets", "can_create_invoices", "can_delete_orders"]);
+    const u = userEvent.setup();
+    render(<MemoryRouter><WorkOrdersHub /></MemoryRouter>);
+    await u.click(await screen.findByRole("checkbox", { name: "Select WO-00001" }));
+    for (const name of [/Assign/, /Priority/, /^Invoice$/, /Archive/]) expect(within(bar()).queryByRole("button", { name })).toBeNull();
+    expect(screen.queryByText(/permission/)).toBeNull();
+    await u.click(within(bar()).getByRole("button", { name: /More/ }));
+    expect(screen.queryByRole("button", { name: /One invoice per customer/ })).toBeNull();
+  });
+
+  it("shows them, enabled, for a role with the rights", async () => {
+    const u = userEvent.setup();
+    render(<MemoryRouter><WorkOrdersHub /></MemoryRouter>);
+    await u.click(await screen.findByRole("checkbox", { name: "Select WO-00001" }));
+    for (const name of [/Assign/, /Priority/, /^Invoice$/, /Archive/]) expect(within(bar()).getByRole("button", { name })).toBeEnabled();
   });
 });

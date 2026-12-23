@@ -22,7 +22,6 @@ import ExpensesPanel from "./ExpensesPanel";
 import { loadFailed } from "../../lib/notice";
 import { Badge } from "../../components/Card";
 import { theadRowClass } from "../../components/Table";
-import { needsPermission } from "../../components/permissionText";
 
 type Tab = "cashboxes" | "overview" | "pnl" | "expenses" | "reconcile" | "balances" | "refunds" | "payroll";
 type Account = { id: string; name?: string; balance?: number; payment_option?: string; is_virtual?: boolean; currency_code?: string | null; currency_symbol?: string | null };
@@ -381,10 +380,10 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
                     const paid = r.status === "paid";
                     const voided = r.status === "void";
                     const draft = r.status === "draft";
-                    // Greyed with the reason, never hidden: the role can't confirm pay, or the month isn't over.
-                    const accrueWhy = !can("can_accrue_payroll") ? needsPermission("Confirm pay")
-                      : !can("can_manage_payroll") ? needsPermission("Manage payroll")
-                      : String(r.period_end || "").slice(0, 7) >= shopMonth ? "You can confirm this once the month is over." : null;
+                    // Confirm pay / Discard are left out for a role without both payroll rights (like Orderry);
+                    // greyed with the reason only while the month isn't over.
+                    const mayAccrue = can("can_accrue_payroll") && can("can_manage_payroll");
+                    const accrueWhy = String(r.period_end || "").slice(0, 7) >= shopMonth ? "You can confirm this once the month is over." : null;
                     return (
                       <tr key={r.id} className="hover:bg-blue-50/30">
                         <td className="py-2.5 px-4 font-semibold text-ink-primary">{dayRange(r.period_start, r.period_end)}</td>
@@ -395,11 +394,11 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
                           {draft && ((r.pending_bonuses || 0) > 0 || (r.pending_fines || 0) > 0) && <div className="mt-0.5 text-xs font-normal text-ink-tertiary">Bonuses and fines are added when you confirm pay.</div>}</td>
                         <td className="py-2.5 px-4 text-ink-tertiary">{r.accrued_at ? fmtServerTime(r.accrued_at, { month: "short", day: "numeric", year: "numeric" }) : "—"}</td>
                         <td className="py-2.5 px-4 text-right space-x-3">
-                          {draft && <button onClick={() => accrueRun(r.id)} disabled={!!payingId || !!accrueWhy} title={accrueWhy || undefined} className="text-primary font-semibold hover:underline disabled:text-ink-placeholder disabled:no-underline disabled:cursor-not-allowed">{payingId === r.id ? "Confirming…" : "Confirm pay"}</button>}
-                          {draft && <button onClick={() => discardRun(r.id)} disabled={!!payingId || !can("can_accrue_payroll") || !can("can_manage_payroll")} title={!can("can_accrue_payroll") ? needsPermission("Confirm pay") : !can("can_manage_payroll") ? needsPermission("Manage payroll") : undefined} className="text-ink-secondary font-semibold hover:underline disabled:text-ink-placeholder disabled:no-underline disabled:cursor-not-allowed">Discard</button>}
-                          {/* QA H1: paying out or voiding needs Confirm pay; greyed with the reason, never hidden */}
-                          {!draft && !paid && !voided && <button onClick={() => markPaid(r)} disabled={!!payingId || !can("can_accrue_payroll")} title={!can("can_accrue_payroll") ? needsPermission("Confirm pay") : undefined} className="text-primary font-semibold hover:underline disabled:text-ink-placeholder disabled:no-underline disabled:cursor-not-allowed">{payingId === r.id ? "Marking…" : "Mark paid"}</button>}
-                          {!draft && !voided && <button onClick={() => voidRun(r.id)} disabled={!!payingId || !can("can_accrue_payroll")} title={!can("can_accrue_payroll") ? needsPermission("Confirm pay") : undefined} className="text-rose-600 font-semibold hover:underline disabled:text-ink-placeholder disabled:no-underline disabled:cursor-not-allowed">Void</button>}
+                          {draft && mayAccrue && <button onClick={() => accrueRun(r.id)} disabled={!!payingId || !!accrueWhy} title={accrueWhy || undefined} className="text-primary font-semibold hover:underline disabled:text-ink-placeholder disabled:no-underline disabled:cursor-not-allowed">{payingId === r.id ? "Confirming…" : "Confirm pay"}</button>}
+                          {draft && mayAccrue && <button onClick={() => discardRun(r.id)} disabled={!!payingId} className="text-ink-secondary font-semibold hover:underline disabled:text-ink-placeholder disabled:no-underline disabled:cursor-not-allowed">Discard</button>}
+                          {/* QA H1: paying out or voiding needs Confirm pay; hidden for a role without it */}
+                          {!draft && can("can_accrue_payroll") && !paid && !voided && <button onClick={() => markPaid(r)} disabled={!!payingId} className="text-primary font-semibold hover:underline disabled:text-ink-placeholder disabled:no-underline disabled:cursor-not-allowed">{payingId === r.id ? "Marking…" : "Mark paid"}</button>}
+                          {!draft && can("can_accrue_payroll") && !voided && <button onClick={() => voidRun(r.id)} disabled={!!payingId} className="text-rose-600 font-semibold hover:underline disabled:text-ink-placeholder disabled:no-underline disabled:cursor-not-allowed">Void</button>}
                         </td>
                       </tr>
                     );

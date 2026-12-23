@@ -267,7 +267,8 @@ export default function Job() {
   const watch = [order.client?.watch_out, order.device?.watch_out].filter(Boolean).join(" · ");
   const lines = order.lines || [];
   const photos = order.intake_photos || [];
-  const mayAddItems = !isClosed && (can("can_add_services") || can("can_add_products"));
+  const roleAddsItems = can("can_add_services") || can("can_add_products");
+  const mayAddItems = !isClosed && roleAddsItems;
   const owes = (balance ?? 0) > 0.009;
 
   // The main button: the next step for where this job is.
@@ -326,7 +327,7 @@ export default function Job() {
           )}
         </Card>
 
-        <div className="mt-3 grid grid-cols-5 gap-1.5">
+        <div className={`mt-3 grid ${roleAddsItems ? "grid-cols-5" : "grid-cols-4"} gap-1.5`}>
           {order.client?.phone
             ? <a href={`tel:${order.client.phone.replace(/[^\d+]/g, "")}`} className={action}><Phone size={20} />Call</a>
             : <button disabled className={action}><Phone size={20} />Call</button>}
@@ -335,7 +336,7 @@ export default function Job() {
             {!!order.client_msg_unread && <span className="absolute right-1.5 top-1.5 min-w-[1.125rem] h-[1.125rem] px-1 rounded-full bg-rose-500 text-white text-go-caption font-bold leading-[1.125rem] text-center">{order.client_msg_unread}</span>}
           </button>
           <button onClick={() => setOpen("shoot")} disabled={isClosed} className={action}>{uploading ? <Loader2 size={20} className="animate-spin" /> : <Camera size={20} />}Photo</button>
-          <button onClick={() => setOpen("items")} disabled={!mayAddItems} className={action}><Plus size={20} />Item</button>
+          {roleAddsItems && <button onClick={() => setOpen("items")} disabled={isClosed} className={action}><Plus size={20} />Item</button>}
           {timer.onThis
             ? <button onClick={timer.pause} disabled={timer.busy} className={`${action} !border-blue-200 !bg-blue-50 !text-blue-800`}><Pause size={20} />Pause</button>
             : <button onClick={() => timer.start(order.order_number)} disabled={me?.clock_wo_enabled === false || isClosed || timer.busy} className={action}><Timer size={20} />{timer.otherJob ? "Switch" : "Start"}</button>}

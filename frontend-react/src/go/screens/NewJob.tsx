@@ -10,7 +10,6 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { CalendarClock, Camera, Check, ChevronLeft, Loader2, PenLine, Plus, Search, Smartphone, UserPlus, X } from "lucide-react";
 import { api } from "../../api/client";
 import { useMe } from "../../context/Me";
-import { needsPermission } from "../../components/permissionText";
 import { Card, GoButton, IconButton, Page, PrimaryButton, goArea, goField } from "../components/ui";
 import Chip from "../components/Chip";
 import IntakeFields, { intakeFieldsFrom } from "../components/IntakeFields";
@@ -388,12 +387,13 @@ export default function NewJob() {
             <Plus size={18} />{lines.length ? "Add another" : mayQuote ? "Add services, parts or a price" : "Add a price"}
           </GoButton>
         </Card>
-        <div className="mt-3 flex items-center gap-3">
-          <label htmlFor="deposit" className="flex-1 px-1 text-go-body text-ink-secondary">Ask for a deposit</label>
-          <input id="deposit" value={deposit} onChange={(e) => setDeposit(e.target.value)} placeholder="0" inputMode="decimal" disabled={!mayDeposit}
-            aria-describedby={mayDeposit ? undefined : "deposit-lock"} className={goField("!w-36 text-right tabular-nums disabled:opacity-50")} />
-        </div>
-        {!mayDeposit && <p id="deposit-lock" className="mt-1 px-1 text-go-caption text-ink-tertiary">{needsPermission("Take payments at the till and on jobs (cash, card, pay link)")}</p>}
+        {mayDeposit && (
+          <div className="mt-3 flex items-center gap-3">
+            <label htmlFor="deposit" className="flex-1 px-1 text-go-body text-ink-secondary">Ask for a deposit</label>
+            <input id="deposit" value={deposit} onChange={(e) => setDeposit(e.target.value)} placeholder="0" inputMode="decimal"
+              className={goField("!w-36 text-right tabular-nums")} />
+          </div>
+        )}
       </section>
 
       <section className="mb-5">

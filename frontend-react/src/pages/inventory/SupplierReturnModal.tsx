@@ -2,9 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import Drawer from "../../components/Drawer";
 import Button from "../../components/Button";
 import TeklySelect from "../../components/TeklySelect";
-import LockNote from "../../components/LockNote";
 import UnitSerials from "../../components/UnitSerials";
-import { needsPermission } from "../../components/permissionText";
 import { M } from "../../components/Shell";
 import { api, idempotencyKey } from "../../api/client";
 import { useMe } from "../../context/Me";
@@ -32,6 +30,9 @@ export default function SupplierReturnModal({ products, preselected, onClose, on
   products: Product[]; preselected: string[]; onClose: () => void; onDone: () => void;
 }) {
   const { can } = useMe();
+  // A cash refund lands in one of our accounts, which needs "View finance": without it that
+  // option isn't offered at all (owner rule, like Orderry), only "Credit our balance".
+  const canRefund = can("can_view_finance");
   const [suppliers, setSuppliers] = useState<Opt[]>([]);
   const [warehouses, setWarehouses] = useState<(Opt & { location_id?: string })[]>([]);
   const [accounts, setAccounts] = useState<Opt[] | null>(null);   // null = not allowed to see them
@@ -112,12 +113,11 @@ export default function SupplierReturnModal({ products, preselected, onClose, on
             <input type="radio" name="sr-settle" checked={f.settlement === "balance"} onChange={() => set({ settlement: "balance" })} />
             Credit our balance with the supplier
           </label>
-          <label className={`flex items-center gap-2 text-xs ${accounts ? "text-ink-primary" : "text-ink-disabled"}`}>
+          {canRefund && <label className={`flex items-center gap-2 text-xs ${accounts ? "text-ink-primary" : "text-ink-disabled"}`}>
             <input type="radio" name="sr-settle" disabled={!accounts} checked={f.settlement === "cash"} onChange={() => set({ settlement: "cash" })} />
             The supplier refunds us now
-          </label>
+          </label>}
         </div>
-        {!accounts && <LockNote className="mt-2">{needsPermission("can_view_finance", "A refund into an account")}</LockNote>}
         {f.settlement === "cash" && accounts && (
           <div className="mt-2"><label htmlFor="sr-account" className={label}>Refund goes into</label>
             <TeklySelect id="sr-account" aria-label="Refund goes into" value={f.account_id} onChange={(e) => set({ account_id: e.target.value })} className={sel}>

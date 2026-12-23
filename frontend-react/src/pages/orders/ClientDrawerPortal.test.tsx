@@ -39,11 +39,11 @@ describe("ClientDrawer portal link", () => {
     expect(await screen.findByText(/portal link copied/i)).toBeInTheDocument();
   });
 
-  it("is greyed with the reason without the client-info permission", async () => {
+  it("is hidden without the client-info permission", async () => {
     denied = ["can_view_client_info"];
     open();
-    const b = await screen.findByRole("button", { name: "Copy portal link" });
-    expect(b).toBeDisabled();
-    expect(b.getAttribute("title")).toMatch(/View the contact info/);
+    await screen.findByRole("button", { name: "Save" });
+    expect(screen.queryByRole("button", { name: "Copy portal link" })).toBeNull();
+    expect(screen.queryByText(/View the contact info/)).toBeNull();
   });
 });

@@ -275,10 +275,10 @@ describe("My day", () => {
     renderAt();
     await screen.findByText("QC check MacBook Air keyboard");
     expect(screen.getByLabelText("Whose tasks")).not.toBeDisabled();
-    // greyed, never hidden: Everyone and the people are there but can't be picked; Up for grabs can
-    expect(opts()).toEqual([["me", "Me", false], ["all", "Everyone (managers only)", true], ["pool", "Up for grabs", false], ["e2", "Jane Kim", true], ["e3", "Tom Reed", true]]);
-    expect(screen.getByRole("group", { name: "People (managers only)" })).toBeInTheDocument();
-    expect(within(screen.getByRole("group", { name: "Who" })).getByRole("button", { name: "Others" })).toBeDisabled();
+    // hidden, like Orderry: staff see only Me and Up for grabs; Everyone and the people are left out
+    expect(opts()).toEqual([["me", "Me", false], ["pool", "Up for grabs", false]]);
+    expect(screen.queryByRole("group", { name: /People/ })).toBeNull();
+    expect(within(screen.getByRole("group", { name: "Who" })).queryByRole("button", { name: "Others" })).toBeNull();
   });
 
   it("search finds every task in the shop, history too; Clear search goes back to the day", async () => {
@@ -654,12 +654,13 @@ describe("review fixes", () => {
     expect(screen.getByText("Call Jane about collection").closest("li")!.textContent).toMatch(/Made by Tekly/);
   });
 
-  it("staff see why things are greyed, written on the page (not hover-only)", async () => {
+  it("staff don't see the manager-only choices or any 'managers only' note", async () => {
     manager = false;
     renderAt();
     await screen.findByText("QC check MacBook Air keyboard");
-    expect(screen.getByRole("option", { name: "Everyone (managers only)" })).toBeDisabled();
-    expect(screen.getByText("Only managers can give tasks to others.")).toBeVisible();
+    expect(screen.queryByRole("option", { name: /Everyone/ })).toBeNull();
+    expect(screen.queryByText(/managers only/i)).toBeNull();
+    expect(screen.queryByText("Only managers can give tasks to others.")).toBeNull();
   });
 });
 

@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { needsPermission } from "../../components/permissionText";
 import Section from "../../components/Section";
 import { buttonClass } from "../../components/Button";
 import { M } from "../../components/Shell";
@@ -44,9 +43,6 @@ type Card = { id: string; code?: string; code_last4?: string | null; balance?: n
 export function maskedGiftCode(g: Card): string {
   return g.code_last4 ? `GC-…${g.code_last4}` : (g.code || "GC-…");
 }
-
-// QA 17 Dec 2026 (H1): greyed with the reason, never hidden (owner rule).
-const NO_ISSUE = needsPermission("Take payments at the till and on jobs (cash, card, pay link)", "Issue gift card");
 
 export default function GiftCardsSection({ clientId, canIssue, sym }: { clientId: string; canIssue: boolean; sym?: string }) {
   const { me, can } = useMe();
@@ -136,9 +132,9 @@ export default function GiftCardsSection({ clientId, canIssue, sym }: { clientId
     catch (e: any) { setErr(e?.message || "Couldn't export the codes. Try again."); }
   }
 
+  // 22 Dec 2026 (owner, like Orderry): what a role can't do is left out, not greyed.
   const exportBtn = (
-    <button type="button" onClick={exportCodes} disabled={!canExport} className={GHOST}
-      title={canExport ? undefined : "Only the owner can export full gift-card codes."}><M n="download" c="text-sm" />Export codes</button>
+    <button type="button" onClick={exportCodes} className={GHOST}><M n="download" c="text-sm" />Export codes</button>
   );
   const actions = canIssue && open ? (
     <>
@@ -150,20 +146,23 @@ export default function GiftCardsSection({ clientId, canIssue, sym }: { clientId
         <TeklySelect aria-label="Paid by" value={paidBy} onChange={(e) => setPaidBy(e.target.value)} className={INPUT}>
           {maySell && <option value={PICK} disabled>Pick an account</option>}
           {maySell && accounts.map((a) => <option key={a.id} value={a.id}>{a.name || "Account"}</option>)}
-          <option value="" disabled={!mayGive}>{mayGive ? "Free (promotional card)" : "Free (promotional): needs “Manage company settings”"}</option>
+          {mayGive && <option value="">Free (promotional card)</option>}
         </TeklySelect></label>
       <button type="button" onClick={issue} disabled={busy || !!blockReason} title={blockReason || undefined} className={PRIMARY}>{blockReason === "Loading accounts…" ? blockReason : "Issue gift card"}</button>
       <button type="button" onClick={() => { setOpen(false); setVal(""); setExp(""); }} className={GHOST}>Cancel</button>
     </>
   ) : (
     <>
-      <button type="button" onClick={() => setOpen(true)} disabled={busy || !canIssue} title={canIssue ? undefined : NO_ISSUE} className={GHOST}><M n="add" c="text-sm" />Issue gift card</button>
-      {canSee && exportBtn}
+      {canIssue && <button type="button" onClick={() => setOpen(true)} disabled={busy} className={GHOST}><M n="add" c="text-sm" />Issue gift card</button>}
+      {canSee && canExport && exportBtn}
     </>
   );
 
   const pill = (g: Card) => (g.balance ?? 0) <= 0 ? <Badge tone="neutral" size="sm">Spent</Badge>
     : g.active ? <Badge tone="success" size="sm">Active</Badge> : <Badge tone="danger" size="sm">Inactive</Badge>;
+
+  // Nothing to see and nothing to do: the section is left out.
+  if (!canSee && !canIssue) return null;
 
   return (
     <Section title="Gift cards" label="Gift cards" meta={cards?.length || undefined} actions={actions}>
@@ -180,7 +179,7 @@ export default function GiftCardsSection({ clientId, canIssue, sym }: { clientId
             </div>
           </section>
         )}
-        {!canSee ? <div className="text-xs text-ink-tertiary">Ask someone who takes payments to see gift cards.</div>
+        {!canSee ? null
           : cards === null ? <div className="text-xs text-ink-tertiary">Loading…</div>
           : cards.length === 0 ? <div className="text-xs text-ink-tertiary">No gift cards for this customer.</div>
           : <div className="divide-y divide-slate-100">{cards.map((g) => (
@@ -191,7 +190,6 @@ export default function GiftCardsSection({ clientId, canIssue, sym }: { clientId
               {pill(g)}
             </div>
           ))}</div>}
-        {canSee && !canExport && <p className="text-xs text-ink-tertiary">Only the owner can export full gift-card codes.</p>}
       </div>
     </Section>
   );
