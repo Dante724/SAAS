@@ -443,7 +443,9 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
                 <div className="p-4 rounded-xl bg-slate-50/90 border border-slate-200/80 space-y-3">
                   <div className="text-xs font-bold text-ink-primary ">Stock tracking & policies</div>
                   <div className="flex items-center justify-between"><span className="text-ink-secondary font-medium">Expiration tracking</span><Switch size="sm" label="Expiration tracking" on={!!p.expiry_tracking} onChange={(v) => set("expiry_tracking", v)} /></div>
-                  <div className="flex items-center justify-between"><span className="text-ink-secondary font-medium">Serial-number tracking <span className="ml-1 inline-flex items-center px-1.5 py-0.5 rounded text-xs font-semibold bg-slate-100 text-ink-secondary">can't be turned off</span></span><Switch size="sm" label="Serial-number tracking" on={!!p.serialized} disabled={!p.serialized && !can("can_track_serials")} onChange={(v) => set("serialized", v)} /></div>
+                  {/* Turning serials on needs "Track serial numbers"; without it the switch is left out (like Orderry) */}
+                  {(p.serialized || can("can_track_serials")) && <div className="flex items-center justify-between"><span className="text-ink-secondary font-medium">Serial-number tracking <span className="ml-1 inline-flex items-center px-1.5 py-0.5 rounded text-xs font-semibold bg-slate-100 text-ink-secondary">can't be turned off</span></span><Switch size="sm" label="Serial-number tracking" on={!!p.serialized} onChange={(v) => set("serialized", v)} /></div>}
+
                   <div className="flex items-center justify-between"><span className="text-ink-secondary font-medium">Min stock (reorder at)</span><input type="number" min={0} aria-label="Min stock" value={p.min_stock ?? 0} onChange={(e) => set("min_stock", Number(e.target.value))} className="glass-input w-20 px-3 py-2 rounded-xl text-xs text-right tabular-nums" /></div>
                 </div>
               </> },

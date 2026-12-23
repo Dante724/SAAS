@@ -117,6 +117,7 @@ describe("reorder list screen", () => {
     await screen.findByTestId("reorder-jobs");
     expect(screen.queryByRole("button", { name: "Make draft purchase order" })).toBeNull();
     expect(screen.getByTestId("reorder-msg").textContent).toBe("");
+    expect(screen.queryByRole("checkbox", { name: /^Order / })).toBeNull();   // nothing to tick without the right
   });
 
   it("shows waiting jobs with links, for the chosen branch", async () => {

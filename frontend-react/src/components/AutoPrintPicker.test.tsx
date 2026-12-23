@@ -62,11 +62,11 @@ describe("AutoPrintPicker", () => {
     expect(await screen.findByText("Auto-print off")).toBeInTheDocument();
   });
 
-  it("is read-only for someone who can't manage settings", async () => {
+  it("is left out for someone who can't manage settings (like Orderry)", async () => {
     canManage = false;
-    render(<AutoPrintPicker event="create" />);
-    await userEvent.click(await screen.findByRole("button", { name: /a job is created/ }));
-    expect(screen.getByRole("checkbox", { name: "Key tag" })).toBeDisabled();
-    expect(screen.getByText(/Only someone who manages settings/)).toBeInTheDocument();
+    const { container } = render(<AutoPrintPicker event="create" />);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(container).toBeEmptyDOMElement();
+    expect(screen.queryByRole("button", { name: /a job is created/ })).toBeNull();
   });
 });

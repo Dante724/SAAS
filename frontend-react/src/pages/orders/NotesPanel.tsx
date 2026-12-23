@@ -115,7 +115,12 @@ export default function NotesPanel({ orderId, onFlash }: { orderId: string; onFl
                   ? <button type="button" onClick={() => openAuthedDoc(it.media_url!.replace(/^\/api/, "")).catch(() => { /* the row stays */ })} className="mt-1 inline-flex items-center gap-1 text-xs text-primary font-semibold hover:underline break-all text-left"><M n="attach_file" c="text-sm" />{it.media_name || "File"}</button>
                   : <a href={it.media_data || undefined} download={it.media_name || "file"} className="mt-1 inline-flex items-center gap-1 text-xs text-primary font-semibold hover:underline break-all"><M n="attach_file" c="text-[14px]" />{it.media_name || "File"}</a>)}
             </div>
-            <VisibilityToggle compact value={it.visibility} disabled={!mayEdit(it)} onChange={(v) => flip(it, v)} />
+            {mayEdit(it)
+              ? <VisibilityToggle compact value={it.visibility} onChange={(v) => flip(it, v)} />
+              : /* someone else's note, no right to change it: a plain label, not a greyed switch */
+                <span data-testid={`note-vis-${it.id}`} className="inline-flex items-center gap-1 px-1.5 py-0.5 text-xs font-semibold text-ink-tertiary">
+                  <M n={it.visibility === "client" ? "visibility" : "lock"} c="text-xs" />{it.visibility === "client" ? "Customer sees" : "Private"}
+                </span>}
           </div>
         ))}
       </div>

@@ -100,6 +100,14 @@ export default function TransactionDrawer({ txnId, sym, onClose, onSaved }: { tx
           <div><dt className="text-ink-tertiary">Account</dt><dd className="font-semibold text-ink-primary truncate">{t.account || "—"}</dd></div>
           <p className="col-span-3 text-xs text-ink-tertiary">Amount, date and account never change. To fix the amount, use Correct on the ledger.</p>
         </dl>
+        {noRight ? (
+          // Without "Correct account transactions" the details read as plain text: no greyed boxes (like Orderry).
+          <dl aria-label="Details" className="grid grid-cols-1 gap-3 text-xs">
+            <div><dt className="text-ink-tertiary">Category</dt><dd className="font-semibold text-ink-primary">{t.cash_flow_item || (t.direction == null ? "Transfers have no category" : "No category")}</dd></div>
+            <div><dt className="text-ink-tertiary">Comment</dt><dd className="text-ink-primary whitespace-pre-wrap">{t.comment || "—"}</dd></div>
+            <div><dt className="text-ink-tertiary">Tags</dt><dd className="text-ink-primary">{t.tags.length ? t.tags.map((x) => x.name).join(", ") : "—"}</dd></div>
+          </dl>
+        ) : (<>
         <Field label="Category" htmlFor="txn-cat" hint={t.sale_income ? "Money from a sale can move to another income category only. The move is noted on the Profit & loss." : undefined}>
           <Select id="txn-cat" value={form.cash_flow_item_id} disabled={!t.editable || t.direction == null} onChange={(e) => setForm({ ...form, cash_flow_item_id: e.target.value })}>
             <option value="">{t.direction == null ? "Transfers have no category" : "No category"}</option>
@@ -124,6 +132,7 @@ export default function TransactionDrawer({ txnId, sym, onClose, onSaved }: { tx
             })}
           </div>
         </div>
+        </>)}
         <AttachmentsPanel recordType="transaction" recordId={t.id} initial={t.attachments} removeBlockedReason={t.remove_blocked_reason}
           addBlockedReason={null} canAdd={mayAddFiles} />
         <section aria-label="History" className="space-y-1.5">
