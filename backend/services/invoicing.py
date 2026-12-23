@@ -295,11 +295,18 @@ async def build_invoice_pdf(db: AsyncSession, inv: "Invoice", *, org_name: str, 
         if not dt:
             return None
         return (dt if dt.time() == dt.min.time() else utc_to_wall(dt, tz)).strftime("%Y-%m-%d")
+    from backend.models import Employee
+    tech_ids = {o.assigned_to_id for o in orders if o.assigned_to_id}
+    techs = {e.id: e.name for e in (await db.execute(select(Employee).where(
+        Employee.id.in_(tech_ids), Employee.org_id == inv.org_id))).scalars().all()} if tech_ids else {}
     meta = seller_meta + [
             ("Bill to", payer.name if payer else None),
             ("Address", (getattr(payer, "billing_address", None) or getattr(payer, "address", None)) if payer else None),
             ("Customer tax ID", getattr(payer, "tax_id", None) if payer else None),
             ("Work orders", ", ".join(o.order_number for o in orders) or None),
+            # QA 21 Dec 2026 (L2): who did the work (each job's assigned technician, once each)
+            ("Technician", ", ".join(dict.fromkeys(techs[o.assigned_to_id] for o in orders
+                                                   if o.assigned_to_id in techs)) or None),
             ("Display", mode_label),
             ("Issued", _day(inv.issued_at)),
             ("Due", _day(inv.due_at)),

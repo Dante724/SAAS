@@ -1697,13 +1697,20 @@ async def company_dashboard(
     they are kept for HOME_DASHBOARD_CACHE_S seconds (Redis when set, so every worker shares
     them); what money a caller may see is decided per request, after the cache."""
     from backend.config import settings
+    from backend.services import scoping
     oid = current.org_id
     location_id = await _scoped_location(db, current, location_id)
+    # QA 21 Dec 2026 (M3): a role that sees only its own jobs (or not every status) counts only the
+    # jobs its work-order list shows, and its "by assignee" holds no one else's workload. Those
+    # figures are that person's, so they are kept under their own key.
+    jobs_scope = await scoping.scope_for(db, current)
+    job_conds = scoping.order_conds(jobs_scope) if (jobs_scope.own_orders or jobs_scope.hidden_statuses) else []
+    who = f":{current.id}" if job_conds else ""
     ttl = int(getattr(settings, "HOME_DASHBOARD_CACHE_S", 0) or 0)
-    ckey, rkey = ("home", oid, location_id or ""), f"home:{oid}:{location_id or ''}"
+    ckey, rkey = ("home", oid, location_id or "", who), f"home:{oid}:{location_id or ''}{who}"
     out = await _dash_get(oid, key=ckey, redis_key=rkey) if ttl > 0 else None
     if out is None:
-        out = await _company_figures(db, oid, location_id)
+        out = await _company_figures(db, oid, location_id, job_conds)
         if ttl > 0:
             await _dash_put(oid, out, key=ckey, redis_key=rkey, ttl=ttl)
 
@@ -1744,8 +1751,9 @@ async def _perm_set(db, current: Employee, codes: tuple) -> dict:
     return {c: bool(role) and role_allows(role, c) for c in codes}
 
 
-async def _company_figures(db, oid: str, location_id: Optional[str]) -> dict:
-    """Home's figures for the whole shop (or one branch), before any role hides money."""
+async def _company_figures(db, oid: str, location_id: Optional[str], job_conds: list = ()) -> dict:
+    """Home's figures for the whole shop (or one branch), before any role hides money.
+    `job_conds` narrows the job counts to the jobs the caller's role may see (scoping.order_conds)."""
     from backend.models import Account, OrderStatus
     now = now_utc()
     tz = await shop_tzname(db, oid)   # today/this month start on the shop's clock, not UTC's
@@ -1762,6 +1770,7 @@ async def _company_figures(db, oid: str, location_id: Optional[str]) -> dict:
     scope = [Order.org_id == oid, Order.is_estimate == False]  # noqa: E712
     if location_id:
         scope.append(Order.location_id == location_id)
+    scope.extend(job_conds)
     statuses = (await db.execute(select(OrderStatus).where(OrderStatus.org_id == oid, OrderStatus.record_type == "work_order"))).scalars().all()
     grp = {s.key: s.status_group for s in statuses}
     closed_groups = {"closed", "dropped"}
