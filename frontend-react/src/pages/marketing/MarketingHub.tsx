@@ -14,6 +14,7 @@ import { Avatar } from "../orders/look";
 import { PhoneIncoming, PhoneOutgoing } from "lucide-react";
 import { buttonClass } from "../../components/Button";
 import Dialog from "../../components/Dialog";
+import { Field } from "../../components/Field";
 import { Badge, type BadgeTone } from "../../components/Card";
 import { theadRowClass } from "../../components/Table";
 
@@ -143,13 +144,13 @@ export default function MarketingHub() {
       {draft && (
         <Dialog title="New campaign" onClose={() => setDraft(null)}
           footer={<><button onClick={saveCampaign} disabled={busy || !draft.name?.trim()} className={buttonClass("primary", "md")}>Save draft</button><button onClick={() => setDraft(null)} className="px-4 py-2 rounded-lg border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50">Cancel</button></>}>
-              <input value={draft.name || ""} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="Campaign name" className={inp} />
+              <Field label="Campaign name" htmlFor="camp-name"><input id="camp-name" value={draft.name || ""} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="Spring screen repair offer" className={inp} /></Field>
               <div className="grid grid-cols-2 gap-2">
-                <TeklySelect value={draft.channel} onChange={(e) => setDraft({ ...draft, channel: e.target.value })} className={inp}><option value="sms">SMS</option><option value="email">Email</option></TeklySelect>
-                <TeklySelect value={draft.segment} onChange={(e) => setDraft({ ...draft, segment: e.target.value })} className={inp}><option value="all">All customers</option><option value="loyalty">Loyalty members</option><option value="lapsed">Lapsed customers</option></TeklySelect>
+                <Field label="Channel" htmlFor="camp-channel"><TeklySelect id="camp-channel" value={draft.channel} onChange={(e) => setDraft({ ...draft, channel: e.target.value })} className={inp}><option value="sms">SMS</option><option value="email">Email</option></TeklySelect></Field>
+                <Field label="Send to" htmlFor="camp-segment"><TeklySelect id="camp-segment" value={draft.segment} onChange={(e) => setDraft({ ...draft, segment: e.target.value })} className={inp}><option value="all">All customers</option><option value="loyalty">Loyalty members</option><option value="lapsed">Lapsed customers</option></TeklySelect></Field>
               </div>
-              {draft.channel === "email" && <input value={draft.subject || ""} onChange={(e) => setDraft({ ...draft, subject: e.target.value })} placeholder="Email subject" className={inp} />}
-              <textarea value={draft.body || ""} onChange={(e) => setDraft({ ...draft, body: e.target.value })} placeholder="Message…" className={`${inp} h-24 resize-none`} />
+              {draft.channel === "email" && <Field label="Email subject" htmlFor="camp-subject"><input id="camp-subject" value={draft.subject || ""} onChange={(e) => setDraft({ ...draft, subject: e.target.value })} className={inp} /></Field>}
+              <Field label="Message" htmlFor="camp-body"><textarea id="camp-body" value={draft.body || ""} onChange={(e) => setDraft({ ...draft, body: e.target.value })} className={`${inp} h-24 resize-none`} /></Field>
         </Dialog>
       )}
       {toast && <div className="fixed bottom-6 left-1/2 -translate-x-1/2 bg-ink-primary text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-menu z-[70]">{toast}</div>}

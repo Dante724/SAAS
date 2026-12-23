@@ -172,8 +172,33 @@ async def open_drawer_shift(db, org_id, acc) -> Optional[str]:
         .with_for_update(read=True))).scalar_one_or_none()
 
 
+# A cashbox's Access tab. Money in/out and transfers are refused when unticked; balance and
+# transactions are hidden from staff who don't set up cashboxes (whoever does always sees them).
+ACCOUNT_ACTIONS = ("balance", "transactions", "income", "transfer_in", "expense", "transfer_out")
+_ACTION_NAMES = {"income": "income", "expense": "expenses", "transfer_in": "transfers in",
+                 "transfer_out": "transfers out"}
+
+
+def account_actions(a: Account) -> list[str]:
+    """What this cashbox allows; an old cashbox with no list allows everything."""
+    if not isinstance(a.allowed_actions, list):
+        return list(ACCOUNT_ACTIONS)
+    return [x for x in ACCOUNT_ACTIONS if x in a.allowed_actions]
+
+
+def assert_account_action(a: Account, action: str) -> None:
+    if action not in account_actions(a):
+        raise HTTPException(403, f"\"{a.name}\" doesn't allow {_ACTION_NAMES[action]}. "
+                                 "Change it on the cashbox's Access tab.")
+
+
+async def _sees_everything(db, current: Employee) -> bool:
+    return await has_perm(db, current, "can_manage_accounts")
+
+
 def _ser_account(a: Account) -> dict:
     return {
+        "allowed_actions": account_actions(a),
         "id": a.id, "name": a.name, "icon": a.icon, "payment_option": a.payment_option,
         "is_company": a.is_company, "is_virtual": a.is_virtual, "balance": a.balance,
         "fee_pct": a.fee_pct, "fee_fixed": a.fee_fixed, "location_id": a.location_id,
@@ -193,6 +218,17 @@ class AccountIn(BaseModel):
     fee_pct: Pct = 0.0
     fee_fixed: float = 0.0
     currency_code: Optional[str] = None   # Build 144cr: chosen at create, locked after
+    allowed_actions: Optional[list[str]] = None   # the Access tab; None = leave as is (all, when new)
+
+    @field_validator("allowed_actions")
+    @classmethod
+    def _known_actions(cls, v):
+        if v is None:
+            return v
+        bad = sorted(set(v) - set(ACCOUNT_ACTIONS))
+        if bad:
+            raise ValueError(f"Unknown action: {', '.join(bad)}")
+        return [x for x in ACCOUNT_ACTIONS if x in v]
 
 
 @router.get("/accounts")
@@ -220,8 +256,9 @@ async def list_accounts(
     # sees those (role rights still gate the whole finance area).
     rows = [a for a in rows if scoping.account_allowed(db, a.id)]
     items = [_ser_account(a) for a in rows]
-    if not finance:
-        for it in items:
+    everything = await _sees_everything(db, current)
+    for a, it in zip(rows, items):
+        if not finance or (not everything and "balance" not in account_actions(a)):
             it.pop("balance", None)
     return {"items": items}
 
@@ -240,6 +277,8 @@ async def total_money(
         Currency.org_id == current.org_id, Currency.active == True))).scalars().all()}  # noqa: E712
     rows = (await db.execute(scoping.scope_accounts(select(Account).where(
         Account.org_id == current.org_id, Account.active == True), db, Account.id))).scalars().all()  # noqa: E712
+    if not await _sees_everything(db, current):
+        rows = [a for a in rows if "balance" in account_actions(a)]
     groups: dict[str, dict] = {}
     for a in rows:
         code = a.currency_code or base
@@ -266,6 +305,7 @@ async def create_account(
         is_virtual=data.is_virtual, location_id=data.location_id,
         fee_pct=data.fee_pct, fee_fixed=data.fee_fixed,
         currency_code=((data.currency_code or "").strip().upper() or None),  # 144cr
+        allowed_actions=data.allowed_actions,
     )
     db.add(a)
     await db.commit()
@@ -290,6 +330,8 @@ async def update_account(
     a.name, a.icon, a.payment_option = data.name, data.icon, data.payment_option
     a.is_company, a.is_virtual = data.is_company, data.is_virtual
     a.fee_pct, a.fee_fixed = data.fee_pct, data.fee_fixed
+    if data.allowed_actions is not None:
+        a.allowed_actions = data.allowed_actions
     await db.commit()
     return _ser_account(a)
 
@@ -386,6 +428,10 @@ async def _create_transaction(data: TxnIn, db: AsyncSession, current: Employee):
     if data.txn_type not in ("income", "expense"):
         raise HTTPException(400, "Use income or expense (transfer has its own endpoint)")
     await assert_perm(db, current, "can_create_incomes" if data.txn_type == "income" else "can_create_expenses")
+    acc = (await db.execute(select(Account).where(
+        Account.id == data.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
+    if acc is not None:   # an unknown one is refused by post_transaction
+        assert_account_action(acc, data.txn_type)
     amt = q2(abs(data.amount)) * (1 if data.txn_type == "income" else -1)
     retro = False
     actual = None
@@ -725,9 +771,20 @@ async def _txn_detail(db, current: Employee, t: Transaction) -> dict:
     }
 
 
+async def _hidden_txn_accounts(db, current: Employee) -> set[str]:
+    """Cashboxes whose transactions this person may not see (Access tab unticked, and they don't
+    set up cashboxes)."""
+    if await _sees_everything(db, current):
+        return set()
+    accs = (await db.execute(select(Account).where(Account.org_id == current.org_id))).scalars().all()
+    return {a.id for a in accs if "transactions" not in account_actions(a)}
+
+
 async def _visible_txn(db, current: Employee, txn_id: str) -> Transaction:
     t = await _get_txn(db, current.org_id, txn_id)
     scoping.assert_account_allowed(db, t.account_id)      # SEC-02: only cashboxes this role may use
+    if t.account_id in await _hidden_txn_accounts(db, current):
+        raise HTTPException(403, "This cashbox's transactions are hidden. Ask whoever sets up cashboxes.")
     floor = await cash_flow_floor(db, current)
     if floor and t.actual_date and t.actual_date < floor:
         raise HTTPException(403, 'Older money movements need the "View the cash flow for any period" right.')
@@ -840,6 +897,8 @@ async def _transfer(data: TransferIn, db: AsyncSession, current: Employee):
         Account.id == data.to_account_id, Account.org_id == current.org_id))).scalar_one_or_none()
     if not frm or not to:
         raise HTTPException(404, "Account not found")
+    assert_account_action(frm, "transfer_out")
+    assert_account_action(to, "transfer_in")
 
     base = await _org_base_code(db, current.org_id)
     from_ccy = frm.currency_code or base
@@ -1465,6 +1524,11 @@ async def list_transactions(
         scoping.assert_account_allowed(db, account_id)
         q = q.where(Transaction.account_id == account_id)
     q = scoping.scope_accounts(q, db, Transaction.account_id)   # SEC-02: only usable cashboxes
+    hidden = await _hidden_txn_accounts(db, current)             # the Access tab
+    if account_id and account_id in hidden:
+        raise HTTPException(403, "This cashbox's transactions are hidden. Ask whoever sets up cashboxes.")
+    if hidden:
+        q = q.where(Transaction.account_id.notin_(sorted(hidden)))
     since = await cash_flow_floor(db, current)
     if since:
         q = q.where(Transaction.actual_date >= since)
@@ -1568,6 +1632,8 @@ async def cash_summary(
 ):
     accts = (await db.execute(scoping.scope_accounts(select(Account).where(
         Account.org_id == current.org_id, Account.active == True), db, Account.id))).scalars().all()  # noqa: E712
+    if not await _sees_everything(db, current):   # the Access tab: balance hidden from staff
+        accts = [a for a in accts if "balance" in account_actions(a)]
     # Every till into one home-currency figure: a foreign till (a CHF float) is converted with its
     # stored rate (Currency.rate = home per 1 unit). With no rate it is listed in `unconverted`
     # and left out of the total, never counted as home money.

@@ -4,7 +4,7 @@ import {
   MessageSquare, User, Users,
 } from "lucide-react";
 import Button, { buttonClass } from "../components/Button";
-import PublicLayout, { PublicTitle, accentFill, fieldLabelCls, inputCls, publicCard, shopAccent, textareaCls } from "./PublicLayout";
+import PublicLayout, { PublicTitle, accentFill, onColor, fieldLabelCls, inputCls, publicCard, shopAccent, textareaCls } from "./PublicLayout";
 import { pageUtm } from "../lib/utm";
 
 // ── Appointment 2.0 — public online appointment as a real React page ───────────────
@@ -348,7 +348,7 @@ export default function PublicAppointment() {
               {[null, ...cats].map((c) => (
                 <button key={c ?? "all"} onClick={() => setCat(c)}
                   className="h-9 rounded-full border bg-white px-3.5 text-sm font-semibold"
-                  style={cat === c ? { background: accent, borderColor: accent, color: "#fff" } : { borderColor: "rgb(var(--c-line-300))", color: "rgb(var(--c-ink-secondary))" }}>
+                  style={cat === c ? { background: accent, borderColor: accent, color: onColor(accent) } : { borderColor: "rgb(var(--c-line-300))", color: "rgb(var(--c-ink-secondary))" }}>
                   {c ?? "All"}
                 </button>
               ))}
@@ -399,7 +399,7 @@ export default function PublicAppointment() {
             </button>
             {staffFor.map((e) => (
               <button key={e.id} onClick={() => { setEmpId(e.id); goTime(svc, e.id); }} className={cardBtn + " border-slate-200 flex items-center gap-3"}>
-                <span className="grid h-9 w-9 place-items-center rounded-full text-sm font-semibold text-white" style={{ background: accent }}>{e.name.slice(0, 1).toUpperCase()}</span>
+                <span className="grid h-9 w-9 place-items-center rounded-full text-sm font-semibold" style={{ background: accent, color: onColor(accent) }}>{e.name.slice(0, 1).toUpperCase()}</span>
                 <span className="flex items-center gap-2 font-semibold text-ink-primary"><User size={14} className="text-ink-tertiary" /> {e.name}</span>
               </button>
             ))}
@@ -430,7 +430,7 @@ export default function PublicAppointment() {
                   return (
                     <button key={d.date} disabled={off} onClick={() => pickDay(d.date)}
                       className={"min-w-[64px] rounded-xl border px-2 py-2 text-center " + (off ? "opacity-40 " : "") + "border-slate-200"}
-                      style={sel ? { background: accent, borderColor: accent, color: "#fff" } : undefined}>
+                      style={sel ? { background: accent, borderColor: accent, color: onColor(accent) } : undefined}>
                       <div className={"text-xs font-semibold  " + (sel ? "" : "text-ink-tertiary")}>{f.dow}</div>
                       <div className="text-lg font-semibold leading-tight">{f.num}</div>
                       <div className={"text-xs font-semibold " + (sel ? "" : "text-ink-tertiary")}>{off ? "—" : `${d.free} free`}</div>
@@ -446,7 +446,7 @@ export default function PublicAppointment() {
                   <div className="mt-2 flex flex-wrap gap-2">
                     {list.map((t) => (
                       <button key={t} onClick={() => setTime(t)} className="h-11 rounded-xl border bg-white px-4 text-sm font-semibold tabular-nums"
-                        style={time === t ? { background: accent, borderColor: accent, color: "#fff" } : { borderColor: "rgb(var(--c-line-300))", color: "rgb(var(--c-ink-primary))" }}>
+                        style={time === t ? { background: accent, borderColor: accent, color: onColor(accent) } : { borderColor: "rgb(var(--c-line-300))", color: "rgb(var(--c-ink-primary))" }}>
                         {t}
                       </button>
                     ))}
