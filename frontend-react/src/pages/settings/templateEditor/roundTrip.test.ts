@@ -65,7 +65,7 @@ it("Design: dropping a variable block stores plain placeholder text and keeps th
   expect(out).not.toContain("data-tok");
   expect(out.endsWith("{Order Total}")).toBe(true);
   expect(out.startsWith("<style>")).toBe(true);
-  expect(out).toContain('<td style="width: 50%; text-align: right;">');
+  expect(out).toContain('<td style="width: 50%; text-align: right; vertical-align: top;">');
   expect(placeholders(out).slice(0, -1)).toEqual(placeholders(html));
 });
 
