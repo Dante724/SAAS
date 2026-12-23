@@ -227,3 +227,45 @@ async def test_both_account_id_and_payments_refused(client, tenant, db):
     r = await client.post("/api/sales", json={"lines": _lines(), "account_id": cash, "payments": [
         {"account_id": cash, "amount": 5000}]}, headers=tenant)
     assert r.status_code == 422, r.text
+
+
+@pytest.mark.asyncio
+async def test_same_cashbox_twice_is_refused_and_nothing_posts(client, tenant, db):
+    """QA L8: two lines on one cashbox were accepted (two takings legs, two change sums for one drawer)."""
+    cash = await _box(client, tenant, "Till", "cash")
+    before = await _balance(client, tenant, cash)
+    r = await client.post("/api/sales", json={"lines": _lines(1000), "payments": [
+        {"account_id": cash, "amount": 600, "cash_tendered": 600},
+        {"account_id": cash, "amount": 400}]}, headers=tenant)
+    assert r.status_code == 400 and "chosen twice" in r.json()["detail"], r.text
+    assert await _balance(client, tenant, cash) == before
+    # paying a parked sale the same way is refused too
+    card = await _box(client, tenant, "Card", "card")
+    parked = (await client.post("/api/sales", json={"lines": _lines(1000)}, headers=tenant)).json()
+    assert parked["paid"] is False
+    r = await client.post(f"/api/sales/{parked['id']}/pay", json={"payments": [
+        {"account_id": card, "amount": 500}, {"account_id": card, "amount": 500}]}, headers=tenant)
+    assert r.status_code == 400 and "chosen twice" in r.json()["detail"], r.text
+    assert await _legs(db, parked["id"]) == []
+    ok = await client.post(f"/api/sales/{parked['id']}/pay", json={"payments": [
+        {"account_id": cash, "amount": 400, "cash_tendered": 400}, {"account_id": card, "amount": 600}]}, headers=tenant)
+    assert ok.status_code == 200, ok.text
+
+
+@pytest.mark.asyncio
+async def test_cash_received_on_one_card_cashbox_is_refused_like_a_split(client, tenant):
+    """QA L17: a card line in a split refused "Cash received", but one card cashbox took it and
+    answered change_due 50, telling the cashier to hand back change the terminal never gave."""
+    card = await _box(client, tenant, "Card", "card")
+    r = await client.post("/api/sales", json={"lines": _lines(1000), "account_id": card, "cash_tendered": 1050},
+                          headers=tenant)
+    assert r.status_code == 400 and "only be entered on a cash payment" in r.json()["detail"], r.text
+    parked = (await client.post("/api/sales", json={"lines": _lines(1000)}, headers=tenant)).json()
+    r = await client.post(f"/api/sales/{parked['id']}/pay", json={"account_id": card, "cash_tendered": 1050},
+                          headers=tenant)
+    assert r.status_code == 400 and "only be entered on a cash payment" in r.json()["detail"], r.text
+    assert await _balance(client, tenant, card) == 0
+    # a full card payment, the way the till sends it, goes through
+    ok = await client.post(f"/api/sales/{parked['id']}/pay", json={"account_id": card}, headers=tenant)
+    assert ok.status_code == 200 and ok.json()["paid"] is True and ok.json()["change_due"] is None, ok.text
+    assert await _balance(client, tenant, card) == 1000
