@@ -81,7 +81,11 @@ VARIABLE_GROUPS = [
                 "{Client Tax ID}", "{Client Registration No}",
                 # Orderry-exact names
                 "{Client Tax Identification Number}", "{Client Business Registration Number}",
-                "{Client Phone Type}", "{Client Birthday}", "{Client Age}"]),
+                "{Client Phone Type}", "{Client Birthday}", "{Client Age}", "{Client Middle Name}",
+                "{Client Billing Address Line 1}", "{Client Billing Address Line 2}",
+                "{Client Billing Address City}", "{Client Billing Address State}",
+                "{Client Billing Address Postal Code}", "{Client Billing Address Country}",
+                "{Client Billing Address Comment}"]),
     ("Payer", ["{Payer Name}", "{Payer First Name}", "{Payer Last Name}",
                "{Payer Phone}", "{Payer Email}", "{Payer Address}", "{Payer Billing Address}",
                "{Payer Tax Identification Number}", "{Payer Business Registration Number}",
@@ -93,11 +97,11 @@ VARIABLE_GROUPS = [
                 # Orderry-exact names
                 "{Order Malfunction}", "{Order Comment}", "{Order Address}", "{Order Duration}",
                 "{Order Resource}", "{Order Scheduled For}", "{Order Scheduled To}",
-                "{Urgent}", "{Order Type}", "{Custom Fields}"]),
+                "{Urgent}", "{Order Type}", "{Custom Fields}", "{Estimate Valid Until}"]),
     ("Device", ["{Asset Owner}", "{Asset Warehouse}", "{Asset Type}", "{Asset Brand}",
                 "{Asset Model}", "{Asset Modification}", "{Asset Color}", "{Asset Year}",
                 "{Asset Cost}", "{Asset Serial Number}", "{Asset Description}",
-                "{Asset Address}", "{Asset State}", "{Asset IMEI}", "{Asset VIN}"]),
+                "{Asset Address}", "{Asset State}", "{Asset IMEI}", "{Asset VIN}", "{Vehicle Number Plate}"]),
     ("Tables", [
         # table blocks — expand to a full <table>
         "{All Items By Technicians}", "{All Items Table}", "{Products Table}",
@@ -105,6 +109,7 @@ VARIABLE_GROUPS = [
         # per-row product variables — repeat inside a products table row
         "{Row Number}", "{Product Name}", "{Product Qty}", "{Product UoM}",
         "{Product Code}", "{Product SKU}", "{Product MPN}", "{Product Barcode}", "{Product Serial Number}", "{Product Description}",
+        "{Product Code Barcode}", "{Product SKU Barcode}", "{Product MPN Barcode}",
         "{Product Comment}", "{Product Color}", "{Product Bin Location}", "{Product Warehouse}",
         "{Product Default Supplier Name}", "{Product Client Warranty}", "{Product Expiration Date}",
         "{Product Length}", "{Product Width}", "{Product Height}", "{Product DimensionsUnit}",
@@ -119,7 +124,7 @@ VARIABLE_GROUPS = [
         "{Subtotal}", "{Tax Name}", "{Tax Rate}", "{Tax Summary}", "{Tax Value}", "{Tax Value Spelled Out}",
         "{Total Amount}", "{Total Amount Without Discount}",
         "{Total Amount Without Discount And Without Taxes}",
-        "{Total Discount}", "{Total Discount Without Taxes}", "{Total Qty}"]),
+        "{Total Discount}", "{Total Discount Without Taxes}", "{Total Discount Sum}", "{Total Qty}"]),
     ("Employees", ["{Current User}", "{Order Assignee Name}", "{Order Assignee Phone}",
                    "{Order Assignee Position}", "{Order Closed By}", "{Order Created By}",
                    "{Order Manager Name}", "{Order Manager Phone}", "{Order Manager Notes}",
@@ -132,12 +137,13 @@ VARIABLE_GROUPS = [
                  "{Estimated Price}", "{Estimated Price Spelled Out}", "{Paid Spelled Out}",
                  "{Order sum}", "{Balance Due}", "{Total Paid Amount}", "{Total Paid Tax Amount}",
                  "{Total Paid Amount Without Taxes}", "{Total Amount Without Taxes}",
-                 "{Total Discount Pct}"]),
+                 "{Total Discount Pct}", "{Paid}"]),
     # Invoice-document variables (resolved by the invoice renderer)
     ("Invoice", ["{Invoice Number}", "{Invoice Date}", "{Invoice Due Date}", "{Invoice Status}",
                  "{Invoice Comment}", "{Invoice Subtotal}", "{Invoice Tax}", "{Invoice Total}",
                  "{Invoice Paid}", "{Invoice Balance Due}", "{Invoice Table}", "{Invoice Payment URL}",
-                 "{Invoice Credited}",
+                 "{Invoice Credited}", "{Invoice Total Amount}", "{Invoice Created By}", "{Invoice Manager Name}",
+                 "{Payment Method}", "{Comment}",
                  # the job the invoice bills (the first one, when it bills several)
                  "{Order Number}", "{Order Malfunction}", "{Order Complaint}", "{Order Technician Notes}",
                  "{Order Conclusion}", "{Order Created Date}", "{Order Done Date}", "{Order Assignee Name}",
@@ -149,6 +155,11 @@ VARIABLE_GROUPS = [
                      "{Credit Note Reason}", "{Credit Note Invoice}", "{Credit Note Subtotal}",
                      "{Credit Note Tax}", "{Credit Note Total}", "{Credit Note Total Spelled Out}",
                      "{Credit Note Table}"]),
+    # QA 21 Dec 2026: a till receipt's own variables (the editor listed none of them). Orderry's sales
+    # group has no payment method, tender or barcode; these do.
+    ("Sale", ["{Sale Number}", "{Sale Date}", "{Seller Name}", "{Payment Status}", "{Payments}",
+              "{Payment Methods}", "{Paid Amount}", "{Refunded Amount}", "{Gift Card}",
+              "{Sale Discount}", "{Invoice Total Items}", "{Total Amount Without Taxes}", "{Manager Name}"]),
     ("Date", ["{Today Date}", "{Current Date}", "{Today Datetime}",
               "{Order Closed Date}", "{Order Due Date Time}"]),
     ("Links", ["{Tracking URL}", "{Client Feedback URL}", "{Public Order URL}",
@@ -160,6 +171,9 @@ VARIABLE_GROUPS = [
 
 # Flat list kept for backward compatibility with older callers.
 AVAILABLE_VARIABLES = [v for _g, items in VARIABLE_GROUPS for v in items]
+# Document-level names (row variables are filled or stripped by the table code).
+_KNOWN_DOC_VARS = frozenset(v for v in AVAILABLE_VARIABLES
+                            if not re.match(r"\{(?:Product |Row |Technician (?:Name|Phone|Job Title)\})", v))
 
 # ── 144ho: org custom fields → document variables ────────────────────────────
 _CF_PREFIX = {"order": "Order", "client": "Client", "device": "Asset"}
@@ -286,7 +300,8 @@ def _conditionals(body: str, doc: dict) -> str:
 
 
 # ── Default templates (Orderry-exact) ────────────────────────────────────────
-DEFAULT_ESTIMATE_HTML = """<style>
+# The estimate every shop was seeded with; an untouched copy is upgraded to the one below.
+_ESTIMATE_V1 = """<style>
  .b-table > thead {background: #f0f0f0; border-left: 0; border-right: 0; border-bottom: 1px solid;}
  .b-table > thead > th { border-width: 0px; border-style: none;}
  .b-table >tbody> tr:nth-child(2n) { background: #f0f0f0;}
@@ -322,6 +337,48 @@ DEFAULT_ESTIMATE_HTML = """<style>
 <p><strong>TERMS &amp; CONDITIONS</strong></p>
 <p>Discount applies to invoices paid on or before the due date.</p>
 <p><strong>PAYMENT TERMS:</strong> Payment due within 14 days of invoice.</p>"""
+# QA 22 Dec 2026: Orderry's estimate plus what it lacks: the shop's logo, phone and tax ID, the
+# estimate's own valid-until date, the device, figures aligned right, online approval (link + QR)
+# and a signature line under "By signing…".
+DEFAULT_ESTIMATE_HTML = """<style>
+ .b-table > thead {background: #f0f0f0; border-left: 0; border-right: 0; border-bottom: 1px solid;}
+ .b-table > thead > th { border-width: 0px; border-style: none;}
+ .b-table >tbody> tr:nth-child(2n) { background: #f0f0f0;}
+ .b-table >tfoot>tr > td.right:nth-child(n+1) { background: #f0f0f0;}
+ .b-table >tbody { border-left: 0; border-right: 0; border-bottom: 1px solid;}
+ .right > * {text-align: right !important; margin-right: 0 !important; margin-left: auto !important; padding:0 !important; border:0 !important;}
+</style>
+<table style="border-collapse: collapse; width: 100%;" border="0"><tbody>
+<tr><td style="width: 50%; vertical-align: top;">{Company Logo}<br><span style="font-size: 18pt;"><strong>ESTIMATE</strong></span></td>
+<td style="width: 50%; text-align: right; vertical-align: top;"><strong>{Company Name}</strong><br>{Company Address}<br>{Company Phone}<br>{Company Email}{#if Legal Entity Tax ID}<br>Tax ID {Legal Entity Tax ID}{/if}</td></tr>
+</tbody></table>
+<p>&nbsp;</p>
+<table style="border-collapse: collapse; width: 100%;" border="0"><tbody>
+<tr><td style="width: 15.77%;"><strong>Customer</strong></td><td style="width: 31.66%;">{Client Name}</td><td style="width: 8.37%;">&nbsp;</td><td style="width: 9.85%;"><strong>Email</strong></td><td style="width: 34.25%;">{Client Email}</td></tr>
+<tr><td><strong>Number</strong></td><td>{Order Number}</td><td>&nbsp;</td><td><strong>Phone</strong></td><td>{Client Phone}</td></tr>
+<tr><td><strong>Date</strong></td><td>{Today Date}</td><td>&nbsp;</td><td><strong>Address</strong></td><td>{Client Address}</td></tr>
+<tr><td><strong>Valid until</strong></td><td>{Estimate Valid Until}</td><td>&nbsp;</td><td><strong>Device</strong></td><td>{Asset Brand} {Asset Model}</td></tr>
+</tbody></table>
+<p>&nbsp;</p>
+<table class="Products b-table b-table_style_simple" style="border-collapse: collapse; width: 100%; border-style: none;" border="0" cellspacing="0" cellpadding="0">
+<thead><tr><th style="width: 6%; text-align: center;">#</th><th style="width: 46%; text-align: left;">Description</th><th style="width: 8%; text-align: right;">Qty</th><th style="width: 14%; text-align: right;">Unit Price</th><th style="width: 12%; text-align: right;">Tax</th><th style="width: 14%; text-align: right;">Amount</th></tr></thead>
+<tbody>
+<tr><td class="center" style="text-align:center; vertical-align: top;">{Row Number}</td><td style="vertical-align: top;">{Product Name}</td><td class="right" style="text-align:right; vertical-align: top;">{Product Qty}</td><td class="right" style="text-align:right; vertical-align: top; white-space: nowrap;">{Product Price Without Taxes}</td><td class="right" style="text-align:right; vertical-align: top; white-space: nowrap;">{Product Tax Amount}</td><td class="right" style="text-align:right; vertical-align: top; white-space: nowrap;">{Product Amount}</td></tr>
+</tbody>
+<tfoot>
+<tr><td style="text-align: right;" colspan="5"><strong>Subtotal:</strong></td><td class="right" style="font-weight:bold; text-align:right;">{Subtotal}</td></tr>
+<tr><td style="text-align: right;" colspan="5"><strong>Total taxes {Tax Name} {Tax Rate}</strong></td><td class="right" style="text-align:right;"><strong>{Tax Value}</strong></td></tr>
+<tr><td style="text-align: right;" colspan="5"><strong>Total:</strong></td><td class="right" style="font-weight:bold; text-align:right;">{Total Amount}</td></tr>
+</tfoot>
+</table>
+<p>&nbsp;</p>
+<p style="text-align: justify;">Estimates provided are an approximation of charges to you for the services requested. They are based on the anticipated work to be done. Unexpected complications may cause some deviation from the original quote. By signing, you authorize the repair work described in this estimate to be done and procuring the necessary material(s), including permission to operate testing or inspection. If any additional repairs are required, we will prepare a revised work order providing the cost of additional parts and labor and the total revised cost. All parts are new unless specified otherwise.</p>
+<p><strong>TERMS &amp; CONDITIONS</strong></p>
+<p>Discount applies to invoices paid on or before the due date.</p>
+<p><strong>PAYMENT TERMS:</strong> Payment due within 14 days of invoice.</p>
+<table style="border-collapse: collapse; width: 100%;" border="0"><tbody>
+<tr><td style="width: 50%; vertical-align: bottom;">{Sign Here}</td><td style="width: 50%; vertical-align: bottom;">{Approve Button}</td></tr>
+</tbody></table>"""
 
 # ii144c — shelf labels for bins and stickers for serialized units (render-bin-labels / render-serial-labels)
 DEFAULT_BIN_LABEL_HTML = """<div style="text-align:center;padding:2mm">
@@ -348,6 +405,25 @@ DEFAULT_PRICETAG_HTML = """<style>
 
 # The POS receipt, 80mm thermal. Filled from the sale (see _resolve_sale).
 DEFAULT_SALE_RECEIPT_HTML = """<div style="padding: 4mm 3mm; font-size: 12px;">
+<p style="text-align: center; margin: 0 0 6px;">{Company Logo}<br><strong style="font-size: 15px;">{Company Name}</strong><br>{Company Address}<br>{Company Phone}<br>Tax ID {Legal Entity Tax ID}</p>
+<p style="margin: 0 0 8px;">Receipt {Sale Number}<br>{Sale Date}<br>Served by {Seller Name}</p>
+{#if Client Name}<p style="margin: 0 0 8px;">Customer: {Client Name}</p>{/if}
+<table style="width: 100%;"><tbody>
+<tr><td>{Product Qty} &times; {Product Name}{Product Note}</td><td style="text-align: right; vertical-align: top;">{Product Amount}</td></tr>
+</tbody></table>
+<table style="width: 100%; margin-top: 6px; border-top: 1px dashed #999;"><tbody>
+{#if Total Discount}<tr><td>Discount</td><td style="text-align: right;">&minus;{Total Discount}</td></tr>{/if}
+{#if Tax Value}<tr><td>Tax {Tax Rate}</td><td style="text-align: right;">{Tax Value}</td></tr>{/if}
+<tr><td><strong>Total</strong></td><td style="text-align: right;"><strong>{Total Amount}</strong></td></tr>
+{#if Gift Card}<tr><td>Gift card</td><td style="text-align: right;">&minus;{Gift Card}</td></tr>{/if}
+</tbody></table>
+{#if Payments}<div style="margin-top: 6px; border-top: 1px dashed #999; padding-top: 4px;">{Payments}</div>{/if}
+<p style="text-align: center; margin: 10px 0 4px;">{Payment Status} &middot; Thank you!</p>
+<div style="text-align: center;">{Barcode}</div>
+</div>"""
+
+# The receipt every shop got before 22 Dec 2026: a copy nobody changed is upgraded to the one above.
+_SALE_RECEIPT_V1 = """<div style="padding: 4mm 3mm; font-size: 12px;">
 <p style="text-align: center; margin: 0 0 6px;"><strong style="font-size: 15px;">{Company Name}</strong><br>{Company Address}<br>{Company Phone}</p>
 <p style="margin: 0 0 8px;">Receipt {Sale Number}<br>{Sale Date}</p>
 {#if Client Name}<p style="margin: 0 0 8px;">Customer: {Client Name}</p>{/if}
@@ -386,6 +462,13 @@ def _ser_tpl(t: DocumentTemplate) -> dict:
             "barcode_types": t.barcode_types if isinstance(t.barcode_types, dict) else {}}
 
 
+_INVOICE_LEAD_V1 = '<h2 style="margin:8px 0 0">Invoice</h2><p>Work order {Order Number} · {Today Date}</p>'
+# QA 21 Dec 2026 (L2): the job's Invoice print had no invoice number and no technician.
+_INVOICE_LEAD = ('<h2 style="margin:8px 0 0">{#if Invoice Number}Invoice {Invoice Number}{#else}Invoice{/if}</h2>'
+                 '<p>{#if Invoice Number}Issued {Invoice Date} · Due {Invoice Due Date}<br/>{/if}'
+                 'Work order {Order Number} · {Today Date}<br/>Technician: {Order Assignee Name}</p>')
+
+
 async def _ensure_defaults(db: AsyncSession, org_id: str):
     """Backfill the Orderry-style Estimate + Price tag templates.
 
@@ -408,14 +491,34 @@ async def _ensure_defaults(db: AsyncSession, org_id: str):
     if "work_order" not in types and "work order" not in existing:
         seeds.append(("Work order", "work_order_full", job_line))
     if "invoice" not in types and "invoice" not in existing:
-        seeds.append(("Invoice", "invoice_detailed",
-                      '<h2 style="margin:8px 0 0">Invoice</h2><p>Work order {Order Number} · {Today Date}</p>'))
-    for name, preset, lead in seeds:
-        # The shop's own header, never {Invoice Number}/{Invoice Due Date}: a job may not be invoiced yet.
+        seeds.append(("Invoice", "invoice_detailed", _INVOICE_LEAD))
+
+    def job_body(preset, lead):
+        # The shop's own header; the invoice's number and dates only once the job has an invoice.
         blocks = ["header"] + [b for b in DOC_PRESETS[preset]["blocks"] if b not in ("header", "invoice_header")]
-        body = _assemble(blocks[:1]) + lead + _assemble(blocks[1:])
-        db.add(DocumentTemplate(org_id=org_id, name=name, doc_type="work_order", body_html=body, page_size="a4"))
+        return _assemble(blocks[:1]) + lead + _assemble(blocks[1:])
+    for name, preset, lead in seeds:
+        db.add(DocumentTemplate(org_id=org_id, name=name, doc_type="work_order",
+                                body_html=job_body(preset, lead), page_size="a4"))
         added = True
+    # QA 21 Dec 2026 (L2, L4): a default nobody changed gets the better layout. One a shop edited
+    # (any change at all) is theirs and stays as it is.
+    from backend.services.ai import _ITEMS_HTML, ITEMS_HTML_V1
+
+    def v1(body):     # the same layout with the items table it was seeded with
+        return body.replace(_ITEMS_HTML, ITEMS_HTML_V1)
+    upgrades = {("invoice", "work_order"): ({v1(job_body("invoice_detailed", _INVOICE_LEAD_V1)),
+                                             v1(job_body("invoice_detailed", _INVOICE_LEAD))},
+                                            job_body("invoice_detailed", _INVOICE_LEAD)),
+                ("work order", "work_order"): ({v1(job_body("work_order_full", job_line))},
+                                               job_body("work_order_full", job_line)),
+                ("sales receipt", "receipt"): ({_SALE_RECEIPT_V1}, DEFAULT_SALE_RECEIPT_HTML),
+                ("estimate", "estimate"): ({_ESTIMATE_V1}, DEFAULT_ESTIMATE_HTML)}
+    for t in rows:
+        old_new = upgrades.get(((t.name or "").lower(), t.doc_type))
+        if old_new and (t.body_html or "") in old_new[0]:
+            t.body_html = old_new[1]
+            added = True
     if "estimate" not in existing:
         db.add(DocumentTemplate(org_id=org_id, name="Estimate", doc_type="estimate",
                                 body_html=DEFAULT_ESTIMATE_HTML, is_default=True, page_size="a4"))
@@ -719,6 +822,70 @@ async def _guard_invoices(db, current) -> None:
         raise HTTPException(403, "You don't have permission to view invoices")
 
 
+def _code_svg(value):
+    """A small Code 128 of a line's code for item tables; blank when there is no code."""
+    return _Html(code128_svg(str(value), height=28)) if value else ""
+
+
+async def _attach_supplier_names(db, org_id, parts) -> None:
+    """Puts each part's default supplier name on it, for {Product Default Supplier Name}."""
+    from backend.models import Supplier
+    ids = {p.default_supplier_id for p in parts if getattr(p, "default_supplier_id", None)}
+    names = {s.id: s.name for s in (await db.execute(select(Supplier).where(
+        Supplier.id.in_(ids), Supplier.org_id == org_id))).scalars().all()} if ids else {}
+    for p in parts:
+        p._supplier_name = names.get(getattr(p, "default_supplier_id", None), "")
+
+
+def _name_parts(name: str) -> tuple[str, str, str]:
+    """First, middle and last name ("Ravi Kumar Singh" → Ravi / Kumar / Singh)."""
+    bits = (name or "").split()
+    if not bits:
+        return "", "", ""
+    return bits[0], " ".join(bits[1:-1]), (bits[-1] if len(bits) > 1 else "")
+
+
+def _billing_parts(client) -> dict:
+    """Orderry's billing address pieces. A separate billing address is one text, so it fills
+    Line 1 (and Line 2 from its second line); otherwise the client's own address fields do."""
+    if client is None:
+        return {k: "" for k in _BILLING_KEYS}
+    bill = (getattr(client, "billing_address", None) or "").strip()
+    if bill:
+        lines = [x.strip() for x in bill.replace("\r", "").split("\n") if x.strip()]
+        return {**{k: "" for k in _BILLING_KEYS}, "{Client Billing Address Line 1}": lines[0] if lines else "",
+                "{Client Billing Address Line 2}": ", ".join(lines[1:])}
+    g = lambda k: (getattr(client, k, None) or "")   # noqa: E731
+    return {"{Client Billing Address Line 1}": g("addr_street") or g("address"),
+            "{Client Billing Address Line 2}": "",
+            "{Client Billing Address City}": g("addr_city"), "{Client Billing Address State}": g("addr_region"),
+            "{Client Billing Address Postal Code}": g("addr_postcode"),
+            "{Client Billing Address Country}": _country_label(g("addr_country")),
+            "{Client Billing Address Comment}": ""}
+
+
+def _country_label(code: str) -> str:
+    """A stored ISO country code as its name where Tekly knows it ("IN" → India), else the code."""
+    from backend.services.shop_setup import COUNTRIES
+    return (COUNTRIES.get((code or "").upper()) or {}).get("label") or (code or "")
+
+
+_BILLING_KEYS = ("{Client Billing Address Line 1}", "{Client Billing Address Line 2}", "{Client Billing Address City}",
+                 "{Client Billing Address State}", "{Client Billing Address Postal Code}",
+                 "{Client Billing Address Country}", "{Client Billing Address Comment}")
+
+
+def _asset_extra(dev, key_names) -> str:
+    cd = (getattr(dev, "custom_data", None) or {}) if dev else {}
+    if not isinstance(cd, dict):
+        return ""
+    for k in key_names:
+        v = cd.get(k)
+        if v not in (None, ""):
+            return str(v)
+    return ""
+
+
 def _row_vars(i: int, line: OrderLine, part, tech, serials: str = "", bins: str = "", money=None) -> dict:
     _money = money or globals()["_money"]      # the document's own currency formatter, when given
     n = _line_numbers(line)
@@ -731,13 +898,18 @@ def _row_vars(i: int, line: OrderLine, part, tech, serials: str = "", bins: str 
         "{Product SKU}": (getattr(part, "sku", None) if part else "") or "",
         "{Product MPN}": (getattr(part, "mpn", None) if part else "") or "",
         "{Product Barcode}": (getattr(part, "barcode", None) if part else "") or "",
+        # Orderry's scannable codes: a Code 128 of the part's code, SKU or MPN, blank when it has none
+        "{Product Code Barcode}": _code_svg(getattr(part, "code", None) if part else None),
+        "{Product SKU Barcode}": _code_svg(getattr(part, "sku", None) if part else None),
+        "{Product MPN Barcode}": _code_svg(getattr(part, "mpn", None) if part else None),
         "{Product Serial Number}": serials,          # ii144c: the units this job used
         "{Product Description}": (getattr(part, "category", None) if part else "") or (line.description or ""),
         "{Product Comment}": "",
         "{Product Color}": "",
         "{Product Bin Location}": bins,              # ii144c: the bin(s) it was taken from
         "{Product Warehouse}": "",
-        "{Product Default Supplier Name}": (getattr(part, "brand", None) if part else "") or "",
+        # QA 22 Dec 2026: the part's default supplier (was its brand); see _attach_supplier_names
+        "{Product Default Supplier Name}": (getattr(part, "_supplier_name", None) if part else "") or "",
         "{Product Client Warranty}": (f"{part.warranty_days} days" if part and getattr(part, "warranty_days", None) else ""),
         "{Product Expiration Date}": "",
         "{Product Length}": "", "{Product Width}": "", "{Product Height}": "",
@@ -762,11 +934,24 @@ def _row_vars(i: int, line: OrderLine, part, tech, serials: str = "", bins: str 
     }
 
 
+_NUM_COLS = {"qty", "quantity", "price", "unit price", "tax", "tax %", "tax rate", "taxable", "amount",
+             "total", "discount", "subtotal", "sum"}
+
+
 def _table_block(headers, rows, title=None):
     """Rows are lists of cells; several items per job adds two kinds of dict row:
     {"group": name} (an item heading) and {"subtotal": name, "amount": "1.00"}."""
     n = len(headers)
-    head = "".join(f"<th style='text-align:left;padding:6px;border-bottom:1px solid #ccc'>{_esc(h)}</th>" for h in headers)
+    # QA 22 Dec 2026: figures sit on the right so they line up digit for digit (and never wrap
+    # mid-amount); words stay on the left. "#" is as narrow as its numbers.
+    num = [(h or "").strip().lower() in _NUM_COLS for h in headers]
+
+    def _al(i):
+        if num[i]:
+            return "text-align:right;white-space:nowrap;"
+        return "width:1%;white-space:nowrap;" if (headers[i] or "").strip() == "#" else "text-align:left;"
+    head = "".join(f"<th style='{_al(i)}padding:6px;border-bottom:1px solid #ccc'>{_esc(h)}</th>"
+                   for i, h in enumerate(headers))
 
     def _tr(r):
         if isinstance(r, dict) and "group" in r:
@@ -774,9 +959,10 @@ def _table_block(headers, rows, title=None):
                     f"border-bottom:1px solid #ccc'>{_esc(r['group'])}</td></tr>")
         if isinstance(r, dict) and "subtotal" in r:
             return (f"<tr><td colspan='{n - 1}' style='padding:4px 6px 8px;text-align:right;color:#555'>"
-                    f"{_esc(r['subtotal'])} subtotal</td><td style='padding:4px 6px 8px;font-weight:700'>"
+                    f"{_esc(r['subtotal'])} subtotal</td><td style='padding:4px 6px 8px;font-weight:700;text-align:right;white-space:nowrap'>"
                     f"{_esc(r['amount'])}</td></tr>")
-        return "<tr>" + "".join(f"<td style='padding:6px;border-bottom:1px solid #eee'>{_esc(c)}</td>" for c in r) + "</tr>"
+        return "<tr>" + "".join(f"<td style='{_al(i) if i < n else ''}padding:6px;border-bottom:1px solid #eee;"
+                                f"vertical-align:top'>{_esc(c)}</td>" for i, c in enumerate(r)) + "</tr>"
     body = "".join(_tr(r) for r in rows) or f"<tr><td colspan='{n}' style='padding:6px;color:#999'>No items</td></tr>"
     cap = f"<caption style='text-align:left;font-weight:bold;padding:4px 0'>{_esc(title)}</caption>" if title else ""
     return _Html(f"<table style='width:100%;border-collapse:collapse'>{cap}"
@@ -871,6 +1057,7 @@ async def _resolve(db, org_id, order: Order, current=None, *, itemised: bool = F
     if part_ids:
         for p in (await db.execute(select(Part).where(Part.id.in_(part_ids)))).scalars().all():
             parts[p.id] = p
+        await _attach_supplier_names(db, org_id, parts.values())
     # 144ax G7 — resolve primary AND co-technician names so split lines print both.
     tech_ids = set(l.technician_id for l in lines if l.technician_id)
     for l in lines:
@@ -980,7 +1167,7 @@ async def _resolve(db, org_id, order: Order, current=None, *, itemised: bool = F
     # ── 144hk: branding, interactive CTAs, work summary ──────────────────────
     _logo = (getattr(org, "logo_data", None) if org else None) or ""
     logo_html = _Html(f'<img src="{_esc(_logo)}" alt="{_esc(org.name if org else "")}" '
-                      f'style="max-height:64px;max-width:220px;object-fit:contain;" />') if _logo else ""
+                      f'style="max-height:64px;max-width:min(220px,100%);object-fit:contain;" />') if _logo else ""
     accent = (getattr(org, "brand_primary_color", None) if org else None) or "#2563eb"
     track = _track_url(order)
     track_qr = _Html(qr_svg(track))
@@ -1014,7 +1201,7 @@ async def _resolve(db, org_id, order: Order, current=None, *, itemised: bool = F
     if order.location_id:
         _loc = (await db.execute(select(Location).where(Location.id == order.location_id))).scalar_one_or_none()
     _cname = (client.name if client else "") or ""
-    _first, _, _last = _cname.partition(" ")
+    _first, _middle, _last = _name_parts(_cname)
     _pname = (payer.name if payer else "") or ""
     _pfirst, _, _plast = _pname.partition(" ")
 
@@ -1070,6 +1257,8 @@ async def _resolve(db, org_id, order: Order, current=None, *, itemised: bool = F
         "{Client Name}": g(client, "name"),
         "{Client First Name}": _first or "—",
         "{Client Last Name}": _last or "—",
+        "{Client Middle Name}": _middle,
+        **_billing_parts(client),
         "{Client Phone}": g(client, "phone"),
         "{Client Email}": g(client, "email"),
         "{Client Address}": g(client, "address"),
@@ -1088,6 +1277,8 @@ async def _resolve(db, org_id, order: Order, current=None, *, itemised: bool = F
         "{Order Created Date}": _fmt_date(order.created_at),
         "{Order Done Date}": _fmt_date(order.closed_at),
         "{Order Due Date}": _fmt_date(order.due_at),
+        # the estimate's own expiry (Settings → estimates validity), else the job's due date
+        "{Estimate Valid Until}": _fmt_date(getattr(order, "estimate_valid_until", None) or order.due_at),
         "{Order Complaint}": order.complaint or "—",
         "{Order Conclusion}": order.diagnosis or "—",
         "{Order Manager Notes}": order.internal_notes or "—",
@@ -1105,7 +1296,8 @@ async def _resolve(db, org_id, order: Order, current=None, *, itemised: bool = F
         "{Asset Model}": g(dev, "model"),
         "{Asset Modification}": g(dev, "condition"),
         "{Asset Color}": g(dev, "color"),
-        "{Asset Year}": "—",
+        "{Asset Year}": _asset_extra(dev, ("year", "model_year")) or "—",
+        "{Vehicle Number Plate}": _asset_extra(dev, ("plate", "number_plate", "plate_registration", "registration")),
         "{Asset Cost}": _money(getattr(dev, "purchase_price", 0) if dev else 0),
         "{Asset Serial Number}": g(dev, "serial"),
         "{Asset Description}": g(dev, "asset_type"),
@@ -1131,6 +1323,7 @@ async def _resolve(db, org_id, order: Order, current=None, *, itemised: bool = F
         "{Total Amount Without Discount}": _money(base_no_disc_total + tax_total),
         "{Total Amount Without Discount And Without Taxes}": _money(base_no_disc_total),
         "{Total Discount}": _money(total_disc),
+        "{Total Discount Sum}": _money(total_disc),
         "{Total Discount Without Taxes}": _money(total_disc),
         "{Total Qty}": f"{total_qty:g}",
         # Employees
@@ -1148,6 +1341,7 @@ async def _resolve(db, org_id, order: Order, current=None, *, itemised: bool = F
         # Finance
         "{Order Total}": _money(order.total),
         "{Order Paid}": _money(paid),
+        "{Paid}": _money(paid),
         "{Order Balance Due}": _money(balance),
         "{Order Prepayment}": _money(getattr(order, "prepayment_total", 0)),
         "{Order Warranty Expiration Date}": warranty,
@@ -1246,6 +1440,20 @@ async def _resolve(db, org_id, order: Order, current=None, *, itemised: bool = F
         val = (getattr(src, "custom_data", None) or {}).get(f.field_key) if src else None
         doc.setdefault(_cf_varname(f), _fmt_cf(val))
     doc["{Custom Fields}"] = await _custom_fields_block(db, org_id, order=order, device=dev, client=client)
+    # QA 21 Dec 2026 (L2): the job's newest invoice (not cancelled), so a job layout can print its
+    # number and dates; blank while the job has none.
+    from backend.models import InvoiceOrder
+    from backend.services.invoicing import VOID_STATUSES as _VOID_INVOICE
+    billed = (await db.execute(select(Invoice).where(
+        Invoice.org_id == org_id, Invoice.status.notin_(_VOID_INVOICE),
+        (Invoice.order_id == order.id) | Invoice.id.in_(
+            select(InvoiceOrder.invoice_id).where(InvoiceOrder.order_id == order.id)))
+        .order_by(Invoice.created_at.desc(), Invoice.id.desc()).limit(1))).scalar_one_or_none()
+    for k, v in {"{Invoice Number}": billed.invoice_number if billed else "",
+                 "{Invoice Date}": _fmt_date(billed.issued_at or billed.created_at) if billed else "",
+                 "{Invoice Due Date}": _fmt_date(billed.due_at) if billed and billed.due_at else "",
+                 "{Invoice Status}": billed.status if billed else ""}.items():
+        doc.setdefault(k, v or "")
     if hide_prices:
         doc["{Price}"] = _NO_PRICE          # the first line's unit price
         doc["{Asset Cost}"] = _NO_PRICE     # what the device cost, never shown to price-blind staff
@@ -1260,6 +1468,8 @@ async def _resolve(db, org_id, order: Order, current=None, *, itemised: bool = F
 # shop has set a colour, so a shop that hasn't prints exactly as before. Resolvers put the colour
 # under _BRAND_KEY (not a {placeholder}, so it is never substituted into the body).
 _BRAND_KEY = "__brand_color__"
+# A preview with no record behind it: the layout's {placeholders} stay visible, as the designer wrote them.
+_NO_RECORD_KEY = "__no_record__"
 _HEX = re.compile(r"#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?(?:[0-9a-fA-F]{2})?")
 
 
@@ -1285,7 +1495,7 @@ async def _no_record_doc(db, org_id: str) -> dict:
     """The variable map for a shop with no record of this kind yet: nothing filled in, but the
     brand still applies, so the preview looks like the shop's documents from day one."""
     org = (await db.execute(select(Organisation).where(Organisation.id == org_id))).scalar_one_or_none()
-    return {_BRAND_KEY: _brand_color(org)}
+    return {_BRAND_KEY: _brand_color(org), _NO_RECORD_KEY: True}
 
 
 # QA Dec 2026: a blank field used to print as "—" ("Device: — — · SN —" on a job with no device).
@@ -1302,7 +1512,7 @@ _SEP = r"[·•|,/–—-]"
 
 def _drop_blank(body: str, doc: dict) -> str:
     """Leave blank fields (and lines made only of them) out of a document, before substitution."""
-    blank = {k for k, v in doc.items() if k != _BRAND_KEY and str(v).strip() in _BLANK_VALUES}
+    blank = {k for k, v in doc.items() if not k.startswith("__") and str(v).strip() in _BLANK_VALUES}
     if not blank:
         return body
 
@@ -1358,7 +1568,13 @@ def _one_currency(body: str, doc: dict) -> str:
 
 
 # Short names older templates (and the old editor chip) used; they print as the full ones.
-_ALIASES = {"{Items Table}": "{All Items Table}", "{Technician}": "{Technician Name}"}
+_ALIASES = {"{Items Table}": "{All Items Table}", "{Technician}": "{Technician Name}",
+            # Orderry's own spellings, so a layout copied from Orderry prints as it did there
+            "{Product Default supplier Name}": "{Product Default Supplier Name}",
+            "{Product Price Without Discount and without Taxes}": "{Product Price Without Discount And Without Taxes}",
+            "{Order Scheduled for}": "{Order Scheduled For}",
+            "{Client Feedback QR \u0421ode}": "{Client Feedback QR Code}",   # Orderry's help spells it with a Cyrillic С
+            "{Invoice Table Grouped}": "{Invoice Table}"}
 
 
 def _render(body: str, doc: dict, rows: list) -> str:
@@ -1391,11 +1607,17 @@ def _render(body: str, doc: dict, rows: list) -> str:
             chunks.append(_ROW_VAR_RE.sub("", inner))
         return open_tag + "".join(chunks) + close_tag
 
+    # QA 21 Dec 2026 (L3): a layout made for one kind of document, printed against another (a job
+    # layout on an invoice, a receipt field on a job), left "{Asset Brand}" on the page. A known
+    # variable this document has no value for is blank instead, so its label line goes with it.
+    missing = set() if doc.get(_NO_RECORD_KEY) else {v for v in _KNOWN_DOC_VARS if v in body and v not in doc}
+    if missing:
+        doc = {**{v: "" for v in missing}, **doc}
     body = _conditionals(body, doc)    # 144id — resolve {#if}/{#unless} before expansion
     body = _TBODY_RE.sub(repeat, body)
     body = _drop_blank(_one_currency(body, doc), doc)
     for k, v in doc.items():
-        if k != _BRAND_KEY:
+        if not k.startswith("__"):     # _BRAND_KEY, _NO_RECORD_KEY: settings, never text
             body = body.replace(k, _sub(v))
     body = _ROW_VAR_RE.sub("", body)   # strip any row vars used outside a table
     return _brand_wrap(body, doc.get(_BRAND_KEY))
@@ -1596,7 +1818,7 @@ async def preview_template(
             .order_by(Invoice.created_at.desc()))).scalars().first()
         body = await _expand_components(db, current.org_id, data.body_html)
         if inv:
-            doc, rows = await _resolve_invoice(db, current.org_id, inv, hide_prices=await _hides_prices(db, current))
+            doc, rows = await _resolve_invoice(db, current.org_id, inv, hide_prices=await _hides_prices(db, current), current=current)
             return {"html": _render(body, doc, rows), "sample": inv.invoice_number}
         return {"html": _render(body, await _no_record_doc(db, current.org_id), []), "sample": None}
     if (data.doc_type or "") == "credit_note":
@@ -1720,7 +1942,7 @@ def _print_doc(body_html, doc, rows, *, font="Inter", page_size="a4", w=None, h=
     css = (f"@page{{size:{size_css};margin:{m:g}mm}}"
            "html,body{margin:0;padding:0}"
            f"body{{font-family:{font},Arial,sans-serif;color:#111;font-size:13px;line-height:1.5;width:{pw:g}mm}}"
-           "table{border-collapse:collapse} img{max-width:100%} *{box-sizing:border-box}")
+           "table{border-collapse:collapse} img,svg{max-width:100%} svg{height:auto} *{box-sizing:border-box}")
     return ("<!doctype html><html><head><meta charset='utf-8'>"
             f"<style>{css}</style></head><body>{rendered}</body></html>")
 
@@ -1752,7 +1974,7 @@ async def print_view(
         await _guard_invoices(db, current)
         inv = (await db.execute(select(Invoice).where(Invoice.org_id == current.org_id, *await _seen_invoices(db, current))
             .order_by(Invoice.created_at.desc()))).scalars().first()
-        doc, rows = (await _resolve_invoice(db, current.org_id, inv, itemised=data.itemised, hide_prices=await _hides_prices(db, current))) if inv else (await _no_record_doc(db, current.org_id), [])
+        doc, rows = (await _resolve_invoice(db, current.org_id, inv, itemised=data.itemised, hide_prices=await _hides_prices(db, current), current=current)) if inv else (await _no_record_doc(db, current.org_id), [])
     elif (data.doc_type or "") == "credit_note":
         cn = await _sample_credit_note(db, current.org_id)
         doc, rows = (await _resolve_credit_note(db, current.org_id, cn)) if cn else (await _no_record_doc(db, current.org_id), [])
@@ -1772,7 +1994,36 @@ async def print_view(
     return {"html": html}
 
 
-async def _resolve_invoice(db, org_id, inv: Invoice, *, itemised: bool = False, hide_prices: bool = False):
+async def _invoice_people_and_payments(db, org_id, inv, client, job, m) -> dict:
+    """Orderry's invoice fields Tekly lacked: who made it, its manager, how it was paid, its comment,
+    and the client's name and billing address in parts."""
+    from backend.models import Account, AuditLog, Payment
+    made = (await db.execute(select(AuditLog.actor_id).where(
+        AuditLog.org_id == org_id, AuditLog.entity_type.in_(("invoices", "invoice")),
+        AuditLog.entity_id == inv.id, AuditLog.action.in_(("invoice.created", "invoice.create")),
+        AuditLog.actor_id.isnot(None)).order_by(AuditLog.created_at).limit(1))).scalar_one_or_none()
+    mgr_id = (getattr(job, "manager_id", None) if job else None) or (getattr(client, "manager_id", None) if client else None)
+    ids = {x for x in (made, mgr_id) if x}
+    names = {e.id: e.name for e in (await db.execute(select(Employee).where(
+        Employee.id.in_(ids), Employee.org_id == org_id))).scalars().all()} if ids else {}
+    pays = (await db.execute(select(Payment).where(
+        Payment.org_id == org_id, Payment.invoice_id == inv.id, Payment.voided_at.is_(None),
+        Payment.amount > 0).order_by(Payment.paid_at))).scalars().all()
+    acc_ids = {p.account_id for p in pays if p.account_id}
+    accs = {a.id: a.name for a in (await db.execute(select(Account).where(
+        Account.id.in_(acc_ids), Account.org_id == org_id))).scalars().all()} if acc_ids else {}
+    methods = list(dict.fromkeys(accs.get(p.account_id) or (p.method or "").replace("_", " ").capitalize()
+                                 for p in pays))
+    first, middle, last = _name_parts((client.name if client else "") or "")
+    return {"{Invoice Created By}": names.get(made, ""), "{Invoice Manager Name}": names.get(mgr_id, ""),
+            "{Payment Method}": ", ".join(x for x in methods if x), "{Comment}": inv.comment or "",
+            "{Paid}": m(inv.amount_paid or 0), "{Total Paid Amount}": m(inv.amount_paid or 0),
+            "{Client First Name}": first, "{Client Middle Name}": middle, "{Client Last Name}": last,
+            **_billing_parts(client)}
+
+
+async def _resolve_invoice(db, org_id, inv: Invoice, *, itemised: bool = False, hide_prices: bool = False,
+                           current=None):
     """Variable map + repeating rows for an INVOICE document — lets an invoice be
     designed in the customizable template editor (doc_type='invoice'), the same way
     work orders are. Line rows come from the invoice's display_mode (detailed /
@@ -1825,7 +2076,7 @@ async def _resolve_invoice(db, org_id, inv: Invoice, *, itemised: bool = False, 
     from backend.services.invoicing import balance_due as _inv_balance
     bal = _inv_balance(inv)          # net of payments and issued credit notes
     logo = (getattr(org, "logo_data", None) if org else None) or ""
-    logo_html = _Html(f'<img src="{_esc(logo)}" style="max-height:64px;max-width:220px;object-fit:contain;" />') if logo else ""
+    logo_html = _Html(f'<img src="{_esc(logo)}" style="max-height:64px;max-width:min(220px,100%);object-fit:contain;" />') if logo else ""
     order = (await db.execute(select(Order).where(Order.id == inv.order_id))).scalar_one_or_none() if inv.order_id else None
     pay_url = _track_url(order) if order else ""
     doc = {
@@ -1892,6 +2143,29 @@ async def _resolve_invoice(db, org_id, inv: Invoice, *, itemised: bool = False, 
         if f.entity_type == "order":
             doc.setdefault(_cf_varname(f), _fmt_cf((getattr(jo, "custom_data", None) or {}).get(f.field_key)
                                                    if jo else None))
+    # QA 21 Dec 2026 (L3): a job layout printed against an invoice left {Order Status}, {Asset Brand},
+    # {Barcode}… on the page. An invoice that bills one job fills every job field from it (Orderry
+    # does the same); the invoice's own figures and lines win, and its table stands for the job's.
+    _INV_ALIASES = (("{Subtotal}", "{Invoice Subtotal}"), ("{Tax Value}", "{Invoice Tax}"),
+                    ("{Order Total}", "{Invoice Total}"), ("{Total Amount}", "{Invoice Total}"),
+                    ("{Order Paid}", "{Invoice Paid}"), ("{Order Balance Due}", "{Invoice Balance Due}"),
+                    ("{Balance Due}", "{Invoice Balance Due}"), ("{Invoice Total Amount}", "{Invoice Total}"))
+    for alias, src in _INV_ALIASES:     # the invoice's figures first: the job's must not win
+        doc.setdefault(alias, doc[src])
+    doc.update(await _invoice_people_and_payments(db, org_id, inv, client, _inv_order, m))
+    doc.setdefault("{Current User}", (current.name if current else "") or "")   # who prints, never the job's tech
+    if len(inv_orders) <= 1 and _inv_order is not None:
+        job = (await db.execute(select(Order).where(Order.id == _inv_order.id).options(
+            selectinload(Order.lines), selectinload(Order.client), selectinload(Order.device),
+            selectinload(Order.assigned_to)))).scalar_one()
+        job_doc, _ = await _resolve(db, org_id, job, current, hide_prices=hide_prices)
+        for k in ("{All Items Table}", "{Products Table}", "{Services Table}",
+                  "{All Items By Technicians}", "{Products Table By Technicians}", "{Services Table By Technicians}"):
+            job_doc.pop(k, None)
+        doc.setdefault("{All Items Table}", doc["{Invoice Table}"])
+        for k, v in job_doc.items():
+            if not k.startswith("__"):
+                doc.setdefault(k, v)
     # The job-style totals the standard layouts use ({Subtotal}, {Order Total}, …) mean the same on an
     # invoice: fill them from the invoice instead of leaving the placeholder on the page.
     for alias, src in (("{Subtotal}", "{Invoice Subtotal}"), ("{Tax Value}", "{Invoice Tax}"), ("{Order Total}", "{Invoice Total}"),
@@ -1927,7 +2201,7 @@ async def render_invoice_document(
         await _audit(db, org_id=current.org_id, actor_id=current.id, action="invoice.itemised_copy",
                      entity_type="invoice", entity_id=inv.id, diff={"template": tpl.name})
         await db.commit()
-    doc, rows = await _resolve_invoice(db, current.org_id, inv, itemised=itemised, hide_prices=await _hides_prices(db, current))
+    doc, rows = await _resolve_invoice(db, current.org_id, inv, itemised=itemised, hide_prices=await _hides_prices(db, current), current=current)
     body = await _expand_components(db, current.org_id, tpl.body_html)
     html = _print_doc(body, doc, rows, font=tpl.font_family or "Inter", page_size=tpl.page_size or "a4",
                       w=tpl.page_w_mm, h=tpl.page_h_mm, margin=tpl.margin_mm)
@@ -2050,7 +2324,7 @@ def _labels_html(tpl, tiles: list[str]) -> str:
            f"body{{font-family:{font},Arial,sans-serif;color:#111}}"
            f".lbl{{width:{pw:g}mm;box-sizing:border-box;page-break-after:always;break-after:page;overflow:hidden}}"
            ".lbl:last-child{page-break-after:auto;break-after:auto}"
-           "table{border-collapse:collapse} img{max-width:100%} *{box-sizing:border-box}")
+           "table{border-collapse:collapse} img,svg{max-width:100%} svg{height:auto} *{box-sizing:border-box}")
     return (f"<!doctype html><html><head><meta charset='utf-8'><style>{css}</style></head>"
             f"<body>{''.join(tiles)}</body></html>")
 
@@ -2336,18 +2610,69 @@ async def _auto_templates(db, org_id: str, event: str) -> list:
 
 
 # ── POS sales: receipts and other sale documents ────────────────────────────────
+def _legal_vars(legal, org) -> dict:
+    """The legal entity a document is issued under (Orderry's names and Tekly's)."""
+    def g(a):
+        return (getattr(legal, a, None) if legal else None) or ""
+    tax_id = g("tax_id")
+    return {
+        "{Legal Entity Name}": (legal.name if legal else (org.name if org else "")) or "",
+        "{Legal Entity Tax ID}": tax_id, "{Legal Entity TIN}": tax_id,
+        "{Legal Entity VAT}": g("vat_no"), "{Legal Entity Address}": g("address"),
+        "{Legal Entity Registration No}": g("registration_no"),
+        "{Legal Entity Registration Number}": g("registration_no"),
+        "{Legal Entity Phone}": g("phone"), "{Legal Entity Phone Number}": g("phone"),
+        "{Legal Entity Email}": g("email"), "{Legal Entity Details}": g("details"),
+        "{Legal Entity Additional Info}": g("details"),
+        "{Legal Entity Bank Name}": g("bank_name"), "{Legal Entity Bank Account}": g("bank_account"),
+        "{Legal Entity IBAN}": g("bank_account"), "{Legal Entity Director}": g("director"),
+    }
+
+
+async def _location_legal(db, org_id: str, location_id: Optional[str]):
+    """The legal entity of a location, else the shop's default one."""
+    legal = None
+    if location_id:
+        loc = (await db.execute(select(Location).where(
+            Location.id == location_id, Location.org_id == org_id))).scalar_one_or_none()
+        if loc and getattr(loc, "legal_entity_id", None):
+            legal = (await db.execute(select(LegalEntity).where(
+                LegalEntity.id == loc.legal_entity_id))).scalar_one_or_none()
+    if legal is None:
+        legal = (await db.execute(select(LegalEntity).where(
+            LegalEntity.org_id == org_id, LegalEntity.is_default == True))).scalars().first()  # noqa: E712
+    return legal
+
+
+class _SaleLineView:
+    """A till sale line seen as a job line, so the job's line maths and line variables serve both
+    (the till's discount is always a percentage)."""
+    def __init__(self, ln):
+        self.qty, self.unit_price, self.total = ln.qty, ln.unit_price, ln.total
+        self.tax_rate, self.tax_mode = ln.tax_rate, ln.tax_mode
+        self.discount = ln.discount
+        self.discount_type = "percent" if float(ln.discount or 0) else ""   # no "−0%" on an undiscounted line
+        self.description = ln.description or ln.kind or "—"
+        self.is_kit = False
+
+
 async def _resolve_sale(db, org_id: str, sale, current=None) -> tuple[dict, list]:
     """Variable map for a document printed against a POS sale. Uses the same names as a job's
     documents where they mean the same thing ({Company Name}, {Client Name}, {Product Name},
     {Total Amount}…), plus {Sale Number}, {Sale Date}, {Payment Status} and {Gift Card}."""
     from backend.models import Client, SaleLine
-    from backend.routers.sales import sale_gift_card_paid, sale_tax_added
-    from backend.services.currency import _base
+    from backend.routers.sales import (_line_serials, _refunded_by_sale, sale_gift_card_paid,
+                                       sale_payments, sale_tax_added)
+    from backend.services.currency import _base, format_money
     org = (await db.execute(select(Organisation).where(Organisation.id == org_id))).scalar_one_or_none()
     lines = (await db.execute(select(SaleLine).where(SaleLine.sale_id == sale.id))).scalars().all()
     client = (await db.execute(select(Client).where(
         Client.id == sale.client_id, Client.org_id == org_id))).scalar_one_or_none() if sale.client_id else None
     sym = _base(org)["symbol"] if org else ""
+    code_cur = (org.currency_code if org else "") or ""
+    seller = (await db.execute(select(Employee).where(
+        Employee.id == sale.seller_id, Employee.org_id == org_id))).scalar_one_or_none() if sale.seller_id else None
+    seller_name = (seller.name if seller else "") or ""
 
     when = "—"
     if sale.created_at:   # stored as naive UTC; printed in the shop's time
@@ -2360,23 +2685,65 @@ async def _resolve_sale(db, org_id: str, sale, current=None) -> tuple[dict, list
             pass
         when = at.strftime("%d %b %Y, %H:%M")
 
+    # QA 21 Dec 2026 (L4): line amounts printed without the currency ("6,500.00") and a split
+    # payment didn't say how it was paid. Every amount now carries the shop's money format, as job
+    # documents do, and a sale line has the same line variables a job line has (code, SKU,
+    # warranty, price before discount, discount, tax…), so one receipt layout serves both.
+    def money(n):
+        return format_money(float(n or 0), sym, code_cur)
+
+    parts = {}
+    part_ids = [ln.ref_id for ln in lines if ln.kind == "product" and ln.ref_id]
+    if part_ids:
+        parts = {p.id: p for p in (await db.execute(select(Part).where(
+            Part.org_id == org_id, Part.id.in_(part_ids)))).scalars().all()}
+        await _attach_supplier_names(db, org_id, parts.values())
+    sold_sn = await _line_serials(db, org_id, lines)     # the units each line sold (warranty claims)
     rows = []
-    subtotal = 0.0
+    sums = {"qty": 0.0, "base_no_disc": 0.0, "disc": 0.0, "base": 0.0, "tax": 0.0, "amount": 0.0, "gross": 0.0}
     for i, ln in enumerate(lines, start=1):
-        qty = float(ln.qty or 1)
-        amount = float(ln.total or 0)
-        subtotal += amount
-        rows.append({
-            "{Row Number}": str(i), "{Product Name}": ln.description or ln.kind or "—",
-            "{Product Title}": ln.description or ln.kind or "—", "{Product Qty}": f"{qty:g}",
-            "{Product Price}": _money(amount / qty if qty else amount), "{Product Amount}": _money(amount),
-            "{Product Tax Amount}": _money(ln.tax or 0),
-        })
+        as_line = _SaleLineView(ln)
+        n = _line_numbers(as_line)
+        for k in ("qty", "base_no_disc", "disc", "base", "tax", "amount"):
+            sums[k] += n[k]
+        sums["gross"] += n["base_no_disc"] * (1 + n["rate"])
+        row = _row_vars(i, as_line, parts.get(ln.ref_id), None, ", ".join(sold_sn.get(ln.id, [])), money=money)
+        row["{Product Title}"] = row["{Product Name}"]
+        # Qty x Price = Amount on a receipt: the unit price after the line's discount (as before);
+        # the list price stays in {Product Price Without Discount}.
+        row["{Product Price}"] = money(n["amount"] / n["qty"] if n["qty"] else n["amount"])
+        row["{Technician Name}"] = seller_name
+        # one short line under the item on a receipt: "−10% · 90 days warranty"
+        note = [f"−{row['{Product Discount Pct}']}" if row["{Product Discount Pct}"] else "",
+                f"{row['{Product Client Warranty}']} warranty" if row["{Product Client Warranty}"] else "",
+                f"SN {row['{Product Serial Number}']}" if row["{Product Serial Number}"] else ""]
+        note = " · ".join(x for x in note if x)
+        row["{Product Note}"] = _Html(f'<br><span style="font-size:11px;color:#555">{_esc(note)}</span>') if note else ""
+        rows.append(row)
     tax = sale_tax_added(sale, lines)
     gift = await sale_gift_card_paid(db, sale.id)
-    table = _table_block(["#", "Description", "Qty", "Amount"],
-                         [[r["{Row Number}"], r["{Product Name}"], r["{Product Qty}"], r["{Product Amount}"]]
-                          for r in rows])
+    pays = await sale_payments(db, sale) if sale.paid else []
+    back = (await _refunded_by_sale(db, [sale.id])).get(sale.id, 0.0) if sale.paid else 0.0
+    # QA 21 Dec 2026 (M6): a refunded sale printed "Paid · Thank you!". It says what went back, in
+    # the words the till's Recent sales uses (same figure: till returns, gift card, card reader).
+    status = "Paid" if sale.paid else "Not paid yet"
+    if back > 0:
+        status = (f"Refunded {money(back)}" if back >= float(sale.total or 0) - 0.005
+                  else f"Partly refunded · {money(back)}")
+    table = _table_block(
+        ["#", "Item", "Qty", "Price", "Amount"],
+        [[r["{Row Number}"],
+          r["{Product Name}"] + (f" (−{r['{Product Discount Pct}']})" if r["{Product Discount Pct}"] else ""),
+          r["{Product Qty}"], r["{Product Price}"], r["{Product Amount}"]] for r in rows])
+    pay_rows = [[p["account_name"], money(p["amount"])] for p in pays]
+    if gift > 0:
+        pay_rows.append(["Gift card", money(gift)])
+    # A receipt's payment lines: no header, the amount on the right (fits a 58 mm roll too)
+    payments = _Html("<table style='width:100%;border-collapse:collapse'><tbody>" + "".join(
+        f"<tr><td style='padding:1px 0'>{_esc(n)}</td><td style='padding:1px 0;text-align:right'>{_esc(a)}</td></tr>"
+        for n, a in pay_rows) + "</tbody></table>") if pay_rows else ""
+    rates = {float(ln.tax_rate or 0) for ln in lines if float(ln.tax or 0)}
+    paid_amount = sum(p["amount"] for p in pays) + gift
     cname = (client.name if client else "") or ""
     code = sale.sale_number or sale.id
     doc = {
@@ -2388,23 +2755,42 @@ async def _resolve_sale(db, org_id: str, sale, current=None) -> tuple[dict, list
         "{Sale Number}": sale.sale_number or "", "{Order Number}": sale.sale_number or "",
         "{Sale Date}": when, "{Today Date}": _fmt_date(now_utc()),
         "{Current Date}": _fmt_date(now_utc()),
-        "{Client Name}": cname, "{Client First Name}": cname.partition(" ")[0],
+        "{Client Name}": cname, "{Client First Name}": _name_parts(cname)[0],
+        "{Client Middle Name}": _name_parts(cname)[1], "{Client Last Name}": _name_parts(cname)[2],
+        **_billing_parts(client),
         "{Client Phone}": (client.phone if client else "") or "",
         "{Client Email}": (client.email if client else "") or "",
         "{Products Table}": table, "{All Items Table}": table,
-        "{Subtotal}": _money(subtotal), "{Tax Value}": _money(tax),
-        "{Total Discount}": _money(sale.discount or 0), "{Total Amount}": _money(sale.total or 0),
-        "{Order Total}": _money(sale.total or 0), "{Gift Card}": _money(gift),
-        "{Payment Status}": "Paid" if sale.paid else "Not paid yet",
+        "{Subtotal}": money(sums["amount"]), "{Tax Value}": money(tax),
+        "{Total Qty}": f"{sums['qty']:g}", "{Invoice Total Items}": str(len(rows)),
+        "{Total Amount Without Discount}": money(sums["gross"]),
+        "{Total Amount Without Taxes}": money(sums["base"]),
+        # The lines already print after their own discount: {Total Discount} is what came off the
+        # whole sale (as before), {Total Discount Sum} everything (Orderry's name).
+        "{Total Discount}": money(sale.discount or 0),
+        "{Total Discount Sum}": money(sums["disc"] + float(sale.discount or 0)),
+        "{Sale Discount}": money(sale.discount or 0),
+        "{Total Amount}": money(sale.total or 0), "{Order Total}": money(sale.total or 0),
+        "{Invoice Total Amount}": money(sale.total or 0),
+        "{Total Amount Spelled Out}": _spell_money(sale.total or 0),
+        "{Gift Card}": money(gift),
+        "{Payments}": payments, "{Payments Table}": payments,
+        "{Payment Methods}": ", ".join(r[0] for r in pay_rows),
+        "{Paid Amount}": money(paid_amount), "{Order Paid}": money(paid_amount), "{Paid}": money(paid_amount),
+        "{Refunded Amount}": money(back),
+        "{Payment Status}": status,
+        "{Seller Name}": seller_name, "{Manager Name}": seller_name, "{Order Manager Name}": seller_name,
+        "{Tax Rate}": f"{rates.pop():g}%" if len(rates) == 1 else "",
         "{Company Note}": (getattr(org, "company_note", None) if org else None) or "",
         # fields the standard receipt layout shares with job documents
-        "{Company Logo}": _Html(f'<img src="{_esc(org.logo_data)}" alt="{_esc(org.name)}" style="max-height:64px;max-width:220px;object-fit:contain;" />') if org and getattr(org, "logo_data", None) else "",
+        "{Company Logo}": _Html(f'<img src="{_esc(org.logo_data)}" alt="{_esc(org.name)}" style="max-height:64px;max-width:min(220px,100%);object-fit:contain;" />') if org and getattr(org, "logo_data", None) else "",
         "{Client Address}": (getattr(client, "address", None) if client else None) or "",
-        "{Order Balance Due}": _money(0 if sale.paid else (sale.total or 0)),
-        "{Currency}": sym, "{Currency Code}": (org.currency_code if org else "") or "",
+        "{Order Balance Due}": money(0 if sale.paid else (sale.total or 0)),
+        "{Currency}": sym, "{Currency Code}": code_cur,
         "{Current User}": (current.name if current else "") or "",
         "{Barcode}": _Html(code128_svg(code)), "{QR Code}": _Html(qr_svg(code)),
     }
+    doc.update(_legal_vars(await _location_legal(db, org_id, sale.location_id), org))
     doc[_BRAND_KEY] = _brand_color(org)
     return doc, rows
 
@@ -2535,9 +2921,25 @@ async def render_invoice_batch(
         if inv.order_id:
             await _guard_order(db, current, (await db.execute(select(Order).where(
                 Order.id == inv.order_id, Order.org_id == current.org_id))).scalar_one_or_none())
-        doc, rows = await _resolve_invoice(db, current.org_id, inv, hide_prices=hide)
+        doc, rows = await _resolve_invoice(db, current.org_id, inv, hide_prices=hide, current=current)
         tiles.append(f"<div class='lbl'>{_render(body_tpl, doc, rows)}</div>")
     return {"html": _labels_html(tpl, tiles), "name": tpl.name, "count": len(tiles)}
+
+
+@router.get("/order-barcode/{order_id}")
+async def order_barcode(
+    order_id: str,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    """The job's scannable code for its bench sticker: the same value and Code128 drawing its
+    documents print as {Barcode}, so scanning the sticker opens the job (/by-barcode)."""
+    o = (await db.execute(select(Order).where(Order.id == order_id, Order.org_id == current.org_id))).scalar_one_or_none()
+    if not o:
+        raise HTTPException(404, "Work order not found")
+    await _guard_order(db, current, o)
+    code = o.barcode or o.order_number
+    return {"code": code, "svg": code128_svg(code, height=40)}
 
 
 @router.get("/by-barcode/{code}")
@@ -2605,7 +3007,7 @@ async def _resolve_credit_note(db, org_id, cn):
     logo = (getattr(org, "logo_data", None) if org else None) or ""
     doc = {
         "{Company Name}": org.name if org else "Tekly",
-        "{Company Logo}": _Html(f'<img src="{_esc(logo)}" style="max-height:64px;max-width:220px;object-fit:contain;" />') if logo else "",
+        "{Company Logo}": _Html(f'<img src="{_esc(logo)}" style="max-height:64px;max-width:min(220px,100%);object-fit:contain;" />') if logo else "",
         "{Company Address}": g(org, "company_address"), "{Company Phone}": g(org, "company_phone"),
         "{Company Email}": g(org, "company_email"), "{Company Website}": g(org, "website"),
         "{Company Details}": g(org, "company_details"),

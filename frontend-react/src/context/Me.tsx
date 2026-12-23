@@ -20,6 +20,9 @@ export type Me = {
   track_job_hours?: boolean; track_attendance?: boolean;
   mfa_enabled?: boolean; mfa_required?: boolean; email_verified?: boolean; has_photo?: boolean;
   pin_set?: boolean;   // Tekly Go payment PIN
+  // PR C1: three-way rights. "approval" = allowed at the till with a manager's PIN; `permissions`
+  // keeps saying only what this person may do outright.
+  levels?: { sale_discount?: "allow" | "approval" | "deny"; sale_price?: "allow" | "approval" | "deny" };
   location_id?: string | null;
   support?: { email?: string; url?: string };
   card_readers?: boolean;   // card readers switched on for this server (off by default)
@@ -157,16 +160,22 @@ export const NAV_PERM: Record<string, string> = {
 // Areas any one of several permissions opens. Settings holds company settings, team, roles,
 // checklists, card readers and more: someone who may use one part gets in, and the parts their
 // role can't use are greyed there with the reason (settingsRegistry.sectionLock).
-// The right the Payroll tab's data needs (the server refuses its calculation and runs without it).
-export const PAYROLL_PERMS = ["can_manage_payroll"];
+// The rights the Payroll tab needs, all of them: the server refuses its calculation and runs
+// without either (QA 21 Dec 2026, H1: Manage payroll alone showed everyone's pay).
+export const PAYROLL_PERMS = ["can_view_payroll", "can_manage_payroll"];
 export const NAV_PERM_ANY: Record<string, string[]> = {
   "/settings": SETTINGS_AREA_PERMS,
-  // Owner 2026-12-17: someone with only payroll rights opens Finance and sees just its Payroll tab.
-  "/finance": ["can_view_finance", ...PAYROLL_PERMS],
+};
+// Areas a second set of rights also opens, when the role has every one of them.
+// Owner 2026-12-17: someone with only payroll rights opens Finance and sees just its Payroll tab.
+export const NAV_PERM_ALSO_ALL: Record<string, string[]> = {
+  "/finance": PAYROLL_PERMS,
 };
 
 /** May this role open the area at `path`? One rule for the menu, the command bar and the route guard. */
 export function navAllowed(can: (code?: string) => boolean, path: string): boolean {
+  const also = NAV_PERM_ALSO_ALL[path];
+  if (also && also.every((c) => can(c))) return true;
   const any = NAV_PERM_ANY[path];
   if (any) return any.some((c) => can(c));
   return can(NAV_PERM[path]);

@@ -36,7 +36,7 @@ function Thumb({ t }: { t: any }) {
   const label = t.doc_type === "label";
   const doc = `<!doctype html><html><head><meta charset="utf-8"><style>
     body{margin:0;padding:${label ? 18 : 36}px;font-family:${t.font_family || "Inter"},system-ui,sans-serif;font-size:13px;color:#111;background:#fff}
-    table{border-collapse:collapse;width:100%}td,th{padding:4px 6px;border-bottom:1px solid #eee;text-align:left}img{max-width:100%}
+    table{border-collapse:collapse;width:100%}td,th{padding:4px 6px;border-bottom:1px solid #eee;text-align:left}img,svg{max-width:100%}svg{height:auto}
   </style></head><body>${html || ""}</body></html>`;
   return (
     <div className={`relative overflow-hidden bg-white ${label ? "h-[120px]" : "h-[210px]"}`}>
