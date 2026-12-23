@@ -164,12 +164,6 @@ const bindHovers = (scope = document) => $$('[data-spring="nudge"]', scope).forE
   el.addEventListener("pointerleave", () => s.set(0));
 });
 bindHovers();
-// Cards lift a little under the pointer (pointer devices wider than 768px only)
-$$(".tease, .new-card, .quote, .q-card, .tpl").forEach(el => {
-  const s = new Spring(0, { tension: 300, friction: 22 }, y => { el.style.translate = `0 ${y}px`; });
-  el.addEventListener("pointerenter", () => canHover() && innerWidth > 768 && s.set(-6));
-  el.addEventListener("pointerleave", () => s.set(0));
-});
 
 /* ── Home hero: headline, tagline and the sample estimate play in on load ── */
 const heroWords = $("[data-hero-words]");
