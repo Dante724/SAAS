@@ -369,6 +369,8 @@ function ReportsPage() {
   const [prevTotals, setPrevTotals] = useState<(number | null)[] | null>(null);
   const [page, setPage] = useState(1);
   const [ppage, setPpage] = useState(1);
+  // The role can't open this report (rp01: roles can be limited to some reports).
+  const [denied, setDenied] = useState(false);
 
   useEffect(() => { api.get<any>("/reports/dashboard").then((r) => setDash(r?.stats || r || {})).catch(() => setDash({})); }, []);
   useEffect(() => { api.get<any>("/staff/locations").then((r) => setLocs(r.items || r || [])).catch(() => setLocs([])); }, []);
@@ -431,14 +433,14 @@ function ReportsPage() {
   const gv = (o: any, keys: string[], fb = "—") => { for (const k of keys) { const v = o?.[k]; if (v !== undefined && v !== null && v !== "") return String(v); } return fb; };
 
   async function runWith(key: string, f: string, t: string, flt: ReportFilters = filters, loc: string = locId) {
-    setActive(key); setLoading(true); setSort(null); setQ(""); setChartCol(null); setPrevTotals(null); setPage(1);
+    setActive(key); setLoading(true); setSort(null); setQ(""); setChartCol(null); setPrevTotals(null); setPage(1); setDenied(false);
     remember(key, flt, loc);
     try {
       const qs = new URLSearchParams({ date_from: f, date_to: t, ...filterParams(key, flt) });
       if (loc) qs.set("location_id", loc);
       const r = await api.get<RunResult>(`/reports/run/${key}?${qs.toString()}`); setResult(r);
       loadPrevPeriod(key, f, t, r, flt, loc);   // fire-and-forget; never blocks the table
-    } catch { setResult(null); } finally { setLoading(false); }
+    } catch (e: any) { setResult(null); setDenied(e?.status === 403); } finally { setLoading(false); }
   }
   const run = (key: string) => runWith(key, from, to);
 
@@ -787,7 +789,8 @@ function ReportsPage() {
                 <Pager total={viewRows.length} page={safePage} pageSize={REPORT_PAGE} onPage={setPage}
                        noun={q.trim() ? "matching rows" : "rows"} />
               )}
-              {!loading && !result && <div className="p-12 text-center"><M n="insert_chart" c="mx-auto mb-2 text-4xl text-ink-placeholder" /><p className="mt-2 text-xs text-ink-tertiary">Pick a report from the left to get started.</p></div>}
+              {!loading && !result && denied && <div className="p-12 text-center"><M n="lock" c="mx-auto mb-2 text-4xl text-ink-placeholder" /><p className="mt-2 text-xs text-ink-tertiary">You don't have access to this report.</p></div>}
+              {!loading && !result && !denied && <div className="p-12 text-center"><M n="insert_chart" c="mx-auto mb-2 text-4xl text-ink-placeholder" /><p className="mt-2 text-xs text-ink-tertiary">Pick a report from the left to get started.</p></div>}
             </div>
           </div>
         </div>

@@ -524,6 +524,11 @@ async def _guard_standing_discount(db, current: Employee, client: Optional[Clien
         return getattr(client, k) if client is not None else ClientIn.model_fields[k].default
     if any(k in sent and sent[k] != now(k) for k in _DISCOUNT_FIELDS):
         await assert_perm(db, current, "can_discount_no_approval")   # PR C1: the "Yes" level
+    # rp01: a personal price level the role can't use can't be given (re-sending the saved one can)
+    from backend.services.role_limits import assert_price_type_allowed
+    for k in ("disc_services_price_type_id", "disc_materials_price_type_id"):
+        if k in sent and sent[k] != now(k):
+            await assert_price_type_allowed(db, current, sent[k])
 
 
 def _required_name(value: Optional[str]) -> str:

@@ -1416,6 +1416,14 @@ async def _assert_report_access(db, current, report_key: str, export: bool = Fal
         await assert_perm(db, current, perm)
     if export and report_key in EXPORT_PERMS:
         await assert_perm(db, current, EXPORT_PERMS[report_key])
+    # rp01: a role can be limited to some reports (the role's Reports list). Reports kept off the
+    # list (NOT_IN_CATALOG, the activity log) follow their own rights instead.
+    if report_key in REPORTS and report_key not in NOT_IN_CATALOG:
+        from backend.services.role_limits import REPORT_REFUSED, allowed_report_keys
+        allowed = await allowed_report_keys(db, current)
+        if allowed is not None and report_key not in allowed:
+            from fastapi import HTTPException
+            raise HTTPException(403, REPORT_REFUSED)
 
 
 PAYROLL_REPORTS = {"payroll", "labor_cost", "labor_utilization", "labor_by_job"}
@@ -1564,12 +1572,20 @@ REPORTS = {
 NOT_IN_CATALOG = {"activity_log"}
 
 
+def catalog_keys() -> list[str]:
+    """Every report a role can be given (the Reports list), in catalog order."""
+    return [k for k in REPORTS if k not in NOT_IN_CATALOG]
+
+
 @router.get("/catalog")
-async def report_catalog(current: Employee = Depends(get_current_employee)):
-    """List available reports grouped by tab."""
+async def report_catalog(db: AsyncSession = Depends(get_db),
+                         current: Employee = Depends(get_current_employee)):
+    """List available reports grouped by tab: only the ones the caller's role may open (rp01)."""
+    from backend.services.role_limits import allowed_report_keys
+    allowed = await allowed_report_keys(db, current)
     tabs = {}
     for key, (tab, title, _) in REPORTS.items():
-        if key in NOT_IN_CATALOG:
+        if key in NOT_IN_CATALOG or (allowed is not None and key not in allowed):
             continue
         tabs.setdefault(tab, []).append({"key": key, "title": title})
     return {"tabs": [{"name": t, "reports": r} for t, r in tabs.items()]}

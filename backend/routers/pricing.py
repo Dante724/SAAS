@@ -62,6 +62,21 @@ def computed_price(basis: float, markup_pct: float) -> float:
     return q2((basis or 0) * (1 + (markup_pct or 0) / 100))
 
 
+async def _visible(db: AsyncSession, current: Employee, rows: list) -> list:
+    """rp01: only the price levels the caller's role may use (Orderry "Access to prices")."""
+    from backend.services.role_limits import allowed_price_type_ids
+    allowed = await allowed_price_type_ids(db, current)
+    return rows if allowed is None else [p for p in rows if p.id in allowed]
+
+
+async def _usable_or_404(db: AsyncSession, current: Employee, type_id: str) -> None:
+    """A price level the role can't use doesn't exist for them (hidden, like Orderry)."""
+    from backend.services.role_limits import allowed_price_type_ids
+    allowed = await allowed_price_type_ids(db, current)
+    if allowed is not None and type_id not in allowed:
+        raise HTTPException(404, "Price type not found")
+
+
 @router.get("/types")
 async def list_types(
     db: AsyncSession = Depends(get_db),
@@ -70,7 +85,7 @@ async def list_types(
     rows = (await db.execute(select(PriceType).where(
         PriceType.org_id == current.org_id, PriceType.active == True)  # noqa: E712
         .order_by(PriceType.created_at))).scalars().all()
-    return {"items": [_ser(p) for p in rows]}
+    return {"items": [_ser(p) for p in await _visible(db, current, rows)]}
 
 
 class TypeIn(BaseModel):
@@ -111,6 +126,7 @@ async def update_type(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_manage_settings")),
 ):
+    await _usable_or_404(db, current, type_id)
     p = (await db.execute(select(PriceType).where(
         PriceType.id == type_id, PriceType.org_id == current.org_id))).scalar_one_or_none()
     if not p:
@@ -134,6 +150,7 @@ async def delete_type(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_manage_settings")),
 ):
+    await _usable_or_404(db, current, type_id)
     p = await get_owned_or_404(db, PriceType, type_id, current.org_id, "price type")
     p.active = False
     p.is_default = False
@@ -153,8 +170,8 @@ async def part_prices(
     if not part:
         raise HTTPException(404, "Part not found")
     basis = part.avg_cost or part.cost_price or 0
-    types = (await db.execute(select(PriceType).where(
-        PriceType.org_id == current.org_id, PriceType.active == True))).scalars().all()  # noqa: E712
+    types = await _visible(db, current, (await db.execute(select(PriceType).where(
+        PriceType.org_id == current.org_id, PriceType.active == True))).scalars().all())  # noqa: E712
     return {"basis": basis, "standard_price": part.sell_price,
             "prices": [{"price_type_id": t.id, "name": t.name,
                         "markup_pct": t.markup_pct,
@@ -324,6 +341,7 @@ async def list_type_items(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
+    await _usable_or_404(db, current, type_id)
     await get_owned_or_404(db, PriceType, type_id, current.org_id, "price type")
     rows = (await db.execute(select(PriceTypeItem).where(
         PriceTypeItem.price_type_id == type_id,
@@ -338,6 +356,7 @@ async def set_type_item(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_manage_settings")),
 ):
+    await _usable_or_404(db, current, type_id)
     await get_owned_or_404(db, PriceType, type_id, current.org_id, "price type")
     if data.item_type not in ("product", "service"):
         raise HTTPException(422, "item_type must be product|service")
@@ -367,6 +386,7 @@ async def list_tiers(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
+    await _usable_or_404(db, current, type_id)
     from backend.models import PriceTypeTier
     await get_owned_or_404(db, PriceType, type_id, current.org_id, "price type")
     rows = (await db.execute(select(PriceTypeTier).where(
@@ -381,6 +401,7 @@ async def add_tier(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_manage_settings")),
 ):
+    await _usable_or_404(db, current, type_id)
     from backend.models import PriceTypeTier
     pt = (await db.execute(select(PriceType).where(
         PriceType.id == type_id, PriceType.org_id == current.org_id))).scalar_one_or_none()
@@ -400,6 +421,7 @@ async def delete_tier(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_manage_settings")),
 ):
+    await _usable_or_404(db, current, type_id)
     from backend.models import PriceTypeTier
     t = (await db.execute(select(PriceTypeTier).where(
         PriceTypeTier.id == tier_id, PriceTypeTier.org_id == current.org_id))).scalar_one_or_none()

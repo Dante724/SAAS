@@ -251,6 +251,9 @@ class _ScopeView:
         self.warehouse_ids = _id_list(getattr(role, "warehouse_ids", None))
         self.account_ids = _id_list(getattr(role, "account_ids", None))      # [] = every cashbox
         self.hidden_status_keys = _id_list(getattr(role, "hidden_status_keys", None))
+        # rp01: None = every report / price level (and no role reads as unlimited, the safe way)
+        self.report_keys = getattr(role, "report_keys", None) if role is not None else None
+        self.price_type_ids = getattr(role, "price_type_ids", None) if role is not None else None
 
 
 async def _is_owner(db: AsyncSession, emp: Employee) -> bool:

@@ -63,6 +63,9 @@ def _ser_role(r: Role) -> dict:
             "hidden_status_keys": getattr(r, "hidden_status_keys", None) or [],
             "home_feed_sources": getattr(r, "home_feed_sources", None) or [],
             "home_route": getattr(r, "home_route", None) or "",
+            # rp01: null = every report / every price level
+            "report_keys": _nullable_list(getattr(r, "report_keys", None)),
+            "price_type_ids": _nullable_list(getattr(r, "price_type_ids", None)),
             "max_discount_pct": (float(r.max_discount_pct) if getattr(r, "max_discount_pct", None) is not None
                                  else None)}
 
@@ -101,12 +104,14 @@ class RoleIn(BaseModel):
     home_feed_sources: list[str] = []    # Home-feed signals this role sees ([] = all)
     home_route: Optional[str] = None      # landing page for this role ("" / None = Home)
     max_discount_pct: Optional[float] = Field(None, ge=0, le=100)  # al1a1: None = the shop's approval limit
+    report_keys: Optional[list[str]] = None      # rp01: the reports this role may open (None = all)
+    price_type_ids: Optional[list[str]] = None   # rp01: the price levels this role may use (None = all)
 
 
 _SCOPE_FIELDS = ("location_scope", "location_ids", "contact_scope", "order_scope", "warehouse_scope",
                  "warehouse_ids", "account_ids", "payroll_visibility_days", "hidden_status_keys",
                  "home_feed_sources", "home_route", "payroll_scope", "payroll_employee_ids",
-                 "max_discount_pct")
+                 "max_discount_pct", "report_keys", "price_type_ids")
 
 
 def _apply_scope(r: Role, data: "RoleIn") -> None:
@@ -131,6 +136,39 @@ def _apply_scope(r: Role, data: "RoleIn") -> None:
     if cap is not None and not (0 <= cap <= 100):
         raise HTTPException(422, "Max discount must be between 0 and 100%")
     r.max_discount_pct = cap
+    r.report_keys = data.report_keys
+    r.price_type_ids = data.price_type_ids
+
+
+def _nullable_list(v) -> Optional[list]:
+    """None stays None (no limit); anything else is the id list."""
+    return None if v is None else _id_list(v)
+
+
+async def _check_lists(db: AsyncSession, org_id: str, data: "RoleIn") -> "RoleIn":
+    """rp01: report keys must be reports on the Reports list, price levels this shop's. An empty
+    list would be "none at all": refused, like a location-limited role with no locations."""
+    update = {}
+    if data.report_keys is not None:
+        from backend.routers.reports import catalog_keys
+        keys = list(dict.fromkeys(k for k in data.report_keys if k))
+        if not keys:
+            raise HTTPException(422, "Pick at least one report, or allow all reports")
+        unknown = sorted(set(keys) - set(catalog_keys()))
+        if unknown:
+            raise HTTPException(422, "Unknown report: " + ", ".join(unknown))
+        update["report_keys"] = keys
+    if data.price_type_ids is not None:
+        from backend.models import PriceType
+        ids = list(dict.fromkeys(i for i in data.price_type_ids if i))
+        if not ids:
+            raise HTTPException(422, "Pick at least one price level, or allow all price levels")
+        found = (await db.execute(select(func.count()).select_from(PriceType).where(
+            PriceType.org_id == org_id, PriceType.id.in_(ids)))).scalar() or 0
+        if found != len(ids):
+            raise HTTPException(422, "One of the selected price levels doesn't exist")
+        update["price_type_ids"] = ids
+    return data.model_copy(update=update) if update else data
 
 
 async def _check_locations(db: AsyncSession, org_id: str, data: "RoleIn") -> "RoleIn":
@@ -212,6 +250,14 @@ def _assert_scope_not_wider(editor: Role, data: "RoleIn", *, grants_payroll: boo
     if (getattr(editor, "warehouse_scope", None) or "all") != "all":
         if not set(_id_list(getattr(data, "warehouse_ids", None))) <= set(_id_list(editor.warehouse_ids)):
             raise HTTPException(403, "You can't give a role warehouses you don't have")
+    # rp01: reports and price levels: a limited editor hands out only what's on their own list.
+    for field, what in (("report_keys", "reports"), ("price_type_ids", "price levels")):
+        mine = getattr(editor, field, None)
+        if mine is None:
+            continue
+        theirs = getattr(data, field, None)
+        if theirs is None or not set(_id_list(theirs)) <= set(_id_list(mine)):
+            raise HTTPException(403, f"You can't give a role {what} you don't have")
     # Hidden statuses: whatever the editor can't see stays hidden for the role they give out.
     missing = set(_id_list(getattr(editor, "hidden_status_keys", None))) - set(
         _id_list(getattr(data, "hidden_status_keys", None)))
@@ -278,6 +324,7 @@ async def create_role(data: RoleIn, db: AsyncSession = Depends(get_db),
         raise HTTPException(422, f"Unknown template. Valid: {list(TEMPLATES)}")
     await require_unique_name(db, Role, current.org_id, data.name, "role")
     data = await _check_locations(db, current.org_id, data)
+    data = await _check_lists(db, current.org_id, data)
     perms = new_role_permissions(data.template, data.permissions)
     perms = await guard_role_change(db, current, None, perms, data)
     r = Role(org_id=current.org_id, name=data.name, permissions=perms, perms_explicit=True,
@@ -309,6 +356,7 @@ async def update_role(role_id: str, data: RoleIn, db: AsyncSession = Depends(get
     if missing:
         data = RoleIn(**{**data.model_dump(), **missing})
     data = await _check_locations(db, current.org_id, data)
+    data = await _check_lists(db, current.org_id, data)
     # Codes the editor didn't send keep their current value (the role is an explicit allow-list).
     make_explicit(r)
     merged = {**(r.permissions or {}), **{k: bool(v) for k, v in data.permissions.items()}}

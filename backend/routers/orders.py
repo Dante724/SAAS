@@ -220,11 +220,13 @@ def _order_number(org_id: str, seq: int, is_estimate: bool = False) -> str:
 _NOT_LOADED = object()
 
 
-async def _apply_client_discount(db, org_id: str, client_id, li, client=_NOT_LOADED):
+async def _apply_client_discount(db, org_id: str, client_id, li, client=_NOT_LOADED, *, allowed_pts):
     """Orderry contact discounts: before pricing a line, apply the client's
     discount matrix — services vs materials, each a fixed percent OR a price
     type (personal price level). Manual discounts always win (never stomped).
-    `client`: the customer already loaded (or None), so pricing many lines reads it once."""
+    `client`: the customer already loaded (or None), so pricing many lines reads it once.
+    `allowed_pts`: the price levels the person adding the line may use (None = all, rp01). A
+    personal level outside them isn't applied: the line keeps the price it was given."""
     if not client_id or (getattr(li, "discount", 0) or 0) > 0:
         return
     if client is _NOT_LOADED:
@@ -240,7 +242,7 @@ async def _apply_client_discount(db, org_id: str, client_id, li, client=_NOT_LOA
     if mode == "percent" and (value or 0) > 0:
         li.discount = value
         li.discount_type = "pct"
-    elif mode == "price_type" and ptid:
+    elif mode == "price_type" and ptid and (allowed_pts is None or ptid in allowed_pts):
         from backend.routers.pricing import resolve_price_for
         price = await resolve_price_for(db, org_id,
                                         kind=("product" if li.kind == "product" else "service"),
@@ -1486,9 +1488,11 @@ async def price_preview(
         if not cust:
             raise HTTPException(404, "Customer not found")
     out, subtotal, total = [], 0.0, 0.0
+    from backend.services.role_limits import allowed_price_type_ids
+    allowed_pts = await allowed_price_type_ids(db, current)
     for li in data.lines:
         before = q2((li.qty or 0) * (li.unit_price or 0))
-        await _apply_client_discount(db, current.org_id, data.client_id, li, client=cust)
+        await _apply_client_discount(db, current.org_id, data.client_id, li, client=cust, allowed_pts=allowed_pts)
         after = _calc_line(li.model_copy(update={"tax_rate": 0.0, "tax_mode": "imposed"}))
         out.append({"subtotal": before, "total": after})
         subtotal += before
@@ -1571,12 +1575,14 @@ async def _create_order(data: OrderIn, db: AsyncSession, current: Employee):
     _unlimited = await _no_role_limits(db, current)
     _hide_cost = not _unlimited and not _perms_create.get("can_view_purchase_price")
     _fixed_cost = not _hide_cost and not await has_perm(db, current, "can_set_cost_price")
+    from backend.services.role_limits import allowed_price_type_ids
+    _allowed_pts = await allowed_price_type_ids(db, current) if data.lines else None
     for li in data.lines:
         await _assert_line_rights(db, current, li)
         await _assert_line_ref(db, current.org_id, li)
         if _hide_cost or _fixed_cost:
             li.cost_price = await _catalog_cost(db, current.org_id, li.kind, li.ref_id)
-        await _apply_client_discount(db, current.org_id, data.client_id, li)
+        await _apply_client_discount(db, current.org_id, data.client_id, li, allowed_pts=_allowed_pts)
         await _auto_apply_tax(db, current.org_id, li, data.location_id)   # launch B4: lines on a new job were never taxed
         await _guard_discount_approval(db, current.org_id, _perms_create, li.discount, li.discount_type, is_owner=_unlimited,
                                           base=(li.qty or 0) * (li.unit_price or 0))
@@ -5732,7 +5738,9 @@ async def _add_line(order_id: str, data: LineIn, db: AsyncSession, current: Empl
             return {"ok": True, "line_id": existing.id, "merged": True,
                     "updated_at": await _saved_version(db, order)}   # N6: the drawer's next If-Match
 
-    await _apply_client_discount(db, current.org_id, order.client_id, data)
+    from backend.services.role_limits import allowed_price_type_ids
+    await _apply_client_discount(db, current.org_id, order.client_id, data,
+                                 allowed_pts=await allowed_price_type_ids(db, current))
     await _auto_apply_tax(db, current.org_id, data, order.location_id)
     await _guard_discount_approval(db, current.org_id, perms, data.discount, data.discount_type, is_owner=await _no_role_limits(db, current),
                                    base=(data.qty or 0) * (data.unit_price or 0))

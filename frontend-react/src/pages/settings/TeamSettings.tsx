@@ -10,6 +10,7 @@ import { confirmDialog } from "../../lib/dialog";
 import { Avatar } from "../orders/look";
 import { clickable } from "../../lib/clickable";
 import { useMe } from "../../context/Me";
+import { laborText } from "../../lib/labor";
 
 /* Settings › Team & roles — people (with pending invites), roles (who has each one and what it
    can see), and commission rules. Same endpoints as before; the drawers for people and
@@ -151,7 +152,8 @@ export function TeamPage({ team, roles, invites, rules, catalog, payLabel, onEdi
             const denied = liveCodes.filter((c) => (r.permissions || {})[c] === false).length;
             const allowedN = totalPerms ? totalPerms - denied : null;
             const limits = [r.order_scope === "own" && "Only work orders assigned to them", r.contact_scope === "own" && "Only their own customers",
-              r.location_scope && r.location_scope !== "all" && "Some locations", (r.hidden_status_keys || []).length > 0 && "Some statuses hidden"].filter(Boolean) as string[];
+              r.location_scope && r.location_scope !== "all" && "Some locations", (r.hidden_status_keys || []).length > 0 && "Some statuses hidden",
+              Array.isArray(r.report_keys) && "Some reports", Array.isArray(r.price_type_ids) && "Some price levels"].filter(Boolean) as string[];
             return (
               <button key={r.id} onClick={() => onEditRole(r)} className="text-left bg-white rounded-2xl border border-slate-200/90 shadow-clay-card p-4 hover:border-slate-300 transition-colors">
                 <div className="flex items-center gap-2">
@@ -318,7 +320,14 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
   const [tab, setTab] = useState<"can" | "sees" | "home">("can");
   const [q, setQ] = useState("");
   const [locations, setLocations] = useState<any[]>([]);
+  // rp01 (Orderry: a tick per report, and "Access to prices"): null = all of them.
+  const [reportKeys, setReportKeys] = useState<string[] | null>(role?.report_keys ?? null);
+  const [priceIds, setPriceIds] = useState<string[] | null>(role?.price_type_ids ?? null);
+  const [reportTabs, setReportTabs] = useState<{ name: string; reports: { key: string; title: string }[] }[]>([]);
+  const [priceTypes, setPriceTypes] = useState<{ id: string; name: string }[]>([]);
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
+  useEffect(() => { api.get<any>("/reports/catalog").then((r) => setReportTabs(r?.tabs || [])).catch(() => setReportTabs([])); }, []);
+  useEffect(() => { api.get<any>("/pricing/types").then((r) => setPriceTypes(r?.items || [])).catch(() => setPriceTypes([])); }, []);
   useEffect(() => { api.get<any>("/staff/locations").then((r) => setLocations(r.items || r || [])).catch(() => setLocations([])); }, []);
   useEffect(() => { api.get<any>("/staff/employees").then((r) => setPeople((r.items || r || []).map((e: any) => ({ id: e.id, name: e.name })))).catch(() => setPeople([])); }, []);
 
@@ -356,6 +365,8 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
     if (!name.trim()) { setErr("Give the role a name"); return; }
     if (locScope !== "all" && locIds.length === 0) { setErr("Pick at least one location, or allow all locations"); return; }
     if (payrollScope === "selected" && payrollIds.length === 0) { setErr("Pick at least one person whose pay they can see, or choose another payroll option"); return; }
+    if (reportKeys && reportKeys.length === 0) { setErr("Pick at least one report, or allow all reports"); return; }
+    if (priceIds && priceIds.length === 0) { setErr("Pick at least one price level, or allow all price levels"); return; }
     const cap = maxPct.trim() === "" ? null : Number(maxPct);
     if (cap != null && !(cap >= 0 && cap <= 100)) { setErr("Max discount must be between 0 and 100%, or empty for the shop's default"); return; }
     setBusy(true); setErr(null);
@@ -370,6 +381,7 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
       payroll_scope: payrollScope, payroll_employee_ids: payrollScope === "selected" ? payrollIds : [],
       hidden_status_keys: hiddenStatuses, home_feed_sources: feedSources, home_route: homeRoute,
       max_discount_pct: cap,
+      report_keys: reportKeys, price_type_ids: priceIds,
     };
     if (isNew && preset) body.template = preset;
     try {
@@ -556,6 +568,49 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
                         {on ? <M n="visibility_off" c="text-xs" /> : <span className="w-2 h-2 rounded-full" style={{ background: s.color }} />}{s.name}
                       </button>
                     ); })}
+                  </div>
+                )}
+              </Row>
+              {allowed("can_view_reports") && (
+                <Row title="Reports" hint="Which reports they can open.">
+                  <div role="group" aria-label="Reports">
+                    <Choice value={reportKeys === null ? "all" : "some"} set={(v) => setReportKeys(v === "all" ? null : (reportKeys ?? []))} options={[["all", "All reports"], ["some", "Only some"]]} />
+                    {reportKeys !== null && (
+                      <div className="mt-2 space-y-2">
+                        {reportTabs.map((t) => (
+                          <div key={t.name}>
+                            <div className="text-xs font-semibold text-ink-tertiary mb-1">{t.name === "Work Orders" ? "Work orders" : laborText(t.name)}</div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-1">
+                              {t.reports.map((r) => (
+                                <label key={r.key} className="inline-flex items-center gap-2 text-xs text-ink-primary cursor-pointer">
+                                  <input type="checkbox" className="accent-primary" checked={reportKeys.includes(r.key)}
+                                    onChange={() => setReportKeys((s) => { const cur = s ?? []; return cur.includes(r.key) ? cur.filter((k) => k !== r.key) : [...cur, r.key]; })} />
+                                  {laborText(r.title)}
+                                </label>
+                              ))}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </Row>
+              )}
+              <Row title="Prices" hint={priceTypes.length === 0 ? "No price levels yet. Add them in Settings, Prices and discounts." : "Which price levels they can see and use on work orders, sales and invoices."}>
+                {priceTypes.length > 0 && (
+                  <div role="group" aria-label="Prices">
+                    <Choice value={priceIds === null ? "all" : "some"} set={(v) => setPriceIds(v === "all" ? null : (priceIds ?? []))} options={[["all", "All price levels"], ["some", "Only some"]]} />
+                    {priceIds !== null && (
+                      <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-1">
+                        {priceTypes.map((p) => (
+                          <label key={p.id} className="inline-flex items-center gap-2 text-xs text-ink-primary cursor-pointer">
+                            <input type="checkbox" className="accent-primary" checked={priceIds.includes(p.id)}
+                              onChange={() => setPriceIds((s) => { const cur = s ?? []; return cur.includes(p.id) ? cur.filter((k) => k !== p.id) : [...cur, p.id]; })} />
+                            {p.name}
+                          </label>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
               </Row>
