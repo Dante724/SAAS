@@ -645,7 +645,8 @@ async def _receive_line(db, org_id: str, tid: str, r: ReceiveLine) -> StockTrans
     if not part_id and r.code:
         from backend.services import product_codes
         part_id = (await db.execute(select(Part.id).where(
-            Part.org_id == org_id, product_codes.matches_code(org_id, r.code.strip())))).scalars().first()
+            Part.org_id == org_id, product_codes.matches_code(org_id, r.code.strip()))
+            .order_by(Part.active.desc()))).scalars().first()
     if not part_id:
         raise HTTPException(422, "Say which line arrived: line_id, part_id or code")
     found = (await db.execute(q.where(StockTransferLine.part_id == part_id))).scalars().all()
@@ -700,7 +701,8 @@ async def scan_transfer_line(
     code = data.code.strip()
     from backend.services import product_codes
     part = (await db.execute(select(Part).where(
-        Part.org_id == current.org_id, product_codes.matches_code(current.org_id, code)))).scalars().first()
+        Part.org_id == current.org_id, product_codes.matches_code(current.org_id, code))
+        .order_by(Part.active.desc()))).scalars().first()
     unit = None
     if not part:      # QA F2: a phone's IMEI says which unit goes in the box
         from backend.services.serial_intake import matches as _sn_matches

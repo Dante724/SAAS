@@ -47,10 +47,11 @@ export default function AssetsHub() {
   const reload = () => sp_.reload();
   // deep-open from a scan (?open=<asset id>): open the drawer, then clear the param
   const [sp, setSp] = useSearchParams();
+  const openParam = sp.get("open");
   useEffect(() => {
-    const id = sp.get("open");
-    if (id) { setOpen(id); setSp((p) => { p.delete("open"); return p; }, { replace: true }); }
-  }, []); // eslint-disable-line
+    if (openParam) { setOpen(openParam); setSp((p) => { p.delete("open"); return p; }, { replace: true }); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openParam]);
   const total = sp_.total;
   const page = sp_.page, setPage = sp_.setPage;
   const pageRows = rows || [];

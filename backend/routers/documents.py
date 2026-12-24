@@ -380,6 +380,8 @@ DEFAULT_ESTIMATE_HTML = """<style>
 <tr><td style="width: 50%; vertical-align: bottom;">{Sign Here}</td><td style="width: 50%; vertical-align: bottom;">{Approve Button}</td></tr>
 </tbody></table>"""
 
+LABEL_MM = (50.0, 30.0)      # the size our own label templates are made for
+
 # ii144c — shelf labels for bins and stickers for serialized units (render-bin-labels / render-serial-labels)
 DEFAULT_BIN_LABEL_HTML = """<div style="text-align:center;padding:2mm">
 <div style="font-size:16pt;font-weight:bold">{Bin Name}</div>
@@ -391,7 +393,16 @@ DEFAULT_SERIAL_LABEL_HTML = """<div style="text-align:center;padding:2mm">
 <div>{Barcode}</div>
 </div>"""
 
-DEFAULT_PRICETAG_HTML = """<style>
+DEFAULT_PRICETAG_HTML = """<style>.code svg {max-height: 13mm;}</style>
+<div style="text-align:center;padding:1mm 2mm;line-height:1.15">
+<div style="font-size:8pt;font-weight:bold;max-height:2.3em;overflow:hidden">{Product Title}</div>
+<div style="font-size:12pt;font-weight:bold">{Price} {Currency}</div>
+<div class="code">{Barcode}</div>
+</div>"""
+
+# The price tag every shop got before 24 Dec 2026. Its table is wider than a label, which cut the
+# barcode off; a copy nobody changed is upgraded to the one above.
+_PRICETAG_V1 = """<style>
   body {margin: 2em;}
   tr, td {height: 2em;}
 </style>
@@ -513,8 +524,14 @@ async def _ensure_defaults(db: AsyncSession, org_id: str):
                 ("work order", "work_order"): ({v1(job_body("work_order_full", job_line))},
                                                job_body("work_order_full", job_line)),
                 ("sales receipt", "receipt"): ({_SALE_RECEIPT_V1}, DEFAULT_SALE_RECEIPT_HTML),
-                ("estimate", "estimate"): ({_ESTIMATE_V1}, DEFAULT_ESTIMATE_HTML)}
+                ("estimate", "estimate"): ({_ESTIMATE_V1}, DEFAULT_ESTIMATE_HTML),
+                ("price tag", "label"): ({_PRICETAG_V1}, DEFAULT_PRICETAG_HTML)}
+    ours = {DEFAULT_PRICETAG_HTML, _PRICETAG_V1, DEFAULT_BIN_LABEL_HTML, DEFAULT_SERIAL_LABEL_HTML}
     for t in rows:
+        # our own labels were seeded without a size, so each printed on a whole A4 page
+        if t.page_size == "label" and not t.page_w_mm and not t.page_h_mm and (t.body_html or "") in ours:
+            t.page_w_mm, t.page_h_mm = LABEL_MM
+            added = True
         old_new = upgrades.get(((t.name or "").lower(), t.doc_type))
         if old_new and (t.body_html or "") in old_new[0]:
             t.body_html = old_new[1]
@@ -529,11 +546,13 @@ async def _ensure_defaults(db: AsyncSession, org_id: str):
         added = True
     if "price tag" not in existing:
         db.add(DocumentTemplate(org_id=org_id, name="Price tag", doc_type="label",
-                                body_html=DEFAULT_PRICETAG_HTML, page_size="label"))
+                                body_html=DEFAULT_PRICETAG_HTML, page_size="label",
+                                page_w_mm=LABEL_MM[0], page_h_mm=LABEL_MM[1]))
         added = True
     for name, body in (("Bin label", DEFAULT_BIN_LABEL_HTML), ("Serial label", DEFAULT_SERIAL_LABEL_HTML)):
         if name.lower() not in existing:      # ii144c
-            db.add(DocumentTemplate(org_id=org_id, name=name, doc_type="label", body_html=body, page_size="label"))
+            db.add(DocumentTemplate(org_id=org_id, name=name, doc_type="label", body_html=body, page_size="label",
+                                    page_w_mm=LABEL_MM[0], page_h_mm=LABEL_MM[1]))
             added = True
     if "sales receipt" not in existing:   # the POS receipt; prints by itself only once switched on
         db.add(DocumentTemplate(org_id=org_id, name="Sales receipt", doc_type="receipt",
@@ -2380,6 +2399,11 @@ async def render_asset_labels(
         raise HTTPException(404, "No matching assets")
     copies = max(1, min(int(data.copies or 1), 500))
     tiles = []
+    from backend.db import asset_numbers
+    for a in assets:
+        if not (a.serial or a.imei or a.vin or a.hin):      # an old item: its label must scan too
+            await asset_numbers.ensure_number(db, a)
+    await db.commit()
     for a in assets:
         varmap = await _resolve_asset(db, org, a)
         body = _render(tpl.body_html, varmap, [])
@@ -2489,6 +2513,8 @@ async def render_serial_labels(
     for unit, part in rows:
         try:
             value = barcode_types.normalize(data.barcode_type, unit.serial_number)
+            if data.barcode_type in ("ean13", "ean8", "upca", "upce", "itf14") and value != unit.serial_number.strip():
+                raise ValueError("this type adds a check digit, so it would scan as another number")
             bc = barcode_svg(value, data.barcode_type)
         except ValueError as e:
             bad.append(f"{unit.serial_number} ({e})")
@@ -2949,9 +2975,11 @@ async def order_by_barcode(
     current: Employee = Depends(get_current_employee),
 ):
     """Scanner search: resolve a barcode (or order number) to an order id."""
+    from backend.services import scoping
     o = (await db.execute(select(Order).where(
-        Order.org_id == current.org_id,
-        (Order.barcode == code) | (Order.order_number == code)))).scalar_one_or_none()
+        Order.org_id == current.org_id, *scoping.order_conds(await scoping.scope_for(db, current)),
+        Order.barcode.in_({code, code.upper()}) | Order.order_number.in_({code, code.upper()}))
+        .order_by(Order.order_number.in_({code, code.upper()}).desc()))).scalars().first()
     if not o:
         raise HTTPException(404, "No order for that code")
     return {"id": o.id, "order_number": o.order_number, "status": o.status}

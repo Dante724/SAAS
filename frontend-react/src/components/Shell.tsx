@@ -731,9 +731,9 @@ function ScanBox() {
     setMsg(null);
     try {
       const r = await api.post<any>("/scan/resolve", { code });
-      if (r?.matched) { setVal(""); setOpen(false); nav(r.open_order ? `/orders?open=${r.open_order.id}` : `${r.route}?open=${r.id}`); }
-      else setMsg("No match");
-    } catch { setMsg("Scan failed"); }
+      if (r?.matched) { setVal(""); setOpen(false); nav(r.open_order ? `/orders?open=${r.open_order.id}` : `${r.route}${r.route.includes("?") ? "&" : "?"}open=${r.id}`); }
+      else setMsg(r?.message || "No match. Try the ⌘K search.");
+    } catch { setMsg("Scan failed. Try the ⌘K search."); }
   }
   return (
     <div className="relative">
@@ -745,8 +745,8 @@ function ScanBox() {
           <input ref={ref} value={val} onChange={(e) => { setVal(e.target.value); setMsg(null); }}
             onKeyDown={(e) => { if (e.key === "Enter") submit(); if (e.key === "Escape") setOpen(false); }}
             placeholder="WO-00042, IMEI, SKU…" className="glass-input rounded-lg px-3 py-2 text-sm w-full font-mono" />
-          {msg && <div className="text-xs text-rose-600 mt-1.5">{msg} — try the ⌘K search.</div>}
-          <div className="text-xs text-ink-tertiary mt-1.5">Jumps to the work order, product, or asset.</div>
+          {msg && <div className="text-xs text-rose-600 mt-1.5">{msg}</div>}
+          <div className="text-xs text-ink-tertiary mt-1.5">Jumps to the work order, product, item or bin.</div>
         </div>
       )}
     </div>

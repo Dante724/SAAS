@@ -8,11 +8,12 @@
 
 export type ScanResolve =
   | { matched: true; type: "order" | "product" | "asset"; id: string; label?: string; route?: string; is_estimate?: boolean; open_order?: { id: string; label?: string } | null }
-  | { matched: false; code?: string };
+  | { matched: true; type: "bin"; id: string; label?: string; route?: string }
+  | { matched: false; code?: string; message?: string };
 
 export type ScanTarget =
   | { kind: "job" | "part" | "asset"; path: string; label?: string }
-  | { kind: "none"; code: string };
+  | { kind: "none"; code: string; message?: string };
 
 /** Clean up what the camera or a keyboard-wedge scanner produced. */
 export function normalizeCode(raw: string): string {
@@ -35,7 +36,9 @@ export function directTarget(code: string): ScanTarget | null {
 
 /** Turn the server's resolve answer into a Go route. */
 export function targetFor(res: ScanResolve, code: string): ScanTarget {
-  if (!res || !res.matched) return { kind: "none", code };
+  if (!res || !res.matched) return { kind: "none", code, message: res?.message };
+  // Go has no bin page
+  if (res.type === "bin") return { kind: "none", code, message: `That is bin ${res.label || code}. Open it in Tekly on a computer.` };
   const id = encodeURIComponent(res.id);
   if (res.type === "order") return { kind: "job", path: `/job/${id}`, label: res.label };
   if (res.type === "product") return { kind: "part", path: `/part/${id}`, label: res.label };

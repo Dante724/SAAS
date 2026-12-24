@@ -406,6 +406,8 @@ async def scan_adjust(
             serials, qty = [unit.serial_number], 1.0
     if not part:
         raise HTTPException(404, "No part matches that code")
+    if not part.active and (data.movement_type == "receive" or qty > 0 and data.movement_type == "adjust"):
+        raise HTTPException(409, f"{part.name} is archived. Restore it before adding stock.")
     out = await adjust_stock(part.id, StockAdjust(
         location_id=data.location_id, qty=qty,
         movement_type=data.movement_type, note=data.note, serials=serials), db, current)

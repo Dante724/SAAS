@@ -65,4 +65,8 @@ describe("routeScan", () => {
   it("reports an unknown code", async () => {
     expect(await routeScan("ZZZ", async () => ({ matched: false, code: "ZZZ" }))).toEqual({ kind: "none", code: "ZZZ" });
   });
+  it("says what a bin label is, and passes on why a job can't be opened", async () => {
+    expect((await routeScan("BIN-1", async () => ({ matched: true, type: "bin", id: "b1", label: "Shelf A" })) as any).message).toContain("bin Shelf A");
+    expect(await routeScan("WO-9", async () => ({ matched: false, code: "WO-9", message: "Outside your access" }))).toEqual({ kind: "none", code: "WO-9", message: "Outside your access" });
+  });
 });

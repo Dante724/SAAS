@@ -8,7 +8,7 @@ import { Card, GoButton, Page, goField } from "../components/ui";
 import { routeScan, type ScanResolve } from "../lib/scanRoute";
 import { cameraSupported, haptic, startScanner, type Stop } from "../lib/scanner";
 
-type State = { kind: "idle" } | { kind: "camera" } | { kind: "looking"; code: string } | { kind: "miss"; code: string } | { kind: "error"; message: string };
+type State = { kind: "idle" } | { kind: "camera" } | { kind: "looking"; code: string } | { kind: "miss"; code: string; message?: string } | { kind: "error"; message: string };
 
 export default function Scan() {
   const nav = useNavigate();
@@ -21,7 +21,7 @@ export default function Scan() {
     setState({ kind: "looking", code: raw.trim() });
     try {
       const t = await routeScan(raw, (code) => api.post<ScanResolve>("/scan/resolve", { code }));
-      if (t.kind === "none") { setState({ kind: "miss", code: t.code }); return; }
+      if (t.kind === "none") { setState({ kind: "miss", code: t.code, message: t.message }); return; }
       haptic();
       nav(t.path);
     } catch (e: any) {
@@ -83,8 +83,8 @@ export default function Scan() {
         <Card className="mt-4 p-4 flex gap-3 items-start">
           <SearchX size={16} className="mt-1 shrink-0 text-amber-700" aria-hidden="true" />
           <div className="min-w-0">
-            <p className="font-semibold text-ink-primary">No match</p>
-            <p className="text-go-sub text-ink-secondary break-all">Nothing in this shop uses <span className="font-mono">{state.code}</span>. Check the label, or type the order number.</p>
+            <p className="font-semibold text-ink-primary">{state.message || "No match"}</p>
+            {!state.message && <p className="text-go-sub text-ink-secondary break-all">Nothing in this shop uses <span className="font-mono">{state.code}</span>. Check the label, or type the order number.</p>}
           </div>
         </Card>
       )}

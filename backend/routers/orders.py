@@ -5051,10 +5051,15 @@ async def set_order_code(
         raise HTTPException(404, "Order not found")
     await _guard_order_access(db, current, order)   # SEC-06: a job the caller may act on,
     await _guard_editable(db, order, current)          # and one still open to edits
-    want = (data.barcode or "").strip()[:100]
+    want = (data.barcode or "").strip().upper()     # a scan is looked up in capitals
     if not want:
         order.barcode = await unique_order_code(db)   # never leave a WO codeless
     else:
+        if len(want) > 40 or not (want.isascii() and want.isprintable()):
+            raise HTTPException(422, "Use up to 40 plain letters, digits and symbols, so the code can be scanned")
+        if (await db.execute(select(Order.id).where(Order.org_id == current.org_id, Order.order_number == want,
+                                                    Order.id != order.id))).first():
+            raise HTTPException(409, "That is another work order's number")
         # skip_tenant_filter: barcodes are unique across every shop (uq_orders_barcode); only the
         # fact of a clash is read, never the other order.
         clash = (await db.execute(select(Order.id).where(

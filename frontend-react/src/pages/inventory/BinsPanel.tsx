@@ -20,7 +20,7 @@ type Content = { part_id: string; name: string; sku?: string | null; qty: number
 
 /* ii144c — bins: add, rename, a default bin per warehouse, labels in any barcode type, scan a bin to
    open it, see what it holds and move stock to another bin. */
-export default function BinsPanel() {
+export default function BinsPanel({ scanned }: { scanned?: string | null } = {}) {
   const [bins, setBins] = useState<Bin[] | null>(null);
   const [locations, setLocations] = useState<{ id: string; name: string }[]>([]);
   const [nf, setNf] = useState({ location_id: "", name: "", zone: "", shelf: "", is_default: false });
@@ -36,6 +36,7 @@ export default function BinsPanel() {
   const load = () => api.get<any>("/bins").then((r) => setBins(r.items || [])).catch(() => setBins([]));
   useEffect(() => { load(); api.get<any>("/staff/locations").then((r) => { const it = r.items || r || []; setLocations(it); setNf((s) => ({ ...s, location_id: it[0]?.id || "" })); }).catch(loadFailed("locations")); }, []);
   const loadContents = (id: string) => { setContents(null); api.get<any>(`/bins/${id}/contents`).then((r) => setContents(r.items || [])).catch(() => setContents([])); };
+  useEffect(() => { if (scanned) { setQ(""); setOpen(scanned); loadContents(scanned); } }, [scanned]);
   function toggleOpen(id: string) { if (open === id) { setOpen(null); return; } setOpen(id); loadContents(id); }
 
   async function add() {

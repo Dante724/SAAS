@@ -26,7 +26,10 @@ def _job_link_id(code: str):
     """The job id in a Tekly Go job link (the pilot's QR labels) or a web "/orders?open=<id>" link."""
     if not re.match(r"^(https?://|/)", code, re.I):
         return None
-    u = urlparse(code)
+    try:
+        u = urlparse(code)
+    except ValueError:      # "http://[": not a link after all
+        return None
     m = _GO_JOB_RE.match(u.path)
     if m:
         return m.group(1)
@@ -58,36 +61,63 @@ async def resolve(data: ScanIn, db: AsyncSession = Depends(get_db),
     return res
 
 
-async def _open_order(db: AsyncSession, current: Employee, asset_id: str):
+async def _open_order(db: AsyncSession, org: str, scope, asset_id: str):
     """The one open work order an item is in for, so scanning its sticker opens the job. None when it
     has no open job or several (its own page lists them), or the job is outside the person's role."""
     from backend.models import OrderItem, OrderStatus
     from backend.services import scoping
-    jobs = (await db.execute(select(Order).where(
-        Order.org_id == current.org_id, Order.is_estimate.isnot(True), Order.archived.isnot(True),
+    statuses = (await db.execute(select(OrderStatus.key, OrderStatus.status_group, OrderStatus.is_terminal).where(
+        OrderStatus.org_id == org, OrderStatus.is_estimate.isnot(True)))).all()
+    closed = [k for k, group, terminal in statuses if group == "closed" or terminal]
+    known = [k for k, *_ in statuses]
+    live = (await db.execute(select(Order.id, Order.order_number).where(
+        Order.org_id == org, Order.is_estimate.isnot(True), Order.archived.isnot(True),
         or_(Order.device_id == asset_id, Order.id.in_(select(OrderItem.order_id).where(
-            OrderItem.org_id == current.org_id, OrderItem.asset_id == asset_id))),
-        *scoping.order_conds(await scoping.scope_for(db, current))))).scalars().all()
-    if not jobs:
-        return None
-    closed = {s.key: s.status_group == "closed" or bool(s.is_terminal) for s in (await db.execute(select(
-        OrderStatus).where(OrderStatus.org_id == current.org_id, OrderStatus.is_estimate.isnot(True)))).scalars()}
-    live = [o for o in jobs if not closed.get(o.status, bool(o.closed_at))]
+            OrderItem.org_id == org, OrderItem.asset_id == asset_id))),
+        Order.status.notin_(closed), or_(Order.status.in_(known), Order.closed_at.is_(None)),
+        *scoping.order_conds(scope)).limit(2))).all()
     return {"id": live[0].id, "label": live[0].order_number} if len(live) == 1 else None
 
 
+async def _item(db: AsyncSession, org: str, code: str, serial: str | None):
+    """The item a number belongs to: (item, None), or (None, item) when it was turned into a product.
+    The register (db/asset_numbers.py) decides; the columns only find older items that share a number."""
+    from backend.db import asset_numbers
+    from backend.services import identifiers as _ids
+    found = []
+    for text in (code, serial):
+        if not text or not _ids.number_key(text):      # "N/A", "000": nobody's number
+            continue
+        found += await asset_numbers.find(db, org, text)
+        conds = [col == v for kind, col in (("serial", Device.serial), ("imei", Device.imei), ("vin", Device.vin),
+                                            ("hin", Device.hin))
+                 if not (kind == "imei" and any(c.isalpha() for c in text)) and (v := _ids.normalize(kind, text))]
+        if conds:
+            found += (await db.execute(select(Device).where(Device.org_id == org, or_(*conds))
+                                       .order_by(Device.created_at, Device.id))).scalars().all()
+    return (next((d for d in found if d.converted_to_part_id is None), None),
+            next((d for d in found if d.converted_to_part_id), None))
+
+
 async def _resolve(db: AsyncSession, current: Employee, code: str, serial: str | None = None):
+    from backend.services import scoping
+    from backend.services.auth import has_perm
     up = code.upper()
     org = current.org_id
+    scope = await scoping.scope_for(db, current)
+
+    def _order_hit(o, by):
+        # someone else's job: say so, but not which
+        if not scoping.order_visible(scope, o):
+            return {"matched": False, "code": code, "message": scoping.OUT_OF_SCOPE_ORDER}, by
+        return {"matched": True, "type": "order", "id": o.id, "route": "/orders",
+                "label": o.order_number, "is_estimate": bool(o.is_estimate)}, by
 
     # a Tekly Go job link (the pilot's QR labels) or a web-app "/orders?open=<id>" link
     jid = _job_link_id(code)
     if jid:
         o = (await db.execute(select(Order).where(Order.org_id == org, Order.id == jid))).scalars().first()
-        if o:
-            return {"matched": True, "type": "order", "id": o.id, "route": "/orders",
-                    "label": o.order_number, "is_estimate": bool(o.is_estimate)}, "link"
-        return {"matched": False, "code": code}, "link"
+        return _order_hit(o, "link") if o else ({"matched": False, "code": code}, "link")
 
     # 0) a customer ticket's tracking-link QR (".../track/<token>") — the public page QR
     m = _TRACK_RE.search(code)
@@ -95,42 +125,49 @@ async def _resolve(db: AsyncSession, current: Employee, code: str, serial: str |
         o = (await db.execute(select(Order).where(
             Order.org_id == org, Order.public_token == m.group(1)))).scalars().first()
         if o:
-            return {"matched": True, "type": "order", "id": o.id, "route": "/orders",
-                    "label": o.order_number, "is_estimate": bool(o.is_estimate)}, "track"
+            return _order_hit(o, "track")
 
-    # 1) work order — barcode is stored upper-cased; order_number as printed, or typed in small letters
+    # 1) work order — its number as printed or typed in small letters, then its barcode (capitals)
     o = (await db.execute(select(Order).where(
-        Order.org_id == org, or_(Order.barcode == up, Order.order_number.in_({code, up}))))).scalars().first()
+        Order.org_id == org, or_(Order.order_number.in_({code, up}), Order.barcode.in_({code, up})))
+        .order_by(Order.order_number.in_({code, up}).desc()))).scalars().first()
     if o:
-        return {"matched": True, "type": "order", "id": o.id, "route": "/orders",
-                "label": o.order_number, "is_estimate": bool(o.is_estimate)}, "wo"
+        return _order_hit(o, "wo")
 
     # 2) ii144c: a bin label — screens that count, move or receive stock use it to set which bin the
     #    next scans mean; elsewhere it opens the bin. A typed bin name is tried after products.
     from backend.routers.bins import find_by_code
+    role = await scoping.role_for(db, current)
 
     def _bin_hit(b):
+        if not scoping.may_use_warehouse(role, b.location_id):
+            return {"matched": False, "code": code, "message": "Your role doesn't include that bin's warehouse."}, "bin"
         return {"matched": True, "type": "bin", "id": b.id, "route": "/inventory?tab=bins", "label": b.name,
                 "location_id": b.location_id, "warehouse_id": b.warehouse_id, "barcode": b.barcode}, "bin"
     b = await find_by_code(db, org, code, names=False)
     if b:
         return _bin_hit(b)
 
-    # 3) product/part — sku / barcode / internal code
+    # 3) product/part — sku / barcode / internal code / maker's number (labels can print any of them).
+    #    An item that is in for repair comes before a product with its number: a unit converted to a
+    #    product gives the product its serial as SKU, and may come back later as a customer's item.
     from backend.services import product_codes
     p = (await db.execute(select(Part).where(
-        Part.org_id == org, product_codes.matches_code(org, code)))).scalars().first()   # ii144a: extra barcodes too
-    if p:
+        Part.org_id == org, product_codes.matches_code(org, code, include_mpn=True))
+        .order_by(Part.active.desc()))).scalars().first()   # ii144a: extra barcodes too
+    d, converted = await _item(db, org, code, serial)
+    job = await _open_order(db, org, scope, d.id) if d else None
+    if p and not (d and (job or not p.active)):
         return {"matched": True, "type": "product", "id": p.id, "route": "/inventory", "label": p.name}, "part"
 
-    b = await find_by_code(db, org, code)
+    b = None if d else await find_by_code(db, org, code)
     if b:
         return _bin_hit(b)
 
     # 3b) a serialized unit in stock (an IMEI / serial on the shelf) — the till already finds these
     from backend.models import SerializedItem
     from backend.services.serial_intake import matches as _sn_matches
-    si = (await db.execute(select(SerializedItem).where(
+    si = None if job else (await db.execute(select(SerializedItem).where(
         SerializedItem.org_id == org, SerializedItem.status.notin_(("sold", "written_off", "converted_to_asset")),
         or_(*[_sn_matches(SerializedItem.serial_number, t) for t in {serial, code} if t])))).scalars().first()
     if si:
@@ -139,20 +176,17 @@ async def _resolve(db: AsyncSession, current: Employee, code: str, serial: str |
             return {"matched": True, "type": "product", "id": p.id, "route": "/inventory", "label": p.name,
                     "serial_id": si.id, "serial": si.serial_number, "serial_status": si.status}, "part"
 
-    # 4) asset — serial / imei / vin(upper) / hin(upper)
-    from backend.services import identifiers as _ids
-    conds = [col == v for col, v in ((Device.serial, _ids.normalize("serial", code)),
-                                      (Device.imei, _ids.normalize("imei", code)),
-                                      (Device.vin, _ids.normalize("vin", code)),
-                                      (Device.hin, _ids.normalize("hin", code))) if v]
-    d = (await db.execute(select(Device).where(Device.org_id == org, or_(*conds)))).scalars().first()
-    if not d:      # a number it used to have: an old sticker still opens the item
-        from backend.db import asset_numbers
-        d = next(iter(await asset_numbers.find(db, org, code)), None)
+    # 4) asset — any number it has, or had (an old sticker still opens the item)
     if d:
+        if not (await has_perm(db, current, "can_view_asset_info") or await has_perm(db, current, "can_create_tickets")):
+            return {"matched": False, "code": code, "message": "Your role can't look up items. Ask the owner to widen it."}, "asset"
         label = " ".join(x for x in [d.brand, d.model] if x) or (d.serial or d.imei or "Asset")
         return {"matched": True, "type": "asset", "id": d.id, "route": "/assets", "label": label,
-                "open_order": await _open_order(db, current, d.id)}, "asset"
+                "open_order": job}, "asset"
+    if converted:      # it's a product now
+        p = (await db.execute(select(Part).where(Part.id == converted.converted_to_part_id, Part.org_id == org))).scalars().first()
+        if p:
+            return {"matched": True, "type": "product", "id": p.id, "route": "/inventory", "label": p.name}, "part"
 
     # 5) a unit that has left the shop (sold, written off): the product, saying so. Scanning a sold
     #    phone found nothing (QA wave 3); its history is what the desk wants for a warranty claim.

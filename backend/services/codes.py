@@ -2,7 +2,7 @@
 
 - EAN-13 / UPC-A (retail GTINs) with check-digit validation; a 12/11-digit body gets its
   check digit appended, a full-length one must carry the right digit.
-- Code128 (subset B, auto-C for long digit runs) drawn as vector bars so it stays
+- Code128 (subset B, switching to C for digit runs) drawn as vector bars so it stays
   scannable at any print resolution — no raster, no external service.
 - QR via `segno` (pure-python, zero runtime deps). If segno is unavailable the QR
   helper falls back to a Code128 barcode of the same data so documents never break.
@@ -38,43 +38,46 @@ _STOP = 106
 
 
 def _code128_values(data: str):
-    """Encode `data` into Code128 symbol values with auto B/C switching."""
-    vals = []
-    # Start in C if the whole string is an even-length run of >=4 digits, else B.
-    i = 0
-    n = len(data)
-
-    def digit_run(pos):
-        j = pos
-        while j < n and data[j].isdigit():
+    """Encode `data` into Code128 symbol values: set B, with set C (two digits per symbol) for digit
+    runs. Always starts in B: the browser reader (zxing-js) takes a start-C for a start-B when
+    something dark lies left of the label, and then can't read an all-digit job code at all.
+    Raises ValueError for text Code128 can't hold, rather than printing a different code."""
+    if not all(32 <= ord(ch) <= 126 for ch in data):
+        raise ValueError("Code 128 holds plain English letters, digits and symbols only")
+    vals, i, n = [_START_B], 0, len(data)
+    while i < n:
+        j = i
+        while j < n and data[j] in "0123456789":
             j += 1
-        return j - pos
-
-    use_c = digit_run(0) >= 4 and digit_run(0) % 2 == 0 and digit_run(0) == n
-    if use_c:
-        vals.append(_START_C)
-        while i < n:
-            vals.append(int(data[i:i + 2]))
-            i += 2
-    else:
-        vals.append(_START_B)
-        for ch in data:
-            o = ord(ch)
-            # Code128B covers ASCII 32..126 -> value = ord-32
-            vals.append((o - 32) if 32 <= o <= 126 else (ord("?") - 32))
+        run = j - i
+        if run >= 6 or (run >= 4 and j == n):       # shorter runs gain nothing from switching
+            if run % 2:
+                vals.append(ord(data[i]) - 32)
+                i += 1
+            vals.append(99)                          # to set C
+            while i < j:
+                vals.append(int(data[i:i + 2]))
+                i += 2
+            if j < n:
+                vals.append(100)                     # back to set B
+        else:
+            j = max(j, i + 1)
+            vals += [ord(ch) - 32 for ch in data[i:j]]
+            i = j
     # checksum: start value + sum(pos*value), mod 103
-    checksum = vals[0]
-    for pos, v in enumerate(vals[1:], start=1):
-        checksum += pos * v
-    vals.append(checksum % 103)
+    vals.append((vals[0] + sum(pos * v for pos, v in enumerate(vals[1:], start=1))) % 103)
     vals.append(_STOP)
     return vals
 
 
 def code128_svg(data: str, height: int = 48, module: int = 2, quiet: int = 10) -> str:
-    """Render `data` as a Code128 barcode SVG (with human-readable caption)."""
+    """Render `data` as a Code128 barcode SVG (with human-readable caption). Text a line barcode
+    can't hold (é, Ж, 中) is drawn as a QR code, which can: what prints always scans as itself."""
     data = str(data or "").strip() or "0"
-    values = _code128_values(data)
+    try:
+        values = _code128_values(data)
+    except ValueError:
+        return qr_svg(data)
     x = quiet
     rects = []
     for v in values:
@@ -100,10 +103,14 @@ def qr_svg(data: str, module: int = 3, quiet: int = 2) -> str:
     data = str(data or "").strip() or "0"
     try:
         import segno
-    except Exception:
-        return code128_svg(data)
+    except ImportError:
+        return code128_svg(data) if data.isascii() else ""
     # never a Micro QR (segno's choice for short text): phone cameras and browsers can't read those
-    matrix = [list(row) for row in segno.make(data, error="m", micro=False).matrix]
+    enc = None if data.isascii() else "utf-8"      # segno's own pick (Latin-1, Shift-JIS) reads back wrong
+    code = segno.make(data, error="m", micro=False, encoding=enc)
+    if code.version == 1:      # the smallest QR has no alignment square, so a tilted phone can't read it
+        code = segno.make(data, error="m", version=2, encoding=enc)
+    matrix = [list(row) for row in code.matrix]
     size = len(matrix)
     dim = (size + quiet * 2) * module
     rects = []
@@ -146,7 +153,7 @@ def normalize_gtin(value: str, kind: str) -> str:
     n = _GTIN_LEN[kind]
     name = "EAN-13" if kind == "ean13" else "UPC-A"
     v = str(value or "").strip().replace(" ", "").replace("-", "")
-    if not v.isdigit():
+    if not (v.isascii() and v.isdigit()):
         raise ValueError(f"{name} needs digits only")
     if len(v) == n - 1:
         return v + gtin_check_digit(v)

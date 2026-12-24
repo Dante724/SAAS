@@ -11,13 +11,14 @@ def test_code128_pattern_table_is_valid():
 
 def test_code128_checksum_and_start_selection():
     # alphanumeric -> Start B, checksum mod 103 correct, round-trips
-    vals = _code128_values("WO-1234")
+    vals = _code128_values("WO-123")
     assert vals[0] == 104 and vals[-1] == 106
     cs = vals[0] + sum(i * v for i, v in enumerate(vals[1:-2], start=1))
     assert cs % 103 == vals[-2]
-    assert "".join(chr(v + 32) for v in vals[1:-2]) == "WO-1234"
-    # long even digit run -> Start C
-    assert _code128_values("0012345678")[0] == 105
+    assert "".join(chr(v + 32) for v in vals[1:-2]) == "WO-123"
+    # digits go two to a symbol in set C, but the code still starts in B (readers miss a start C)
+    assert _code128_values("0012345678")[:7] == [104, 99, 0, 12, 34, 56, 78]
+    assert _code128_values("7123456")[:5] == [104, 23, 99, 12, 34]
 
 
 def test_code128_svg_shape():
