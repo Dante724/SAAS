@@ -29,6 +29,7 @@ from backend.models import (
     Part,
     SerializedItem,
 )
+from backend.services.wording import humanize
 
 OPEN_UNIT_STATUSES = ("allocated_to_order",)
 
@@ -97,7 +98,7 @@ async def product_to_asset(db: AsyncSession, org_id: str, employee_id: str, *,
     if unit.converted_asset_id:
         raise HTTPException(409, "This unit has already been converted to an asset")
     if unit.status in ("sold", "written_off"):
-        raise HTTPException(409, f"This unit is {unit.status} and can't be converted")
+        raise HTTPException(409, f"This unit is {humanize(unit.status)} and can't be converted")
     if await _is_on_open_order(db, org_id, unit):
         raise HTTPException(
             409, "This product is on an open work order. Close the order or remove the "

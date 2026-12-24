@@ -113,7 +113,7 @@ async def post_transaction(db, org_id, account_id, txn_type, amount, *,
     acc = (await db.execute(select(Account).where(
         Account.id == account_id, Account.org_id == org_id))).scalar_one_or_none() if account_id else None
     if acc is None:
-        raise HTTPException(404, "Account not found")
+        raise HTTPException(404, "Cashbox not found")
     # Audit SEC-02 / FIN-05: a role limited to some cashboxes can't move money in any other.
     scoping.assert_account_allowed(db, acc.id)
     txn = Transaction(
@@ -323,7 +323,7 @@ async def update_account(
 ):
     a = (await db.execute(select(Account).where(Account.id == account_id, Account.org_id == current.org_id))).scalar_one_or_none()
     if not a:
-        raise HTTPException(404, "Account not found")
+        raise HTTPException(404, "Cashbox not found")
     scoping.assert_account_allowed(db, a.id)
     if not data.name.strip():
         raise HTTPException(400, "Name is required")
@@ -345,7 +345,7 @@ async def delete_account(
     a = (await db.execute(select(Account).where(Account.id == account_id, Account.org_id == current.org_id)
                           .with_for_update())).scalar_one_or_none()
     if not a:
-        raise HTTPException(404, "Account not found")
+        raise HTTPException(404, "Cashbox not found")
     scoping.assert_account_allowed(db, a.id)
     # Audit FIN-10: a deactivated account drops out of Total money and every cashbox list, so
     # money still in it vanished from the reports. Move it out first (a transfer), then close it.
@@ -896,7 +896,7 @@ async def _transfer(data: TransferIn, db: AsyncSession, current: Employee):
     to = (await db.execute(select(Account).where(
         Account.id == data.to_account_id, Account.org_id == current.org_id))).scalar_one_or_none()
     if not frm or not to:
-        raise HTTPException(404, "Account not found")
+        raise HTTPException(404, "Cashbox not found")
     assert_account_action(frm, "transfer_out")
     assert_account_action(to, "transfer_in")
 
@@ -1204,10 +1204,10 @@ async def _pay_order(order_id: str, data: OrderPaymentIn, db: AsyncSession, curr
 
     # cash/cashless/card -> must hit an account
     if not data.account_id:
-        raise HTTPException(400, "Select a cashbox/account")
+        raise HTTPException(400, "Select a cashbox")
     acc = (await db.execute(select(Account).where(Account.id == data.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
     if not acc:
-        raise HTTPException(404, "Account not found")
+        raise HTTPException(404, "Cashbox not found")
     scoping.assert_account_allowed(db, acc.id)
     if not keyed:
         from backend.services.invoice_money import lock_order
@@ -1284,7 +1284,7 @@ async def _prepay_order(order_id: str, data: PrepayIn, db: AsyncSession, current
         raise HTTPException(400, "Amount must be positive")
     acc = (await db.execute(select(Account).where(Account.id == data.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
     if not acc:
-        raise HTTPException(404, "Account not found")
+        raise HTTPException(404, "Cashbox not found")
     scoping.assert_account_allowed(db, acc.id)
     if not keyed:
         await _refuse_double_click(db, current.org_id, o.id, acc.id, data.amount)
@@ -1360,7 +1360,7 @@ async def _refund_overpayment(order_id: str, data: PrepayIn, db: AsyncSession, c
     await db.refresh(o)
     acc = (await db.execute(select(Account).where(Account.id == data.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
     if not acc:
-        raise HTTPException(404, "Account not found")
+        raise HTTPException(404, "Cashbox not found")
     scoping.assert_account_allowed(db, acc.id)
     # Only money actually received beyond the total, or a deposit still held on an open job, can go
     # back out here — this endpoint used to pay any amount (or a negative one) out of the till.

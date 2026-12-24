@@ -1,7 +1,7 @@
 """Marketing source (P3-06): see and correct where a customer came from.
 
 The values are recorded automatically (services/marketing_source); this router is how staff
-correct them. A correction needs the "Create tickets" right and is written to the activity log.
+correct them. A correction needs the "Create work orders" right and is written to the activity log.
 """
 from typing import Optional
 
@@ -58,7 +58,7 @@ async def get_source(entity: str, record_id: str, db: AsyncSession = Depends(get
 async def correct_source(entity: str, record_id: str, data: CorrectionIn,
                          db: AsyncSession = Depends(get_db),
                          current: Employee = Depends(get_current_employee)):
-    """Change the recorded source: a correction, needs "Create tickets" and is logged with before
+    """Change the recorded source: a correction, needs "Create work orders" and is logged with before
     and after. A client's FIRST source is simply recorded with the client-edit right, as on the
     client form (routers/clients._set_source), so a required Lead source never blocks a save."""
     target = await _record(db, current, entity, record_id)

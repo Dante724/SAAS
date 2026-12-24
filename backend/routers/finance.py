@@ -787,12 +787,12 @@ async def _record_payment(invoice_id: str, data: "PaymentIn", db: AsyncSession, 
     # payment with no account wrote no till leg, so the invoice showed paid while no drawer or cash
     # report ever saw the money. Only a payment from client balance moves no money.
     if data.method != "balance" and not data.account_id:
-        raise HTTPException(400, "Select the cashbox/account the money goes into")
+        raise HTTPException(400, "Select the cashbox the money goes into")
     if data.account_id:
         acc = (await db.execute(select(Account).where(
             Account.id == data.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
         if not acc:
-            raise HTTPException(404, "Account not found")
+            raise HTTPException(404, "Cashbox not found")
         from backend.services import scoping
         scoping.assert_account_allowed(db, acc.id)
     # B10: cash taken against an invoice belongs to the open drawer shift, like order payments,

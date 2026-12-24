@@ -890,7 +890,8 @@ async def evaluate_appointment(db: AsyncSession, *, org_id: str, appointment_id:
         elif event == "status_changed" and b.status == "no_show":
             subject, body = "Missed appointment", f"We missed you at your {when} appointment — get in touch to rebook."
         elif event == "status_changed":
-            subject, body = "Appointment update", f"Update on your {when} appointment: {b.status}."
+            from backend.services.wording import humanize
+            subject, body = "Appointment update", f"Your {when} appointment is now {humanize(b.status)}."
         else:
             subject, body = "Your appointment", f"Your appointment is booked for {when}."
         send_at = now + timedelta(minutes=rule.delay_min or 0)
@@ -1027,6 +1028,7 @@ async def notify_staff_order(db: AsyncSession, *, org_id: str, order_id: str, ev
         .scalars().all()) if people else set()
 
     sent = 0
+    status_name = None                 # the shop's name for the new status, looked up once
     for rule in rules:
         if rule.record_type and getattr(order, "record_type", "work_order") != rule.record_type:
             continue
@@ -1037,8 +1039,12 @@ async def notify_staff_order(db: AsyncSession, *, org_id: str, order_id: str, ev
         targets = set(active)              # assignee + manager, not whoever made the change
         if not targets:
             continue
+        if status_key and status_name is None:
+            from backend.services.wording import order_status_name
+            status_name = await order_status_name(db, org_id, order.status,
+                                                  "estimate" if order.is_estimate else "work_order")
         subject = f"{order.order_number}: {event.replace('_', ' ')}"
-        body = (f"Work order {order.order_number} is now {order.status}."
+        body = (f"Work order {order.order_number} is now {status_name}."
                 if status_key else f"Work order {order.order_number}: {event.replace('_', ' ')}.")
         for emp_id in targets:
             if rule.channel in ("push", "in_app"):

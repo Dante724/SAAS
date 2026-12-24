@@ -150,7 +150,8 @@ async def next_number(
         # Skip numbers already taken (legacy count-based invoices, a sequence reset in Settings).
         if not await _number_taken(db, org_id, doc_type, number):
             return number
-    raise RuntimeError(f"Could not find a free {doc_type} number — check the numbering settings")
+    from backend.services.wording import doc_name
+    raise RuntimeError(f"Could not find a free {doc_name(doc_type)} number — check the numbering settings")
 
 
 async def _number_taken(db: AsyncSession, org_id: str, doc_type: str, number: str) -> bool:

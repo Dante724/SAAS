@@ -53,7 +53,7 @@ def _tier(points: float) -> str:
 
 async def _editable_order(db, current, order_id) -> Order:
     """The job a discount goes on, locked, and only while it can still be edited: a closed job
-    takes no new discount lines without "Edit the closed ticket", a locked status none at all
+    takes no new discount lines without "Edit closed work orders", a locked status none at all
     (audit Q20 — these three paths skipped the guard every line edit has)."""
     from backend.routers.orders import _guard_editable, _guard_order_access
     order = await _order_or_404(db, current.org_id, order_id, lock=True)

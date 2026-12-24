@@ -34,7 +34,7 @@ async def test_asset_one_open_ticket(client, tenant):
     await client.put("/api/staff/company", json={"asset_one_open_ticket": True}, headers=tenant)
     o3 = await client.post("/api/orders", json={"location_id": loc, "client_id": cid,
                                                 "complaint": "third", "device_id": dev_id}, headers=tenant)
-    assert o3.status_code == 409 and "open ticket" in o3.json()["detail"]
+    assert o3.status_code == 409 and "open work order" in o3.json()["detail"]
 
 
 # ── Item 2: role location scope ──────────────────────────────────────────────
