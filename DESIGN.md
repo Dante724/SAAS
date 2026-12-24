@@ -1,64 +1,139 @@
 ---
 name: Tekly
-source: frontend/static/css/design.css (single source of truth, light + dark)
+product: Repair-shop software for 1–10 person shops (staff app, Tekly Go, customer pages)
+mode: operate            # a work tool: dense, calm, the interface disappears into the task
+source_of_truth:
+  tokens: frontend-react/theme.tokens.js
+  tailwind: frontend-react/tailwind.config.js
 colors:
-  primary: "#4f8ef7"        # --blue
-  primary_dark: "#1d4ed8"   # --blue-dark
-  gradient_partner: "#9b7bf4"  # --purple (used sparingly, brand accent only)
-  success: "#3dca7a"        # --green
-  warning: "#f5a623"        # --amber
-  danger: "#f2645a"         # --red
-  teal: "#2cd4c0"           # --teal
-  text: ["#14213f", "#435577", "#6c7a99", "#9aa7c4"]   # --tx-1..4
-  glass_fill: "rgba(255,255,255,.72)"     # --g-fill
-  glass_border: "rgba(255,255,255,.92)"   # --g-border
+  primary: "#0059ba"            # sapphire: main buttons, links, focus, active nav, selection
+  primary_container: "#2c72d9"
+  canvas: "#f7f8fd"             # page background
+  surface: "#ffffff"            # cards, drawers, menus
+  ink:
+    primary: "#14213f"
+    secondary: "#435577"
+    tertiary: "#5e6b88"
+    placeholder: "#63708c"
+    disabled: "#a6b0c4"
+  line: ["slate-100", "slate-200", "slate-300"]   # hairline borders
+  semantic:                     # meaning only, never decoration
+    success: emerald / green    # paid, done, in stock
+    warning: amber              # waiting, due soon, low stock
+    danger: red / rose          # late, overdue, delete, refused
+    info: blue                  # new, neutral notices
+  status_badges: status-*-bg / status-*-ink tokens in tailwind.config.js
 typography:
-  family: system-ui / Inter stack (inherited from design.css body)
-  weights: [600, 700, 800]
-  scale: { title: 30, h: 18, body: 14, label: 11, micro: 9.5 }
-  label_style: uppercase, letter-spacing .07em, color --tx-3   # section micro-labels
-rounded: { xs: 8, sm: 12, md: 16, lg: 22, xl: 28, pill: 999 }   # --r-*
+  family: "Geist Variable"      # brand font; Geist Mono for codes, IMEI, serials, keyboard hints
+  weights: [400, 500, 600]      # 700 only for the one big amount (hero)
+  ramp_px:                      # the only sizes allowed in the staff app
+    xs: 12        # floor: meta, table headers, badges, help text
+    sm: 14        # body, table cells, inputs, buttons
+    md: 15
+    base: 16
+    title: 17     # drawer and card titles
+    lg: 18
+    xl: 20        # page titles
+    2xl: 24
+    display: 28
+    hero: 44      # the one big amount on a job (work-order drawer), nowhere else
+  not_allowed: ["text-[11px]", "text-2xs (11px)", "text-[10px]", "any size below 12px"]
+  case: sentence case everywhere; no uppercase labels, no letter-spaced kickers
+rounded:                        # Tailwind names → real size
+  control: 8      # rounded-lg (rounded-xl is the same 8px; prefer rounded-lg in new code)
+  card: 12        # rounded-2xl: cards, panels, popovers
+  sheet: 16       # rounded-3xl: large sheets only
+  full: 9999      # rounded-full: status badges, avatars, toggles, count bubbles only
+  not_allowed: ["rounded-md (6px)", "rounded-full on buttons, inputs or filter chips"]
 elevation:
-  clay_sm: "--clay-sm"   # soft neumorphic card
-  clay_md: "--clay-md"
-  glass_blur: "blur(28px) saturate(180%)"   # --g-blur
-status_tints:   # soft-tint pills — bg = colour @ ~12%, text = darker shade, dot = solid colour
-  new: "#4f8ef7"
-  in_progress: "#9b7bf4"
-  pending: "#f5a623"
-  ready: "#2cd4c0"
-  done: "#3dca7a"
-  dropped: "#9aa7c4"
-components: [card (glass/clay), soft-tint status pill + dot, connected stepper,
-  micro-label section header, detail-blob (label/value), timeline, sticky action bar,
-  primary/success/glass buttons, signature sheet]
-dark_mode: true   # design.css ships a full [data-theme=dark] token set; page must inherit it
+  card: shadow-clay-card        # hairline border + 1–2px lift
+  menu: shadow-menu             # menus, popovers, dropdowns
+  drawer: shadow-clay-drawer
+  not_allowed: [glow, coloured shadows, drop-shadow on text, glass blur, gradients]
+spacing: Tailwind 4px scale; page gutter 24px; card padding 16–20px; table row 44–52px
+components: [Button, Tabs, Toolbar, PageLayout, PageSummary, EmptyState, Card, Drawer, SaveFooter, StatusBadge]
 ---
 
-# Tekly — public page design system
+# Tekly design rules
 
-Extracted from the live app's token file (`frontend/static/css/design.css`), which both the
-staff app and the public pages already import. This DESIGN.md is the contract for building any
-public-facing page (track / estimate / e-sign / pay) so it reads as the same product.
+This is the contract for every screen in the staff app (`frontend-react/src`), Tekly Go
+(`src/go`) and the customer pages. Anti-slop checks (Impeccable's detector and critique) read
+this file, so a value that is not listed here is a finding. When this file and a skill disagree,
+**this file wins**.
 
-## Principles
-- **Brand skin, not staff chrome.** Public pages carry the tokens (glass/clay cards, tint
-  pills, stepper, type scale) on a calm single-column, mobile-first layout — no sidebar/tables.
-- **Action-first.** If the customer has something to do (sign an estimate, approve a WO, pay a
-  balance) the page leads with that action + a sticky CTA; otherwise it leads with live status.
-- **Soft-tint status, not loud gradient.** Status uses the app's tint-pill (colour dot + ~12%
-  fill + darker text), keyed by status group — never the saturated blue→purple gradient block.
+## Look and feel
 
-## Colors
-Use the CSS variables directly (`var(--blue)`, `var(--tx-1)`, …). Never hardcode hex. The token
-file flips all of them for dark mode, so the page must not override colours with literals.
+Light, quiet and Stripe-like. One accent colour (sapphire). Hairline borders, small shadows,
+plain white surfaces on a pale canvas. Dense tables and drawers are normal: this is a work tool
+used all day, not a landing page. A grey screen with one accent is the intended look, not a
+missing one.
 
-## Layout
-560px max single column, 18–28px padding, cards `--r-lg`, `--clay-sm`. Sticky bottom action bar
-on mobile for the primary CTA.
+Light is the default. A dark theme exists for staff who switch it on, built from the same tokens.
+Customer-facing pages (track, book, check-in, portal, pay, e-sign) are always light.
 
-## Do / Don't
-- Do reuse `design.css` classes (`card`, `btn`, `btn-success`, `field-input`, `rec-row`, …).
-- Do pull the shop logo + accent from org settings into the header.
-- Don't invent new colours, shadows, or radii — everything comes from the token file.
-- Don't replicate the staff app's dense chrome; keep one clear action per screen.
+## Colour
+
+- Sapphire (`primary`) is for the main button, links, focus rings, the active nav item and
+  selection. Nothing else is filled with it.
+- Colour carries meaning only: success, warning, danger, info, and job status. A chip, badge
+  or icon that does not mean one of these is neutral grey (`bg-slate-100 text-ink-secondary`).
+- Status badges use the `status-*` tokens, always with a text label (never colour alone).
+- No purple, violet or fuchsia outside the existing `status-repair` token. No gradients, no glow,
+  no glass. Never hard-code hex in components; use tokens (print/PDF CSS and the template editor
+  are the exception, since they render on paper).
+
+## Type
+
+- Geist for everything; Geist Mono for codes, serials, IMEIs and keyboard hints.
+- Sizes come only from the ramp above. **12px is the floor** for anything a person reads.
+- Numbers in tables and totals use tabular figures (`tabular-nums`).
+- Sentence case. No uppercase labels, no letter-spaced eyebrows above headings.
+
+## Shape and depth
+
+- 8px corners for controls (buttons, inputs, selects, filter chips), 12px for cards and panels,
+  16px for large sheets. Round pills only for status badges, avatars, toggles and count bubbles.
+- An inner corner is never larger than its container's.
+- One level of box. Never put a bordered card inside a bordered card; inside a card, separate
+  groups with a divider or spacing.
+
+## Layout and actions
+
+- Page actions sit on the **left**, main action first; search and filters sit on the right.
+- Drawer and pop-up footers: the main button is first, on the left, in sapphire.
+- A control that does not apply stays in place, greyed, with a short reason. It is never hidden,
+  so nothing shifts. Exception: Settings sections a role can't open are left out of the menu and
+  overview (owner decision, 17 Dec 2026).
+- Show a number once per screen. Don't repeat the same counts in summary tiles and filter chips.
+
+## Icons
+
+- One stroke icon set, one colour (ink-secondary or the text colour). Icons label actions and
+  nav items; they don't decorate.
+- No icon tiles (an icon in a tinted square) as decoration. Product rows and cards show the
+  product photo if there is one, otherwise nothing.
+
+## Words
+
+- Plain words, sentence case. Buttons say what happens ("Save changes", "Take payment").
+- "Contacts" for the list, "Customer" for a person. Never "Client".
+- Spelling follows the shop's country ("Labor" in the US, "Labour" elsewhere).
+- No marketing taglines or slogans inside the app. Help text explains, it doesn't sell.
+- Errors say what happened and how to fix it, without apologising.
+
+## Kept on purpose (owner decisions, don't "clean" these away)
+
+- Reports keeps an icon on every top tab.
+- Home "Needs you" keeps its boxed rows and coloured action buttons; "Morning brief" keeps its
+  lightbulb, its tagline and its three grey boxes.
+- The job drawer keeps its status-colour line across the top.
+- The Settings overview keeps its shortcut cards below the setup checklist.
+
+## Notes for anti-slop tools
+
+- Work in **operate** mode. Density is allowed.
+- Geist is the brand font: ignore `overused-font` for Geist.
+- Don't score or require dark mode; light is the product.
+- Don't push extra colour, a "signature move", bolder type or motion. The commands `bolder`,
+  `overdrive`, `delight` and `colorize` don't apply to Tekly.
+- Any visible change needs the owner's before/after screenshot OK before it merges.
