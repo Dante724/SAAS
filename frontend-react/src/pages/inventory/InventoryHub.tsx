@@ -302,7 +302,7 @@ export default function InventoryHub() {
     returns: { title: "Return to supplier", sub: "Stock sent back to suppliers, and how each was settled. Customer returns are made on the sale." },
   };
   // The first step for a history tab whose header has no button of its own.
-  const AUDIT_START: Record<string, (() => void) | undefined> = { postings: () => setPostingOpen(true) };
+  const AUDIT_START: Record<string, (() => void) | undefined> = { postings: can("can_manage_inventory") ? () => setPostingOpen(true) : undefined };
   const AUDIT_URL: Record<string, string> = {
     postings: "/inventory/movements", reservations: "/inventory/reservations",
     conversions: "/conversions", transfers: "/transfers",
@@ -411,6 +411,9 @@ export default function InventoryHub() {
   // Stock postings, write-offs, the reorder lists and every bulk action but Print labels need
   // "Manage inventory" on the server (/catalog/products/bulk, /inventory/parts/bulk-adjust,
   // barcodes/generate-missing); Export, Archive and Merge need their own permission too.
+  // So do New product (/catalog/products), Scan to stock (/inventory/scan-adjust), New purchase
+  // order (/inventory/po), transfers, returns to supplier and stock takes; New conversion needs
+  // "Convert an asset into a product" (/conversions/asset-to-product).
   const canManageInventory = can("can_manage_inventory");
   const stockItem = (icon: string, label: string, open: () => void) => canManageInventory && (
     <button onClick={() => { setStockMenu(false); open(); }}
@@ -526,8 +529,8 @@ export default function InventoryHub() {
         {/* STOCK */}
         {tab === "stock" && (<>
           <div className="flex items-center gap-3 mb-5 flex-wrap">
-            {newBtn("New product", "product")}
-            <button onClick={() => setScanStock(true)} className={ghostBtn}><M n="qr_code_scanner" c="text-sm text-ink-tertiary" />Scan to stock</button>
+            {canManageInventory && newBtn("New product", "product")}
+            {canManageInventory && <button onClick={() => setScanStock(true)} className={ghostBtn}><M n="qr_code_scanner" c="text-sm text-ink-tertiary" />Scan to stock</button>}
             <div className="relative">
               <button onClick={() => setStockMenu((o) => !o)} aria-expanded={stockMenu} className={ghostBtn}><span>Actions</span><M n="expand_more" c="text-sm" /></button>
               {stockMenu && (
@@ -632,12 +635,17 @@ export default function InventoryHub() {
                 {products && !productsFailed && shownProducts.length === 0 && (
                   <tr><td colSpan={stockCols} className="p-0">
                     {products.length === 0 ? (
-                      <EmptyState size="section" icon={<M n="inventory_2" c="text-lg" />} title="No stock yet"
-                        body="Add your first product, or paste a stock sheet to bring your inventory in."
-                        action={<div className="flex gap-2">
-                          <button onClick={() => setDrawer({ kind: "product" })} className={primaryBtn}><M n="add" c="text-sm" />New product</button>
-                          <button onClick={() => setPostingOpen(true)} className={ghostBtn}><M n="content_paste" c="text-sm" />New stock posting</button>
-                        </div>} />
+                      canManageInventory ? (
+                        <EmptyState size="section" icon={<M n="inventory_2" c="text-lg" />} title="No stock yet"
+                          body="Add your first product, or paste a stock sheet to bring your inventory in."
+                          action={<div className="flex gap-2">
+                            <button onClick={() => setDrawer({ kind: "product" })} className={primaryBtn}><M n="add" c="text-sm" />New product</button>
+                            <button onClick={() => setPostingOpen(true)} className={ghostBtn}><M n="content_paste" c="text-sm" />New stock posting</button>
+                          </div>} />
+                      ) : (
+                        <EmptyState size="section" icon={<M n="inventory_2" c="text-lg" />} title="No stock yet"
+                          body="Products and how many are in stock show here once they're added." />
+                      )
                     ) : (
                       <div className="py-14 px-5"><div className="flex flex-col items-center text-center gap-3 max-w-sm mx-auto">
                         <M n="search_off" c="text-2xl text-ink-tertiary" />
@@ -674,7 +682,7 @@ export default function InventoryHub() {
                       {cfg.enable_reservations && <td className="py-3.5 px-3 text-right font-semibold tabular-nums text-ink-secondary">{p.qty_reserved ? <span className="text-amber-700">{p.qty_reserved}</span> : <span className="text-ink-tertiary font-normal">—</span>}</td>}
                       <td className="py-3.5 pr-5 pl-2 text-right" onClick={(e) => e.stopPropagation()}><RowMenu label={`More actions for ${p.name}`} items={[
                         { label: "Open", icon: "edit", onClick: () => setDrawer({ kind: "product", id: p.id }) },
-                        { label: "Adjust quantity", icon: "tune", onClick: () => { setPsel(new Set([p.id])); setBulkAdj(true); } },
+                        ...(canManageInventory ? [{ label: "Adjust quantity", icon: "tune", onClick: () => { setPsel(new Set([p.id])); setBulkAdj(true); } }] : []),
                         { label: "Print label", icon: "print", onClick: () => { setPsel(new Set([p.id])); openLabelDlg("product"); } },
                       ]} /></td>
                     </tr>
@@ -735,7 +743,7 @@ export default function InventoryHub() {
 
         {/* PURCHASE ORDERS */}
         {tab === "purchase-orders" && (<>
-          <div className="flex items-center gap-3 mb-5 flex-wrap"><button onClick={() => setNewPo(true)} className={primaryBtn}><M n="add" c="text-sm" />New purchase order</button>{canManageInventory && <button onClick={() => setReorderOpen(true)} className={ghostBtn} title="Suggest POs for products below minimum stock"><M n="sync_alt" c="text-sm text-ink-tertiary" />Reorder suggestions</button>}<button onClick={() => setCockpitOpen(true)} className={ghostBtn} title="What needs attention: overdue, arriving, recost, invoices, low stock"><M n="target" c="text-sm text-ink-tertiary" />Cockpit</button>{searchBar("Search purchase orders, supplier, PO#…", poQ, (v) => { setPoQ(v); setSecPage(1); })}</div>
+          <div className="flex items-center gap-3 mb-5 flex-wrap">{canManageInventory && <button onClick={() => setNewPo(true)} className={primaryBtn}><M n="add" c="text-sm" />New purchase order</button>}{canManageInventory && <button onClick={() => setReorderOpen(true)} className={ghostBtn} title="Suggest POs for products below minimum stock"><M n="sync_alt" c="text-sm text-ink-tertiary" />Reorder suggestions</button>}<button onClick={() => setCockpitOpen(true)} className={ghostBtn} title="What needs attention: overdue, arriving, recost, invoices, low stock"><M n="target" c="text-sm text-ink-tertiary" />Cockpit</button>{searchBar("Search purchase orders, supplier, PO#…", poQ, (v) => { setPoQ(v); setSecPage(1); })}</div>
           {canCreatePOs && posel.size > 0 && (() => {
             const chosen = (pos || []).filter((po) => posel.has(po.id));
             const why = poMergeBlock(chosen);
@@ -792,11 +800,11 @@ export default function InventoryHub() {
           <>
             <div className="mb-4 flex flex-col items-start gap-3">
               <div><h3 className="text-sm font-semibold text-ink-primary">{AUDIT[tab].title}</h3><p className="text-xs text-ink-tertiary">{AUDIT[tab].sub}</p></div>
-              {tab === "transfers" && <button onClick={() => setAction({ kind: "transfer" })} className={`${primaryBtn} whitespace-nowrap`}><M n="add" c="text-sm" />New transfer</button>}
-              {tab === "write-offs" && <button onClick={() => setAction({ kind: "write-off" })} className={`${primaryBtn} whitespace-nowrap`}><M n="add" c="text-sm" />New write-off</button>}
-              {tab === "returns" && <button onClick={() => setAction({ kind: "return" })} className={`${primaryBtn} whitespace-nowrap`}><M n="add" c="text-sm" />New return to supplier</button>}
-              {tab === "conversions" && <button onClick={() => setConv(true)} className={`${primaryBtn} whitespace-nowrap`}><M n="add" c="text-sm" />New conversion</button>}
-              {tab === "stock-takes" && <button onClick={() => setStk({})} className={`${primaryBtn} whitespace-nowrap`}><M n="add" c="text-sm" />New stock take</button>}
+              {tab === "transfers" && canManageInventory && <button onClick={() => setAction({ kind: "transfer" })} className={`${primaryBtn} whitespace-nowrap`}><M n="add" c="text-sm" />New transfer</button>}
+              {tab === "write-offs" && canManageInventory && <button onClick={() => setAction({ kind: "write-off" })} className={`${primaryBtn} whitespace-nowrap`}><M n="add" c="text-sm" />New write-off</button>}
+              {tab === "returns" && canManageInventory && <button onClick={() => setAction({ kind: "return" })} className={`${primaryBtn} whitespace-nowrap`}><M n="add" c="text-sm" />New return to supplier</button>}
+              {tab === "conversions" && can("can_convert_asset_to_product") && <button onClick={() => setConv(true)} className={`${primaryBtn} whitespace-nowrap`}><M n="add" c="text-sm" />New conversion</button>}
+              {tab === "stock-takes" && canManageInventory && <button onClick={() => setStk({})} className={`${primaryBtn} whitespace-nowrap`}><M n="add" c="text-sm" />New stock take</button>}
             </div>
             <div className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden">
               <div className="overflow-x-auto">

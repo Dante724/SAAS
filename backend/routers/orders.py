@@ -2102,7 +2102,7 @@ async def change_status(
     order_id: str,
     data: StatusChange,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_edit_tickets")),
     request: Request = None,
 ):
     """Move a job to another status. A replay with the same Idempotency-Key (the tech app's
@@ -2919,7 +2919,7 @@ async def set_intake_photos(
     order_id: str,
     data: IntakePhotosIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_edit_tickets")),
 ):
     """Replace a work order's intake (condition) photos with the given media blob ids. Used to add
     or remove photos after the order was created; the blobs are uploaded first via POST /api/media."""
@@ -2945,7 +2945,7 @@ async def add_intake_photos(
     order_id: str,
     data: IntakePhotosIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_edit_tickets")),
 ):
     """Append photos to a work order (the phone app's camera button). Unlike the PATCH, which
     replaces the whole list, this adds to whatever is there now under a row lock, so two people
@@ -2979,7 +2979,7 @@ async def set_intake_photo_label(
     blob_id: str,
     data: PhotoLabelIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_edit_tickets")),
 ):
     """gc144g3 — mark what a job photo shows (check-in, before, after, damage), or clear it."""
     order = (await db.execute(select(Order).where(
@@ -3009,7 +3009,7 @@ async def set_intake_markup(
     order_id: str,
     data: MarkupIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_edit_tickets")),
 ):
     """144dg — attach a marked-up copy to an intake photo, keeping the untouched original on file."""
     order = (await db.execute(select(Order).where(
@@ -3343,7 +3343,7 @@ async def capture_signature(
     order_id: str,
     data: SignatureIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_edit_tickets")),
     request: Request = None,
 ):
     """Capture a customer signature in-shop (e.g. on device pickup/handover).
@@ -4056,7 +4056,7 @@ async def _duplicate_order(order_id: str, data: DuplicateOrderIn, db: AsyncSessi
 async def ensure_public_link(
     order_id: str,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_edit_tickets")),
 ):
     """Return the public tracking link for an order, minting a cryptographically
     secure token the first time it's requested. Older or seeded orders may not
@@ -4089,7 +4089,7 @@ async def _link_note(db, current: Employee, order: Order, action: str, was_revok
 async def rotate_public_link(
     order_id: str,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_edit_tickets")),
 ):
     """C: mint a fresh public token, invalidating every previously-shared link for
     this order (improves on Orderry, whose copied links can't be revoked)."""
@@ -4109,7 +4109,7 @@ async def rotate_public_link(
 async def revoke_public_link(
     order_id: str,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_edit_tickets")),
 ):
     """C: kill the public link entirely — the track page 404s until staff mint a new link. The
     revocation is remembered (PR F), so the public lookup and automatic sends never bring it back."""
@@ -5352,6 +5352,7 @@ async def _guard_discount_approval(db, org_id, perms, discount, discount_type, i
 async def _guard_editable(db, order, current):
     """Block edits if the order's current status locks edits (e.g. closed). A closed order
     that doesn't lock edits can still only be changed by roles with "Edit the closed ticket"."""
+    await assert_perm(db, current, "can_edit_tickets")   # owner 24 Dec 2026: reading a job isn't changing it
     st = (await db.execute(select(OrderStatus).where(
         OrderStatus.org_id == current.org_id, OrderStatus.key == order.status,
         OrderStatus.record_type == ("estimate" if order.is_estimate else "work_order")))).scalars().first()

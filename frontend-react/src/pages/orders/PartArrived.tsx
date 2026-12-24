@@ -53,8 +53,9 @@ export function PartArrivedTag({ parts }: { parts?: string }) {
 }
 
 /** The alert on the job, with the ready-made customer text. */
-export function PartArrivedBanner({ data, onDone, onFlash }: {
+export function PartArrivedBanner({ data, onDone, onFlash, readOnly = false }: {
   data: PartArrival; onDone: () => void; onFlash?: (m: string, tone?: "warn") => void;
+  readOnly?: boolean;   // view-only drawer: the news, without the text / dismiss actions
 }) {
   const [busy, setBusy] = useState<null | "text" | "dismiss">(null);
   if (!data.alert) return null;
@@ -83,10 +84,10 @@ export function PartArrivedBanner({ data, onDone, onFlash }: {
       <p className="flex items-center gap-1.5 text-xs font-semibold text-emerald-900">
         <M n="inventory_2" c="text-sm text-emerald-700" />Part arrived: {a.parts}
       </p>
-      {offer && (
+      {offer && !readOnly && (
         <p className="text-xs text-ink-secondary bg-white border border-emerald-100 rounded-lg px-2.5 py-2">{offer.text}</p>
       )}
-      <div className="flex flex-wrap items-center gap-2">
+      {!readOnly && <div className="flex flex-wrap items-center gap-2">
         {offer && (
           <button type="button" onClick={send} disabled={!canSend || !!busy} title={canSend ? undefined : offer.reason || undefined}
             className={buttonClass("primary", "md")}>
@@ -95,7 +96,7 @@ export function PartArrivedBanner({ data, onDone, onFlash }: {
         )}
         <button type="button" onClick={dismiss} disabled={!!busy} className={buttonClass("secondary", "md")}>Got it</button>
         {offer && !canSend && offer.reason && <span className="text-xs text-ink-tertiary">{offer.reason}</span>}
-      </div>
+      </div>}
     </div>
   );
 }

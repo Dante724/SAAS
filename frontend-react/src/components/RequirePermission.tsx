@@ -10,7 +10,7 @@ import { buttonClass } from "./Button";
 // permission (the same code the menu and the API use, NAV_PERM) sees a plain page saying so.
 
 /** The area's name, and the permission's name as the role editor shows it. */
-const AREAS: Record<string, { area: string; perm: string }> = {
+const AREAS: Record<string, { area: string; perm: string; title?: string }> = {
   "/settings": { area: "Settings", perm: "Manage company settings" },
   "/finance": { area: "Finance", perm: "Use finance: invoices, payments, cash shifts” or both “View payroll calculation” and “Manage payroll runs and schedules" },
   "/cash": { area: "Cash", perm: "Use finance: invoices, payments, cash shifts" },
@@ -21,6 +21,7 @@ const AREAS: Record<string, { area: string; perm: string }> = {
   "/inquiries": { area: "Inquiries", perm: "See inquiries" },
   "/chats": { area: "Chats", perm: "See customer chats" },
   "/sales": { area: "Sales", perm: "Create sales" },
+  "/activity": { area: "the Activity log", title: "Activity log", perm: "Run and export reports (incl. custom reports)" },
 };
 
 export default function RequirePermission({ path, children }: { path: string; children: ReactNode }) {
@@ -31,7 +32,7 @@ export default function RequirePermission({ path, children }: { path: string; ch
   if (navAllowed(can, path)) return <>{children}</>;
   const a = AREAS[path] || { area: "this page", perm: code };
   return (
-    <Shell title={a.area}>
+    <Shell title={a.title || a.area}>
       <div className="flex-1 overflow-y-auto grid place-items-center p-10">
         <div className="max-w-md rounded-2xl border border-slate-200 bg-white p-6">
           <M n="lock" c="text-lg text-ink-tertiary" />

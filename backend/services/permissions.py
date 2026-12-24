@@ -26,6 +26,7 @@ CATALOG = {
     ],
     "Workflows": [
         ("can_create_tickets", "Create tickets"),
+        ("can_edit_tickets", "Edit work orders"),                 # owner 24 Dec 2026 (EDIT_FOLLOWS)
         ("can_view_leads", "See inquiries"),                      # PR E (owner call E6)
         ("can_view_comeback_alerts", "See repeat-visit (comeback) alerts on work orders"),
         ("can_create_estimates", "Create estimates"),
@@ -250,6 +251,14 @@ VIEW_FOLLOWS: dict[str, tuple[str, ...]] = {
     "can_view_leads": ("can_create_tickets",),
 }
 
+# Owner 24 Dec 2026: "Edit work orders". Before it, any role that could open a job could change it.
+# A role with no value yet keeps editing if it does any job work today (it would have needed to);
+# a role with none of these (payroll only, say) can read jobs but not change them.
+EDIT_FOLLOWS: dict[str, tuple[str, ...]] = {
+    "can_edit_tickets": ("can_create_tickets", "can_close_tickets", "can_assign_staff", "can_add_services",
+                         "can_add_products", "can_edit_closed_ticket", "can_transfer_tickets"),
+}
+
 # Every catalogue code is enforced somewhere; tests/test_permission_catalog.py keeps it that way.
 
 def permission_errors(perms) -> list:
@@ -360,6 +369,8 @@ def role_allows(role, perm_key: str) -> bool:
     if perm_key in VIEW_FOLLOWS and perm_key not in perms:
         # e1a1: a role with no value yet reads what it could already see
         return any(role_allows(role, c) for c in VIEW_FOLLOWS[perm_key])
+    if perm_key in EDIT_FOLLOWS and perm_key not in perms:
+        return any(role_allows(role, c) for c in EDIT_FOLLOWS[perm_key])
     if getattr(role, "perms_explicit", False) or perm_key in OPT_IN:
         return perms.get(perm_key) is True
     return perms.get(perm_key) is not False
@@ -444,6 +455,11 @@ def new_role_permissions(template: str | None = None, overrides: dict | None = N
     for code, like in (FOLLOWS | LATER_FOLLOWS).items():
         if code in ALL_CODES and code not in fixed:
             perms[code] = bool(like) and all(perms.get(c) is True for c in like)
+    # Like FOLLOWS: "Edit work orders" (24 Dec 2026), when not sent, follows the job rights, so an
+    # API client making a desk or bench role from a few codes still gets one that can work jobs.
+    for code, any_of in EDIT_FOLLOWS.items():
+        if code not in fixed and not template:
+            perms[code] = any(perms.get(c) is True for c in any_of)
     return perms
 
 
