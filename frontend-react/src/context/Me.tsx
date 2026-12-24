@@ -169,6 +169,9 @@ export const NAV_PERM: Record<string, string> = {
 export const PAYROLL_PERMS = ["can_view_payroll", "can_manage_payroll"];
 export const NAV_PERM_ANY: Record<string, string[]> = {
   "/settings": SETTINGS_AREA_PERMS,
+  // Re-check 24 Dec 2026: own bulk changes (work orders, contacts, stock), or every change with View
+  // reports. A role with none of these saw only "You don't have the right to see every change".
+  "/activity": ["can_view_reports", "can_edit_tickets", "can_create_clients", "can_manage_inventory"],
 };
 // Areas a second set of rights also opens, when the role has every one of them.
 // Owner 2026-12-17: someone with only payroll rights opens Finance and sees just its Payroll tab.

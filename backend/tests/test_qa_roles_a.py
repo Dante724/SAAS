@@ -42,7 +42,8 @@ async def _role(client, H, body):
 
 def test_new_role_without_template_starts_with_nothing():
     perms = P.new_role_permissions(None, {"can_create_tickets": True, "can_view_cashflow": False})
-    assert {c for c, v in perms.items() if v} == {"can_create_tickets"}
+    # "Edit work orders" follows the job rights when not sent (EDIT_FOLLOWS, 24 Dec 2026); nothing else
+    assert {c for c, v in perms.items() if v} == {"can_create_tickets", "can_edit_tickets"}
     assert set(perms) >= P.ALL_CODES
 
 
@@ -63,10 +64,10 @@ async def test_partial_map_through_both_endpoints_grants_only_what_was_sent(clie
     assert r.status_code == 201, r.text
     T = await _person(client, H, r.json()["id"])
     me = (await client.get("/api/auth/me", headers=T)).json()["permissions"]
-    assert {c for c, v in me.items() if v} == set(sent)
+    assert {c for c, v in me.items() if v} == set(sent) | {"can_edit_tickets"}   # EDIT_FOLLOWS
     # the role editor path behaves the same
     role = await _role(client, H, {"name": "Desk", "permissions": sent})
-    assert {c for c, v in role["permissions"].items() if v} == set(sent)
+    assert {c for c, v in role["permissions"].items() if v} == set(sent) | {"can_edit_tickets"}
 
 
 @pytest.mark.asyncio

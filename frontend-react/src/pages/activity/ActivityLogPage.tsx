@@ -4,6 +4,7 @@ import { api } from "../../api/client";
 import Button from "../../components/Button";
 import EmptyState from "../../components/EmptyState";
 import Shell, { M } from "../../components/Shell";
+import { useMe } from "../../context/Me";
 import { loadFailed, showNotice } from "../../lib/notice";
 import AllChanges from "./AllChanges";
 import { knownShopTz, useShopTz } from "../../lib/shopTime";
@@ -43,6 +44,7 @@ export function runNote(r: Run): string {
 }
 
 export default function ActivityLogPage() {
+  const { can } = useMe();
   const [runs, setRuns] = useState<Run[] | null>(null);
   const [open, setOpen] = useState<Record<string, Row[] | "loading">>({});
   const [busy, setBusy] = useState<string | null>(null);
@@ -144,7 +146,7 @@ export default function ActivityLogPage() {
             </div>
           )}
         </div>
-        <AllChanges />
+        {can("can_view_reports") && <AllChanges />}
       </div>
     </Shell>
   );

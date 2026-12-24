@@ -72,7 +72,7 @@ export default function App() {
         <Route path="/appointments" element={<AppointmentsHub />} />
         <Route path="/marketing" element={<MarketingHub />} />
         <Route path="/my-earnings" element={<MyEarnings />} />
-        <Route path="/activity" element={<ActivityLogPage />} />
+        <Route path="/activity" element={<RequirePermission path="/activity"><ActivityLogPage /></RequirePermission>} />
         <Route path="*" element={<NotFound />} />
       </Routes>
       </Suspense>

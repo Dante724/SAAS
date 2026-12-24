@@ -1,7 +1,7 @@
 import { humanize } from "../../lib/humanize";
 import { unitMarginPct } from "../../lib/margin";
 import TeklySelect from "../../components/TeklySelect";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { newKey } from "../../go/lib/photos";
 import { M } from "../../components/Shell";
 import Tabs from "../../components/Tabs";
@@ -17,7 +17,7 @@ import CategoryPicker from "../../components/CategoryPicker";
 import CatalogPicker, { CatalogItem } from "../../components/CatalogPicker";
 import { useFormLayout, LayoutFields, reqStar, missingRequired, has } from "../../lib/formLayout";
 import ServiceForm, { serviceBody } from "./ServiceForm";
-import { KIT_PRINT_LABELS } from "../../lib/kitGroups";
+import { KIT_PRINT_LABELS, kitPrintLabel } from "../../lib/kitGroups";
 import MoveStockDialog from "../../components/MoveStockDialog";
 import LabelPrintDialog from "../../components/LabelPrintDialog";
 import SerialPassport from "../../components/SerialPassport";
@@ -52,6 +52,32 @@ type LocLite = { id: string; name: string };
 const fmtDate = (s?: string) => (!s ? "—" : (s.length <= 10 ? fmtDay(s) : fmtServerTime(s, { month: "short", day: "numeric", year: "numeric" })) || "—");
 // A raw API value ("goods_received") as sentence-case words ("Goods received").
 const sentence = (v?: string | null) => { const h = humanize(v).toLowerCase(); return h ? h[0].toUpperCase() + h.slice(1) : ""; };
+
+// Owner rule (22 Dec 2026, like Orderry): a role that can't save a product ("Manage inventory" on
+// /catalog/products) or a job kit ("Manage job kits" + "Manage company settings" on /bundles) still
+// opens it to look, but gets no Save and no inputs: the fields are disabled and drawn as plain text
+// (no border, fill, chevron or fade), and the editing extras (photo, codes, pickers) are left out.
+const PLAIN = [
+  "[&_.glass-input]:!border-transparent", "[&_.glass-input]:!bg-transparent", "[&_.glass-input]:!bg-none",
+  "[&_.glass-input]:!shadow-none", "[&_.glass-input]:!px-0", "[&_.glass-input]:!h-auto", "[&_.glass-input]:!opacity-100",
+  "[&_.glass-input]:!text-ink-primary", "[&_.glass-input]:!cursor-default", "[&_.glass-input]:!appearance-none",
+  "[&_.glass-input]:!resize-none", "[&_.glass-input_svg]:hidden", "[&_:disabled]:!opacity-100", "[&_:disabled]:!cursor-default",
+  // No "required" stars and no input hints ("Optional details…") on values nobody can type into.
+  "[&_label_.text-rose-500]:hidden", "[&_.glass-input]:placeholder:!text-ink-tertiary",
+].join(" ");
+function ReadOnly({ on, children }: { on: boolean; children: ReactNode }) {
+  const box = useRef<HTMLFieldSetElement>(null);
+  // An empty value reads "—" (not the input's hint), and a text box is only as tall as its text.
+  useLayoutEffect(() => {
+    if (!on || !box.current) return;
+    box.current.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea").forEach((el) => {
+      el.placeholder = "—";
+      if (el instanceof HTMLTextAreaElement) el.rows = Math.max(1, (el.value.match(/\n/g)?.length ?? 0) + 1);
+    });
+  });
+  return on ? <fieldset ref={box} disabled className={`min-w-0 space-y-5 ${PLAIN}`}>{children}</fieldset> : <>{children}</>;
+}
+const onOff = (v: unknown) => <span className="text-ink-primary font-semibold">{v ? "On" : "Off"}</span>;
 
 // Product photo: redrawn on a canvas at most 800px on the long edge as JPEG (which also drops
 // EXIF/GPS), stepping the quality down until it fits the server's 400 KB limit.
@@ -137,6 +163,8 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
   const [adjSerials, setAdjSerials] = useState<string[]>([]);   // QA F2: serialized stock comes in with a serial per unit
   const flash = (m: string) => { setToast(m); setTimeout(() => setToast(null), 2000); };
   const editing = !!id;
+  const canStock = can("can_manage_inventory");
+  const readOnly = (kind === "product" && !canStock) || (kind === "bundle" && !(can("can_manage_bundles") && can("can_manage_settings")));
   const [codeBusy, setCodeBusy] = useState(false);
   const [showCode, setShowCode] = useState(false);
   // ii144a — a product can answer to several barcodes (a supplier's EAN, a repack's UPC).
@@ -331,11 +359,12 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
             tabs={(([["details", "Details"], ["stock", "Stock"], ...(p.serialized ? [["units", "Units"]] : []), ["batches", "Batches"], ["movements", "Movements"], ["purchasing", "Purchasing"]] as [ProdTab, string][]).filter(([t]) => stockTabs || t === "details")).map(([id, label]) => ({ id, label }))} />
         )}
       </>}
-      footer={<>
+      footer={readOnly ? <button onClick={onClose} className={buttonClass("secondary", "md")}>Close</button> : <>
           <button onClick={save} disabled={saving} className={buttonClass("primary", "md")}>{saving ? (editing ? "Saving…" : "Creating…") : footerLabel}</button>
           <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
       </>}>
         <div className="p-6 space-y-5 text-xs">
+          <ReadOnly on={readOnly && kind === "product" && ptab === "details"}>
           {kind === "product" && editing && ptab === "details" && (
             <div className={`grid ${seeCost ? "grid-cols-4" : "grid-cols-2"} gap-2.5`}>
               {([["Available", (p.qty_available ?? 0), p.low_stock ? "text-rose-600" : "text-ink-primary"],
@@ -351,7 +380,10 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
               ))}
             </div>
           )}
-          {kind === "product" && ptab === "details" && (
+          {kind === "product" && ptab === "details" && readOnly && p.image_data && (
+            <img src={p.image_data} alt="Product photo" className="w-20 h-20 rounded-xl object-cover border border-slate-200" />
+          )}
+          {kind === "product" && ptab === "details" && !readOnly && (
             p.image_data ? (
               <div className="flex items-center gap-3">
                 <img src={p.image_data} alt="Product photo" className="w-20 h-20 rounded-xl object-cover border border-slate-200" />
@@ -383,7 +415,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
               <div className="grid grid-cols-2 gap-3">
                 <div><label className={lbl}>Unit <span className="text-rose-500">*</span></label><input value={p.uom || "pcs"} onChange={(e) => set("uom", e.target.value)} className={field} /></div>
               </div>
-              <div className="pt-1 flex items-center gap-2 flex-wrap">
+              {!readOnly && <div className="pt-1 flex items-center gap-2 flex-wrap">
                 <button type="button" onClick={() => setShowCode((v) => !v)} disabled={!p.barcode}
                   className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-ink-secondary text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50">
                   <M n="barcode" c="text-xs" />{showCode ? "Hide code" : "Show code"}</button>
@@ -392,7 +424,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
                 <button type="button" onClick={() => genCode("qr")} disabled={codeBusy || !editing}
                   title={!editing ? "Save first" : p.barcode ? "Adds a QR as an extra code — the current barcode stays and keeps scanning" : ""}
                   className="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 text-ink-secondary text-xs font-medium disabled:opacity-50">Generate QR</button>
-              </div>
+              </div>}
               {showCode && p.barcode && (
                 <div className="flex items-center gap-3 p-2.5 rounded-lg bg-white border border-slate-200">
                   <CodeSvg data={p.barcode} type={svgType(p.barcode_type)} />
@@ -409,14 +441,14 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
                           <span className="font-mono text-ink-primary break-all">{c.barcode}</span>
                           {c.barcode_type && <span className="text-xs text-ink-tertiary">{barcodeTypeLabel(c.barcode_type)}</span>}
                           {c.is_main && <span className="px-1.5 py-0.5 rounded bg-slate-100 text-xs text-ink-secondary">Main</span>}
-                          <button type="button" onClick={() => removeCode(c)} disabled={codeBusy} aria-label={`Remove barcode ${c.barcode}`}
-                            className="ml-auto w-6 h-6 rounded-md grid place-items-center text-ink-tertiary hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"><M n="close" c="text-sm" /></button>
+                          {!readOnly && <button type="button" onClick={() => removeCode(c)} disabled={codeBusy} aria-label={`Remove barcode ${c.barcode}`}
+                            className="ml-auto w-6 h-6 rounded-md grid place-items-center text-ink-tertiary hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"><M n="close" c="text-sm" /></button>}
                         </li>
                       ))}
                       {codes.length === 0 && <li><EmptyState size="inline" title="No barcode yet." /></li>}
                     </ul>
                   )}
-                  <div className="mt-1.5 flex items-center gap-2">
+                  {!readOnly && <div className="mt-1.5 flex items-center gap-2">
                     <input value={newCode} onChange={(e) => setNewCode(e.target.value)} maxLength={100} aria-label="Add a barcode"
                       onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addCode(); } }}
                       placeholder="Scan or type another barcode" className={`${field} font-mono`} />
@@ -428,7 +460,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
                     <ScanButton title="Scan a barcode" onScan={(c) => addCode(c)} />
                     <button type="button" onClick={() => addCode()} disabled={codeBusy || !newCode.trim()}
                       className="px-2.5 py-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-ink-secondary text-xs font-medium disabled:opacity-50 whitespace-nowrap">Add</button>
-                  </div>
+                  </div>}
                 </div>
               )}
             </div>
@@ -442,9 +474,9 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
               stock_policy: { el: <>
                 <div className="p-4 rounded-xl bg-slate-50/90 border border-slate-200/80 space-y-3">
                   <div className="text-xs font-semibold text-ink-primary ">Stock tracking & policies</div>
-                  <div className="flex items-center justify-between"><span className="text-ink-secondary font-medium">Expiration tracking</span><Switch size="sm" label="Expiration tracking" on={!!p.expiry_tracking} onChange={(v) => set("expiry_tracking", v)} /></div>
+                  <div className="flex items-center justify-between"><span className="text-ink-secondary font-medium">Expiration tracking</span>{readOnly ? onOff(p.expiry_tracking) : <Switch size="sm" label="Expiration tracking" on={!!p.expiry_tracking} onChange={(v) => set("expiry_tracking", v)} />}</div>
                   {/* Turning serials on needs "Track serial numbers"; without it the switch is left out (like Orderry) */}
-                  {(p.serialized || can("can_track_serials")) && <div className="flex items-center justify-between"><span className="text-ink-secondary font-medium">Serial-number tracking <span className="ml-1 inline-flex items-center px-1.5 py-0.5 rounded text-xs font-semibold bg-slate-100 text-ink-secondary">can't be turned off</span></span><Switch size="sm" label="Serial-number tracking" on={!!p.serialized} onChange={(v) => set("serialized", v)} /></div>}
+                  {(p.serialized || can("can_track_serials")) && <div className="flex items-center justify-between"><span className="text-ink-secondary font-medium">Serial-number tracking{!readOnly && <span className="ml-1 inline-flex items-center px-1.5 py-0.5 rounded text-xs font-semibold bg-slate-100 text-ink-secondary">can't be turned off</span>}</span>{readOnly ? onOff(p.serialized) : <Switch size="sm" label="Serial-number tracking" on={!!p.serialized} onChange={(v) => set("serialized", v)} />}</div>}
 
                   <div className="flex items-center justify-between"><span className="text-ink-secondary font-medium">Min stock (reorder at)</span><input type="number" min={0} aria-label="Min stock" value={p.min_stock ?? 0} onChange={(e) => set("min_stock", Number(e.target.value))} className="glass-input w-20 px-3 py-2 rounded-xl text-xs text-right tabular-nums" /></div>
                 </div>
@@ -471,15 +503,15 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
                     <div className="p-4 rounded-xl bg-slate-50/90 border border-slate-200/80 space-y-2">
                       <div className="flex items-center gap-2">
                         <span className="text-xs font-semibold text-ink-primary ">Compatible devices</span>
-                        <button type="button" onClick={() => setFits([...fits, { brand: "", model: "" }])} className="text-xs font-semibold text-primary hover:underline">+ Add</button>
+                        {!readOnly && <button type="button" onClick={() => setFits([...fits, { brand: "", model: "" }])} className="text-xs font-semibold text-primary hover:underline">+ Add</button>}
                       </div>
-                      <p className="text-xs text-ink-tertiary">Flagged as “Fits” when adding parts on a matching device. Blank model = any model of that brand.</p>
+                      {!readOnly && <p className="text-xs text-ink-tertiary">Flagged as “Fits” when adding parts on a matching device. Blank model = any model of that brand.</p>}
                       {fits.length === 0 && <p className="text-xs text-ink-tertiary">None yet.</p>}
                       {fits.map((f, i) => (
                         <div key={i} className="flex items-center gap-1.5">
                           <input className={field} placeholder="Brand" value={f.brand || ""} onChange={(e) => setFits(fits.map((x, j) => j === i ? { ...x, brand: e.target.value } : x))} />
                           <input className={field} placeholder="Model (blank = any)" value={f.model || ""} onChange={(e) => setFits(fits.map((x, j) => j === i ? { ...x, model: e.target.value } : x))} />
-                          <button aria-label="Remove line" type="button" onClick={() => setFits(fits.filter((_, j) => j !== i))} className="text-ink-tertiary hover:text-rose-500 shrink-0"><M n="close" c="text-sm" /></button>
+                          {!readOnly && <button aria-label="Remove line" type="button" onClick={() => setFits(fits.filter((_, j) => j !== i))} className="text-ink-tertiary hover:text-rose-500 shrink-0"><M n="close" c="text-sm" /></button>}
                         </div>
                       ))}
                     </div>
@@ -488,13 +520,14 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
               </> },
             }} custom={(ids) => <CustomFields entity="product" only={ids} bare={!!ids} value={p.custom_data || {}} onChange={(cd) => set("custom_data", cd)} creating={!editing} />} />
           </>)}
+          </ReadOnly>
 
           {kind === "product" && ptab === "stock" && (<>
             <div className="flex items-center justify-between mb-3">
               <span className="text-xs font-semibold text-ink-tertiary">Stock by location and bin</span>
-              <button type="button" onClick={() => setAdjOpen((o) => !o)} className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-50 text-primary border border-blue-100 text-xs font-semibold hover:bg-blue-100 transition-colors"><M n={adjOpen ? "close" : "tune"} c="text-sm" />{adjOpen ? "Cancel" : "Adjust stock"}</button>
+              {canStock && <button type="button" onClick={() => setAdjOpen((o) => !o)} className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-50 text-primary border border-blue-100 text-xs font-semibold hover:bg-blue-100 transition-colors"><M n={adjOpen ? "close" : "tune"} c="text-sm" />{adjOpen ? "Cancel" : "Adjust stock"}</button>}
             </div>
-            {adjOpen && (
+            {adjOpen && canStock && (
               <div className="mb-3 rounded-2xl bg-slate-50/70 border border-slate-200/80 p-3.5 space-y-3">
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1"><label className="block text-xs font-semibold text-ink-tertiary">Location</label>
@@ -528,7 +561,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
                           <span className="text-right tabular-nums text-ink-secondary">{s.reserved}</span>
                           <span className="text-right tabular-nums font-semibold text-ink-primary">{s.available}</span>
                           <span className="text-right tabular-nums text-ink-secondary">{s.value == null ? "—" : money(s.value)}</span>
-                          <span className="w-12 text-right">{s.available > 0 && s.location_id && can("can_manage_inventory") && <button type="button" onClick={() => setMoveRow(s)} className="text-xs font-semibold text-primary hover:underline">Move</button>}</span>
+                          <span className="w-12 text-right">{s.available > 0 && s.location_id && canStock && <button type="button" onClick={() => setMoveRow(s)} className="text-xs font-semibold text-primary hover:underline">Move</button>}</span>
                         </div>
                       ))}
                     </div>
@@ -679,6 +712,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
             const toggleVariant = (idx: number) => set("components", comps.map((c, j) => j === idx ? { ...c, device_variant: !c.device_variant } : c));
             const stdTotal = comps.reduce((s, c) => s + (c.std_price || 0) * (c.qty || 1), 0);
             return (
+            <ReadOnly on={readOnly}>
             <div className="space-y-3.5">
               <div><label className={lbl}>Job kit name <span className="text-rose-500">*</span></label><input value={p.name || ""} onChange={(e) => set("name", e.target.value)} className={field} /></div>
               <div className="p-4 rounded-xl bg-slate-50/90 border border-slate-200/80 space-y-2.5">
@@ -691,9 +725,12 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
                       <span className="flex-1 text-xs font-semibold text-ink-primary truncate">{c.name || c.ref_id}{c.missing && <span className="ml-1 text-xs font-semibold text-amber-700">missing</span>}</span>
                       <input type="number" min={1} value={c.qty} onChange={(e) => setQty(idx, Number(e.target.value))} className="w-16 glass-input px-2 py-2 text-xs rounded-xl text-center tabular-nums" aria-label="Quantity" />
                       <span className="w-16 text-right tabular-nums text-xs text-ink-tertiary">{money((c.std_price || 0) * (c.qty || 1))}</span>
-                      <button type="button" onClick={() => removeComp(idx)} aria-label="Remove line" className="text-ink-tertiary hover:text-rose-600"><M n="close" c="text-sm" /></button>
+                      {!readOnly && <button type="button" onClick={() => removeComp(idx)} aria-label="Remove line" className="text-ink-tertiary hover:text-rose-600"><M n="close" c="text-sm" /></button>}
                     </div>
-                    {c.ref_type === "product" && (
+                    {c.ref_type === "product" && readOnly && c.device_variant && (
+                      <p className="text-xs text-ink-tertiary pl-0.5">Picks the part that fits the device</p>
+                    )}
+                    {c.ref_type === "product" && !readOnly && (
                       <button type="button" onClick={() => toggleVariant(idx)} className="flex items-center gap-1.5 text-xs font-semibold text-ink-tertiary hover:text-primary pl-0.5" title="At apply-time, swap this part for the one in its category that fits the work order's device">
                         <M n={c.device_variant ? "check_box" : "check_box_outline_blank"} c={` ${c.device_variant ? "text-primary" : ""}`} />
                         Auto-pick the part that fits the device
@@ -701,7 +738,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
                     )}
                   </div>
                 ))}
-                <div className="pt-1 space-y-1.5">
+                {!readOnly && <div className="pt-1 space-y-1.5">
                   <div className="inline-flex rounded-lg bg-slate-100 p-0.5">
                     {(["service", "product"] as const).map((k) => (
                       <button key={k} type="button" onClick={() => setCompKind(k)}
@@ -711,7 +748,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
                     ))}
                   </div>
                   <CatalogPicker key={compKind} type={compKind} openOnFocus placeholder={`Choose a ${compKind}…`} onPick={addComp} />
-                </div>
+                </div>}
                 <div className="text-xs text-ink-tertiary text-right">Components total <span className="tabular-nums font-semibold text-ink-secondary">{money(stdTotal)}</span></div>
               </div>
               <div className="grid grid-cols-2 gap-3">
@@ -727,8 +764,11 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
                   <input type="number" value={(p.price_mode || "sum") === "fixed" ? (p.price ?? 0) : stdTotal} disabled={(p.price_mode || "sum") !== "fixed"} onChange={(e) => set("price", e.target.value)} className={`${field} font-mono font-semibold disabled:opacity-60`} />
                 </div>
               </div>
-              <KitPrintChoice value={p.print_mode || "itemized"} onChange={(v) => set("print_mode", v)} />
+              {readOnly
+                ? <div><span className={lbl}>On the customer's invoice</span><span className="text-sm text-ink-primary">{kitPrintLabel(p.print_mode)}</span></div>
+                : <KitPrintChoice value={p.print_mode || "itemized"} onChange={(v) => set("print_mode", v)} />}
             </div>
+            </ReadOnly>
             );
           })()}
         </div>

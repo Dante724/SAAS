@@ -172,25 +172,16 @@ PATCH /api/orders/{order_id}/custom-data [staff]  # inline _guard_order_access +
 PATCH /api/orders/{order_id}/deposit [staff]  # inline _guard_order_access + _guard_editable + assert_perm can_take_payments
 POST /api/orders/{order_id}/duplicate [staff]  # inline assert_perm can_create_tickets / can_create_estimates (by source type)
 POST /api/orders/{order_id}/finish [staff]  # _apply_status_change gates (access, can_close_tickets) + has_perm can_take_payments for the payment
-PATCH /api/orders/{order_id}/intake-markups [staff]  # intake photos on a job the caller may act on (_guard_order_access)
-PATCH /api/orders/{order_id}/intake-photos [staff]  # intake photos on a job the caller may act on (_guard_order_access)
 # kits: checked per field in the handler — can_change_kit_print / can_change_kit_price
 PATCH /api/orders/{order_id}/kits/{group_id} [staff]  # inline _guard_editable + _guard_kit_change + assert_perm can_change_kit_price/print
-POST /api/orders/{order_id}/intake-photos/add [staff]  # intake photos on a job the caller may act on (_guard_order_access)
-PATCH /api/orders/{order_id}/intake-photos/{blob_id}/label [staff]  # intake photos on a job the caller may act on (_guard_order_access)
 DELETE /api/orders/{order_id}/kits/{group_id} [staff]  # inline _guard_editable + _guard_kit_change (can_add_products/services per line)
 POST /api/orders/{order_id}/lines [staff]  # inline: can_add_services/can_add_products by kind, custom items + discounts asserted, _guard_editable
 DELETE /api/orders/{order_id}/lines/{line_id} [staff]  # inline _guard_editable + _guard_kit_change + can_add_services/products by kind
 PATCH /api/orders/{order_id}/lines/{line_id} [staff]  # inline assert_line_editable + per-field assert_perm (price, discount, cost) + _guard_editable
 POST /api/orders/{order_id}/lines/{line_id}/receive-stock [staff]  # inline _guard_order_access + _guard_editable
 PATCH /api/orders/{order_id}/notes [staff]  # inline _guard_order_access + _guard_editable
-POST /api/orders/{order_id}/public-link [staff]  # inline _guard_order_access: the tracking link of a job the caller may act on
-POST /api/orders/{order_id}/public-link/revoke [staff]  # inline _guard_order_access: the tracking link of a job the caller may act on
-POST /api/orders/{order_id}/public-link/rotate [staff]  # inline _guard_order_access: the tracking link of a job the caller may act on
 POST /api/orders/{order_id}/recommendations/seen [staff]  # clears the caller's own unread marker; record_scope dep
 PATCH /api/orders/{order_id}/schedule [staff]  # inline _guard_order_access + _guard_editable + assert_perm can_assign_staff for others
-POST /api/orders/{order_id}/signature [staff]  # customer signature on a job the caller may act on (_guard_order_access)
-PATCH /api/orders/{order_id}/status [staff]  # _apply_status_change: _guard_order_access, can_edit_closed_ticket, can_close_tickets
 POST /api/orders/{order_id}/status/check [staff]  # dry run of the status gates, saves nothing
 PATCH /api/orders/{order_id}/type [staff]  # inline _guard_order_access + _guard_editable
 # prefs

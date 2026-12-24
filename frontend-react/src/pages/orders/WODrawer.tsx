@@ -60,7 +60,8 @@ import { jobTypeLabel, type WOTypeRef } from "./jobType";
 import { Badge } from "../../components/Card";
 import { theadRowClass } from "../../components/Table";
 import TeamNotes from "../../components/TeamNotes";
-import SourceField from "../../components/SourceField";
+import SourceField, { describeSource } from "../../components/SourceField";
+import { hueText } from "../../lib/tint";
 import { rememberJob } from "../../lib/recentJob";
 import { isStaleOrder, patchOrderHeader, rememberOrderVersion } from "./orderVersion";
 
@@ -93,6 +94,41 @@ const btnGhost = "h-9 px-3.5 rounded-xl text-xs font-semibold text-ink-secondary
 const houseInput = "glass-input rounded-xl px-3 py-2 text-sm";
 const menuRow = "w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left hover:bg-slate-50";
 const or = (real: any, sample: string) => (real != null && real !== "" ? String(real) : sample);
+// A customer / device card that opens its drawer on click.
+const cardLink = "hover:border-primary/40 hover:shadow-clay-card transition-all cursor-pointer group";
+const PRIORITY_LABEL = ["Normal", "High", "Urgent, same day"];
+const personName = (p: { id?: string; name?: string } | null | undefined, emps: Emp[]) =>
+  p?.name || (p?.id && emps.find((e) => e.id === p.id)?.name) || "Unassigned";
+
+// View-only header status: the same pill as StatusControl, as plain text (no menu, no chevron).
+function StatusPill({ statuses, currentKey }: { statuses: FullStatus[]; currentKey?: string }) {
+  const cur = statuses.find((s) => s.key === currentKey);
+  const col = cur?.color || "#64748b";
+  return (
+    <span className="inline-flex items-center gap-1.5 text-xs font-semibold py-1 px-2.5 rounded-full border shadow-2xs"
+      style={{ background: `${col}1f`, borderColor: `${col}59`, color: hueText(col) }}>
+      <span className="w-1.5 h-1.5 rounded-full" style={{ background: col }} />
+      {cur?.name || currentKey || "—"}
+    </span>
+  );
+}
+
+// View-only tags: the job's tags as chips, with no add or remove. Nothing at all when it has none.
+function ReadOnlyTags({ orderId }: { orderId: string }) {
+  const [tags, setTags] = useState<{ id: string; name: string; color?: string }[]>([]);
+  useEffect(() => {
+    api.get<{ items: { id: string; name: string; color?: string }[] }>(`/tags/for?entity_type=order&entity_id=${orderId}`)
+      .then((r) => setTags(r.items || [])).catch(() => setTags([]));
+  }, [orderId]);
+  if (!tags.length) return null;
+  return (
+    <div className="w-full flex flex-wrap items-center gap-1.5">
+      {tags.map((t) => (
+        <span key={t.id} className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold text-white" style={{ backgroundColor: t.color || "#64748b" }}>{t.name}</span>
+      ))}
+    </div>
+  );
+}
 // Due times are the shop's wall clock; the estimated ready time is an instant (fmtServerTime).
 const fmtDT = (iso?: string | null) => wallDate(iso)?.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) ?? "";
 const fmtDur = (min?: number | null) => {
@@ -410,6 +446,12 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   // group or terminal status). Grey the status menu up front instead of refusing after the click.
   const closedForEdit = !!statuses.find((st) => st.key === d.status && (st.status_group === "closed" || st.is_terminal));
   const closedLock = closedForEdit && !can("can_edit_closed_ticket") ? "You can't change a closed job" : undefined;
+  // A role without "Edit work orders" sees a view-only drawer: edit controls are hidden, not greyed
+  // (Dec 22 rule), and every value reads as plain text. Roles that can edit see no change.
+  const viewOnly = !can("can_edit_tickets");
+  const canOpenClient = !!c.id && can("can_view_client_info");
+  const canOpenAsset = can("can_view_asset_info");
+  const canArchive = can("can_delete_orders") || can("can_delete_tickets");
   const showTiming = !!timing && !timing.is_terminal && (timing.stalled || timing.typical_min != null || !!timing.predicted_ready_at);
   const hasWatch = watchEditing || !!(d.device?.watch_out || d.client?.watch_out);
   // P3-05: the job's part came in while it was waiting. Re-checked when the status changes (moving on clears it).
@@ -440,8 +482,10 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 min-w-0">
             <span className="tabular-nums text-xs font-semibold px-2 py-1 rounded-lg bg-slate-100 text-ink-secondary whitespace-nowrap">{woNum}</span>
             <h3 className="text-base font-semibold text-ink-primary tracking-tight">{hasDevice ? devTitle : (c.name || "Work order")}</h3>
-            <StatusControl statuses={statuses} currentKey={d.status} elapsedMin={timing?.elapsed_min}
-              isEstimate={isEst} onChange={changeStatus} closedLock={closedLock} />
+            {viewOnly ? <StatusPill statuses={statuses} currentKey={d.status} /> : (
+              <StatusControl statuses={statuses} currentKey={d.status} elapsedMin={timing?.elapsed_min}
+                isEstimate={isEst} onChange={changeStatus} closedLock={closedLock} />
+            )}
             {urgent && (
               <Badge tone="danger" size="sm" dot>
                 {(d.priority ?? 0) >= 2 ? "Urgent" : "High priority"}
@@ -455,7 +499,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
           </div>
           <div className="flex items-center gap-1.5 ml-auto">
             {/* 144au — job timer as a header pill: always reachable on every tab (Jobber pattern) */}
-            {!isEst && hasFeature(me, "time_clock") && (timerRunning ? (
+            {!viewOnly && !isEst && hasFeature(me, "time_clock") && (timerRunning ? (
               <button onClick={stopAllTimers} title="Stop the job timer"
                 className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition-colors">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
@@ -467,7 +511,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                 <M n="play_arrow" c="text-sm" />Timer{timerTotalSec > 0 ? ` · ${secHM(timerTotalSec)}` : ""}
               </button>
             ))}
-            {incomingPo.length > 0 && (
+            {!viewOnly && incomingPo.length > 0 && (
               <button type="button" onClick={() => setPartsOpen(true)} title={incomingPo.map((p) => `${p.po_number}: ${p.parts.map((x) => `${x.part} ×${x.outstanding}`).join(", ")}`).join("\n")}
                 className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 transition-colors">
                 <M n="local_shipping" c="text-sm" />Waiting on parts
@@ -479,14 +523,14 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
               {menuOpen && (<>
                 <div className="fixed inset-0 z-30" aria-hidden="true" onClick={() => setMenuOpen(false)} />
                 <div role="menu" className="absolute right-0 top-full mt-1 z-40 w-72 max-h-[70vh] overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-clay-drawer p-1.5">
-                  {hasFeature(me, "inventory") && <button role="menuitem" type="button" onClick={() => { setMenuOpen(false); setPartsOpen(true); }} className={menuRow}>
+                  {!viewOnly && hasFeature(me, "inventory") && <button role="menuitem" type="button" onClick={() => { setMenuOpen(false); setPartsOpen(true); }} className={menuRow}>
                     <M n="local_shipping" c="text-base text-ink-tertiary" />
                     <span className="flex-1 min-w-0">
                       <span className="block text-sm text-ink-primary">Parts &amp; purchase orders</span>
                       <span className="block text-xs text-ink-tertiary">{incomingPo.length ? `${incomingPo.length} on order` : "Order or hold parts for this job"}</span>
                     </span>
                   </button>}
-                  {!(order as any).is_estimate && can("can_create_tickets") && (
+                  {!viewOnly && !(order as any).is_estimate && can("can_create_tickets") && (
                     <button role="menuitem" type="button" onClick={() => { setMenuOpen(false); continueLinked(); }} className={menuRow}>
                       <M n="redo" c="text-base text-ink-tertiary" />
                       <span className="flex-1 min-w-0">
@@ -495,13 +539,13 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                       </span>
                     </button>
                   )}
-                  {(d.device?.id || d.client?.id) && (
+                  {!viewOnly && (d.device?.id || d.client?.id) && (
                     <button role="menuitem" type="button" onClick={() => { setMenuOpen(false); setWatchEditing(true); }} className={menuRow}>
                       <M n="warning" c="text-base text-ink-tertiary" />
                       <span className="text-sm text-ink-primary">{d.device?.watch_out || d.client?.watch_out ? "Edit watch-outs" : "Add watch-out"}</span>
                     </button>
                   )}
-                  <div className="my-1 border-t border-slate-100" />
+                  {!viewOnly && <div className="my-1 border-t border-slate-100" />}
                   <button role="menuitem" type="button" onClick={() => { setMenuOpen(false); navigator.clipboard?.writeText(`${window.location.origin}/orders?open=${order.id}`).then(() => flash("Staff link copied")).catch(saveFailed("copy the link")); }} className={menuRow}>
                     <M n="link" c="text-base text-ink-tertiary" />
                     <span className="flex-1 min-w-0">
@@ -509,20 +553,21 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                       <span className="block text-xs text-ink-tertiary">Opens this job for your team</span>
                     </span>
                   </button>
-                  <button role="menuitem" type="button" onClick={() => { setMenuOpen(false); copyTrackingLink(); }} className={menuRow}>
+                  {/* Copying the tracking link can create or rotate the public link on the server: an edit. */}
+                  {!viewOnly && <button role="menuitem" type="button" onClick={() => { setMenuOpen(false); copyTrackingLink(); }} className={menuRow}>
                     <M n="link" c="text-base text-ink-tertiary" />
                     <span className="flex-1 min-w-0">
                       <span className="block text-sm text-ink-primary">Copy customer tracking link</span>
                       <span className="block text-xs text-ink-tertiary">The status page the customer sees</span>
                     </span>
-                  </button>
+                  </button>}
                   {(d as any).public_token && (
                     <a role="menuitem" href={`/track/${(d as any).public_token}`} target="_blank" rel="noopener noreferrer" onClick={() => setMenuOpen(false)} className={menuRow}>
                       <M n="open_in_new" c="text-base text-ink-tertiary" /><span className="text-sm text-ink-primary">Open tracking page</span>
                     </a>
                   )}
-                  <div className="my-1 border-t border-slate-100" />
-                  {(can("can_delete_orders") || can("can_delete_tickets")) && <button role="menuitem" type="button" onClick={() => { setMenuOpen(false); del(); }} className={`${menuRow} text-rose-600 hover:!bg-rose-50`}>
+                  {(!viewOnly || canArchive) && <div className="my-1 border-t border-slate-100" />}
+                  {canArchive && <button role="menuitem" type="button" onClick={() => { setMenuOpen(false); del(); }} className={`${menuRow} text-rose-600 hover:!bg-rose-50`}>
                     <M n="delete" c="text-base" /><span className="text-sm font-medium">Archive</span>
                   </button>}
                 </div>
@@ -530,9 +575,11 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
             </div>
             <button aria-label="Close" onClick={tryClose} className="w-8 h-8 rounded-full flex items-center justify-center text-ink-tertiary hover:text-ink-primary hover:bg-slate-100 transition-colors" title="Close"><M n="close" c="text-lg" /></button>
           </div>
-          <div className="w-full">
-            <TagChips entityType="order" entityId={order.id} />
-          </div>
+          {viewOnly ? <ReadOnlyTags orderId={order.id} /> : (
+            <div className="w-full">
+              <TagChips entityType="order" entityId={order.id} />
+            </div>
+          )}
         </header>
         {partsOpen && <PartsPOPanel orderId={order.id} lines={(d.lines || []) as any[]} canBuy={canBuy} isEstimate={isEst}
           onClose={() => setPartsOpen(false)} onChanged={() => { loadIncomingPo(); reload(); }} />}
@@ -567,7 +614,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
               </div>
             )}
 
-            {hasArrival && arrival.data && <PartArrivedBanner data={arrival.data} onFlash={flash} onDone={() => { arrival.reload(); reload(); onChanged?.(); }} />}
+            {hasArrival && arrival.data && <PartArrivedBanner data={arrival.data} readOnly={viewOnly} onFlash={flash} onDone={() => { arrival.reload(); reload(); onChanged?.(); }} />}
 
             {/* Cycle time — predicted ready + stall detection (Feature 2) */}
             {showTiming && timing && (
@@ -603,13 +650,13 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                 <span><b className="font-semibold">Possible comeback.</b> This device was here {comeback.days_since != null ? `${comeback.days_since} day${comeback.days_since === 1 ? "" : "s"} ago` : "recently"} (WO {comeback.prior_order_number}){comeback.count && comeback.count > 1 ? ` · ${comeback.count} visits in 45 days` : ""}. Check the earlier fix before promising.</span>
               </div>
             )}
-            <WatchOutBanner device={d.device} client={d.client} editing={watchEditing} setEditing={setWatchEditing}
+            <WatchOutBanner readOnly={viewOnly} device={d.device} client={d.client} editing={watchEditing} setEditing={setWatchEditing}
               onChanged={reload} onFlash={flash} onPending={(f) => setPending("watchout", f)} />
           </div>
         )}
 
         {/* I6/E1 — an estimate's own actions: send it to the customer, or turn it into the job */}
-        {isEst && (
+        {isEst && !viewOnly && (
           <div className="px-4 sm:px-6 py-2.5 border-b border-slate-200/70 bg-white flex-shrink-0 flex flex-wrap items-center gap-2">
             <SendMenu label="Send estimate" busy={estBusy === "send"} onSend={sendEstimate} />
             <button type="button" onClick={convertEstimate} disabled={!!estBusy}
@@ -625,7 +672,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
               : "The customer can approve it from their tracking link."}</span>
           </div>
         )}
-        {isEst && <EstimateTerms orderId={order.id} d={d as any} onChanged={() => { reload(); onChanged?.(); }} onFlash={flash} />}
+        {isEst && !viewOnly && <EstimateTerms orderId={order.id} d={d as any} onChanged={() => { reload(); onChanged?.(); }} onFlash={flash} />}
 
         {/* Tabs */}
         <Tabs look="underline" label="Work order sections" className="px-4 sm:px-6 border-slate-200/80 bg-white flex-shrink-0" value={tab} onChange={setTab}
@@ -639,16 +686,17 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
           }))} />
       </>}
       footer={<>
-        {/* Footer: save and close first, on the left (the drawer convention); print and signature on the right */}
+        {/* Footer: save and close first, on the left (the drawer convention); print and signature on the right.
+            View-only: Close takes the first place on the left. */}
           <div className="flex items-center gap-2">
-            <button onClick={saveAndClose} disabled={saving} className={`${btnPrimary} shadow-clay-sm`}><M n="check" c="text-sm" />{saving ? "Saving…" : "Save and close"}</button>
+            {!viewOnly && <button onClick={saveAndClose} disabled={saving} className={`${btnPrimary} shadow-clay-sm`}><M n="check" c="text-sm" />{saving ? "Saving…" : "Save and close"}</button>}
             <button onClick={tryClose} className={btnSecondary}>Close</button>
           </div>
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <PrintMenu key={order.id} orderId={order.id} status={d.status} canInvoices={can("can_view_invoices")} onSticker={printWO}
               onItemised={hasKit && can("can_print_itemised_copy") ? printItemised : undefined} itemisedType={(order as any).is_estimate ? "estimate" : "work_order"}
               autoPrint={(order as any).is_estimate ? undefined : { canChange: can("can_manage_settings") }} onError={flash} />
-            <button onClick={() => setSigOpen(true)} className={btnSecondary}><M n="draw" c="text-sm" />{d.signature ? "Sign again" : "Customer signature"}</button>
+            {!viewOnly && <button onClick={() => setSigOpen(true)} className={btnSecondary}><M n="draw" c="text-sm" />{d.signature ? "Sign again" : "Customer signature"}</button>}
           </div>
       </>}>
         {/* Body */}
@@ -671,16 +719,16 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
 
               {/* Client + Device cards */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div {...clickable(() => c.id && setSub("client"))} className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-clay-sm hover:border-primary/40 hover:shadow-clay-card transition-all cursor-pointer group">
+                <div {...clickable(canOpenClient ? () => setSub("client") : undefined)} className={`bg-white rounded-2xl border border-slate-200/90 p-4 shadow-clay-sm ${canOpenClient ? cardLink : ""}`}>
                   <div className="flex items-start justify-between">
                     <div className="flex items-center gap-2.5">
                       <Avatar name={c.name} size={40} />
                       <div>
-                        <div className="flex items-center gap-1.5"><h4 className="text-sm font-semibold text-ink-primary group-hover:text-primary transition-colors">{c.name || "Unknown customer"}</h4></div>
+                        <div className="flex items-center gap-1.5"><h4 className={`text-sm font-semibold text-ink-primary ${canOpenClient ? "group-hover:text-primary transition-colors" : ""}`}>{c.name || "Unknown customer"}</h4></div>
                         <p className="text-xs text-ink-secondary tabular-nums">{c.phone || "No phone"}</p>
                       </div>
                     </div>
-                    <M n="open_in_new" c="text-ink-tertiary group-hover:text-primary transition-colors text-sm" />
+                    {canOpenClient && <M n="open_in_new" c="text-ink-tertiary group-hover:text-primary transition-colors text-sm" />}
                   </div>
                   <div className="mt-3 pt-2.5 border-t border-slate-100 text-xs text-ink-tertiary flex items-center justify-between">
                     <span className="truncate">{c.email || "No email"}</span>
@@ -704,23 +752,23 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                   </div>
                 </div>
                 {hasDevice ? (
-                <div {...clickable(() => setSub("asset"))} className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-clay-sm hover:border-primary/40 hover:shadow-clay-card transition-all cursor-pointer group">
+                <div {...clickable(canOpenAsset ? () => setSub("asset") : undefined)} className={`bg-white rounded-2xl border border-slate-200/90 p-4 shadow-clay-sm ${canOpenAsset ? cardLink : ""}`}>
                   <div className="flex items-start justify-between">
                     <div className="flex items-center gap-2.5">
                       <div>
-                        <div className="flex items-center gap-1.5"><h4 className="text-sm font-semibold text-ink-primary group-hover:text-primary transition-colors">{devTitle}</h4>
+                        <div className="flex items-center gap-1.5"><h4 className={`text-sm font-semibold text-ink-primary ${canOpenAsset ? "group-hover:text-primary transition-colors" : ""}`}>{devTitle}</h4>
                           {d.warranty_until && <span className="text-xs px-1.5 py-0.5 rounded-md bg-emerald-50 text-emerald-700 font-semibold">Under warranty</span>}
                         </div>
                         <p className="text-xs text-ink-secondary">{[dev.color, dev.asset_type].filter(Boolean).join(" · ") || dev.asset_label || "Device"}</p>
                       </div>
                     </div>
-                    <button onClick={(e) => { e.stopPropagation(); setSub("asset"); }} className="flex items-center gap-1 px-2 py-1 rounded-lg text-primary text-xs font-semibold hover:bg-primary/10 transition-colors shrink-0"><M n="open_in_new" c="text-sm" />Details</button>
+                    {canOpenAsset && <button onClick={(e) => { e.stopPropagation(); setSub("asset"); }} className="flex items-center gap-1 px-2 py-1 rounded-lg text-primary text-xs font-semibold hover:bg-primary/10 transition-colors shrink-0"><M n="open_in_new" c="text-sm" />Details</button>}
                   </div>
                   {(dev.serial || dev.imei) && (
                   <div className="mt-3 pt-2.5 border-t border-slate-100 text-xs text-ink-tertiary flex items-center justify-between">
                     {dev.serial && <span>Serial <span className="font-mono text-ink-secondary">{dev.serial}</span></span>}{dev.imei && <span>IMEI <span className="font-mono text-ink-secondary">{dev.imei}</span></span>}
                   </div>)}
-                  <DevicePasscode assetId={String(dev.id)} hasPasscode={!!dev.has_passcode} onFlash={flash}
+                  <DevicePasscode assetId={String(dev.id)} hasPasscode={!!dev.has_passcode} readOnly={viewOnly} onFlash={flash}
                     onChanged={(has) => setD((p) => (p.device ? { ...p, device: { ...p.device, has_passcode: has } } : p))} />
                 </div>
                 ) : (
@@ -740,18 +788,24 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                 <div className="space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <Ro label="Job type">
-                    {woTypes && woTypes.length ? (
+                    {!viewOnly && woTypes && woTypes.length ? (
                       <Pick label="Job type" value={(d as any).type_id || ""} onChange={changeType}
                         opts={[...((d as any).type_id ? [] : [{ value: "", label: "No job type" }]), ...woTypes.map((t) => ({ value: t.id, label: t.name }))]} />
                     ) : <ReadOnly>{jobTypeLabel({ is_estimate: d.is_estimate, type_id: (d as any).type_id }, woTypes)}</ReadOnly>}
                   </Ro>
                   <Ro label="Priority">
-                    <Pick label="Priority" value={String(Math.min(d.priority ?? 0, 2))} onChange={(v) => changePriority(Number(v))} red={urgent}
-                      opts={[{ value: "0", label: "Normal" }, { value: "1", label: "High" }, { value: "2", label: "Urgent, same day" }]} />
+                    {viewOnly ? <ReadOnly><span className={urgent ? "font-semibold text-rose-700" : ""}>{PRIORITY_LABEL[Math.min(Math.max(d.priority ?? 0, 0), 2)]}</span></ReadOnly> : <Pick label="Priority" value={String(Math.min(d.priority ?? 0, 2))} onChange={(v) => changePriority(Number(v))} red={urgent}
+                      opts={PRIORITY_LABEL.map((label, v) => ({ value: String(v), label }))} />}
                   </Ro>
+                  {viewOnly ? (<>
+                    <Ro label="Manager"><ReadOnly>{personName(d.manager, emps)}</ReadOnly></Ro>
+                    <Ro label="Technician"><ReadOnly>{personName(d.assigned_to, emps)}</ReadOnly></Ro>
+                    <Ro label="Source"><ReadOnly>{(d as any).marketing?.source ? describeSource((d as any).marketing) : "—"}</ReadOnly></Ro>
+                  </>) : (<>
                   <Ro label="Manager"><SelEmp label="Manager" value={d.manager?.id || ""} emps={emps.filter((e) => e.in_managers !== false || e.id === d.manager?.id)} onChange={(id) => reassign("manager_id", id)} /></Ro>
                   <Ro label="Technician"><SelEmp label="Technician" value={d.assigned_to?.id || ""} emps={emps.filter((e) => e.in_assignees !== false || e.id === d.assigned_to?.id)} onChange={(id) => reassign("assigned_to_id", id)} /></Ro>
                   <SourceField entity="order" id={d.id} value={(d as any).marketing} onSaved={(m) => setD({ ...d, marketing: m } as Detail)} />
+                  </>)}
                   <Ro label="Time on this job">
                     {byEmp.length > 0 ? (
                       <div className="rounded-lg bg-slate-50 border border-slate-200/70 p-2 space-y-1">
@@ -761,7 +815,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                             <span className="flex items-center gap-1.5"><Avatar name={b.employee_name} personId={b.employee_id} size={20} />{b.running && <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />}<span className="font-semibold text-ink-primary">{b.employee_name}</span></span>
                             <span className="flex items-center gap-2">
                               <span className="tabular-nums text-ink-secondary">{secHM(b.total_seconds)}{b.running ? " · running" : ""}</span>
-                              {b.running && <button type="button" onClick={() => stopEntry(b.employee_id)} className="px-1.5 py-0.5 rounded-md bg-rose-50 text-rose-600 border border-rose-200 text-xs font-semibold hover:bg-rose-100">Stop</button>}
+                              {b.running && !viewOnly && <button type="button" onClick={() => stopEntry(b.employee_id)} className="px-1.5 py-0.5 rounded-md bg-rose-50 text-rose-600 border border-rose-200 text-xs font-semibold hover:bg-rose-100">Stop</button>}
                             </span>
                           </div>
                         ))}
@@ -769,9 +823,9 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                     ) : <span className="text-sm text-ink-tertiary">No time logged yet</span>}
                   </Ro>
                   <Ro label="Booked for">
-                    <div className="relative">
+                    {viewOnly ? <ReadOnly>{d.scheduled_for ? fmtDT(d.scheduled_for) : "—"}</ReadOnly> : <div className="relative">
                       <DateField mode="datetime" value={d.scheduled_for ? d.scheduled_for.slice(0, 16) : ""} onChange={(v) => reschedule(v)} />
-                    </div>
+                    </div>}
                   </Ro>
                   <Ro label="Due">
                     <ReadOnly>
@@ -783,14 +837,14 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                 <Ro label="What the customer reported">
                   <p className={`text-sm leading-relaxed whitespace-pre-wrap ${d.complaint ? "text-ink-primary" : "text-ink-tertiary"}`}>{or(d.complaint, "No complaint recorded yet.")}</p>
                 </Ro>
-                <JobCardFields orderId={order.id} typeId={(d as any).type_id} value={(d as any).custom_data} onFlash={flash}
+                <JobCardFields orderId={order.id} typeId={(d as any).type_id} value={(d as any).custom_data} onFlash={flash} readOnly={viewOnly}
                   onSaved={(cd) => setD({ ...d, custom_data: cd } as Detail)} onStale={() => void reload()} />
-                <NotesEditor initTech={d.tech_notes || ""} initConcl={d.conclusion || ""} onSave={saveNotes} onPending={(f) => setPending("notes", f)}
-                  teamNotes={<TeamNotes orderId={order.id} />} />
+                <NotesEditor readOnly={viewOnly} initTech={d.tech_notes || ""} initConcl={d.conclusion || ""} onSave={saveNotes} onPending={(f) => setPending("notes", f)}
+                  teamNotes={<TeamNotes orderId={order.id} readOnly={viewOnly} />} />
                 </div>
               </Section>
 
-              <ChecklistRings orderId={order.id} onOpen={() => setTab("checklists")} />
+              <ChecklistRings orderId={order.id} readOnly={viewOnly} onOpen={() => setTab("checklists")} />
 
               {((d as any).written_off > 0 || !!droppedStatus(statuses as any[], d.status || "")) && (
                 <div role="note" className="flex items-start gap-2 rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-2.5 text-xs text-ink-secondary">
@@ -799,11 +853,11 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                 </div>
               )}
               <LinkedJobs orderId={order.id} />
-              <JobItems orderId={order.id} onFlash={flash} onChanged={reload} />
+              <JobItems orderId={order.id} readOnly={viewOnly} onFlash={flash} onChanged={reload} />
 
-              <JobTasks orderId={order.id} emps={emps} onFlash={flash} />
+              <JobTasks orderId={order.id} emps={emps} readOnly={viewOnly} onFlash={flash} />
 
-              <IntakePhotos orderId={order.id} photos={d.intake_photos} onChanged={reload} onFlash={flash} />
+              <IntakePhotos readOnly={viewOnly} orderId={order.id} photos={d.intake_photos} onChanged={reload} onFlash={flash} />
 
               {/* J1 — the customer's signature on this job, if they've signed */}
               {d.signature && (
@@ -812,7 +866,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                     <div className="flex items-center gap-2"><M n="draw" c="text-base text-primary" /><h5 className="text-xs font-semibold text-ink-primary">Customer signature</h5></div>
                     <img src={d.signature} alt="Customer signature" style={{ background: "#fff" }} className="mt-2 h-16 max-w-[260px] object-contain rounded-lg border border-slate-200" />
                   </div>
-                  <button onClick={() => setSigOpen(true)} className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-ink-secondary hover:bg-slate-50">Sign again</button>
+                  {!viewOnly && <button onClick={() => setSigOpen(true)} className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-ink-secondary hover:bg-slate-50">Sign again</button>}
                 </div>
               )}
 
@@ -826,12 +880,12 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
           {tab === "services" && (
             <div className="space-y-4">
               <ServicesTab orderId={order.id} locationId={(d as any).location_id} deviceId={d.device?.id} lines={d.lines} total={d.total} tax={d.tax} onFlash={flash} onChanged={reload}
-                labor={labor} onClockIn={(lineId) => startTimer(lineId)} isEstimate={isEst} emps={emps}
-                locked={isClosed && !can("can_edit_closed_ticket")} />
+                labor={labor} onClockIn={viewOnly ? undefined : (lineId) => startTimer(lineId)} isEstimate={isEst} emps={emps}
+                locked={viewOnly || (isClosed && !can("can_edit_closed_ticket"))} />
               {(d as any).profit_line && <ProfitLine data={(d as any).profit_line} />}
             </div>
           )}
-          {tab === "checklists" && <ChecklistsTab orderId={order.id} typeId={(d as any).type_id} />}
+          {tab === "checklists" && <ChecklistsTab orderId={order.id} typeId={(d as any).type_id} readOnly={viewOnly} />}
           {tab === "invoices" && <InvoicesTab askPay={askPay} onAsked={() => setAskPay(false)} onChanged={reload} orderId={order.id} total={d.total} writtenOff={(d as any).written_off || 0} nothingDone={!!(d as any).nothing_done} deposit={(d as any).deposit_amount} currencyCode={(d as any).currency_code} fxRate={(d as any).fx_rate} currencySymbol={(d as any).currency_symbol} onCurrencyChange={(code, rate, symbol) => setD({ ...d, currency_code: code, fx_rate: rate, currency_symbol: symbol } as any)} onFlash={flash} />}
           {/* G3 — one customer conversation: ActivityTab shows the shared thread and its message box */}
           {tab === "activity" && (
@@ -853,8 +907,9 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
 }
 
 /* ---- J3 device passcode — hidden until someone allowed asks to see it (each look is logged) ---- */
-export function DevicePasscode({ assetId, hasPasscode, onFlash, onChanged }: {
+export function DevicePasscode({ assetId, hasPasscode, onFlash, onChanged, readOnly = false }: {
   assetId: string; hasPasscode: boolean; onFlash: Flash; onChanged: (has: boolean) => void;
+  readOnly?: boolean;   // view-only: may still look at the passcode, can't add or change it
 }) {
   const [shown, setShown] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
@@ -877,6 +932,7 @@ export function DevicePasscode({ assetId, hasPasscode, onFlash, onChanged }: {
     finally { setBusy(false); }
   }
   const link = "text-xs font-semibold text-primary hover:underline disabled:opacity-50";
+  if (readOnly && !hasPasscode) return null;
   return (
     <div onClick={(e) => e.stopPropagation()} className="mt-2.5 pt-2.5 border-t border-slate-100 text-xs text-ink-tertiary cursor-default">
       {editing ? (
@@ -895,7 +951,7 @@ export function DevicePasscode({ assetId, hasPasscode, onFlash, onChanged }: {
           {shown === null
             ? <button type="button" disabled={busy} onClick={reveal} className={link}>Show</button>
             : <button type="button" onClick={() => setShown(null)} className={link}>Hide</button>}
-          <button type="button" onClick={() => setEditing(true)} className="ml-auto text-xs font-semibold text-ink-tertiary hover:text-ink-primary">Change</button>
+          {!readOnly && <button type="button" onClick={() => setEditing(true)} className="ml-auto text-xs font-semibold text-ink-tertiary hover:text-ink-primary">Change</button>}
         </div>
       ) : (
         <button type="button" onClick={() => setEditing(true)} className="flex items-center gap-1 text-xs font-semibold text-ink-tertiary hover:text-primary"><M n="lock" c="text-sm" />Add device passcode</button>
@@ -915,7 +971,7 @@ const OUT_TONE: Record<string, string> = { fixed: "bg-emerald-50 text-emerald-70
 
 // Settings › Industry & assets › "Several items per job". Hidden unless the shop has it on, except a
 // job that already holds several items still lists them (read-only) after it's switched off.
-function JobItems({ orderId, onFlash, onChanged }: { orderId: string; onFlash: (m: string) => void; onChanged?: () => void }) {
+function JobItems({ orderId, onFlash, onChanged, readOnly = false }: { orderId: string; onFlash: (m: string) => void; onChanged?: () => void; readOnly?: boolean }) {
   const { can } = useMe();
   const nav = useNavigate();
   const [st, setSt] = useState<{ enabled: boolean; items: JobItem[]; split_from?: JobLink | null; split_off?: JobLink[]; job_unbilled?: number } | null>(null);
@@ -929,7 +985,7 @@ function JobItems({ orderId, onFlash, onChanged }: { orderId: string; onFlash: (
   const load = () => api.get<any>(`/orders/${orderId}/items`).then((r) => setSt({ enabled: !!r.enabled, items: r.items || [], split_from: r.split_from, split_off: r.split_off || [], job_unbilled: r.job_unbilled || 0 })).catch(() => setSt(null));
   useEffect(() => { load(); setPick(null); /* eslint-disable-next-line */ }, [orderId]);
   if (!st || (!st.enabled && st.items.length < 2)) return null;
-  const ro = !st.enabled;
+  const ro = !st.enabled || readOnly;
   async function call(fn: () => Promise<any>, ok?: string) {
     try { const r = await fn(); if (r?.items) setSt((s) => (s ? { ...s, items: r.items } : s)); if (ok) onFlash(ok); onChanged?.(); }
     catch (e: any) { onFlash(e?.message || "Couldn't save that"); }
@@ -972,7 +1028,7 @@ function JobItems({ orderId, onFlash, onChanged }: { orderId: string; onFlash: (
   const links = [...(st.split_from ? [{ ...st.split_from, rel: "Split from" }] : []), ...(st.split_off || []).map((l) => ({ ...l, rel: "Split off" }))];
   return (
     <Section flush title="Items on this job" icon="inventory" meta={st.items.length}
-      description={`${done} of ${st.items.length} have a result${ro ? " · read-only, several items per job is off" : ""}`}
+      description={`${done} of ${st.items.length} have a result${!st.enabled ? " · read-only, several items per job is off" : ""}`}
       actions={!ro && !adding && !pick ? (<>
         {canBill && <button onClick={startPick} className={btnSecondary}><M n="shopping_bag" c="text-sm" />Collect &amp; invoice</button>}
         <button onClick={openAdd} className={btnSecondary}><M n="add" c="text-sm" />Add item</button>
@@ -1024,11 +1080,13 @@ function JobItems({ orderId, onFlash, onChanged }: { orderId: string; onFlash: (
                 </div>
                 <ItemComplaint value={it.complaint || ""} readOnly={ro} onSave={(v) => call(() => api.patch(`/orders/${orderId}/items/${it.id}`, { complaint: v }))} />
                 <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                  {OUTCOMES.map(([k, l]) => (
+                  {readOnly ? (
+                    <span className={`px-2.5 py-1 rounded-full text-xs font-semibold ring-1 ring-inset ${OUT_TONE[it.outcome] || OUT_TONE.open}`}>{OUTCOMES.find(([k]) => k === it.outcome)?.[1] || "Open"}</span>
+                  ) : OUTCOMES.map(([k, l]) => (
                     <button key={k} type="button" disabled={ro} aria-pressed={it.outcome === k} onClick={() => call(() => api.patch(`/orders/${orderId}/items/${it.id}`, { outcome: k }))}
                       className={`px-2.5 py-1 rounded-full text-xs font-semibold ring-1 ring-inset transition-colors disabled:cursor-default ${it.outcome === k ? OUT_TONE[k] : "text-ink-tertiary ring-transparent hover:bg-slate-100"}`}>{l}</button>
                   ))}
-                  {!pick && <label className={`ml-2 flex items-center gap-1.5 text-xs text-ink-secondary ${ro ? "" : "cursor-pointer"}`}>
+                  {!pick && !readOnly && <label className={`ml-2 flex items-center gap-1.5 text-xs text-ink-secondary ${ro ? "" : "cursor-pointer"}`}>
                     <input type="checkbox" disabled={ro} checked={!!it.collected_at} onChange={(e) => call(() => api.patch(`/orders/${orderId}/items/${it.id}`, { collected: e.target.checked }))} className="accent-primary" />Collected
                   </label>}
                   <span className="ml-auto text-xs text-ink-tertiary tabular-nums">{it.line_count ? `${it.line_count} line${it.line_count === 1 ? "" : "s"} · ${money(it.total)}${it.collected_at && !it.unbilled_lines ? " · invoiced" : ""}` : "No lines yet"}</span>
@@ -1131,13 +1189,22 @@ function SelEmp({ value, emps, onChange, label }: { value: string; emps: Emp[]; 
 /* ---- Notes editor ---- */
 // Owner decision 2026-12-11: team notes take the place of "Manager notes" (orders.diagnosis, now
 // copied into team notes by migration ch02); the bench notes and the conclusion are unchanged.
-export function NotesEditor({ initTech, initConcl, teamNotes, onSave, onPending }: { initTech: string; initConcl: string; teamNotes: React.ReactNode; onSave: (t: string, c: string) => Promise<boolean>; onPending?: (save: (() => Promise<boolean>) | null) => void }) {
+export function NotesEditor({ initTech, initConcl, teamNotes, onSave, onPending, readOnly = false }: { initTech: string; initConcl: string; teamNotes: React.ReactNode; onSave: (t: string, c: string) => Promise<boolean>; onPending?: (save: (() => Promise<boolean>) | null) => void; readOnly?: boolean }) {
   const [tech, setTech] = useState(initTech);
   const [concl, setConcl] = useState(initConcl);
   useEffect(() => { setTech(initTech); setConcl(initConcl); }, [initTech, initConcl]);
   const dirty = tech !== initTech || concl !== initConcl;
   useEffect(() => { onPending?.(dirty ? () => onSave(tech, concl) : null); }, [dirty, tech, concl]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => onPending?.(null), []);   // eslint-disable-line react-hooks/exhaustive-deps
+  if (readOnly) return (
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+      <div>{teamNotes}</div>
+      <div className="space-y-3">
+        <Ro label="Technician bench notes"><p className={`text-sm leading-relaxed whitespace-pre-wrap ${initTech ? "text-ink-primary" : "text-ink-tertiary"}`}>{initTech || "—"}</p></Ro>
+        <Ro label="Conclusion the customer sees"><p className={`text-sm leading-relaxed whitespace-pre-wrap ${initConcl ? "text-ink-primary" : "text-ink-tertiary"}`}>{initConcl || "—"}</p></Ro>
+      </div>
+    </div>
+  );
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
       <div>{teamNotes}</div>
@@ -1167,7 +1234,7 @@ function ProgressRing({ pct, size = 40, label = true }: { pct: number; size?: nu
     </span>
   );
 }
-function ChecklistRings({ orderId, onOpen }: { orderId: string; onOpen: () => void }) {
+function ChecklistRings({ orderId, onOpen, readOnly = false }: { orderId: string; onOpen: () => void; readOnly?: boolean }) {
   const [p, setP] = useState<{ done: number; total: number; name: string }[] | null>(null);
   useEffect(() => { api.get<any>(`/orders/${orderId}/checklists`).then((r) => {
     const cls = r.items || r || [];
@@ -1178,7 +1245,7 @@ function ChecklistRings({ orderId, onOpen }: { orderId: string; onOpen: () => vo
   if (p.length === 0) return (
     <div className={`${sectionCard} p-4 flex items-center justify-between`}>
       <span className="text-xs text-ink-tertiary">No checklists on this job.</span>
-      <button onClick={onOpen} className="text-xs font-semibold text-primary hover:underline">Add one</button>
+      {!readOnly && <button onClick={onOpen} className="text-xs font-semibold text-primary hover:underline">Add one</button>}
     </div>
   );
   return (<>{p.slice(0, 2).map((c, i) => {
@@ -1199,12 +1266,13 @@ function ChecklistRings({ orderId, onOpen }: { orderId: string; onOpen: () => vo
 /* ---- Watch-out banner — prominent handling warnings for the asset + the customer ---- */
 // Shown in the drawer's alert area only when there is a warning, or while editing one
 // ("Add watch-out" lives in the header's ⋯ menu).
-function WatchOutBanner({ device, client, editing, setEditing, onChanged, onFlash, onPending }: {
+function WatchOutBanner({ device, client, editing, setEditing, onChanged, onFlash, onPending, readOnly = false }: {
   device?: { id?: string; watch_out?: string | null } | null;
   client?: { id?: string; name?: string; watch_out?: string | null } | null;
   editing: boolean; setEditing: (v: boolean) => void;
   onChanged: () => void; onFlash: (m: string) => void;
   onPending?: (save: (() => Promise<boolean>) | null) => void;
+  readOnly?: boolean;
 }) {
   const [dev, setDev] = useState(device?.watch_out || "");
   const [cli, setCli] = useState(client?.watch_out || "");
@@ -1238,7 +1306,7 @@ function WatchOutBanner({ device, client, editing, setEditing, onChanged, onFlas
             {device?.watch_out && <div className="text-amber-900"><span className="font-semibold">Asset:</span> {device.watch_out}</div>}
             {client?.watch_out && <div className="text-amber-900"><span className="font-semibold">Customer:</span> {client.watch_out}</div>}
           </div>
-          <button onClick={() => setEditing(true)} className="text-xs font-semibold text-amber-800 hover:text-amber-950">Edit</button>
+          {!readOnly && <button onClick={() => setEditing(true)} className="text-xs font-semibold text-amber-800 hover:text-amber-950">Edit</button>}
         </div>
       )}
     </div>
@@ -1247,8 +1315,8 @@ function WatchOutBanner({ device, client, editing, setEditing, onChanged, onFlas
 
 /* ---- Intake condition photos — how the device looked at check-in (dispute protection) ---- */
 type IntakePhoto = { id: string; url: string; marked_id?: string; marked_url?: string };
-function IntakePhotos({ orderId, photos, onChanged, onFlash }: {
-  orderId: string; photos?: IntakePhoto[]; onChanged: () => void; onFlash: (m: string) => void;
+function IntakePhotos({ orderId, photos, onChanged, onFlash, readOnly = false }: {
+  orderId: string; photos?: IntakePhoto[]; onChanged: () => void; onFlash: (m: string) => void; readOnly?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [annotate, setAnnotate] = useState<IntakePhoto | null>(null);
@@ -1286,14 +1354,14 @@ function IntakePhotos({ orderId, photos, onChanged, onFlash }: {
   }
   return (
     <Section title="Intake photos" icon="photo_camera" description="How the device looked at check-in."
-      actions={
+      actions={readOnly ? undefined :
         <label className={`${btnSecondary} cursor-pointer ${busy ? "opacity-50 pointer-events-none" : ""}`}>
           <input type="file" accept="image/*" multiple className="hidden" onChange={(e) => { add(e.target.files); e.currentTarget.value = ""; }} />
           <M n="add" c="text-sm" />{busy ? "Uploading…" : "Add photos"}
         </label>
       }>
       {list.length === 0 ? (
-        <p className="text-xs text-ink-tertiary">No photos yet. Snap how the device arrived to protect against disputes.</p>
+        <p className="text-xs text-ink-tertiary">{readOnly ? "No photos." : "No photos yet. Snap how the device arrived to protect against disputes."}</p>
       ) : (
         <div className="flex flex-wrap gap-3 pt-2 pr-2">
           {list.map((p) => {
@@ -1301,12 +1369,12 @@ function IntakePhotos({ orderId, photos, onChanged, onFlash }: {
             const viewUrl = hasMark && !showOrig[p.id] ? p.marked_url! : p.url;
             return (
             <span key={p.id} className="relative group">
-              <AuthedImage src={viewUrl} alt="intake" onClick={() => setAnnotate(p)} className="w-16 h-16 rounded-lg object-cover border border-slate-200 bg-slate-100 cursor-pointer" />
+              <AuthedImage src={viewUrl} alt="intake" onClick={() => (readOnly ? openAuthedDoc(viewUrl) : setAnnotate(p))} className="w-16 h-16 rounded-lg object-cover border border-slate-200 bg-slate-100 cursor-pointer" />
               {hasMark && <span className="absolute top-0.5 left-0.5 text-xs leading-4 font-semibold bg-white/95 text-ink-primary px-1 rounded shadow-sm">{showOrig[p.id] ? "Original" : "Marked"}</span>}
               {/* mark up always edits the ORIGINAL, so re-marking stays non-destructive */}
-              <button onClick={() => setAnnotate(p)} className="absolute bottom-0.5 left-0.5 w-5 h-5 rounded-md bg-slate-800/85 text-white flex items-center justify-center opacity-0 group-hover:opacity-100" title="Mark up"><M n="edit" c="text-[12px]" /></button>
+              {!readOnly && <button onClick={() => setAnnotate(p)} className="absolute bottom-0.5 left-0.5 w-5 h-5 rounded-md bg-slate-800/85 text-white flex items-center justify-center opacity-0 group-hover:opacity-100" title="Mark up"><M n="edit" c="text-[12px]" /></button>}
               {hasMark && <button onClick={() => setShowOrig((s) => ({ ...s, [p.id]: !s[p.id] }))} className="absolute bottom-0.5 right-0.5 w-5 h-5 rounded-md bg-slate-800/85 text-white flex items-center justify-center opacity-0 group-hover:opacity-100" title={showOrig[p.id] ? "Show marked" : "Show original"}><M n="swap_horiz" c="text-[12px]" /></button>}
-              <button onClick={() => remove(p.id)} aria-label="Remove photo" title="Remove" className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-white text-ink-secondary border border-slate-200 shadow-sm grid place-items-center hover:text-rose-600 hover:border-rose-200"><M n="close" c="text-sm" /></button>
+              {!readOnly && <button onClick={() => remove(p.id)} aria-label="Remove photo" title="Remove" className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-white text-ink-secondary border border-slate-200 shadow-sm grid place-items-center hover:text-rose-600 hover:border-rose-200"><M n="close" c="text-sm" /></button>}
             </span>
             );
           })}
@@ -1792,7 +1860,17 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
 }
 
 /* ---- Checklists tab ---- */
-function ChecklistsTab({ orderId, typeId }: { orderId: string; typeId?: string }) {
+const ANSWER: Record<string, string> = { pass: "Pass", fail: "Fail", caution: "Caution", unknown: "Unknown", yes: "Yes", no: "No" };
+// A checklist answer as plain words, for the read-only view.
+function answerText(kind: string, v: any): string {
+  if (v == null || v === "" || (Array.isArray(v) && !v.length)) return "—";
+  if (Array.isArray(v)) return v.join(", ");
+  if (kind === "check_result" || kind === "yes_no") return ANSWER[String(v)] || String(v);
+  if (kind === "checkbox" || typeof v === "boolean") return v ? "Yes" : "No";
+  return String(v);
+}
+// readOnly (a role without Edit work orders): the checklists and their answers as plain text.
+function ChecklistsTab({ orderId, typeId, readOnly = false }: { orderId: string; typeId?: string; readOnly?: boolean }) {
   const [cls, setCls] = useState<any[] | null>(null);
   const [templates, setTemplates] = useState<any[]>([]);
   const [pick, setPick] = useState("");
@@ -1849,7 +1927,7 @@ function ChecklistsTab({ orderId, typeId }: { orderId: string; typeId?: string }
   return (
     <div className="space-y-5">
       {/* Apply a template */}
-      <Section title="Apply a checklist" icon="fact_check">
+      {!readOnly && <Section title="Apply a checklist" icon="fact_check">
         {templates.length ? (
           <div className="flex flex-wrap items-center gap-2">
             <TeklySelect value={pick} onChange={(e) => setPick(e.target.value)} aria-label="Checklist template" className={`${houseInput} flex-1 min-w-[200px]`}>
@@ -1863,7 +1941,7 @@ function ChecklistsTab({ orderId, typeId }: { orderId: string; typeId?: string }
             No checklist templates yet. <Link to="/settings?section=checklists" className="font-semibold text-primary hover:underline">Create one in Settings › Checklists</Link>
           </>} />
         )}
-      </Section>
+      </Section>}
 
       {cls === null && <p className="text-xs text-ink-tertiary">Loading checklists…</p>}
       {cls?.length === 0 && <EmptyState size="inline" title="No checklists on this job yet." />}
@@ -1873,7 +1951,7 @@ function ChecklistsTab({ orderId, typeId }: { orderId: string; typeId?: string }
           <div key={c.id} className={`${sectionCard} p-4 space-y-3.5`}>
             <div className="flex items-center justify-between border-b border-slate-100 pb-2">
               <div className="flex items-center gap-2.5 min-w-0"><ProgressRing pct={pct} size={28} label={false} /><div className="min-w-0"><h4 className="text-sm font-semibold text-ink-primary truncate">{c.title || c.name || "Checklist"}</h4><p className="text-xs text-ink-tertiary tabular-nums">{done} of {items.length} done</p></div></div>
-              <div className="flex items-center gap-2"><span className={`text-xs font-semibold tabular-nums ${pct === 100 ? "text-emerald-700" : "text-ink-tertiary"}`}>{pct}%</span><button aria-label="Remove" onClick={() => removeCl(c.id)} title="Remove" className="w-7 h-7 rounded-lg grid place-items-center text-ink-tertiary hover:text-rose-600 hover:bg-rose-50"><M n="delete" c="text-sm" /></button></div>
+              <div className="flex items-center gap-2"><span className={`text-xs font-semibold tabular-nums ${pct === 100 ? "text-emerald-700" : "text-ink-tertiary"}`}>{pct}%</span>{!readOnly && <button aria-label="Remove" onClick={() => removeCl(c.id)} title="Remove" className="w-7 h-7 rounded-lg grid place-items-center text-ink-tertiary hover:text-rose-600 hover:bg-rose-50"><M n="delete" c="text-sm" /></button>}</div>
             </div>
             <div className="space-y-2 text-xs font-medium text-ink-primary">
               {items.map((i: any) => {
@@ -1882,31 +1960,32 @@ function ChecklistsTab({ orderId, typeId }: { orderId: string; typeId?: string }
                   <div key={i.id} className={`p-2.5 rounded-lg border ${i.done ? "bg-emerald-50/60 border-emerald-100" : "bg-slate-50 border-slate-200"}`}>
                     <div className="flex items-center justify-between gap-2">
                       <span className="flex items-center gap-1.5">{i.label}{i.required && <span className="text-rose-500">*</span>}</span>
-                      {i.field_kind === "check_result" && (
+                      {readOnly && <span className="text-sm font-semibold text-ink-primary text-right">{answerText(i.field_kind, v)}</span>}
+                      {!readOnly && i.field_kind === "check_result" && (
                         <div role="group" aria-label={`${i.label} result`} className="inline-flex gap-0.5 p-0.5 rounded-lg bg-white border border-slate-200 flex-shrink-0">{CHECK.map(([val, lbl, tone]) => (
                           <button key={val} aria-pressed={String(v) === val} onClick={() => fill(c.id, i.id, val)} className={segCls(String(v) === val, tone)}>{lbl}</button>
                         ))}</div>
                       )}
-                      {i.field_kind === "yes_no" && (
+                      {!readOnly && i.field_kind === "yes_no" && (
                         <div role="group" aria-label={`${i.label} answer`} className="inline-flex gap-0.5 p-0.5 rounded-lg bg-white border border-slate-200 flex-shrink-0">{[["yes", "Yes"], ["no", "No"]].map(([val, lbl]) => (
                           <button key={val} aria-pressed={String(v) === val} onClick={() => fill(c.id, i.id, val)} className={segCls(String(v) === val, "bg-primary/10 text-primary ring-primary/30")}>{lbl}</button>
                         ))}</div>
                       )}
                     </div>
-                    {i.field_kind === "date" && (
+                    {!readOnly && i.field_kind === "date" && (
                       <DateField className="mt-2 w-48" value={String(v ?? "")} onChange={(d) => d !== (v ?? "") && fill(c.id, i.id, d)} label={i.label || "Date"} />
                     )}
-                    {["text", "textarea", "number"].includes(i.field_kind) && (
+                    {!readOnly && ["text", "textarea", "number"].includes(i.field_kind) && (
                       <input type={i.field_kind === "number" ? "number" : "text"} defaultValue={v ?? ""} onBlur={(e) => e.target.value !== (v ?? "") && fill(c.id, i.id, e.target.value)}
                         aria-label={i.label} className={`${houseInput} w-full mt-2`} placeholder="Enter value…" />
                     )}
                     {/* Templates save "dropdown" (pick one) and "multiselect" (pick several); older ones "select". */}
-                    {(i.field_kind === "select" || i.field_kind === "dropdown") && (
+                    {!readOnly && (i.field_kind === "select" || i.field_kind === "dropdown") && (
                       <TeklySelect aria-label={i.label} value={v ?? ""} onChange={(e) => fill(c.id, i.id, e.target.value)} className={`${houseInput} w-full mt-2`}>
                         <option value="">Choose…</option>{(i.options || []).map((o: string) => <option key={o} value={o}>{o}</option>)}
                       </TeklySelect>
                     )}
-                    {i.field_kind === "multiselect" && (
+                    {!readOnly && i.field_kind === "multiselect" && (
                       <div role="group" aria-label={`${i.label} options`} className="flex flex-wrap gap-1.5 mt-2">
                         {(i.options || []).map((o: string) => {
                           const picked: string[] = Array.isArray(v) ? v : [];
@@ -1922,18 +2001,18 @@ function ChecklistsTab({ orderId, typeId }: { orderId: string; typeId?: string }
                       </div>
                     )}
                     {/* Attachments — photos / files / videos (like Orderry) */}
-                    <div className="flex flex-wrap items-center gap-3 mt-2 pt-1">
+                    {(!readOnly || (i.file_ids || []).length > 0) && <div className="flex flex-wrap items-center gap-3 mt-2 pt-1">
                       {(i.file_ids || []).map((fid: string) => (
                         <span key={fid} className="relative group">
                           <AuthedImage src={`/api/media/${fid}`} alt="attachment" onClick={() => openAuthedDoc(`/api/media/${fid}`)} className="w-12 h-12 rounded-lg object-cover border border-slate-200 bg-slate-100 cursor-pointer" />
-                          <button onClick={() => detach(c.id, i, fid)} aria-label="Remove attachment" title="Remove" className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-white text-ink-secondary border border-slate-200 shadow-sm grid place-items-center hover:text-rose-600 hover:border-rose-200"><M n="close" c="text-sm" /></button>
+                          {!readOnly && <button onClick={() => detach(c.id, i, fid)} aria-label="Remove attachment" title="Remove" className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-white text-ink-secondary border border-slate-200 shadow-sm grid place-items-center hover:text-rose-600 hover:border-rose-200"><M n="close" c="text-sm" /></button>}
                         </span>
                       ))}
-                      <label className="flex items-center gap-1 text-xs font-semibold text-primary cursor-pointer px-2 py-1 rounded-lg border border-dashed border-slate-300 hover:bg-slate-50">
+                      {!readOnly && <label className="flex items-center gap-1 text-xs font-semibold text-primary cursor-pointer px-2 py-1 rounded-lg border border-dashed border-slate-300 hover:bg-slate-50">
                         <M n="attach_file" c="text-sm" />Attach
                         <input type="file" multiple accept="image/*,video/*,application/pdf" className="hidden" onChange={(e) => { attach(c.id, i, e.target.files); e.currentTarget.value = ""; }} />
-                      </label>
-                    </div>
+                      </label>}
+                    </div>}
                   </div>
                 );
               })}

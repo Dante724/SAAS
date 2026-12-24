@@ -122,10 +122,12 @@ export default function TimesheetsHub() {
           {mayApprove && <button onClick={approve} className={buttonClass("primary", "md")}>Approve range</button>}
           <button onClick={() => setAdd(true)} className={buttonClass("secondary", "md")}><M n="add" c="text-sm" />Add entry</button>
           <PrintExportMenu from={from} to={to} onError={flash} />
+          <div data-filters className="ml-auto flex flex-wrap items-end gap-3">
           <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Employee</label>
             <TeklySelect value={empId} onChange={(e) => pickEmp(e.target.value)} aria-label="Employee" className="glass-input h-9 rounded-lg px-3 py-0 text-sm font-semibold text-ink-primary">{empChoices.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</TeklySelect></div>
           <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">From</label><DateField mode="date" value={from} onChange={setFrom} className="w-40" /></div>
           <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">To</label><DateField mode="date" value={to} onChange={setTo} className="w-40" /></div>
+          </div>
         </div>
 
         {review && <NeedsReviewList key={review.key} items={review.items} onDone={() => { setReview(null); flash("All reviewed. Approve the range again."); load(); }} />}
@@ -133,7 +135,7 @@ export default function TimesheetsHub() {
         {/* summary */}
         <PageSummary stats={[
           { label: "Hours worked", value: hrs(sheet?.total_hours) },
-          { label: "Regular / overtime", value: `${hrs(sheet?.straight_hours)} / ${hrs(sheet?.overtime_hours)}` },
+          { label: "Regular hours", value: hrs(sheet?.straight_hours), hint: `${hrs(sheet?.overtime_hours)} overtime` },
           { label: "Charged to jobs", value: hm((sheet?.billable_sec || 0) / 60) },
           { label: "Share charged to jobs", value: (sheet?.total_hours || 0) > 0 ? `${Math.round((sheet?.utilization || 0) * 100)}%` : "—" },
           { label: laborText("Labor cost"), value: money(sheet?.labor_cost) },

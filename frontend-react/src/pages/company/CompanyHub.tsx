@@ -450,6 +450,9 @@ export function Products({ onOpen, refresh }: { onOpen: (p?: Product) => void; r
     api.get<any>("/catalog/categories?entity_type=product").then((r) => { walk(r.tree || [], 0); setCats(flat); }).catch(() => setCats([]));
   };
   const { can } = useMe();
+  // Products and categories are saved through /catalog/products and /catalog/categories, which need
+  // "Manage inventory" on the server: without it the role reads the list, nothing more (owner rule).
+  const canEdit = can("can_manage_inventory");
   const [importing, setImporting] = useState(false);
   const [err, setErr] = useState(false);
   const load = () => { setErr(false); api.get<{ items: Product[] }>("/catalog/products").then((r) => setItems(r.items || [])).catch(() => { setItems([]); setErr(true); }); };
@@ -467,9 +470,9 @@ export function Products({ onOpen, refresh }: { onOpen: (p?: Product) => void; r
       {cat && <CategoryManager entity="product" onClose={() => setCat(false)} onChanged={loadCats} />}
       {importing && <ImportDrawer kind="products" onClose={() => setImporting(false)} onDone={() => { load(); loadCats(); }} />}
       <div className="flex items-center gap-3 flex-wrap">
-        <button onClick={() => onOpen()} className={`${primaryBtn} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />New product</button>
+        {canEdit && <button onClick={() => onOpen()} className={`${primaryBtn} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />New product</button>}
         {(can("can_create_products") || can("can_edit_products") || can("can_manage_inventory")) && <button onClick={() => setImporting(true)} className={ghostBtn}><M n="upload" c="text-sm" />Import</button>}
-        <button onClick={() => setCat(true)} className={ghostBtn}><M n="inventory" c="text-sm" />Categories</button>
+        {canEdit && <button onClick={() => setCat(true)} className={ghostBtn}><M n="inventory" c="text-sm" />Categories</button>}
         <TeklySelect aria-label="Category" value={catFilter} onChange={(e) => setCatFilter(e.target.value)} className={filterCls(!!catFilter)}>
           <option value="">Category: All</option>
           {cats.map((c) => <option key={c.id} value={c.id}>{`${"  ".repeat(c.depth)}${c.name}`}</option>)}
@@ -490,8 +493,10 @@ export function Products({ onOpen, refresh }: { onOpen: (p?: Product) => void; r
             {items && err && <tr><td colSpan={8} className="py-6 px-5 text-rose-600">Couldn't load products. <button onClick={load} className="font-semibold underline">Try again</button></td></tr>}
             {items && !err && rows.length === 0 && (items.length
               ? <TableEmpty cols={8} icon={<M n="search_off" c="text-lg" />} title="No products match" body="Search by name, SKU, MPN or barcode, or clear the category filter." />
-              : <TableEmpty cols={8} icon={<M n="inventory_2" c="text-lg" />} title="No products yet" body="Products are the parts and items you sell. Add one to use it on jobs and at the till."
-                  action={<button onClick={() => onOpen()} className={primaryBtn}><M n="add" c="text-sm" />New product</button>} />)}
+              : canEdit
+                ? <TableEmpty cols={8} icon={<M n="inventory_2" c="text-lg" />} title="No products yet" body="Products are the parts and items you sell. Add one to use it on jobs and at the till."
+                    action={<button onClick={() => onOpen()} className={primaryBtn}><M n="add" c="text-sm" />New product</button>} />
+                : <TableEmpty cols={8} icon={<M n="inventory_2" c="text-lg" />} title="No products yet" body="Products are the parts and items the shop sells. They show here once they're added." />)}
             {pageRows.map((p) => (
               <tr key={p.id} className="hover:bg-slate-50 cursor-pointer" {...clickableRow(() => onOpen(p))}>
                 <td className="py-3 px-5 font-semibold text-ink-primary">{p.name}</td>
@@ -501,10 +506,10 @@ export function Products({ onOpen, refresh }: { onOpen: (p?: Product) => void; r
                 <td className="py-3 px-3 text-right text-ink-secondary tabular-nums">{money(p.cost_price)}</td>
                 <td className="py-3 px-3 text-right font-semibold text-ink-primary tabular-nums">{money(p.sell_price)}</td>
                 <td className={`py-3 px-3 text-right tabular-nums ${(p.qty_available ?? 0) <= 0 ? "text-ink-tertiary" : p.low_stock ? "text-amber-700 font-semibold" : "text-ink-primary"}`}>{p.qty_available ?? 0}</td>
-                <td className="py-3 pr-4 text-right"><RowMenu label={`More actions for ${p.name}`} items={[
+                <td className="py-3 pr-4 text-right">{canEdit && <RowMenu label={`More actions for ${p.name}`} items={[
                   { label: "Edit", icon: "edit", onClick: () => onOpen(p) },
                   { label: "Duplicate", icon: "content_copy", onClick: () => onOpen({ ...p, id: undefined as unknown as string, name: `${p.name || ""} (copy)`, sku: undefined, code: undefined, barcode: undefined, mpn: undefined }) },
-                ]} /></td>
+                ]} />}</td>
               </tr>
             ))}
           </tbody>
@@ -519,6 +524,10 @@ export function Products({ onOpen, refresh }: { onOpen: (p?: Product) => void; r
 /* ── Bundles tab ───────────────────────────────────────────────── */
 export function Bundles({ onOpen, refresh }: { onOpen: (b?: Bundle) => void; refresh?: number }) {
   const { can } = useMe();
+  // Kits save through /bundles ("Manage job kits" and "Manage company settings" on the server);
+  // categories through /catalog/categories ("Manage inventory"). What a role can't do is left out.
+  const canEdit = can("can_manage_bundles") && can("can_manage_settings");
+  const canCats = can("can_manage_inventory");
   const [items, setItems] = useState<Bundle[] | null>(null);
   const [cat, setCat] = useState(false);
   const load = () => api.get<{ items: Bundle[] }>("/bundles").then((r) => setItems(r.items || [])).catch(() => setItems([]));
@@ -526,18 +535,19 @@ export function Bundles({ onOpen, refresh }: { onOpen: (b?: Bundle) => void; ref
   return (
     <div className="space-y-4">
       {cat && <CategoryManager entity="bundle" onClose={() => setCat(false)} onChanged={load} />}
-      {/* Same buttons in the same spots as Services and Products; Import is greyed here (kits can't be imported) so nothing slides. */}
-      <div className="flex items-center gap-3 flex-wrap">
-        {can("can_manage_bundles") && <button onClick={() => onOpen()} className={`${primaryBtn} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />New job kit</button>}
-        <button disabled title="Job kits can't be imported" className={`${ghostBtn} disabled:opacity-40 disabled:cursor-not-allowed`}><M n="upload" c="text-sm" />Import</button>
-        <button onClick={() => setCat(true)} className={ghostBtn}><M n="inventory" c="text-sm" />Categories</button>
-      </div>
+      {/* Same buttons in the same spots as Services and Products; Import is greyed here (kits can't be imported) so nothing slides.
+          A role that can't make kits gets no greyed Import either: it would sit alone, holding no spot. */}
+      {(canEdit || canCats) && <div className="flex items-center gap-3 flex-wrap">
+        {canEdit && <button onClick={() => onOpen()} className={`${primaryBtn} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />New job kit</button>}
+        {canEdit && <button disabled title="Job kits can't be imported" className={`${ghostBtn} disabled:opacity-40 disabled:cursor-not-allowed`}><M n="upload" c="text-sm" />Import</button>}
+        {canCats && <button onClick={() => setCat(true)} className={ghostBtn}><M n="inventory" c="text-sm" />Categories</button>}
+      </div>}
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card p-6 space-y-3">
         {!items && <p className="text-xs text-ink-tertiary">Loading job kits…</p>}
         {items?.length === 0 && (
           <div className="flex flex-col items-start gap-3">
             <p className="text-xs text-ink-tertiary">No job kits yet. A job kit sells a set of parts and services together at one price, like "Screen replacement".</p>
-            {can("can_manage_bundles") && <button onClick={() => onOpen()} className={primaryBtn}><M n="add" c="text-sm" />Create your first job kit</button>}
+            {canEdit && <button onClick={() => onOpen()} className={primaryBtn}><M n="add" c="text-sm" />Create your first job kit</button>}
           </div>
         )}
         {items?.map((bd) => (
