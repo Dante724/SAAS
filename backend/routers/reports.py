@@ -2245,10 +2245,21 @@ async def home_feed(
     ).scalar() or 0
 
     items = []
+    # Re-check 24 Dec 2026: an item links to a page; someone who can't open that page doesn't get it
+    # (a payroll-only role was sent to Inquiries). Same rights as the menu (frontend NAV_PERM).
+    # The role is already loaded (Home's statement budget): the owner check runs only if it says no.
+    from backend.services.auth import is_shop_owner
+    from backend.services.permissions import role_allows
+    need = {"unpaid": "can_view_invoices", "inquiries": "can_view_leads"}
+    denied = {c for c in set(need.values()) if role is not None and not role_allows(role, c)}
+    if denied and await is_shop_owner(db, current):
+        denied = set()
 
     def add(key, kind, icon, n, title, to):
         if sources is not None and key not in sources:
             return  # owner turned this signal off for this role
+        if need.get(key) in denied:
+            return
         if n and n > 0:
             items.append({"key": key, "kind": kind, "icon": icon, "count": int(n), "title": title, "to": to})
 

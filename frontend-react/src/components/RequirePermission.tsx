@@ -15,6 +15,12 @@ const AREAS: Record<string, { area: string; perm: string }> = {
   "/finance": { area: "Finance", perm: "Use finance: invoices, payments, cash shifts” or both “View payroll calculation” and “Manage payroll runs and schedules" },
   "/cash": { area: "Cash", perm: "Use finance: invoices, payments, cash shifts" },
   "/reports": { area: "Reports", perm: "Run and export reports (incl. custom reports)" },
+  "/clients": { area: "Contacts", perm: "View the contact info" },
+  "/assets": { area: "Assets", perm: "View the asset info" },
+  "/invoices": { area: "Invoices", perm: "View invoices" },
+  "/inquiries": { area: "Inquiries", perm: "See inquiries" },
+  "/chats": { area: "Chats", perm: "See customer chats" },
+  "/sales": { area: "Sales", perm: "Create sales" },
 };
 
 export default function RequirePermission({ path, children }: { path: string; children: ReactNode }) {

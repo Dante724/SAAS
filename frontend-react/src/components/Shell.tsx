@@ -585,7 +585,8 @@ function CommandPalette({ onClose }: { onClose: () => void }) {
         const o = await api.get<{ items: any[] }>(`/orders?q=${encodeURIComponent(q)}&limit=5`);
         (o.items || []).forEach((r: any) => out.push({ label: `${r.order_number || r.code || "WO"} · ${r.client_name || r.client?.name || "—"}`, sub: r.device_summary || r.status || "Work order", to: "/orders", icon: "handyman" }));
       } catch { /* ignore */ }
-      try {
+      // Contacts only for someone who may open them (re-check 24 Dec 2026: the menu hid Contacts, search didn't)
+      if (navAllowed(can, "/clients")) try {
         const c = await api.get<{ items: any[] }>(`/clients?q=${encodeURIComponent(q)}&limit=5`);
         (c.items || []).forEach((r: any) => out.push({ label: r.name || "Contact", sub: r.phone || r.email || "Contact", to: "/clients", icon: "group" }));
       } catch { /* ignore */ }

@@ -17,6 +17,7 @@ import Dialog from "../../components/Dialog";
 import { Field } from "../../components/Field";
 import { Badge, type BadgeTone } from "../../components/Card";
 import { theadRowClass } from "../../components/Table";
+import { useMe } from "../../context/Me";
 
 // Marketing: campaigns (SMS/email blasts by segment) + call log — legacy /comms surface.
 const CHANNEL: Record<string, string> = { sms: "SMS", email: "Email" };
@@ -25,6 +26,10 @@ const MISSED = ["missed", "no-answer", "no_answer", "failed", "busy", "canceled"
 const d = (iso?: string) => fmtServerTime(iso) || "—";
 
 export default function MarketingHub() {
+  // Campaigns are written and sent with "Manage company settings" (the server's rule): without it the
+  // list shows, the buttons don't (re-check 24 Dec 2026).
+  const { can } = useMe();
+  const manage = can("can_manage_settings");
   const [tab, setTab] = useState<"campaigns" | "calls">("campaigns");
   const [camps, setCamps] = useState<any[] | null>(null);
   const [calls, setCalls] = useState<any[] | null>(null);
@@ -67,14 +72,14 @@ export default function MarketingHub() {
       <div className="flex-1 overflow-y-auto px-4 md:px-6 py-5">
         {tab === "campaigns" && (
           <div className="space-y-3">
-            <div className="flex"><button onClick={() => setDraft({ channel: "sms", segment: "all" })} className={buttonClass("primary", "md")}><M n="add" c="text-sm" />New campaign</button></div>
+            {manage && <div className="flex"><button onClick={() => setDraft({ channel: "sms", segment: "all" })} className={buttonClass("primary", "md")}><M n="add" c="text-sm" />New campaign</button></div>}
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
               <div className="overflow-x-auto">
               <table className="w-full min-w-[640px] text-left text-xs">
-                <thead><tr className={theadRowClass}><th className="py-3 px-4">Name</th><th className="py-3 px-4">Channel</th><th className="py-3 px-4">Segment</th><th className="py-3 px-4">Status</th><th className="py-3 px-4 text-right">Recipients</th><th className="py-3 px-4 text-right">Action</th></tr></thead>
+                <thead><tr className={theadRowClass}><th className="py-3 px-4">Name</th><th className="py-3 px-4">Channel</th><th className="py-3 px-4">Segment</th><th className="py-3 px-4">Status</th><th className="py-3 px-4 text-right">Recipients</th>{manage && <th className="py-3 px-4 text-right">Action</th>}</tr></thead>
                 <tbody className="divide-y divide-slate-100">
-                  {!camps && <SkeletonRows cols={6} />}
-                  {camps?.length === 0 && <tr><td colSpan={6} className="py-10 px-4 text-center text-xs text-ink-secondary">No campaigns yet. Write one SMS or email and send it to a group of customers.</td></tr>}
+                  {!camps && <SkeletonRows cols={manage ? 6 : 5} />}
+                  {camps?.length === 0 && <tr><td colSpan={manage ? 6 : 5} className="py-10 px-4 text-center text-xs text-ink-secondary">{manage ? "No campaigns yet. Write one SMS or email and send it to a group of customers." : "No campaigns yet."}</td></tr>}
                   {pageCamps.map((c) => (
                     <tr key={c.id} className="hover:bg-slate-50 text-ink-secondary">
                       <td className="py-2.5 px-4 font-semibold text-ink-primary">{c.name}</td>
@@ -82,7 +87,7 @@ export default function MarketingHub() {
                       <td className="py-2.5 px-4">{SEGMENT[c.segment] || humanize(c.segment)}</td>
                       <td className="py-2.5 px-4"><Badge tone={pill(c.status)} size="sm">{humanize(c.status)}</Badge>{c.sent_at ? <span className="block text-xs text-ink-tertiary">{d(c.sent_at)}</span> : null}</td>
                       <td className="py-2.5 px-4 text-right tabular-nums">{c.recipients ?? "—"}</td>
-                      <td className="py-2.5 px-4 text-right">{c.status !== "sent" && <button onClick={() => send(c)} disabled={busy} className="px-3 py-1.5 rounded-lg bg-primary text-white text-xs font-semibold hover:bg-primary-container disabled:opacity-50">Send</button>}</td>
+                      {manage && <td className="py-2.5 px-4 text-right">{c.status !== "sent" && <button onClick={() => send(c)} disabled={busy} className="px-3 py-1.5 rounded-lg bg-primary text-white text-xs font-semibold hover:bg-primary-container disabled:opacity-50">Send</button>}</td>}
                     </tr>
                   ))}
                 </tbody>

@@ -11,6 +11,7 @@ import { clickable } from "../../lib/clickable";
 import { useClientSearch } from "../../hooks/useClientSearch";
 import { fmtDay, wallDate } from "../../lib/serverTime";
 import { Badge } from "../../components/Card";
+import { useMe } from "../../context/Me";
 
 type Appointment = { id: string; client_name?: string; service_name?: string; employee_name?: string; scheduled_for?: string; ends_at?: string; duration_min?: number; status?: string; note?: string; order_id?: string | null };
 type Emp = { id: string; name: string };
@@ -56,6 +57,10 @@ function dayWindow(loc: Loc | null | undefined, day: string, appts: { scheduled_
 }
 
 export default function AppointmentsHub() {
+  // Booking, status, moving and converting need "Create work orders" (the server's rule); without it the
+  // bookings show and the actions don't (re-check 24 Dec 2026).
+  const { can } = useMe();
+  const edit = can("can_create_tickets");
   const [rows, setRows] = useState<Appointment[] | null>(null);
   const [emps, setEmps] = useState<Emp[]>([]);
   const [services, setServices] = useState<Service[]>([]);
@@ -163,7 +168,7 @@ export default function AppointmentsHub() {
     <Shell title="Appointments">
       <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
         <div className="flex flex-wrap items-center gap-2">
-          <button onClick={() => openNew()} className="h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold shadow-clay-sm hover:brightness-110 flex items-center gap-1.5"><M n="add" c="text-sm" />New appointment</button>
+          {edit && <button onClick={() => openNew()} className="h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold shadow-clay-sm hover:brightness-110 flex items-center gap-1.5"><M n="add" c="text-sm" />New appointment</button>}
           <div className="h-9 flex items-center bg-slate-100 p-0.5 rounded-xl border border-slate-200/70 text-xs">
             <button onClick={() => setView("agenda")} aria-pressed={view === "agenda"} className={`h-full px-2.5 rounded-lg font-semibold flex items-center gap-1 ${view === "agenda" ? "bg-white text-ink-primary shadow-xs" : "text-ink-tertiary hover:text-ink-primary"}`}><M n="table_rows" c="text-xs" />Agenda</button>
             <button onClick={() => setView("scheduler")} aria-pressed={view === "scheduler"} className={`h-full px-2.5 rounded-lg font-semibold flex items-center gap-1 ${view === "scheduler" ? "bg-white text-ink-primary shadow-xs" : "text-ink-tertiary hover:text-ink-primary"}`}><M n="calendar_month" c="text-xs" />Scheduler</button>
@@ -186,7 +191,7 @@ export default function AppointmentsHub() {
               <div className="px-5 py-3 border-b border-slate-100 flex flex-wrap items-center gap-x-3 gap-y-1">
                 <span className="text-sm font-semibold text-ink-primary" data-testid="scheduler-day">{dayLabel(day)}</span>
                 <span className="text-xs text-ink-tertiary flex items-center gap-1"><M n="schedule" c="text-xs" />{win.closed ? "Closed" : win.open ? `Open ${fmtHm(win.open.open)}–${fmtHm(win.open.close)}` : "No opening hours saved"}</span>
-                {list.length > 0 && <span className="text-xs text-ink-tertiary">· Drag an appointment to another hour to reschedule</span>}
+                {edit && list.length > 0 && <span className="text-xs text-ink-tertiary">· Drag an appointment to another hour to reschedule</span>}
               </div>
               {!dayRows && <p className="px-5 py-6 text-xs text-ink-tertiary">Loading…</p>}
               {dayRows && list.length === 0 && (
@@ -194,7 +199,7 @@ export default function AppointmentsHub() {
                   <M n="calendar_today" c="mx-auto text-2xl text-ink-placeholder" />
                   <p className="text-sm font-semibold text-ink-secondary mt-2">No appointments on this day</p>
                   <p className="text-xs text-ink-tertiary mt-0.5">{win.closed ? "The shop is closed this day." : "The day is open for bookings."}</p>
-                  <button onClick={() => openNew(day)} className={buttonClass("secondary", "sm", "mt-4")}>Book on this day</button>
+                  {edit && <button onClick={() => openNew(day)} className={buttonClass("secondary", "sm", "mt-4")}>Book on this day</button>}
                 </div>
               )}
               {list.length > 0 && (
@@ -202,12 +207,12 @@ export default function AppointmentsHub() {
                 {win.hours.map((h) => {
                   const cards = list.filter((b) => wallDate(b.scheduled_for)?.getHours() === h);
                   return (
-                    <div key={h} onDragOver={(e) => e.preventDefault()} onDrop={() => { if (drag) { moveToHour(drag, h); setDrag(null); } }} className="flex gap-3 px-5 py-2 min-h-[52px] hover:bg-blue-50/20">
+                    <div key={h} onDragOver={(e) => e.preventDefault()} onDrop={() => { if (edit && drag) { moveToHour(drag, h); setDrag(null); } }} className="flex gap-3 px-5 py-2 min-h-[52px] hover:bg-blue-50/20">
                       <div className="w-14 flex-shrink-0 text-xs tabular-nums font-semibold text-ink-tertiary pt-1.5">{pad(h)}:00</div>
                       <div className="flex-1 flex flex-wrap gap-2">
                         {cards.length === 0 && <div className="text-xs text-ink-tertiary pt-1.5">—</div>}
                         {cards.map((b) => (
-                          <div key={b.id} draggable onDragStart={() => setDrag(b.id)} onDragEnd={() => setDrag(null)} {...clickable(() => { setSel(b); setReDate(""); setReTime(""); })} className={`bg-white rounded-xl border border-slate-200/80 shadow-clay-sm px-3 py-1.5 cursor-pointer hover:border-primary/40 ${drag === b.id ? "opacity-50" : ""}`}>
+                          <div key={b.id} draggable={edit} onDragStart={() => setDrag(b.id)} onDragEnd={() => setDrag(null)} {...clickable(() => { setSel(b); setReDate(""); setReTime(""); })} className={`bg-white rounded-xl border border-slate-200/80 shadow-clay-sm px-3 py-1.5 cursor-pointer hover:border-primary/40 ${drag === b.id ? "opacity-50" : ""}`}>
                             <div className="text-xs font-semibold text-ink-primary">{b.service_name || "Appointment"} · {time(b.scheduled_for)}</div>
                             <div className="text-xs text-ink-tertiary">{b.client_name || "Walk-in"}{b.employee_name ? ` · ${b.employee_name}` : ""}</div>
                           </div>
@@ -221,7 +226,7 @@ export default function AppointmentsHub() {
             </div>
           );
         })()}
-        {view === "agenda" && rows?.length === 0 && <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card"><EmptyState size="section" icon={<M n="calendar_month" c="text-lg" />} title="No appointments yet" body="Create an appointment or wait for online requests." action={<button onClick={() => openNew()} className={buttonClass("secondary", "sm")}>New appointment</button>} /></div>}
+        {view === "agenda" && rows?.length === 0 && <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card"><EmptyState size="section" icon={<M n="calendar_month" c="text-lg" />} title="No appointments yet" body={edit ? "Create an appointment or wait for online requests." : "Online requests and bookings show here."} action={edit ? <button onClick={() => openNew()} className={buttonClass("secondary", "sm")}>New appointment</button> : undefined} /></div>}
         {view === "agenda" && Object.entries(groups).map(([day, list]) => (
           <div key={day}>
             <div className="text-xs font-semibold text-ink-tertiary mb-2">{day}</div>
@@ -322,34 +327,35 @@ export default function AppointmentsHub() {
               </div>
               {sel.note && <F l="Note" v={sel.note} />}
 
-              <div>
+              {!edit && <F l="Status" v={STATUS_LABEL[sel.status || "booked"] || sel.status || "Booked"} />}
+              {edit && <div>
                 <div className="text-xs font-semibold text-ink-tertiary mb-1.5">Status — changing it notifies the customer</div>
                 <div className="flex flex-wrap gap-1.5">
                   {["booked", "done", "canceled", "no_show"].map((s) => (
                     <button key={s} disabled={selBusy} onClick={() => setStatus(s)} className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${(sel.status || "booked") === s ? STATUS[s] : "bg-white text-ink-secondary border-slate-200 hover:bg-slate-50"}`}>{STATUS_LABEL[s]}</button>
                   ))}
                 </div>
-              </div>
+              </div>}
 
               {sel.order_id ? (
                 <div className="rounded-2xl bg-blue-50/60 border border-blue-100 p-3.5 text-xs font-semibold text-primary flex items-center gap-2"><M n="link" c="text-sm" />Linked to a work order or estimate.</div>
-              ) : (
+              ) : (edit || can("can_create_estimates")) && (
                 <div>
                   <div className="flex gap-2">
-                    <button disabled={selBusy} onClick={() => convert("work_order")} className="flex-1 px-3 py-2 rounded-xl bg-primary text-white text-xs font-semibold shadow-clay-sm hover:brightness-110 disabled:opacity-60 flex items-center justify-center gap-1"><M n="handyman" c="text-sm" />Create work order</button>
-                    <button disabled={selBusy} onClick={() => convert("estimate")} className="flex-1 px-3 py-2 rounded-xl bg-white text-primary border border-blue-100 text-xs font-semibold hover:bg-blue-50 disabled:opacity-60 flex items-center justify-center gap-1"><M n="request_quote" c="text-sm" />Create estimate</button>
+                    {edit && <button disabled={selBusy} onClick={() => convert("work_order")} className="flex-1 px-3 py-2 rounded-xl bg-primary text-white text-xs font-semibold shadow-clay-sm hover:brightness-110 disabled:opacity-60 flex items-center justify-center gap-1"><M n="handyman" c="text-sm" />Create work order</button>}
+                    {can("can_create_estimates") && <button disabled={selBusy} onClick={() => convert("estimate")} className="flex-1 px-3 py-2 rounded-xl bg-white text-primary border border-blue-100 text-xs font-semibold hover:bg-blue-50 disabled:opacity-60 flex items-center justify-center gap-1"><M n="request_quote" c="text-sm" />Create estimate</button>}
                   </div>
                 </div>
               )}
 
-              <div>
+              {edit && <div>
                 <div className="text-xs font-semibold text-ink-tertiary mb-1.5">Reschedule</div>
                 <div className="flex gap-2">
                   <DateField mode="date" value={reDate} onChange={setReDate} className="flex-1" />
                   <DateField mode="time" value={reTime} onChange={setReTime} className="w-28" />
                   <button disabled={selBusy} onClick={reschedule} className="px-3 py-2 rounded-lg bg-blue-50 text-primary border border-blue-100 text-xs font-semibold hover:bg-blue-100 disabled:opacity-60">Move</button>
                 </div>
-              </div>
+              </div>}
             </div>
         </Drawer>
       )}

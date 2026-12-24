@@ -155,6 +155,10 @@ export const NAV_PERM: Record<string, string> = {
   "/invoices": "can_view_invoices",
   "/cash": "can_view_finance",
   "/reports": "can_view_reports",
+  // Re-check 24 Dec 2026: a payroll-only role saw these and every action there was refused.
+  "/inquiries": "can_view_leads",
+  "/chats": "can_view_chats",
+  "/sales": "can_create_sales",
 };
 
 // Areas any one of several permissions opens. Settings holds company settings, team, roles,
