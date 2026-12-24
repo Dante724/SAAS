@@ -23,14 +23,16 @@ import { loadFailed } from "../../lib/notice";
 import { MembershipsCard } from "../memberships/shared";
 import { MembershipDrawer } from "../memberships/MembershipsView";
 import { Badge } from "../../components/Card";
+import { autoPrintSticker, printItemSticker, type StickerNumber } from "../../lib/itemSticker";
 
 const TABS = ["General", "Work orders", "History"];
 
 type HistOrder = { id: string; order_number?: string; status?: string; total?: number; created_at?: string };
 type Asset = { id?: string; owner_type?: string; owner_name?: string; client_id?: string; client_balance?: number;
-  asset_type?: string; asset_label?: string; template_key?: string; brand?: string; model?: string; serial?: string; imei?: string; vin?: string; hin?: string; color?: string; condition?: string; asset_status?: string; custom_data?: Record<string, any>; history?: HistOrder[] };
+  asset_type?: string; asset_label?: string; template_key?: string; brand?: string; model?: string; serial?: string; imei?: string; vin?: string; hin?: string; is_generated_serial?: boolean; color?: string; condition?: string; asset_status?: string; custom_data?: Record<string, any>; history?: HistOrder[] };
 /* Older moves were logged with the owner as "Client"; the app says "Customer". */
 const zoneLabel = (z?: string) => (!z ? "Unknown" : z === "Client" ? "Customer" : z);
+const EVENT: Record<string, string> = { create: "Added", owner: "New owner", transfer: "Moved to new owner", number: "Number changed", merge: "Merged", writeoff: "Archived", zone: "Moved" };
 type Movement = { event_type?: string; from_zone?: string; to_zone?: string; status_key?: string; note?: string; by?: string; at?: string };
 type ClientLite = { id: string; name?: string; phone?: string };
 const fmtDate = (s?: string) => serverDate(s)?.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) || "";
@@ -64,10 +66,22 @@ export default function AssetDrawer({ woNum, assetId, onClose, onSaved }: { woNu
   const set = (k: keyof Asset, v: any) => setA((s) => ({ ...s, [k]: v }));
   const results = useClientSearch<ClientLite>(q, picking);   // opens with the newest clients, searches as you type
   const layout = useFormLayout("device");
+  const numbers = (["vin", "hin", "imei", "serial"] as StickerNumber[]).filter((k) => has(a[k]));
+  const [saved, setSaved] = useState<StickerNumber[]>([]);   // only saved numbers can be printed
+  // The shop's own kinds of number, plus any other this item has, so none is hidden.
+  const usual = identifierFields(term.identifier?.allowed, term.identifier?.primary);
+  const shownIds = [...usual, ...identifierFields(["vin", "hin", "imei", "serial"]).filter((f) => (saved.includes(f.kind as StickerNumber) || has(a[f.kind as StickerNumber])) && !usual.some((u) => u.kind === f.kind))];
+  const [generate, setGenerate] = useState(false);     // a new item without a number of its own
+  useEffect(() => { if (a.id) setSaved((cur) => (cur.length ? cur : numbers)); }, [a.id]);   // eslint-disable-line react-hooks/exhaustive-deps
+  async function sticker(k: StickerNumber) {
+    try { await printItemSticker(assetId!, k); } catch (e: any) { setToast(e.message || "Couldn't print. Try again."); }
+  }
   async function save() {
     const m = missingRequired(layout, { condition: has(a.condition), brand: has(a.brand), model: has(a.model), color: has(a.color),
-      identifiers: [a.serial, a.imei, a.vin, a.hin].some(has) }, a.custom_data);
+      identifiers: generate || [a.serial, a.imei, a.vin, a.hin].some(has) }, a.custom_data);
     if (m) { setToast(m); return; }
+    const asksNumber = !layout || layout.some((i) => i.key === "identifiers" && i.visible);
+    if (creating && asksNumber && !generate && !numbers.length) { setToast("Enter a number, or tick “It has no number”."); return; }
     setBusy(true);
     try {
       const body = { owner_type: a.owner_type || "client", client_id: (a.owner_type || "client") === "client" ? a.client_id : null,
@@ -75,7 +89,8 @@ export default function AssetDrawer({ woNum, assetId, onClose, onSaved }: { woNu
         model: a.model, serial: a.serial, imei: a.imei, vin: a.vin, hin: a.hin, color: a.color, condition: a.condition, custom_data: a.custom_data || {} };
       if (creating) {
         if ((body.owner_type === "client") && !body.client_id) { setToast("Choose a customer first, or set the owner to Company."); setBusy(false); return; }
-        await api.post(`/assets`, body);
+        const made = await api.post<Asset>(`/assets`, { ...body, generate_number: generate });
+        if (made?.is_generated_serial) void autoPrintSticker(made.id);
       } else {
         await api.put(`/assets/${assetId}`, body);
       }
@@ -179,8 +194,14 @@ export default function AssetDrawer({ woNum, assetId, onClose, onSaved }: { woNu
                   <NameSuggestInput field="brand" group={(a.asset_type as string) || undefined} template={(a.template_key as string) || undefined} value={(a.brand as string) || ""} onChange={(v) => set("brand", v)} className="glass-input rounded-xl px-3 py-2.5 text-sm font-semibold text-ink-primary w-full" /></div> },
                 model: { half: true, el: <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Model{reqStar(layout, "model")}</label>
                   <NameSuggestInput field="model" brand={(a.brand as string) || ""} group={(a.asset_type as string) || undefined} template={(a.template_key as string) || undefined} value={(a.model as string) || ""} onChange={(v) => set("model", v)} className="glass-input rounded-xl px-3 py-2.5 text-sm font-semibold text-ink-primary w-full" /></div> },
-                identifiers: { el: <div className="grid grid-cols-2 gap-3">{identifierFields(term.identifier?.allowed, term.identifier?.primary).map((f) =>
-                  <div key={f.kind}>{E({ l: f.label, k: f.kind as keyof Asset, mono: true, scan: true, req: "identifiers" })}</div>)}</div> },
+                identifiers: { el: <div className="grid grid-cols-2 gap-3">{shownIds.map((f) =>
+                  <div key={f.kind}>{E({ l: f.label, k: f.kind as keyof Asset, mono: true, scan: true, req: "identifiers" })}</div>)}
+                  {creating && !numbers.length && <label className="col-span-2 flex cursor-pointer items-center gap-2 text-xs font-medium text-ink-secondary">
+                    <input type="checkbox" checked={generate} onChange={(e) => setGenerate(e.target.checked)} className="accent-primary" />It has no number. Give it one when I save.</label>}
+                  {!creating && saved.length > 0 && <div className="col-span-2 flex flex-wrap items-center gap-2">
+                    {saved.map((k) => <button type="button" key={k} onClick={() => sticker(k)} className="flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-ink-primary hover:bg-slate-50">
+                      <M n="qr_code_2" c="text-sm text-ink-tertiary" />Print {k === "serial" ? (a.is_generated_serial ? "number" : "serial") : k.toUpperCase()} sticker</button>)}
+                  </div>}</div> },
                 color: { half: true, el: E({ l: "Color", k: "color", req: "color" }) },
               }} custom={(ids) => <CustomFields entity="device" only={ids} bare={!!ids} value={a.custom_data || {}} onChange={(cd) => set("custom_data", cd)} creating={creating} inputSize="sm" />} />
               {woNum && (<>
@@ -217,8 +238,8 @@ export default function AssetDrawer({ woNum, assetId, onClose, onSaved }: { woNu
                     {moves.map((m, i) => (
                       <div key={i} className="px-4 py-3">
                         <div className="min-w-0">
-                          <div className="text-xs font-semibold text-ink-primary capitalize">{(m.event_type || "event").replace(/_/g, " ")}{m.status_key ? ` · ${m.status_key}` : ""}</div>
-                          {(m.from_zone || m.to_zone) && <div className="text-xs text-ink-secondary">{zoneLabel(m.from_zone)} → {zoneLabel(m.to_zone)}</div>}
+                          <div className="text-xs font-semibold text-ink-primary first-letter:uppercase">{EVENT[m.event_type || ""] || (m.event_type || "event").replace(/_/g, " ")}{m.status_key ? ` · ${m.status_key}` : ""}</div>
+                          {(m.from_zone || m.to_zone) && <div className="text-xs text-ink-secondary break-all">{m.event_type === "number" ? `${m.from_zone || "None"} → ${m.to_zone || "None"}` : `${zoneLabel(m.from_zone)} → ${zoneLabel(m.to_zone)}`}</div>}
                           {m.note && <div className="text-xs text-ink-tertiary">{m.note}</div>}
                           <div className="text-xs text-ink-tertiary mt-0.5">{m.by ? `${m.by} · ` : ""}{fmtDate(m.at)}</div>
                         </div>

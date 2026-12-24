@@ -12,9 +12,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy import desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.db import asset_numbers as _numbers
 from backend.db.database import get_db
 from backend.models import Client, Device, Employee, Order
 from backend.services import asset_catalog as _cat
+from backend.services import asset_merge as _merge
 from backend.services import identifiers as _ids
 from backend.services import industry as _ind
 from backend.services import media as _media
@@ -65,6 +67,9 @@ def _search_conds(org_id: str, search: str) -> list:
         code = sm.code_match(col, t)
         if code is not None:
             conds.append(code)
+    old = _numbers.matches(org_id, t)       # a number it used to have still finds it
+    if old is not None:
+        conds.append(old)
     if comp:
         cpat = _like(comp)
         conds += [_plate_col(k).like(cpat, escape="\\") for k in PLATE_KEYS]
@@ -91,6 +96,7 @@ class AssetIn(BaseModel):
     asset_group_id: Optional[str] = None
     image_data: Optional[str] = None     # 144da: asset photo (data URL) at create time
     custom_data: Optional[dict] = None   # 144da: system extras (number_plate, year, engine…) + custom fields
+    generate_number: bool = False        # no number of its own: the shop gives it one
 
 
 async def _hide_cost(db, current, *rows) -> None:
@@ -100,31 +106,23 @@ async def _hide_cost(db, current, *rows) -> None:
             r.pop("purchase_price", None)
 
 
-async def _gen_serial(db, org_id: str, asset_type: str = "Device", *, peek: bool = False) -> str:
-    """ii144a: the next asset serial from Settings › Inventory's pattern (default {T}-{C:6}, {T} = the
-    first three letters of the asset type), skipping any serial already on one of the shop's assets.
-    `peek` shows the next one without using it up (the form's suggestion)."""
-    from backend.models import NumberSequence, Organisation
+async def _next_serial(db, org_id: str, asset_type: str = "Device") -> str:
+    """The number the next item without one of its own would get, from Settings › Inventory's pattern
+    (default {T}-{C:6}, {T} = the first three letters of the type). Nothing is used up: the number
+    itself is given when the item is saved (db/asset_numbers.py)."""
+    from backend.models import AssetNumber, NumberSequence, Organisation
     from backend.services import numbering
     tpl = (await db.execute(select(Organisation.inv_asset_serial_template).where(
         Organisation.id == org_id))).scalar_one_or_none()
     tpl = (tpl or "").strip() or numbering.CODE_DEFAULTS["asset_serial"]
     tokens = {"T": numbering.code_word(asset_type, "AST")}
-
-    async def taken(codes: set) -> set:
-        return set((await db.execute(select(Device.serial).where(
-            Device.org_id == org_id, Device.serial.in_(codes)))).scalars().all())
-    if peek:
-        nxt = (await db.execute(select(NumberSequence.next_value).where(
-            NumberSequence.org_id == org_id, NumberSequence.doc_type == "asset_serial",
-            NumberSequence.scope_key == "org"))).scalar_one_or_none() or 1
-        cands = [numbering.render(tpl, c, tokens=tokens) for c in range(nxt, nxt + 50)]
-        used = await taken(set(cands))       # one query
-        free = next((c for c in cands if c not in used), None)
-        if free:
-            return free
-        return cands[-1]                     # only a preview; creating the asset still skips taken serials
-    return await numbering.next_code(db, org_id, "asset_serial", tpl, tokens=tokens, taken=taken)
+    nxt = (await db.execute(select(NumberSequence.next_value).where(
+        NumberSequence.org_id == org_id, NumberSequence.doc_type == "asset_serial",
+        NumberSequence.scope_key == "org"))).scalar_one_or_none() or 1
+    cands = [_ids.normalize("serial", numbering.render(tpl, c, tokens=tokens)) for c in range(nxt, nxt + 50)]
+    used = set((await db.execute(select(AssetNumber.key).where(
+        AssetNumber.org_id == org_id, AssetNumber.key.in_([_ids.number_key(c) for c in cands])))).scalars())
+    return next((c for c in cands if _ids.number_key(c) not in used), cands[-1])
 
 
 def _ser(d: Device, order_count: int = 0, owner_name: str = None, inline_image: bool = True) -> dict:
@@ -155,6 +153,25 @@ def _ser(d: Device, order_count: int = 0, owner_name: str = None, inline_image: 
     }
 
 
+async def _may_look_up(db, current) -> None:
+    """Items are looked up by people who book work in or may see the shop's items."""
+    if not (await has_perm(db, current, "can_view_asset_info") or await has_perm(db, current, "can_create_tickets")):
+        raise HTTPException(403, "Your role can't look up items. Ask the owner to widen it.")
+
+
+async def _owners(db, current, client_ids) -> dict:
+    """{id: {id, name, phone}} of the owners this person may see, with the phone only if they may see it."""
+    from backend.services import scoping
+    cids = {c for c in client_ids if c}
+    if not cids:
+        return {}
+    phone = await has_perm(db, current, "can_view_client_info")
+    return {c.id: {"id": c.id, "name": c.name, "phone": c.phone if phone else None} for c in (await db.execute(
+        select(Client.id, Client.name, Client.phone).where(
+            Client.org_id == current.org_id, Client.id.in_(cids),
+            *scoping.client_conds(await scoping.scope_for(db, current))))).all()}
+
+
 @router.get("/generate-serial")
 async def generate_serial(
     asset_type: str = "Device",
@@ -162,7 +179,7 @@ async def generate_serial(
     current: Employee = Depends(get_current_employee),
 ):
     """The serial a new asset would get (from the shop's pattern). Nothing is used up."""
-    return {"serial": await _gen_serial(db, current.org_id, asset_type, peek=True)}
+    return {"serial": await _next_serial(db, current.org_id, asset_type)}
 
 
 @router.get("")
@@ -247,11 +264,6 @@ async def create_asset(
         data.purchase_price = 0.0
     from backend.routers.forms import check_entity_required
     await check_entity_required(db, current.org_id, "device", data)   # built-ins the device form requires
-    serial = data.serial
-    generated = False
-    if not serial and not data.imei and not data.vin and not data.hin:
-        serial = await _gen_serial(db, current.org_id, data.asset_type)
-        generated = True
     # Stamp the industry template this asset was created under (defaults to the
     # org's active template). Historical assets without one render via a fallback.
     from backend.models import Organisation
@@ -262,10 +274,10 @@ async def create_asset(
         org_id=current.org_id,
         client_id=data.client_id if data.owner_type == "client" else None,
         owner_type=data.owner_type, asset_type=data.asset_type or "Device",
-        brand=data.brand, model=data.model, serial=serial, imei=data.imei,
+        brand=data.brand, model=data.model, serial=data.serial, imei=data.imei,
         vin=data.vin, hin=data.hin,
         template_key=template_key, asset_group_id=data.asset_group_id,
-        is_generated_serial=generated, color=data.color, condition=data.condition,
+        color=data.color, condition=data.condition,
         location_id=data.location_id,
         image_data=await _media.inline_photo(data.image_data),   # PERF-22: 10 MB, shrunk
         custom_data=data.custom_data or {},
@@ -322,6 +334,8 @@ async def identify(
     """Intake helper for a typed or scanned IMEI / VIN / HIN / serial: tidy it, say if it looks
     mistyped, and find it if this shop has seen it before (owner, last job, warranty) so staff
     reuse the device instead of creating a duplicate. Never blocks anything."""
+    from backend.services import scoping
+    await _may_look_up(db, current)
     kind = data.kind if data.kind in _ids.KINDS else _ids.guess_kind(data.value)
     norm = _ids.normalize(kind, data.value)
     if not norm:
@@ -329,6 +343,9 @@ async def identify(
     candidates = {k: _ids.normalize(k, data.value) for k in _ids.KINDS}
     cols = {"imei": Device.imei, "vin": Device.vin, "hin": Device.hin, "serial": Device.serial}
     conds = [cols[k] == v for k, v in candidates.items() if v]
+    known = [d.id for d in await _numbers.find(db, current.org_id, data.value)]     # old numbers too
+    if known:
+        conds.append(Device.id.in_(known))
     # 21: a vehicle can be found by its plate too (kept in custom_data)
     plate = _compact(data.value)
     if plate:
@@ -336,18 +353,16 @@ async def identify(
     rows = (await db.execute(select(Device).where(
         Device.org_id == current.org_id, or_(*conds)).limit(5))).scalars().all()
     today = await shop_today(db, current.org_id)
+    owners = await _owners(db, current, [d.client_id for d in rows])
+    mine = scoping.order_conds(await scoping.scope_for(db, current))
     matches = []
     for d in rows:
-        owner = None
-        if d.client_id:
-            c = (await db.execute(select(Client).where(
-                Client.id == d.client_id, Client.org_id == current.org_id))).scalar_one_or_none()
-            owner = {"id": c.id, "name": c.name, "phone": c.phone} if c else None
+        owner = owners.get(d.client_id)
         last = (await db.execute(select(Order).where(
-            Order.org_id == current.org_id, Order.device_id == d.id)
+            Order.org_id == current.org_id, Order.device_id == d.id, *mine)
             .order_by(desc(Order.created_at)).limit(1))).scalars().first()
         jobs = (await db.execute(select(func.count()).select_from(Order).where(
-            Order.org_id == current.org_id, Order.device_id == d.id))).scalar() or 0
+            Order.org_id == current.org_id, Order.device_id == d.id, *mine))).scalar() or 0
         last_out = None
         if last:
             wu = last.warranty_until
@@ -355,7 +370,8 @@ async def identify(
                         "created_at": last.created_at.isoformat() if last.created_at else None,
                         "warranty_until": wu.isoformat() if wu else None,
                         "under_warranty": bool(wu and wu >= today)}
-        matched_on = next((k for k in _ids.KINDS if candidates.get(k) and getattr(d, k) == candidates[k]), "plate")
+        matched_on = next((k for k in _ids.KINDS if candidates.get(k) and getattr(d, k) == candidates[k]),
+                          "old number" if d.id in known else "plate")
         matches.append({
             "id": d.id, "matched_on": matched_on,
             "brand": d.brand, "model": d.model, "serial": d.serial, "imei": d.imei,
@@ -419,6 +435,176 @@ async def _device_for_passcode(db, current, asset_id: str) -> Device:
         if not any([await scoping.can_view_order(db, current, o) for o in jobs]):
             raise HTTPException(403, "You can only see passcodes for devices on your jobs")
     return d
+
+
+@router.get("/lookup")
+async def lookup(
+    q: str = Query("", max_length=200),
+    client_id: Optional[str] = None,
+    kind: Optional[str] = Query(None, pattern="^(serial|vin|hin|imei)$"),     # the box it's typed in, for typo hints
+    limit: int = Query(20, ge=1, le=50),
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    """The item box on the work order. Empty: the chosen client's items (or the shop's newest). Typing
+    searches every item in the shop by number, name or owner, the client's own first. ``exact`` is set
+    when the text is a number an item already has, so it is used and not added twice."""
+    from sqlalchemy.orm import defer
+
+    from backend.services import scoping
+    await _may_look_up(db, current)
+    scope = await scoping.scope_for(db, current)
+    text = q.strip()
+    conds = [Device.org_id == current.org_id, Device.converted_to_part_id.is_(None),
+             or_(Device.asset_status.is_(None), Device.asset_status != "written_off")]
+    exact = [d.id for d in await _numbers.find(db, current.org_id, text)] if text else []
+    if text:
+        conds.append(or_(*_search_conds(current.org_id, text)))
+    elif client_id:
+        conds.append(Device.client_id == client_id)
+    if scope.own_contacts:      # their own customers' items; anyone else's only by its full number
+        conds.append(or_(Device.id.in_(exact), Device.client_id.in_(
+            select(Client.id).where(Client.org_id == current.org_id, *scoping.client_conds(scope)))))
+    order = [desc(Device.created_at), desc(Device.id)]
+    if client_id:
+        order.insert(0, desc(func.coalesce(Device.client_id == client_id, False)))
+    if exact:
+        order.insert(0, desc(Device.id.in_(exact)))
+    rows = (await db.execute(select(Device).where(*conds).options(defer(Device.image_data))
+                             .order_by(*order).limit(limit + 1))).scalars().all()
+    more, rows = len(rows) > limit, rows[:limit]
+    dids = [d.id for d in rows]
+    owners = await _owners(db, current, [d.client_id for d in rows])
+    with_img = set((await db.execute(select(Device.id).where(
+        Device.id.in_(dids), Device.image_data.is_not(None), Device.image_data != ""))).scalars()) if dids else set()
+    jobs: dict = {}
+    if dids:       # past jobs this role may open, newest first
+        for o in (await db.execute(scoping.scope_orders(
+                select(Order).where(Order.org_id == current.org_id, Order.device_id.in_(dids)),
+                await scoping.role_for(db, current), current).order_by(desc(Order.created_at)).limit(500))).scalars():
+            jobs.setdefault(o.device_id, []).append(o)
+    today = await shop_today(db, current.org_id)
+
+    def warranty(d):
+        last = next(iter(jobs.get(d.id, [])), None)
+        wu = last.warranty_until if last else None
+        return wu.isoformat() if wu and wu >= today else None
+    return {"more": more, "problem": _ids.problem(kind, _ids.normalize(kind, text)) if kind and text else None, "items": [{
+        "id": d.id, "brand": d.brand, "model": d.model, "asset_type": d.asset_type,
+        "serial": d.serial, "imei": d.imei, "vin": d.vin, "hin": d.hin, "color": d.color,
+        "is_generated_serial": bool(d.is_generated_serial), "watch_out": d.watch_out if not d.client_id or d.client_id in owners else None,
+        "image_url": f"/api/assets/{d.id}/image" if d.id in with_img else None,
+        "owner_type": d.owner_type, "client": owners.get(d.client_id),
+        "owner_hidden": bool(d.client_id and d.client_id not in owners),
+        "same_client": bool(client_id and d.client_id == client_id), "exact": d.id in exact,
+        "jobs": len(jobs.get(d.id, [])), "warranty_until": warranty(d),
+        "recent_jobs": [{"id": o.id, "order_number": o.order_number, "status": o.status,
+                         "created_at": o.created_at.isoformat() if o.created_at else None}
+                        for o in jobs.get(d.id, [])[:3]]} for d in rows]}
+
+
+class MergeIn(BaseModel):
+    target_id: str
+    source_ids: list[str] = Field(max_length=20)
+
+
+@router.get("/duplicates")
+async def duplicate_assets(
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_manage_inventory")),
+):
+    """Items that show the same number, from before each number could be on one item only."""
+    return {"groups": await _merge.duplicates(db, current.org_id)}
+
+
+async def _may_merge(db, current, rows) -> bool:
+    """Every item must be at a location, and of a customer, this person may act on. Returns whether
+    they may see the items' unlock codes (only a role without record limits)."""
+    from backend.services import scoping
+    from backend.services.auth import check_location_access
+    scope = await scoping.scope_for(db, current)
+    for r in rows:
+        await check_location_access(db, current, r["location_id"])
+    if scope.own_contacts:
+        theirs = {r["client_id"] for r in rows if r["client_id"]}
+        if theirs - set(await _owners(db, current, theirs)):
+            raise scoping.forbid(scoping.OUT_OF_SCOPE_CLIENT)
+    return scope.full
+
+
+@router.post("/merge/preview")
+async def merge_preview(
+    data: MergeIn,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_manage_inventory")),
+):
+    target, sources = await _merge.load(db, current.org_id, data.target_id, data.source_ids)
+    await _may_merge(db, current, [target, *sources])
+    return await _merge.preview(db, current.org_id, data.target_id, data.source_ids)
+
+
+@router.post("/merge")
+async def merge_assets(
+    data: MergeIn,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_manage_inventory")),
+):
+    """Join duplicate items: their jobs and history move to the one kept. Can be undone."""
+    target, sources = await _merge.load(db, current.org_id, data.target_id, data.source_ids)
+    codes = await _may_merge(db, current, [target, *sources])
+    log_id = await _merge.merge(db, current.org_id, current.id, data.target_id, data.source_ids, passcode=codes)
+    return {"ok": True, "target_id": data.target_id, "merge_log_id": log_id}
+
+
+@router.post("/merge/{log_id}/undo")
+async def undo_merge_assets(
+    log_id: str,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_manage_inventory")),
+):
+    await _may_merge(db, current, await _merge.places(db, current.org_id, log_id))
+    return {"ok": True, "restored": await _merge.undo(db, current.org_id, current.id, log_id)}
+
+
+@router.get("/{asset_id}/sticker")
+async def asset_sticker(
+    asset_id: str,
+    number: Optional[str] = Query(None, pattern="^(serial|vin|hin|imei)$"),
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    """A small sticker (50 × 30 mm) with a QR code of one of the item's numbers. Scanning it opens the item."""
+    from html import escape
+
+    from backend.models import Organisation
+    from backend.services.codes import qr_svg
+    await _may_look_up(db, current)
+    d = (await db.execute(select(Device).where(
+        Device.id == asset_id, Device.org_id == current.org_id))).scalar_one_or_none()
+    if not d:
+        raise HTTPException(404, "Asset not found")
+    kind = number or next((k for k in ("serial", "vin", "hin", "imei") if getattr(d, k)), "serial")
+    if number is None:
+        await _numbers.ensure_number(db, d)
+        await db.commit()
+        await db.refresh(d)
+    value = getattr(d, kind)
+    if not value:
+        raise HTTPException(422, f"This item has no {'serial' if kind == 'serial' else kind.upper()} to print")
+    shop = (await db.execute(select(Organisation.name).where(Organisation.id == current.org_id))).scalar_one_or_none()
+    name = " ".join(x for x in (d.brand, d.model) if x) or d.asset_type or ""
+    label = "Item number" if kind == "serial" and d.is_generated_serial else _numbers.LABELS[kind]
+    css = ("@page{size:50mm 30mm;margin:0}html,body{margin:0;padding:0}*{box-sizing:border-box}"
+           "body{width:50mm;height:30mm;overflow:hidden;font-family:Arial,sans-serif;color:#000;display:flex;"
+           "align-items:center;gap:2mm;padding:2mm}.q{flex:0 0 21mm}.q svg{display:block;width:21mm;height:21mm}"
+           ".t{min-width:0;flex:1}.s{font-size:6.5pt;line-height:1.2;max-height:2.4em;overflow:hidden}"
+           ".l{font-size:6pt;margin-top:1.2mm}.n{font-weight:700;line-height:1.15;word-break:break-all}")
+    size = 11 if len(value) <= 12 else 9 if len(value) <= 20 else 7
+    return {"number": value, "html": (
+        f"<!doctype html><html><head><meta charset='utf-8'><style>{css}</style></head><body>"
+        f"<div class='q'>{qr_svg(value)}</div><div class='t'><div class='s'>{escape(shop or '')}</div>"
+        f"<div class='l'>{label}</div><div class='n' style='font-size:{size}pt'>{escape(value)}</div>"
+        f"<div class='s'>{escape(name)}</div></div></body></html>")}
 
 
 @router.get("/{asset_id}/passcode")
@@ -568,6 +754,9 @@ async def update_asset(
             raise HTTPException(404, "Contact not found")
     if payload.get("owner_type") == "company":
         payload["client_id"] = None
+    if "client_id" in payload or "owner_type" in payload:
+        to = payload.pop("client_id", d.client_id)
+        await change_owner(db, current, d, to if payload.pop("owner_type", "client" if to else d.owner_type) == "client" else None)
     for k, v in payload.items():
         setattr(d, k, v)
     absorb_custom_passcode(d)
@@ -610,9 +799,14 @@ async def asset_movements(
     if ids:
         for e in (await db.execute(select(Emp).where(Emp.id.in_(ids)))).scalars().all():
             who[e.id] = e.name
+    owners = await _owners(db, current, [z[7:] for r in rows for z in (r.from_zone, r.to_zone)
+                                         if z and z.startswith("client:")])
+
+    def place(z):       # owners are kept by id (_owner_ref); a person outside this role's access isn't named
+        return owners.get(z[7:], {}).get("name", "Another customer") if z and z.startswith("client:") else z
     return {"items": [{
         "event_type": r.event_type or "zone",
-        "from_zone": r.from_zone, "to_zone": r.to_zone,
+        "from_zone": place(r.from_zone), "to_zone": place(r.to_zone),
         "status_key": r.status_key, "note": r.note,
         "by": who.get(r.created_by_id),
         "at": r.moved_at.isoformat() if r.moved_at else None,
@@ -624,6 +818,28 @@ async def _log_asset(db, org_id, asset_id, event_type, *, from_zone=None, to_zon
     from backend.models import AssetMovement
     db.add(AssetMovement(org_id=org_id, asset_id=asset_id, event_type=event_type,
                          from_zone=from_zone, to_zone=to_zone, note=note, created_by_id=by))
+
+
+def _owner_ref(d) -> str:
+    """An owner as the history keeps it: who, not their name, so erasing a person leaves no copy here.
+    asset_movements() shows the name."""
+    return f"client:{d.client_id}" if d.client_id else "Company" if d.owner_type == "company" else "No customer"
+
+
+async def change_owner(db, current, d: Device, client_id: Optional[str], *, event: str = "owner",
+                       note: Optional[str] = None) -> None:
+    """Hand the item to another client (None = the company), with who had it before in its history."""
+    if client_id == d.client_id and d.owner_type == ("client" if client_id else "company") and event == "owner":
+        return
+    from backend.services.auth import check_location_access
+    await check_location_access(db, current, d.location_id)
+    before = _owner_ref(d)
+    if client_id and not (await db.execute(select(Client.id).where(
+            Client.id == client_id, Client.org_id == current.org_id))).scalar_one_or_none():
+        raise HTTPException(404, "Contact not found")
+    d.client_id, d.owner_type = client_id or None, "client" if client_id else "company"
+    await _log_asset(db, current.org_id, d.id, event, from_zone=before, to_zone=_owner_ref(d),
+                     note=note, by=current.id)
 
 
 class TransferIn(BaseModel):
@@ -647,19 +863,9 @@ async def transfer_asset(
     from backend.services.auth import check_location_access
     await check_location_access(db, current, d.location_id)
     await check_location_access(db, current, data.to_location_id)
-    before = "Company" if d.owner_type == "company" else "Customer"
-    if data.to_client_id:
-        d.owner_type = "client"
-        d.client_id = data.to_client_id
-        after = "Customer"
-    else:
-        d.owner_type = "company"
-        d.client_id = None
-        after = "Company"
+    await change_owner(db, current, d, data.to_client_id, event="transfer", note=data.note)
     if data.to_location_id:
         d.location_id = data.to_location_id
-    await _log_asset(db, current.org_id, asset_id, "transfer",
-                     from_zone=before, to_zone=after, note=data.note, by=current.id)
     await db.commit()
     return {"ok": True, "owner_type": d.owner_type}
 

@@ -15,6 +15,7 @@ let urls: string[] = [];
 beforeEach(() => {
   urls = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.startsWith("/api/assets/duplicates")) return reply({ groups: [] });   // its own check, not the list
     urls.push(url);
     if (url.startsWith("/api/assets")) {
       const off = url.includes("state=written_off");

@@ -20,7 +20,7 @@ async def _job(client, h, with_device=True):
     body = {"client_id": cid, "location_id": loc, "complaint": "won't start"}
     dev = None
     if with_device:
-        dev = (await client.post("/api/assets", json={"owner_type": "client", "client_id": cid, "brand": "DeWalt", "model": "DCD791", "serial": "D-1"},
+        dev = (await client.post("/api/assets", json={"owner_type": "client", "client_id": cid, "brand": "DeWalt", "model": "DCD791", "serial": f"D-{cid[:8]}"},
                                  headers=h)).json()["id"]
         body["device_id"] = dev
     oid = (await client.post("/api/orders", json=body, headers=h)).json()["id"]

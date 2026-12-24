@@ -507,8 +507,12 @@ async def _match_existing(db, org_id, kind, value) -> Optional[Device]:
     # skip_tenant_filter: the read guard hides org-less (legacy) devices from every shop; this
     # narrow opt-out lets a shop match its OWN clients' org-less devices. `base` above is the
     # ownership proof: this shop's devices, or org-less ones whose client is this shop's.
-    return (await db.execute(select(Device).where(base, col == _ids.normalize(k, value))
-                             .execution_options(skip_tenant_filter=True))).scalars().first()
+    found = (await db.execute(select(Device).where(base, col == _ids.normalize(k, value))
+                              .execution_options(skip_tenant_filter=True))).scalars().first()
+    if found is None:       # a number it used to have, or one kept in another box
+        from backend.db import asset_numbers
+        found = next(iter(await asset_numbers.find(db, org_id, value)), None)
+    return found
 
 
 class ScanIn(BaseModel):

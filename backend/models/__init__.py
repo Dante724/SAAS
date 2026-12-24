@@ -135,6 +135,7 @@ class Organisation(Base):
     inv_reservation_max_days: Mapped[Optional[int]] = mapped_column(Integer)
     inv_product_serial_template: Mapped[Optional[str]] = mapped_column(String(40))
     inv_asset_serial_template: Mapped[Optional[str]] = mapped_column(String(40))
+    inv_asset_sticker_auto: Mapped[Optional[bool]] = mapped_column(Boolean)   # null = on: print a sticker when Tekly gives an item its number
     # ii144a: code generator (Settings > Inventory > Product codes). Empty = built-in default.
     inv_sku_template: Mapped[Optional[str]] = mapped_column(String(40))      # empty = SKUs stay as typed
     inv_bin_template: Mapped[Optional[str]] = mapped_column(String(40))      # default BIN-{C:4}
@@ -647,6 +648,26 @@ class Device(OrgScoped, Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     client: Mapped["Client"] = relationship(back_populates="devices")
     orders: Mapped[list["Order"]] = relationship(back_populates="device", foreign_keys="Order.device_id")
+
+
+class AssetNumber(OrgScoped, Base):
+    """Every number a shop's items answer to: VIN, HIN, IMEI, serial, and the numbers Tekly gave.
+
+    One number belongs to one item, whichever box it was typed in (the unique index is the final
+    guard against two saves at once). A number Tekly gave, or that came with a merged
+    item, stays here with ``current`` off, so an old sticker still finds the item. Kept by db/asset_numbers.py."""
+    __tablename__ = "asset_numbers"
+    __table_args__ = (Index("uq_asset_numbers_org_key", "org_id", "key", unique=True),)
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), nullable=False)
+    device_id: Mapped[str] = mapped_column(String, ForeignKey("devices.id", ondelete="CASCADE"), nullable=False, index=True)
+    kind: Mapped[str] = mapped_column(String(10))                 # vin|hin|imei|serial
+    key: Mapped[str] = mapped_column(String(100))                 # letters and digits only, upper case
+    value: Mapped[str] = mapped_column(String(100))               # as shown on the item
+    current: Mapped[bool] = mapped_column(Boolean, default=True)
+    generated: Mapped[bool] = mapped_column(Boolean, default=False)   # given by Tekly: never reused
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+    device: Mapped["Device"] = relationship()
 
 # ─────────────────────────────────────────────
 # ORDERS
@@ -2442,7 +2463,7 @@ class AssetMovement(OrgScoped, Base):
     order_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("orders.id"), index=True)
     status_key: Mapped[Optional[str]] = mapped_column(String(50))
     # Build 120 lifecycle-log fields
-    event_type: Mapped[Optional[str]] = mapped_column(String(24))  # zone|transfer|writeoff|owner|create
+    event_type: Mapped[Optional[str]] = mapped_column(String(24))  # zone|transfer|writeoff|owner|create|number|merge
     note: Mapped[Optional[str]] = mapped_column(Text)
     created_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
     moved_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
@@ -4662,6 +4683,7 @@ class MergeLog(OrgScoped, Base):
     __tablename__ = "merge_logs"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    entity_type: Mapped[Optional[str]] = mapped_column(String(20))       # null = contacts; "asset" = items (services/asset_merge.py)
     target_id: Mapped[str] = mapped_column(String, index=True)
     source_snapshots: Mapped[list] = mapped_column(JSON, default=list)   # full column dicts of each deleted source
     moved: Mapped[dict] = mapped_column(JSON, default=dict)              # {model: {record_id: original_source_id}}

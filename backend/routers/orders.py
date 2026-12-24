@@ -170,6 +170,8 @@ class OrderIn(BaseModel):
     asset_imei: Optional[str] = None
     asset_vin: Optional[str] = None
     asset_hin: Optional[str] = None
+    asset_generate: bool = False         # the item has no number of its own: give it a shop number
+    asset_new_owner: bool = False        # the item on file changed hands: this job's client owns it now
     asset_brand: Optional[str] = None
     asset_image: Optional[str] = None   # 144dc: photo for the inline-created asset (data URL)
     asset_model: Optional[str] = None
@@ -419,7 +421,7 @@ def _serialize_order(o: Order, now_wall: Optional[datetime] = None) -> dict:
     row = _serialize_order_scalars(o, now_wall)
     row.update({
         "signature": o.signature,   # J1: the drawer shows the in-shop signature (detail view only)
-        "device": {"id": o.device.id, "brand": o.device.brand, "model": o.device.model, "serial": o.device.serial, "imei": o.device.imei, "vin": o.device.vin, "hin": o.device.hin, "asset_type": o.device.asset_type, "asset_label": _ind.asset_label(getattr(o.device, "template_key", None)), "image_data": getattr(o.device, "image_data", None), "watch_out": getattr(o.device, "watch_out", None), "custom_data": _asset_custom(o.device.custom_data), "has_passcode": _asset_has_passcode(o.device)} if o.device else None,
+        "device": {"id": o.device.id, "brand": o.device.brand, "model": o.device.model, "serial": o.device.serial, "imei": o.device.imei, "vin": o.device.vin, "hin": o.device.hin, "is_generated_serial": bool(o.device.is_generated_serial), "asset_type": o.device.asset_type, "asset_label": _ind.asset_label(getattr(o.device, "template_key", None)), "image_data": getattr(o.device, "image_data", None), "watch_out": getattr(o.device, "watch_out", None), "custom_data": _asset_custom(o.device.custom_data), "has_passcode": _asset_has_passcode(o.device)} if o.device else None,
         "lines": [{"id": l.id, "line_type": l.line_type, "kind": l.kind, "description": l.description,
                    "qty": l.qty, "unit_price": l.unit_price, "cost_price": l.cost_price,
                    "discount": l.discount, "discount_type": l.discount_type, "discount_paid_by": l.discount_paid_by,
@@ -556,6 +558,10 @@ def _order_search_clause(s: str, org_id: str):
         code = sm.code_match(col, s)
         if code is not None:
             conds.append(code)
+    from backend.db import asset_numbers
+    old = asset_numbers.matches(org_id, s, old_only=True)      # numbers it used to have
+    if old is not None:
+        conds.append(old)
     devices = union(*[select(Device.id).where(Device.org_id == org_id, c) for c in conds])
     jobs.append(select(job.id).where(job.org_id == org_id, job.device_id.in_(devices)))
     return Order.id.in_(union(*jobs))
@@ -1526,7 +1532,77 @@ async def create_order(
     return result
 
 
+async def _item_on_file(data: OrderIn, db: AsyncSession, current: Employee) -> None:
+    """One number, one item: a typed number the shop already knows means that item, so the job goes on
+    it (with its history) instead of a copy. An item brings its owner when the job has no client. A
+    number that is another client's item is refused by name, unless the item was picked on purpose."""
+    from backend.db import asset_numbers
+    from backend.models import Device
+    from backend.services import identifiers as ids
+    typed = {k: v for k in ("serial", "imei", "vin", "hin") if (v := getattr(data, f"asset_{k}"))}
+    item = None
+    if data.device_id:
+        item = (await db.execute(select(Device).where(
+            Device.id == data.device_id, Device.org_id == current.org_id))).scalar_one_or_none()
+        if item is None:
+            raise HTTPException(404, "Asset not found")
+    elif typed:
+        item = await asset_numbers.holder(db, current.org_id, *(ids.normalize(k, v) for k, v in typed.items()))
+    if item is None:
+        return
+    from backend.services import scoping
+    if item.client_id:      # the item brings its owner, so it must be one this person may see
+        owner_row = (await db.execute(select(Client).where(
+            Client.id == item.client_id, Client.org_id == current.org_id))).scalar_one_or_none()
+        if owner_row is not None and not await scoping.can_view_client(db, current, owner_row):
+            raise scoping.forbid(scoping.OUT_OF_SCOPE_CLIENT)
+    if data.client_id and not item.client_id and item.owner_type == "client":
+        item.client_id = data.client_id        # came in with a walk-in: now it has an owner
+    if data.client_id and item.client_id != data.client_id:
+        if data.asset_new_owner:
+            await assert_perm(db, current, "can_manage_inventory")
+            from backend.routers.assets import change_owner
+            await change_owner(db, current, item, data.client_id)
+        elif not data.device_id:
+            owner = (await db.execute(select(Client.name).where(
+                Client.id == item.client_id, Client.org_id == current.org_id))).scalar_one_or_none() if item.client_id else None
+            name = " ".join(x for x in (item.brand, item.model) if x) or "an item"
+            raise HTTPException(409, {
+                "code": "number_taken", "asset_id": item.id,
+                "message": f"That number is already on file: {name}, {f'owned by {owner}' if owner else 'a company item'}. "
+                           "Pick it from the list to use it on this job."})
+    data.client_id = data.client_id or item.client_id
+    if not data.device_id:       # found by its number: what was typed fills in what the item is missing
+        from backend.models import AssetNumber
+        its = set((await db.execute(select(AssetNumber.key).where(AssetNumber.device_id == item.id))).scalars())
+        for k, v in typed.items():
+            has, key = getattr(item, k), ids.number_key(ids.normalize(k, v))
+            if k == "serial" and item.is_generated_serial and key and key not in its:
+                item.serial = v          # its real serial, at last
+            elif has and key and key not in its and key != ids.number_key(has):
+                raise HTTPException(409, {
+                    "code": "number_mismatch", "asset_id": item.id,
+                    "message": f"This item is on file with {asset_numbers.LABELS[k]} {has}, not {v}. "
+                               "Check the number, or correct it on the item first."})
+        for f, v in (("brand", data.asset_brand), ("model", data.asset_model), ("color", data.asset_color),
+                     ("condition", data.asset_condition), *typed.items()):
+            if v and not getattr(item, f):
+                setattr(item, f, v)
+        extra = {k: v for k, v in (data.asset_custom_data or {}).items()
+                 if v not in (None, "", []) and (item.custom_data or {}).get(k) in (None, "", [])}
+        if extra:
+            from backend.routers.assets import absorb_custom_passcode
+            item.custom_data = {**(item.custom_data or {}), **extra}
+            absorb_custom_passcode(item)
+        if data.asset_image and not item.image_data:
+            from backend.services import media as _media_svc
+            item.image_data = await _media_svc.inline_photo(data.asset_image)
+    await asset_numbers.ensure_number(db, item)
+    data.device_id = item.id
+
+
 async def _create_order(data: OrderIn, db: AsyncSession, current: Employee):
+    await _item_on_file(data, db, current)
     # Build 144df: location is optional from the client — default to the org's
     # first active location, creating a "Main" one if the org has none yet, so a
     # fresh shop can raise its first work order without a setup dead-end.
@@ -1620,7 +1696,7 @@ async def _create_order(data: OrderIn, db: AsyncSession, current: Employee):
 
     # Auto-create an asset (device) if asset details given and no device_id
     device_id = data.device_id
-    if not device_id and (data.asset_serial or data.asset_imei or data.asset_vin or data.asset_hin or data.asset_brand or data.asset_model or data.asset_image or data.asset_color or data.asset_condition) and data.client_id:
+    if not device_id and (data.asset_serial or data.asset_imei or data.asset_vin or data.asset_hin or data.asset_brand or data.asset_model or data.asset_image or data.asset_color or data.asset_condition or data.asset_generate):
         from backend.models import Device
         from backend.services import media as _media_svc
         new_asset = Device(
@@ -1766,7 +1842,8 @@ async def _create_order(data: OrderIn, db: AsyncSession, current: Employee):
                  selectinload(Order.comments), selectinload(Order.status_logs))
     )
     created = result.scalar_one()
-    return _serialize_order(created, (await wall_now_for(db, current.org_id))(created.location_id))
+    row = _serialize_order(created, (await wall_now_for(db, current.org_id))(created.location_id))
+    return row if await has_perm(db, current, "can_view_client_info") else _hide_client_contact(row)
 
 @router.get("/board")
 async def board(

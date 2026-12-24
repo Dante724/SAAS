@@ -128,6 +128,9 @@ async def _resolve(db: AsyncSession, current: Employee, code: str, serial: str |
                                       (Device.vin, _ids.normalize("vin", code)),
                                       (Device.hin, _ids.normalize("hin", code))) if v]
     d = (await db.execute(select(Device).where(Device.org_id == org, or_(*conds)))).scalars().first()
+    if not d:      # a number it used to have: an old sticker still opens the item
+        from backend.db import asset_numbers
+        d = next(iter(await asset_numbers.find(db, org, code)), None)
     if d:
         label = " ".join(x for x in [d.brand, d.model] if x) or (d.serial or d.imei or "Asset")
         return {"matched": True, "type": "asset", "id": d.id, "route": "/assets", "label": label}, "asset"
