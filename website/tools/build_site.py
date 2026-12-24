@@ -212,7 +212,7 @@ PAGES = [
 ]
 
 
-HERO_PRELOAD = '''  <link rel="preload" as="image" type="image/webp" href="/assets/photos/bench-hero-1600.webp" imagesrcset="/assets/photos/bench-hero-960.webp 960w, /assets/photos/bench-hero-1600.webp 1600w, /assets/photos/bench-hero-2400.webp 2400w" imagesizes="100vw" fetchpriority="high">
+HERO_PRELOAD = '''  <link rel="preload" as="image" type="image/webp" href="/assets/photos/bench-hero-tall-750.webp" fetchpriority="high">
 '''
 
 

@@ -172,14 +172,14 @@ if (heroWords) {
   revealInners(words, { stagger: 140, duration: 1100, delay: 80, cap: 2000 });
   revealInners($$("#heroTag .lni"), { stagger: 110, duration: 900, delay: 350 });
   $$("[data-hero-fade]").forEach((el, i) => fadeUp(el, 250 + i * 120, "1rem", 800));
-  const est = $("#heroEst");
-  if (est) {
-    fadeUp(est, 650, "1.75rem", 1000);
-    $$("li", est).forEach((li, i) => fadeUp(li, 900 + i * 110, ".5rem", 600));
-    fadeUp($(".gest-sum", est), 1350, ".5rem", 600);
-    const b = $("[data-to]", est); if (b) countUp(b, +b.dataset.to, 1000, 1350);
-  }
 }
+
+/* ── Home hero: pick a trade to open its photo and sample estimate (nothing moves on its own) ── */
+const tps = $$("#heroTrades .tp");
+tps.forEach(tp => $(".tp-btn", tp).addEventListener("click", () => tps.forEach(x => {
+  x.classList.toggle("is-on", x === tp);
+  $(".tp-btn", x).setAttribute("aria-expanded", x === tp);
+})));
 
 /* ── Parallax: the hero photo drifts down, ghost words slide apart. Geometry is measured on resize, not per frame. ── */
 const plate = $("#heroPlate"), ghosts = $$("[data-ghost]");
