@@ -1,6 +1,6 @@
 """Re-review fixes (13 Nov 2026), group C: payroll, time clock, media performance.
 
-- H2 / N-1: a "Tracked labor" line made by /timeclock/order/{id}/bill could not be deleted (500: the
+- H2 / N-1: a tracked-time labour line made by /timeclock/order/{id}/bill could not be deleted (500: the
   time entries' order_line_id FK), and the time could never be billed again.
 - H3 / N-2: reopening an entry paid by a pre-2026-10-19 window row (`<emp>:<from>:<to>`) reversed
   nothing, so re-approval paid it twice.

@@ -144,7 +144,7 @@ async def _pay_supplier(supplier_id: str, data: SupplierPayIn, db: AsyncSession,
     acc = (await db.execute(select(Account).where(
         Account.id == data.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
     if not acc:
-        raise HTTPException(404, "Cash account not found")
+        raise HTTPException(404, "Cashbox not found")
 
     # Atomic decrement (guards against a concurrent double-pay losing an update). No >= guard:
     # overpaying is allowed and simply tips the balance negative (supplier now owes us a credit).

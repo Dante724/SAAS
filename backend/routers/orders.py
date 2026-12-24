@@ -1372,7 +1372,7 @@ async def assert_asset_free(db, org_id: str, device_id: Optional[str], *,
     if exclude_order_id:
         q = q.where(Order.id != exclude_order_id)
     if (await db.execute(q.limit(1))).first():
-        raise HTTPException(409, "This asset is already used in an open ticket")
+        raise HTTPException(409, "This asset is already used in an open work order")
 
 
 async def active_employee_id(db, org_id: str, employee_id: Optional[str]) -> Optional[str]:
@@ -2334,7 +2334,7 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
         # QA F1: any text (or an invoice / PO / estimate key such as inv_paid) used to be saved and
         # could lock the job closed. Only the record's own, switched-on pipeline is accepted.
         kind = "an estimate" if order.is_estimate else "a job"
-        raise HTTPException(422, f"'{data.status}' isn't a status for {kind}. "
+        raise HTTPException(422, f"'{data.status.replace('_', ' ')}' isn't a status for {kind}. "
                                  "Pick one from the list (Settings > Statuses).")
     # Q27: an estimate that becomes a job on entering this status brings its asset onto a job, so
     # the one-open-ticket rule is a gate here, before anything is saved.
@@ -2375,7 +2375,9 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
     # Phase B.7: enforce status transfer rules (allowed from->to for this role)
     from backend.routers.statuses import is_transition_allowed
     if not await is_transition_allowed(db, current.org_id, current.role_id, order.status, data.status):
-        raise HTTPException(403, f"You can't move this order from '{order.status}' to '{data.status}'.")
+        from backend.services.wording import order_status_name as _sname
+        raise HTTPException(403, f"You can't move this order from '{await _sname(db, current.org_id, order.status, _rt)}' "
+                                 f"to '{await _sname(db, current.org_id, data.status, _rt)}'.")
     if is_dropping and data.status != order.status and not ((data.reason or "").strip() or order.cancel_reason):
         raise HTTPException(422, "Choose a reason for dropping this job.")
 
@@ -3754,7 +3756,7 @@ async def _finish_order(order_id: str, data: FinishIn, db: AsyncSession, current
         acc = (await db.execute(select(Account).where(
             Account.id == p.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
         if not acc:
-            raise HTTPException(404, "Account not found")
+            raise HTTPException(404, "Cashbox not found")
         _pay, fee = await post_order_payment(db, current.org_id, order, q2(p.amount), acc, p.method,
                                              actor_id=current.id)
         from backend.routers.feed import log_system_event
@@ -3826,7 +3828,8 @@ async def _notify_order_customer(order_id: str, data: NotifyIn, db: AsyncSession
     if client:
         recipient = client.email if data.channel == "email" else client.phone
     if not recipient:
-        raise HTTPException(422, f"No {data.channel} on file for this customer")
+        from backend.services.wording import channel_contact
+        raise HTTPException(422, f"No {channel_contact(data.channel)} on file for this customer")
     body = await _nr.with_opt_out(db, current.org_id, o.client_id, data.channel, data.body)
     log = NotificationLog(org_id=current.org_id, scope="client", channel=data.channel, trigger_event="manual",
                           order_id=o.id, client_id=o.client_id, recipient=recipient,

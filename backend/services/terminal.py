@@ -306,7 +306,7 @@ async def _pick_account(db: AsyncSession, org_id: str, account_id: Optional[str]
         acc = (await db.execute(select(Account).where(
             Account.id == account_id, Account.org_id == org_id))).scalar_one_or_none()
         if not acc:
-            raise TerminalError(404, "Account not found")
+            raise TerminalError(404, "Cashbox not found")
         _assert_account_scope(db, acc.id)
         return acc
     accs = [a for a in (await db.execute(select(Account).where(

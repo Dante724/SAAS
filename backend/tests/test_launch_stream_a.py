@@ -49,7 +49,7 @@ async def _job(client, H, loc_id, lines):
 
 # ── B2: a new shop can't take its first payment ────────────────────────────────────────────────
 async def test_b2_new_shop_has_cash_drawer_and_card_and_takes_first_payment(client, db):
-    """Reviewers: paying a brand-new shop's first job returned 400 "Select a cashbox/account"."""
+    """Reviewers: paying a brand-new shop's first job returned 400 "Select a cashbox/account" (now "Select a cashbox")."""
     H, org_id = await _signup(client, country="US")
     accts = (await client.get("/api/cash/accounts", headers=H)).json()["items"]
     by_option = {a["payment_option"]: a for a in accts}

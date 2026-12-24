@@ -223,7 +223,7 @@ async def test_inquiry_conversion_honours_one_open_ticket_per_asset(client, tena
                                                   "client_id": cid}, headers=tenant)
     r = await client.post(f"/api/leads/{again.json()['id']}/convert", headers=tenant)
     assert r.status_code == 409, r.text
-    assert "open ticket" in r.json()["detail"]
+    assert "open work order" in r.json()["detail"]
 
 
 @pytest.mark.asyncio

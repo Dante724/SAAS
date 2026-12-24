@@ -1423,6 +1423,9 @@ async def client_balance(
                          "created_at": e.created_at.isoformat()} for e in rows]}
 
 
+_KIND_WORDS = {"advance": "advance payment", "payout": "payout", "adjustment": "balance adjustment"}
+
+
 class BalanceMoveIn(BaseModel):
     kind: str                          # advance | payout | adjustment
     amount: float
@@ -1500,7 +1503,7 @@ async def _move_balance(client_id: str, data: BalanceMoveIn, db: AsyncSession, c
             ClientLedgerEntry.created_at >= now_utc() - timedelta(seconds=_DOUBLE_CLICK_S)).limit(1))).first()
         if hit:
             await db.rollback()
-            raise HTTPException(409, f"This {data.kind} of {group_amount(amt)} was just recorded. If it's needed twice, "
+            raise HTTPException(409, f"This {_KIND_WORDS.get(data.kind, data.kind)} of {group_amount(amt)} was just recorded. If it's needed twice, "
                                      "record it again in a moment.")
     await db.commit()
     return {"id": entry.id, "balance": float(c.balance)}

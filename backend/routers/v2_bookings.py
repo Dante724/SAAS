@@ -46,6 +46,7 @@ from backend.services import leads as lsvc
 from backend.services.apikeys import ApiPrincipal
 from backend.services.dates import location_tz, parse_dt, parse_wall_dt
 from backend.services.public_name import public_staff_name
+from backend.services.wording import humanize
 
 _ID = Field(None, min_length=1, max_length=64)
 _DATE_RE = r"^\d{4}-\d{2}-\d{2}$"
@@ -464,7 +465,7 @@ async def reschedule_appointment(aid: str, data: BookingPatch, db: AsyncSession 
     org_id = p.org_id
     b = await lsvc.own(db, Appointment, aid, org_id, "Appointment")
     if b.status not in bs.BUSY_STATUSES:
-        raise HTTPException(409, f"Only a booked or confirmed appointment can be changed; this one is {b.status}")
+        raise HTTPException(409, f"Only a booked or confirmed appointment can be changed; this one is {humanize(b.status)}")
     sent = data.model_fields_set
     if not sent:
         raise HTTPException(422, "Nothing to change: send scheduled_for, duration_min, employee_id or note")
@@ -522,7 +523,7 @@ async def cancel_appointment(aid: str, data: Optional[CancelIn] = None, db: Asyn
         if b.status == CANCELED:
             return await _one_out(db, b, p)
         if b.status not in bs.BUSY_STATUSES:
-            raise HTTPException(409, f"A {b.status} appointment can't be cancelled")
+            raise HTTPException(409, f"A {humanize(b.status)} appointment can't be cancelled")
         b.status = CANCELED
         if body.reason and body.reason.strip():
             b.note = "\n".join(x for x in (b.note, f"Cancelled: {body.reason.strip()}") if x)
