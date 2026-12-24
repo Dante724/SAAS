@@ -40,12 +40,12 @@ export { Avatar };
 
 type Tab = "people" | "roles" | "pay" | "signin";
 
-export function TeamPage({ team, roles, invites, rules, catalog, payLabel, onEditPerson, onNewPerson, onInvite, onEditRole, onNewRole, onEditRule, onNewRule, onChanged, onFlash, showPay = true }: {
+export function TeamPage({ team, roles, invites, rules, catalog, payLabel, onEditPerson, onNewPerson, onInvite, onEditRole, onNewRole, onEditRule, onNewRule, onChanged, onFlash, showPay = true, follows }: {
   team: any[] | null | undefined; roles: any[] | null; invites: any[] | null; rules: any[] | null | undefined; catalog: Record<string, any[]> | null;
   payLabel: (r: any) => { event: string; amount: string };
   onEditPerson: (e: any) => void; onNewPerson: () => void; onInvite: () => void;
   onEditRole: (r: any) => void; onNewRole: () => void; onEditRule: (r: any) => void; onNewRule: () => void;
-  onChanged: () => void; onFlash: (m: string) => void; showPay?: boolean;
+  onChanged: () => void; onFlash: (m: string) => void; showPay?: boolean; follows?: RoleFollows;
 }) {
   const [tab, setTab] = useState<Tab>("people");
   const [q, setQ] = useState("");
@@ -149,11 +149,11 @@ export function TeamPage({ team, roles, invites, rules, catalog, payLabel, onEdi
         <div className="grid sm:grid-cols-2 gap-3">
           {(roles || []).map((r) => {
             const members = people.filter((p) => p.role_id === r.id && p.active !== false);
-            const denied = liveCodes.filter((c) => (r.permissions || {})[c] === false).length;
-            const allowedN = totalPerms ? totalPerms - denied : null;
+            const allowedN = totalPerms ? liveCodes.filter((c) => roleAllows(r, c, follows)).length : null;
+            const denied = totalPerms - (allowedN ?? 0);
             const limits = [r.order_scope === "own" && "Only work orders assigned to them", r.contact_scope === "own" && "Only their own customers",
               r.location_scope && r.location_scope !== "all" && "Some locations", (r.hidden_status_keys || []).length > 0 && "Some statuses hidden",
-              Array.isArray(r.report_keys) && (r.perms_explicit ? r.permissions?.can_view_reports === true : r.permissions?.can_view_reports !== false) && "Some reports", Array.isArray(r.price_type_ids) && "Some price levels"].filter(Boolean) as string[];
+              Array.isArray(r.report_keys) && roleAllows(r, "can_view_reports", follows) && "Some reports", Array.isArray(r.price_type_ids) && "Some price levels"].filter(Boolean) as string[];
             return (
               <button key={r.id} onClick={() => onEditRole(r)} className="text-left bg-white rounded-2xl border border-slate-200/90 shadow-clay-card p-4 hover:border-slate-300 transition-colors">
                 <div className="flex items-center gap-2">
@@ -287,6 +287,30 @@ export type RoleLimits = Record<string, { group: string; label: string; min?: nu
 // "all" = on when every one of them is on, "any" = on when one of them is. From GET /settings/rbac/catalog.
 export type RoleFollows = { all: Record<string, string[]>; any: Record<string, string[]> };
 
+// Whether a role can do something, as the server decides it (backend permissions.role_allows). The
+// role list sends `effective` (role_allows for every catalogue code), so the role card and the editor
+// show the same count as what the API enforces: legacy deny-wins roles, the always-opt-in codes and
+// rights that follow others included. `changed` = the editor's unsaved switches; a right the role has
+// no value for and that follows others is worked out from them, so the editor updates as you toggle.
+export function roleAllows(role: any, code: string, follows: RoleFollows = { all: {}, any: {} },
+  changed: Record<string, boolean> = {}, explicitNew = true, seen: string[] = []): boolean {
+  if (code in changed) return changed[code] === true;
+  const stored: Record<string, unknown> = role?.permissions || {};
+  const legacyAdmin = !role?.perms_explicit && stored.all === "write";
+  if (!(code in stored) && !legacyAdmin && !seen.includes(code)) {
+    const next = [...seen, code];
+    const all = follows.all[code], any = follows.any[code];
+    if (all) return all.length > 0 && all.every((c) => roleAllows(role, c, follows, changed, explicitNew, next));
+    if (any) return any.some((c) => roleAllows(role, c, follows, changed, explicitNew, next));
+  }
+  const eff = role?.effective;
+  if (eff && code in eff) return eff[code] === true;
+  // No `effective` (a new role, or an older server): the stored values.
+  const explicit = role ? !!role.perms_explicit : explicitNew;
+  if (code in stored) return explicit ? stored[code] === true : stored[code] !== false;
+  return !explicit;
+}
+
 // One row of "What they see" / "Their home screen". Module scope: defined inside the editor it
 // was a new component on every keystroke, so a field in it lost focus after one character.
 function Row({ title, titleId, hint, children }: { title: string; titleId?: string; hint?: string; children: React.ReactNode }) {
@@ -350,7 +374,10 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, follows = 
   const [preset, setPreset] = useState<string | null>(null);
   // Keep only real permission codes with yes/no values. Roles saved in the old format
   // ({"orders": "write", "finance": "none"}) carry keys the API rejects and that grant or deny nothing.
+  // An existing role starts from what the server grants (`effective`, see roleAllows), so `perms`
+  // holds only what is switched here. Without `effective` (an older server), the stored yes/no values.
   const [perms, setPerms] = useState<Record<string, boolean>>(() => {
+    if (role?.effective) return {};
     const known = new Set(Object.values(catalog).flat().map((c) => c.code));
     return Object.fromEntries(Object.entries(role?.permissions || {}).filter(([k, v]) => known.has(k) && typeof v === "boolean")) as Record<string, boolean>;
   });
@@ -390,15 +417,10 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, follows = 
   const explicit = !!role?.perms_explicit || (isNew && !preset);
   // A right the role has no value for reads as what it follows, as on the server (role_allows):
   // "Run marketing campaigns" shows On for a role that manages company settings.
-  const allowed = (code: string, seen: string[] = []): boolean => {
-    if (code in perms) return explicit ? perms[code] === true : perms[code] !== false;
-    if (!seen.includes(code)) {
-      const all = follows.all[code], any = follows.any[code];
-      if (all) return all.length > 0 && all.every((c) => allowed(c, [...seen, code]));
-      if (any) return any.some((c) => allowed(c, [...seen, code]));
-    }
-    return !explicit;
-  };
+  // The same function as the role card, so both show the same count.
+  const shownRole = role?.effective ? role : (role ? { ...role, permissions: {} } : null);
+  const allowed = (code: string): boolean => roleAllows(shownRole, code, follows,
+    role?.effective ? perms : Object.fromEntries(Object.entries(perms).map(([k, v]) => [k, explicit ? v === true : v !== false])), explicit);
   const toggle = (code: string) => { const on = allowed(code); setPerms((p) => ({ ...p, [code]: !on })); };
   const grantAll = (codes: { code: string }[], on: boolean) => setPerms((p) => { const n = { ...p }; codes.forEach((c) => { n[c.code] = on; }); return n; });
   // Three-way rights show once, as Yes / Needs approval / No in their group; their codes are not
@@ -440,8 +462,9 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, follows = 
     setBusy(true); setErr(null);
     // Rights shown through what they follow are saved as shown (not for a new role from a preset:
     // the server fills those from the preset itself).
+    // An existing role sends every switch as shown, so saving with no changes changes nothing.
     const followed = isNew && preset ? {} : Object.fromEntries(all.map((c) => c.code)
-      .filter((c) => !(c in perms) && (c in follows.all || c in follows.any)).map((c) => [c, allowed(c)]));
+      .filter((c) => !(c in perms) && (!!role?.effective || c in follows.all || c in follows.any)).map((c) => [c, allowed(c)]));
     const body: any = {
       name: name.trim(), permissions: { ...perms, ...followed },
       contact_scope: contactScope, order_scope: orderScope,

@@ -28,6 +28,7 @@ from backend.services.permissions import (
     STORED_CODES,
     TEMPLATES,
     VIEW_FOLLOWS,
+    effective_permissions,
     make_explicit,
     new_role_permissions,
     permission_errors,
@@ -60,6 +61,10 @@ def _ser_role(r: Role, price_ids: Optional[set] = None) -> dict:
     return {"id": r.id, "name": r.name, "permissions": r.permissions or {},
             # explicit roles are allow-lists: a code they don't list is OFF (see role_allows)
             "perms_explicit": bool(getattr(r, "perms_explicit", False)),
+            # {code: bool} for every catalogue code, exactly as role_allows decides it (legacy deny-wins,
+            # always-opt-in codes, rights that follow others). The role card and editor show this, so
+            # they never count a right the server refuses, and saving the editor unchanged changes nothing.
+            "effective": effective_permissions(r),
             "location_scope": getattr(r, "location_scope", "all"),
             "location_ids": json.loads(getattr(r, "location_ids", None) or "[]"),
             "contact_scope": getattr(r, "contact_scope", "all"),
