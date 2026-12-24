@@ -80,9 +80,9 @@ async def _resolve(db: AsyncSession, current: Employee, code: str, serial: str |
             return {"matched": True, "type": "order", "id": o.id, "route": "/orders",
                     "label": o.order_number, "is_estimate": bool(o.is_estimate)}, "track"
 
-    # 1) work order — barcode is stored upper-cased; order_number as typed (WO-00001)
+    # 1) work order — barcode is stored upper-cased; order_number as printed, or typed in small letters
     o = (await db.execute(select(Order).where(
-        Order.org_id == org, or_(Order.barcode == up, Order.order_number == code)))).scalars().first()
+        Order.org_id == org, or_(Order.barcode == up, Order.order_number.in_({code, up}))))).scalars().first()
     if o:
         return {"matched": True, "type": "order", "id": o.id, "route": "/orders",
                 "label": o.order_number, "is_estimate": bool(o.is_estimate)}, "wo"

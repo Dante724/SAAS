@@ -102,7 +102,8 @@ def qr_svg(data: str, module: int = 3, quiet: int = 2) -> str:
         import segno
     except Exception:
         return code128_svg(data)
-    matrix = [list(row) for row in segno.make(data, error="m").matrix]
+    # never a Micro QR (segno's choice for short text): phone cameras and browsers can't read those
+    matrix = [list(row) for row in segno.make(data, error="m", micro=False).matrix]
     size = len(matrix)
     dim = (size + quiet * 2) * module
     rects = []

@@ -222,7 +222,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
       if (!estimate) {
         // label templates set to print on new jobs, then the sticker of an item Tekly just numbered
         const numbered = created.device?.is_generated_serial && !(item && itemNumber(item));
-        void autoPrintForJob(created.id).catch(() => {}).then(() => { if (numbered) void autoPrintSticker(created.device.id); });
+        void autoPrintForJob(created.id).then(() => { if (numbered) void autoPrintSticker(created.device.id); });
       }
       onCreated();
       if (!reopen) onClose();
