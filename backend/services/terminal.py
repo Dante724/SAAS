@@ -34,6 +34,7 @@ from backend.models import (
     TerminalCharge,
 )
 from backend.services import payment_guard
+from backend.services.currency import group_amount
 from backend.services.money import THREE_DECIMAL, ZERO_DECIMAL, minor_units, q2
 from backend.services.dates import now_utc
 
@@ -344,7 +345,7 @@ async def start_charge(db: AsyncSession, *, org_id: str, actor_id: str, terminal
             raise TerminalError(400, "Nothing to charge: this order is already settled." if owed <= 0
                                 else "Amount must be positive")
         if amount > owed + 0.005:
-            raise TerminalError(422, f"Amount is more than the {owed:.2f} still owed on this order.")
+            raise TerminalError(422, f"Amount is more than the {group_amount(owed)} still owed on this order.")
         what = f"Order {o.order_number}"
     else:
         s = (await db.execute(select(Sale).where(Sale.id == sale_id, Sale.org_id == org_id))).scalar_one_or_none()
@@ -662,7 +663,7 @@ async def settle_failed(db: AsyncSession, ch: TerminalCharge, status: str, error
     await db.commit()
     await db.refresh(ch)
     if res.rowcount:
-        await _log(db, ch, f"Card reader charge {ch.amount:.2f} {status}: {error}")
+        await _log(db, ch, f"Card reader charge {group_amount(ch.amount)} {status}: {error}")
     return ch
 
 
@@ -687,7 +688,7 @@ async def settle_succeeded(db: AsyncSession, ch: TerminalCharge, *, provider_pay
     tip = q2(captured - ch.amount) if captured is not None and captured > ch.amount else 0.0
     if tip:
         ch.amount = q2(captured)   # book what was actually taken; refunds are capped by it too
-    tip_note = f" (includes a {tip:.2f} tip)" if tip else ""
+    tip_note = f" (includes a {group_amount(tip)} tip)" if tip else ""
     acc = (await db.execute(select(Account).where(
         Account.id == ch.account_id, Account.org_id == ch.org_id))).scalar_one_or_none()
     t = (await db.execute(select(PaymentTerminal).where(PaymentTerminal.id == ch.terminal_id))).scalar_one()
@@ -702,7 +703,7 @@ async def settle_succeeded(db: AsyncSession, ch: TerminalCharge, *, provider_pay
         from backend.services.order_money import balance_due
         owed = await balance_due(db, o)
         if ch.amount > owed + 0.005:
-            note = (f" This is {q2(ch.amount - owed):.2f} more than was still owed ({owed:.2f}): "
+            note = (f" This is {group_amount(q2(ch.amount - owed))} more than was still owed ({group_amount(owed)}): "
                     "check for a double payment and refund if needed.")
         # Same poster as the Take payment dialog (routers/cash.post_order_payment). Captured money
         # is always recorded, so the backdating rule (a staff-entry check) doesn't apply here.
@@ -716,7 +717,7 @@ async def settle_succeeded(db: AsyncSession, ch: TerminalCharge, *, provider_pay
         if prior in FINAL_FAILED:
             note += " It had been marked as " + prior + ": check for a double payment."
         await log_system_event(db, ch.org_id, "order", o.id,
-                               f"Card reader payment {ch.amount:.2f}{tip_note} on {t.label}.{note}")
+                               f"Card reader payment {group_amount(ch.amount)}{tip_note} on {t.label}.{note}")
     else:
         s = (await db.execute(select(Sale).where(
             Sale.id == ch.sale_id, Sale.org_id == ch.org_id).with_for_update())).scalar_one()
@@ -735,7 +736,7 @@ async def settle_succeeded(db: AsyncSession, ch: TerminalCharge, *, provider_pay
         if not s.voided_at:
             s.paid = True
         await log_system_event(db, ch.org_id, "sale", s.id,
-                               f"Card reader payment {ch.amount:.2f}{tip_note} on {t.label}.{note}")
+                               f"Card reader payment {group_amount(ch.amount)}{tip_note} on {t.label}.{note}")
     ch.status = "succeeded"
     ch.error = None
     ch.provider_payment_id = provider_payment_id or ch.provider_payment_id
@@ -826,14 +827,14 @@ async def refund(db: AsyncSession, ch: TerminalCharge, *, amount: Optional[float
     if amount <= 0:
         raise TerminalError(400, "Refund amount must be positive")
     if amount > left + 0.005:
-        raise TerminalError(422, f"Only {left:.2f} is left to refund on this charge.")
+        raise TerminalError(422, f"Only {group_amount(left)} is left to refund on this charge.")
     if ch.order_id:
         # One cap for every refund path (B3): money already handed back in cash (Refunds, an
         # overpayment refund) counts too, or the same 100 went back once in cash and again here.
         from backend.services.order_money import net_paid
         kept = await net_paid(db, ch.order_id)
         if amount > kept + 0.005:
-            raise TerminalError(422, f"Only {max(kept, 0):.2f} paid for this job hasn't been refunded yet."
+            raise TerminalError(422, f"Only {group_amount(max(kept, 0))} paid for this job hasn't been refunded yet."
                                 if kept > 0 else "Everything paid for this job has already been refunded.")
     elif ch.sale_id:
         # The same cap for a counter sale (B3 recheck): items returned at the till already gave the
@@ -845,7 +846,7 @@ async def refund(db: AsyncSession, ch: TerminalCharge, *, amount: Optional[float
                              .execution_options(synchronize_session=False))
             kept = await sale_money_kept(db, s)
             if amount > kept + 0.005:
-                raise TerminalError(422, f"Only {kept:.2f} paid for this sale hasn't been refunded yet."
+                raise TerminalError(422, f"Only {group_amount(kept)} paid for this sale hasn't been refunded yet."
                                     if kept > 0 else "Everything paid for this sale has already been refunded.")
     # Claim the refund before calling the provider so two clicks can't both refund.
     claimed = await db.execute(sa_update(TerminalCharge)
@@ -906,7 +907,7 @@ async def _post_refund(db: AsyncSession, ch: TerminalCharge, amount: float, ref:
                                       ref_id=rp.id, created_by_id=actor_id)
         from backend.services.order_money import resync_write_off   # dropped job: no debt comes back
         await resync_write_off(db, o, actor_id)
-        await log_system_event(db, ch.org_id, "order", o.id, f"Card reader refund {amount:.2f}")
+        await log_system_event(db, ch.org_id, "order", o.id, f"Card reader refund {group_amount(amount)}")
     else:
         s = (await db.execute(select(Sale).where(Sale.id == ch.sale_id))).scalar_one()
         if s.voided_at:
@@ -914,13 +915,13 @@ async def _post_refund(db: AsyncSession, ch: TerminalCharge, amount: float, ref:
             # (delete_sale refuses while card money is unrefunded or a charge is open), so only the
             # card is refunded here (review M6).
             await log_system_event(db, ch.org_id, "sale", s.id,
-                                   f"Card reader refund {amount:.2f} (sale was deleted; nothing to reverse)")
+                                   f"Card reader refund {group_amount(amount)} (sale was deleted; nothing to reverse)")
             return
         if acc_id:
             await post_transaction(db, ch.org_id, acc_id, "expense", -abs(amount),
                                    comment=f"Card refund sale {s.sale_number}", ref_type="sale",
                                    ref_id=s.id, employee_id=actor_id)
-        await log_system_event(db, ch.org_id, "sale", s.id, f"Card reader refund {amount:.2f}")
+        await log_system_event(db, ch.org_id, "sale", s.id, f"Card reader refund {group_amount(amount)}")
 
 
 async def open_sale_charge(db: AsyncSession, sale_id: str) -> bool:

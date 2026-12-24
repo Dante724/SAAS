@@ -30,6 +30,7 @@ from backend.models import (
     Payment,
 )
 from backend.services.auth import assert_perm, get_current_employee, has_perm, record_scope, require_perm
+from backend.services.currency import group_amount
 from backend.services.dates import now_utc
 from backend.services.money import (
     Points,  # NUMERIC input bounds (N3)
@@ -252,7 +253,7 @@ async def respend_kept_redemptions(db, org_id: str, order: Order, kept: list[dic
                 GiftCard.id == k["card_id"], GiftCard.org_id == org_id, GiftCard.balance >= amt)
                 .values(balance=GiftCard.balance - amt).execution_options(synchronize_session=False))
             if not res.rowcount:
-                raise HTTPException(409, f"This job's gift card no longer has {amt:.2f} on it, so the job's "
+                raise HTTPException(409, f"This job's gift card no longer has {group_amount(amt)} on it, so the job's "
                                          "gift-card discount can't be restored. Ask the customer to pay that "
                                          "part another way: credit the invoice, then restore.")
             db.add(GiftCardLedger(org_id=org_id, gift_card_id=k["card_id"], amount=-amt, ref_type="order",
@@ -659,9 +660,9 @@ async def _redeem_giftcard(order_id: str, data: RedeemGiftIn, db: AsyncSession, 
     if amount > dec(order_balance) + Decimal("0.005"):
         # an uncapped redemption overpaid the job, and refund_overpayment then paid the excess out in
         # cash — turning gift-card balance into money
-        raise HTTPException(400, f"Amount exceeds the order balance ({order_balance:.2f})")
+        raise HTTPException(400, f"Amount exceeds the order balance ({group_amount(order_balance)})")
     if amount > g.balance:
-        raise HTTPException(400, f"Amount exceeds card balance ({g.balance:.2f})")
+        raise HTTPException(400, f"Amount exceeds card balance ({group_amount(g.balance)})")
     # 144bc — guarded atomic decrement: a concurrent redemption can't drive the balance negative.
     new_balance = q2(g.balance - amount)
     res = await db.execute(sa_update(GiftCard)
@@ -727,10 +728,10 @@ async def _refund_giftcard(order_id: str, data: GiftRefundIn, db: AsyncSession, 
     if amount <= 0:
         raise HTTPException(422, "Amount must be positive")
     if amount > room + Decimal("0.005"):
-        raise HTTPException(400, f"This job took only {room:.2f} from this card, so at most that goes back to it")
+        raise HTTPException(400, f"This job took only {group_amount(room)} from this card, so at most that goes back to it")
     back = await return_to_gift_card(db, current.org_id, order, g.id, amount, current.id, "given back")
     from backend.routers.feed import log_system_event
-    await log_system_event(db, current.org_id, "order", order.id, f"Gift card {giftcards.masked(g)}: {back:.2f} given back")
+    await log_system_event(db, current.org_id, "order", order.id, f"Gift card {giftcards.masked(g)}: {group_amount(back)} given back")
     await db.commit()
     return {"ok": True, "returned": float(back), "card_balance": float(d2(dec(g.balance) + back))}
 
@@ -879,7 +880,7 @@ async def apply_coupon(
     if c.max_uses and c.uses >= c.max_uses:
         raise HTTPException(400, "Coupon usage limit reached")
     if (order.total or 0) < c.min_total:
-        raise HTTPException(400, f"Order total below coupon minimum ({c.min_total:.2f})")
+        raise HTTPException(400, f"Order total below coupon minimum ({group_amount(c.min_total)})")
     already = (await db.execute(select(OrderLine).where(
         OrderLine.order_id == order.id, OrderLine.line_role == "coupon",
         OrderLine.description == f"Coupon {c.code}"))).scalars().first()

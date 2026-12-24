@@ -115,7 +115,7 @@ async def test_delivered_with_money_owed_is_refused_with_a_clear_message(client,
     assert r.status_code == 409, r.text
     d = r.json()["detail"]
     assert d["code"] == "unpaid" and d["owed"] == 4500 and d["can_override"] is True
-    assert "4,500.00" in d["message"] and "Delivered" in d["message"]
+    assert "still has 4,500 to pay" in d["message"] and "Delivered" in d["message"]
     assert (await client.get(f"/api/orders/{o['id']}", headers=H)).json()["status"] == "new"
 
 

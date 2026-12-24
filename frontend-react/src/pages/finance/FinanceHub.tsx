@@ -148,7 +148,7 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
       const home = (c?: string | null) => !base || !c || c.toUpperCase() === base;
       const tills = pool.filter((a) => !a.is_virtual && home(a.currency_code));
       if (!tills.length) { await alertDialog(`Add a cashbox or bank account${me?.currency_code ? ` in ${me.currency_code}` : ""} first. The pay is taken out of it.`); return; }
-      const labels = tills.map((a, i) => `${a.name || "Account"}${tills.findIndex((b) => b.name === a.name) !== i ? ` (${i + 1})` : ""}`);
+      const labels = tills.map((a, i) => `${a.name || "Cashbox"}${tills.findIndex((b) => b.name === a.name) !== i ? ` (${i + 1})` : ""}`);
       const picked = tills.length === 1 ? labels[0] : await selectDialog("Which account is the pay coming out of?", labels, { title: "Mark paid", confirmLabel: "Next" });
       if (!picked) return;
       const acct = tills[labels.indexOf(picked)];
@@ -281,7 +281,7 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
           <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
             <div className="p-3.5 border-b border-slate-100 text-xs font-semibold text-ink-primary ">Cash accounts</div>
             <div className="divide-y divide-slate-100">
-              {accounts.length === 0 && <div className="p-6 text-xs text-ink-tertiary flex flex-col items-start gap-3"><span>No cash accounts yet. Add your till or bank account to see what's in it.</span>{can("can_view_cashbox") && <button onClick={() => setTab("cashboxes")} className={btnPrimary}><M n="add" c="text-sm" />Add a cashbox</button>}</div>}
+              {accounts.length === 0 && <div className="p-6 text-xs text-ink-tertiary flex flex-col items-start gap-3"><span>No cashboxes yet. Add your till or bank account to see what's in it.</span>{can("can_view_cashbox") && <button onClick={() => setTab("cashboxes")} className={btnPrimary}><M n="add" c="text-sm" />Add a cashbox</button>}</div>}
               {accounts.map((a) => (
                 <div key={a.id} className="px-5 py-3 flex items-center justify-between text-xs">
                   <div className="flex items-center gap-2.5"><M n={a.payment_option === "cash" ? "payments" : a.payment_option === "card" ? "credit_card" : "account_balance"} c="text-base text-ink-tertiary" /><span className="font-semibold text-ink-primary">{a.name}</span>{a.is_virtual && <span className="text-xs px-1.5 py-0.5 rounded bg-slate-100 text-ink-tertiary font-semibold ">Virtual</span>}</div>

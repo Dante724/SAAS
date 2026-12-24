@@ -56,7 +56,7 @@ describe("When a task has several people", () => {
     getStatus = 404;
     render(<TaskCommissionCard onFlash={vi.fn()} />);
     const sel = screen.getByRole("combobox", { name: "When a task has several people" });
-    expect(await screen.findByText("Coming soon.")).toBeVisible();
+    expect(await screen.findByText("This setting isn't available for your shop.")).toBeVisible();
     expect(sel).toBeDisabled();
   });
 

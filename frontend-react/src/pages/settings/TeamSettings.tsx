@@ -242,7 +242,7 @@ export function TaskCommissionCard({ onFlash }: { onFlash: (m: string) => void }
   // Like Orderry: a role without payroll rights doesn't see this card at all.
   if (!mayEdit || state === "forbidden") return null;
   const off = state !== "ready" || saving;
-  const reason = state === "missing" ? "Coming soon."
+  const reason = state === "missing" ? "This setting isn't available for your shop."
     : state === "error" ? "Couldn't load this setting."
     : undefined;
   const hint = TASK_COMMISSION_MODES.find(([v]) => v === (mode || "split"))?.[2];

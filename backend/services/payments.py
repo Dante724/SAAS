@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.config import settings
 from backend.models import Account, Invoice, Order, Payment, PaymentIntent
+from backend.services.currency import format_money, group_amount, symbol_for
 from backend.services.money import minor_units, q2
 from backend.services.payment_guard import LivePaymentsRefused
 from backend.services.dates import now_utc
@@ -329,6 +330,12 @@ async def online_account(db: AsyncSession, org_id: str) -> Account:
 
 
 # ── Reconciliation (shared by Stripe webhook + simulated confirm) ────────────
+def _paid_money(intent: PaymentIntent) -> str:
+    """`$12`, `₹1,250.50`: the intent's own currency, no .00 on whole amounts."""
+    code = (intent.currency or "").upper()
+    return format_money(intent.amount, symbol_for(code, code), code)
+
+
 async def mark_succeeded(db: AsyncSession, intent: PaymentIntent) -> PaymentIntent:
     """Idempotently reconcile a succeeded intent into the cash system. The customer already paid,
     into the link's account or the online account: no cashier picked it, so a restricted staff
@@ -459,7 +466,7 @@ async def _mark_succeeded(db: AsyncSession, intent: PaymentIntent) -> PaymentInt
         try:
             from backend.routers.feed import log_system_event
             await log_system_event(db, intent.org_id, "order", intent.order_id,
-                                   f"Paid on a cancelled payment link ({intent.provider}, {intent.amount:.2f}). "
+                                   f"Paid on a cancelled payment link ({intent.provider}, {group_amount(intent.amount)}). "
                                    "Check for a double payment and refund if needed.")
         except Exception:
             log.exception("could not flag payment %s on revoked link", pay.id)
@@ -521,7 +528,7 @@ async def _mark_succeeded(db: AsyncSession, intent: PaymentIntent) -> PaymentInt
                 from backend.services.push import notify
                 await notify(db, org_id=intent.org_id, employee_id=o.assigned_to_id,
                              kind="payment.received", title=f"Payment received · {o.order_number}",
-                             body=f"{intent.currency.upper()} {intent.amount:.2f} paid",
+                             body=f"{_paid_money(intent)} paid",
                              deep_link=f"/tech#/order/{o.id}", commit=False)
     except Exception:
         pass

@@ -402,7 +402,7 @@ async def test_cashbox_with_money_cannot_be_deactivated(client, tenant, db):
     till, bank = await _acct(client, tenant, "Till"), await _acct(client, tenant, "Bank", "cashless")
     await _income(client, tenant, till, 500)
     r = await client.delete(f"/api/cash/accounts/{till}", headers=tenant)
-    assert r.status_code == 409 and "500.00" in r.json()["detail"], r.text
+    assert r.status_code == 409 and "still holds 500." in r.json()["detail"], r.text
     assert (await client.post("/api/cash/transfer", json={"from_account_id": till, "to_account_id": bank,
                                                           "amount": 500}, headers=tenant)).status_code == 201
     assert (await client.delete(f"/api/cash/accounts/{till}", headers=tenant)).status_code == 200

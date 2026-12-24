@@ -145,11 +145,16 @@ async def org_symbol(db: AsyncSession, org_id: str) -> str:
     return _base(org)["symbol"]
 
 
+def org_formatter(org: Optional[Organisation]):
+    """`org_money` for an Organisation already loaded: `fmt(12.5) -> "$12.50"`, `fmt(1200) -> "$1,200"`."""
+    b = _base(org)
+    return lambda amount: format_money(amount, b["symbol"], b["code"])
+
+
 async def org_money(db: AsyncSession, org_id: str):
     """A formatter bound to the org's base currency: `fmt(12.5) -> "$12.50"`."""
     org = (await db.execute(select(Organisation).where(Organisation.id == org_id))).scalar_one_or_none()
-    b = _base(org)
-    return lambda amount: format_money(amount, b["symbol"], b["code"])
+    return org_formatter(org)
 
 
 async def _registry(db: AsyncSession, org_id: str, base_code: str, code: str) -> Optional[dict]:

@@ -13,6 +13,7 @@ from backend.db.database import get_db
 from backend.models import Client, Device, Employee
 from backend.services.auth import assert_perm, get_current_employee, require_perm, record_scope
 from backend.core import paging as _paging
+from backend.services.currency import group_amount
 from backend.services.money import q2
 from backend.services.owned import get_owned_or_404
 from backend.core.spreadsheet import MAX_IMPORT_ROWS, safe_row
@@ -1499,7 +1500,7 @@ async def _move_balance(client_id: str, data: BalanceMoveIn, db: AsyncSession, c
             ClientLedgerEntry.created_at >= now_utc() - timedelta(seconds=_DOUBLE_CLICK_S)).limit(1))).first()
         if hit:
             await db.rollback()
-            raise HTTPException(409, f"This {data.kind} of {amt:.2f} was just recorded. If it's needed twice, "
+            raise HTTPException(409, f"This {data.kind} of {group_amount(amt)} was just recorded. If it's needed twice, "
                                      "record it again in a moment.")
     await db.commit()
     return {"id": entry.id, "balance": float(c.balance)}

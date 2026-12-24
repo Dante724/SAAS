@@ -15,7 +15,7 @@ export type SourceEntity = "order" | "client" | "lead" | "sale";
 
 const EMPTY: Marketing = { source: null, campaign: null, medium: null };
 const field = "glass-input rounded-lg px-2.5 py-1.5 text-xs w-full";
-export const NO_RIGHT = "Needs the Create tickets right";
+export const NO_RIGHT = "Needs the Create work orders right";
 
 // "Show medium" is a shop setting: read once per page load.
 let mediumSetting: Promise<boolean> | null = null;

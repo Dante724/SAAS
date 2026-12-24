@@ -19,8 +19,8 @@ describe("cashbox Access tab", () => {
     render(<NewAccountDrawer edit={{ id: "a1", name: "Safe", allowed_actions: ["balance", "income", "transfer_out"] }}
       onClose={() => {}} onSaved={() => {}} />);
     await u.click(screen.getByRole("tab", { name: "Access" }));
-    expect(screen.getByLabelText("View the account balance")).toBeChecked();
-    expect(screen.getByLabelText("View account transactions")).not.toBeChecked();
+    expect(screen.getByLabelText("View the cashbox balance")).toBeChecked();
+    expect(screen.getByLabelText("View cashbox transactions")).not.toBeChecked();
     expect(screen.getByLabelText("Expense")).not.toBeChecked();
     await u.click(screen.getByLabelText("Expense"));
     await u.click(screen.getByRole("button", { name: "Save changes" }));
