@@ -56,7 +56,7 @@ async def find_by_code(db, org_id: str, code: str, *, names: bool = True) -> Opt
     if not code:
         return None
     base = select(StorageBin).where(StorageBin.org_id == org_id, StorageBin.active == True)  # noqa: E712
-    b = (await db.execute(base.where(StorageBin.barcode.in_({code, code.upper()})))).scalars().first()
+    b = (await db.execute(base.where(func.upper(StorageBin.barcode) == code.upper()))).scalars().first()
     if b or not names:
         return b
     named = (await db.execute(base.where(func.lower(StorageBin.name) == code.lower()).limit(2))).scalars().all()

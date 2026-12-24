@@ -1249,7 +1249,8 @@ async def undo_merge(
     """Reverse a merge: recreate the deleted source contacts and move their records back."""
     from backend.models import MergeLog
     log = (await db.execute(select(MergeLog).where(
-        MergeLog.id == log_id, MergeLog.org_id == current.org_id))).scalar_one_or_none()
+        MergeLog.id == log_id, MergeLog.org_id == current.org_id,
+        MergeLog.entity_type.is_(None)))).scalar_one_or_none()
     if not log:
         raise HTTPException(404, "Merge not found")
     if log.undone_at:

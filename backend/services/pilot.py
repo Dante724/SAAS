@@ -121,7 +121,7 @@ def job_link(base: str, order_id: str) -> str:
 
 def _draw_qr(c, data: str, x: float, y: float, size: float) -> None:
     import segno
-    rows = [list(r) for r in segno.make(data, error="m").matrix]
+    rows = [list(r) for r in segno.make(data, error="m", micro=False).matrix]
     n = len(rows)
     m = size / (n + 4)                       # a 2-module quiet zone on every side
     c.setFillColorRGB(0, 0, 0)

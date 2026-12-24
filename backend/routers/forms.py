@@ -775,7 +775,7 @@ _ENTITY_SYS_ATTRS = {
     "client": {"phone": ("phone",), "email": ("email",), "address": ("address",), "source": ("source",),
                "discount_card": ("discount_card",), "notes": ("notes",)},
     "device": {"condition": ("condition",), "brand": ("brand",), "model": ("model",),
-               "identifiers": ("serial", "imei", "vin", "hin"), "color": ("color",)},
+               "identifiers": ("serial", "imei", "vin", "hin", "generate_number"), "color": ("color",)},
     "product": {"category": ("category_id",), "description": ("description",), "code": ("code",), "sku": ("sku",),
                 "mpn": ("mpn",)},
 }
@@ -966,7 +966,7 @@ async def check_entity_required(db, org_id: str, form: str, data) -> None:
     for it in await build_layout(db, org_id, form, None):
         if it["kind"] != "system" or not it["visible"] or it["require"] != "intake" or it["key"] not in attrs:
             continue
-        if all(_is_empty(getattr(data, a, None)) for a in attrs[it["key"]]):
+        if all(_is_empty(getattr(data, a, None) or None) for a in attrs[it["key"]]):
             missing.append(it["label"])
     if missing:
         raise HTTPException(422, f"Fill in {', '.join(missing)} first.")
@@ -982,7 +982,7 @@ async def missing_at_intake(db, org_id: str, type_id: Optional[str], data) -> li
         "client": bool(data.client_id), "complaint": not _is_empty(data.complaint), "priority": True,
         "manager": bool(data.manager_id), "assignee": bool(data.assigned_to_id), "scheduled_for": bool(data.scheduled_for),
         "asset": bool(data.device_id or data.asset_brand or data.asset_model or data.asset_serial
-                      or data.asset_imei or data.asset_vin or data.asset_hin),
+                      or data.asset_imei or data.asset_vin or data.asset_hin or getattr(data, "asset_generate", False)),
     }
     out = []
     for it in await build_layout(db, org_id, "order", type_id):

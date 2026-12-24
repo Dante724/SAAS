@@ -81,3 +81,22 @@ describe("Shell — Help & support", () => {
     expect(screen.getByRole("link", { name: "Help & support" })).toHaveAttribute("href", "mailto:hello@tekly.app");
   });
 });
+
+describe("Shell — scan box", () => {
+  const Where = () => { const l = useLocation(); return <p data-testid="where">{l.pathname + l.search}</p>; };
+  async function scan(answer: unknown) {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => reply(String(url).includes("/scan/resolve") ? answer : { items: [] })));
+    const u = userEvent.setup();
+    render(<MemoryRouter><Shell title="Home"><Where /></Shell></MemoryRouter>);
+    await u.click(screen.getByRole("button", { name: "Scan" }));
+    await u.type(screen.getByPlaceholderText(/WO-00042/), "CODE{Enter}");
+  }
+  it("opens a scanned bin on the Bins tab", async () => {
+    await scan({ matched: true, type: "bin", id: "b1", route: "/inventory?tab=bins", label: "A" });
+    expect((await screen.findByTestId("where")).textContent).toBe("/inventory?tab=bins&open=b1");
+  });
+  it("says why a job can't be opened", async () => {
+    await scan({ matched: false, message: "This job is outside your access" });
+    expect(await screen.findByText("This job is outside your access")).toBeInTheDocument();
+  });
+});

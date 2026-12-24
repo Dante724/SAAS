@@ -140,14 +140,16 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
     const c = code.trim().toLowerCase();
     if (!c || !po) return;
     const p: any = pool.find((x: any) => [x.sku, x.barcode, x.code].some((v: any) => (v || "").toLowerCase() === c));
-    const line = p && po.lines.find((l) => l.part_id === p.id);
+    let line = p && po.lines.find((l) => l.part_id === p.id);
     if (!line) {
-      // ii144c: a bin label says where this delivery is being put away
+      // the server also knows extra barcodes, UPC / EAN forms and scanner prefixes
       const hit = await api.post<any>("/scan/resolve", { code: code.trim() }).catch(() => null);
+      if (hit?.type === "product") line = po.lines.find((l) => l.part_id === hit.id);
+      // ii144c: a bin label says where this delivery is being put away
       if (hit?.type === "bin" && (!(po as any).location_id || hit.location_id === (po as any).location_id)) {
         setRecvBin({ id: hit.id, name: hit.label }); flash(`Putting away into bin ${hit.label}`); setScan(""); return;
       }
-      flash(`No line on this PO matches "${code}"`); setScan(""); return;
+      if (!line) { flash(`No line on this PO matches "${code}"`); setScan(""); return; }
     }
     if (line.serialized) { flash(`${prodName(line.part_id)} is tracked by serial. Scan each unit's serial in the box under it.`); setScan(""); return; }
     const remain = Math.max((line.qty_ordered || 0) - (line.qty_received || 0), 0);

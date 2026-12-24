@@ -15,21 +15,40 @@ import re
 from typing import Optional
 
 KINDS = ("imei", "vin", "hin", "serial")
+_US_HIN = re.compile(r"US[A-Z]{3}[A-Z0-9]{9}")     # "US-ABC12345D404": the same number as without US
 _STRIP = re.compile(r"[\s\-_./]+")
+# What people type when an item has no number. It isn't one, so it is never saved as one: two
+# items marked "N/A" are not the same item (the shop's own number is given instead).
+_NOT_A_NUMBER = frozenset("""NA NONE NIL NULL UNKNOWN UNK TBD TBC TBA NOTAVAILABLE NOTAPPLICABLE NOTKNOWN NOTVISIBLE
+    NOTREADABLE UNREADABLE ILLEGIBLE MISSING NOSERIAL NOSERIALNUMBER NOSN NOVIN NOHIN NOIMEI NONUMBER""".split())
+
+
+def number_key(value: Optional[str]) -> str:
+    """How two numbers are compared: letters and digits only, upper case ("sn-1 23" is "SN123")."""
+    k = "".join(ch for ch in str(value or "").upper() if ch.isalnum())
+    return k[2:] if _US_HIN.fullmatch(k) else k
+
+
+def _is_placeholder(value: str) -> bool:
+    k = number_key(value)
+    return not k or k in _NOT_A_NUMBER or set(k) <= {"0"} or (len(k) > 1 and set(k) <= {"X"})
 
 
 def normalize(kind: str, value: Optional[str]) -> Optional[str]:
     if value is None:
         return None
     v = str(value).strip()
-    if not v:
+    if not v or _is_placeholder(v):
         return None
     if kind == "imei":
         digits = re.sub(r"\D", "", v)
         return digits or None
     if kind == "serial":
         return re.sub(r"\s+", "", v).upper() or None
-    return _STRIP.sub("", v).upper() or None
+    v = _STRIP.sub("", v).upper()
+    if kind == "hin" and len(v) == 14 and v.startswith("US"):
+        v = v[2:]     # the country code some plates print in front ("US-ABC12345D404") isn't part of it
+    return v or None
 
 
 def _luhn_ok(digits: str) -> bool:
@@ -78,6 +97,8 @@ def problem(kind: str, value: Optional[str]) -> Optional[str]:
     elif kind == "hin":
         if len(value) not in (12, 14):
             return f"A HIN has 12 characters — this has {len(value)}."
+        if len(value) == 12 and re.search(r"[IOQ]", value[3:8]):
+            return "A HIN's serial part never uses I, O or Q — check for 1 / 0 mix-ups."
     return None
 
 

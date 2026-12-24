@@ -266,12 +266,17 @@ export default function InventoryHub() {
       .catch(() => { if (live) setPHits(null); });
     return () => { live = false; };
   }, [dpq]);
-  // deep-open from a scan (?open=<part id>): open the product drawer, then clear the param
+  // deep-open from a scan (?open=<part id>, or ?tab=bins&open=<bin id>), also when already on this page; then clear the params
   const [sp, setSp] = useSearchParams();
+  const openParam = sp.get("open"), tabParam = sp.get("tab");
+  const [scannedBin, setScannedBin] = useState<string | null>(null);
   useEffect(() => {
-    const id = sp.get("open");
-    if (id) { setTab("stock"); setDrawer({ kind: "product", id }); setSp((p) => { p.delete("open"); return p; }, { replace: true }); }
-  }, []); // eslint-disable-line
+    if (!openParam && tabParam !== "bins") return;
+    if (tabParam === "bins") { setTab("bins"); setScannedBin(openParam); }
+    else { setTab("stock"); setDrawer({ kind: "product", id: openParam! }); }
+    setSp((p) => { p.delete("open"); p.delete("tab"); return p; }, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openParam, tabParam]);
   // Category + warehouse filter options
   useEffect(() => {
     const flat: { id: string; name: string; depth: number }[] = [];
@@ -828,7 +833,7 @@ export default function InventoryHub() {
           </>
         )}
 
-        {tab === "bins" && <BinsPanel />}
+        {tab === "bins" && <BinsPanel scanned={scannedBin} />}
       </div>
 
       {labelDlg && (

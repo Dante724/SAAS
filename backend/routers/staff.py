@@ -1104,6 +1104,7 @@ async def get_inventory_settings(
         "reservation_max_days": org.inv_reservation_max_days if org.inv_reservation_max_days is not None else 14,
         "product_serial_template": org.inv_product_serial_template or "",
         "asset_serial_template": org.inv_asset_serial_template or "",
+        "asset_sticker_auto": org.inv_asset_sticker_auto is not False,
         "sku_template": org.inv_sku_template or "",
         "bin_template": org.inv_bin_template or "",
         "barcode_prefix": org.inv_barcode_prefix or "20",
@@ -1121,6 +1122,7 @@ class InventorySettingsIn(BaseModel):
     reservation_max_days: Optional[int] = Field(None, ge=0, le=3650)
     product_serial_template: Optional[str] = None
     asset_serial_template: Optional[str] = None
+    asset_sticker_auto: Optional[bool] = None    # print a sticker at intake for items Tekly numbers
     sku_template: Optional[str] = None       # ii144a: empty = SKUs stay as typed
     bin_template: Optional[str] = None
     barcode_prefix: Optional[str] = None     # GS1 in-store 20–29
@@ -1162,6 +1164,7 @@ async def update_inventory_settings(
         "enable_bins": "inv_enable_bins", "unique_identifier": "inv_unique_identifier",
         "enable_reservations": "inv_enable_reservations", "reservation_max_days": "inv_reservation_max_days",
         "product_serial_template": "inv_product_serial_template", "asset_serial_template": "inv_asset_serial_template",
+        "asset_sticker_auto": "inv_asset_sticker_auto",
         "sku_template": "inv_sku_template", "bin_template": "inv_bin_template", "barcode_prefix": "inv_barcode_prefix",
         "default_product_type": "inv_default_product_type", "default_vehicle_type": "inv_default_vehicle_type",
         "po_approval_threshold": "po_approval_threshold",

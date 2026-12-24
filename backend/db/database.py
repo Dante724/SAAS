@@ -93,6 +93,7 @@ class Base(DeclarativeBase):
 
 
 # Audit SEC-08: the flush-time check on soft (FK-less) id columns, registered with every session.
+from backend.db import asset_numbers as _asset_numbers  # noqa: E402,F401 — one number, one item (after tenancy)
 from backend.db import soft_refs as _soft_refs  # noqa: E402,F401
 
 

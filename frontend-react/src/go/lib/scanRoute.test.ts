@@ -27,6 +27,7 @@ describe("targetFor", () => {
   it("routes each resolve type to its screen", () => {
     expect(targetFor({ matched: true, type: "order", id: "o1", label: "WO-1" }, "x")).toEqual({ kind: "job", path: "/job/o1", label: "WO-1" });
     expect(targetFor({ matched: true, type: "product", id: "p1", label: "Screen" }, "x")).toEqual({ kind: "part", path: "/part/p1", label: "Screen" });
+    expect(targetFor({ matched: true, type: "asset", id: "d1", open_order: { id: "o9", label: "WO-9" } }, "x")).toEqual({ kind: "job", path: "/job/o9", label: "WO-9" });
     expect(targetFor({ matched: true, type: "asset", id: "d1", label: "iPhone 14" }, "x")).toEqual({ kind: "asset", path: "/asset/d1", label: "iPhone 14" });
   });
   it("encodes ids and reports a miss with the code", () => {
@@ -63,5 +64,9 @@ describe("routeScan", () => {
   });
   it("reports an unknown code", async () => {
     expect(await routeScan("ZZZ", async () => ({ matched: false, code: "ZZZ" }))).toEqual({ kind: "none", code: "ZZZ" });
+  });
+  it("says what a bin label is, and passes on why a job can't be opened", async () => {
+    expect((await routeScan("BIN-1", async () => ({ matched: true, type: "bin", id: "b1", label: "Shelf A" })) as any).message).toContain("bin Shelf A");
+    expect(await routeScan("WO-9", async () => ({ matched: false, code: "WO-9", message: "Outside your access" }))).toEqual({ kind: "none", code: "WO-9", message: "Outside your access" });
   });
 });

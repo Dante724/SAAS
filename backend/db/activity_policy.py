@@ -37,6 +37,7 @@ SKIP_TABLES: dict[str, str] = {
     "notification_logs": "sent-message log",
     "integration_sync_logs": "sync log",
     "merge_logs": "merge log",
+    "asset_numbers": "register behind an item's numbers; the item's own change is recorded",
     "deleted_records": "encrypted copies of deleted contacts (P2-14); the delete and the restore are recorded",
     "tax_stack_backfill_log": "migration log",
     "role_permission_backups": "written and read by migrations only",

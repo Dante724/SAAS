@@ -273,6 +273,8 @@ async def convert_lead(db: AsyncSession, org_id: str, lead: Lead, *, actor: Opti
             dev = Device(org_id=org_id, client_id=client.id, owner_type="client", asset_type="Device",
                          brand=lead.device_brand, model=lead.device_model,
                          serial=ident["serial"], imei=ident["imei"])
+            from backend.db.asset_numbers import set_aside_taken
+            await set_aside_taken(db, dev)
             db.add(dev)
             await db.flush()
         device_id = dev.id
