@@ -480,7 +480,7 @@ async def list_campaigns(
 async def create_campaign(
     data: CampaignIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_manage_settings")),
+    current: Employee = Depends(require_perm("can_manage_campaigns")),
 ):
     if data.channel not in ("sms", "email"):
         from fastapi import HTTPException
@@ -506,7 +506,7 @@ async def _segment_clients(db, org_id, segment):
 async def send_campaign(
     campaign_id: str,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_manage_settings")),
+    current: Employee = Depends(require_perm("can_manage_campaigns")),
 ):
     """Send to the segment over the configured channel. Delivery depends on a
     real SMS/email gateway; under the simulated adapter recipients are counted

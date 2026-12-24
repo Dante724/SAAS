@@ -143,6 +143,7 @@ CATALOG = {
         ("can_manage_roles", "Manage roles and permissions"),
         ("can_manage_employees", "Manage employees"),
         ("can_manage_terminals", "Add and remove card readers"),
+        ("can_manage_campaigns", "Run marketing campaigns"),     # owner 24 Dec 2026 (LATER_FOLLOWS)
     ],
     "Checklists": [
         ("can_manage_checklist_templates", "Manage checklist templates"),
@@ -241,6 +242,10 @@ LATER_FOLLOWS: dict[str, tuple[str, ...]] = {
     # P2-05, migration rv03_merge_products: a merge can't be undone, so it is for owner/admin roles
     # (those who manage roles and may delete products); the owner always has it.
     "can_merge_products": ("can_manage_roles", "can_delete_products"),
+    # Owner 24 Dec 2026: writing and sending campaigns had ridden on "Manage company settings". No
+    # migration: a role with no value yet follows that right (role_allows), so nobody gains or loses
+    # anything, and a new role gets it from that right unless the editor sends it.
+    "can_manage_campaigns": ("can_manage_settings",),
 }
 
 # e1a1 (PR E): the two read rights for chats and inquiries. Each is ON when ANY of today's codes

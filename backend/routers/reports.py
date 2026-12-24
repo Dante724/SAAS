@@ -2207,13 +2207,15 @@ async def home_feed(
     open_conds = [Order.org_id == oid, Order.closed_at == None, *at]  # noqa: E711
     if closed_keys:
         open_conds.append(Order.status.notin_(closed_keys))
+    # "Only work orders assigned to them": technician or manager (scoping.own_order_cond)
+    from backend.services.scoping import own_order_cond
     if own:
-        open_conds.append(Order.assigned_to_id == current.id)
+        open_conds.append(own_order_cond(current.id))
 
     async def count(*conds) -> int:
         return (await db.execute(select(func.count()).select_from(Order).where(*conds))).scalar() or 0
 
-    mine = ([Order.assigned_to_id == current.id] if own else []) + at
+    mine = ([own_order_cond(current.id)] if own else []) + at
     # due_at is shop wall-clock time, so "overdue" is measured on the shop's clock, not UTC
     wall_now = utc_to_wall(now, await shop_tzname(db, oid, getattr(current, "location_id", None)))
     overdue = await count(*open_conds, Order.due_at != None, Order.due_at < wall_now)  # noqa: E711

@@ -1672,6 +1672,12 @@ async def _create_order(data: OrderIn, db: AsyncSession, current: Employee):
                 assigned_to_id = cl_manager
             if not manager_id:          # 144cp: default the WO manager to the client's account manager
                 manager_id = cl_manager
+    # Owner 24 Dec 2026: a role that sees only work orders assigned to it (technician or manager)
+    # would lose one it creates with nobody on it; like Orderry, the creator is then its manager.
+    if not manager_id and assigned_to_id != current.id:
+        from backend.services.scoping import scope_for as _scope_for
+        if (await _scope_for(db, current)).own_orders:
+            manager_id = current.id
 
     # Build 122: resolve the document's display currency (override → client pref → base)
     # and snapshot the rate so later rate changes never alter this document.

@@ -150,7 +150,7 @@ export function TeamPage({ team, roles, invites, rules, catalog, payLabel, onEdi
             const members = people.filter((p) => p.role_id === r.id && p.active !== false);
             const denied = liveCodes.filter((c) => (r.permissions || {})[c] === false).length;
             const allowedN = totalPerms ? totalPerms - denied : null;
-            const limits = [r.order_scope === "own" && "Only their own jobs", r.contact_scope === "own" && "Only their own customers",
+            const limits = [r.order_scope === "own" && "Only work orders assigned to them", r.contact_scope === "own" && "Only their own customers",
               r.location_scope && r.location_scope !== "all" && "Some locations", (r.hidden_status_keys || []).length > 0 && "Some statuses hidden"].filter(Boolean) as string[];
             return (
               <button key={r.id} onClick={() => onEditRole(r)} className="text-left bg-white rounded-2xl border border-slate-200/90 shadow-clay-card p-4 hover:border-slate-300 transition-colors">
@@ -507,8 +507,8 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
 
           {tab === "sees" && (
             <div>
-              <Row title="Work orders">
-                <Choice value={orderScope} set={setOrderScope} options={[["all", "All jobs"], ["own", "Only jobs assigned to them"]]} />
+              <Row title="Work orders" hint="Assigned as technician or manager.">
+                <Choice value={orderScope} set={setOrderScope} options={[["all", "All work orders"], ["own", "Only work orders assigned to them"]]} />
               </Row>
               <Row title="Contacts">
                 <Choice value={contactScope} set={setContactScope} options={[["all", "All contacts"], ["own", "Only their own"]]} />
@@ -547,7 +547,7 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
                   <span className="text-xs text-ink-secondary">days</span>
                 </div>
               </Row>
-              <Row title="Hidden statuses" hint="Jobs in these statuses don't appear for this role.">
+              <Row title="Hidden statuses" hint="Work orders in these statuses don't appear for this role.">
                 {statuses.length === 0 ? <EmptyState size="inline" title="No statuses yet." /> : (
                   <div className="flex flex-wrap gap-1.5">
                     {statuses.map((s) => { const on = hiddenStatuses.includes(s.key); return (

@@ -26,10 +26,10 @@ const MISSED = ["missed", "no-answer", "no_answer", "failed", "busy", "canceled"
 const d = (iso?: string) => fmtServerTime(iso) || "—";
 
 export default function MarketingHub() {
-  // Campaigns are written and sent with "Manage company settings" (the server's rule): without it the
-  // list shows, the buttons don't (re-check 24 Dec 2026).
+  // Campaigns are written and sent with "Run marketing campaigns" (the server's rule, owner 24 Dec
+  // 2026): without it the list shows, the buttons don't.
   const { can } = useMe();
-  const manage = can("can_manage_settings");
+  const manage = can("can_manage_campaigns");
   const [tab, setTab] = useState<"campaigns" | "calls">("campaigns");
   const [camps, setCamps] = useState<any[] | null>(null);
   const [calls, setCalls] = useState<any[] | null>(null);

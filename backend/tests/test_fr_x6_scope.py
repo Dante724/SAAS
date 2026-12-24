@@ -54,6 +54,11 @@ async def test_client_tabs_and_asset_history_follow_own_jobs_scope(client):
     r = await client.post("/api/orders/bulk", json={"order_ids": [theirs], "action": "assign", "value": me},
                           headers=H)
     assert r.status_code == 200, r.text
+    # Owner 24 Dec 2026: "own" = assigned as technician or manager (unassigned jobs are no longer
+    # anyone's), so the technician's job here is one they manage.
+    tid = (await client.get("/api/auth/me", headers=T)).json()["id"]
+    r = await client.patch(f"/api/orders/{pool}/assign", json={"manager_id": tid}, headers=H)
+    assert r.status_code == 200, r.text
     assert (await client.get(f"/api/orders/{theirs}", headers=T)).status_code == 403
 
     docs = (await client.get(f"/api/clients/{cid}/documents", headers=T)).json()["items"]
