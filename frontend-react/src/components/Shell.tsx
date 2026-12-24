@@ -583,7 +583,12 @@ function CommandPalette({ onClose }: { onClose: () => void }) {
       const out: typeof hits = [];
       try {
         const o = await api.get<{ items: any[] }>(`/orders?q=${encodeURIComponent(q)}&limit=5`);
-        (o.items || []).forEach((r: any) => out.push({ label: `${r.order_number || r.code || "WO"} · ${r.client_name || r.client?.name || "—"}`, sub: r.device_summary || r.status || "Work order", to: "/orders", icon: "handyman" }));
+        // the shop's own status name, never the raw key ("waiting_parts")
+        const names = (o.items || []).some((r: any) => !r.device_summary && r.status)
+          ? new Map(((await api.get<{ items: any[] }>("/statuses").catch(() => ({ items: [] }))).items || []).map((s: any) => [s.key, s.name]))
+          : new Map();
+        const nice = (k: string) => names.get(k) || k.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
+        (o.items || []).forEach((r: any) => out.push({ label: `${r.order_number || r.code || "WO"} · ${r.client_name || r.client?.name || "—"}`, sub: r.device_summary || (r.status ? nice(r.status) : "Work order"), to: "/orders", icon: "handyman" }));
       } catch { /* ignore */ }
       // Contacts only for someone who may open them (re-check 24 Dec 2026: the menu hid Contacts, search didn't)
       if (navAllowed(can, "/clients")) try {
@@ -617,7 +622,7 @@ function CommandPalette({ onClose }: { onClose: () => void }) {
               ))}
             </div>
           )}
-          <div className="px-2 py-1 text-xs font-semibold text-ink-tertiary ">{t("Navigate")}</div>
+          {filteredCmds.length > 0 && <div className="px-2 py-1 text-xs font-semibold text-ink-tertiary ">{t("Navigate")}</div>}
           {filteredCmds.map((c) => (
             <button key={c.to} onClick={() => go(c.to)} className="w-full flex items-center gap-3 px-2.5 py-2 rounded-lg hover:bg-slate-100 text-left">
               <M n={c.icon} c="text-sm text-ink-tertiary" /><span className="text-sm font-medium text-ink-primary">{c.label}</span>
