@@ -731,7 +731,7 @@ function ScanBox() {
     setMsg(null);
     try {
       const r = await api.post<any>("/scan/resolve", { code });
-      if (r?.matched) { setVal(""); setOpen(false); nav(`${r.route}?open=${r.id}`); }
+      if (r?.matched) { setVal(""); setOpen(false); nav(r.open_order ? `/orders?open=${r.open_order.id}` : `${r.route}?open=${r.id}`); }
       else setMsg("No match");
     } catch { setMsg("Scan failed"); }
   }

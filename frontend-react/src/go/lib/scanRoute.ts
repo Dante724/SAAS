@@ -7,7 +7,7 @@
 // is counted).
 
 export type ScanResolve =
-  | { matched: true; type: "order" | "product" | "asset"; id: string; label?: string; route?: string; is_estimate?: boolean }
+  | { matched: true; type: "order" | "product" | "asset"; id: string; label?: string; route?: string; is_estimate?: boolean; open_order?: { id: string; label?: string } | null }
   | { matched: false; code?: string };
 
 export type ScanTarget =
@@ -39,6 +39,8 @@ export function targetFor(res: ScanResolve, code: string): ScanTarget {
   const id = encodeURIComponent(res.id);
   if (res.type === "order") return { kind: "job", path: `/job/${id}`, label: res.label };
   if (res.type === "product") return { kind: "part", path: `/part/${id}`, label: res.label };
+  // an item that is in for one open job: its sticker opens the job
+  if (res.type === "asset" && res.open_order) return { kind: "job", path: `/job/${encodeURIComponent(res.open_order.id)}`, label: res.open_order.label };
   if (res.type === "asset") return { kind: "asset", path: `/asset/${id}`, label: res.label };
   return { kind: "none", code };
 }

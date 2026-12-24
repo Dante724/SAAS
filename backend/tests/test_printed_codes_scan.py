@@ -84,3 +84,39 @@ async def test_a_label_template_for_items_opens_the_item(client, tenant):
         r = await client.post("/api/documents/render-asset-labels", json={"template_id": t, "asset_ids": [a["id"]]}, headers=tenant)
         text = _read(_svg(r.json()["html"]), mm, f"label-{kind}")
         assert (await _scan(client, tenant, text or "?")).get("id") == a["id"], (var, value, text)
+
+
+@pytest.mark.asyncio
+async def test_scanning_an_item_gives_its_one_open_job(client, tenant, db):
+    from sqlalchemy import select
+
+    from backend.models import Order, OrderStatus
+    from backend.tests.test_asset_numbers import _limited
+    cid = (await client.post("/api/clients", json={"name": "Ana", "phone": "+15550001"}, headers=tenant)).json()["id"]
+    a = (await client.post("/api/assets", json={"client_id": cid, "brand": "X", "hin": HIN}, headers=tenant)).json()
+    assert (await _scan(client, tenant, HIN))["open_order"] is None
+
+    async def job(**kw):
+        r = await client.post("/api/orders", json={"client_id": cid, "device_id": a["id"], **kw}, headers=tenant)
+        assert r.status_code in (200, 201), r.text
+        return r.json()
+    one = await job()
+    assert (await _scan(client, tenant, HIN))["open_order"] == {"id": one["id"], "label": one["order_number"]}
+    # someone who may only see their own jobs isn't told about another person's
+    boss = (await client.get("/api/auth/me", headers=tenant)).json()["id"]
+    row = (await db.execute(select(Order).where(Order.id == one["id"]))).scalar_one()
+    row.assigned_to_id = boss
+    await db.commit()
+    tim = await _limited(client, tenant, db, order_scope="own", permissions={"can_view_asset_info": True})
+    assert (await _scan(client, tim, HIN))["open_order"] is None
+    two = await job()                                             # two open jobs: the item page lists them
+    assert (await _scan(client, tenant, HIN))["open_order"] is None
+    # finished: only the second is left
+    row.status = (await db.execute(select(OrderStatus.key).where(
+        OrderStatus.org_id == row.org_id, OrderStatus.is_terminal.is_(True), OrderStatus.is_estimate.isnot(True)))).scalars().first()
+    await db.commit()
+    assert (await _scan(client, tenant, HIN))["open_order"]["id"] == two["id"]
+    row = (await db.execute(select(Order).where(Order.id == two["id"]))).scalar_one()
+    row.archived = True                                           # a removed job never opens
+    await db.commit()
+    assert (await _scan(client, tenant, HIN))["open_order"] is None

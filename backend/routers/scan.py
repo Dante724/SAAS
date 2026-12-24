@@ -58,6 +58,24 @@ async def resolve(data: ScanIn, db: AsyncSession = Depends(get_db),
     return res
 
 
+async def _open_order(db: AsyncSession, current: Employee, asset_id: str):
+    """The one open work order an item is in for, so scanning its sticker opens the job. None when it
+    has no open job or several (its own page lists them), or the job is outside the person's role."""
+    from backend.models import OrderItem, OrderStatus
+    from backend.services import scoping
+    jobs = (await db.execute(select(Order).where(
+        Order.org_id == current.org_id, Order.is_estimate.isnot(True), Order.archived.isnot(True),
+        or_(Order.device_id == asset_id, Order.id.in_(select(OrderItem.order_id).where(
+            OrderItem.org_id == current.org_id, OrderItem.asset_id == asset_id))),
+        *scoping.order_conds(await scoping.scope_for(db, current))))).scalars().all()
+    if not jobs:
+        return None
+    closed = {s.key: s.status_group == "closed" or bool(s.is_terminal) for s in (await db.execute(select(
+        OrderStatus).where(OrderStatus.org_id == current.org_id, OrderStatus.is_estimate.isnot(True)))).scalars()}
+    live = [o for o in jobs if not closed.get(o.status, bool(o.closed_at))]
+    return {"id": live[0].id, "label": live[0].order_number} if len(live) == 1 else None
+
+
 async def _resolve(db: AsyncSession, current: Employee, code: str, serial: str | None = None):
     up = code.upper()
     org = current.org_id
@@ -133,7 +151,8 @@ async def _resolve(db: AsyncSession, current: Employee, code: str, serial: str |
         d = next(iter(await asset_numbers.find(db, org, code)), None)
     if d:
         label = " ".join(x for x in [d.brand, d.model] if x) or (d.serial or d.imei or "Asset")
-        return {"matched": True, "type": "asset", "id": d.id, "route": "/assets", "label": label}, "asset"
+        return {"matched": True, "type": "asset", "id": d.id, "route": "/assets", "label": label,
+                "open_order": await _open_order(db, current, d.id)}, "asset"
 
     # 5) a unit that has left the shop (sold, written off): the product, saying so. Scanning a sold
     #    phone found nothing (QA wave 3); its history is what the desk wants for a warranty claim.
