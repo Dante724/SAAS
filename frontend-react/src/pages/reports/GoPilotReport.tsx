@@ -26,7 +26,7 @@ export type PilotReport = {
   employees: PilotRow[];
 };
 
-const LOOKUP_KINDS: [string, string][] = [["name", "Name"], ["phone", "Phone"], ["wo", "Ticket no."], ["last4", "Last 4"], ["scan", "Scanner"], ["other", "Other"]];
+const LOOKUP_KINDS: [string, string][] = [["name", "Name"], ["phone", "Phone"], ["wo", "Work order no."], ["last4", "Last 4"], ["scan", "Scanner"], ["other", "Other"]];
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 export const pct = (x: number | null | undefined) => (x == null ? "—" : `${Math.round(x * 100)}%`);
 

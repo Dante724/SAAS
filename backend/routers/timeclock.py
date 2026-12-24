@@ -825,10 +825,12 @@ async def _apply_labour_billing(db: AsyncSession, e: TimeEntry, *, remove: bool 
     id, so re-editing time updates the same line instead of stacking new ones.
     Never breaks the timer action: when the line can't follow the time, the reason is logged and
     returned (LAB-08: failures were swallowed), and the caller shows it."""
+    if not e.order_id:
+        return None
+    from backend.services.wording import shop_labor_word
+    labor = await shop_labor_word(db, e.org_id)          # "Labor" for a US shop, else "Labour"
     try:
         async with db.begin_nested():     # a refused invoice change undoes the line change too
-            if not e.order_id:
-                return None
             from backend.models import Order, OrderLine
             line = (await db.execute(select(OrderLine).where(
                 OrderLine.order_id == e.order_id, OrderLine.line_type == "labour",
@@ -838,7 +840,7 @@ async def _apply_labour_billing(db: AsyncSession, e: TimeEntry, *, remove: bool 
                 from backend.services.invoice_money import locking_invoice
                 if await locking_invoice(db, line.id):
                     # billed on a sent or paid invoice: the line stays as it was invoiced
-                    return "This time is on a sent invoice, so its labour line was not changed"
+                    return f"This time is on a sent invoice, so its {labor.lower()} line was not changed"
             seconds = int(e.duration_sec or 0)
             hours = q4(seconds / 3600.0)
             enabled = await _clock_labour_billing_on(db, e.org_id)
@@ -856,7 +858,7 @@ async def _apply_labour_billing(db: AsyncSession, e: TimeEntry, *, remove: bool 
 
             rate = float(e.billable_rate or 0)
             total = labour_money(seconds, rate)
-            desc = (e.note or "Labour (tracked time)")
+            desc = (e.note or f"{labor} (tracked time)")
             if line:
                 line.qty = hours
                 line.unit_price = rate
@@ -874,7 +876,7 @@ async def _apply_labour_billing(db: AsyncSession, e: TimeEntry, *, remove: bool 
     except Exception as exc:  # noqa: BLE001 — the time change itself must still save
         log.exception("labour billing failed for time entry %s", e.id)
         detail = getattr(exc, "detail", None)
-        return f"The labour line could not be updated{': ' + str(detail) if detail else ''}"
+        return f"The {labor.lower()} line could not be updated{': ' + str(detail) if detail else ''}"
     return None
 
 
@@ -1351,7 +1353,10 @@ async def entry_audit(
     names = await _emp_map(db, current.org_id)
     rows = (await db.execute(select(TimeEntryAudit).where(
         TimeEntryAudit.time_entry_id == eid).order_by(TimeEntryAudit.at.asc()))).scalars().all()
+    from backend.services.wording import time_entry_audit_text
+    # `text` is the plain line people read; the raw fields stay for older clients.
     return {"items": [{"action": a.action, "field": a.field, "old": a.old_value, "new": a.new_value,
+                       "text": time_entry_audit_text(a.action, a.field, a.old_value, a.new_value),
                        "actor": names.get(a.actor_id, "—"), "at": utc_iso(a.at)} for a in rows]}
 
 
@@ -2035,7 +2040,9 @@ async def bill_tracked(
     # one line for every entry: the time-weighted average of their own billable and cost rates
     rate = q2(sum(e.duration_sec * float(e.billable_rate or 0) for e in rows) / total_sec)
     cost = q2(sum(e.duration_sec * float(e.cost_rate or 0) for e in rows) / total_sec)
-    li = LineIn(line_type="labour", kind="service", description=f"Tracked labor ({hours}h)",
+    from backend.services.wording import shop_labor_word
+    li = LineIn(line_type="labour", kind="service",
+                description=f"{await shop_labor_word(db, current.org_id)} (tracked time)",
                 qty=hours, unit_price=rate)
     await _assert_line_rights(db, current, li)          # a line from outside the catalog
     if (await _order_perms(db, current)).get("can_add_services") is False:

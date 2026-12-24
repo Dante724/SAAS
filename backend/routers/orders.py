@@ -13,6 +13,7 @@ from sqlalchemy.orm import selectinload
 
 from backend.core import paging as _paging
 from backend.db.database import get_db
+from backend.services.currency import group_amount
 from backend.services.dates import parse_dt, parse_wall_dt
 from backend.models import (
     Client,
@@ -1371,7 +1372,7 @@ async def assert_asset_free(db, org_id: str, device_id: Optional[str], *,
     if exclude_order_id:
         q = q.where(Order.id != exclude_order_id)
     if (await db.execute(q.limit(1))).first():
-        raise HTTPException(409, "This asset is already used in an open ticket")
+        raise HTTPException(409, "This asset is already used in an open work order")
 
 
 async def active_employee_id(db, org_id: str, employee_id: Optional[str]) -> Optional[str]:
@@ -2333,7 +2334,7 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
         # QA F1: any text (or an invoice / PO / estimate key such as inv_paid) used to be saved and
         # could lock the job closed. Only the record's own, switched-on pipeline is accepted.
         kind = "an estimate" if order.is_estimate else "a job"
-        raise HTTPException(422, f"'{data.status}' isn't a status for {kind}. "
+        raise HTTPException(422, f"'{data.status.replace('_', ' ')}' isn't a status for {kind}. "
                                  "Pick one from the list (Settings > Statuses).")
     # Q27: an estimate that becomes a job on entering this status brings its asset onto a job, so
     # the one-open-ticket rule is a gate here, before anything is saved.
@@ -2374,7 +2375,9 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
     # Phase B.7: enforce status transfer rules (allowed from->to for this role)
     from backend.routers.statuses import is_transition_allowed
     if not await is_transition_allowed(db, current.org_id, current.role_id, order.status, data.status):
-        raise HTTPException(403, f"You can't move this order from '{order.status}' to '{data.status}'.")
+        from backend.services.wording import order_status_name as _sname
+        raise HTTPException(403, f"You can't move this order from '{await _sname(db, current.org_id, order.status, _rt)}' "
+                                 f"to '{await _sname(db, current.org_id, data.status, _rt)}'.")
     if is_dropping and data.status != order.status and not ((data.reason or "").strip() or order.cancel_reason):
         raise HTTPException(422, "Choose a reason for dropping this job.")
 
@@ -2423,10 +2426,10 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
                 if not data.allow_unpaid:
                     _who = ("Take the payment first, or move it on unpaid if the customer will pay later."
                             if _mgr else "Take the payment first, or ask a manager to move it on unpaid.")
-                    raise _gate("unpaid", f"This job still has {_owed_now:,.2f} to pay before '{target.name}'. {_who}",
+                    raise _gate("unpaid", f"This job still has {group_amount(_owed_now)} to pay before '{target.name}'. {_who}",
                                 owed=_owed_now, can_override=_mgr)
                 if not _mgr:
-                    raise _gate("unpaid", f"This job still has {_owed_now:,.2f} to pay. Only a manager can move it "
+                    raise _gate("unpaid", f"This job still has {group_amount(_owed_now)} to pay. Only a manager can move it "
                                           f"to '{target.name}' unpaid.", status_code=403, owed=_owed_now, can_override=False)
 
     # Completion gate: when closing, enforce required checklist items + (optional)
@@ -3749,11 +3752,11 @@ async def _finish_order(order_id: str, data: FinishIn, db: AsyncSession, current
         if not p.amount or p.amount <= 0:
             raise HTTPException(400, "Payment amount must be positive")
         if q2(p.amount) > remaining:
-            raise HTTPException(400, f"That's more than is owed. The balance due is {max(remaining, 0):.2f}.")
+            raise HTTPException(400, f"That's more than is owed. The balance due is {group_amount(max(remaining, 0))}.")
         acc = (await db.execute(select(Account).where(
             Account.id == p.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
         if not acc:
-            raise HTTPException(404, "Account not found")
+            raise HTTPException(404, "Cashbox not found")
         _pay, fee = await post_order_payment(db, current.org_id, order, q2(p.amount), acc, p.method,
                                              actor_id=current.id)
         from backend.routers.feed import log_system_event
@@ -3825,7 +3828,8 @@ async def _notify_order_customer(order_id: str, data: NotifyIn, db: AsyncSession
     if client:
         recipient = client.email if data.channel == "email" else client.phone
     if not recipient:
-        raise HTTPException(422, f"No {data.channel} on file for this customer")
+        from backend.services.wording import channel_contact
+        raise HTTPException(422, f"No {channel_contact(data.channel)} on file for this customer")
     body = await _nr.with_opt_out(db, current.org_id, o.client_id, data.channel, data.body)
     log = NotificationLog(org_id=current.org_id, scope="client", channel=data.channel, trigger_event="manual",
                           order_id=o.id, client_id=o.client_id, recipient=recipient,
@@ -3910,7 +3914,8 @@ async def send_estimate(
         Client.id == o.client_id, Client.org_id == current.org_id))).scalar_one_or_none() if o.client_id else None
     org = (await db.execute(select(Organisation).where(Organisation.id == current.org_id))).scalar_one_or_none()
     shop = org.name if org else "Your repair shop"
-    body = (f"{shop}: your estimate {o.order_number} for {float(o.total or 0):.2f} is ready. "
+    from backend.services.currency import org_formatter
+    body = (f"{shop}: your estimate {o.order_number} for {org_formatter(org)(o.total)} is ready. "
             f"Review and approve it here: {track_link(o)}")
     from backend.services.customer_messages import pick_channel
     attachment = None
@@ -4445,9 +4450,9 @@ async def _archive_order(db, current, order_id, reason, do_refund):
                 Transaction.ref_type == "order", Transaction.ref_id == order_id,
                 Transaction.txn_type == "invoice_payment", Transaction.status != "deleted"))).scalar() or 0
             if q2(float(took)) > 0:
-                raise HTTPException(409, f"{amt:.2f} has to go back to the customer from the “{acct.name}” drawer, "
-                                         f"but it holds only {float(acct.balance or 0):.2f}. Put the cash back in "
-                                         "the drawer (or move it there), then delete the job.")
+                raise HTTPException(409, f"{group_amount(amt)} has to go back to the customer from the “{acct.name}” cashbox, "
+                                         f"but it holds only {group_amount(float(acct.balance or 0))}. Put the cash back in "
+                                         "the cashbox (or move it there), then delete the job.")
         from backend.routers.cash import system_posting
         from backend.routers.returns import book_refund
         for acc_id, amt in plan.items():
@@ -5231,7 +5236,7 @@ async def _log_amount_change(db, org_id, order, prev_total):
         return
     from backend.routers.feed import log_system_event
     await log_system_event(db, org_id, "order", order.id,
-                           f"Amount changed: {prev_total:.2f} → {new_total:.2f}")
+                           f"Amount changed: {group_amount(prev_total)} → {group_amount(new_total)}")
 
 
 async def _stop_job_timers(db, order, bill: bool = True) -> None:

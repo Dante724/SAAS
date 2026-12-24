@@ -24,6 +24,7 @@ from backend.models import (
 )
 from backend.services.auth import get_current_employee, record_scope, require_perm
 from backend.services.phones import to_e164
+from backend.services.wording import humanize
 
 router = APIRouter(prefix="/api/mobile", tags=["mobile-messages"], dependencies=[Depends(record_scope)])
 
@@ -170,7 +171,7 @@ async def resolve_handoff(handoff_id: str, data: HandoffPatch, db: AsyncSession 
     if h.state == data.state:
         return {"id": h.id, "state": h.state}            # a retry: nothing more to do
     if h.state != "opened":
-        raise HTTPException(409, f"This message is already marked {h.state}")
+        raise HTTPException(409, f"This message is already marked {humanize(h.state)}")
     h.state, h.resolved_at = data.state, datetime.utcnow()
     if data.state == "sent" and h.order_id:
         how = "SMS" if h.channel == "sms" else "WhatsApp"

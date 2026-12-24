@@ -12,6 +12,7 @@ from backend.core import paging as _paging
 from backend.db.database import get_db
 from backend.models import Employee, Part, SerializedItem, StockLevel, StockMovement
 from backend.services import product_codes, stock_posting, stock_rows
+from backend.services.currency import group_amount
 from backend.services.serial_intake import SerialStr
 from backend.services.auth import get_current_employee, require_perm
 from backend.services.batching import names_by_id
@@ -1943,11 +1944,12 @@ async def send_po(
     if thr and float(po.total or 0) > thr:
         from backend.services.auth import has_perm   # a roleless invitee is not a manager (launch B10)
         if not await has_perm(db, current, "can_manage_settings"):
-            raise HTTPException(403, f"PO total {float(po.total or 0):g} is over the approval limit "
-                                     f"of {thr:g} — a manager must send it.")
+            raise HTTPException(403, f"PO total {group_amount(po.total)} is over the approval limit "
+                                     f"of {group_amount(thr)} — a manager must send it.")
     sup = (await db.execute(select(Supplier).where(Supplier.id == po.supplier_id))).scalar_one_or_none()
     nlines = (await db.execute(select(func.count()).select_from(POLine).where(POLine.po_id == po.id))).scalar() or 0
-    body = f"Purchase order {po.po_number}: {nlines} item(s), total {float(po.total or 0):.2f}."
+    from backend.services.currency import org_formatter
+    body = f"Purchase order {po.po_number}: {nlines} item(s), total {org_formatter(org)(po.total)}."
     logged = False
     if sup and sup.client_id:
         from backend.models import InboxMessage, InboxThread
@@ -2030,13 +2032,13 @@ async def set_po_status(
             po.workflow_status = await _resolve_received_workflow(db, current.org_id, "po_draft") or po.workflow_status
     else:  # ordered
         if cur != "draft":
-            raise HTTPException(409, f"Can't move a {cur} purchase order to ordered")
+            raise HTTPException(409, f"Can't move a {cur.replace('_', ' ')} purchase order to ordered")
         po.status = "ordered"
         po.ordered_at = po.ordered_at or now_utc()
         if (po.workflow_status or "po_draft") == "po_draft":
             po.workflow_status = await _resolve_received_workflow(db, current.org_id, "po_ordered") or po.workflow_status
     from backend.services.po_links import notify_po_change
-    await notify_po_change(db, current.org_id, po, "marked ordered" if po.status == "ordered" else f"back to {po.status}",
+    await notify_po_change(db, current.org_id, po, "marked ordered" if po.status == "ordered" else f"back to {po.status.replace('_', ' ')}",
                            actor_id=current.id)
     await db.commit()
     return {"ok": True, "status": po.status}
@@ -2211,7 +2213,7 @@ async def set_po_invoice(
     if not po:
         raise HTTPException(404, "Purchase order not found")
     if (po.status or "").lower() in ("cancelled", "canceled", "grouped"):
-        raise HTTPException(409, f"This purchase order is {po.status}")
+        raise HTTPException(409, f"This purchase order is {po.status.replace('_', ' ')}")
     sent = data.model_fields_set
     if "supplier_invoice_total" in sent:
         po.supplier_invoice_total = data.supplier_invoice_total
@@ -2262,7 +2264,7 @@ async def receive_po(
     if not po:
         raise HTTPException(404, "PO not found")
     if (po.status or "").lower() in PO_TERMINAL:
-        raise HTTPException(409, f"This purchase order is {po.status} — nothing more to receive")
+        raise HTTPException(409, f"This purchase order is {po.status.replace('_', ' ')} — nothing more to receive")
     if (po.status or "").lower() == "draft":
         # A draft hasn't been placed yet — receiving must follow "mark as ordered", so stock
         # can never land against an order that was never actually sent to the supplier.

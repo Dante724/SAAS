@@ -11,6 +11,7 @@ from backend.models import Invoice, Payment, CashShift, CashDrawerMovement, Expe
 from backend.services.auth import assert_perm, get_current_employee, require_perm, record_scope
 from backend.services import scoping
 from backend.core import paging as _paging
+from backend.services.currency import group_amount
 from backend.services.money import MAX_MONEY, check_money, d2, dec, msum, q2, q4  # noqa: F401 — money quantizers used module-wide
 from backend.core.spreadsheet import safe_row
 from backend.services.invoicing import DISPLAY_MODES, balance_due as _balance_due
@@ -623,7 +624,8 @@ async def send_invoice_email(
             link = track_link(order)
     org_name = await _org_name(db, current.org_id)
     subject = data.subject or f"Invoice {inv.invoice_number}"
-    amount = f"{float(inv.total or 0):.2f}"
+    from backend.services.currency import org_money
+    amount = (await org_money(db, current.org_id))(inv.total)
     attachment = None
     fname = f"invoice-{inv.invoice_number or invoice_id[:8]}.pdf"
     if channel == "email":
@@ -768,7 +770,7 @@ async def _record_payment(invoice_id: str, data: "PaymentIn", db: AsyncSession, 
         from backend.services.ledger import available_credit
         credit = await available_credit(db, current.org_id, inv.client_id, inv.order_id)
         if float(applied) > credit + 0.005:
-            raise HTTPException(400, f"This customer has only {credit:.2f} of credit to pay from. "
+            raise HTTPException(400, f"This customer has only {group_amount(credit)} of credit to pay from. "
                                      "Take the rest in cash or by card.")
     # When the money came in: today by default; an earlier day is a retroactive cash entry.
     paid_at, retro = now_utc(), False
@@ -787,12 +789,12 @@ async def _record_payment(invoice_id: str, data: "PaymentIn", db: AsyncSession, 
     # payment with no account wrote no till leg, so the invoice showed paid while no drawer or cash
     # report ever saw the money. Only a payment from client balance moves no money.
     if data.method != "balance" and not data.account_id:
-        raise HTTPException(400, "Select the cashbox/account the money goes into")
+        raise HTTPException(400, "Select the cashbox the money goes into")
     if data.account_id:
         acc = (await db.execute(select(Account).where(
             Account.id == data.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
         if not acc:
-            raise HTTPException(404, "Account not found")
+            raise HTTPException(404, "Cashbox not found")
         from backend.services import scoping
         scoping.assert_account_allowed(db, acc.id)
     # B10: cash taken against an invoice belongs to the open drawer shift, like order payments,

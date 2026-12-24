@@ -164,7 +164,7 @@ async def test_partially_paid_invoice_quotes_the_balance(client, db):
     await _turn_on(client, H)
     assert await agents.run_agents(db, org_id, now=NOON) == 1
     body = (await _logs(db, org_id))[0].body
-    assert "150.00" in body and "250.00" not in body
+    assert "for $150 is now due" in body and "250" not in body and ".00" not in body
 
 
 @pytest.mark.asyncio

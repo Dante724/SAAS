@@ -8,6 +8,7 @@ import { promptDialog } from "../../lib/dialog";
 import { fmtServerTime } from "../../lib/serverTime";
 import BayChecklist from "./BayChecklist";
 import { autoPrintIfClosed } from "../../lib/autoPrint";
+import { auditLine } from "../../lib/auditLine";
 
 // 144az — the technician's own shop-floor view: live job timer, today/week clocked hours,
 // my assigned open service lines (booked vs actual + one-tap clock-in), and my recent time
@@ -186,7 +187,7 @@ export default function MyWorkHub() {
                     <div className="mt-2 ml-1 border-l-2 border-slate-200 pl-3 space-y-1">
                       {audit.length === 0 ? <div className="text-xs text-ink-tertiary">No history.</div> : audit.map((a, i) => (
                         <div key={i} className="text-xs text-ink-tertiary tabular-nums">
-                          <b className="text-ink-secondary">{a.action}</b>{a.field ? ` ${a.field}` : ""}{a.old != null || a.new != null ? `: ${a.old ?? "—"} → ${a.new ?? "—"}` : ""} · {a.actor} · {fmtServerTime(a.at)}
+                          <b className="text-ink-secondary">{auditLine(a)}</b> · {a.actor} · {fmtServerTime(a.at)}
                         </div>
                       ))}
                     </div>

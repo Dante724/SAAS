@@ -946,6 +946,8 @@ async def sweep(db: AsyncSession, org: Organisation, today: Optional[date] = Non
     notice = org.membership_renewal_notice_days or 0
     await sync_payments(db, org_id)
     shop = await _shop(db, org_id)
+    from backend.services.currency import org_formatter
+    money = org_formatter(org)
     await db.commit()
     ids = (await db.execute(select(Membership.id).where(
         Membership.org_id == org_id, Membership.status.in_(LIVE)))).scalars().all()
@@ -977,7 +979,7 @@ async def sweep(db: AsyncSession, org: Organisation, today: Optional[date] = Non
                 link = await pay_link(db, p)
                 what = f"Your {plan.name} renews on {p.period_start:%d %b}" if renewal \
                     else f"Your {plan.name} payment for {p.period_start:%B} is ready"
-                body = f"Hi {first}, {what}: {p.amount:.2f}. " + (f"Pay here: {link}" if link
+                body = f"Hi {first}, {what}: {money(p.amount)}. " + (f"Pay here: {link}" if link
                                                                    else f"Pay at {shop} or reply to this message.")
                 stats["messages"] += await tell_client(db, org_id, client, f"membership.due:{p.id}", what, body)
 
@@ -1005,14 +1007,14 @@ async def sweep(db: AsyncSession, org: Organisation, today: Optional[date] = Non
                     link = await pay_link(db, p)
                     stats["messages"] += await tell_client(
                         db, org_id, client, f"membership.reminder:{p.id}", f"{plan.name} payment reminder",
-                        f"Hi {first}, your {plan.name} payment of {p.amount:.2f} is still open. "
+                        f"Hi {first}, your {plan.name} payment of {money(p.amount)} is still open. "
                         + (f"Pay here: {link}" if link else f"Pay at {shop}."))
                     p.nudges = 1
                 if late >= grace and m.status == "active":
                     m.status = "paused"
                     stats["paused"] += 1
                     await alert_manager(db, m, f"{client.name}: {plan.name} unpaid",
-                                        f"{p.amount:.2f} has been open {late} days. Benefits are paused.")
+                                        f"{money(p.amount)} has been open {late} days. Benefits are paused.")
                 if late >= lapse and m.status in ("active", "paused"):
                     await end(db, m, "unpaid", today)
                     stats["lapsed"] += 1

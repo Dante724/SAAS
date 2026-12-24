@@ -29,6 +29,7 @@ from sqlalchemy import case, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.models import Invoice, InvoiceLine, InvoiceOrder, Order, OrderLine, Payment
+from backend.services.currency import group_amount
 from backend.services.invoicing import VOID_STATUSES, balance_due, invoice_orders, settle_status
 from backend.services.money import add_to_column, q2
 
@@ -505,7 +506,7 @@ async def sync_order_invoices(db: AsyncSession, order: Order, prev_total: float)
         if is_locked(inv):
             if delta:
                 await log_system_event(db, order.org_id, "order", order.id,
-                                       f"Job total changed by {delta:+.2f} after invoice {inv.invoice_number} was "
+                                       f"Job total changed by {'+' if delta >= 0 else '-'}{group_amount(abs(delta))} after invoice {inv.invoice_number} was "
                                        "sent or paid. That invoice keeps its total; the difference is owed on the "
                                        "job and goes on a new invoice.")
             continue
@@ -525,7 +526,7 @@ async def sync_order_invoices(db: AsyncSession, order: Order, prev_total: float)
         excess = q2(float(inv.amount_paid or 0) + float(inv.credited or 0) - new_total)
         if excess > float(inv.amount_paid or 0):     # checked before anything changes
             raise HTTPException(409, f"Invoice {inv.invoice_number} has credit notes worth more than its new total "
-                                     f"of {new_total:.2f}. Cancel a credit note first.")
+                                     f"of {group_amount(new_total)}. Cancel a credit note first.")
         if excess > 0:
             # Paid more than it now bills: the extra goes back to being held on the job, where it
             # shows as an overpayment staff can refund (or it pays the job's next invoice).
@@ -636,8 +637,8 @@ async def _refuse_gift_card_money_as_cash(db: AsyncSession, order: Order, amount
         return
     own = q2(await net_paid(db, order.id) - by_card)
     if q2(amount) > own + 0.005:
-        raise HTTPException(409, f"{by_card:.2f} of what this job was paid came from a gift card. That goes back "
-                                 f"to the card (Give back to gift card), not as cash: at most {max(own, 0):.2f} "
+        raise HTTPException(409, f"{group_amount(by_card)} of what this job was paid came from a gift card. That goes back "
+                                 f"to the card (Give back to gift card), not as cash: at most {group_amount(max(own, 0))} "
                                  "can be refunded here.")
 
 

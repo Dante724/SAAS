@@ -9,6 +9,7 @@ import Switch from "../../components/Switch";
 import { cellRules, inView, isCustomerRule, toggleCell } from "../../lib/notifRules";
 import { clickable } from "../../lib/clickable";
 import { serverDate } from "../../lib/serverTime";
+import { money } from "../orders/types";
 
 /* Settings › Notifications › Customers — "what your customer gets": a journey strip (comes in,
    in the shop, ready and done, updates and payment), then one card per moment. Each message
@@ -23,13 +24,12 @@ type Rule = any;
 const SAMPLE: Record<string, string> = {
   "{Client First Name}": "Sam", "{Client Name}": "Sam Rivera", "{Client Last Name}": "Rivera",
   "{Order Number}": "WO-1042", "{Asset Brand}": "Apple", "{Asset Model}": "iPhone 14", "{Asset Type}": "Phone",
-  "{Order Total}": "$229.00", "{Order Balance Due}": "$229.00", "{Balance Due}": "$229.00",
   "{Public Order URL}": "shop.link/t/8F2K", "{Order Payment URL}": "shop.link/p/8F2K", "{Order Scheduled Date}": "Oct 18, 10:00 AM",
   "{Today Date}": new Date().toLocaleDateString(), "{Location}": "Main Shop",
   // Short message variables (services/message_vars.py on the server).
   "{client_name}": "Sam Rivera", "{client_first_name}": "Sam", "{client_last_name}": "Rivera", "{client_phone}": "(555) 010-0123",
   "{client_birthday}": "14 March", "{client_age}": "36", "{order_number}": "WO-1042", "{device}": "Apple iPhone 14",
-  "{technician}": "Alex", "{scheduled_for}": "Fri 18 Oct, 10:00", "{total}": "$229.00", "{balance_due}": "$129.00",
+  "{technician}": "Alex", "{scheduled_for}": "Fri 18 Oct, 10:00",
   "{portal_link}": "shop.link/portal/8F2K",
 };
 export const CHIPS: [string, string][] = [["{Client First Name}", "First name"], ["{client_last_name}", "Last name"], ["{client_phone}", "Phone"],
@@ -37,8 +37,11 @@ export const CHIPS: [string, string][] = [["{Client First Name}", "First name"],
   ["{balance_due}", "Balance due"], ["{scheduled_for}", "Scheduled for"], ["{Public Order URL}", "Tracking link"],
   ["{portal_link}", "Customer portal"], ["{client_birthday}", "Birthday"], ["{client_age}", "Age"], ["{Company Name}", "Shop name"]];
 
+// Sample amounts in the shop's own money format (its symbol, no .00).
+const SAMPLE_MONEY: Record<string, number> = { "{Order Total}": 229, "{Order Balance Due}": 229, "{Balance Due}": 229, "{total}": 229, "{balance_due}": 129 };
+
 function fill(text: string, extra: Record<string, string>) {
-  return (text || "").replace(/\{[^}]+\}/g, (m) => extra[m] ?? SAMPLE[m] ?? m);
+  return (text || "").replace(/\{[^}]+\}/g, (m) => extra[m] ?? (m in SAMPLE_MONEY ? money(SAMPLE_MONEY[m]) : SAMPLE[m]) ?? m);
 }
 
 // Mirrors the engine's built-in wording when a rule has no template (services/notification_rules._render).

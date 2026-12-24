@@ -1145,7 +1145,9 @@ async def post_attendance_wages(
     if (emp.hourly_basis or "labour") != "attendance":
         # One clock pays: labour-hours staff are paid by timesheet approval, so paying their
         # shifts too would pay the same hours twice.
-        raise HTTPException(409, f"{emp.name} is paid from labour hours (timesheet approval). "
+        from backend.services.wording import shop_labor_word
+        raise HTTPException(409, f"{emp.name} is paid from {await shop_labor_word(db, current.org_id, lower=True)} "
+                                 "hours (timesheet approval). "
                                  "Switch their hourly pay to shop attendance to pay from shifts.")
     await assert_not_self(db, current, emp.id, "post your own attendance wages")
     # Two postings for one person queue up here, so both can't see a shift as unpaid.
@@ -1409,7 +1411,7 @@ async def _mark_run_paid(run_id: str, data: Optional[PayIn], db: AsyncSession, c
         Account.id == data.account_id, Account.org_id == current.org_id,
         Account.active == True))).scalar_one_or_none()  # noqa: E712
     if not acct:
-        raise HTTPException(404, "Account not found")
+        raise HTTPException(404, "Cashbox not found")
     allowed = scoping.allowed_accounts(await scoping.role_for(db, current))
     if allowed is not None and acct.id not in allowed:
         raise HTTPException(403, "You can't pay out of this account")

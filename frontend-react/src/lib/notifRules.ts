@@ -12,6 +12,11 @@ type Api = { post: (p: string, b?: unknown) => Promise<unknown>; patch: (p: stri
 
 export const CHANNEL_LABEL: Record<string, string> = { sms: "Text", email: "Email", whatsapp: "WhatsApp" };
 
+const CHANNEL_NAME: Record<string, string> = { email: "Email", sms: "SMS", whatsapp: "WhatsApp", chat: "Chat", push: "In-app / push" };
+/** A channel's name for Settings tables and pickers: plain case, never capitals ("EMAIL"). */
+export const channelName = (c?: string | null) =>
+  !c ? "—" : CHANNEL_NAME[c] ?? c.charAt(0).toUpperCase() + c.slice(1);
+
 /** A client-facing order rule (what the Customers table shows; reminders live elsewhere). */
 export const isCustomerRule = (r: NotifRule) => (r.module || "order") === "order" && (r.scope || "client") === "client" && r.event !== "reminder";
 /** The Jobs / Estimates view a rule is listed under. Unscoped rules show under Jobs. */

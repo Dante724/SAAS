@@ -102,7 +102,7 @@ export default function RecordPaymentDrawer({ invoice, onClose, onPaid }: { invo
       </div>
       {method !== "balance" && (
         <div>
-          <label htmlFor="pay-account" className={labelCls}>Account</label>
+          <label htmlFor="pay-account" className={labelCls}>Cashbox</label>
           {accounts === null ? <div className="text-xs text-ink-tertiary">Loading accounts…</div>
             : <AccountPicker id="pay-account" accounts={accounts} paymentOption={option} locationId={invoice.location_id}
                 value={accountId} onChange={setAccountId} onCreated={(a) => setAccounts((l) => [...(l || []), a])} selectClassName={inputCls} />}

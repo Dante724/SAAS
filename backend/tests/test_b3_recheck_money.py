@@ -31,7 +31,7 @@ async def test_credit_spent_on_an_open_job_cannot_pay_another(client, tenant):
     r = await client.post(f"/api/cash/orders/{a}/pay", json={"method": "balance", "amount": 80}, headers=tenant)
     assert r.status_code == 200, r.text
     r = await client.post(f"/api/cash/orders/{b}/pay", json={"method": "balance", "amount": 80}, headers=tenant)
-    assert r.status_code == 400 and "20.00" in r.json()["detail"], r.text
+    assert r.status_code == 400 and "only 20 of credit" in r.json()["detail"], r.text
     # the 20 that is left can still be used
     r = await client.post(f"/api/cash/orders/{b}/pay", json={"method": "balance", "amount": 20}, headers=tenant)
     assert r.status_code == 200, r.text
@@ -84,7 +84,7 @@ async def test_cash_for_a_standalone_invoice_is_not_credit(client, tenant):
     oid = await _job(client, tenant, cid, 50)
     await _close(client, tenant, oid)
     r = await client.post(f"/api/cash/orders/{oid}/pay", json={"method": "balance", "amount": 50}, headers=tenant)
-    assert r.status_code == 400 and "20.00" in r.json()["detail"], r.text
+    assert r.status_code == 400 and "only 20 of credit" in r.json()["detail"], r.text
 
 
 # ── R6a / R6b: a reader-paid counter sale, a till return and a reader refund ─

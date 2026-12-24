@@ -31,6 +31,7 @@ import { clickable, clickableRow } from "../../lib/clickable";
 import { Badge, type BadgeTone } from "../../components/Card";
 import { useCardReaders } from "../../lib/cardReaders";
 import { serverDate } from "../../lib/serverTime";
+import { channelName } from "../../lib/notifRules";
 
 // Each settings page is its own chunk, fetched when its section opens (the hub was one ~470 kB file).
 const TemplateEditorDrawer = lazy(() => import("./TemplateEditorDrawer"));
@@ -629,7 +630,7 @@ function DeliveryStatusBanner() {
         {order.map((k) => (
           <span key={k} className={"inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-semibold " + (ch[k] === "live" ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-ink-secondary")}>
             <span className={"h-1.5 w-1.5 rounded-full " + (ch[k] === "live" ? "bg-emerald-500" : "bg-slate-400")} />
-            {k === "whatsapp" ? "WhatsApp" : k === "push" ? "Push" : k.toUpperCase()} · {ch[k] === "simulated" ? "practice mode" : ch[k]}
+            {k === "push" ? "Push" : channelName(k)} · {ch[k] === "simulated" ? "practice mode" : ch[k]}
           </span>
         ))}
       </div>
@@ -699,7 +700,7 @@ function NotificationsSettings({ fixedView, rules, templates, automations, reloa
 
   const ruleCols: [string, (r: any) => string][] = [
     ["Event", (r) => EVENT_LABEL(isInternal, r.module || "order", r.event) + (r.trigger_status_key ? ` → ${humanize(r.trigger_status_key)}` : "")],
-    ["Send via", (r) => (r.channel === "push" ? "In-app / push" : String(r.channel || "—").toUpperCase())],
+    ["Send via", (r) => channelName(r.channel)],
     ["Template", (r) => (isInternal ? "—" : tplName(r.template_id))],
     ["Location", (r) => (r.location_id ? "Selected" : "All")],
     ["Status", (r) => (r?.active ? "Active" : "Off")],
@@ -764,14 +765,14 @@ function NotificationsSettings({ fixedView, rules, templates, automations, reloa
             <SectionCard title="Reminders" count={reminderRules.length} onAdd={() => setRuleEdit({ __reminder: true })}>
               <p className="px-3.5 pt-3 text-xs text-ink-tertiary">Remind customers ahead of a scheduled appointment.</p>
               <SecTable rows={reminderRules} onRowClick={(r) => setRuleEdit(r)} onDelete={delRule}
-                cols={[["Before", (r) => `${r.reminder_offset_min || 0} min`], ["Send via", (r) => String(r.channel || "—").toUpperCase()], ["Template", (r) => tplName(r.template_id)], ["Location", (r) => (r.location_id ? "Selected" : "All")], ["Status", (r) => (r?.active ? "Active" : "Off")]]} />
+                cols={[["Before", (r) => `${r.reminder_offset_min || 0} min`], ["Send via", (r) => channelName(r.channel)], ["Template", (r) => tplName(r.template_id)], ["Location", (r) => (r.location_id ? "Selected" : "All")], ["Status", (r) => (r?.active ? "Active" : "Off")]]} />
             </SectionCard>
           )}
 
           <SectionCard title="Message templates" count={templates?.length ?? undefined} onAdd={() => setTplEdit("new")}>
             <SecTable rows={templates} onRowClick={(r) => setTplEdit(r)}
               onDelete={async (r) => { if (await confirmDialog("Delete this template?", { danger: true, confirmLabel: "Delete" })) { try { await api.del(`/notifications/templates/${r.id}`); flash("Deleted"); reloadTemplates(); } catch (e: any) { flash(`Failed: ${e.message}`); } } }}
-              cols={[["Title", (t) => t.name || (t.trigger_event ? optLabel(t.trigger_event) : "—")], ["Type", (t) => (t.channel === "email" ? "Email" : t.channel === "sms" ? "SMS" : String(t.channel || "—").toUpperCase())], ["Status", (t) => (t?.active ? "Active" : "Off")]]} />
+              cols={[["Title", (t) => t.name || (t.trigger_event ? optLabel(t.trigger_event) : "—")], ["Type", (t) => channelName(t.channel)], ["Status", (t) => (t?.active ? "Active" : "Off")]]} />
           </SectionCard>
         </>
       )}
@@ -883,7 +884,7 @@ function NotifRuleDrawer({ module, internal, recordType, forceReminder, rule, te
           )}
           <div><label className={lbl}>Send via</label>
             <TeklySelect value={f.channel} onChange={(e) => set("channel", e.target.value)} className={field}>
-              {channels.map((c) => <option key={c} value={c}>{c === "push" ? "In-app / push" : c.toUpperCase()}</option>)}
+              {channels.map((c) => <option key={c} value={c}>{channelName(c)}</option>)}
             </TeklySelect></div>
           {!internal && (
             <div><label className={lbl}>Template</label>

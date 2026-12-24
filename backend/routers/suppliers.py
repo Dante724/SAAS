@@ -29,6 +29,7 @@ from backend.models import (
     Supplier,
 )
 from backend.services.auth import get_current_employee, require_perm
+from backend.services.currency import group_amount
 from backend.services.money import q2
 from backend.services.dates import shop_today
 from backend.core.spreadsheet import MAX_IMPORT_ROWS
@@ -143,7 +144,7 @@ async def _pay_supplier(supplier_id: str, data: SupplierPayIn, db: AsyncSession,
     acc = (await db.execute(select(Account).where(
         Account.id == data.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
     if not acc:
-        raise HTTPException(404, "Cash account not found")
+        raise HTTPException(404, "Cashbox not found")
 
     # Atomic decrement (guards against a concurrent double-pay losing an update). No >= guard:
     # overpaying is allowed and simply tips the balance negative (supplier now owes us a credit).
@@ -165,7 +166,7 @@ async def _pay_supplier(supplier_id: str, data: SupplierPayIn, db: AsyncSession,
             Transaction.created_at >= now_utc() - timedelta(seconds=_DOUBLE_CLICK_S)).limit(1))).first()
         if hit:
             await db.rollback()
-            raise HTTPException(409, f"{amount:.2f} was just paid to this supplier from this cashbox. "
+            raise HTTPException(409, f"{group_amount(amount)} was just paid to this supplier from this cashbox. "
                                      "If it's owed twice, pay again in a moment.")
 
     note = (data.note or f"Payment to {s.name}").strip()
@@ -402,7 +403,7 @@ async def delete_supplier(
     s = await _load(db, current, supplier_id)
     if s.balance:
         raise HTTPException(
-            409, f"This supplier has a balance of {float(s.balance):g}. Settle it first.")
+            409, f"This supplier has a balance of {group_amount(float(s.balance))}. Settle it first.")
     open_po = (await db.execute(select(PurchaseOrder.id).where(
         PurchaseOrder.supplier_id == supplier_id,
         PurchaseOrder.status.notin_(["received", "canceled", "cancelled"])))).scalars().first()

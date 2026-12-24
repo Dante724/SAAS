@@ -97,7 +97,7 @@ export default function TransactionDrawer({ txnId, sym, onClose, onSaved }: { tx
         <dl className="grid grid-cols-3 gap-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3 text-xs" aria-label="Fixed details">
           <div><dt className="text-ink-tertiary">Amount</dt><dd className="font-semibold text-ink-primary tabular-nums">{money(t.amount, sym)}</dd></div>
           <div><dt className="text-ink-tertiary">Date</dt><dd className="font-semibold text-ink-primary">{fmtServerTime(t.actual_date || undefined) || "—"}</dd></div>
-          <div><dt className="text-ink-tertiary">Account</dt><dd className="font-semibold text-ink-primary truncate">{t.account || "—"}</dd></div>
+          <div><dt className="text-ink-tertiary">Cashbox</dt><dd className="font-semibold text-ink-primary truncate">{t.account || "—"}</dd></div>
           <p className="col-span-3 text-xs text-ink-tertiary">Amount, date and account never change. To fix the amount, use Correct on the ledger.</p>
         </dl>
         {noRight ? (
