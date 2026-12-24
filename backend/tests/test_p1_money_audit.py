@@ -234,7 +234,7 @@ async def test_invoice_cash_payment_needs_an_account_and_an_open_shift(client, t
     oid = await _job(client, tenant)
     inv = (await client.post("/api/finance/invoices", json={"order_id": oid}, headers=tenant)).json()["id"]
     r = await client.post(f"/api/finance/invoices/{inv}/pay", json={"method": "cash", "amount": 40}, headers=tenant)
-    assert r.status_code == 400 and "account" in r.json()["detail"].lower(), r.text
+    assert r.status_code == 400 and "cashbox" in r.json()["detail"].lower(), r.text
 
     loc = await _loc(client, tenant)
     sid = (await client.post("/api/finance/shifts/open", json={"location_id": loc}, headers=tenant)).json()["id"]
