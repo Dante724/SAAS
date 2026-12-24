@@ -55,11 +55,11 @@ export default function App() {
         <Route path="/" element={<CompanyHub />} />
         <Route path="/catalog" element={<CatalogHub />} />
         <Route path="/orders" element={<WorkOrdersHub />} />
-        <Route path="/invoices" element={<InvoicesHub />} />
-        <Route path="/clients" element={<ClientsHub />} />
-        <Route path="/assets" element={<AssetsHub />} />
+        <Route path="/invoices" element={<RequirePermission path="/invoices"><InvoicesHub /></RequirePermission>} />
+        <Route path="/clients" element={<RequirePermission path="/clients"><ClientsHub /></RequirePermission>} />
+        <Route path="/assets" element={<RequirePermission path="/assets"><AssetsHub /></RequirePermission>} />
         <Route path="/inventory" element={<InventoryHub />} />
-        <Route path="/sales" element={<SalesPOS />} />
+        <Route path="/sales" element={<RequirePermission path="/sales"><SalesPOS /></RequirePermission>} />
         <Route path="/finance" element={<RequirePermission path="/finance"><FinanceHub /></RequirePermission>} />
         <Route path="/cash" element={<RequirePermission path="/cash"><CashHub /></RequirePermission>} />
         <Route path="/reports" element={<RequirePermission path="/reports"><ReportsHub /></RequirePermission>} />
@@ -67,8 +67,8 @@ export default function App() {
         <Route path="/tasks" element={<TasksHub />} />
         <Route path="/my-work" element={<MyWorkHub />} />
         <Route path="/timesheets" element={<TimesheetsHub />} />
-        <Route path="/inquiries" element={<InquiriesHub />} />
-        <Route path="/chats" element={<ChatsHub />} />
+        <Route path="/inquiries" element={<RequirePermission path="/inquiries"><InquiriesHub /></RequirePermission>} />
+        <Route path="/chats" element={<RequirePermission path="/chats"><ChatsHub /></RequirePermission>} />
         <Route path="/appointments" element={<AppointmentsHub />} />
         <Route path="/marketing" element={<MarketingHub />} />
         <Route path="/my-earnings" element={<MyEarnings />} />
