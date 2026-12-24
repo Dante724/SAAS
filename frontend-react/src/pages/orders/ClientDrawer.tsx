@@ -371,24 +371,27 @@ function WorkOrdersTab({ clientId, onOpen }: { clientId: string; onOpen: (id: st
 }
 
 function PurchasesTab({ clientId }: { clientId: string }) {
+  const { can } = useMe();
+  // Without "View prices" the server sends what was bought, not what it cost: no money shown.
+  const prices = can("can_view_item_prices");
   const [data, setData] = useState<any>(null);
   useEffect(() => { api.get<any>(`/clients/${clientId}/purchases`).then(setData).catch(() => setData({ items: [], summary: {} })); }, [clientId]);
   if (!data) return <Loading />;
   const items = data.items || []; const s = data.summary || {};
   return (
     <div className="space-y-3">
-      <div className="grid grid-cols-3 gap-2">
-        <div className={`${sectionCard} p-3`}><div className={LABEL}>Total spent</div><div className="text-base font-semibold tabular-nums text-ink-primary">{money(s.total_spent || 0)}</div></div>
+      <div className={`grid ${prices ? "grid-cols-3" : "grid-cols-2"} gap-2`}>
+        {prices && <div className={`${sectionCard} p-3`}><div className={LABEL}>Total spent</div><div className="text-base font-semibold tabular-nums text-ink-primary">{money(s.total_spent || 0)}</div></div>}
         <div className={`${sectionCard} p-3`}><div className={LABEL}>Items</div><div className="text-base font-semibold tabular-nums text-ink-primary">{s.item_count ?? 0}</div></div>
         <div className={`${sectionCard} p-3`}><div className={LABEL}>Transactions</div><div className="text-base font-semibold tabular-nums text-ink-primary">{s.transaction_count ?? 0}</div></div>
       </div>
       {items.length === 0 ? <Empty t="Nothing purchased yet." /> : (
         <div className={`${sectionCard} overflow-hidden`}>
           <table className="w-full text-left text-xs">
-            <thead><tr className={theadRowClass}><th className="py-2 px-3">Date</th><th className="py-2 px-3">Item</th><th className="py-2 px-3 text-right">Qty</th><th className="py-2 px-3 text-right">Total</th></tr></thead>
+            <thead><tr className={theadRowClass}><th className="py-2 px-3">Date</th><th className="py-2 px-3">Item</th><th className="py-2 px-3 text-right">Qty</th>{prices && <th className="py-2 px-3 text-right">Total</th>}</tr></thead>
             <tbody className="divide-y divide-slate-100">
               {items.map((it: any, i: number) => (
-                <tr key={i}><td className="py-2 px-3 text-ink-tertiary whitespace-nowrap">{d(it.date)}</td><td className="py-2 px-3"><span className="font-semibold text-ink-primary">{it.item}</span> <span className="text-xs text-ink-tertiary">({it.kind})</span>{it.source_ref ? <span className="block text-xs text-ink-tertiary">{it.source_ref}</span> : null}</td><td className="py-2 px-3 text-right font-mono">{it.qty}</td><td className="py-2 px-3 text-right font-mono font-semibold text-ink-primary">{money(it.total)}</td></tr>
+                <tr key={i}><td className="py-2 px-3 text-ink-tertiary whitespace-nowrap">{d(it.date)}</td><td className="py-2 px-3"><span className="font-semibold text-ink-primary">{it.item}</span> <span className="text-xs text-ink-tertiary">({it.kind})</span>{it.source_ref ? <span className="block text-xs text-ink-tertiary">{it.source_ref}</span> : null}</td><td className="py-2 px-3 text-right font-mono">{it.qty}</td>{prices && <td className="py-2 px-3 text-right font-mono font-semibold text-ink-primary">{money(it.total)}</td>}</tr>
               ))}
             </tbody>
           </table>

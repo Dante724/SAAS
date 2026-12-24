@@ -581,6 +581,15 @@ def _serialize_order_row(o: Order, has_image: bool, now_wall: Optional[datetime]
     return row
 
 
+def _hide_client_contact(row: dict) -> dict:
+    """Without "View the contact info" a job names its customer but not how to reach them or what
+    they owe (the contact screen's rule, clients.HIDDEN_WITHOUT_INFO)."""
+    if row.get("client"):
+        row["client"] = {**row["client"], "phone": None, "balance": None}
+        row["client_info_hidden"] = True
+    return row
+
+
 async def _devices_with_images(db, device_ids) -> set:
     """Which of these devices carry a photo — one query, without reading the photo bytes."""
     from backend.models import Device
@@ -671,12 +680,13 @@ async def list_orders(
             pending_cl.add(oid)
     with_img = await _devices_with_images(db, [o.device_id for o in orders])
     wall_now = await wall_now_for(db, current.org_id)
+    show_info = await has_perm(db, current, "can_view_client_info")
     items = []
     for o in orders:
         row = _serialize_order_row(o, o.device_id in with_img, wall_now(o.location_id))
         row["invoice_status"] = inv_status.get(o.id)  # None = not invoiced
         row["checklists_pending"] = o.id in pending_cl
-        items.append(row)
+        items.append(row if show_info else _hide_client_contact(row))
     out = {"total": total, "items": items, "skip": skip, "limit": limit}
     if facets:
         out.update(await _order_facets(db, current, role, status, flt))
@@ -1944,6 +1954,8 @@ async def get_order(
         for ln in data["lines"]:
             for k in LINE_PRICE_KEYS:
                 ln.pop(k, None)
+    if not await has_perm(db, current, "can_view_client_info"):
+        _hide_client_contact(data)
     # P2-13: the closed job's profit line, for people who may see profit and what it's made of
     # (parts cost is a purchase price). Anyone else never receives it.
     if (order.closed_at is not None and await has_perm(db, current, "can_see_profit")
@@ -3525,6 +3537,10 @@ async def invoice_preview(
               "line_type": l.line_type,
               "total": q2(l.total if l.total is not None else (l.qty or 0) * (l.unit_price or 0))}
              for l in order.lines]
+    if not await has_perm(db, current, "can_view_item_prices"):   # as the job's own lines
+        for ln in lines:
+            for k in LINE_PRICE_KEYS:
+                ln.pop(k, None)
     from backend.services.order_money import balance_due
     balance = await balance_due(db, order)
     return {

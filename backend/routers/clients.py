@@ -924,6 +924,13 @@ async def client_purchases(
 
     items.sort(key=lambda x: x["date"], reverse=True)
     total_spent = q2(sum(i["total"] or 0 for i in items))
+    from backend.services.auth import has_perm
+    if not await has_perm(db, current, "can_view_item_prices"):
+        # Re-check 24 Dec 2026: what was bought, not what it cost (as the job's own lines)
+        for i in items:
+            i.pop("unit_price", None)
+            i.pop("total", None)
+        total_spent = None
     dates = [i["date"] for i in items]
     return {
         "items": items,

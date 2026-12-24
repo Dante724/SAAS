@@ -923,11 +923,32 @@ async def _rep_stock_levels(db, org, df, dt, **kw):
     return cols, data
 
 
+def _activity_conds(org, kw) -> list:
+    """Re-check 24 Dec 2026: the activity log shows only what its reader may open (the jobs of their
+    branches and of their own work, their contacts, and inquiries only with "See inquiries")."""
+    from sqlalchemy import and_, or_
+
+    from backend.models import Client, Lead
+    from backend.services import scoping
+    scope, may_leads = kw.get("access"), kw.get("may_leads", True)
+    if scope is None or scope.full:
+        return [] if may_leads else [EventFeedItem.entity_type != "lead"]
+    E = EventFeedItem
+    allowed = [and_(E.entity_type == "order", E.entity_id.in_(scoping.visible_orders_subq(scope, org))),
+               and_(E.entity_type == "client", E.entity_id.in_(
+                   select(Client.id).where(Client.org_id == org, *scoping.client_conds(scope))))]
+    if may_leads:
+        allowed.append(and_(E.entity_type == "lead", E.entity_id.in_(
+            select(Lead.id).where(Lead.org_id == org, *scoping.lead_conds(scope)))))
+    return [or_(*allowed)]
+
+
 async def _rep_activity_log(db, org, df, dt, **kw):
     # Text only: the row's photo or file never leaves the database for this report (PERF-05).
     rows = (await db.execute(select(
         EventFeedItem.created_at, EventFeedItem.entity_type, EventFeedItem.body).where(
-        EventFeedItem.org_id == org, EventFeedItem.created_at >= df, EventFeedItem.created_at <= dt)
+        EventFeedItem.org_id == org, EventFeedItem.created_at >= df, EventFeedItem.created_at <= dt,
+        *_activity_conds(org, kw))
         .order_by(EventFeedItem.created_at.desc()).limit(500))).all()
     cols = ["When", "Entity", "Event"]
     data = [[_local(r.created_at, kw), r.entity_type or "—", r.body or ""] for r in rows]
@@ -1483,6 +1504,11 @@ async def _builder_kw(db, current, report_key: str, location_id, role_id, employ
     # SEC-04: inventory reports cover only the warehouses the caller reaches
     kw = {"location_id": location_id, "reach": await warehouses.reach(db, current),
           **(filters.kw if filters else {})}
+    if report_key == "activity_log":
+        from backend.services import scoping
+        from backend.services.auth import has_perm
+        kw.update(access=await scoping.scope_for(db, current),
+                  may_leads=await has_perm(db, current, "can_view_leads"))
     if report_key in PAYROLL_REPORTS:
         from backend.services.payroll_views import assert_payroll_scope, payroll_scope_ids
         if employee_id:
