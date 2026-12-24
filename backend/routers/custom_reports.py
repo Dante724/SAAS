@@ -16,8 +16,11 @@ from backend.db.database import get_db
 from backend.models import CustomReport, Employee
 from backend.services import custom_reports as cr
 from backend.services.auth import require_perm
+from backend.services.role_limits import report_allowed
 
-router = APIRouter(prefix="/api/custom-reports", tags=["reports"])
+# rp01: a page on Reports with its own key on a role's Reports list
+router = APIRouter(prefix="/api/custom-reports", tags=["reports"],
+                   dependencies=[Depends(report_allowed("custom_reports"))])
 
 
 def _ser(r: CustomReport) -> dict:

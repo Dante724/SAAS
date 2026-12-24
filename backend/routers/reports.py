@@ -9,6 +9,7 @@ from sqlalchemy.orm import defer, selectinload
 from backend.db.database import get_db
 from backend.models import Order, Client, Invoice, Part, StockLevel, Task, Employee
 from backend.services.auth import get_current_employee, require_perm
+from backend.services.role_limits import report_allowed
 from backend.services.dates import (
     day_start_utc, now_utc, range_edge, report_edge, shop_today, shop_tzname, today_in, utc_to_wall,
 )
@@ -177,7 +178,7 @@ def _low_stock(oid: str, conds: list):
                    func.coalesce(Part.min_stock, 0) > 0, qty <= Part.min_stock))
 
 
-@router.get("/dashboard")
+@router.get("/dashboard", dependencies=[Depends(report_allowed("summary"))])
 async def dashboard(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_view_reports")),
@@ -1537,21 +1538,21 @@ async def _report_from(db, current, report_key: str, df):
 
 REPORTS = {
     "payroll":          ("Finance", "Payroll summary", _rep_payroll),
-    "wo_created":       ("Work Orders", "Work orders created", _rep_work_orders_created),
+    "wo_created":       ("Work orders", "Work orders created", _rep_work_orders_created),
     "labor_utilization":("Labor", "Technician utilization", _rep_labor_utilization),
     "labor_efficiency": ("Labor", "Labor efficiency (booked vs actual)", _rep_labor_efficiency),
     "labor_by_job":     ("Labor", "Labor by work order", _rep_labor_by_job),
     "labor_cost":       ("Labor", "Labor cost summary", _rep_labor_cost),
-    "wo_closed":        ("Work Orders", "Work orders closed", _rep_work_orders_closed),
+    "wo_closed":        ("Work orders", "Work orders closed", _rep_work_orders_closed),
     "wo_profit":        ("Finance", "Work orders profit", _rep_wo_profit),
     "lead_sources":     ("Customers", "Revenue by lead source", _rep_lead_source_revenue),
-    "cancellations":    ("Work Orders", "Cancellations by reason", _rep_cancellations),
-    "dropped_jobs":     ("Finance", "Dropped jobs", _rep_dropped_jobs),
-    "lost_money_jobs":  ("Finance", "Jobs that lost money", _rep_lost_money_jobs),
+    "cancellations":    ("Work orders", "Cancellations by reason", _rep_cancellations),
+    "dropped_jobs":     ("Finance", "Dropped work orders", _rep_dropped_jobs),
+    "lost_money_jobs":  ("Finance", "Work orders that lost money", _rep_lost_money_jobs),
     "profit_by_type":   ("Finance", "Most profitable repair types", _rep_profit_by_type),
-    "technicians":      ("Work Orders", "Technicians performance", _rep_technicians),
-    "provided_services":("Assortment", "Provided services (Ready+Closed)", _rep_provided_services),
-    "sold_products":    ("Assortment", "Sold products (Ready+Closed)", _rep_sold_products),
+    "technicians":      ("Work orders", "Technician performance", _rep_technicians),
+    "provided_services":("Assortment", "Services provided", _rep_provided_services),
+    "sold_products":    ("Assortment", "Products sold", _rep_sold_products),
     "cash_flow":        ("Finance", "Cash flow statement", _rep_cash_flow),
     "total_money":      ("Finance", "Total money (accounts)", _rep_total_money),
     "product_turnover": ("Inventory", "Product turnover", _rep_product_turnover),
@@ -1561,9 +1562,9 @@ REPORTS = {
     "assortment":       ("Inventory", "Assortment by warehouse", _rep_assortment),
     "purchase_list":    ("Inventory", "Purchase list (what to buy)", _rep_purchase_list),
     "reorder_forecast": ("Inventory", "Reorder forecast (velocity)", _rep_reorder_forecast),
-    "dead_stock":       ("Inventory", "Dead & slow stock", _rep_dead_stock),
+    "dead_stock":       ("Inventory", "Dead and slow stock", _rep_dead_stock),
     "expiration":       ("Inventory", "Expiring stock", _rep_expiration),
-    "activity_log":     ("Activity Log", "Activity log", _rep_activity_log),
+    "activity_log":     ("Activity log", "Activity log", _rep_activity_log),
 }
 
 
@@ -1572,23 +1573,66 @@ REPORTS = {
 NOT_IN_CATALOG = {"activity_log"}
 
 
+# rp01: the other pages on Reports (its tabs beside the report list). Each has its own key on a
+# role's Reports list, so a role limited to some reports can be given them or not, one by one.
+# Checked on their routes with role_limits.assert_report_allowed / report_allowed.
+REPORT_PAGES_GROUP = "More on Reports"
+REPORT_PAGES: dict[str, str] = {
+    "summary":            "Summary figures",          # the tiles at the top (/reports/dashboard)
+    "total_profit":       "Total profit",             # /reports/total-profit (+ .csv)
+    "wo_profitability":   "Work order profitability", # /reports/job-profitability
+    "custom_reports":     "Custom reports",           # /custom-reports/*
+    "business_analytics": "Business and analytics",   # /analytics/*
+    "marketing":          "Marketing",                # /marketing/report
+    "insights":           "Insights",                 # /reports/insights/*
+    "feedback":           "Feedback",                 # /feedback/list
+}
+
+
 def catalog_keys() -> list[str]:
-    """Every report a role can be given (the Reports list), in catalog order."""
-    return [k for k in REPORTS if k not in NOT_IN_CATALOG]
+    """Every key a role's Reports list can hold: the catalog reports, then the report pages."""
+    return [k for k in REPORTS if k not in NOT_IN_CATALOG] + list(REPORT_PAGES)
+
+
+async def _can_run(db, current, key: str) -> bool:
+    """The rights a catalog report needs on top of being on the role's list (REPORT_PERMS)."""
+    from backend.services.auth import has_perm
+    need = REPORT_PERMS.get(key) or ()
+    for perm in ((need,) if isinstance(need, str) else need):
+        if not await has_perm(db, current, perm):
+            return False
+    return True
 
 
 @router.get("/catalog")
 async def report_catalog(db: AsyncSession = Depends(get_db),
                          current: Employee = Depends(get_current_employee)):
-    """List available reports grouped by tab: only the ones the caller's role may open (rp01)."""
+    """The Reports screen and the role editor's Reports list.
+
+    - tabs: the reports the caller can open, grouped by tab: on their role's list (rp01) and with
+      the rights each needs (REPORT_PERMS), so the screen never opens on one it can't run.
+    - pages: the report pages (REPORT_PAGES) on the caller's role's list.
+    - choices: what the caller may put on a role's Reports list (the role editor), grouped like
+      the screen with the report pages last: every report on their own list, whatever rights each
+      report also needs (those rights are given separately)."""
     from backend.services.role_limits import allowed_report_keys
     allowed = await allowed_report_keys(db, current)
-    tabs = {}
+
+    def on_list(key):
+        return allowed is None or key in allowed
+    tabs, choices = {}, {}
     for key, (tab, title, _) in REPORTS.items():
-        if key in NOT_IN_CATALOG or (allowed is not None and key not in allowed):
+        if key in NOT_IN_CATALOG or not on_list(key):
             continue
-        tabs.setdefault(tab, []).append({"key": key, "title": title})
-    return {"tabs": [{"name": t, "reports": r} for t, r in tabs.items()]}
+        choices.setdefault(tab, []).append({"key": key, "title": title})
+        if await _can_run(db, current, key):
+            tabs.setdefault(tab, []).append({"key": key, "title": title})
+    pages = [k for k in REPORT_PAGES if on_list(k)]
+    if pages:
+        choices[REPORT_PAGES_GROUP] = [{"key": k, "title": REPORT_PAGES[k]} for k in pages]
+    return {"tabs": [{"name": t, "reports": r} for t, r in tabs.items()],
+            "pages": pages,
+            "choices": [{"name": t, "reports": r} for t, r in choices.items()]}
 
 
 @router.get("/run/{report_key}")
@@ -2000,7 +2044,7 @@ def job_number_key(number):
     return [(0, int(t), "") if t.isdigit() else (1, 0, t) for t in re.findall(r"\d+|\D+", number or "")]
 
 
-@router.get("/job-profitability")
+@router.get("/job-profitability", dependencies=[Depends(report_allowed("wo_profitability"))])
 async def job_profitability(
     from_: Optional[str] = None,
     to: Optional[str] = None,
@@ -2094,7 +2138,7 @@ async def job_profitability(
     }
 
 
-@router.get("/total-profit")
+@router.get("/total-profit", dependencies=[Depends(report_allowed("total_profit"))])
 async def total_profit_report(
     date_from: Optional[str] = Query(None),
     date_to: Optional[str] = Query(None),
@@ -2110,7 +2154,7 @@ async def total_profit_report(
     return await _total_profit_for(db, current, date_from, date_to, location_id, technician_id)
 
 
-@router.get("/total-profit.csv")
+@router.get("/total-profit.csv", dependencies=[Depends(report_allowed("total_profit"))])
 async def total_profit_csv(
     date_from: Optional[str] = Query(None),
     date_to: Optional[str] = Query(None),

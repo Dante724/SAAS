@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { laborText } from "../../lib/labor";
-import type { RoleLevels, RoleLimits } from "./TeamSettings";
+import type { RoleFollows, RoleLevels, RoleLimits } from "./TeamSettings";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
 import DeviceList from "../../components/DeviceList";
@@ -236,7 +236,7 @@ export default function SettingsHub() {
   const [rbacRoles, setRbacRoles] = useState<any[] | null>(null);
   const [rbacCatalog, setRbacCatalog] = useState<Record<string, { code: string; label: string }[]> | null>(null);
   // PR C2: the catalog's three-way rights and role limits (the till's discount and price rules)
-  const [rbacMeta, setRbacMeta] = useState<{ levels?: RoleLevels; limits?: RoleLimits }>({});
+  const [rbacMeta, setRbacMeta] = useState<{ levels?: RoleLevels; limits?: RoleLimits; follows?: RoleFollows }>({});
   const [roleEdit, setRoleEdit] = useState<any | "new" | null>(null);
   const [empEdit, setEmpEdit] = useState<any | "new" | null>(null);
   const [payrollEdit, setPayrollEdit] = useState<any | "new" | null>(null);
@@ -258,7 +258,7 @@ export default function SettingsHub() {
     }
     if (sec === "team" && invites === null) reloadInvites();
     if (sec === "team" && rbacRoles === null) reloadRbac();
-    if (sec === "team" && rbacCatalog === null) api.get<any>("/settings/rbac/catalog").then((r) => { setRbacMeta({ levels: r.levels || {}, limits: r.limits || {} }); setRbacCatalog(r.catalog || {}); }).catch(() => setRbacCatalog({}));
+    if (sec === "team" && rbacCatalog === null) api.get<any>("/settings/rbac/catalog").then((r) => { setRbacMeta({ levels: r.levels || {}, limits: r.limits || {}, follows: r.follows }); setRbacCatalog(r.catalog || {}); }).catch(() => setRbacCatalog({}));
     if (sec === "team" && lists["payroll-rules"] === undefined && proOk("payroll")) api.get<any>("/payroll/rules").then((r) => { const d = r?.items ?? r; setLists((s) => ({ ...s, "payroll-rules": Array.isArray(d) ? d : (d ? [d] : []) })); }).catch(() => setLists((s) => ({ ...s, "payroll-rules": [] })));
     if (sec === "notifications" && !proOk("notification_rules")) return;
     if (sec === "notifications" && notifTemplates === null) reloadNotifTemplates();
@@ -322,7 +322,8 @@ export default function SettingsHub() {
       { k: "require_comment", label: "Require a comment before entering", type: "checkbox" }, { k: "require_checklist", label: "Require all checklist items done", type: "checkbox" }, { k: "require_payment", label: "Require full payment before entering", type: "checkbox" } ] },
     pricing: { create: "/pricing/types", upd: (id) => `/pricing/types/${id}`, del: (id) => `/pricing/types/${id}`, reload: () => reloadSec("pricing"), fields: [
       { k: "name", label: "Name", type: "text", req: true }, { k: "markup_pct", label: "Markup", type: "number", unit: "%", def: 0 },
-      { k: "is_default", label: "Default", type: "checkbox" }, { k: "location_scope", label: "Scope", type: "select", opts: ["all", "selected"], def: "all" },
+      // rp01: someone limited to some price levels can't change the default one (hidden, not greyed)
+      ...(me?.price_type_ids != null ? [] : [{ k: "is_default", label: "Default", type: "checkbox" } as Field]), { k: "location_scope", label: "Scope", type: "select", opts: ["all", "selected"], def: "all" },
       { k: "starts_at", label: "Promo starts (optional)", type: "date" }, { k: "ends_at", label: "Promo ends (optional)", type: "date" } ] },
     directories: { create: "/directories", del: (id) => `/directories/${id}`, reload: () => reloadSec("directories"), fields: [
       { k: "key", label: "Key", type: "text", req: true }, { k: "name", label: "Name", type: "text", req: true } ] },
@@ -529,7 +530,9 @@ export default function SettingsHub() {
           )}
 
           {sec === "pricing" && (
-            <PricingPage types={lists.pricing} currency={co?.currency || "$"} onAdd={() => setEditing({ sec: "pricing", row: null })}
+            <PricingPage types={lists.pricing} currency={co?.currency || "$"}
+              // rp01: only someone who can use every price level adds new ones (hidden otherwise)
+              onAdd={me?.price_type_ids != null ? undefined : () => setEditing({ sec: "pricing", row: null })}
               onEdit={(r) => setEditing({ sec: "pricing", row: r })} onDelete={(r) => delRow("pricing", r)} tiers={<TierManager types={lists.pricing || []} />} />
           )}
 
@@ -584,7 +587,8 @@ export default function SettingsHub() {
         />
       )}
       {roleEdit && rbacCatalog && (
-        <RoleEditor role={roleEdit === "new" ? null : roleEdit} catalog={rbacCatalog} levels={rbacMeta.levels} limits={rbacMeta.limits} statuses={statuses}
+        <RoleEditor key={roleEdit === "new" ? "new" : roleEdit.id} role={roleEdit === "new" ? null : roleEdit} catalog={rbacCatalog}
+          levels={rbacMeta.levels} limits={rbacMeta.limits} follows={rbacMeta.follows} statuses={statuses}
           members={roleEdit === "new" ? 0 : (lists.team || []).filter((e: any) => e.role_id === roleEdit.id).length + (invites || []).filter((i: any) => i.role_id === roleEdit.id).length}
           onClose={() => setRoleEdit(null)} onSaved={() => { flash("Role saved"); setRoleEdit(null); reloadRbac(); }} />
       )}

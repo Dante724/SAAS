@@ -808,6 +808,8 @@ async def create_location(
     from backend.services import billing
     if data.active is not False:
         await billing.assert_can_add(db, current.org_id, "locations")
+    from backend.services.role_limits import guard_price_type_change
+    data.price_type_id = await guard_price_type_change(db, current, None, data.price_type_id)   # rp01
     ln = Location(org_id=current.org_id, name=data.name.strip(),
                   address=data.address, phone=data.phone,
                   timezone=data.timezone or "UTC",
@@ -843,6 +845,10 @@ async def update_location(
     reactivating = changes.get("active") and not ln.active
     if reactivating:
         await billing.assert_can_add(db, current.org_id, "locations")
+    if "price_type_id" in changes:   # rp01: only a level the caller may use; a hidden one is kept
+        from backend.services.role_limits import guard_price_type_change
+        changes["price_type_id"] = await guard_price_type_change(db, current, ln.price_type_id,
+                                                                 changes["price_type_id"])
     for k, v in changes.items():
         setattr(ln, k, v)
     await db.commit()

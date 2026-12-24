@@ -525,10 +525,15 @@ async def _guard_standing_discount(db, current: Employee, client: Optional[Clien
     if any(k in sent and sent[k] != now(k) for k in _DISCOUNT_FIELDS):
         await assert_perm(db, current, "can_discount_no_approval")   # PR C1: the "Yes" level
     # rp01: a personal price level the role can't use can't be given (re-sending the saved one can)
+    # Turning the mode to "price level" with a level already saved counts as giving that level.
     from backend.services.role_limits import assert_price_type_allowed
-    for k in ("disc_services_price_type_id", "disc_materials_price_type_id"):
-        if k in sent and sent[k] != now(k):
-            await assert_price_type_allowed(db, current, sent[k])
+    for side in ("services", "materials"):
+        mode_k, id_k = f"disc_{side}_mode", f"disc_{side}_price_type_id"
+        id_changed = id_k in sent and sent[id_k] != now(id_k)
+        mode_changed = mode_k in sent and sent[mode_k] != now(mode_k)
+        mode = sent[mode_k] if mode_k in sent else now(mode_k)
+        if id_changed or (mode_changed and mode == "price_type"):
+            await assert_price_type_allowed(db, current, sent[id_k] if id_k in sent else now(id_k))
 
 
 def _required_name(value: Optional[str]) -> str:

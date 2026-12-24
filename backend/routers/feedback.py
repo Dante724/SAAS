@@ -13,6 +13,7 @@ from backend.db.tenancy import set_tenant
 from backend.services.dates import parse_date
 from backend.models import Feedback, FeedbackSettings, Order, OrderStatus
 from backend.services.auth import get_current_employee, Employee, require_perm
+from backend.services.role_limits import report_allowed
 from backend.services.money import q2
 from backend.services.dates import now_utc
 
@@ -85,7 +86,7 @@ async def save_settings(
     return {"ok": True}
 
 
-@router.get("/list")
+@router.get("/list", dependencies=[Depends(report_allowed("feedback"))])   # rp01: Reports › Feedback
 async def list_feedback(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),

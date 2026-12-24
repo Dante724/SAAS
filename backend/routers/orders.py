@@ -1668,6 +1668,7 @@ async def _create_order(data: OrderIn, db: AsyncSession, current: Employee):
     # order has no one assigned yet.
     assigned_to_id = data.assigned_to_id
     manager_id = data.manager_id
+    manager_is_default = False
     if (not assigned_to_id or not manager_id) and data.client_id:
         from backend.models import Client as _Client
         cl = (await db.execute(select(_Client).where(_Client.id == data.client_id, _Client.org_id == current.org_id))).scalar_one_or_none()
@@ -1678,12 +1679,12 @@ async def _create_order(data: OrderIn, db: AsyncSession, current: Employee):
                 assigned_to_id = cl_manager
             if not manager_id:          # 144cp: default the WO manager to the client's account manager
                 manager_id = cl_manager
-    # Owner 24 Dec 2026: a role that sees only work orders assigned to it (technician or manager)
-    # would lose one it creates with nobody on it; like Orderry, the creator is then its manager.
-    if not manager_id and assigned_to_id != current.id:
-        from backend.services.scoping import scope_for as _scope_for
-        if (await _scope_for(db, current)).own_orders:
-            manager_id = current.id
+                manager_is_default = True
+    # Owner 24 Dec 2026: a creator who sees only their own work orders stays on the one they create
+    # (services/creator_rule, the same rule on every create path).
+    from backend.services.creator_rule import creator_on_new_order
+    assigned_to_id, manager_id = await creator_on_new_order(db, current, assigned_to_id, manager_id,
+                                                            manager_is_default=manager_is_default)
 
     # Build 122: resolve the document's display currency (override → client pref → base)
     # and snapshot the rate so later rate changes never alter this document.
@@ -4034,12 +4035,18 @@ async def _duplicate_order(order_id: str, data: DuplicateOrderIn, db: AsyncSessi
                                               type_id=src.type_id)
     if not src.is_estimate:
         await assert_asset_free(db, current.org_id, src.device_id)
+    # The copy keeps the technician and the manager (like split and continue; CLI-02: not someone who
+    # has left), and a creator who sees only their own work orders stays on it (creator_rule).
+    from backend.services.creator_rule import creator_on_new_order
+    _dup_assignee, _dup_manager = await creator_on_new_order(
+        db, current, await active_employee_id(db, current.org_id, src.assigned_to_id),
+        await active_employee_id(db, current.org_id, src.manager_id))
     dup = Order(
         order_number=number, org_id=current.org_id,
         public_token=await unique_public_token(db),   # 144cu — fresh unique track link, never reuse the source's
         client_id=src.client_id, device_id=src.device_id, location_id=src.location_id,
         priority=src.priority, complaint=src.complaint, diagnosis=src.diagnosis,
-        assigned_to_id=await active_employee_id(db, current.org_id, src.assigned_to_id),   # CLI-02
+        assigned_to_id=_dup_assignee, manager_id=_dup_manager,
         type_id=src.type_id,
         template_key=src.template_key, custom_data=dict(src.custom_data or {}),
         status=initial_status, is_estimate=src.is_estimate,

@@ -77,6 +77,10 @@ async def _usable_or_404(db: AsyncSession, current: Employee, type_id: str) -> N
         raise HTTPException(404, "Price type not found")
 
 
+ADD_REFUSED = "Only someone who can use every price level can add new ones."
+DEFAULT_REFUSED = "Only someone who can use every price level can change the default one."
+
+
 @router.get("/types")
 async def list_types(
     db: AsyncSession = Depends(get_db),
@@ -104,6 +108,11 @@ async def create_type(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_manage_settings")),
 ):
+    # rp01: a role limited to some price levels can't add one: roles are shared, so the new level
+    # would be hidden from them at once (and from everyone else on their role).
+    from backend.services.role_limits import allowed_price_type_ids
+    if await allowed_price_type_ids(db, current) is not None:
+        raise HTTPException(403, ADD_REFUSED)
     if data.is_default:
         for p in (await db.execute(select(PriceType).where(
                 PriceType.org_id == current.org_id, PriceType.is_default == True))).scalars().all():  # noqa: E712
@@ -131,7 +140,13 @@ async def update_type(
         PriceType.id == type_id, PriceType.org_id == current.org_id))).scalar_one_or_none()
     if not p:
         raise HTTPException(404, "Price type not found")
+    if "is_default" not in data.model_fields_set:
+        data.is_default = bool(p.is_default)    # left out (the field is hidden): keep it as it is
     if data.is_default and not p.is_default:
+        # rp01: making this the default takes it off another level, maybe one the caller can't see
+        from backend.services.role_limits import allowed_price_type_ids
+        if await allowed_price_type_ids(db, current) is not None:
+            raise HTTPException(403, DEFAULT_REFUSED)
         for o in (await db.execute(select(PriceType).where(
                 PriceType.org_id == current.org_id, PriceType.is_default == True))).scalars().all():  # noqa: E712
             o.is_default = False
@@ -423,8 +438,10 @@ async def delete_tier(
 ):
     await _usable_or_404(db, current, type_id)
     from backend.models import PriceTypeTier
+    # the tier must belong to this price level: one the caller can use can't reach another's tiers
     t = (await db.execute(select(PriceTypeTier).where(
-        PriceTypeTier.id == tier_id, PriceTypeTier.org_id == current.org_id))).scalar_one_or_none()
+        PriceTypeTier.id == tier_id, PriceTypeTier.price_type_id == type_id,
+        PriceTypeTier.org_id == current.org_id))).scalar_one_or_none()
     if t:
         await db.delete(t)
         await db.commit()
@@ -471,9 +488,15 @@ async def get_price_defaults(
 ):
     org = (await db.execute(select(Organisation).where(
         Organisation.id == current.org_id))).scalar_one()
-    return {"price_type_tickets_id": org.price_type_tickets_id,
-            "price_type_sales_id": org.price_type_sales_id,
-            "price_type_invoices_id": org.price_type_invoices_id,
+    # rp01: a level the caller can't use reads as empty ("Standard price"); saving keeps it
+    from backend.services.role_limits import allowed_price_type_ids
+    allowed = await allowed_price_type_ids(db, current)
+
+    def shown(v):
+        return v if allowed is None or v in allowed else None
+    return {"price_type_tickets_id": shown(org.price_type_tickets_id),
+            "price_type_sales_id": shown(org.price_type_sales_id),
+            "price_type_invoices_id": shown(org.price_type_invoices_id),
             "price_decimals": org.price_decimals,
             "min_margin_pct": getattr(org, "min_margin_pct", 0) or 0,
             "margin_guard": getattr(org, "margin_guard", "off") or "off",
@@ -488,7 +511,13 @@ async def set_price_defaults(
 ):
     org = (await db.execute(select(Organisation).where(
         Organisation.id == current.org_id))).scalar_one()
+    from backend.services.role_limits import guard_price_type_change
     for k, v in data.model_dump(exclude_unset=True).items():
+        if k in _DEFAULT_TYPE_FIELDS:
+            v = await guard_price_type_change(db, current, getattr(org, k), v)   # rp01
         setattr(org, k, v)
     await db.commit()
     return {"ok": True}
+
+
+_DEFAULT_TYPE_FIELDS = ("price_type_tickets_id", "price_type_sales_id", "price_type_invoices_id")

@@ -293,7 +293,10 @@ def role_is_shop_wide(role) -> bool:
     if any((getattr(role, f, None) or "all") != "all"
            for f in ("location_scope", "order_scope", "contact_scope", "warehouse_scope")):
         return False
-    return not (getattr(role, "account_ids", None) or getattr(role, "hidden_status_keys", None))
+    if getattr(role, "account_ids", None) or getattr(role, "hidden_status_keys", None):
+        return False
+    # rp01: a role limited to some reports or price levels is limited too (None = all of them)
+    return getattr(role, "report_keys", None) is None and getattr(role, "price_type_ids", None) is None
 
 
 def _block_reason(role) -> Optional[str]:
@@ -302,7 +305,8 @@ def _block_reason(role) -> Optional[str]:
         return "Only someone who manages settings can make API keys"
     if not role_is_shop_wide(role):
         return ("An API key works on the whole shop, so it can only be made by the owner or someone "
-                "whose role isn't limited to some locations, records, warehouses, cashboxes or statuses")
+                "whose role isn't limited to some locations, records, warehouses, cashboxes, statuses, "
+                "reports or price levels")
     return None
 
 

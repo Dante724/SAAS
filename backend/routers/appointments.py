@@ -362,11 +362,16 @@ async def _appointment_to_order(bid: str, record: str, db: AsyncSession, current
     if b.source:   # never overwrites a source the customer already has
         mk.carry(b, await db.get(Client, client_id))
 
+    # CLI-02: not someone who has left. A creator who sees only their own work orders stays on it
+    # when the booking is someone else's (services/creator_rule).
+    from backend.services.creator_rule import creator_on_new_order
+    _assignee, _manager = await creator_on_new_order(
+        db, current, await active_employee_id(db, current.org_id, b.employee_id) or current.id, None)
     order = Order(
         org_id=current.org_id, location_id=b.location_id or current.location_id,
         order_number=await next_number(db, current.org_id, "order"),
         client_id=client_id,
-        assigned_to_id=await active_employee_id(db, current.org_id, b.employee_id) or current.id,   # CLI-02
+        assigned_to_id=_assignee, manager_id=_manager,
         status=await initial_job_status(db, current.org_id, is_estimate=is_estimate),
         is_estimate=is_estimate,
         complaint=b.note or "Booked appointment",

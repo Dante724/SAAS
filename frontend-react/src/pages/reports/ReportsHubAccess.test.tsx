@@ -8,13 +8,16 @@ import ReportsHub from "./ReportsHub";
 
 let runStatus = 200;
 let runs: string[] = [];
+let pages: string[] | undefined;
+let dashCalls = 0;
 beforeEach(() => {
-  runStatus = 200; runs = [];
+  runStatus = 200; runs = []; pages = undefined; dashCalls = 0;
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     const u = String(url);
     let json: any = {};
     let status = 200;
-    if (u.includes("/reports/catalog")) json = { tabs: [{ name: "Work Orders", reports: [{ key: "wo_created", title: "Work orders created" }] }] };
+    if (u.includes("/reports/catalog")) json = { tabs: [{ name: "Work orders", reports: [{ key: "wo_created", title: "Work orders created" }] }], ...(pages ? { pages } : {}) };
+    else if (u.includes("/reports/dashboard")) { dashCalls += 1; json = { stats: { open_orders: 7 } }; }
     else if (u.includes("/reports/run/")) {
       runs.push(u); status = runStatus;
       json = status === 200 ? { key: "wo_created", title: "Work orders created", columns: ["Day", "Count"], rows: [["Mon", 2]], row_count: 1 }
@@ -39,5 +42,23 @@ describe("ReportsHub report access", () => {
     render(<MemoryRouter><ReportsHub /></MemoryRouter>);
     expect(await screen.findByText("You don't have access to this report.")).toBeInTheDocument();
     expect(screen.queryByText("Pick a report from the left to get started.")).not.toBeInTheDocument();
+  });
+
+  it("shows only the report pages the role has, and hides the summary without it", async () => {
+    pages = ["insights"];
+    render(<MemoryRouter><ReportsHub /></MemoryRouter>);
+    expect(await screen.findByRole("tab", { name: "Insights" })).toBeInTheDocument();
+    for (const name of ["Total profit", "Custom report", "Business & analytics", "Work order profitability", "Marketing", "Feedback"])
+      expect(screen.queryByRole("tab", { name })).not.toBeInTheDocument();
+    expect(screen.queryByText("Still open")).not.toBeInTheDocument();
+    expect(dashCalls).toBe(0);
+  });
+
+  it("shows every page when the role has them all", async () => {
+    pages = ["summary", "total_profit", "wo_profitability", "custom_reports", "business_analytics", "marketing", "insights", "feedback"];
+    render(<MemoryRouter><ReportsHub /></MemoryRouter>);
+    expect(await screen.findByRole("tab", { name: "Work order profitability" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Custom report" })).toBeInTheDocument();
+    expect(await screen.findByText("Still open")).toBeInTheDocument();
   });
 });

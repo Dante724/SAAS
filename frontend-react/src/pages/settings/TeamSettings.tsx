@@ -153,7 +153,7 @@ export function TeamPage({ team, roles, invites, rules, catalog, payLabel, onEdi
             const allowedN = totalPerms ? totalPerms - denied : null;
             const limits = [r.order_scope === "own" && "Only work orders assigned to them", r.contact_scope === "own" && "Only their own customers",
               r.location_scope && r.location_scope !== "all" && "Some locations", (r.hidden_status_keys || []).length > 0 && "Some statuses hidden",
-              Array.isArray(r.report_keys) && "Some reports", Array.isArray(r.price_type_ids) && "Some price levels"].filter(Boolean) as string[];
+              Array.isArray(r.report_keys) && (r.perms_explicit ? r.permissions?.can_view_reports === true : r.permissions?.can_view_reports !== false) && "Some reports", Array.isArray(r.price_type_ids) && "Some price levels"].filter(Boolean) as string[];
             return (
               <button key={r.id} onClick={() => onEditRole(r)} className="text-left bg-white rounded-2xl border border-slate-200/90 shadow-clay-card p-4 hover:border-slate-300 transition-colors">
                 <div className="flex items-center gap-2">
@@ -283,6 +283,40 @@ export function Choice({ value, set, options, disabled }: { value: string; set: 
 // off for "No"; the second is on for "Yes", off for "Needs approval") and `limits` (role numbers).
 export type RoleLevels = Record<string, { codes: string[]; group: string; label: string }>;
 export type RoleLimits = Record<string, { group: string; label: string; min?: number; max?: number }>;
+// Rights a role has no value for read as the rights they follow (backend permissions.role_allows):
+// "all" = on when every one of them is on, "any" = on when one of them is. From GET /settings/rbac/catalog.
+export type RoleFollows = { all: Record<string, string[]>; any: Record<string, string[]> };
+
+// One row of "What they see" / "Their home screen". Module scope: defined inside the editor it
+// was a new component on every keystroke, so a field in it lost focus after one character.
+function Row({ title, titleId, hint, children }: { title: string; titleId?: string; hint?: string; children: React.ReactNode }) {
+  return (
+    <div className="flex items-start gap-3 py-3.5 border-t border-slate-100 first:border-0">
+      <div className="flex-1 min-w-0">
+        <div id={titleId} className="text-sm text-ink-primary">{title}</div>
+        {hint && <div className="text-xs text-ink-tertiary mb-2">{hint}</div>}
+        {children}
+      </div>
+    </div>
+  );
+}
+
+// The pill chip used for Locations, people and price levels / reports: aria-pressed with a tick.
+function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button type="button" onClick={onClick} aria-pressed={on}
+      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs border ${on ? "bg-white border-primary/40 text-ink-primary shadow-sm" : "border-dashed border-slate-300 text-ink-tertiary"}`}>
+      {on && <M n="check" c="text-xs text-primary" />}{children}
+    </button>
+  );
+}
+
+const toggleIn = (list: string[], id: string) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
+// "Also allowed: …" under a limited editor's list: what the role has that the editor can't see.
+const alsoAllowed = (n: number | "all", what: string) =>
+  n === "all" ? `Also allowed: all the ${what} you can't manage.` : `Also allowed: ${n} ${n === 1 ? what.replace(/s$/, "") : what} you can't manage.`;
+
+type ReportGroup = { name: string; reports: { key: string; title: string }[] };
 type Level = "yes" | "approval" | "no";
 const LEVEL_CHOICES: [string, string][] = [["yes", "Yes"], ["approval", "Needs approval"], ["no", "No"]];
 const LEVEL_HINT: Record<string, string> = {
@@ -290,11 +324,28 @@ const LEVEL_HINT: Record<string, string> = {
   sale_price: "Needs approval: a manager enters their PIN at the till.",
 };
 
-export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, members = 0, onClose, onSaved }: {
+const NO_FOLLOWS: RoleFollows = { all: {}, any: {} };
+
+export function RoleEditor({ role, catalog, levels = {}, limits = {}, follows = NO_FOLLOWS, statuses, members = 0, onClose, onSaved }: {
   role: any | null; catalog: Record<string, { code: string; label: string }[]>; levels?: RoleLevels; limits?: RoleLimits;
-  statuses: any[]; members?: number; onClose: () => void; onSaved: () => void;
+  follows?: RoleFollows; statuses: any[]; members?: number; onClose: () => void; onSaved: () => void;
 }) {
   const isNew = !role?.id;
+  // rp01: the editor's own reports and price levels (null = all). A limited editor hands out only
+  // those; what the role has beyond them is kept by the server (they can't see it to take it away).
+  const { me } = useMe();
+  const myReports: string[] | null = me?.report_keys ?? null;
+  const myPrices: string[] | null = me?.price_type_ids ?? null;
+  const startList = (saved: string[] | null | undefined, mine: string[] | null): string[] | null => {
+    if (mine === null) return saved ?? null;
+    return isNew || saved == null ? [...mine] : saved.filter((k) => mine.includes(k));
+  };
+  const hiddenOf = (saved: string[] | null | undefined, mine: string[] | null): number | "all" => {
+    if (mine === null || isNew) return 0;
+    return saved == null ? "all" : saved.filter((k) => !mine.includes(k)).length;
+  };
+  const hiddenReports = hiddenOf(role?.report_keys, myReports);
+  const hiddenPrices = hiddenOf(role?.price_type_ids, myPrices);
   const [name, setName] = useState<string>(role?.name || "");
   const [preset, setPreset] = useState<string | null>(null);
   // Keep only real permission codes with yes/no values. Roles saved in the old format
@@ -321,13 +372,15 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
   const [q, setQ] = useState("");
   const [locations, setLocations] = useState<any[]>([]);
   // rp01 (Orderry: a tick per report, and "Access to prices"): null = all of them.
-  const [reportKeys, setReportKeys] = useState<string[] | null>(role?.report_keys ?? null);
-  const [priceIds, setPriceIds] = useState<string[] | null>(role?.price_type_ids ?? null);
-  const [reportTabs, setReportTabs] = useState<{ name: string; reports: { key: string; title: string }[] }[]>([]);
-  const [priceTypes, setPriceTypes] = useState<{ id: string; name: string }[]>([]);
+  const [reportKeys, setReportKeys] = useState<string[] | null>(() => startList(role?.report_keys, myReports));
+  const [priceIds, setPriceIds] = useState<string[] | null>(() => startList(role?.price_type_ids, myPrices));
+  // null = loading, "error" = couldn't load. The catalog's `choices`: every report the editor may
+  // hand out, whatever other rights a report also needs.
+  const [reportTabs, setReportTabs] = useState<ReportGroup[] | null | "error">(null);
+  const [priceTypes, setPriceTypes] = useState<{ id: string; name: string }[] | null | "error">(null);
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
-  useEffect(() => { api.get<any>("/reports/catalog").then((r) => setReportTabs(r?.tabs || [])).catch(() => setReportTabs([])); }, []);
-  useEffect(() => { api.get<any>("/pricing/types").then((r) => setPriceTypes(r?.items || [])).catch(() => setPriceTypes([])); }, []);
+  useEffect(() => { api.get<any>("/reports/catalog").then((r) => setReportTabs(r?.choices || r?.tabs || [])).catch(() => setReportTabs("error")); }, []);
+  useEffect(() => { api.get<any>("/pricing/types").then((r) => setPriceTypes(r?.items || [])).catch(() => setPriceTypes("error")); }, []);
   useEffect(() => { api.get<any>("/staff/locations").then((r) => setLocations(r.items || r || [])).catch(() => setLocations([])); }, []);
   useEffect(() => { api.get<any>("/staff/employees").then((r) => setPeople((r.items || r || []).map((e: any) => ({ id: e.id, name: e.name })))).catch(() => setPeople([])); }, []);
 
@@ -335,8 +388,18 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
   // (otherwise a permission added later looks granted here while the API refuses it).
   // A new role with no preset starts with nothing on: the server grants only what's sent.
   const explicit = !!role?.perms_explicit || (isNew && !preset);
-  const allowed = (code: string) => (explicit ? perms[code] === true : perms[code] !== false);
-  const toggle = (code: string) => setPerms((p) => ({ ...p, [code]: !(explicit ? p[code] === true : p[code] !== false) }));
+  // A right the role has no value for reads as what it follows, as on the server (role_allows):
+  // "Run marketing campaigns" shows On for a role that manages company settings.
+  const allowed = (code: string, seen: string[] = []): boolean => {
+    if (code in perms) return explicit ? perms[code] === true : perms[code] !== false;
+    if (!seen.includes(code)) {
+      const all = follows.all[code], any = follows.any[code];
+      if (all) return all.length > 0 && all.every((c) => allowed(c, [...seen, code]));
+      if (any) return any.some((c) => allowed(c, [...seen, code]));
+    }
+    return !explicit;
+  };
+  const toggle = (code: string) => { const on = allowed(code); setPerms((p) => ({ ...p, [code]: !on })); };
   const grantAll = (codes: { code: string }[], on: boolean) => setPerms((p) => { const n = { ...p }; codes.forEach((c) => { n[c.code] = on; }); return n; });
   // Three-way rights show once, as Yes / Needs approval / No in their group; their codes are not
   // also listed as switches (wherever the catalog files them).
@@ -365,13 +428,22 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
     if (!name.trim()) { setErr("Give the role a name"); return; }
     if (locScope !== "all" && locIds.length === 0) { setErr("Pick at least one location, or allow all locations"); return; }
     if (payrollScope === "selected" && payrollIds.length === 0) { setErr("Pick at least one person whose pay they can see, or choose another payroll option"); return; }
-    if (reportKeys && reportKeys.length === 0) { setErr("Pick at least one report, or allow all reports"); return; }
-    if (priceIds && priceIds.length === 0) { setErr("Pick at least one price level, or allow all price levels"); return; }
+    // Reports row hidden (the role can't view reports): its saved value goes back unchanged.
+    const seesReports = allowed("can_view_reports");
+    const reportsOut = seesReports ? reportKeys : (isNew ? myReports : (role?.report_keys ?? null));
+    // Only levels that still exist (a deleted one may linger on the role); kept as is if they didn't load.
+    const priceOut = priceIds === null || !Array.isArray(priceTypes) ? priceIds : priceIds.filter((id) => priceTypes.some((p) => p.id === id));
+    if (seesReports && reportsOut && reportsOut.length === 0 && hiddenReports === 0) { setErr("Pick at least one report, or allow all reports"); return; }
+    if (priceOut && priceOut.length === 0 && hiddenPrices === 0) { setErr("Pick at least one price level, or allow all price levels"); return; }
     const cap = maxPct.trim() === "" ? null : Number(maxPct);
     if (cap != null && !(cap >= 0 && cap <= 100)) { setErr("Max discount must be between 0 and 100%, or empty for the shop's default"); return; }
     setBusy(true); setErr(null);
+    // Rights shown through what they follow are saved as shown (not for a new role from a preset:
+    // the server fills those from the preset itself).
+    const followed = isNew && preset ? {} : Object.fromEntries(all.map((c) => c.code)
+      .filter((c) => !(c in perms) && (c in follows.all || c in follows.any)).map((c) => [c, allowed(c)]));
     const body: any = {
-      name: name.trim(), permissions: perms,
+      name: name.trim(), permissions: { ...perms, ...followed },
       contact_scope: contactScope, order_scope: orderScope,
       // Sent back as they are so saving never widens a role's reach (the API resets missing ones to "all").
       location_scope: locScope, location_ids: locScope === "all" ? [] : locIds,
@@ -381,7 +453,7 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
       payroll_scope: payrollScope, payroll_employee_ids: payrollScope === "selected" ? payrollIds : [],
       hidden_status_keys: hiddenStatuses, home_feed_sources: feedSources, home_route: homeRoute,
       max_discount_pct: cap,
-      report_keys: reportKeys, price_type_ids: priceIds,
+      report_keys: reportsOut, price_type_ids: priceOut,
     };
     if (isNew && preset) body.template = preset;
     try {
@@ -396,16 +468,6 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
     try { await api.del(`/settings/rbac/roles/${role.id}`); onSaved(); }
     catch (e: any) { setErr(e?.message || "Couldn't delete the role"); setBusy(false); }
   }
-
-  const Row = ({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) => (
-    <div className="flex items-start gap-3 py-3.5 border-t border-slate-100 first:border-0">
-      <div className="flex-1 min-w-0">
-        <div className="text-sm text-ink-primary">{title}</div>
-        {hint && <div className="text-xs text-ink-tertiary mb-2">{hint}</div>}
-        {children}
-      </div>
-    </div>
-  );
 
   return (
     <Drawer size="md" flush label={isNew ? "New role" : `Edit ${name}`} onClose={onClose}
@@ -519,7 +581,7 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
 
           {tab === "sees" && (
             <div>
-              <Row title="Work orders" hint="Assigned as technician or manager.">
+              <Row title="Work orders" hint="“Assigned to them” means they're the technician or the manager on it.">
                 <Choice value={orderScope} set={setOrderScope} options={[["all", "All work orders"], ["own", "Only work orders assigned to them"]]} />
               </Row>
               <Row title="Contacts">
@@ -572,45 +634,63 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
                 )}
               </Row>
               {allowed("can_view_reports") && (
-                <Row title="Reports" hint="Which reports they can open.">
+                <Row title="Reports" hint="Which reports they can open. Some reports also need their own right, like Payroll.">
                   <div role="group" aria-label="Reports">
-                    <Choice value={reportKeys === null ? "all" : "some"} set={(v) => setReportKeys(v === "all" ? null : (reportKeys ?? []))} options={[["all", "All reports"], ["some", "Only some"]]} />
-                    {reportKeys !== null && (
-                      <div className="mt-2 space-y-2">
-                        {reportTabs.map((t) => (
-                          <div key={t.name}>
-                            <div className="text-xs font-semibold text-ink-tertiary mb-1">{t.name === "Work Orders" ? "Work orders" : laborText(t.name)}</div>
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-1">
-                              {t.reports.map((r) => (
-                                <label key={r.key} className="inline-flex items-center gap-2 text-xs text-ink-primary cursor-pointer">
-                                  <input type="checkbox" className="accent-primary" checked={reportKeys.includes(r.key)}
-                                    onChange={() => setReportKeys((s) => { const cur = s ?? []; return cur.includes(r.key) ? cur.filter((k) => k !== r.key) : [...cur, r.key]; })} />
-                                  {laborText(r.title)}
-                                </label>
-                              ))}
-                            </div>
+                    {reportTabs === null && <div className="text-xs text-ink-tertiary">Loading reports…</div>}
+                    {reportTabs === "error" && <div className="text-xs text-rose-600">Couldn't load the reports. Close and open the role again.</div>}
+                    {Array.isArray(reportTabs) && (<>
+                      {myReports === null && (
+                        <Choice value={reportKeys === null ? "all" : "some"} set={(v) => setReportKeys(v === "all" ? null : (reportKeys ?? []))} options={[["all", "All reports"], ["some", "Only some"]]} />
+                      )}
+                      {reportKeys !== null && (
+                        <div className={myReports === null ? "mt-2" : ""}>
+                          <div className="text-xs text-ink-tertiary mb-2">Tick the reports they can open.</div>
+                          <div className="space-y-3">
+                            {reportTabs.map((t) => {
+                              const gid = `role-reports-${t.name.replace(/\W+/g, "-").toLowerCase()}`;
+                              const keys = t.reports.map((r) => r.key);
+                              return (
+                                <div key={t.name} role="group" aria-labelledby={gid}>
+                                  <div className="flex items-center gap-2 mb-1.5">
+                                    <span id={gid} className="text-xs font-semibold text-ink-tertiary">{laborText(t.name)}</span>
+                                    <button type="button" onClick={() => setReportKeys((cur) => [...(cur ?? []).filter((k) => !keys.includes(k)), ...keys])} className="text-xs text-primary hover:underline">All</button>
+                                    <button type="button" onClick={() => setReportKeys((cur) => (cur ?? []).filter((k) => !keys.includes(k)))} className="text-xs text-primary hover:underline">None</button>
+                                  </div>
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {t.reports.map((r) => (
+                                      <Chip key={r.key} on={reportKeys.includes(r.key)} onClick={() => setReportKeys((cur) => toggleIn(cur ?? [], r.key))}>{laborText(r.title)}</Chip>
+                                    ))}
+                                  </div>
+                                </div>
+                              );
+                            })}
                           </div>
-                        ))}
-                      </div>
-                    )}
+                        </div>
+                      )}
+                      {hiddenReports !== 0 && <div className="text-xs text-ink-tertiary mt-2">{alsoAllowed(hiddenReports, "reports")}</div>}
+                    </>)}
                   </div>
                 </Row>
               )}
-              <Row title="Prices" hint={priceTypes.length === 0 ? "No price levels yet. Add them in Settings, Prices and discounts." : "Which price levels they can see and use on work orders, sales and invoices."}>
-                {priceTypes.length > 0 && (
-                  <div role="group" aria-label="Prices">
-                    <Choice value={priceIds === null ? "all" : "some"} set={(v) => setPriceIds(v === "all" ? null : (priceIds ?? []))} options={[["all", "All price levels"], ["some", "Only some"]]} />
+              <Row title="Price levels" titleId="role-price-levels" hint={Array.isArray(priceTypes) && priceTypes.length === 0 && hiddenPrices === 0 ? "No price levels yet. Add them in Settings › Pricing." : "Price levels they can see and give to customers."}>
+                {priceTypes === null && <div className="text-xs text-ink-tertiary">Loading price levels…</div>}
+                {priceTypes === "error" && <div className="text-xs text-rose-600">Couldn't load the price levels. Close and open the role again.</div>}
+                {Array.isArray(priceTypes) && (priceTypes.length > 0 || hiddenPrices !== 0) && (
+                  <div role="group" aria-labelledby="role-price-levels">
+                    {myPrices === null && (
+                      <Choice value={priceIds === null ? "all" : "some"} set={(v) => setPriceIds(v === "all" ? null : (priceIds ?? []))} options={[["all", "All price levels"], ["some", "Only some"]]} />
+                    )}
                     {priceIds !== null && (
-                      <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-1">
-                        {priceTypes.map((p) => (
-                          <label key={p.id} className="inline-flex items-center gap-2 text-xs text-ink-primary cursor-pointer">
-                            <input type="checkbox" className="accent-primary" checked={priceIds.includes(p.id)}
-                              onChange={() => setPriceIds((s) => { const cur = s ?? []; return cur.includes(p.id) ? cur.filter((k) => k !== p.id) : [...cur, p.id]; })} />
-                            {p.name}
-                          </label>
-                        ))}
+                      <div className={myPrices === null ? "mt-2" : ""}>
+                        <div className="text-xs text-ink-tertiary mb-2">Tick the price levels they can use.</div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {priceTypes.map((p) => (
+                            <Chip key={p.id} on={priceIds.includes(p.id)} onClick={() => setPriceIds((cur) => toggleIn(cur ?? [], p.id))}>{p.name}</Chip>
+                          ))}
+                        </div>
                       </div>
                     )}
+                    {hiddenPrices !== 0 && <div className="text-xs text-ink-tertiary mt-2">{alsoAllowed(hiddenPrices, "price levels")}</div>}
                   </div>
                 )}
               </Row>

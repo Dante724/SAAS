@@ -284,11 +284,15 @@ async def convert_lead(db: AsyncSession, org_id: str, lead: Lead, *, actor: Opti
         raise HTTPException(409, "Add a location before converting inquiries")
     # CLI-02: never onto someone who has left
     assignee = await active_employee_id(db, org_id, lead.manager_id) or (actor.id if actor else None)
+    # An employee who sees only their own work orders stays on the one they convert (creator_rule).
+    # A customer's own self check-in has no employee creator (SystemActor, id None): unchanged.
+    from backend.services.creator_rule import creator_on_new_order
+    assignee, manager = await creator_on_new_order(db, actor, assignee, None)
     order = Order(org_id=org_id, location_id=location_id, client_id=client.id, device_id=device_id,
                   order_number=await next_number(db, org_id, "order"),
                   status=await initial_job_status(db, org_id, is_estimate=is_estimate), is_estimate=is_estimate,
                   complaint=lead.inquiry or f"Inquiry from {lead.name}",
-                  assigned_to_id=assignee)
+                  assigned_to_id=assignee, manager_id=manager)
     # the job keeps the inquiry's own source; with none, it takes the client's (db/marketing_carry)
     mk.carry(lead, order)
     await stamp_new_job(db, order)

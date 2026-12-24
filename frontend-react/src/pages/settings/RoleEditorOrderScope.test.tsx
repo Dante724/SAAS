@@ -28,7 +28,7 @@ describe("Role editor work order scope", () => {
     render(<RoleEditor role={role} catalog={{}} statuses={[]} onClose={() => {}} onSaved={() => {}} />);
     await u.click(screen.getByRole("button", { name: "What they see" }));
     expect(screen.getByRole("button", { name: "All work orders" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByText("Assigned as technician or manager.")).toBeInTheDocument();
+    expect(screen.getByText("“Assigned to them” means they're the technician or the manager on it.")).toBeInTheDocument();
     expect(screen.queryByText(/jobs/i)).not.toBeInTheDocument();
     await u.click(screen.getByRole("button", { name: "Only work orders assigned to them" }));
     await u.click(screen.getByRole("button", { name: "Save" }));

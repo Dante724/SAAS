@@ -870,6 +870,13 @@ async def remove_my_photo(current: Employee = Depends(get_current_employee),
         await db.commit()
 
 
+async def _my_lists(db, current) -> dict:
+    from backend.services.role_limits import allowed_price_type_ids, allowed_report_keys
+    reports, prices = await allowed_report_keys(db, current), await allowed_price_type_ids(db, current)
+    return {"report_keys": None if reports is None else sorted(reports),
+            "price_type_ids": None if prices is None else sorted(prices)}
+
+
 @router.get("/me")
 async def me(current: Employee = Depends(get_current_employee),
              db: AsyncSession = Depends(get_db)):
@@ -930,6 +937,9 @@ async def me(current: Employee = Depends(get_current_employee),
         "is_shop_owner": shop_owner,
         "home_route": home_route,
         "permissions": permissions,
+        # rp01: the reports and price levels the person's role is limited to (null = all of them),
+        # so the role editor offers only what they can hand out
+        **(await _my_lists(db, current)),
         # build 144cb: account-security surface for the UI (verify banner, 2FA badge)
         "email_verified": bool(current.email_verified),
         "has_photo": bool(current.avatar_blob_id),   # ph01: their own photo in the person circles

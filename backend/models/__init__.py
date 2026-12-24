@@ -382,8 +382,10 @@ class Role(OrgScoped, Base):
     hidden_status_keys: Mapped[Optional[dict]] = mapped_column(JSON)  # list of OrderStatus.key
     # rp01 (Orderry: a tick per report, and "Access to prices"): the reports and the price levels
     # (PriceType ids) this role may use. NULL = all of them, which is every role made before.
-    report_keys: Mapped[Optional[list]] = mapped_column(JSON)
-    price_type_ids: Mapped[Optional[list]] = mapped_column(JSON)
+    # none_as_null: None is SQL NULL (no limit), never the JSON value null, so "IS NULL" and a
+    # Python None always agree.
+    report_keys: Mapped[Optional[list]] = mapped_column(JSON(none_as_null=True))
+    price_type_ids: Mapped[Optional[list]] = mapped_column(JSON(none_as_null=True))
     home_feed_sources: Mapped[Optional[dict]] = mapped_column(JSON)   # list of feed signal keys this role sees on Home (null/empty = all)
     home_route: Mapped[Optional[str]] = mapped_column(String(40))     # landing page for this role (e.g. "/my-work"); null = Home ("/")
     permissions: Mapped[Optional[dict]] = mapped_column(JSON, default=dict)
