@@ -61,7 +61,7 @@ function SaveBar({ dirty, busy, onSave, onDiscard }: { dirty: boolean; busy: boo
 const pct = (markup: number) => (100 + markup === 0 ? 0 : (markup / (100 + markup)) * 100);
 
 export function PricingPage({ types, currency, onAdd, onEdit, onDelete, tiers }: {
-  types: any[] | null | undefined; currency: string; onAdd: () => void; onEdit: (t: any) => void; onDelete: (t: any) => void; tiers: ReactNode;
+  types: any[] | null | undefined; currency: string; onAdd?: () => void; onEdit: (t: any) => void; onDelete: (t: any) => void; tiers: ReactNode;
 }) {
   const [d, setD] = useState<any>(null);
   const [orig, setOrig] = useState<string>("");
@@ -111,7 +111,7 @@ export function PricingPage({ types, currency, onAdd, onEdit, onDelete, tiers }:
       {msg && <div className={`text-xs ${msg === "Saved" ? "text-emerald-700" : "text-rose-600"}`}>{msg}</div>}
 
       <Card title="Price levels" hint="Each level adds a markup on cost. Use them for retail, trade, insurance customers…"
-        actions={<button onClick={onAdd} className={addBtn}><M n="add" c="text-sm" />Add level</button>}>
+        actions={onAdd ? <button onClick={onAdd} className={addBtn}><M n="add" c="text-sm" />Add level</button> : undefined}>
         {types == null ? <div className="text-xs text-ink-tertiary">Loading…</div> : list.length === 0 ? (
           <div className="rounded-xl border border-dashed border-slate-300 p-5 text-center text-xs text-ink-tertiary">No price levels yet. Parts sell at the price you set on each one.</div>
         ) : (

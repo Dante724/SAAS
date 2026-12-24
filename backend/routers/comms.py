@@ -480,7 +480,7 @@ async def list_campaigns(
 async def create_campaign(
     data: CampaignIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_manage_settings")),
+    current: Employee = Depends(require_perm("can_manage_campaigns")),
 ):
     if data.channel not in ("sms", "email"):
         from fastapi import HTTPException
@@ -493,8 +493,11 @@ async def create_campaign(
     return _ser_campaign(c)
 
 
-async def _segment_clients(db, org_id, segment):
-    q = select(Client).where(Client.org_id == org_id)
+async def _segment_clients(db, org_id, segment, scope=None):
+    """The campaign's customers. `scope`: the sender's record scope (scoping.scope_for). A role
+    that sees only its own contacts sends only to them (contacts have no location to limit by)."""
+    from backend.services.scoping import client_conds
+    q = select(Client).where(Client.org_id == org_id, *(client_conds(scope) if scope is not None else []))
     if segment == "loyalty":
         q = q.where(Client.loyalty_tier.in_(("silver", "gold")))
     rows = (await db.execute(q)).scalars().all()
@@ -506,7 +509,7 @@ async def _segment_clients(db, org_id, segment):
 async def send_campaign(
     campaign_id: str,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_manage_settings")),
+    current: Employee = Depends(require_perm("can_manage_campaigns")),
 ):
     """Send to the segment over the configured channel. Delivery depends on a
     real SMS/email gateway; under the simulated adapter recipients are counted
@@ -519,7 +522,8 @@ async def send_campaign(
     if c.status == "sent":
         raise HTTPException(400, "Campaign already sent")
 
-    clients = await _segment_clients(db, current.org_id, c.segment)
+    from backend.services.scoping import scope_for
+    clients = await _segment_clients(db, current.org_id, c.segment, await scope_for(db, current))
     consent_field = "consent_email" if c.channel == "email" else "consent_phone"
     contact_field = "email" if c.channel == "email" else "phone"
     recipients = [cl for cl in clients

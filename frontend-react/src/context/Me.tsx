@@ -24,6 +24,8 @@ export type Me = {
   // keeps saying only what this person may do outright.
   levels?: { sale_discount?: "allow" | "approval" | "deny"; sale_price?: "allow" | "approval" | "deny" };
   location_id?: string | null;
+  // rp01: the reports and price levels this person's role is limited to (null = all of them)
+  report_keys?: string[] | null; price_type_ids?: string[] | null;
   support?: { email?: string; url?: string };
   card_readers?: boolean;   // card readers switched on for this server (off by default)
   billing?: Billing | null;

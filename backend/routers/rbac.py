@@ -18,12 +18,17 @@ from backend.services.auth import get_current_employee, has_perm, require_perm
 from backend.services.owned import require_unique_name
 from backend.services.permissions import (
     CATALOG,
+    EDIT_FOLLOWS,
+    FOLLOWS,
+    LATER_FOLLOWS,
     LEVEL_LABELS,
     LEVELS,
     LIMITS,
     ROLE_READERS,
     STORED_CODES,
     TEMPLATES,
+    VIEW_FOLLOWS,
+    effective_permissions,
     make_explicit,
     new_role_permissions,
     permission_errors,
@@ -43,13 +48,23 @@ async def permission_catalog(current: Employee = Depends(get_current_employee)):
             # al1a1: three-way rights and numeric limits, for the role editor's later controls
             "levels": {k: {"codes": list(v), "group": LEVEL_LABELS[k][0], "label": LEVEL_LABELS[k][1]}
                        for k, v in LEVELS.items()},
-            "limits": LIMITS}
+            "limits": LIMITS,
+            # A right a role has no value for yet reads as the rights it follows (role_allows), so the
+            # role editor shows what the role really can do: "all" = on when every one of them is on,
+            # "any" = on when one of them is.
+            "follows": {"all": {c: list(v) for c, v in (FOLLOWS | LATER_FOLLOWS).items()},
+                        "any": {c: list(v) for c, v in (VIEW_FOLLOWS | EDIT_FOLLOWS).items()}}}
 
 
-def _ser_role(r: Role) -> dict:
+def _ser_role(r: Role, price_ids: Optional[set] = None) -> dict:
+    """`price_ids`: the shop's price levels; a deleted one still on the role is left out (rp01)."""
     return {"id": r.id, "name": r.name, "permissions": r.permissions or {},
             # explicit roles are allow-lists: a code they don't list is OFF (see role_allows)
             "perms_explicit": bool(getattr(r, "perms_explicit", False)),
+            # {code: bool} for every catalogue code, exactly as role_allows decides it (legacy deny-wins,
+            # always-opt-in codes, rights that follow others). The role card and editor show this, so
+            # they never count a right the server refuses, and saving the editor unchanged changes nothing.
+            "effective": effective_permissions(r),
             "location_scope": getattr(r, "location_scope", "all"),
             "location_ids": json.loads(getattr(r, "location_ids", None) or "[]"),
             "contact_scope": getattr(r, "contact_scope", "all"),
@@ -63,6 +78,9 @@ def _ser_role(r: Role) -> dict:
             "hidden_status_keys": getattr(r, "hidden_status_keys", None) or [],
             "home_feed_sources": getattr(r, "home_feed_sources", None) or [],
             "home_route": getattr(r, "home_route", None) or "",
+            # rp01: null = every report / every price level
+            "report_keys": _known(_nullable_list(getattr(r, "report_keys", None)), _report_keys()),
+            "price_type_ids": _known(_nullable_list(getattr(r, "price_type_ids", None)), price_ids),
             "max_discount_pct": (float(r.max_discount_pct) if getattr(r, "max_discount_pct", None) is not None
                                  else None)}
 
@@ -72,7 +90,8 @@ async def list_roles(db: AsyncSession = Depends(get_db),
                      current: Employee = Depends(get_current_employee)):
     await assert_can_read_roles(db, current)
     rows = (await db.execute(select(Role).where(Role.org_id == current.org_id))).scalars().all()
-    return {"items": [_ser_role(r) for r in rows]}
+    price_ids = await _org_price_ids(db, current.org_id)
+    return {"items": [_ser_role(r, price_ids) for r in rows]}
 
 
 async def assert_can_read_roles(db: AsyncSession, current: Employee) -> None:
@@ -101,12 +120,14 @@ class RoleIn(BaseModel):
     home_feed_sources: list[str] = []    # Home-feed signals this role sees ([] = all)
     home_route: Optional[str] = None      # landing page for this role ("" / None = Home)
     max_discount_pct: Optional[float] = Field(None, ge=0, le=100)  # al1a1: None = the shop's approval limit
+    report_keys: Optional[list[str]] = None      # rp01: the reports this role may open (None = all)
+    price_type_ids: Optional[list[str]] = None   # rp01: the price levels this role may use (None = all)
 
 
 _SCOPE_FIELDS = ("location_scope", "location_ids", "contact_scope", "order_scope", "warehouse_scope",
                  "warehouse_ids", "account_ids", "payroll_visibility_days", "hidden_status_keys",
                  "home_feed_sources", "home_route", "payroll_scope", "payroll_employee_ids",
-                 "max_discount_pct")
+                 "max_discount_pct", "report_keys", "price_type_ids")
 
 
 def _apply_scope(r: Role, data: "RoleIn") -> None:
@@ -131,6 +152,100 @@ def _apply_scope(r: Role, data: "RoleIn") -> None:
     if cap is not None and not (0 <= cap <= 100):
         raise HTTPException(422, "Max discount must be between 0 and 100%")
     r.max_discount_pct = cap
+    r.report_keys = data.report_keys
+    r.price_type_ids = data.price_type_ids
+
+
+def _nullable_list(v) -> Optional[list]:
+    """None stays None (no limit); anything else is the id list."""
+    return None if v is None else _id_list(v)
+
+
+def _report_keys() -> list:
+    from backend.routers.reports import catalog_keys
+    return catalog_keys()
+
+
+async def _org_price_ids(db: AsyncSession, org_id: str, active_only: bool = False) -> set:
+    from backend.models import PriceType
+    q = select(PriceType.id).where(PriceType.org_id == org_id)
+    if active_only:
+        q = q.where(PriceType.active == True)  # noqa: E712
+    return set((await db.execute(q)).scalars().all())
+
+
+def _known(ids: Optional[list], known) -> Optional[list]:
+    """A saved list without entries that no longer exist (a report taken off the list, a deleted
+    price level). None stays None; `known` None = not checked."""
+    if ids is None or known is None:
+        return ids
+    return [i for i in ids if i in known]
+
+
+async def _check_lists(db: AsyncSession, org_id: str, data: "RoleIn", role: Optional[Role] = None) -> "RoleIn":
+    """rp01: report keys must be on the Reports list, price levels this shop's. An entry the role
+    already had that no longer exists (a report since removed, a deleted price level) is dropped
+    quietly, so an old role still saves; only a newly added unknown one is refused."""
+    update = {}
+    for field, known, what in (("report_keys", set(_report_keys()), "report"),
+                               ("price_type_ids", await _org_price_ids(db, org_id), "price level")):
+        sent = getattr(data, field)
+        if sent is None:
+            continue
+        ids = list(dict.fromkeys(i for i in sent if i))
+        had = set(_id_list(getattr(role, field, None))) if role is not None else set()
+        unknown = [i for i in ids if i not in known and i not in had]
+        if unknown:
+            raise HTTPException(422, ("Unknown report: " + ", ".join(sorted(unknown))) if field == "report_keys"
+                                else f"One of the selected {what}s doesn't exist")
+        update[field] = [i for i in ids if i in known]
+    return data.model_copy(update=update) if update else data
+
+
+def _require_some(data: "RoleIn") -> None:
+    """An empty list would be "none at all": refused, like a location-limited role with no locations."""
+    if data.report_keys is not None and not data.report_keys:
+        raise HTTPException(422, "Pick at least one report, or allow all reports")
+    if data.price_type_ids is not None and not data.price_type_ids:
+        raise HTTPException(422, "Pick at least one price level, or allow all price levels")
+
+
+async def _keep_hidden_entries(db: AsyncSession, editor: Optional[Role], role: Optional[Role],
+                               data: "RoleIn") -> "RoleIn":
+    """rp01: an editor limited to some reports or price levels hands out only what's on their own
+    list. They can't widen a role to "all", can't add what they don't have, and can't take away
+    what they can't see: entries the role already has outside the editor's list are kept (the role
+    editor doesn't show them). A role that had all of them keeps all of them when the editor leaves
+    every one of theirs ticked."""
+    if editor is None:
+        return data
+    update = {}
+    for field, what in (("report_keys", "reports"), ("price_type_ids", "price levels")):
+        mine_raw = getattr(editor, field, None)
+        if mine_raw is None:
+            continue
+        mine = set(_id_list(mine_raw))
+        theirs = getattr(data, field, None)
+        refused = HTTPException(403, f"You can't give a role {what} you don't have")
+        if role is None:
+            if theirs is None or not set(theirs) <= mine:
+                raise refused
+            continue
+        before = getattr(role, field, None)
+        if theirs is None:
+            if before is None:
+                continue                   # unchanged: it had all of them and keeps them
+            raise refused
+        everything = (_report_keys() if field == "report_keys"
+                      else sorted(await _org_price_ids(db, role.org_id, active_only=True))) if before is None else None
+        hidden = [i for i in (everything if before is None else _id_list(before)) if i not in mine]
+        if set(theirs) - mine - set(hidden):
+            raise refused
+        merged = list(dict.fromkeys([*theirs, *hidden]))
+        if before is None and set(everything) <= set(merged):
+            merged = None
+        update[field] = merged
+    return data.model_copy(update=update) if update else data
 
 
 async def _check_locations(db: AsyncSession, org_id: str, data: "RoleIn") -> "RoleIn":
@@ -179,7 +294,8 @@ async def _editor_role(db: AsyncSession, current: Employee) -> Optional[Role]:
 PAYROLL_ACCESS = ("can_view_payroll", "can_manage_payroll")
 
 
-def _assert_scope_not_wider(editor: Role, data: "RoleIn", *, grants_payroll: bool = True) -> None:
+def _assert_scope_not_wider(editor: Role, data: "RoleIn", *, grants_payroll: bool = True,
+                            lists: bool = True) -> None:
     """`grants_payroll`: whether the role being given out can see anyone's payroll at all. A role
     without payroll rights has nothing for its payroll scope to widen, so it isn't compared."""
     fields = ["order_scope", "contact_scope", "warehouse_scope", "location_scope"]
@@ -212,6 +328,17 @@ def _assert_scope_not_wider(editor: Role, data: "RoleIn", *, grants_payroll: boo
     if (getattr(editor, "warehouse_scope", None) or "all") != "all":
         if not set(_id_list(getattr(data, "warehouse_ids", None))) <= set(_id_list(editor.warehouse_ids)):
             raise HTTPException(403, "You can't give a role warehouses you don't have")
+    # rp01: reports and price levels: a limited editor hands out only what's on their own list.
+    # Editing a role checks them in _keep_hidden_entries instead (which also keeps the entries the
+    # editor can't see), so guard_role_change passes lists=False.
+    if lists:
+        for field, what in (("report_keys", "reports"), ("price_type_ids", "price levels")):
+            mine = getattr(editor, field, None)
+            if mine is None:
+                continue
+            theirs = getattr(data, field, None)
+            if theirs is None or not set(_id_list(theirs)) <= set(_id_list(mine)):
+                raise HTTPException(403, f"You can't give a role {what} you don't have")
     # Hidden statuses: whatever the editor can't see stays hidden for the role they give out.
     missing = set(_id_list(getattr(editor, "hidden_status_keys", None))) - set(
         _id_list(getattr(data, "hidden_status_keys", None)))
@@ -250,8 +377,18 @@ async def guard_role_change(db: AsyncSession, current: Employee, role: Optional[
         beyond = sorted(added - held)
         if beyond:
             raise HTTPException(403, f"You can't grant permissions you don't have: {', '.join(beyond)}")
+        # A right the role has no value for follows others (role_allows: LATER_FOLLOWS and the
+        # like), so turning those on could hand it out without it being sent ("Run marketing
+        # campaigns" follows "Manage company settings"). Compare what the role can really do: a
+        # right it gains that way and the editor doesn't have is saved as off.
+        from types import SimpleNamespace
+        after = SimpleNamespace(permissions=new_perms, perms_explicit=True)
+        for c in sorted(STORED_CODES - before - held):
+            if c not in new_perms and role_allows(after, c):
+                new_perms[c] = False
     if data is not None:
-        _assert_scope_not_wider(editor, data, grants_payroll=any(new_perms.get(c) for c in PAYROLL_ACCESS))
+        _assert_scope_not_wider(editor, data, grants_payroll=any(new_perms.get(c) for c in PAYROLL_ACCESS),
+                                lists=False)
         _assert_cap_not_wider(editor, data, role)
     return new_perms
 
@@ -278,6 +415,9 @@ async def create_role(data: RoleIn, db: AsyncSession = Depends(get_db),
         raise HTTPException(422, f"Unknown template. Valid: {list(TEMPLATES)}")
     await require_unique_name(db, Role, current.org_id, data.name, "role")
     data = await _check_locations(db, current.org_id, data)
+    data = await _check_lists(db, current.org_id, data)
+    data = await _keep_hidden_entries(db, await _editor_role(db, current), None, data)
+    _require_some(data)
     perms = new_role_permissions(data.template, data.permissions)
     perms = await guard_role_change(db, current, None, perms, data)
     r = Role(org_id=current.org_id, name=data.name, permissions=perms, perms_explicit=True,
@@ -290,7 +430,7 @@ async def create_role(data: RoleIn, db: AsyncSession = Depends(get_db),
                        entity_type="role", entity_id=r.id, diff={"name": r.name, "permissions": perms})
     await db.commit()
     await db.refresh(r)
-    return _ser_role(r)
+    return _ser_role(r, await _org_price_ids(db, current.org_id))
 
 
 @router.put("/roles/{role_id}")
@@ -304,11 +444,15 @@ async def update_role(role_id: str, data: RoleIn, db: AsyncSession = Depends(get
     await require_unique_name(db, Role, current.org_id, data.name, "role", exclude_id=r.id, current_name=r.name)
     # A field the client didn't send keeps its current value. Defaulting it to "all" would quietly
     # widen a restricted role (the old role editor never sent location or account limits).
-    current_vals = _ser_role(r)
+    current_vals = _ser_role(r, await _org_price_ids(db, current.org_id))
     missing = {k: current_vals[k] for k in _SCOPE_FIELDS if k not in data.model_fields_set}
     if missing:
         data = RoleIn(**{**data.model_dump(), **missing})
     data = await _check_locations(db, current.org_id, data)
+    data = await _check_lists(db, current.org_id, data, r)
+    if r.id != getattr(current, "role_id", None):      # own role: refused below (guard_role_change)
+        data = await _keep_hidden_entries(db, await _editor_role(db, current), r, data)
+    _require_some(data)
     # Codes the editor didn't send keep their current value (the role is an explicit allow-list).
     make_explicit(r)
     merged = {**(r.permissions or {}), **{k: bool(v) for k, v in data.permissions.items()}}
@@ -324,7 +468,7 @@ async def update_role(role_id: str, data: RoleIn, db: AsyncSession = Depends(get
     await db.commit()
     from backend.core.cost_redaction import invalidate_role
     invalidate_role(r.id)
-    return _ser_role(r)
+    return _ser_role(r, await _org_price_ids(db, current.org_id))
 
 
 @router.delete("/roles/{role_id}")

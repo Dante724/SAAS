@@ -20,12 +20,15 @@ from backend.models import (
     OrderStatus,
 )
 from backend.services.auth import record_scope, require_perm
+from backend.services.role_limits import report_allowed
 from backend.services.money import q2
 from backend.services.revenue import line_net
 from backend.services.dates import day_start_utc, now_utc, shop_tzname, today_in, utc_to_wall
 
 router = APIRouter(prefix="/api/analytics", tags=["analytics"],
-                   dependencies=[Depends(record_scope)])   # role record scope on {order_id}/{client_id}
+                   dependencies=[Depends(record_scope),    # role record scope on {order_id}/{client_id}
+                                 # rp01: Reports › Business & analytics has its own key on a role's list
+                                 Depends(report_allowed("business_analytics"))])
 
 
 async def _shop_window(db, org_id: str, days: int, location_id: Optional[str] = None):

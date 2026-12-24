@@ -1491,6 +1491,8 @@ async def my_work(
                Order.archived == False, Order.closed_at.is_(None))         # noqa: E712
     by_line = select(OrderLine.order_id.label("order_id")).join(Order, Order.id == OrderLine.order_id).where(
         OrderLine.technician_id == current.id, service, *is_open)
+    # On purpose the technician only, not the record scope's technician-or-manager
+    # (scoping.own_order_cond): "My work" is the bench work they clock time against.
     by_assignee = select(Order.id.label("order_id")).where(Order.assigned_to_id == current.id, *is_open)
     all_mine = union(by_line, by_assignee).subquery()   # UNION: a job matched both ways counts once
     orders_total = (await db.execute(select(func.count()).select_from(all_mine))).scalar() or 0

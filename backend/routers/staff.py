@@ -251,6 +251,9 @@ class _ScopeView:
         self.warehouse_ids = _id_list(getattr(role, "warehouse_ids", None))
         self.account_ids = _id_list(getattr(role, "account_ids", None))      # [] = every cashbox
         self.hidden_status_keys = _id_list(getattr(role, "hidden_status_keys", None))
+        # rp01: None = every report / price level (and no role reads as unlimited, the safe way)
+        self.report_keys = getattr(role, "report_keys", None) if role is not None else None
+        self.price_type_ids = getattr(role, "price_type_ids", None) if role is not None else None
 
 
 async def _is_owner(db: AsyncSession, emp: Employee) -> bool:
@@ -805,6 +808,8 @@ async def create_location(
     from backend.services import billing
     if data.active is not False:
         await billing.assert_can_add(db, current.org_id, "locations")
+    from backend.services.role_limits import guard_price_type_change
+    data.price_type_id = await guard_price_type_change(db, current, None, data.price_type_id)   # rp01
     ln = Location(org_id=current.org_id, name=data.name.strip(),
                   address=data.address, phone=data.phone,
                   timezone=data.timezone or "UTC",
@@ -840,6 +845,10 @@ async def update_location(
     reactivating = changes.get("active") and not ln.active
     if reactivating:
         await billing.assert_can_add(db, current.org_id, "locations")
+    if "price_type_id" in changes:   # rp01: only a level the caller may use; a hidden one is kept
+        from backend.services.role_limits import guard_price_type_change
+        changes["price_type_id"] = await guard_price_type_change(db, current, ln.price_type_id,
+                                                                 changes["price_type_id"])
     for k, v in changes.items():
         setattr(ln, k, v)
     await db.commit()
