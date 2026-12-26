@@ -54,10 +54,10 @@ export default function DataTable<T>({
   const showChooser = !!(allColumns && hidden && onToggleColumn);
 
   return (
-    <div className={`overflow-x-auto ${className}`}>
+    <div className={`overflow-x-auto relative ${className}`}>
       {before}
       {showChooser && (
-        <div className="flex justify-end px-2 pb-1">
+        <div className="absolute right-2 top-1 z-10">
           <ColumnChooser allColumns={allColumns} hidden={hidden} onToggle={onToggleColumn} />
         </div>
       )}

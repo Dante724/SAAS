@@ -392,19 +392,22 @@ export default function WorkOrdersHub() {
           </div>
         </div>
 
-        {/* Bulk action bar — fixed bottom overlay so table does not shift */}
+        {/* Bulk action bar — premium fixed bottom pill */}
         {sel.size > 0 && (
-          <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 bg-white border border-slate-200/80 rounded-xl px-4 py-2 flex items-center gap-2 text-xs font-medium shadow-[0_8px_30px_rgba(0,0,0,0.12)] backdrop-blur-sm animate-menu-in">
-            <span className="text-ink-primary font-semibold">{sel.size} selected</span>
+          <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 bg-raised border border-slate-200/80 rounded-full pl-4 pr-2 py-2 flex items-center gap-3 text-xs font-medium shadow-clay-card animate-menu-in">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="bg-primary/15 text-primary font-bold px-2 py-0.5 rounded-full tabular-nums">{sel.size}</span>
+              <span className="text-ink-secondary">selected</span>
+            </span>
             <div className="h-4 w-px bg-slate-200" />
-            <span className="text-ink-secondary">Status:</span>
-            <select disabled={busy} onChange={(e) => { bulkStatus(e.target.value); e.target.value = ""; }} className="bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-ink-primary text-xs focus:outline-none focus:ring-1 focus:ring-primary/30">
+            <span className="text-ink-secondary text-[11px]">Status:</span>
+            <select disabled={busy} onChange={(e) => { bulkStatus(e.target.value); e.target.value = ""; }} className="bg-white border border-slate-200 rounded-lg px-2 py-1 text-ink-primary text-xs focus:outline-none focus:ring-1 focus:ring-primary/40">
               <option value="">Choose...</option>
               {statuses.map((s) => <option key={s.id} value={s.key || norm(s.name)}>{s.name}</option>)}
             </select>
             <div className="h-4 w-px bg-slate-200" />
-            <Gate perm="can_delete_orders"><Gate perm="can_delete_tickets"><button disabled={busy} onClick={bulkArchive} className="px-2.5 py-1 rounded-lg border border-slate-200 text-ink-secondary hover:bg-slate-50 flex items-center gap-1"><M n="archive" c="text-[13px]" />Archive</button></Gate></Gate>
-            <button onClick={() => setSel(new Set())} className="ml-auto p-1 rounded-md text-ink-tertiary hover:text-ink-secondary hover:bg-slate-100"><M n="close" c="text-sm" /></button>
+            <Gate perm="can_delete_orders"><Gate perm="can_delete_tickets"><button disabled={busy} onClick={bulkArchive} className="px-2.5 py-1 rounded-lg text-ink-secondary hover:text-ink-primary hover:bg-slate-100 flex items-center gap-1 transition-colors" title="Archive selected"><M n="archive" c="text-[13px]" /><span className="hidden sm:inline">Archive</span></button></Gate></Gate>
+            <button onClick={() => setSel(new Set())} className="p-1.5 rounded-full text-ink-tertiary hover:text-ink-primary hover:bg-slate-100 transition-colors" title="Clear selection"><M n="close" c="text-sm" /></button>
           </div>
         )}
 
