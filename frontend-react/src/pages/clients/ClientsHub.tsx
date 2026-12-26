@@ -23,7 +23,7 @@ import { hueText, tint } from "../../lib/tint";
 import { clickableRow } from "../../lib/clickable";
 import ImportDrawer from "../../components/ImportDrawer";
 import { buttonClass } from "../../components/Button";
-import { theadRowClass } from "../../components/Table";
+import { theadRowClass, SortHeader, useClientSort } from "../../components/Table";
 import LockNote from "../../components/LockNote";
 import { needsPermission, needsPermissions, needsPermissionShort } from "../../components/permissionText";
 import RecentlyDeletedDrawer from "./RecentlyDeletedDrawer";
@@ -149,9 +149,17 @@ export default function ClientsHub() {
   const PAGE_SIZE = 50;
   const [listPage, setListPage] = useState(1);
   useEffect(() => { setListPage(1); }, [tab, q]);
-  const pageC = cRows;
+  const { sort: cSort, onSort: cOnSort, sorted: cSorted } = useClientSort<Client>();
+  const cGetter = (c: Client, f: string): unknown => {
+    switch (f) { case "name": return c.name; case "phone": return c.phone; case "email": return c.email; case "tier": return c.loyalty_tier; case "balance": return c.balance; case "assets": return c.devices?.length ?? 0; case "orders": return c.order_count; default: return null; }
+  };
+  const pageC = cSorted(cRows, cGetter);
+  const { sort: sSort, onSort: sOnSort, sorted: sSorted } = useClientSort<Supplier>();
+  const sGetter = (s: Supplier, f: string): unknown => {
+    switch (f) { case "name": return s.name; case "contact": return s.contact_name; case "phone": return s.phone; case "email": return s.email; case "lead_days": return s.lead_days; case "balance": return s.balance; default: return null; }
+  };
   const sPages = Math.max(1, Math.ceil(sRows.length / PAGE_SIZE));
-  const pageS = sRows.slice((Math.min(listPage, sPages) - 1) * PAGE_SIZE, Math.min(listPage, sPages) * PAGE_SIZE);
+  const pageS = sSorted(sRows, sGetter).slice((Math.min(listPage, sPages) - 1) * PAGE_SIZE, Math.min(listPage, sPages) * PAGE_SIZE);
 
   const allSel = cRows.length > 0 && cRows.every((c) => sel.has(c.id));
   function toggle(id: string) { const n = new Set(sel); n.has(id) ? n.delete(id) : n.add(id); setSel(n); }
@@ -314,8 +322,8 @@ export default function ClientsHub() {
               <table className="w-full min-w-[860px] text-left border-collapse text-xs">
                 <thead><tr className={theadRowClass}>
                   <th className="py-3 pl-4 pr-1 w-8"><input type="checkbox" aria-label="Select all" checked={allSel} onChange={toggleAll} className="accent-primary cursor-pointer" /></th>
-                  <th className="py-3 px-4">Contact</th><th className="py-3 px-4">Phone</th><th className="py-3 px-4">Email</th>
-                  <th className="py-3 px-4">Tier</th><th className="py-3 px-4 text-right">Balance</th><th className="py-3 px-4 text-right tabular-nums">{term.assets}</th><th className="py-3 px-4 text-right tabular-nums">Orders</th><th className="py-3 pl-2 pr-3 w-12"><span className="sr-only">Actions</span></th>
+                  <SortHeader label="Contact" field="name" sort={cSort} onSort={cOnSort} /><SortHeader label="Phone" field="phone" sort={cSort} onSort={cOnSort} /><SortHeader label="Email" field="email" sort={cSort} onSort={cOnSort} />
+                  <SortHeader label="Tier" field="tier" sort={cSort} onSort={cOnSort} /><SortHeader label="Balance" field="balance" sort={cSort} onSort={cOnSort} num /><SortHeader label={term.assets} field="assets" sort={cSort} onSort={cOnSort} num /><SortHeader label="Orders" field="orders" sort={cSort} onSort={cOnSort} num /><th className="py-3 pl-2 pr-3 w-12"><span className="sr-only">Actions</span></th>
                 </tr></thead>
                 <tbody className="divide-y divide-slate-100 font-medium text-ink-secondary">
                   {err && <tr><td colSpan={9} className="px-4 py-3"><div role="alert" className="flex items-start gap-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2"><M n="error" c="text-sm mt-px" /><span>{err}</span></div></td></tr>}
@@ -361,8 +369,8 @@ export default function ClientsHub() {
               <div className="overflow-x-auto">
               <table className="w-full min-w-[720px] text-left border-collapse text-xs">
                 <thead><tr className={theadRowClass}>
-                  <th className="py-3 px-4">Supplier</th><th className="py-3 px-4">Contact</th><th className="py-3 px-4">Phone</th><th className="py-3 px-4">Email</th>
-                  <th className="py-3 px-4 text-right">Lead days</th><th className="py-3 px-4 text-right">Balance</th>
+                  <SortHeader label="Supplier" field="name" sort={sSort} onSort={sOnSort} /><SortHeader label="Contact" field="contact" sort={sSort} onSort={sOnSort} /><SortHeader label="Phone" field="phone" sort={sSort} onSort={sOnSort} /><SortHeader label="Email" field="email" sort={sSort} onSort={sOnSort} />
+                  <SortHeader label="Lead days" field="lead_days" sort={sSort} onSort={sOnSort} num /><SortHeader label="Balance" field="balance" sort={sSort} onSort={sOnSort} num />
                 </tr></thead>
                 <tbody className="divide-y divide-slate-100 font-medium text-ink-secondary">
                   {!suppliers && <SkeletonRows cols={6} />}

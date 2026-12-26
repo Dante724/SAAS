@@ -1,5 +1,5 @@
 import { askCancelReason, droppedStatus } from "../../lib/cancelReason";
-import { theadRowClass } from "../../components/Table";
+import { theadRowClass, SortHeader, useClientSort } from "../../components/Table";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
 import { fmtDay } from "../../lib/serverTime";
@@ -288,7 +288,20 @@ export default function WorkOrdersHub() {
   );
   // Numbered pagination — table view only (board = kanban columns, scheduler = calendar).
   const woPages = Math.max(1, Math.ceil(total / WO_PAGE_SIZE));
-  const pageRows = rows;
+  const { sort: woSort, onSort: woOnSort, sorted: woSorted } = useClientSort<Order>();
+  const woGetter = (o: Order, f: string): unknown => {
+    switch (f) {
+      case "order_id": return o.order_number;
+      case "client": return o.client?.name;
+      case "device": return deviceName(o.device);
+      case "status": return o.status;
+      case "assignee": return o.assigned_to?.name;
+      case "scheduled": return o.scheduled_for;
+      case "estimate": return o.total;
+      default: return null;
+    }
+  };
+  const pageRows = woSorted(rows, woGetter);
   // Back to page 1 when the filtered set or view changes; a selection never outlives the rows it was made on.
   useEffect(() => { setWoPage(1); setSel(new Set()); }, [q, filter, view, fAssignee, fPriority, fScheduled]);
   useEffect(() => { setSel(new Set()); }, [woPage]);
@@ -507,13 +520,13 @@ export default function WorkOrdersHub() {
             <thead>
               <tr className={theadRowClass}>
                 <th className="py-3 px-4 w-10 xl:w-12"><input className="rounded text-primary border-slate-300" type="checkbox" aria-label="Select all work orders" checked={rows.length > 0 && sel.size === rows.length} onChange={toggleAll} /></th>
-                {showCol("order_id") && <th className="py-3 px-4 xl:w-40">Work order</th>}
-                {showCol("client") && <th className="py-3 px-4">Customer</th>}
-                {showCol("device") && <th className="py-3 px-4">Device / Asset</th>}
-                {showCol("status") && <th className="py-3 px-4 xl:w-36">Status</th>}
-                {showCol("assignee") && <th className="py-3 px-4 xl:w-36">Technician</th>}
-                {showCol("scheduled") && <th className="py-3 px-4 xl:w-40">Scheduled</th>}
-                {showCol("estimate") && <th className="py-3 px-4 xl:w-28 text-right">Total</th>}
+                {showCol("order_id") && <SortHeader label="Work order" field="order_id" sort={woSort} onSort={woOnSort} className="xl:w-40" />}
+                {showCol("client") && <SortHeader label="Customer" field="client" sort={woSort} onSort={woOnSort} />}
+                {showCol("device") && <SortHeader label="Device / Asset" field="device" sort={woSort} onSort={woOnSort} />}
+                {showCol("status") && <SortHeader label="Status" field="status" sort={woSort} onSort={woOnSort} className="xl:w-36" />}
+                {showCol("assignee") && <SortHeader label="Technician" field="assignee" sort={woSort} onSort={woOnSort} className="xl:w-36" />}
+                {showCol("scheduled") && <SortHeader label="Scheduled" field="scheduled" sort={woSort} onSort={woOnSort} className="xl:w-40" />}
+                {showCol("estimate") && <SortHeader label="Total" field="estimate" sort={woSort} onSort={woOnSort} num className="xl:w-28" />}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 font-medium text-ink-secondary">

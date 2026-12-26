@@ -10,7 +10,7 @@ import { useMe } from "../../context/Me";
 import CreditNoteDrawer, { type CreditNote } from "./CreditNoteDrawer";
 import { StatusPill, btnPrimary, cash, fmtDate, inputCls } from "./billing";
 import { clickableRow } from "../../lib/clickable";
-import { theadRowClass } from "../../components/Table";
+import { theadRowClass, SortHeader, useClientSort } from "../../components/Table";
 
 /* Credit notes list (Invoices page tab). Server-paged, filter by status, search by number,
    client or invoice. */
@@ -25,7 +25,11 @@ export default function CreditNotesList() {
   const p = useServerPage<CreditNote>("/finance/credit-notes", { status, search }, { pageSize: 50 });
   const [open, setOpen] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
-  const rows = p.rows;
+  const { sort: cnSort, onSort: cnOnSort, sorted: cnSorted } = useClientSort<CreditNote>();
+  const cnGetter = (c: CreditNote, f: string): unknown => {
+    switch (f) { case "number": return c.number; case "client": return c.client_name; case "invoice": return c.invoice_number; case "date": return c.issued_at || c.created_at; case "status": return c.status; case "total": return c.total; default: return null; }
+  };
+  const rows = p.rows ? cnSorted(p.rows, cnGetter) : p.rows;
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
@@ -61,7 +65,7 @@ export default function CreditNotesList() {
         <div className="hidden sm:block overflow-x-auto">
         <table className="w-full text-left border-collapse text-xs min-w-[640px]">
           <thead><tr className={theadRowClass}>
-            <th className="py-3 px-4">Number</th><th className="py-3 px-4">Customer</th><th className="py-3 px-4">Invoice</th><th className="py-3 px-4">Date</th><th className="py-3 px-4">Status</th><th className="py-3 px-4 text-right">Total</th><th className="py-3 px-4"><span className="sr-only">PDF</span></th>
+            <SortHeader label="Number" field="number" sort={cnSort} onSort={cnOnSort} /><SortHeader label="Customer" field="client" sort={cnSort} onSort={cnOnSort} /><SortHeader label="Invoice" field="invoice" sort={cnSort} onSort={cnOnSort} /><SortHeader label="Date" field="date" sort={cnSort} onSort={cnOnSort} /><SortHeader label="Status" field="status" sort={cnSort} onSort={cnOnSort} /><SortHeader label="Total" field="total" sort={cnSort} onSort={cnOnSort} num /><th className="py-3 px-4"><span className="sr-only">PDF</span></th>
           </tr></thead>
           <tbody className="divide-y divide-slate-100 text-ink-secondary">
             {!rows && !p.err && <SkeletonRows cols={7} />}

@@ -45,7 +45,7 @@ import { productGlyph } from "../sales/SalesPOS";
 import { RowMenu } from "../company/CompanyHub";
 import { loadFailed } from "../../lib/notice";
 import { clickableRow } from "../../lib/clickable";
-import { theadRowClass } from "../../components/Table";
+import { theadRowClass, SortHeader, useClientSort } from "../../components/Table";
 import LockNote from "../../components/LockNote";
 import { needsPermission, needsPermissions, needsPermissionShort, permName } from "../../components/permissionText";
 import { type ReorderRow, blockedReason, draftCount, orderable, jobsReason, lowReason, makeDraftLabel, onOrderNote, rowSupplier } from "./reorderList";
@@ -461,9 +461,17 @@ export default function InventoryHub() {
   // Numbered pagination (50/page). Reset to page 1 when the filtered set changes, and
   // clamp if the current page falls off the end (e.g. after an archive/delete).
   useEffect(() => { setPPage(1); }, [pq, avail, cat, wh]);
+  const { sort: pSort, onSort: pOnSort, sorted: pSorted } = useClientSort<Product>();
+  const pGetter = (p: Product, f: string): unknown => {
+    switch (f) { case "name": return p.name; case "category": return p.category_id; case "unit": return p.uom; case "cost": return p.cost_price; case "sell": return p.sell_price; case "margin": return p.margin_pct; case "stock": return p.qty_available; case "reserved": return p.qty_reserved; default: return null; }
+  };
   const pPages = Math.max(1, Math.ceil(shownProducts.length / PAGE_SIZE));
-  const pageProducts = shownProducts.slice((Math.min(pPage, pPages) - 1) * PAGE_SIZE, Math.min(pPage, pPages) * PAGE_SIZE);
-  const pageAssets = assets || [];
+  const pageProducts = pSorted(shownProducts, pGetter).slice((Math.min(pPage, pPages) - 1) * PAGE_SIZE, Math.min(pPage, pPages) * PAGE_SIZE);
+  const { sort: aSort, onSort: aOnSort, sorted: aSorted } = useClientSort<Asset>();
+  const aGetter = (a: Asset, f: string): unknown => {
+    switch (f) { case "device": return [a.brand, a.model].filter(Boolean).join(" "); case "serial": return a.imei || a.serial || a.vin || a.hin; case "ownership": return a.owner_type; case "status": return a.asset_status; default: return null; }
+  };
+  const pageAssets = aSorted(assets || [], aGetter);
   // PO + audit tables share secPage (only one of these tabs renders at a time).
   // PO search: number, supplier or status.
   const poNeedle = poQ.trim().toLowerCase();
@@ -623,8 +631,8 @@ export default function InventoryHub() {
             <table data-density={density} className="w-full min-w-[880px] text-left border-collapse">
               <thead><tr className={theadRowClass}>
                 <th className="py-3.5 pl-5 pr-2 w-10"><input type="checkbox" aria-label="Select all" checked={pAllSel} onChange={pToggleAll} className="w-4 h-4 rounded border-slate-300 text-primary cursor-pointer accent-primary" /></th>
-                <th className="py-3.5 px-3">Product</th><th className="py-3.5 px-3">Category</th><th className="py-3.5 px-3">Unit</th>
-                <th className="py-3.5 px-3 text-right">Cost</th><th className="py-3.5 px-3 text-right">Sell price</th><th className="py-3.5 px-3 text-right">Margin</th><th className="py-3.5 px-3 text-right">In stock</th>{cfg.enable_reservations && <th className="py-3.5 px-3 text-right">Reserved</th>}<th className="py-3.5 pr-5 pl-2 w-12"><span className="sr-only">Actions</span></th>
+                <SortHeader label="Product" field="name" sort={pSort} onSort={pOnSort} className="!py-3.5 !px-3" /><SortHeader label="Category" field="category" sort={pSort} onSort={pOnSort} className="!py-3.5 !px-3" /><SortHeader label="Unit" field="unit" sort={pSort} onSort={pOnSort} className="!py-3.5 !px-3" />
+                <SortHeader label="Cost" field="cost" sort={pSort} onSort={pOnSort} num className="!py-3.5 !px-3" /><SortHeader label="Sell price" field="sell" sort={pSort} onSort={pOnSort} num className="!py-3.5 !px-3" /><SortHeader label="Margin" field="margin" sort={pSort} onSort={pOnSort} num className="!py-3.5 !px-3" /><SortHeader label="In stock" field="stock" sort={pSort} onSort={pOnSort} num className="!py-3.5 !px-3" />{cfg.enable_reservations && <SortHeader label="Reserved" field="reserved" sort={pSort} onSort={pOnSort} num className="!py-3.5 !px-3" />}<th className="py-3.5 pr-5 pl-2 w-12"><span className="sr-only">Actions</span></th>
               </tr></thead>
               <tbody className="divide-y divide-slate-100 text-xs">
                 {/* 144bu — table-body skeleton (chrome stays real; geometry matches rows → no layout shift) */}
@@ -726,7 +734,7 @@ export default function InventoryHub() {
             <table className="w-full min-w-[720px] text-left border-collapse">
               <thead><tr className={theadRowClass}>
                 <th className="py-3.5 pl-5 pr-2 w-10"><input type="checkbox" aria-label="Select all" checked={!!assets?.length && assets.every((a) => asel.has(a.id))} onChange={(e) => setAsel((s) => { const n = new Set(s); (assets || []).forEach((a) => (e.target.checked ? n.add(a.id) : n.delete(a.id))); return n; })} className="w-4 h-4 rounded border-slate-300 text-primary cursor-pointer accent-primary" /></th>
-                <th className="py-3.5 px-3">Device / Model</th><th className="py-3.5 px-3">Serial / VIN / IMEI</th><th className="py-3.5 px-3">Ownership</th><th className="py-3.5 pl-3 pr-5">Status</th>
+                <SortHeader label="Device / Model" field="device" sort={aSort} onSort={aOnSort} className="!py-3.5 !px-3" /><SortHeader label="Serial / VIN / IMEI" field="serial" sort={aSort} onSort={aOnSort} className="!py-3.5 !px-3" /><SortHeader label="Ownership" field="ownership" sort={aSort} onSort={aOnSort} className="!py-3.5 !px-3" /><SortHeader label="Status" field="status" sort={aSort} onSort={aOnSort} className="!py-3.5 !pl-3 !pr-5" />
               </tr></thead>
               <tbody className="divide-y divide-slate-100 text-xs">
                 {!assets && <SkeletonRows cols={5} />}

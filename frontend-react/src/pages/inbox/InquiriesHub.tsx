@@ -11,7 +11,7 @@ import { callsLabel, channelLabel, deviceLine, fmt, newIdempotencyKey, sla, SRC_
 import { clickableRow } from "../../lib/clickable";
 import { buttonClass } from "../../components/Button";
 import { Badge } from "../../components/Card";
-import { theadRowClass } from "../../components/Table";
+import { theadRowClass, SortHeader, useClientSort } from "../../components/Table";
 
 const COL_ACCENT: Record<string, string> = { new: "bg-blue-500", in_progress: "bg-amber-500", won: "bg-emerald-500", lost: "bg-slate-400" };
 const STATUS_LABEL: Record<string, string> = { new: "New", in_progress: "In progress", won: "Won", lost: "Lost" };
@@ -95,8 +95,13 @@ export default function InquiriesHub() {
   const [leadPage, setLeadPage] = useState(1);
   useEffect(() => { setLeadPage(1); }, [view]);
   const allLeads = (cols || []).flatMap((c) => c.cards);
+  const { sort: lSort, onSort: lOnSort, sorted: lSorted } = useClientSort<Lead>();
+  const lGetter = (l: Lead, f: string): unknown => {
+    switch (f) { case "name": return l.name; case "channel": return l.source; case "device": return [l.device_brand, l.device_model].filter(Boolean).join(" "); case "message": return l.inquiry; case "status": return l.status; case "sla": return l.sla_due_at; case "result": return l.converted_order_number; default: return null; }
+  };
+  const sortedLeads = lSorted(allLeads, lGetter);
   const leadPages = Math.max(1, Math.ceil(allLeads.length / LEAD_PAGE));
-  const pageLeads = allLeads.slice((Math.min(leadPage, leadPages) - 1) * LEAD_PAGE, Math.min(leadPage, leadPages) * LEAD_PAGE);
+  const pageLeads = sortedLeads.slice((Math.min(leadPage, leadPages) - 1) * LEAD_PAGE, Math.min(leadPage, leadPages) * LEAD_PAGE);
 
   const EmptyLeads = () => (
     <EmptyState size="section" icon={<M n="inbox" c="text-lg" />} title="No inquiries yet"
@@ -131,7 +136,7 @@ export default function InquiriesHub() {
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
               <table className="w-full text-left border-collapse text-xs">
                 <thead><tr className={theadRowClass}>
-                  <th className="py-3 px-4">Inquiry</th><th className="py-3 px-4">Channel</th><th className="py-3 px-4">Device</th><th className="py-3 px-4">Message</th><th className="py-3 px-4">Status</th><th className="py-3 px-4">Respond by</th><th className="py-3 px-4">Result</th>
+                  <SortHeader label="Inquiry" field="name" sort={lSort} onSort={lOnSort} /><SortHeader label="Channel" field="channel" sort={lSort} onSort={lOnSort} /><SortHeader label="Device" field="device" sort={lSort} onSort={lOnSort} /><SortHeader label="Message" field="message" sort={lSort} onSort={lOnSort} /><SortHeader label="Status" field="status" sort={lSort} onSort={lOnSort} /><SortHeader label="Respond by" field="sla" sort={lSort} onSort={lOnSort} /><SortHeader label="Result" field="result" sort={lSort} onSort={lOnSort} />
                 </tr></thead>
                 <tbody className="divide-y divide-slate-100 font-medium text-ink-secondary">
                   {cols && allLeads.length === 0 && <tr><td colSpan={7} className="p-0"><EmptyLeads /></td></tr>}
