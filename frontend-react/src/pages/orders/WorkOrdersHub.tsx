@@ -303,8 +303,9 @@ export default function WorkOrdersHub() {
     { const ds = droppedStatus(statuses, key); if (ds) { reason = await askCancelReason(ds.name, sel.size); if (reason === null) return; } }
     setBusy(true);
     // Single atomic call (was N per-row PATCHes). action=set_status.
-    try { await api.post("/orders/bulk", { order_ids: [...sel], action: "set_status", value: key, reason: reason || undefined }); setSel(new Set()); refetch(); }
-    catch { let failed = 0, why = ""; for (const id of sel) { await api.patch(`/orders/${id}/status`, { status: key, reason: reason || undefined }).catch((e: any) => { failed++; why ||= e?.message || ""; }); } if (failed) showNotice(failed === 1 && why ? why : `Couldn't change the status of ${failed} job${failed === 1 ? "" : "s"}.${why ? ` ${why}` : ""}`); setSel(new Set()); refetch(); }
+    const count = sel.size;
+    try { await api.post("/orders/bulk", { order_ids: [...sel], action: "set_status", value: key, reason: reason || undefined }); setSel(new Set()); refetch(); showNotice(`${count} order${count === 1 ? "" : "s"} updated`); }
+    catch { let failed = 0, why = ""; for (const id of sel) { await api.patch(`/orders/${id}/status`, { status: key, reason: reason || undefined }).catch((e: any) => { failed++; why ||= e?.message || ""; }); } if (failed) showNotice(failed === 1 && why ? why : `Couldn't change the status of ${failed} job${failed === 1 ? "" : "s"}.${why ? ` ${why}` : ""}`); else showNotice(`${count} order${count === 1 ? "" : "s"} updated`); setSel(new Set()); refetch(); }
     finally { setBusy(false); }
   }
   // 144-G: bulk archive (soft-delete, reversible). Orders carrying unrefunded payments are
@@ -682,7 +683,7 @@ export default function WorkOrdersHub() {
                   <button onClick={() => setCtxSub(null)} className={`${menuItem} text-ink-tertiary`}><M n="chevron_left" c="text-sm" />Back</button>
                   <div className="border-t border-slate-100 my-1" />
                   {statuses.map((s) => (
-                    <button key={s.id} onClick={() => { setCtxMenu(null); setCtxSub(null); bulkStatus(s.key || norm(s.name || "")); }} className={menuItem}>
+                    <button key={s.id} onClick={() => { const key = s.key || norm(s.name || ""); setCtxMenu(null); setCtxSub(null); setStatusConfirm({ targetKey: key, targetName: s.name || key, rect: (ctxRef.current?.getBoundingClientRect() || new DOMRect(ctxMenu.x, ctxMenu.y, 0, 0)) }); }} className={menuItem}>
                       <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ background: s.color || "#94a3b8" }} />
                       {s.name}
                     </button>
