@@ -82,6 +82,9 @@ export default function CreditNotesList() {
               columnWidths={cnColPrefs.columnWidths}
               onResize={cnColPrefs.onResize}
               onReorder={cnColPrefs.onReorder}
+                allColumns={cnColPrefs.allColumns}
+                hidden={cnColPrefs.hidden}
+                onToggleColumn={cnColPrefs.toggleColumn}
               rows={sortedRows}
               rowKey={(c) => c.id}
               sort={cnSort.sort}

@@ -135,6 +135,9 @@ export default function InquiriesHub() {
                 columnWidths={leadColPrefs.columnWidths}
                 onResize={leadColPrefs.onResize}
                 onReorder={leadColPrefs.onReorder}
+                allColumns={leadColPrefs.allColumns}
+                hidden={leadColPrefs.hidden}
+                onToggleColumn={leadColPrefs.toggleColumn}
                 rows={sortedPageLeads}
                 rowKey={(l) => l.id}
                 sort={leadSort.sort}

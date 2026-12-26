@@ -222,6 +222,9 @@ export default function ClientsHub() {
                   columnWidths={cColPrefs.columnWidths}
                   onResize={cColPrefs.onResize}
                   onReorder={cColPrefs.onReorder}
+                allColumns={cColPrefs.allColumns}
+                hidden={cColPrefs.hidden}
+                onToggleColumn={cColPrefs.toggleColumn}
                   rows={sortedPageC}
                   rowKey={(c: any) => c.id}
                   sort={cSort.sort}
@@ -253,6 +256,9 @@ export default function ClientsHub() {
                   columnWidths={sColPrefs.columnWidths}
                   onResize={sColPrefs.onResize}
                   onReorder={sColPrefs.onReorder}
+                allColumns={sColPrefs.allColumns}
+                hidden={sColPrefs.hidden}
+                onToggleColumn={sColPrefs.toggleColumn}
                   rows={sortedPageS}
                   rowKey={(s) => s.id}
                   sort={sSort.sort}

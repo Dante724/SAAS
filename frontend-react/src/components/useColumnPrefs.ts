@@ -17,6 +17,7 @@ export type ColumnDef<T> = {
 type StoredPrefs = {
   widths?: Record<string, number>;
   order?: string[];
+  hidden?: string[];
 };
 
 const DEFAULT_WIDTH = 150;
@@ -51,6 +52,11 @@ export function useColumnPrefs<T>(tableId: string, defaultColumns: ColumnDef<T>[
     return defaultOrder;
   });
 
+  const [hidden, setHidden] = useState<Set<string>>(() => {
+    const cached = cachedPref<StoredPrefs>(prefKey, {});
+    return new Set(cached.hidden ?? []);
+  });
+
   useEffect(() => {
     loadPref<StoredPrefs>(prefKey, {}).then((server) => {
       if (server.widths) setWidths((prev) => ({ ...defaultWidths, ...server.widths, ...prev }));
@@ -60,12 +66,13 @@ export function useColumnPrefs<T>(tableId: string, defaultColumns: ColumnDef<T>[
         const missing = defaultOrder.filter((k) => !saved.includes(k));
         setOrder([...saved, ...missing]);
       }
+      if (server.hidden?.length) setHidden(new Set(server.hidden));
     });
   }, [prefKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const saveTimer = useRef<ReturnType<typeof setTimeout>>();
-  const latestPrefs = useRef<StoredPrefs>({ widths, order });
-  latestPrefs.current = { widths, order };
+  const latestPrefs = useRef<StoredPrefs>({ widths, order, hidden: [...hidden] });
+  latestPrefs.current = { widths, order, hidden: [...hidden] };
 
   const persist = useCallback(() => {
     clearTimeout(saveTimer.current);
@@ -93,18 +100,34 @@ export function useColumnPrefs<T>(tableId: string, defaultColumns: ColumnDef<T>[
     persist();
   }, [persist]);
 
+  const toggleColumn = useCallback((key: string) => {
+    setHidden((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+    persist();
+  }, [persist]);
+
   const resetToDefaults = useCallback(() => {
     setWidths(defaultWidths);
     setOrder(defaultOrder);
-    savePref(prefKey, { widths: defaultWidths, order: defaultOrder });
+    setHidden(new Set());
+    savePref(prefKey, { widths: defaultWidths, order: defaultOrder, hidden: [] });
   }, [defaultWidths, defaultOrder, prefKey]);
 
-  const columns = useMemo(() => {
+  const allColumns = useMemo(() => {
     const colMap = new Map(defaultColumns.map((c) => [c.key, c]));
     return order.map((k) => colMap.get(k)).filter(Boolean) as ColumnDef<T>[];
   }, [order, defaultColumns]);
 
+  const columns = useMemo(
+    () => allColumns.filter((c) => !hidden.has(c.key)),
+    [allColumns, hidden],
+  );
+
   const columnWidths = widths;
 
-  return { columns, columnWidths, onResize, onReorder, resetToDefaults };
+  return { columns, allColumns, columnWidths, hidden, onResize, onReorder, toggleColumn, resetToDefaults };
 }

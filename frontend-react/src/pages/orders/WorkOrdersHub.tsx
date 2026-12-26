@@ -429,6 +429,9 @@ export default function WorkOrdersHub() {
                 columnWidths={woColPrefs.columnWidths}
                 onResize={woColPrefs.onResize}
                 onReorder={woColPrefs.onReorder}
+                allColumns={woColPrefs.allColumns}
+                hidden={woColPrefs.hidden}
+                onToggleColumn={woColPrefs.toggleColumn}
                 rows={sortedPageRows}
                 rowKey={(o) => o.id}
                 sort={woSort.sort}

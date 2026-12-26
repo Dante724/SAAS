@@ -516,6 +516,9 @@ export default function InventoryHub() {
                 columnWidths={pColPrefs.columnWidths}
                 onResize={pColPrefs.onResize}
                 onReorder={pColPrefs.onReorder}
+                allColumns={pColPrefs.allColumns}
+                hidden={pColPrefs.hidden}
+                onToggleColumn={pColPrefs.toggleColumn}
                 rows={sortedPageProducts}
                 rowKey={(p) => p.id}
                 sort={pSort.sort}
@@ -584,6 +587,9 @@ export default function InventoryHub() {
                 columnWidths={aColPrefs.columnWidths}
                 onResize={aColPrefs.onResize}
                 onReorder={aColPrefs.onReorder}
+                allColumns={aColPrefs.allColumns}
+                hidden={aColPrefs.hidden}
+                onToggleColumn={aColPrefs.toggleColumn}
                 rows={sortedPageAssets}
                 rowKey={(a) => a.id}
                 sort={aSort.sort}

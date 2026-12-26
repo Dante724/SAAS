@@ -166,6 +166,9 @@ export default function InvoicesHub() {
                   columnWidths={invColPrefs.columnWidths}
                   onResize={invColPrefs.onResize}
                   onReorder={invColPrefs.onReorder}
+                allColumns={invColPrefs.allColumns}
+                hidden={invColPrefs.hidden}
+                onToggleColumn={invColPrefs.toggleColumn}
                   rows={sortedPageInv}
                   rowKey={(i) => i.id}
                   sort={invSort.sort}

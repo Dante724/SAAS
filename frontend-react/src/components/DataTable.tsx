@@ -1,4 +1,5 @@
-import { type ReactNode, useCallback, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { Settings2 } from "lucide-react";
 import { tableClass, theadRowClass, Td, type SortDir } from "./Table";
 import type { ColumnDef } from "./useColumnPrefs";
 
@@ -23,6 +24,9 @@ type DataTableProps<T> = {
   before?: ReactNode;
   after?: ReactNode;
   className?: string;
+  allColumns?: ColumnDef<T>[];
+  hidden?: Set<string>;
+  onToggleColumn?: (key: string) => void;
 };
 
 export default function DataTable<T>({
@@ -41,13 +45,22 @@ export default function DataTable<T>({
   before,
   after,
   className = "",
+  allColumns,
+  hidden,
+  onToggleColumn,
 }: DataTableProps<T>) {
   const [dragCol, setDragCol] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const showChooser = !!(allColumns && hidden && onToggleColumn);
 
   return (
     <div className={`overflow-x-auto ${className}`}>
       {before}
+      {showChooser && (
+        <div className="flex justify-end px-2 pb-1">
+          <ColumnChooser allColumns={allColumns} hidden={hidden} onToggle={onToggleColumn} />
+        </div>
+      )}
       <table className={tableClass} style={{ tableLayout: "fixed" }} {...tableAttrs}>
         <colgroup>
           {columns.map((c) => (
@@ -243,5 +256,63 @@ function ResizeHandle({ onMouseDown }: { onMouseDown: (e: React.MouseEvent) => v
 function DropIndicator() {
   return (
     <span className="absolute left-0 top-1 bottom-1 w-0.5 bg-primary rounded-full pointer-events-none" />
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Column chooser — gear icon that opens a dropdown with checkboxes
+// ---------------------------------------------------------------------------
+
+function ColumnChooser<T>({
+  allColumns,
+  hidden,
+  onToggle,
+}: {
+  allColumns: ColumnDef<T>[];
+  hidden: Set<string>;
+  onToggle: (key: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onClick = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", onClick);
+    return () => document.removeEventListener("mousedown", onClick);
+  }, [open]);
+
+  return (
+    <div className="relative" ref={ref}>
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="p-1.5 rounded hover:bg-slate-100 text-slate-500 hover:text-slate-700 transition-colors"
+        title="Show/hide columns"
+        aria-label="Column visibility"
+      >
+        <Settings2 size={16} />
+      </button>
+      {open && (
+        <div className="absolute right-0 top-full mt-1 z-50 bg-white border border-slate-200 rounded-lg shadow-lg py-1 min-w-[180px] max-h-[320px] overflow-y-auto">
+          {allColumns.filter((c) => typeof c.label === "string" && c.label !== "").map((c) => (
+            <label
+              key={c.key}
+              className="flex items-center gap-2 px-3 py-1.5 hover:bg-slate-50 cursor-pointer text-sm"
+            >
+              <input
+                type="checkbox"
+                checked={!hidden.has(c.key)}
+                onChange={() => onToggle(c.key)}
+                className="rounded border-slate-300 text-primary focus:ring-primary/30"
+              />
+              <span className="truncate">{c.label}</span>
+            </label>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }

@@ -109,6 +109,9 @@ export default function TimesheetsHub() {
                 columnWidths={eColPrefs.columnWidths}
                 onResize={eColPrefs.onResize}
                 onReorder={eColPrefs.onReorder}
+                allColumns={eColPrefs.allColumns}
+                hidden={eColPrefs.hidden}
+                onToggleColumn={eColPrefs.toggleColumn}
                 rows={sortedEntries}
                 rowKey={(e) => e.id}
                 sort={eSort.sort}
