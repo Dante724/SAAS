@@ -1,7 +1,7 @@
 import { askCancelReason, droppedStatus } from "../../lib/cancelReason";
 import { tint } from "../../lib/tint";
 import PageSummary, { type SummaryStat } from "../../components/PageSummary";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import Shell, { M } from "../../components/Shell";
 import { api } from "../../api/client";
@@ -97,6 +97,21 @@ export default function WorkOrdersHub() {
   const [dq, setDq] = useState("");   // debounced search text sent to the server
   useEffect(() => { const t = setTimeout(() => setDq(q.trim()), 300); return () => clearTimeout(t); }, [q]);
   const [busy, setBusy] = useState(false);
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
+  const [ctxSub, setCtxSub] = useState<"status" | null>(null);
+  const [statusConfirm, setStatusConfirm] = useState<{ targetKey: string; targetName: string; rect: DOMRect } | null>(null);
+  const ctxRef = useRef<HTMLDivElement>(null);
+  const confirmRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!ctxMenu && !statusConfirm) return;
+    const close = (e: MouseEvent) => {
+      if (ctxRef.current?.contains(e.target as Node)) return;
+      if (confirmRef.current?.contains(e.target as Node)) return;
+      setCtxMenu(null); setCtxSub(null); setStatusConfirm(null);
+    };
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [ctxMenu, statusConfirm]);
   const [view, setView] = useState<"table" | "board" | "scheduler">("table");
   const [woPage, setWoPage] = useState(1);   // table-view pagination
   const [drag, setDrag] = useState<string | null>(null);
@@ -271,7 +286,7 @@ export default function WorkOrdersHub() {
     ...(showCol("order_id") ? [{ key: "order_id", label: "Order ID", sortField: "order_number", width: 140, render: (o: Order) => <span className="inline-flex items-center gap-1.5 font-mono font-bold text-primary whitespace-nowrap">{o.order_number || o.id}{!!(o.client_msg_unread && o.client_msg_unread > 0) && <span title={o.client_msg_unread + " unread customer message(s)"} className="inline-flex items-center gap-0.5 text-[11px] font-bold bg-primary text-white px-1.5 py-0.5 rounded-full"><M n="forum" c="text-[11px]" />{o.client_msg_unread}</span>}{(o as any).checklists_pending && <span role="img" aria-label="Checklist incomplete" title="Checklist incomplete" className="w-2 h-2 rounded-full bg-amber-500" />}</span> } as ColumnDef<Order>] : []),
     ...(showCol("client") ? [{ key: "client", label: "Client", sortField: "client_name", width: 180, render: (o: Order) => <><span className="font-semibold text-[13px] text-ink-primary">{o.client?.name || "Walk-in"}</span><span className="text-[11px] font-normal text-ink-tertiary block">{o.client?.phone || ""}</span></> } as ColumnDef<Order>] : []),
     ...(showCol("device") ? [{ key: "device", label: "Device / Asset", sortField: "device_name", width: 160, render: (o: Order) => <span className="text-ink-primary font-semibold">{deviceName(o.device)}</span> } as ColumnDef<Order>] : []),
-    ...(showCol("status") ? [{ key: "status", label: "Status", sortField: "status", width: 150, render: (o: Order) => <div className="flex items-center gap-1.5">{pill(o.status, stOf(o))}{flags[o.id]?.stalled && <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-700 border border-rose-200" title={flags[o.id]?.over_by_min ? "~" + Math.round(flags[o.id]!.over_by_min!) + " min over typical" : "Running long"}><M n="schedule" c="text-[11px]" />Stalled</span>}</div> } as ColumnDef<Order>] : []),
+    ...(showCol("status") ? [{ key: "status", label: "Status", sortField: "status", width: 150, render: (o: Order) => { const isSel = sel.size > 0 && sel.has(o.id); const sk = norm(o.status); const so = stOf(o); return <div className="flex items-center gap-1.5">{isSel ? <span className="cursor-pointer ring-2 ring-primary/40 rounded-full" onClick={(e) => { e.stopPropagation(); setStatusConfirm({ targetKey: sk, targetName: so?.name || o.status || "", rect: (e.currentTarget as HTMLElement).getBoundingClientRect() }); setCtxMenu(null); }}>{pill(o.status, so)}</span> : pill(o.status, so)}{flags[o.id]?.stalled && <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-700 border border-rose-200" title={flags[o.id]?.over_by_min ? "~" + Math.round(flags[o.id]!.over_by_min!) + " min over typical" : "Running long"}><M n="schedule" c="text-[11px]" />Stalled</span>}</div>; } } as ColumnDef<Order>] : []),
     ...(showCol("assignee") ? [{ key: "assignee", label: "Assignee", sortField: "assignee_name", width: 140, render: (o: Order) => <>{o.assigned_to?.name || "\u2014"}</> } as ColumnDef<Order>] : []),
     ...(showCol("scheduled") ? [{ key: "scheduled", label: "Scheduled", sortField: "scheduled_for", width: 120, render: (o: Order) => <>{o.scheduled_for ? new Date(o.scheduled_for).toLocaleDateString() : "\u2014"}</> } as ColumnDef<Order>] : []),
     ...(showCol("due") ? [{ key: "due", label: "Due", sortField: "due_at", width: 130, render: (o: Order) => { if (!o.due_at) return <>{"\u2014"}</>; const urg = urgency(o); const d = new Date(o.due_at); if (urg === "overdue") { const days = Math.ceil((Date.now() - d.getTime()) / 86400000); return <span className="inline-flex items-center gap-1 text-[13px] font-semibold text-rose-500"><M n="schedule" c="text-sm" />{days === 0 ? "Today" : `-${days} d.`}</span>; } if (urg === "due_soon") { const hrs = Math.ceil((d.getTime() - Date.now()) / 3600000); return <span className="inline-flex items-center gap-1 text-[13px] font-semibold text-amber-500"><M n="schedule" c="text-sm" />{hrs <= 0 ? "Now" : `${hrs} h`}</span>; } return <span className="text-[13px] text-ink-secondary">{d.toLocaleDateString()}</span>; } } as ColumnDef<Order>] : []),
@@ -375,24 +390,6 @@ export default function WorkOrdersHub() {
           </div>
         </div>
 
-        {/* Bulk action bar — premium fixed bottom pill */}
-        {sel.size > 0 && (
-          <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 bg-raised border border-slate-200/80 rounded-full pl-4 pr-2 py-2 flex items-center gap-3 text-xs font-medium shadow-clay-card animate-menu-in">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="bg-primary/15 text-primary font-bold px-2 py-0.5 rounded-full tabular-nums">{sel.size}</span>
-              <span className="text-ink-secondary">selected</span>
-            </span>
-            <div className="h-4 w-px bg-slate-200" />
-            <span className="text-ink-secondary text-[11px]">Status:</span>
-            <select disabled={busy} onChange={(e) => { bulkStatus(e.target.value); e.target.value = ""; }} className="bg-white border border-slate-200 rounded-lg px-2 py-1 text-ink-primary text-xs focus:outline-none focus:ring-1 focus:ring-primary/40">
-              <option value="">Choose...</option>
-              {statuses.map((s) => <option key={s.id} value={s.key || norm(s.name)}>{s.name}</option>)}
-            </select>
-            <div className="h-4 w-px bg-slate-200" />
-            <Gate perm="can_delete_orders"><Gate perm="can_delete_tickets"><button disabled={busy} onClick={bulkArchive} className="px-2.5 py-1 rounded-lg text-ink-secondary hover:text-ink-primary hover:bg-slate-100 flex items-center gap-1 transition-colors" title="Archive selected"><M n="archive" c="text-[13px]" /><span className="hidden sm:inline">Archive</span></button></Gate></Gate>
-            <button onClick={() => setSel(new Set())} className="p-1.5 rounded-full text-ink-tertiary hover:text-ink-primary hover:bg-slate-100 transition-colors" title="Clear selection"><M n="close" c="text-sm" /></button>
-          </div>
-        )}
 
         {/* Table */}
         {view === "table" && (
@@ -438,11 +435,19 @@ export default function WorkOrdersHub() {
                 sort={woSort.sort}
                 onSort={woSort.onSort}
                 onRowClick={(o) => setOpen(o)}
+                onRowContextMenu={(o, e) => { if (sel.has(o.id) && sel.size > 0) { e.preventDefault(); setCtxMenu({ x: e.clientX, y: e.clientY }); setCtxSub(null); setStatusConfirm(null); } }}
                 rowClassName={(o) => { const cls: string[] = []; if (sel.has(o.id)) cls.push("bg-primary/5"); const urg = urgency(o); if (urg === "overdue") cls.push("urg-overdue"); else if (urg === "due_soon") cls.push("urg-soon"); return cls.join(" "); }}
                 emptyState={<div className="py-6 px-4 text-ink-tertiary">No work orders match.</div>}
               />
             )}
           </div>
+          {sel.size > 0 && (
+            <div className="flex items-center gap-1.5 px-4 py-2 text-xs text-primary bg-primary/5 border-t border-primary/10">
+              <M n="info" c="text-sm" />
+              <span><span className="font-bold">{sel.size}</span> selected &mdash; click any status to change all, or right-click for more actions</span>
+              <button onClick={() => setSel(new Set())} className="ml-auto p-0.5 text-primary/50 hover:text-primary"><M n="close" c="text-sm" /></button>
+            </div>
+          )}
           <TableCount total={total} noun="work orders" />
           {orders && rows.length > 0 && <Pager total={total} page={Math.min(woPage, woPages)} pageSize={WO_PAGE_SIZE} onPage={setWoPage} noun="work orders" />}
         </div>
@@ -626,6 +631,70 @@ export default function WorkOrdersHub() {
           );
         })()}
       </div>
+
+      {/* Inline status confirm popover */}
+      {statusConfirm && (() => {
+        const r = statusConfirm.rect;
+        return (
+          <div ref={confirmRef} className="fixed z-[60] bg-white border border-slate-200 rounded-xl shadow-drawer p-3 w-[260px]" style={{ top: `${r.bottom + 8}px`, left: `${r.left + r.width / 2}px`, transform: "translateX(-50%)" }}>
+              <div className="text-sm font-bold text-ink-primary mb-1">Change all {sel.size} to &ldquo;{statusConfirm.targetName}&rdquo;?</div>
+              <div className="text-[11px] text-ink-secondary mb-3">{rows.filter((o) => sel.has(o.id) && norm(o.status) !== statusConfirm.targetKey).length} order(s) will update</div>
+              <div className="flex gap-2 justify-end">
+                <button onClick={() => setStatusConfirm(null)} className="px-3 py-1.5 rounded-lg text-xs font-medium text-ink-secondary hover:bg-slate-100">Cancel</button>
+                <button disabled={busy} onClick={() => { bulkStatus(statusConfirm.targetKey); setStatusConfirm(null); }} className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-primary text-white hover:brightness-110">Change {sel.size}</button>
+              </div>
+            </div>
+        );
+      })()}
+
+      {/* Right-click context menu for selected rows */}
+      {ctxMenu && (() => {
+        const selOrders = rows.filter((o) => sel.has(o.id));
+        const allSame = selOrders.length > 0 && selOrders.every((o) => norm(o.status) === norm(selOrders[0].status));
+        const common = allSame ? norm(selOrders[0].status) : null;
+        const allUnassigned = selOrders.every((o) => !o.assigned_to?.name);
+        const menuItem = "flex items-center gap-2 w-full text-left px-3 py-2 rounded-lg text-[13px] text-ink-primary hover:bg-slate-50 transition-colors";
+        return (
+          <div ref={ctxRef} className="fixed z-[60]" style={{ top: ctxMenu.y, left: ctxMenu.x }}>
+            <div className="bg-white border border-slate-200 rounded-xl shadow-drawer py-1.5 w-[220px] animate-menu-in">
+              {common === "ready" && (
+                <>
+                  <div className="px-3 py-1 text-[11px] font-bold text-ink-tertiary uppercase tracking-wide">Suggested</div>
+                  <button onClick={() => { setCtxMenu(null); showNotice("Notifications will be available once SMS is connected."); }} className={`${menuItem} bg-primary/5 text-primary font-semibold`}><M n="send" c="text-sm" />Notify pickup ready<span className="ml-auto bg-primary/15 text-primary text-[11px] font-bold px-1.5 rounded-full">{sel.size}</span></button>
+                  <div className="border-t border-slate-100 my-1" />
+                </>
+              )}
+              {common === "new" && allUnassigned && (
+                <>
+                  <div className="px-3 py-1 text-[11px] font-bold text-ink-tertiary uppercase tracking-wide">Suggested</div>
+                  <button onClick={() => { setCtxMenu(null); showNotice("Assign will be available in a future update."); }} className={`${menuItem} bg-primary/5 text-primary font-semibold`}><M n="person_add" c="text-sm" />Assign {sel.size} new orders</button>
+                  <div className="border-t border-slate-100 my-1" />
+                </>
+              )}
+              <div className="px-3 py-1 text-[11px] font-bold text-ink-tertiary uppercase tracking-wide">Actions</div>
+              {!ctxSub ? (
+                <>
+                  <button onClick={() => setCtxSub("status")} className={menuItem}><M n="swap_horiz" c="text-sm text-ink-tertiary" />Change status<M n="chevron_right" c="text-sm text-ink-tertiary ml-auto" /></button>
+                  <button onClick={() => { setCtxMenu(null); bulkArchive(); }} className={menuItem}><M n="archive" c="text-sm text-ink-tertiary" />Archive</button>
+                </>
+              ) : (
+                <>
+                  <button onClick={() => setCtxSub(null)} className={`${menuItem} text-ink-tertiary`}><M n="chevron_left" c="text-sm" />Back</button>
+                  <div className="border-t border-slate-100 my-1" />
+                  {statuses.map((s) => (
+                    <button key={s.id} onClick={() => { setCtxMenu(null); setCtxSub(null); bulkStatus(s.key || norm(s.name || "")); }} className={menuItem}>
+                      <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ background: s.color || "#94a3b8" }} />
+                      {s.name}
+                    </button>
+                  ))}
+                </>
+              )}
+              <div className="border-t border-slate-100 my-1" />
+              <button onClick={() => setSel(new Set())} className={`${menuItem} text-ink-tertiary`}><M n="deselect" c="text-sm" />Deselect all</button>
+            </div>
+          </div>
+        );
+      })()}
 
       {open && <WODrawer order={open} onClose={() => setOpen(null)} onChanged={refetch} />}
       {create && <CreateOrderDrawer isEstimate={create === "estimate"} onClose={() => setCreate(null)} onCreated={refetch} />}

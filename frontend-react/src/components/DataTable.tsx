@@ -18,6 +18,7 @@ type DataTableProps<T> = {
   sort?: Sort;
   onSort?: (field: string, dir: SortDir) => void;
   onRowClick?: (row: T) => void;
+  onRowContextMenu?: (row: T, e: React.MouseEvent) => void;
   rowClassName?: (row: T) => string;
   tableAttrs?: { [key: `data-${string}`]: string };
   emptyState?: ReactNode;
@@ -39,6 +40,7 @@ export default function DataTable<T>({
   sort,
   onSort,
   onRowClick,
+  onRowContextMenu,
   rowClassName,
   tableAttrs,
   emptyState,
@@ -105,6 +107,7 @@ export default function DataTable<T>({
                 key={rowKey(row)}
                 className={`border-b border-slate-100 hover:bg-blue-50/30 transition-colors${onRowClick ? " cursor-pointer" : ""}${rowClassName ? " " + rowClassName(row) : ""}`}
                 onClick={onRowClick ? () => onRowClick(row) : undefined}
+                onContextMenu={onRowContextMenu ? (e) => onRowContextMenu(row, e) : undefined}
               >
                 {columns.map((c) => (
                   <Td key={c.key} num={c.num} className={c.cellClassName}>
