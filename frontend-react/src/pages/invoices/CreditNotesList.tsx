@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { M } from "../../components/Shell";
-import SkeletonRows from "../../components/SkeletonRows";
 import Pager from "../../components/Pager";
 import { useDebounced, useServerPage } from "../../hooks/useServerPage";
 import { openAuthedDoc } from "../../api/client";
@@ -9,8 +8,7 @@ import { humanize } from "../../lib/humanize";
 import { useMe } from "../../context/Me";
 import CreditNoteDrawer, { type CreditNote } from "./CreditNoteDrawer";
 import { StatusPill, btnPrimary, cash, fmtDate, inputCls } from "./billing";
-import { clickableRow } from "../../lib/clickable";
-import { theadRowClass } from "../../components/Table";
+import DataTable, { useColumnPrefs, type ColumnDef } from "../../components/DataTable";
 
 /* Credit notes list (Invoices page tab). Server-paged, filter by status, search by number,
    client or invoice. */
@@ -26,6 +24,19 @@ export default function CreditNotesList() {
   const [open, setOpen] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const rows = p.rows;
+
+  const cnColDefs: ColumnDef<CreditNote>[] = [
+    { key: "number", label: "Number", width: 130, render: (c) => <span className="tabular-nums font-semibold text-primary">{c.number || <span className="font-sans font-semibold text-ink-tertiary">Draft</span>}</span> },
+    { key: "customer", label: "Customer", width: 180, render: (c) => <span className="font-semibold text-ink-primary">{c.client_name || "—"}</span> },
+    { key: "invoice", label: "Invoice", width: 140, render: (c) => <span className="tabular-nums text-ink-tertiary">{c.invoice_number || <span className="font-sans">Standalone</span>}</span> },
+    { key: "date", label: "Date", width: 110, render: (c) => <span className="whitespace-nowrap tabular-nums">{fmtDate(c.issued_at || c.created_at)}</span> },
+    { key: "status", label: "Status", width: 100, render: (c) => <StatusPill status={c.status} label={humanize(c.status)} /> },
+    { key: "total", label: "Total", width: 100, num: true, render: (c) => <span className={`tabular-nums font-semibold ${c.status === "canceled" ? "text-ink-tertiary line-through" : "text-ink-primary"}`}>{cash(c.total)}</span> },
+    { key: "_pdf", label: "", width: 48, minWidth: 48, resizable: false, draggable: false,
+      render: (c) => <div onClick={(e) => e.stopPropagation()}><button aria-label={`PDF of ${c.number || "draft"}`} title="PDF" onClick={() => openAuthedDoc(`/print/credit-notes/${c.id}`).catch(() => alertDialog("Could not open the PDF"))} className="p-1.5 rounded-lg text-ink-tertiary hover:text-primary hover:bg-slate-100"><M n="print" c="text-base" /></button></div> },
+  ];
+  const { columns: cnCols, columnWidths: cnWidths, onResize: cnResize, onReorder: cnReorder } = useColumnPrefs("credit-notes", cnColDefs);
+
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
@@ -58,31 +69,19 @@ export default function CreditNotesList() {
             </button></li>
           ))}
         </ul>
-        <div className="hidden sm:block overflow-x-auto">
-        <table className="w-full text-left border-collapse text-xs min-w-[640px]">
-          <thead><tr className={theadRowClass}>
-            <th className="py-3 px-4">Number</th><th className="py-3 px-4">Customer</th><th className="py-3 px-4">Invoice</th><th className="py-3 px-4">Date</th><th className="py-3 px-4">Status</th><th className="py-3 px-4 text-right">Total</th><th className="py-3 px-4"><span className="sr-only">PDF</span></th>
-          </tr></thead>
-          <tbody className="divide-y divide-slate-100 text-ink-secondary">
-            {!rows && !p.err && <SkeletonRows cols={7} />}
-            {p.err && <tr><td colSpan={7} className="py-6 px-4 text-rose-600">{p.err}</td></tr>}
-            {rows?.length === 0 && <tr><td colSpan={7} className="py-6 px-4 text-ink-tertiary">{status || search ? "No credit notes match." : "No credit notes yet. Create one from an invoice, or here for a customer's goodwill credit."}</td></tr>}
-            {rows?.map((c) => (
-              <tr key={c.id} {...clickableRow(() => setOpen(c.id))} className="hover:bg-slate-50/80 cursor-pointer">
-                <td className="py-2.5 px-4 tabular-nums font-semibold text-primary">{c.number || <span className="font-sans font-semibold text-ink-tertiary">Draft</span>}</td>
-                <td className="py-2.5 px-4 font-semibold text-ink-primary">{c.client_name || "—"}</td>
-                <td className="py-2.5 px-4 tabular-nums text-ink-tertiary">{c.invoice_number || <span className="font-sans">Standalone</span>}</td>
-                <td className="py-2.5 px-4 whitespace-nowrap tabular-nums">{fmtDate(c.issued_at || c.created_at)}</td>
-                <td className="py-2.5 px-4"><StatusPill status={c.status} label={humanize(c.status)} /></td>
-                <td className={`py-2.5 px-4 text-right tabular-nums font-semibold ${c.status === "canceled" ? "text-ink-tertiary line-through" : "text-ink-primary"}`}>{cash(c.total)}</td>
-                <td className="py-2.5 px-4 text-right" onClick={(e) => e.stopPropagation()}>
-                  <button aria-label={`PDF of ${c.number || "draft"}`} title="PDF" onClick={() => openAuthedDoc(`/print/credit-notes/${c.id}`).catch(() => alertDialog("Could not open the PDF"))} className="p-1.5 rounded-lg text-ink-tertiary hover:text-primary hover:bg-slate-100"><M n="print" c="text-base" /></button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        </div>
+        {p.err && <div className="hidden sm:block py-6 px-4 text-rose-600 text-xs">{p.err}</div>}
+        {!rows && !p.err && <div className="hidden sm:block py-6 px-4 text-xs text-ink-tertiary">Loading credit notes…</div>}
+        {rows?.length === 0 && <div className="hidden sm:block py-6 px-4 text-xs text-ink-tertiary">{status || search ? "No credit notes match." : "No credit notes yet. Create one from an invoice, or here for a customer's goodwill credit."}</div>}
+        <DataTable<CreditNote>
+          className="hidden sm:block"
+          columns={cnCols}
+          rows={rows || []}
+          rowKey={(c) => c.id}
+          columnWidths={cnWidths}
+          onResize={cnResize}
+          onReorder={cnReorder}
+          onRowClick={(c) => setOpen(c.id)}
+        />
         {rows && rows.length > 0 && <Pager total={p.total} page={p.page} pageSize={p.pageSize} onPage={p.setPage} noun="credit notes" />}
       </div>
       {open && <CreditNoteDrawer id={open} onClose={() => setOpen(null)} onChanged={p.reload} />}

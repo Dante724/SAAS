@@ -1,6 +1,8 @@
 import type { ReactNode, ThHTMLAttributes, TdHTMLAttributes } from "react";
 import { money } from "../pages/orders/types";
 
+export type SortDir = "asc" | "desc" | null;
+
 // Shared table pieces. Header cells all look the same; number and money columns are right-aligned
 // with tabular digits in both the header and the cells, so totals line up.
 export const tableClass = "w-full text-left border-collapse text-xs";

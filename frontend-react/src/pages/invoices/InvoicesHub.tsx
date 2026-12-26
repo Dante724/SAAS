@@ -3,7 +3,6 @@ import TeklySelect from "../../components/TeklySelect";
 import Shell, { M } from "../../components/Shell";
 import Tabs from "../../components/Tabs";
 import EmptyState from "../../components/EmptyState";
-import SkeletonRows from "../../components/SkeletonRows";
 import DateField from "../../components/DateField";
 import CatalogPicker from "../../components/CatalogPicker";
 import BulkPrintDialog from "../../components/BulkPrintDialog";
@@ -18,10 +17,9 @@ import CreditNotesList from "./CreditNotesList";
 import { Avatar } from "../orders/look";
 import { DISPLAY_MODES, Drawer, cash, ErrorNote, MoreMenu, StatusPill, btnGhost, btnPrimary, daysLate, fmtDate, inputCls, isVoid, labelCls, lateText, sendInvoice, type MenuItem } from "./billing";
 import { loadFailed } from "../../lib/notice";
-import { clickableRow } from "../../lib/clickable";
 import { laborText } from "../../lib/labor";
 import { Badge } from "../../components/Card";
-import { theadRowClass } from "../../components/Table";
+import DataTable, { useColumnPrefs, type ColumnDef } from "../../components/DataTable";
 
 // Invoices are day-to-day front-desk work (issue, take payment, resend), so they get their own
 // page next to Sales instead of a tab inside Finance — which also kept staff who only need
@@ -82,11 +80,41 @@ export default function InvoicesHub() {
     { label: "Delete invoice", icon: "delete", danger: true, onClick: () => { deleteInvoice(i); },
       hidden: !can("can_delete_invoices") || ["cancelled", "canceled"].includes(i.status || "") || !!(i.amount_paid || 0) || !!(i.credited || 0) },
   ];
-  const cols = einv ? 11 : 10;
   const mayCreate = can("can_create_invoices");   // without it the create buttons are left out (like Orderry)
   const pageInv = invoices || [];
   const [openInv, setOpenInv] = useState<string | null>(null);
   const [view, setView] = useState<"invoices" | "credit_notes">("invoices");
+
+  const invColDefs: ColumnDef<Invoice>[] = [
+    { key: "_sel", label: <input type="checkbox" aria-label="Select all" checked={!!invoices?.length && invoices.every((i) => invSel.has(i.id))} onChange={(e) => setInvSel((s) => { const n = new Set(s); (invoices || []).forEach((i) => (e.target.checked ? n.add(i.id) : n.delete(i.id))); return n; })} className="w-4 h-4 rounded border-slate-300 text-primary cursor-pointer accent-primary" />, width: 44, minWidth: 44, resizable: false, draggable: false,
+      render: (i) => <div onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label="Select row" checked={invSel.has(i.id)} onChange={() => setInvSel((s) => { const n = new Set(s); n.has(i.id) ? n.delete(i.id) : n.add(i.id); return n; })} className="w-4 h-4 rounded border-slate-300 text-primary cursor-pointer accent-primary" /></div> },
+    { key: "invoice", label: "Invoice", width: 120,
+      render: (i) => <span className="tabular-nums font-semibold text-primary whitespace-nowrap">{i.invoice_number}</span> },
+    { key: "customer", label: "Customer", width: 180,
+      render: (i) => i.client_name
+        ? <span className="flex items-center gap-2 min-w-0"><Avatar name={i.client_name} size={24} /><span className="font-semibold text-ink-primary truncate">{i.client_name}</span></span>
+        : <span className="flex items-center gap-2 text-ink-tertiary"><Avatar name={null} size={24} />Walk-in</span> },
+    { key: "date", label: "Date", width: 110, render: (i) => <span className="whitespace-nowrap tabular-nums">{fmtDate(i.issued_at || i.created_at)}</span> },
+    { key: "job", label: "Job", width: 100, render: (i) => <span className="tabular-nums text-ink-tertiary">{i.order_number || "—"}</span> },
+    { key: "status", label: "Status", width: 110, render: (i) => <StatusPill status={i.status} label={humanize(i.status)} /> },
+    { key: "total", label: "Total", width: 100, num: true, render: (i) => <span className="tabular-nums font-semibold text-ink-primary">{cash(i.total)}</span> },
+    { key: "paid", label: "Paid", width: 100, num: true, render: (i) => <span className="tabular-nums text-ink-secondary">{cash(i.amount_paid)}</span> },
+    { key: "balance", label: "Balance", width: 110, num: true,
+      render: (i) => { const late = daysLate(i); const owed = (i.balance_due || 0) > 0; return <span className="whitespace-nowrap"><span data-testid="row-balance" className={`block tabular-nums ${late ? "font-semibold text-rose-600" : owed ? "font-semibold text-ink-primary" : "text-ink-tertiary"}`}>{cash(i.balance_due)}</span>{late > 0 && <span className="block text-xs text-rose-600">{lateText(late)}</span>}</span>; } },
+    ...(einv ? [{ key: "einvoice", label: "E-invoice", width: 140, resizable: true, draggable: true,
+      render: (i: Invoice) => <div onClick={(e) => e.stopPropagation()}>{(!i.einvoice_status || i.einvoice_status === "none") ? (
+        <button onClick={() => issueEinvoice(i.id)} disabled={!!issuingId} className="h-8 px-3 rounded-xl border border-slate-200 bg-white text-ink-secondary text-xs font-semibold hover:bg-slate-50 disabled:opacity-50">{issuingId === i.id ? "Issuing…" : "Issue e-invoice"}</button>
+      ) : (
+        <div className="flex items-center gap-1.5">
+          <Badge tone={i.einvoice_status === "cleared" ? "success" : i.einvoice_status === "rejected" ? "danger" : "neutral"} size="sm">{humanize(i.einvoice_status)}</Badge>
+          <button aria-label="Download XML" onClick={() => openAuthedDoc(`/finance/invoices/${i.id}/einvoice.xml`).catch(() => alertDialog("Could not open e-invoice"))} title="Download XML" className="p-1 rounded-lg text-ink-tertiary hover:text-primary hover:bg-slate-100"><M n="download" c="text-sm" /></button>
+          {i.einvoice_status === "issued" && <button aria-label="Mark cleared" onClick={() => markEinvoiceCleared(i.id)} title="Mark cleared" className="p-1 rounded-lg text-ink-tertiary hover:text-emerald-600 hover:bg-slate-100"><M n="check" c="text-sm" /></button>}
+        </div>
+      )}</div> }] as ColumnDef<Invoice>[] : []),
+    { key: "_actions", label: "", width: 48, minWidth: 48, resizable: false, draggable: false,
+      render: (i) => <div onClick={(e) => e.stopPropagation()}><MoreMenu className="inline-block" label={`More actions for ${i.invoice_number}`} items={rowActions(i)} /></div> },
+  ];
+  const { columns: invCols, columnWidths: invWidths, onResize: invResize, onReorder: invReorder } = useColumnPrefs("invoices", invColDefs);
 
   return (
     <Shell title="Invoices">
@@ -140,52 +168,19 @@ export default function InvoicesHub() {
                 );
               })}
             </ul>
-            <div className="hidden sm:block overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs min-w-[820px]">
-              <thead><tr className={theadRowClass}>
-                <th className="py-3 pl-4 pr-2 w-10"><input type="checkbox" aria-label="Select all" checked={!!invoices?.length && invoices.every((i) => invSel.has(i.id))} onChange={(e) => setInvSel((s) => { const n = new Set(s); (invoices || []).forEach((i) => (e.target.checked ? n.add(i.id) : n.delete(i.id))); return n; })} className="w-4 h-4 rounded border-slate-300 text-primary cursor-pointer accent-primary" /></th>
-                <th className="py-3 px-4">Invoice</th><th className="py-3 px-4">Customer</th><th className="py-3 px-4">Date</th><th className="py-3 px-4">Job</th><th className="py-3 px-4">Status</th><th className="py-3 px-4 text-right">Total</th><th className="py-3 px-4 text-right">Paid</th><th className="py-3 px-4 text-right">Balance</th>{einv && <th className="py-3 px-4">E-invoice</th>}<th className="py-3 px-2 w-12"><span className="sr-only">Actions</span></th>
-              </tr></thead>
-              <tbody className="divide-y divide-slate-100 text-ink-secondary">
-                {!invoices && !ip.err && <SkeletonRows cols={cols} />}
-                {ip.err && <tr><td colSpan={cols} className="py-6 px-4 text-rose-600">{ip.err}</td></tr>}
-                {pageInv.map((i) => {
-                  const late = daysLate(i);
-                  const owed = (i.balance_due || 0) > 0;
-                  return (
-                    <tr key={i.id} {...clickableRow(() => setOpenInv(i.id))} className={`hover:bg-slate-50/80 cursor-pointer ${invSel.has(i.id) ? "bg-primary/5" : ""}`}>
-                      <td className="py-2.5 pl-4 pr-2" onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label="Select row" checked={invSel.has(i.id)} onChange={() => setInvSel((s) => { const n = new Set(s); n.has(i.id) ? n.delete(i.id) : n.add(i.id); return n; })} className="w-4 h-4 rounded border-slate-300 text-primary cursor-pointer accent-primary" /></td>
-                      <td className="py-2.5 px-4 tabular-nums font-semibold text-primary whitespace-nowrap"><button onClick={(e) => { e.stopPropagation(); setOpenInv(i.id); }} className="hover:underline">{i.invoice_number}</button></td>
-                      <td className="py-2.5 px-4">{i.client_name
-                        ? <span className="flex items-center gap-2 min-w-0"><Avatar name={i.client_name} size={24} /><span className="font-semibold text-ink-primary truncate">{i.client_name}</span></span>
-                        : <span className="flex items-center gap-2 text-ink-tertiary"><Avatar name={null} size={24} />Walk-in</span>}</td>
-                      <td className="py-2.5 px-4 whitespace-nowrap tabular-nums">{fmtDate(i.issued_at || i.created_at)}</td>
-                      <td className="py-2.5 px-4 tabular-nums text-ink-tertiary">{i.order_number || "—"}</td>
-                      <td className="py-2.5 px-4"><StatusPill status={i.status} label={humanize(i.status)} /></td>
-                      <td className="py-2.5 px-4 text-right tabular-nums font-semibold text-ink-primary">{cash(i.total)}</td>
-                      <td className="py-2.5 px-4 text-right tabular-nums text-ink-secondary">{cash(i.amount_paid)}</td>
-                      <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                        <span data-testid="row-balance" className={`block tabular-nums ${late ? "font-semibold text-rose-600" : owed ? "font-semibold text-ink-primary" : "text-ink-tertiary"}`}>{cash(i.balance_due)}</span>
-                        {late > 0 && <span className="block text-xs text-rose-600">{lateText(late)}</span>}
-                      </td>
-                      {einv && <td className="py-2.5 px-4" onClick={(e) => e.stopPropagation()}>
-                        {(!i.einvoice_status || i.einvoice_status === "none") ? (
-                          <button onClick={() => issueEinvoice(i.id)} disabled={!!issuingId} className="h-8 px-3 rounded-xl border border-slate-200 bg-white text-ink-secondary text-xs font-semibold hover:bg-slate-50 disabled:opacity-50">{issuingId === i.id ? "Issuing…" : "Issue e-invoice"}</button>
-                        ) : (
-                          <div className="flex items-center gap-1.5">
-                            <Badge tone={i.einvoice_status === "cleared" ? "success" : i.einvoice_status === "rejected" ? "danger" : "neutral"} size="sm">{humanize(i.einvoice_status)}</Badge>
-                            <button aria-label="Download XML" onClick={() => openAuthedDoc(`/finance/invoices/${i.id}/einvoice.xml`).catch(() => alertDialog("Could not open e-invoice"))} title="Download XML" className="p-1 rounded-lg text-ink-tertiary hover:text-primary hover:bg-slate-100"><M n="download" c="text-sm" /></button>
-                            {i.einvoice_status === "issued" && <button aria-label="Mark cleared" onClick={() => markEinvoiceCleared(i.id)} title="Mark cleared" className="p-1 rounded-lg text-ink-tertiary hover:text-emerald-600 hover:bg-slate-100"><M n="check" c="text-sm" /></button>}
-                          </div>
-                        )}
-                      </td>}
-                      <td className="py-1.5 px-2 text-right" onClick={(e) => e.stopPropagation()}><MoreMenu className="inline-block" label={`More actions for ${i.invoice_number}`} items={rowActions(i)} /></td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-            </div>
+            {ip.err && <div className="hidden sm:block py-6 px-4 text-rose-600 text-xs">{ip.err}</div>}
+            {!invoices && !ip.err && <div className="hidden sm:block py-6 px-4 text-xs text-ink-tertiary">Loading invoices…</div>}
+            <DataTable<Invoice>
+              className="hidden sm:block"
+              columns={invCols}
+              rows={pageInv}
+              rowKey={(i) => i.id}
+              columnWidths={invWidths}
+              onResize={invResize}
+              onReorder={invReorder}
+              onRowClick={(i) => setOpenInv(i.id)}
+              rowClassName={(i) => invSel.has(i.id) ? "bg-primary/5" : ""}
+            />
             {invoices && invoices.length > 0 && <Pager total={ip.total} page={ip.page} pageSize={ip.pageSize} onPage={ip.setPage} noun="invoices" />}
           </div>
           )}

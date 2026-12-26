@@ -1,5 +1,5 @@
 import { askCancelReason, droppedStatus } from "../../lib/cancelReason";
-import { theadRowClass } from "../../components/Table";
+import DataTable, { useColumnPrefs, type ColumnDef } from "../../components/DataTable";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
 import Drawer from "../../components/Drawer";
@@ -22,7 +22,7 @@ import { autoPrintIfClosed } from "../../lib/autoPrint";
 import { Gate, useMe } from "../../context/Me";
 import FloatingMenu from "../../components/FloatingMenu";
 import { loadFailed, showNotice } from "../../lib/notice";
-import { clickable, clickableRow } from "../../lib/clickable";
+import { clickable } from "../../lib/clickable";
 import { Badge } from "../../components/Card";
 import BulkPreview, { type BulkRequest, type BulkRunResult } from "./BulkPreview";
 import UndoBar, { type UndoRun } from "./UndoBar";
@@ -171,7 +171,6 @@ export default function WorkOrdersHub() {
     e.stopPropagation();
     try { await api.del(`/orders/filters/saved/${id}`); loadViews(); } catch { /* ignore */ }
   }
-  const colSpan = 1 + [...cols].length;
   async function moveTo(id: string, key: string) {
     const o = (orders || []).find((x) => x.id === id); if (!o || norm(o.status) === key) return;
     let reason: string | null = null;
@@ -288,6 +287,26 @@ export default function WorkOrdersHub() {
   // Numbered pagination — table view only (board = kanban columns, scheduler = calendar).
   const woPages = Math.max(1, Math.ceil(total / WO_PAGE_SIZE));
   const pageRows = rows;
+  const woColDefs: ColumnDef<Order>[] = [
+    { key: "_sel", label: <input className="rounded text-primary border-slate-300" type="checkbox" aria-label="Select all work orders" checked={rows.length > 0 && sel.size === rows.length} onChange={toggleAll} />, width: 48, minWidth: 48, resizable: false, draggable: false,
+      render: (o) => <div onClick={(e) => e.stopPropagation()}><input className="rounded text-primary border-slate-300" type="checkbox" aria-label={`Select ${o.order_number || o.id}`} checked={sel.has(o.id)} onChange={() => toggle(o.id)} /></div> },
+    { key: "order_id", label: "Work order", width: 160,
+      render: (o) => <span className="inline-flex items-center gap-1.5 font-medium tabular-nums text-primary whitespace-nowrap">{o.order_number || o.id}{(o.priority || 0) >= 1 && <span role="img" aria-label="Urgent" title="Urgent"><M n="flag" c="text-[14px] text-rose-600" /></span>}{!!(o.client_msg_unread && o.client_msg_unread > 0) && <span role="img" aria-label={`${o.client_msg_unread} unread customer message${o.client_msg_unread === 1 ? "" : "s"}`} title={`${o.client_msg_unread} unread customer message${o.client_msg_unread === 1 ? "" : "s"}`} className="inline-flex items-center gap-0.5 text-xs font-semibold text-primary"><M n="forum" c="text-xs" />{o.client_msg_unread}</span>}{(o as any).checklists_pending && <span role="img" aria-label="Checklist incomplete" title="Checklist incomplete" className="w-2 h-2 rounded-full bg-amber-500" />}</span> },
+    { key: "client", label: "Customer", width: 200,
+      render: (o) => <span className="flex items-center gap-2.5"><Avatar name={o.client?.name} size={30} /><span className="min-w-0"><span className="block font-semibold text-sm text-ink-primary truncate">{o.client?.name || "Walk-in"}</span>{o.client?.phone && <span className="text-xs font-normal text-ink-tertiary block">{o.client.phone}</span>}</span></span> },
+    { key: "device", label: "Device / Asset", width: 200,
+      render: (o) => <span className="text-ink-primary font-semibold">{deviceName(o.device) === "—" ? "" : deviceName(o.device)}</span> },
+    { key: "status", label: "Status", width: 144,
+      render: (o) => <div className="flex flex-wrap items-center gap-1.5">{pill(o.status, stOf(o))}{stalledTag(o.id)}<PartArrivedTag parts={arrived[o.id]} /></div> },
+    { key: "assignee", label: "Technician", width: 144,
+      render: (o) => o.assigned_to?.name ? <span className="flex items-center gap-2"><Avatar personId={o.assigned_to.id} name={o.assigned_to.name} size={22} />{o.assigned_to.name}</span> : null },
+    { key: "scheduled", label: "Scheduled", width: 160,
+      render: (o) => <span className="whitespace-nowrap">{o.scheduled_for ? fmtDay(o.scheduled_for) : ""}{(() => { const late = dueText(o.due_at, !["closed", "dropped"].includes(stOf(o)?.status_group || "")); return late?.[1] ? <span className="block text-xs font-semibold text-rose-600">{late[0]}</span> : null; })()}</span> },
+    { key: "estimate", label: "Total", width: 112, num: true,
+      render: (o) => <span className="tabular-nums font-semibold text-ink-primary">{money(o.total)}</span> },
+  ];
+  const { columns: woCols, columnWidths: woWidths, onResize: woResize, onReorder: woReorder } = useColumnPrefs("work-orders", woColDefs);
+  const visibleWoCols = woCols.filter((c) => c.key === "_sel" || showCol(c.key));
   // Back to page 1 when the filtered set or view changes; a selection never outlives the rows it was made on.
   useEffect(() => { setWoPage(1); setSel(new Set()); }, [q, filter, view, fAssignee, fPriority, fScheduled]);
   useEffect(() => { setSel(new Set()); }, [woPage]);
@@ -491,37 +510,22 @@ export default function WorkOrdersHub() {
               </li>
             ))}
           </ul>
-          <table className="hidden sm:table w-full text-left border-collapse text-xs xl:table-fixed">
-            <thead>
-              <tr className={theadRowClass}>
-                <th className="py-3 px-4 w-10 xl:w-12"><input className="rounded text-primary border-slate-300" type="checkbox" aria-label="Select all work orders" checked={rows.length > 0 && sel.size === rows.length} onChange={toggleAll} /></th>
-                {showCol("order_id") && <th className="py-3 px-4 xl:w-40">Work order</th>}
-                {showCol("client") && <th className="py-3 px-4">Customer</th>}
-                {showCol("device") && <th className="py-3 px-4">Device / Asset</th>}
-                {showCol("status") && <th className="py-3 px-4 xl:w-36">Status</th>}
-                {showCol("assignee") && <th className="py-3 px-4 xl:w-36">Technician</th>}
-                {showCol("scheduled") && <th className="py-3 px-4 xl:w-40">Scheduled</th>}
-                {showCol("estimate") && <th className="py-3 px-4 xl:w-28 text-right">Total</th>}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 font-medium text-ink-secondary">
-              {err && <tr><td colSpan={colSpan} className="py-6 px-4 text-status-overdue-ink">Couldn't load the work orders. {err}</td></tr>}
-              {!orders && !err && <tr><td colSpan={colSpan} className="py-6 px-4 text-ink-tertiary">Loading orders…</td></tr>}
-              {orders && rows.length === 0 && <tr><td colSpan={colSpan} className="p-0">{emptyState}</td></tr>}
-              {pageRows.map((o) => (
-                <tr key={o.id} {...clickableRow(() => setOpen(o))} className={`hover:bg-slate-50/80 cursor-pointer transition-colors group ${sel.has(o.id) ? "bg-primary/5" : ""}`}>
-                  <td className="py-3.5 px-4" onClick={(e) => e.stopPropagation()}><input className="rounded text-primary border-slate-300" type="checkbox" aria-label={`Select ${o.order_number || o.id}`} checked={sel.has(o.id)} onChange={() => toggle(o.id)} /></td>
-                  {showCol("order_id") && <td className="py-3.5 px-4 font-medium tabular-nums text-primary whitespace-nowrap"><span className="inline-flex items-center gap-1.5">{o.order_number || o.id}{(o.priority || 0) >= 1 && <span role="img" aria-label="Urgent" title="Urgent"><M n="flag" c="text-[14px] text-rose-600" /></span>}{!!(o.client_msg_unread && o.client_msg_unread > 0) && <span role="img" aria-label={`${o.client_msg_unread} unread customer message${o.client_msg_unread === 1 ? "" : "s"}`} title={`${o.client_msg_unread} unread customer message${o.client_msg_unread === 1 ? "" : "s"}`} className="inline-flex items-center gap-0.5 text-xs font-semibold text-primary"><M n="forum" c="text-xs" />{o.client_msg_unread}</span>}{(o as any).checklists_pending && <span role="img" aria-label="Checklist incomplete" title="Checklist incomplete" className="w-2 h-2 rounded-full bg-amber-500" />}</span></td>}
-                  {showCol("client") && <td className="py-3.5 px-4"><span className="flex items-center gap-2.5"><Avatar name={o.client?.name} size={30} /><span className="min-w-0"><span className="block font-semibold text-sm text-ink-primary truncate">{o.client?.name || "Walk-in"}</span>{o.client?.phone && <span className="text-xs font-normal text-ink-tertiary block">{o.client.phone}</span>}</span></span></td>}
-                  {showCol("device") && <td className="py-3.5 px-4 text-ink-primary font-semibold">{deviceName(o.device) === "—" ? "" : deviceName(o.device)}</td>}
-                  {showCol("status") && <td className="py-3.5 px-4"><div className="flex flex-wrap items-center gap-1.5">{pill(o.status, stOf(o))}{stalledTag(o.id)}<PartArrivedTag parts={arrived[o.id]} /></div></td>}
-                  {showCol("assignee") && <td className="py-3.5 px-4">{o.assigned_to?.name ? <span className="flex items-center gap-2"><Avatar personId={o.assigned_to.id} name={o.assigned_to.name} size={22} />{o.assigned_to.name}</span> : ""}</td>}
-                  {showCol("scheduled") && <td className="py-3.5 px-4 whitespace-nowrap">{o.scheduled_for ? fmtDay(o.scheduled_for) : ""}{(() => { const late = dueText(o.due_at, !["closed", "dropped"].includes(stOf(o)?.status_group || "")); return late?.[1] ? <span className="block text-xs font-semibold text-rose-600">{late[0]}</span> : null; })()}</td>}
-                  {showCol("estimate") && <td className="py-3.5 px-4 text-right tabular-nums font-semibold text-ink-primary">{money(o.total)}</td>}
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          {err && <div className="hidden sm:block py-6 px-4 text-xs text-status-overdue-ink">Couldn't load the work orders. {err}</div>}
+          {!orders && !err && <div className="hidden sm:block py-6 px-4 text-xs text-ink-tertiary">Loading orders…</div>}
+          {orders && (
+            <DataTable<Order>
+              className="hidden sm:block"
+              columns={visibleWoCols}
+              columnWidths={woWidths}
+              onResize={woResize}
+              onReorder={woReorder}
+              rows={pageRows}
+              rowKey={(o) => o.id}
+              onRowClick={(o) => setOpen(o)}
+              rowClassName={(o) => sel.has(o.id) ? "bg-primary/5" : ""}
+              emptyState={rows.length === 0 ? emptyState : undefined}
+            />
+          )}
           {orders && rows.length > 0 && <Pager total={total} page={Math.min(woPage, woPages)} pageSize={WO_PAGE_SIZE} onPage={setWoPage} noun="work orders" />}
         </div>
         )}

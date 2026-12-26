@@ -1,9 +1,8 @@
-import SkeletonRows from "../../components/SkeletonRows";
 import { useMe, hasFeature } from "../../context/Me";
 import { humanize } from "../../lib/humanize";
 import { useEffect, useState } from "react";
 import Shell, { M } from "../../components/Shell";
-import { TableEmpty } from "../../components/EmptyState";
+import EmptyState from "../../components/EmptyState";
 import { api, downloadAuthed } from "../../api/client";
 import { money } from "../orders/types";
 import ClientDrawer from "../orders/ClientDrawer";
@@ -22,10 +21,9 @@ import { Avatar } from "../orders/look";
 import { MoreMenu, btnDanger, btnGhost, btnPrimary } from "../invoices/billing";
 import MembershipsView from "../memberships/MembershipsView";
 import { hueText, tint } from "../../lib/tint";
-import { clickableRow } from "../../lib/clickable";
 import ImportDrawer from "../../components/ImportDrawer";
 import { buttonClass } from "../../components/Button";
-import { theadRowClass } from "../../components/Table";
+import DataTable, { useColumnPrefs, type ColumnDef } from "../../components/DataTable";
 import RecentlyDeletedDrawer from "./RecentlyDeletedDrawer";
 
 type BulkDeleteOut = { deleted: string[]; skipped: { id: string; name?: string | null; reason: string; message?: string }[] };
@@ -149,6 +147,36 @@ export default function ClientsHub() {
   function toggle(id: string) { const n = new Set(sel); n.has(id) ? n.delete(id) : n.add(id); setSel(n); }
   function toggleAll() { const n = new Set(sel); cRows.forEach((c) => (allSel ? n.delete(c.id) : n.add(c.id))); setSel(n); }
   function clearSel() { setSel(new Set()); }
+
+  const contactColDefs: ColumnDef<Client>[] = [
+    { key: "_sel", label: <input type="checkbox" aria-label="Select all" checked={allSel} onChange={toggleAll} className="accent-primary cursor-pointer" />, width: 40, minWidth: 40, resizable: false, draggable: false,
+      render: (c) => <div onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label="Select row" checked={sel.has(c.id)} onChange={() => toggle(c.id)} className="accent-primary cursor-pointer" /></div> },
+    { key: "name", label: "Contact", width: 200,
+      render: (c) => <span className="flex items-center gap-2.5 min-w-0"><Avatar name={/\p{L}/u.test(c.name || "") ? c.name : null} size={26} /><span className="font-semibold text-ink-primary truncate">{c.name || "—"}</span></span> },
+    { key: "phone", label: "Phone", width: 150, render: (c) => <span className="tabular-nums whitespace-nowrap">{c.phone || "—"}</span> },
+    { key: "email", label: "Email", width: 180, render: (c) => <span className="text-ink-tertiary">{c.email || "—"}</span> },
+    { key: "tier", label: "Tier", width: 100, render: (c) => <TierPill tier={c.loyalty_tier} /> },
+    { key: "balance", label: "Balance", width: 100, num: true, render: (c) => <span className="tabular-nums font-semibold text-ink-primary">{money(c.balance ?? 0)}</span> },
+    { key: "assets", label: term.assets, width: 80, num: true, render: (c) => <span className="tabular-nums font-semibold text-ink-primary">{c.devices?.length ?? 0}</span> },
+    { key: "orders", label: "Orders", width: 80, num: true, render: (c) => <span className="tabular-nums font-semibold text-ink-primary">{c.order_count ?? 0}</span> },
+    { key: "_actions", label: "", width: 48, minWidth: 48, resizable: false, draggable: false,
+      render: (c) => <div onClick={(e) => e.stopPropagation()}><MoreMenu label={`More actions for ${c.name || "contact"}`} items={[
+        { label: "Open", icon: "open_in_new", onClick: () => setOpenClient(c.id) },
+        { label: "Print label", icon: "print", onClick: () => { setPrintIds([c.id]); setPrintDlg(true); } },
+        ...(canDelete ? [{ label: "Delete", icon: "delete", danger: true, onClick: () => deleteOne(c) }] : []),
+      ]} /></div> },
+  ];
+  const { columns: contactCols, columnWidths: contactWidths, onResize: contactResize, onReorder: contactReorder } = useColumnPrefs("contacts", contactColDefs);
+
+  const supplierColDefs: ColumnDef<Supplier>[] = [
+    { key: "name", label: "Supplier", width: 200, render: (s) => <span className="font-semibold text-ink-primary">{s.name || "—"}</span> },
+    { key: "contact", label: "Contact", width: 160, render: (s) => <>{s.contact_name || "—"}</> },
+    { key: "phone", label: "Phone", width: 140, render: (s) => <span className="tabular-nums">{s.phone || "—"}</span> },
+    { key: "email", label: "Email", width: 180, render: (s) => <span className="text-ink-tertiary">{s.email || "—"}</span> },
+    { key: "lead_days", label: "Lead days", width: 100, num: true, render: (s) => <span className="tabular-nums">{s.lead_days ?? "—"}</span> },
+    { key: "balance", label: "Balance", width: 100, num: true, render: (s) => <span className="tabular-nums font-semibold text-ink-primary">{money(s.balance ?? 0)}</span> },
+  ];
+  const { columns: supplierCols, columnWidths: supplierWidths, onResize: supplierResize, onReorder: supplierReorder } = useColumnPrefs("suppliers", supplierColDefs);
 
   // F18: one server action. It deletes what it can and says what it kept and why (a contact
   // with history is merged, not deleted), instead of a DELETE per contact that stopped halfway.
@@ -299,78 +327,53 @@ export default function ClientsHub() {
 
           {tab === "clients" && (
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm overflow-hidden">
-              <div className="overflow-x-auto">
-              <table className="w-full min-w-[860px] text-left border-collapse text-xs">
-                <thead><tr className={theadRowClass}>
-                  <th className="py-3 pl-4 pr-1 w-8"><input type="checkbox" aria-label="Select all" checked={allSel} onChange={toggleAll} className="accent-primary cursor-pointer" /></th>
-                  <th className="py-3 px-4">Contact</th><th className="py-3 px-4">Phone</th><th className="py-3 px-4">Email</th>
-                  <th className="py-3 px-4">Tier</th><th className="py-3 px-4 text-right">Balance</th><th className="py-3 px-4 text-right tabular-nums">{term.assets}</th><th className="py-3 px-4 text-right tabular-nums">Orders</th><th className="py-3 pl-2 pr-3 w-12"><span className="sr-only">Actions</span></th>
-                </tr></thead>
-                <tbody className="divide-y divide-slate-100 font-medium text-ink-secondary">
-                  {err && <tr><td colSpan={9} className="px-4 py-3"><div role="alert" className="flex items-start gap-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2"><M n="error" c="text-sm mt-px" /><span>{err}</span></div></td></tr>}
-                  {!rows && !err && <SkeletonRows cols={9} />}
-                  {rows && !err && cRows.length === 0 && (
-                    <tr><td colSpan={9} className="py-10 px-4 text-center">
+              {err && <div className="px-4 py-3"><div role="alert" className="flex items-start gap-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2"><M n="error" c="text-sm mt-px" /><span>{err}</span></div></div>}
+              {!rows && !err && <div className="px-4 py-6 text-xs text-ink-tertiary">Loading contacts…</div>}
+              {rows && (
+                <DataTable<Client>
+                  columns={contactCols}
+                  columnWidths={contactWidths}
+                  onResize={contactResize}
+                  onReorder={contactReorder}
+                  rows={pageC}
+                  rowKey={(c) => c.id}
+                  onRowClick={(c) => setOpenClient(c.id)}
+                  rowClassName={(c) => sel.has(c.id) ? "bg-primary/5" : ""}
+                  emptyState={cRows.length === 0 ? (
+                    <div className="py-10 px-4 text-center">
                       {tagId || dq ? <p className="text-ink-tertiary">{tagId ? "No contacts with this tag." : "No contacts found."}</p> : (
                         <div className="space-y-3">
                           <p className="text-ink-secondary">No contacts yet. Add one or import a CSV to start.</p>
                           {can("can_create_clients") && <button onClick={() => setNewClient(true)} className={`${btnPrimary} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />New contact</button>}
                         </div>
                       )}
-                    </td></tr>
-                  )}
-                  {pageC.map((c) => (
-                    <tr key={c.id} className={`hover:bg-slate-50 cursor-pointer ${sel.has(c.id) ? "bg-primary/5" : ""}`} {...clickableRow(() => setOpenClient(c.id))}>
-                      <td className="py-3 pl-4 pr-1" onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label="Select row" checked={sel.has(c.id)} onChange={() => toggle(c.id)} className="accent-primary cursor-pointer" /></td>
-                      <td className="py-2.5 px-4"><span className="flex items-center gap-2.5 min-w-0"><Avatar name={/\p{L}/u.test(c.name || "") ? c.name : null} size={26} /><span className="font-semibold text-ink-primary truncate">{c.name || "—"}</span></span></td>
-                      <td className="py-3 px-4 tabular-nums whitespace-nowrap">{c.phone || "—"}</td>
-                      <td className="py-3 px-4 text-ink-tertiary">{c.email || "—"}</td>
-                      <td className="py-3 px-4"><TierPill tier={c.loyalty_tier} /></td>
-                      <td className="py-3 px-4 text-right tabular-nums font-semibold text-ink-primary">{money(c.balance ?? 0)}</td>
-                      <td className="py-3 px-4 text-right tabular-nums font-semibold text-ink-primary">{c.devices?.length ?? 0}</td>
-                      <td className="py-3 px-4 text-right tabular-nums font-semibold text-ink-primary">{c.order_count ?? 0}</td>
-                      <td className="py-1.5 pl-2 pr-3" onClick={(e) => e.stopPropagation()}>
-                        <MoreMenu label={`More actions for ${c.name || "contact"}`} items={[
-                          { label: "Open", icon: "open_in_new", onClick: () => setOpenClient(c.id) },
-                          { label: "Print label", icon: "print", onClick: () => { setPrintIds([c.id]); setPrintDlg(true); } },
-                          ...(canDelete ? [{ label: "Delete", icon: "delete", danger: true, onClick: () => deleteOne(c) }] : []),
-                        ]} />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              </div>
+                    </div>
+                  ) : undefined}
+                />
+              )}
               {rows && cRows.length > 0 && <Pager total={cp.total} page={cp.page} pageSize={cp.pageSize} onPage={cp.setPage} noun="contacts" />}
             </div>
           )}
 
           {tab === "suppliers" && (
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm overflow-hidden">
-              <div className="overflow-x-auto">
-              <table className="w-full min-w-[720px] text-left border-collapse text-xs">
-                <thead><tr className={theadRowClass}>
-                  <th className="py-3 px-4">Supplier</th><th className="py-3 px-4">Contact</th><th className="py-3 px-4">Phone</th><th className="py-3 px-4">Email</th>
-                  <th className="py-3 px-4 text-right">Lead days</th><th className="py-3 px-4 text-right">Balance</th>
-                </tr></thead>
-                <tbody className="divide-y divide-slate-100 font-medium text-ink-secondary">
-                  {!suppliers && <SkeletonRows cols={6} />}
-                  {suppliers && sRows.length === 0 && <TableEmpty cols={6} icon={<M n="local_shipping" c="text-lg" />}
-                    title={q ? "No suppliers found." : "No suppliers yet."}
-                    action={q ? undefined : <button onClick={() => setNewSupplier(true)} className={`${btnPrimary} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />New supplier</button>} />}
-                  {pageS.map((s) => (
-                    <tr key={s.id} {...clickableRow(() => s.client_id ? setOpenClient(s.client_id) : setOpenSupplier(s))} className="hover:bg-slate-50 cursor-pointer">
-                      <td className="py-3 px-4 font-semibold text-ink-primary">{s.name || "—"}</td>
-                      <td className="py-3 px-4">{s.contact_name || "—"}</td>
-                      <td className="py-3 px-4 tabular-nums">{s.phone || "—"}</td>
-                      <td className="py-3 px-4 text-ink-tertiary">{s.email || "—"}</td>
-                      <td className="py-3 px-4 text-right tabular-nums">{s.lead_days ?? "—"}</td>
-                      <td className="py-3 px-4 text-right tabular-nums font-semibold text-ink-primary">{money(s.balance ?? 0)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              </div>
+              {!suppliers && <div className="px-4 py-6 text-xs text-ink-tertiary">Loading suppliers…</div>}
+              {suppliers && (
+                <DataTable<Supplier>
+                  columns={supplierCols}
+                  columnWidths={supplierWidths}
+                  onResize={supplierResize}
+                  onReorder={supplierReorder}
+                  rows={pageS}
+                  rowKey={(s) => s.id}
+                  onRowClick={(s) => s.client_id ? setOpenClient(s.client_id) : setOpenSupplier(s)}
+                  emptyState={sRows.length === 0 ? (
+                    <EmptyState size="section" icon={<M n="local_shipping" c="text-lg" />}
+                      title={q ? "No suppliers found." : "No suppliers yet."}
+                      action={q ? undefined : <button onClick={() => setNewSupplier(true)} className={`${btnPrimary} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />New supplier</button>} />
+                  ) : undefined}
+                />
+              )}
               {suppliers && sRows.length > 0 && <Pager total={sRows.length} page={Math.min(listPage, sPages)} pageSize={PAGE_SIZE} onPage={setListPage} noun="suppliers" />}
             </div>
           )}

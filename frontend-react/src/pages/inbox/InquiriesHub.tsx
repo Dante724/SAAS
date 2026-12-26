@@ -8,12 +8,11 @@ import InquiryDrawer from "./InquiryDrawer";
 import InquiryFields from "./InquiryFields";
 import WalkinsView from "./WalkinsView";
 import { callsLabel, channelLabel, deviceLine, fmt, newIdempotencyKey, sla, SRC_ICON, type Column, type Lead, type LeadType } from "./inquiries";
-import { clickableRow } from "../../lib/clickable";
 import { buttonClass } from "../../components/Button";
 import Drawer from "../../components/Drawer";
 import Dialog from "../../components/Dialog";
 import { Badge } from "../../components/Card";
-import { theadRowClass } from "../../components/Table";
+import DataTable, { useColumnPrefs, type ColumnDef } from "../../components/DataTable";
 
 const COL_ACCENT: Record<string, string> = { new: "bg-blue-500", in_progress: "bg-amber-500", won: "bg-emerald-500", lost: "bg-slate-400" };
 const STATUS_LABEL: Record<string, string> = { new: "New", in_progress: "In progress", won: "Won", lost: "Lost" };
@@ -97,6 +96,17 @@ export default function InquiriesHub() {
   const leadPages = Math.max(1, Math.ceil(allLeads.length / LEAD_PAGE));
   const pageLeads = allLeads.slice((Math.min(leadPage, leadPages) - 1) * LEAD_PAGE, Math.min(leadPage, leadPages) * LEAD_PAGE);
 
+  const leadColDefs: ColumnDef<Lead>[] = [
+    { key: "inquiry", label: "Inquiry", width: 180, render: (l) => <><span className="font-semibold text-ink-primary">{l.name || "Inquiry"}</span>{l.lead_type && <span className="block text-xs font-semibold text-ink-tertiary">{l.lead_type}</span>}</> },
+    { key: "channel", label: "Channel", width: 120, render: (l) => <span className="inline-flex items-center gap-1.5"><M n={SRC_ICON[l.source || "other"] || "help"} c="text-xs text-primary" />{channelLabel(l.source)}</span> },
+    { key: "device", label: "Device", width: 160, render: (l) => <>{deviceLine(l) || "—"}</> },
+    { key: "message", label: "Message", width: 240, render: (l) => <span className="text-ink-tertiary truncate max-w-[240px] block">{l.inquiry || "—"}</span> },
+    { key: "status", label: "Status", width: 100, render: (l) => <Badge tone={l.status === "won" ? "success" : l.status === "lost" ? "neutral" : l.status === "in_progress" ? "warning" : "info"} size="sm">{STATUS_LABEL[l.status || "new"] || "New"}</Badge> },
+    { key: "respond_by", label: "Respond by", width: 120, render: (l) => <div className="flex items-center gap-1"><Chips l={l} />{!sla(l) && !callsLabel(l) && "—"}</div> },
+    { key: "result", label: "Result", width: 120, render: (l) => <>{l.converted_order_number ? <span className="text-primary font-semibold">{l.converted_order_number}</span> : "—"}</> },
+  ];
+  const { columns: leadCols, columnWidths: leadWidths, onResize: leadResize, onReorder: leadReorder } = useColumnPrefs("inquiries", leadColDefs);
+
   const EmptyLeads = () => (
     <EmptyState size="section" icon={<M n="inbox" c="text-lg" />} title="No inquiries yet"
       body="Missed calls show up here on their own. Create a work order from one to start the job."
@@ -128,25 +138,16 @@ export default function InquiriesHub() {
         {view === "list" && (
           <div className="flex-1 overflow-y-auto px-6 pb-6">
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead><tr className={theadRowClass}>
-                  <th className="py-3 px-4">Inquiry</th><th className="py-3 px-4">Channel</th><th className="py-3 px-4">Device</th><th className="py-3 px-4">Message</th><th className="py-3 px-4">Status</th><th className="py-3 px-4">Respond by</th><th className="py-3 px-4">Result</th>
-                </tr></thead>
-                <tbody className="divide-y divide-slate-100 font-medium text-ink-secondary">
-                  {cols && allLeads.length === 0 && <tr><td colSpan={7} className="p-0"><EmptyLeads /></td></tr>}
-                  {pageLeads.map((l) => (
-                    <tr key={l.id} {...clickableRow(() => setSel(l))} className="hover:bg-blue-50/30 cursor-pointer">
-                      <td className="py-3 px-4 font-semibold text-ink-primary">{l.name || "Inquiry"}{l.lead_type && <span className="block text-xs font-semibold text-ink-tertiary">{l.lead_type}</span>}</td>
-                      <td className="py-3 px-4"><span className="inline-flex items-center gap-1.5"><M n={SRC_ICON[l.source || "other"] || "help"} c="text-xs text-primary" />{channelLabel(l.source)}</span></td>
-                      <td className="py-3 px-4">{deviceLine(l) || "—"}</td>
-                      <td className="py-3 px-4 text-ink-tertiary truncate max-w-[240px]">{l.inquiry || "—"}</td>
-                      <td className="py-3 px-4"><Badge tone={l.status === "won" ? "success" : l.status === "lost" ? "neutral" : l.status === "in_progress" ? "warning" : "info"} size="sm">{STATUS_LABEL[l.status || "new"] || "New"}</Badge></td>
-                      <td className="py-3 px-4"><div className="flex items-center gap-1"><Chips l={l} />{!sla(l) && !callsLabel(l) && "—"}</div></td>
-                      <td className="py-3 px-4">{l.converted_order_number ? <span className="text-primary font-semibold">{l.converted_order_number}</span> : "—"}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              {cols && allLeads.length === 0 && <EmptyLeads />}
+              <DataTable<Lead>
+                columns={leadCols}
+                rows={pageLeads}
+                rowKey={(l) => l.id}
+                columnWidths={leadWidths}
+                onResize={leadResize}
+                onReorder={leadReorder}
+                onRowClick={(l) => setSel(l)}
+              />
               {cols && allLeads.length > 0 && <Pager total={allLeads.length} page={Math.min(leadPage, leadPages)} pageSize={LEAD_PAGE} onPage={setLeadPage} noun="inquiries" />}
             </div>
           </div>
