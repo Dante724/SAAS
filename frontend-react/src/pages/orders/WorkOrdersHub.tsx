@@ -636,8 +636,11 @@ export default function WorkOrdersHub() {
       {/* Inline status confirm popover */}
       {statusConfirm && (() => {
         const r = statusConfirm.rect;
+        const popH = 120;
+        const fitsBelow = r.bottom + 8 + popH < window.innerHeight;
+        const top = fitsBelow ? r.bottom + 8 : Math.max(8, r.top - popH - 8);
         return (
-          <div ref={confirmRef} className="fixed z-[60] bg-white border border-slate-200 rounded-xl shadow-drawer p-3 w-[260px]" style={{ top: `${r.bottom + 8}px`, left: `${r.left + r.width / 2}px`, transform: "translateX(-50%)" }}>
+          <div ref={confirmRef} className="fixed z-[60] bg-white border border-slate-200 rounded-xl shadow-drawer p-3 w-[260px]" style={{ top: `${top}px`, left: `${Math.min(r.left + r.width / 2, window.innerWidth - 140)}px`, transform: "translateX(-50%)" }}>
               <div className="text-sm font-bold text-ink-primary mb-1">Change all {sel.size} to &ldquo;{statusConfirm.targetName}&rdquo;?</div>
               <div className="text-[11px] text-ink-secondary mb-3">{rows.filter((o) => sel.has(o.id) && norm(o.status) !== statusConfirm.targetKey).length} order(s) will update</div>
               <div className="flex gap-2 justify-end">
