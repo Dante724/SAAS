@@ -1,5 +1,6 @@
 import { askCancelReason, droppedStatus } from "../../lib/cancelReason";
-import { theadRowClass, SortHeader, useClientSort } from "../../components/Table";
+import { useClientSort } from "../../components/Table";
+import DataTable, { useColumnPrefs, type ColumnDef } from "../../components/DataTable";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
 import { fmtDay } from "../../lib/serverTime";
@@ -21,7 +22,7 @@ import { autoPrintIfClosed } from "../../lib/autoPrint";
 import { Gate, useMe } from "../../context/Me";
 import FloatingMenu from "../../components/FloatingMenu";
 import { loadFailed, showNotice } from "../../lib/notice";
-import { clickable, clickableRow } from "../../lib/clickable";
+import { clickable } from "../../lib/clickable";
 import { Badge } from "../../components/Card";
 import BulkPreview, { type BulkRequest, type BulkRunResult } from "./BulkPreview";
 import UndoBar, { type UndoRun } from "./UndoBar";
@@ -171,13 +172,12 @@ export default function WorkOrdersHub() {
     e.stopPropagation();
     try { await api.del(`/orders/filters/saved/${id}`); loadViews(); } catch { /* ignore */ }
   }
-  const colSpan = 1 + [...cols].length;
   async function moveTo(id: string, key: string) {
     const o = (orders || []).find((x) => x.id === id); if (!o || norm(o.status) === key) return;
     let reason: string | null = null;
     { const ds = droppedStatus(statuses, key); if (ds) { reason = await askCancelReason(ds.name); if (reason === null) return; } }
     setOrders((cur) => (cur || []).map((x) => x.id === id ? { ...x, status: key } : x)); // optimistic
-    // A refused move (a comment or payment still needed…) says why instead of snapping back silently.
+    // A refused move (a comment or payment still needed...) says why instead of snapping back silently.
     try { const r = await api.patch<any>(`/orders/${id}/status`, { status: key, reason: reason || undefined }); void autoPrintIfClosed(id, r); }
     catch (e: any) { refetch(); alertDialog(`${e?.message || "The status didn't change."} Open the job to finish it there.`, `${o.order_number || "This job"} can't move yet`); }
   }
@@ -308,6 +308,19 @@ export default function WorkOrdersHub() {
 
   function toggle(id: string) { setSel((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; }); }
   function toggleAll() { setSel((s) => s.size === rows.length && rows.length > 0 ? new Set() : new Set(rows.map((o) => o.id))); }
+
+  const WO_ALL_COLS: ColumnDef<Order>[] = [
+    { key: "checkbox", label: <input className="rounded text-primary border-slate-300" type="checkbox" aria-label="Select all work orders" checked={rows.length > 0 && sel.size === rows.length} onChange={toggleAll} />, resizable: false, draggable: false, width: 48, render: (o) => <span onClick={(e) => e.stopPropagation()}><input className="rounded text-primary border-slate-300" type="checkbox" aria-label={`Select ${o.order_number || o.id}`} checked={sel.has(o.id)} onChange={() => toggle(o.id)} /></span> },
+    { key: "order_id", label: "Work order", sortField: "order_id", width: 160, render: (o) => <span className="font-medium tabular-nums text-primary whitespace-nowrap"><span className="inline-flex items-center gap-1.5">{o.order_number || o.id}{(o.priority || 0) >= 1 && <span role="img" aria-label="Urgent" title="Urgent"><M n="flag" c="text-[14px] text-rose-600" /></span>}{!!(o.client_msg_unread && o.client_msg_unread > 0) && <span role="img" aria-label={`${o.client_msg_unread} unread`} title={`${o.client_msg_unread} unread`} className="inline-flex items-center gap-0.5 text-2xs font-semibold text-primary"><M n="forum" c="text-xs" />{o.client_msg_unread}</span>}{(o as any).checklists_pending && <span role="img" aria-label="Checklist incomplete" title="Checklist incomplete" className="w-2 h-2 rounded-full bg-amber-500" />}</span></span> },
+    { key: "client", label: "Customer", sortField: "client", width: 200, render: (o) => <span className="flex items-center gap-2.5"><Avatar name={o.client?.name} size={30} /><span className="min-w-0"><span className="block font-semibold text-[13px] text-ink-primary truncate">{o.client?.name || "Walk-in"}</span>{o.client?.phone && <span className="text-[11px] font-normal text-ink-tertiary block">{o.client.phone}</span>}</span></span> },
+    { key: "device", label: "Device / Asset", sortField: "device", width: 180, render: (o) => <span className="text-ink-primary font-semibold">{deviceName(o.device) === "—" ? "" : deviceName(o.device)}</span> },
+    { key: "status", label: "Status", sortField: "status", width: 144, render: (o) => <div className="flex flex-wrap items-center gap-1.5">{pill(o.status, stOf(o))}{stalledTag(o.id)}<PartArrivedTag parts={arrived[o.id]} /></div> },
+    { key: "assignee", label: "Technician", sortField: "assignee", width: 144, render: (o) => <>{o.assigned_to?.name ? <span className="flex items-center gap-2"><Avatar name={o.assigned_to.name} size={22} />{o.assigned_to.name}</span> : ""}</> },
+    { key: "scheduled", label: "Scheduled", sortField: "scheduled", width: 160, render: (o) => <span className="whitespace-nowrap">{o.scheduled_for ? fmtDay(o.scheduled_for) : ""}{(() => { const late = dueText(o.due_at, !["closed", "dropped"].includes(stOf(o)?.status_group || "")); return late?.[1] ? <span className="block text-[11px] font-semibold text-rose-600">{late[0]}</span> : null; })()}</span> },
+    { key: "estimate", label: "Total", sortField: "estimate", num: true, width: 112, render: (o) => <span className="tabular-nums font-bold text-ink-primary">{money(o.total)}</span> },
+  ];
+  const visibleWoCols = WO_ALL_COLS.filter((c) => c.key === "checkbox" || showCol(c.key));
+  const woPrefs = useColumnPrefs("work-orders", visibleWoCols);
   // P2-04: every bulk action opens the preview (BulkPreview: dry run, what it sets off, confirm);
   // on success the Undo bar shows the result with the main "Undo". Rights are the single-job ones:
   // an action this role can't do stays in the bar, greyed, with the reason.
@@ -373,7 +386,7 @@ export default function WorkOrdersHub() {
               ))}
             </div>
             <div className="ml-auto flex shrink-0 items-center gap-2">
-              <div className="relative w-56"><M n="search" c="absolute left-3 top-1/2 -translate-y-1/2 text-ink-tertiary text-sm pointer-events-none" /><input value={q} onChange={(e) => setQ(e.target.value)} className="glass-input w-full rounded-xl pl-9 pr-3 py-2 text-sm" aria-label="Search work orders" placeholder="Search work orders…" /></div>
+              <div className="relative w-56"><M n="search" c="absolute left-3 top-1/2 -translate-y-1/2 text-ink-tertiary text-sm pointer-events-none" /><input value={q} onChange={(e) => setQ(e.target.value)} className="glass-input w-full rounded-xl pl-9 pr-3 py-2 text-sm" aria-label="Search work orders" placeholder="Search work orders..." /></div>
               <button data-wo-menu="filter" aria-expanded={menu === "filter"} aria-label="Filter" title="Filter" onClick={() => toggleMenu("filter")} className={`${toolBtn} flex-shrink-0 ${activeFacets ? "!bg-primary/10 !text-primary !border-primary/30" : ""}`}><M n="filter_list" c="text-sm" /><span className="hidden xl:inline">Filter</span>{/* The count keeps its space (hidden at 0), so Search never shifts when a filter is applied. */}<span className={`ml-0.5 px-1.5 rounded-lg bg-primary text-white text-[11px] font-bold tabular-nums ${activeFacets ? "" : "invisible"}`} aria-hidden={!activeFacets || undefined}>{activeFacets || 0}</span></button>
               {/* Always rendered, so Search and Filter never slide when the view changes; greyed out off the table. */}
               <button data-wo-menu="cols" aria-expanded={menu === "cols"} aria-label="Columns" title={view === "table" ? "Columns" : "Columns apply to the table view"} disabled={view !== "table"} onClick={() => toggleMenu("cols")} className={`${toolBtn} disabled:opacity-40 disabled:cursor-not-allowed`}><M n="view_column" c="text-sm" /><span className="hidden xl:inline">Columns</span></button>
@@ -463,7 +476,7 @@ export default function WorkOrdersHub() {
         {menu === "bulk-assign" && (
           <FloatingMenu anchorSel='[data-wo-menu="bulk-assign"]' onClose={closeMenu} width={220}>
             <div className="px-2 py-1 text-2xs font-semibold text-ink-tertiary">Assign to</div>
-            {!emps && <div className="px-2 py-1.5 text-xs text-ink-tertiary">Loading…</div>}
+            {!emps && <div className="px-2 py-1.5 text-xs text-ink-tertiary">Loading...</div>}
             {(emps || []).map((e) => <button key={e.id} onClick={() => { closeMenu(); setBulk({ action: "assign", value: e.id, title: `Assign to ${e.name}` }); }} className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 focus:bg-slate-50 outline-none text-left text-xs font-medium text-ink-primary"><Avatar name={e.name} size={20} />{e.name}</button>)}
             <div className="border-t border-slate-100 my-1" />
             <button onClick={() => { closeMenu(); setBulk({ action: "assign", value: "", title: "Remove the technician" }); }} className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 focus:bg-slate-50 outline-none text-left text-xs font-medium text-ink-secondary">Nobody (unassign)</button>
@@ -479,7 +492,7 @@ export default function WorkOrdersHub() {
         {menu === "bulk-more" && (
           <FloatingMenu anchorSel='[data-wo-menu="bulk-more"]' onClose={closeMenu} width={248}>
             <button disabled={!canInvoice} onClick={() => { closeMenu(); setBulk({ action: "group_invoice", title: "One invoice per customer" }); }} className="w-full flex flex-col items-start px-2 py-1.5 rounded-lg hover:bg-slate-50 focus:bg-slate-50 outline-none text-left text-xs font-medium text-ink-primary disabled:text-ink-disabled disabled:hover:bg-transparent">
-              One invoice per customer{!canInvoice && <span className="text-2xs font-normal text-ink-tertiary">Needs “Create invoices”</span>}
+              One invoice per customer{!canInvoice && <span className="text-2xs font-normal text-ink-tertiary">Needs "Create invoices"</span>}
             </button>
             <button disabled className="w-full flex flex-col items-start px-2 py-1.5 rounded-lg outline-none text-left text-xs font-medium text-ink-disabled cursor-not-allowed">
               Restore<span className="text-2xs font-normal text-ink-tertiary">These aren't archived. Open Archived to restore work orders.</span>
@@ -497,7 +510,7 @@ export default function WorkOrdersHub() {
           {/* Phones: one card per order instead of the wide table. */}
           <ul className="sm:hidden divide-y divide-slate-100" aria-label="Work orders">
             {err && <li className="p-4 text-xs text-status-overdue-ink">Couldn't load the work orders. {err}</li>}
-            {!orders && !err && <li className="p-4 text-xs text-ink-tertiary">Loading orders…</li>}
+            {!orders && !err && <li className="p-4 text-xs text-ink-tertiary">Loading orders...</li>}
             {orders && rows.length === 0 && <li>{emptyState}</li>}
             {pageRows.map((o) => (
               <li key={o.id}>
@@ -516,38 +529,28 @@ export default function WorkOrdersHub() {
               </li>
             ))}
           </ul>
-          <table className="hidden sm:table w-full text-left border-collapse text-xs xl:table-fixed">
-            <thead>
-              <tr className={theadRowClass}>
-                <th className="py-3 px-4 w-10 xl:w-12"><input className="rounded text-primary border-slate-300" type="checkbox" aria-label="Select all work orders" checked={rows.length > 0 && sel.size === rows.length} onChange={toggleAll} /></th>
-                {showCol("order_id") && <SortHeader label="Work order" field="order_id" sort={woSort} onSort={woOnSort} className="xl:w-40" />}
-                {showCol("client") && <SortHeader label="Customer" field="client" sort={woSort} onSort={woOnSort} />}
-                {showCol("device") && <SortHeader label="Device / Asset" field="device" sort={woSort} onSort={woOnSort} />}
-                {showCol("status") && <SortHeader label="Status" field="status" sort={woSort} onSort={woOnSort} className="xl:w-36" />}
-                {showCol("assignee") && <SortHeader label="Technician" field="assignee" sort={woSort} onSort={woOnSort} className="xl:w-36" />}
-                {showCol("scheduled") && <SortHeader label="Scheduled" field="scheduled" sort={woSort} onSort={woOnSort} className="xl:w-40" />}
-                {showCol("estimate") && <SortHeader label="Total" field="estimate" sort={woSort} onSort={woOnSort} num className="xl:w-28" />}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 font-medium text-ink-secondary">
-              {err && <tr><td colSpan={colSpan} className="py-6 px-4 text-status-overdue-ink">Couldn't load the work orders. {err}</td></tr>}
-              {!orders && !err && <tr><td colSpan={colSpan} className="py-6 px-4 text-ink-tertiary">Loading orders…</td></tr>}
-              {orders && rows.length === 0 && <tr><td colSpan={colSpan} className="p-0">{emptyState}</td></tr>}
-              {pageRows.map((o) => (
-                <tr key={o.id} {...clickableRow(() => setOpen(o))} className={`hover:bg-blue-50/30 cursor-pointer transition-colors group ${sel.has(o.id) ? "bg-primary/5" : ""}`}>
-                  <td className="py-3.5 px-4" onClick={(e) => e.stopPropagation()}><input className="rounded text-primary border-slate-300" type="checkbox" aria-label={`Select ${o.order_number || o.id}`} checked={sel.has(o.id)} onChange={() => toggle(o.id)} /></td>
-                  {showCol("order_id") && <td className="py-3.5 px-4 font-medium tabular-nums text-primary whitespace-nowrap"><span className="inline-flex items-center gap-1.5">{o.order_number || o.id}{(o.priority || 0) >= 1 && <span role="img" aria-label="Urgent" title="Urgent"><M n="flag" c="text-[14px] text-rose-600" /></span>}{!!(o.client_msg_unread && o.client_msg_unread > 0) && <span role="img" aria-label={`${o.client_msg_unread} unread customer message${o.client_msg_unread === 1 ? "" : "s"}`} title={`${o.client_msg_unread} unread customer message${o.client_msg_unread === 1 ? "" : "s"}`} className="inline-flex items-center gap-0.5 text-2xs font-semibold text-primary"><M n="forum" c="text-xs" />{o.client_msg_unread}</span>}{(o as any).checklists_pending && <span role="img" aria-label="Checklist incomplete" title="Checklist incomplete" className="w-2 h-2 rounded-full bg-amber-500" />}</span></td>}
-                  {showCol("client") && <td className="py-3.5 px-4"><span className="flex items-center gap-2.5"><Avatar name={o.client?.name} size={30} /><span className="min-w-0"><span className="block font-semibold text-[13px] text-ink-primary truncate">{o.client?.name || "Walk-in"}</span>{o.client?.phone && <span className="text-[11px] font-normal text-ink-tertiary block">{o.client.phone}</span>}</span></span></td>}
-                  {showCol("device") && <td className="py-3.5 px-4 text-ink-primary font-semibold">{deviceName(o.device) === "—" ? "" : deviceName(o.device)}</td>}
-                  {showCol("status") && <td className="py-3.5 px-4"><div className="flex flex-wrap items-center gap-1.5">{pill(o.status, stOf(o))}{stalledTag(o.id)}<PartArrivedTag parts={arrived[o.id]} /></div></td>}
-                  {showCol("assignee") && <td className="py-3.5 px-4">{o.assigned_to?.name ? <span className="flex items-center gap-2"><Avatar name={o.assigned_to.name} size={22} />{o.assigned_to.name}</span> : ""}</td>}
-                  {showCol("scheduled") && <td className="py-3.5 px-4 whitespace-nowrap">{o.scheduled_for ? fmtDay(o.scheduled_for) : ""}{(() => { const late = dueText(o.due_at, !["closed", "dropped"].includes(stOf(o)?.status_group || "")); return late?.[1] ? <span className="block text-[11px] font-semibold text-rose-600">{late[0]}</span> : null; })()}</td>}
-                  {showCol("estimate") && <td className="py-3.5 px-4 text-right tabular-nums font-bold text-ink-primary">{money(o.total)}</td>}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {orders && rows.length > 0 && <Pager total={total} page={Math.min(woPage, woPages)} pageSize={WO_PAGE_SIZE} onPage={setWoPage} noun="work orders" />}
+          <div className="hidden sm:block">
+            {!orders && !err ? (
+              <div className="p-6 text-xs text-ink-tertiary">Loading orders...</div>
+            ) : err ? (
+              <div className="p-6 text-xs text-status-overdue-ink">Couldn't load the work orders. {err}</div>
+            ) : (
+              <DataTable
+                columns={woPrefs.columns}
+                columnWidths={woPrefs.columnWidths}
+                onResize={woPrefs.onResize}
+                onReorder={woPrefs.onReorder}
+                rows={pageRows}
+                rowKey={(o) => o.id}
+                sort={woSort}
+                onSort={woOnSort}
+                onRowClick={(o) => setOpen(o)}
+                rowClassName={(o) => sel.has(o.id) ? "!bg-primary/5" : ""}
+                emptyState={orders && rows.length === 0 ? emptyState : undefined}
+                after={orders && rows.length > 0 ? <Pager total={total} page={Math.min(woPage, woPages)} pageSize={WO_PAGE_SIZE} onPage={setWoPage} noun="work orders" /> : undefined}
+              />
+            )}
+          </div>
         </div>
         )}
 
@@ -638,7 +641,7 @@ export default function WorkOrdersHub() {
                 <button onClick={() => { const d = new Date(); d.setHours(0, 0, 0, 0); setAnchor(d); }} className="px-3 h-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-ink-secondary">Today</button>
                 <button aria-label="Next" onClick={() => step(1)} className="w-8 h-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 flex items-center justify-center text-ink-secondary"><M n="chevron_right" c="text-base" /></button>
                 <span className="text-sm font-bold text-ink-primary ml-1">{label}</span>
-                {sched === null && <span className="text-xs text-ink-tertiary ml-2">Loading…</span>}
+                {sched === null && <span className="text-xs text-ink-tertiary ml-2">Loading...</span>}
                 <span className="ml-auto text-[11px] text-ink-tertiary">{list.length} scheduled</span>
               </div>
 
@@ -745,7 +748,7 @@ export default function WorkOrdersHub() {
               <button aria-label="Close" onClick={() => setArchived(null)} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button>
             </div>
             <div className="flex-1 overflow-y-auto p-4 text-xs">
-              {archived === "loading" && <p className="text-ink-tertiary p-4">Loading…</p>}
+              {archived === "loading" && <p className="text-ink-tertiary p-4">Loading...</p>}
               {Array.isArray(archived) && archived.length === 0 && <p className="text-ink-tertiary p-4">No archived work orders.</p>}
               {Array.isArray(archived) && archived.length > 0 && (
                 <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden divide-y divide-slate-100">

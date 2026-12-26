@@ -20,10 +20,10 @@ import { Avatar } from "../orders/look";
 import { MoreMenu, btnDanger, btnGhost, btnPrimary } from "../invoices/billing";
 import MembershipsView from "../memberships/MembershipsView";
 import { hueText, tint } from "../../lib/tint";
-import { clickableRow } from "../../lib/clickable";
 import ImportDrawer from "../../components/ImportDrawer";
 import { buttonClass } from "../../components/Button";
-import { theadRowClass, SortHeader, useClientSort } from "../../components/Table";
+import { useClientSort } from "../../components/Table";
+import DataTable, { useColumnPrefs, type ColumnDef } from "../../components/DataTable";
 import LockNote from "../../components/LockNote";
 import { needsPermission, needsPermissions, needsPermissionShort } from "../../components/permissionText";
 import RecentlyDeletedDrawer from "./RecentlyDeletedDrawer";
@@ -154,6 +154,34 @@ export default function ClientsHub() {
     switch (f) { case "name": return c.name; case "phone": return c.phone; case "email": return c.email; case "tier": return c.loyalty_tier; case "balance": return c.balance; case "assets": return c.devices?.length ?? 0; case "orders": return c.order_count; default: return null; }
   };
   const pageC = cSorted(cRows, cGetter);
+
+  const CONTACT_COLS: ColumnDef<Client>[] = [
+    { key: "sel", label: <input type="checkbox" aria-label="Select all" checked={cRows.length > 0 && cRows.every((c) => sel.has(c.id))} onChange={toggleAll} className="accent-primary cursor-pointer" />, width: 40, minWidth: 40, resizable: false, draggable: false, cellClassName: "!pl-4 !pr-1", render: (c) => <span onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label="Select row" checked={sel.has(c.id)} onChange={() => toggle(c.id)} className="accent-primary cursor-pointer" /></span> },
+    { key: "name", label: "Contact", sortField: "name", width: 200, render: (c) => <span className="flex items-center gap-2.5 min-w-0"><Avatar name={/\p{L}/u.test(c.name || "") ? c.name : null} size={26} /><span className="font-semibold text-ink-primary truncate">{c.name || "—"}</span></span> },
+    { key: "phone", label: "Phone", sortField: "phone", width: 140, render: (c) => <span className="tabular-nums whitespace-nowrap">{c.phone || "—"}</span> },
+    { key: "email", label: "Email", sortField: "email", width: 180, render: (c) => <span className="text-ink-tertiary">{c.email || "—"}</span> },
+    { key: "tier", label: "Tier", sortField: "tier", width: 100, render: (c) => <TierPill tier={c.loyalty_tier} /> },
+    { key: "balance", label: "Balance", sortField: "balance", num: true, width: 110, render: (c) => <span className="tabular-nums font-semibold text-ink-primary">{money(c.balance ?? 0)}</span> },
+    { key: "assets", label: term.assets, sortField: "assets", num: true, width: 90, render: (c) => <span className="tabular-nums font-semibold text-ink-primary">{c.devices?.length ?? 0}</span> },
+    { key: "orders", label: "Orders", sortField: "orders", num: true, width: 90, render: (c) => <span className="tabular-nums font-semibold text-ink-primary">{c.order_count ?? 0}</span> },
+    { key: "actions", label: <span className="sr-only">Actions</span>, width: 48, minWidth: 48, resizable: false, draggable: false, render: (c) => <span onClick={(e) => e.stopPropagation()}><MoreMenu label={`More actions for ${c.name || "contact"}`} items={[
+      { label: "Open", icon: "open_in_new", onClick: () => setOpenClient(c.id) },
+      { label: "Print label", icon: "print", onClick: () => { setPrintIds([c.id]); setPrintDlg(true); } },
+      { label: "Delete", icon: "delete", danger: true, onClick: () => deleteOne(c), disabled: !canDelete, title: canDelete ? undefined : needsPermission(DELETE_PERM), note: canDelete ? undefined : needsPermissionShort(DELETE_PERM) },
+    ]} /></span> },
+  ];
+  const contactPrefs = useColumnPrefs("contacts", CONTACT_COLS);
+
+  const SUPPLIER_COLS: ColumnDef<Supplier>[] = [
+    { key: "name", label: "Supplier", sortField: "name", width: 180, render: (s) => <span className="font-semibold text-ink-primary">{s.name || "—"}</span> },
+    { key: "contact", label: "Contact", sortField: "contact", width: 160, render: (s) => <>{s.contact_name || "—"}</> },
+    { key: "phone", label: "Phone", sortField: "phone", width: 140, render: (s) => <span className="tabular-nums">{s.phone || "—"}</span> },
+    { key: "email", label: "Email", sortField: "email", width: 180, render: (s) => <span className="text-ink-tertiary">{s.email || "—"}</span> },
+    { key: "lead_days", label: "Lead days", sortField: "lead_days", num: true, width: 100, render: (s) => <>{s.lead_days ?? "—"}</> },
+    { key: "balance", label: "Balance", sortField: "balance", num: true, width: 120, render: (s) => <span className="tabular-nums font-semibold text-ink-primary">{money(s.balance ?? 0)}</span> },
+  ];
+  const supplierPrefs = useColumnPrefs("suppliers", SUPPLIER_COLS);
+
   const { sort: sSort, onSort: sOnSort, sorted: sSorted } = useClientSort<Supplier>();
   const sGetter = (s: Supplier, f: string): unknown => {
     switch (f) { case "name": return s.name; case "contact": return s.contact_name; case "phone": return s.phone; case "email": return s.email; case "lead_days": return s.lead_days; case "balance": return s.balance; default: return null; }
@@ -318,79 +346,54 @@ export default function ClientsHub() {
 
           {tab === "clients" && (
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm overflow-hidden">
-              <div className="overflow-x-auto">
-              <table className="w-full min-w-[860px] text-left border-collapse text-xs">
-                <thead><tr className={theadRowClass}>
-                  <th className="py-3 pl-4 pr-1 w-8"><input type="checkbox" aria-label="Select all" checked={allSel} onChange={toggleAll} className="accent-primary cursor-pointer" /></th>
-                  <SortHeader label="Contact" field="name" sort={cSort} onSort={cOnSort} /><SortHeader label="Phone" field="phone" sort={cSort} onSort={cOnSort} /><SortHeader label="Email" field="email" sort={cSort} onSort={cOnSort} />
-                  <SortHeader label="Tier" field="tier" sort={cSort} onSort={cOnSort} /><SortHeader label="Balance" field="balance" sort={cSort} onSort={cOnSort} num /><SortHeader label={term.assets} field="assets" sort={cSort} onSort={cOnSort} num /><SortHeader label="Orders" field="orders" sort={cSort} onSort={cOnSort} num /><th className="py-3 pl-2 pr-3 w-12"><span className="sr-only">Actions</span></th>
-                </tr></thead>
-                <tbody className="divide-y divide-slate-100 font-medium text-ink-secondary">
-                  {err && <tr><td colSpan={9} className="px-4 py-3"><div role="alert" className="flex items-start gap-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2"><M n="error" c="text-sm mt-px" /><span>{err}</span></div></td></tr>}
-                  {!rows && !err && <SkeletonRows cols={9} />}
-                  {rows && !err && cRows.length === 0 && (
-                    <tr><td colSpan={9} className="py-10 px-4 text-center">
+              {err && <div role="alert" className="mx-4 mt-3 flex items-start gap-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2"><M n="error" c="text-sm mt-px" /><span>{err}</span></div>}
+              {!rows && !err ? <SkeletonRows cols={9} /> : (
+                <DataTable
+                  columns={contactPrefs.columns}
+                  columnWidths={contactPrefs.columnWidths}
+                  onResize={contactPrefs.onResize}
+                  onReorder={contactPrefs.onReorder}
+                  rows={pageC}
+                  rowKey={(c) => c.id}
+                  sort={cSort}
+                  onSort={cOnSort}
+                  onRowClick={(c) => setOpenClient(c.id)}
+                  rowClassName={(c) => sel.has(c.id) ? "!bg-primary/5" : ""}
+                  emptyState={rows && !err && cRows.length === 0 ? (
+                    <div className="py-10 px-4 text-center">
                       {tagId || dq ? <p className="text-ink-tertiary">{tagId ? "No contacts with this tag." : "No contacts found."}</p> : (
                         <div className="space-y-3">
                           <p className="text-ink-secondary">No contacts yet. Add one or import a CSV to start.</p>
                           {can("can_create_clients") && <button onClick={() => setNewClient(true)} className={`${btnPrimary} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />New contact</button>}
                         </div>
                       )}
-                    </td></tr>
-                  )}
-                  {pageC.map((c) => (
-                    <tr key={c.id} className={`hover:bg-blue-50/30 cursor-pointer ${sel.has(c.id) ? "bg-primary/5" : ""}`} {...clickableRow(() => setOpenClient(c.id))}>
-                      <td className="py-3 pl-4 pr-1" onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label="Select row" checked={sel.has(c.id)} onChange={() => toggle(c.id)} className="accent-primary cursor-pointer" /></td>
-                      <td className="py-2.5 px-4"><span className="flex items-center gap-2.5 min-w-0"><Avatar name={/\p{L}/u.test(c.name || "") ? c.name : null} size={26} /><span className="font-semibold text-ink-primary truncate">{c.name || "—"}</span></span></td>
-                      <td className="py-3 px-4 tabular-nums whitespace-nowrap">{c.phone || "—"}</td>
-                      <td className="py-3 px-4 text-ink-tertiary">{c.email || "—"}</td>
-                      <td className="py-3 px-4"><TierPill tier={c.loyalty_tier} /></td>
-                      <td className="py-3 px-4 text-right tabular-nums font-semibold text-ink-primary">{money(c.balance ?? 0)}</td>
-                      <td className="py-3 px-4 text-right tabular-nums font-semibold text-ink-primary">{c.devices?.length ?? 0}</td>
-                      <td className="py-3 px-4 text-right tabular-nums font-semibold text-ink-primary">{c.order_count ?? 0}</td>
-                      <td className="py-1.5 pl-2 pr-3" onClick={(e) => e.stopPropagation()}>
-                        <MoreMenu label={`More actions for ${c.name || "contact"}`} items={[
-                          { label: "Open", icon: "open_in_new", onClick: () => setOpenClient(c.id) },
-                          { label: "Print label", icon: "print", onClick: () => { setPrintIds([c.id]); setPrintDlg(true); } },
-                          { label: "Delete", icon: "delete", danger: true, onClick: () => deleteOne(c), disabled: !canDelete, title: canDelete ? undefined : needsPermission(DELETE_PERM), note: canDelete ? undefined : needsPermissionShort(DELETE_PERM) },
-                        ]} />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              </div>
-              {rows && cRows.length > 0 && <Pager total={cp.total} page={cp.page} pageSize={cp.pageSize} onPage={cp.setPage} noun="contacts" />}
+                    </div>
+                  ) : undefined}
+                  after={rows && cRows.length > 0 ? <Pager total={cp.total} page={cp.page} pageSize={cp.pageSize} onPage={cp.setPage} noun="contacts" /> : undefined}
+                />
+              )}
             </div>
           )}
 
           {tab === "suppliers" && (
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm overflow-hidden">
-              <div className="overflow-x-auto">
-              <table className="w-full min-w-[720px] text-left border-collapse text-xs">
-                <thead><tr className={theadRowClass}>
-                  <SortHeader label="Supplier" field="name" sort={sSort} onSort={sOnSort} /><SortHeader label="Contact" field="contact" sort={sSort} onSort={sOnSort} /><SortHeader label="Phone" field="phone" sort={sSort} onSort={sOnSort} /><SortHeader label="Email" field="email" sort={sSort} onSort={sOnSort} />
-                  <SortHeader label="Lead days" field="lead_days" sort={sSort} onSort={sOnSort} num /><SortHeader label="Balance" field="balance" sort={sSort} onSort={sOnSort} num />
-                </tr></thead>
-                <tbody className="divide-y divide-slate-100 font-medium text-ink-secondary">
-                  {!suppliers && <SkeletonRows cols={6} />}
-                  {suppliers && sRows.length === 0 && <TableEmpty cols={6} icon={<M n="local_shipping" c="text-lg" />}
+              {!suppliers ? <SkeletonRows cols={6} /> : (
+                <DataTable
+                  columns={supplierPrefs.columns}
+                  columnWidths={supplierPrefs.columnWidths}
+                  onResize={supplierPrefs.onResize}
+                  onReorder={supplierPrefs.onReorder}
+                  rows={pageS}
+                  rowKey={(s) => s.id}
+                  sort={sSort}
+                  onSort={sOnSort}
+                  onRowClick={(s) => s.client_id ? setOpenClient(s.client_id) : setOpenSupplier(s)}
+                  emptyState={suppliers && sRows.length === 0 ? <TableEmpty cols={6} icon={<M n="local_shipping" c="text-lg" />}
                     title={q ? "No suppliers found." : "No suppliers yet."}
-                    action={q ? undefined : <button onClick={() => setNewSupplier(true)} className={`${btnPrimary} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />New supplier</button>} />}
-                  {pageS.map((s) => (
-                    <tr key={s.id} {...clickableRow(() => s.client_id ? setOpenClient(s.client_id) : setOpenSupplier(s))} className="hover:bg-blue-50/30 cursor-pointer">
-                      <td className="py-3 px-4 font-semibold text-ink-primary">{s.name || "—"}</td>
-                      <td className="py-3 px-4">{s.contact_name || "—"}</td>
-                      <td className="py-3 px-4 tabular-nums">{s.phone || "—"}</td>
-                      <td className="py-3 px-4 text-ink-tertiary">{s.email || "—"}</td>
-                      <td className="py-3 px-4 text-right tabular-nums">{s.lead_days ?? "—"}</td>
-                      <td className="py-3 px-4 text-right tabular-nums font-semibold text-ink-primary">{money(s.balance ?? 0)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              </div>
-              {suppliers && sRows.length > 0 && <Pager total={sRows.length} page={Math.min(listPage, sPages)} pageSize={PAGE_SIZE} onPage={setListPage} noun="suppliers" />}
+                    action={q ? undefined : <button onClick={() => setNewSupplier(true)} className={`${btnPrimary} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />New supplier</button>} /> : undefined}
+                  after={suppliers && sRows.length > 0 ? <Pager total={sRows.length} page={Math.min(listPage, sPages)} pageSize={PAGE_SIZE} onPage={setListPage} noun="suppliers" /> : undefined}
+                />
+              )}
             </div>
           )}
         </div>

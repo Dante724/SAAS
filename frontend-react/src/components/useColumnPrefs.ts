@@ -3,13 +3,14 @@ import { cachedPref, loadPref, savePref } from "../lib/userPref";
 
 export type ColumnDef<T> = {
   key: string;
-  label: string;
+  label: React.ReactNode;
   sortField?: string;
   num?: boolean;
   width?: number;
   minWidth?: number;
   resizable?: boolean;
   draggable?: boolean;
+  cellClassName?: string;
   render: (row: T) => React.ReactNode;
 };
 

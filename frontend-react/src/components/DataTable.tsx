@@ -17,6 +17,7 @@ type DataTableProps<T> = {
   sort?: Sort;
   onSort?: (field: string, dir: SortDir) => void;
   onRowClick?: (row: T) => void;
+  rowClassName?: (row: T) => string;
   emptyState?: ReactNode;
   before?: ReactNode;
   after?: ReactNode;
@@ -33,6 +34,7 @@ export default function DataTable<T>({
   sort,
   onSort,
   onRowClick,
+  rowClassName,
   emptyState,
   before,
   after,
@@ -85,11 +87,11 @@ export default function DataTable<T>({
             rows.map((row) => (
               <tr
                 key={rowKey(row)}
-                className={`border-b border-slate-100 hover:bg-blue-50/30 transition-colors${onRowClick ? " cursor-pointer" : ""}`}
+                className={`border-b border-slate-100 hover:bg-blue-50/30 transition-colors${onRowClick ? " cursor-pointer" : ""}${rowClassName ? ` ${rowClassName(row)}` : ""}`}
                 onClick={onRowClick ? () => onRowClick(row) : undefined}
               >
                 {columns.map((c) => (
-                  <Td key={c.key} num={c.num}>
+                  <Td key={c.key} num={c.num} className={c.cellClassName}>
                     {c.render(row)}
                   </Td>
                 ))}
