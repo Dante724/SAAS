@@ -494,17 +494,17 @@ export default function InventoryHub() {
             </div>
           </div>
           {psel.size > 0 && (
-            <div className="bg-primary/5 rounded-xl border border-primary/30 px-4 py-2.5 mb-4 flex flex-wrap items-center gap-2 text-xs font-semibold">
-              <span className="text-primary">{psel.size} selected</span>
-              <div className="flex-1" />
-              <button onClick={() => openLabelDlg("product")} disabled={pBusy} className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-ink-secondary hover:bg-slate-50 flex items-center gap-1"><M n="print" c="text-sm" />Print labels</button>
-              <button onClick={pExport} disabled={pBusy} className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-ink-secondary hover:bg-slate-50 flex items-center gap-1"><M n="download" c="text-sm" />Export CSV</button>
-              <button onClick={() => pAddBarcodes(true)} disabled={pBusy} className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-ink-secondary hover:bg-slate-50 flex items-center gap-1"><M n="barcode" c="text-sm" />Add missing barcodes</button>
-              <button onClick={pMarkup} disabled={pBusy} className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-ink-secondary hover:bg-slate-50 flex items-center gap-1"><M n="percent" c="text-sm" />Adjust price</button>
-              <button onClick={() => setBulkAdj(true)} disabled={pBusy} className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-ink-secondary hover:bg-slate-50 flex items-center gap-1"><M n="tune" c="text-sm" />Adjust qty</button>
-              <button onClick={() => setAction({ kind: "write-off" })} disabled={pBusy} className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-ink-secondary hover:bg-slate-50 flex items-center gap-1"><M n="delete_sweep" c="text-sm" />Write off</button>
-              {can("can_delete_products") && <button onClick={pDelete} disabled={pBusy} className="px-3 py-1.5 rounded-lg bg-rose-600 text-white hover:bg-rose-700 flex items-center gap-1"><M n="archive" c="text-sm" />Archive</button>}
-              <button aria-label="Close" onClick={pClear} className="px-2 py-1.5 rounded-lg hover:bg-slate-200/60 text-ink-tertiary"><M n="close" c="text-sm" /></button>
+            <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 bg-primary/95 text-white rounded-xl px-4 py-2.5 flex items-center gap-2 text-xs font-semibold shadow-lg backdrop-blur-sm animate-menu-in">
+              <span>{psel.size} selected</span>
+              <div className="h-4 w-px bg-white/30" />
+              <button onClick={() => openLabelDlg("product")} disabled={pBusy} className="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 flex items-center gap-1"><M n="print" c="text-sm" />Print labels</button>
+              <button onClick={pExport} disabled={pBusy} className="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 flex items-center gap-1"><M n="download" c="text-sm" />Export CSV</button>
+              <button onClick={() => pAddBarcodes(true)} disabled={pBusy} className="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 flex items-center gap-1"><M n="barcode" c="text-sm" />Barcodes</button>
+              <button onClick={pMarkup} disabled={pBusy} className="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 flex items-center gap-1"><M n="percent" c="text-sm" />Adjust price</button>
+              <button onClick={() => setBulkAdj(true)} disabled={pBusy} className="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 flex items-center gap-1"><M n="tune" c="text-sm" />Adjust qty</button>
+              <button onClick={() => setAction({ kind: "write-off" })} disabled={pBusy} className="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 flex items-center gap-1"><M n="delete_sweep" c="text-sm" />Write off</button>
+              {can("can_delete_products") && <button onClick={pDelete} disabled={pBusy} className="px-2.5 py-1 rounded-lg bg-rose-600/80 hover:bg-rose-600 flex items-center gap-1"><M n="archive" c="text-sm" />Archive</button>}
+              <button aria-label="Close" onClick={pClear} className="ml-auto px-2 py-1 rounded-lg bg-white/15 hover:bg-white/25"><M n="close" c="text-sm" /></button>
             </div>
           )}
           <div className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden">
@@ -571,11 +571,11 @@ export default function InventoryHub() {
             {searchBar("Search serial, IMEI, plate, client…", aq, setAq)}
           </div>
           {asel.size > 0 && (
-            <div className="bg-primary/5 rounded-xl border border-primary/30 px-4 py-2.5 mb-4 flex flex-wrap items-center gap-2 text-xs font-semibold">
-              <span className="text-primary">{asel.size} selected</span>
-              <div className="flex-1" />
-              <button onClick={() => openLabelDlg("asset")} className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-ink-secondary hover:bg-slate-50 flex items-center gap-1"><M n="print" c="text-sm" />Print labels</button>
-              <button aria-label="Close" onClick={() => setAsel(new Set())} className="px-2 py-1.5 rounded-lg hover:bg-slate-200/60 text-ink-tertiary"><M n="close" c="text-sm" /></button>
+            <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 bg-primary/95 text-white rounded-xl px-4 py-2.5 flex items-center gap-2 text-xs font-semibold shadow-lg backdrop-blur-sm animate-menu-in">
+              <span>{asel.size} selected</span>
+              <div className="h-4 w-px bg-white/30" />
+              <button onClick={() => openLabelDlg("asset")} className="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 flex items-center gap-1"><M n="print" c="text-sm" />Print labels</button>
+              <button aria-label="Close" onClick={() => setAsel(new Set())} className="ml-auto px-2 py-1 rounded-lg bg-white/15 hover:bg-white/25"><M n="close" c="text-sm" /></button>
             </div>
           )}
           <div className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden">

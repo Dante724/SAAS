@@ -377,14 +377,14 @@ export default function WorkOrdersHub() {
           </div>
         </div>
 
-        {/* Bulk action bar */}
+        {/* Bulk action bar — fixed bottom overlay so table does not shift */}
         {sel.size > 0 && (
-          <div className="bg-primary/95 text-white rounded-xl px-4 py-2.5 flex items-center gap-3 text-xs font-semibold shadow-clay-card">
+          <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 bg-primary/95 text-white rounded-xl px-4 py-2.5 flex items-center gap-3 text-xs font-semibold shadow-lg backdrop-blur-sm animate-menu-in">
             <span>{sel.size} selected</span>
             <div className="h-4 w-px bg-white/30" />
             <span className="opacity-90">Set status:</span>
             <select disabled={busy} onChange={(e) => { bulkStatus(e.target.value); e.target.value = ""; }} className="bg-white/15 border border-white/25 rounded-lg px-2 py-1 text-white text-xs focus:outline-none">
-              <option value="">Choose…</option>
+              <option value="">Choose...</option>
               {statuses.map((s) => <option key={s.id} value={s.key || norm(s.name)} className="text-ink-primary">{s.name}</option>)}
             </select>
             <div className="h-4 w-px bg-white/30" />
