@@ -36,6 +36,7 @@ const COLS: { key: string; label: string }[] = [
   { key: "order_id", label: "Order ID" }, { key: "client", label: "Client" },
   { key: "device", label: "Device / Asset" }, { key: "status", label: "Status" },
   { key: "assignee", label: "Assignee" }, { key: "scheduled", label: "Scheduled" },
+  { key: "due", label: "Due" },
   { key: "estimate", label: "Estimate" },
 ];
 const COLS_KEY = "ros_wo_cols";
@@ -232,6 +233,17 @@ export default function WorkOrdersHub() {
   }, []);
 
   const norm = (s?: string) => (s || "").toLowerCase().replace(/\s+/g, "_");
+  const DONE_KEYS = new Set(["done", "delivered", "dropped", "cancelled", "closed"]);
+  const urgency = (o: Order) => {
+    const st = norm(o.status);
+    if (DONE_KEYS.has(st)) return null;
+    if (o.due_at) {
+      const due = new Date(o.due_at).getTime(), now = Date.now();
+      if (due < now) return "overdue" as const;
+      if (due - now < 24 * 60 * 60 * 1000) return "due_soon" as const;
+    }
+    return null;
+  };
   const all = orders || [];
   // Rows are already filtered by the server; the board's status chip narrows its cards locally.
   const rows = view === "board" && filter ? all.filter((o) => norm(o.status) === filter) : all;
@@ -258,12 +270,13 @@ export default function WorkOrdersHub() {
 
   const woColDefs: ColumnDef<Order>[] = [
     { key: "sel", label: <input type="checkbox" aria-label="Select all work orders" checked={rows.length > 0 && sel.size === rows.length} onChange={toggleAll} />, width: 48, resizable: false, draggable: false, render: (o) => <span onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label={"Select " + (o.order_number || o.id)} checked={sel.has(o.id)} onChange={() => toggle(o.id)} /></span> },
-    ...(showCol("order_id") ? [{ key: "order_id", label: "Order ID", sortField: "order_number", width: 140, render: (o: Order) => <span className="inline-flex items-center gap-1.5 font-mono font-bold text-primary whitespace-nowrap">{o.order_number || o.id}{!!(o.client_msg_unread && o.client_msg_unread > 0) && <span title={o.client_msg_unread + " unread customer message(s)"} className="inline-flex items-center gap-0.5 text-[11px] font-bold bg-primary text-white px-1.5 py-0.5 rounded-full"><M n="forum" c="text-[11px]" />{o.client_msg_unread}</span>}{(o as any).checklists_pending && <span role="img" aria-label="Checklist incomplete" title="Checklist incomplete" className="w-2 h-2 rounded-full bg-amber-500" />}</span> } as ColumnDef<Order>] : []),
+    ...(showCol("order_id") ? [{ key: "order_id", label: "Order ID", sortField: "order_number", width: 140, render: (o: Order) => { const urg = urgency(o); return <span className="inline-flex items-center gap-1.5 font-mono font-bold text-primary whitespace-nowrap">{o.priority != null && o.priority >= 1 && <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" title="Urgent" />}{o.order_number || o.id}{urg === "overdue" && <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-700 border border-rose-200" title="Past due date"><M n="warning" c="text-[11px]" />Late</span>}{urg === "due_soon" && <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-700 border border-amber-200" title="Due within 24 hours"><M n="schedule" c="text-[11px]" />Due soon</span>}{!!(o.client_msg_unread && o.client_msg_unread > 0) && <span title={o.client_msg_unread + " unread customer message(s)"} className="inline-flex items-center gap-0.5 text-[11px] font-bold bg-primary text-white px-1.5 py-0.5 rounded-full"><M n="forum" c="text-[11px]" />{o.client_msg_unread}</span>}{(o as any).checklists_pending && <span role="img" aria-label="Checklist incomplete" title="Checklist incomplete" className="w-2 h-2 rounded-full bg-amber-500" />}</span>; } } as ColumnDef<Order>] : []),
     ...(showCol("client") ? [{ key: "client", label: "Client", sortField: "client_name", width: 180, render: (o: Order) => <><span className="font-semibold text-[13px] text-ink-primary">{o.client?.name || "Walk-in"}</span><span className="text-[11px] font-normal text-ink-tertiary block">{o.client?.phone || ""}</span></> } as ColumnDef<Order>] : []),
     ...(showCol("device") ? [{ key: "device", label: "Device / Asset", sortField: "device_name", width: 160, render: (o: Order) => <span className="text-ink-primary font-semibold">{deviceName(o.device)}</span> } as ColumnDef<Order>] : []),
     ...(showCol("status") ? [{ key: "status", label: "Status", sortField: "status", width: 150, render: (o: Order) => <div className="flex items-center gap-1.5">{pill(o.status, stOf(o))}{flags[o.id]?.stalled && <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-700 border border-rose-200" title={flags[o.id]?.over_by_min ? "~" + Math.round(flags[o.id]!.over_by_min!) + " min over typical" : "Running long"}><M n="schedule" c="text-[11px]" />Stalled</span>}</div> } as ColumnDef<Order>] : []),
     ...(showCol("assignee") ? [{ key: "assignee", label: "Assignee", sortField: "assignee_name", width: 140, render: (o: Order) => <>{o.assigned_to?.name || "\u2014"}</> } as ColumnDef<Order>] : []),
     ...(showCol("scheduled") ? [{ key: "scheduled", label: "Scheduled", sortField: "scheduled_for", width: 120, render: (o: Order) => <>{o.scheduled_for ? new Date(o.scheduled_for).toLocaleDateString() : "\u2014"}</> } as ColumnDef<Order>] : []),
+    ...(showCol("due") ? [{ key: "due", label: "Due", sortField: "due_at", width: 120, render: (o: Order) => { if (!o.due_at) return <>{"\u2014"}</>; const urg = urgency(o); return <span className={`text-[13px] font-medium ${urg === "overdue" ? "text-rose-600 font-bold" : urg === "due_soon" ? "text-amber-600 font-bold" : "text-ink-primary"}`}>{new Date(o.due_at).toLocaleDateString()}</span>; } } as ColumnDef<Order>] : []),
     ...(showCol("estimate") ? [{ key: "estimate", label: "Estimate", sortField: "total", num: true, width: 110, render: (o: Order) => <span className="tabular-nums font-bold text-ink-primary">{money(o.total)}</span> } as ColumnDef<Order>] : []),
     { key: "action", label: "", width: 48, resizable: false, draggable: false, render: () => <button aria-label="Next" className="p-1.5 rounded-lg text-ink-tertiary group-hover:text-primary group-hover:bg-primary/10 transition-colors"><M n="chevron_right" c="text-sm" /></button> },
   ];
