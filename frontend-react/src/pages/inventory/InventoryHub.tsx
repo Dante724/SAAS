@@ -356,7 +356,7 @@ export default function InventoryHub() {
   const pageAudit = auditAll.slice((Math.min(secPage, auditPages) - 1) * PAGE_SIZE, Math.min(secPage, auditPages) * PAGE_SIZE);
 
   const stockColDefs: ColumnDef<Product>[] = [
-    { key: "sel", label: <input type="checkbox" aria-label="Select all" checked={pAllSel} onChange={pToggleAll} className="rounded border-slate-300 text-primary cursor-pointer" />, width: 48, resizable: false, draggable: false, render: (p) => <span onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label="Select row" checked={psel.has(p.id)} onChange={() => pToggle(p.id)} className="rounded border-slate-300 text-primary cursor-pointer" /></span> },
+    { key: "sel", label: <input type="checkbox" aria-label="Select all" checked={pAllSel} onChange={pToggleAll} />, width: 48, resizable: false, draggable: false, render: (p) => <span onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label="Select row" checked={psel.has(p.id)} onChange={() => pToggle(p.id)} /></span> },
     { key: "name", label: "Product", sortField: "name", width: 260, render: (p) => (
       <div className="flex items-center gap-3">
         {p.image_data ? <img src={p.image_data} alt="" className="w-8 h-8 rounded-lg object-cover border border-slate-200 flex-shrink-0" /> : <span data-testid="product-glyph" className="w-8 h-8 rounded-lg bg-slate-100 text-ink-tertiary flex items-center justify-center flex-shrink-0"><M n={productGlyph(p.name, p.brand)} c="text-sm" /></span>}
@@ -382,7 +382,7 @@ export default function InventoryHub() {
   const sortedPageProducts = pSort.sorted(pageProducts, (row, field) => (row as any)[field]);
 
   const assetColDefs: ColumnDef<Asset>[] = [
-    { key: "sel", label: <input type="checkbox" aria-label="Select all" checked={!!assets?.length && assets.every((a) => asel.has(a.id))} onChange={(e: React.ChangeEvent<HTMLInputElement>) => setAsel((s) => { const n = new Set(s); (assets || []).forEach((a) => (e.target.checked ? n.add(a.id) : n.delete(a.id))); return n; })} className="rounded border-slate-300 text-primary cursor-pointer" />, width: 48, resizable: false, draggable: false, render: (a) => <span onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label="Select row" checked={asel.has(a.id)} onChange={() => aToggle(a.id)} className="rounded border-slate-300 text-primary cursor-pointer" /></span> },
+    { key: "sel", label: <input type="checkbox" aria-label="Select all" checked={!!assets?.length && assets.every((a) => asel.has(a.id))} onChange={(e: React.ChangeEvent<HTMLInputElement>) => setAsel((s) => { const n = new Set(s); (assets || []).forEach((a) => (e.target.checked ? n.add(a.id) : n.delete(a.id))); return n; })} />, width: 48, resizable: false, draggable: false, render: (a) => <span onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label="Select row" checked={asel.has(a.id)} onChange={() => aToggle(a.id)} /></span> },
     { key: "device", label: "Device / Model", sortField: "model", width: 240, render: (a) => <div><div className="font-bold text-ink-primary">{[a.brand, a.model].filter(Boolean).join(" ") || a.asset_type || assetNoun(a, term)}</div><span className="text-[11px] text-ink-tertiary font-normal block">{a.asset_type && a.asset_type !== "Device" ? a.asset_type : assetNoun(a, term)}</span></div> },
     { key: "serial", label: "Serial / IMEI", sortField: "imei", width: 180, render: (a) => <span className="font-mono text-[11px] text-ink-secondary">{a.imei || a.serial || "\u2014"}</span> },
     { key: "owner", label: "Ownership", width: 120, render: (a) => <span className={"px-2 py-0.5 rounded text-[11px] font-semibold border " + (a.owner_type === "company" ? "bg-purple-50 text-purple-600 border-purple-100" : "bg-blue-50 text-primary border-blue-200/60")}>{a.owner_type === "company" ? "Company" : "Client"}</span> },
@@ -614,7 +614,7 @@ export default function InventoryHub() {
           <div className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden">
             <table className="w-full text-left border-collapse">
               <thead className="border-b border-slate-200 bg-slate-50/60 text-xs font-semibold text-ink-tertiary"><tr>
-                <th className="py-3.5 pl-5 pr-2 w-10"><input type="checkbox" aria-label="Select all" className="w-4 h-4 rounded border-slate-300 text-primary" /></th>
+                <th className="py-3.5 pl-5 pr-2 w-10"><input type="checkbox" aria-label="Select all" /></th>
                 <th className="py-3.5 px-3">PO number</th><th className="py-3.5 px-3">Supplier</th><th className="py-3.5 px-3">Expected</th><th className="py-3.5 px-3 text-right">Total ({currencySymbol()})</th><th className="py-3.5 px-3 text-center">Status</th><th className="py-3.5 pr-5 pl-2 text-right">Actions</th>
               </tr></thead>
               <tbody className="divide-y divide-slate-100 text-xs">
@@ -625,7 +625,7 @@ export default function InventoryHub() {
                   const cls = st === "received" ? "bg-emerald-50 text-emerald-700 border-emerald-200/60" : st === "partial" || st === "ordered" ? "bg-amber-50 text-amber-700 border-amber-200/60" : "bg-slate-100 text-slate-600 border-slate-200";
                   return (
                     <tr key={po.id} className="hover:bg-blue-50/30 transition-colors">
-                      <td className="py-3.5 pl-5 pr-2"><input type="checkbox" aria-label="Select row" className="w-4 h-4 rounded border-slate-300 text-primary" /></td>
+                      <td className="py-3.5 pl-5 pr-2"><input type="checkbox" aria-label="Select row" /></td>
                       <td className="py-3.5 px-3 font-mono font-bold text-primary">{po.po_number || po.id}</td>
                       <td className="py-3.5 px-3 font-semibold text-ink-primary">{supName[po.supplier_id || ""] || "—"}</td>
                       <td className="py-3.5 px-3 text-ink-secondary">{po.expected_at ? new Date(po.expected_at).toLocaleDateString() : "—"}</td>
@@ -936,7 +936,7 @@ function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCreated?:
                   {fc?.length === 0 && <tr><td colSpan={6} className="py-6 text-center text-ink-tertiary">Nothing forecast to run out — no moving parts below cover.</td></tr>}
                   {fc?.map((p) => (
                     <tr key={p.part_id}>
-                      <td className="py-2"><input type="checkbox" aria-label="Select row" checked={!!sel[p.part_id]} onChange={(e) => setSel((s) => ({ ...s, [p.part_id]: e.target.checked }))} className="w-4 h-4 rounded border-slate-300 text-primary" /></td>
+                      <td className="py-2"><input type="checkbox" aria-label="Select row" checked={!!sel[p.part_id]} onChange={(e) => setSel((s) => ({ ...s, [p.part_id]: e.target.checked }))} /></td>
                       <td className="py-2 font-semibold text-ink-primary">{p.name}{p.sku ? ` · ${p.sku}` : ""}</td>
                       <td className="py-2 text-right">{p.free}</td>
                       <td className={`py-2 text-right font-semibold ${p.days_left != null && p.days_left <= 7 ? "text-rose-600" : "text-ink-secondary"}`}>{p.days_left != null ? `${p.days_left}d` : "—"}</td>

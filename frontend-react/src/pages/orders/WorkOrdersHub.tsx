@@ -257,7 +257,7 @@ export default function WorkOrdersHub() {
   function toggleAll() { setSel((s) => s.size === rows.length && rows.length > 0 ? new Set() : new Set(rows.map((o) => o.id))); }
 
   const woColDefs: ColumnDef<Order>[] = [
-    { key: "sel", label: <input className="rounded text-primary border-slate-300" type="checkbox" aria-label="Select all work orders" checked={rows.length > 0 && sel.size === rows.length} onChange={toggleAll} />, width: 48, resizable: false, draggable: false, render: (o) => <span onClick={(e) => e.stopPropagation()}><input className="rounded text-primary border-slate-300" type="checkbox" aria-label={"Select " + (o.order_number || o.id)} checked={sel.has(o.id)} onChange={() => toggle(o.id)} /></span> },
+    { key: "sel", label: <input type="checkbox" aria-label="Select all work orders" checked={rows.length > 0 && sel.size === rows.length} onChange={toggleAll} />, width: 48, resizable: false, draggable: false, render: (o) => <span onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label={"Select " + (o.order_number || o.id)} checked={sel.has(o.id)} onChange={() => toggle(o.id)} /></span> },
     ...(showCol("order_id") ? [{ key: "order_id", label: "Order ID", sortField: "order_number", width: 140, render: (o: Order) => <span className="inline-flex items-center gap-1.5 font-mono font-bold text-primary whitespace-nowrap">{o.order_number || o.id}{!!(o.client_msg_unread && o.client_msg_unread > 0) && <span title={o.client_msg_unread + " unread customer message(s)"} className="inline-flex items-center gap-0.5 text-[11px] font-bold bg-primary text-white px-1.5 py-0.5 rounded-full"><M n="forum" c="text-[11px]" />{o.client_msg_unread}</span>}{(o as any).checklists_pending && <span role="img" aria-label="Checklist incomplete" title="Checklist incomplete" className="w-2 h-2 rounded-full bg-amber-500" />}</span> } as ColumnDef<Order>] : []),
     ...(showCol("client") ? [{ key: "client", label: "Client", sortField: "client_name", width: 180, render: (o: Order) => <><span className="font-semibold text-[13px] text-ink-primary">{o.client?.name || "Walk-in"}</span><span className="text-[11px] font-normal text-ink-tertiary block">{o.client?.phone || ""}</span></> } as ColumnDef<Order>] : []),
     ...(showCol("device") ? [{ key: "device", label: "Device / Asset", sortField: "device_name", width: 160, render: (o: Order) => <span className="text-ink-primary font-semibold">{deviceName(o.device)}</span> } as ColumnDef<Order>] : []),
@@ -345,7 +345,7 @@ export default function WorkOrdersHub() {
                     <div className="px-2 py-1 text-[11px] font-bold text-ink-tertiary ">Visible columns</div>
                     {COLS.map((c) => (
                       <label key={c.key} className="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 cursor-pointer text-xs font-medium text-ink-primary">
-                        <input type="checkbox" checked={showCol(c.key)} onChange={() => toggleCol(c.key)} className="rounded border-slate-300 text-primary" />{c.label}
+                        <input type="checkbox" checked={showCol(c.key)} onChange={() => toggleCol(c.key)} className="w-3.5 h-3.5 accent-primary" />{c.label}
                       </label>
                     ))}
                   </div>

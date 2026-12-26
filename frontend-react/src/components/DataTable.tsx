@@ -306,7 +306,7 @@ function ColumnChooser<T>({
                 type="checkbox"
                 checked={!hidden.has(c.key)}
                 onChange={() => onToggle(c.key)}
-                className="rounded border-slate-300 text-primary focus:ring-primary/30"
+                className="accent-primary"
               />
               <span className="truncate">{c.label}</span>
             </label>
