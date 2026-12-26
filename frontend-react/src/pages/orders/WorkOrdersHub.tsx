@@ -345,7 +345,7 @@ export default function WorkOrdersHub() {
                     <div className="px-2 py-1 text-[11px] font-bold text-ink-tertiary ">Visible columns</div>
                     {COLS.map((c) => (
                       <label key={c.key} className="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 cursor-pointer text-xs font-medium text-ink-primary">
-                        <input type="checkbox" checked={showCol(c.key)} onChange={() => toggleCol(c.key)} className="accent-primary" />{c.label}
+                        <input type="checkbox" checked={showCol(c.key)} onChange={() => toggleCol(c.key)} className="rounded border-slate-300 text-primary" />{c.label}
                       </label>
                     ))}
                   </div>

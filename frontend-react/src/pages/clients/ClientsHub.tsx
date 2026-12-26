@@ -84,7 +84,7 @@ export default function ClientsHub() {
   function clearSel() { setSel(new Set()); }
 
   const clientColDefs: ColumnDef<any>[] = [
-    { key: "sel", label: <input type="checkbox" aria-label="Select all" checked={allSel} onChange={toggleAll} className="accent-primary cursor-pointer" />, width: 40, resizable: false, draggable: false, render: (c: any) => <span onClick={(e: React.MouseEvent) => e.stopPropagation()}><input type="checkbox" aria-label="Select row" checked={sel.has(c.id)} onChange={() => toggle(c.id)} className="accent-primary cursor-pointer" /></span> },
+    { key: "sel", label: <input type="checkbox" aria-label="Select all" checked={allSel} onChange={toggleAll} className="rounded border-slate-300 text-primary cursor-pointer" />, width: 40, resizable: false, draggable: false, render: (c: any) => <span onClick={(e: React.MouseEvent) => e.stopPropagation()}><input type="checkbox" aria-label="Select row" checked={sel.has(c.id)} onChange={() => toggle(c.id)} className="rounded border-slate-300 text-primary cursor-pointer" /></span> },
     { key: "name", label: "Client", sortField: "name", width: 200, render: (c: any) => <span className="flex items-center gap-2.5 min-w-0"><Avatar name={/\p{L}/u.test(c.name || "") ? c.name : null} size={26} /><span className="font-semibold text-ink-primary truncate">{c.name || "\u2014"}</span></span> },
     { key: "phone", label: "Phone", width: 130, render: (c: any) => <span className="tabular-nums whitespace-nowrap">{c.phone || "\u2014"}</span> },
     { key: "email", label: "Email", width: 180, render: (c: any) => <span className="text-ink-tertiary">{c.email || "\u2014"}</span> },
