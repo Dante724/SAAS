@@ -199,14 +199,14 @@ export default function ClientsHub() {
           )}
 
           {tab === "clients" && sel.size > 0 && (
-            <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 bg-primary/95 text-white rounded-xl px-4 py-2.5 flex items-center gap-2 text-xs font-semibold shadow-lg backdrop-blur-sm animate-menu-in">
-              <span>{sel.size} selected</span>
-              <div className="h-4 w-px bg-white/30" />
-              <button onClick={() => { setPrintIds(null); setPrintDlg(true); }} disabled={bulkBusy} className="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 flex items-center gap-1"><M n="print" c="text-sm" />Print</button>
-              <button onClick={bulkExport} disabled={bulkBusy} className="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 flex items-center gap-1"><M n="download" c="text-sm" />Export CSV</button>
-              <button onClick={bulkMerge} disabled={bulkBusy || sel.size < 2} className="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 disabled:opacity-40 flex items-center gap-1"><M n="merge" c="text-sm" />Merge</button>
-              <button onClick={bulkDelete} disabled={bulkBusy} className="px-2.5 py-1 rounded-lg bg-rose-600/80 hover:bg-rose-600 flex items-center gap-1"><M n="delete" c="text-sm" />Delete</button>
-              <button aria-label="Close" onClick={clearSel} className="ml-auto px-2 py-1 rounded-lg bg-white/15 hover:bg-white/25"><M n="close" c="text-sm" /></button>
+            <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 bg-white border border-slate-200/80 rounded-xl px-4 py-2 flex items-center gap-2 text-xs font-medium shadow-[0_8px_30px_rgba(0,0,0,0.12)] backdrop-blur-sm animate-menu-in">
+              <span className="text-ink-primary font-semibold">{sel.size} selected</span>
+              <div className="h-4 w-px bg-slate-200" />
+              <button onClick={() => { setPrintIds(null); setPrintDlg(true); }} disabled={bulkBusy} className="px-2.5 py-1 rounded-lg border border-slate-200 text-ink-secondary hover:bg-slate-50 flex items-center gap-1"><M n="print" c="text-sm" />Print</button>
+              <button onClick={bulkExport} disabled={bulkBusy} className="px-2.5 py-1 rounded-lg border border-slate-200 text-ink-secondary hover:bg-slate-50 flex items-center gap-1"><M n="download" c="text-sm" />Export CSV</button>
+              <button onClick={bulkMerge} disabled={bulkBusy || sel.size < 2} className="px-2.5 py-1 rounded-lg border border-slate-200 text-ink-secondary hover:bg-slate-50 disabled:opacity-40 flex items-center gap-1"><M n="merge" c="text-sm" />Merge</button>
+              <button onClick={bulkDelete} disabled={bulkBusy} className="px-2.5 py-1 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 flex items-center gap-1"><M n="delete" c="text-sm" />Delete</button>
+              <button aria-label="Close" onClick={clearSel} className="ml-auto p-1 rounded-md text-ink-tertiary hover:text-ink-secondary hover:bg-slate-100"><M n="close" c="text-sm" /></button>
             </div>
           )}
 
