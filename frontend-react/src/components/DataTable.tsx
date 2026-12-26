@@ -54,18 +54,14 @@ export default function DataTable<T>({
   const showChooser = !!(allColumns && hidden && onToggleColumn);
 
   return (
-    <div className={`overflow-x-auto relative ${className}`}>
+    <div className={`overflow-x-auto ${className}`}>
       {before}
-      {showChooser && (
-        <div className="absolute right-2 top-1 z-10">
-          <ColumnChooser allColumns={allColumns} hidden={hidden} onToggle={onToggleColumn} />
-        </div>
-      )}
       <table className={tableClass} style={{ tableLayout: "fixed" }} {...tableAttrs}>
         <colgroup>
           {columns.map((c) => (
             <col key={c.key} style={{ width: columnWidths[c.key] ?? 150 }} />
           ))}
+          {showChooser && <col style={{ width: 40 }} />}
         </colgroup>
         <thead>
           <tr className={theadRowClass}>
@@ -91,12 +87,17 @@ export default function DataTable<T>({
                 }}
               />
             ))}
+            {showChooser && (
+              <th className="w-10 p-0 align-middle text-center sticky right-0 bg-white">
+                <ColumnChooser allColumns={allColumns} hidden={hidden} onToggle={onToggleColumn} />
+              </th>
+            )}
           </tr>
         </thead>
         <tbody>
           {rows.length === 0 && emptyState ? (
             <tr>
-              <td colSpan={columns.length}>{emptyState}</td>
+              <td colSpan={columns.length + (showChooser ? 1 : 0)}>{emptyState}</td>
             </tr>
           ) : (
             rows.map((row) => (
@@ -110,6 +111,7 @@ export default function DataTable<T>({
                     {c.render(row)}
                   </Td>
                 ))}
+                {showChooser && <td className="w-10 sticky right-0" />}
               </tr>
             ))
           )}
@@ -289,11 +291,11 @@ function ColumnChooser<T>({
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="p-1.5 rounded hover:bg-slate-100 text-slate-500 hover:text-slate-700 transition-colors"
+        className="p-1.5 rounded-md text-ink-tertiary hover:text-ink-primary hover:bg-slate-500/10 transition-colors"
         title="Show/hide columns"
         aria-label="Column visibility"
       >
-        <Settings2 size={16} />
+        <Settings2 size={15} />
       </button>
       {open && (
         <div className="absolute right-0 top-full mt-1 z-50 bg-white border border-slate-200 rounded-lg shadow-lg py-1 min-w-[180px] max-h-[320px] overflow-y-auto">
