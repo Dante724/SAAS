@@ -100,18 +100,21 @@ export default function WorkOrdersHub() {
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
   const [ctxSub, setCtxSub] = useState<"status" | null>(null);
   const [statusConfirm, setStatusConfirm] = useState<{ targetKey: string; targetName: string; rect: DOMRect } | null>(null);
+  const [assignPicker, setAssignPicker] = useState<{ rect: DOMRect } | null>(null);
   const ctxRef = useRef<HTMLDivElement>(null);
   const confirmRef = useRef<HTMLDivElement>(null);
+  const assignRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!ctxMenu && !statusConfirm) return;
+    if (!ctxMenu && !statusConfirm && !assignPicker) return;
     const close = (e: MouseEvent) => {
       if (ctxRef.current?.contains(e.target as Node)) return;
       if (confirmRef.current?.contains(e.target as Node)) return;
-      setCtxMenu(null); setCtxSub(null); setStatusConfirm(null);
+      if (assignRef.current?.contains(e.target as Node)) return;
+      setCtxMenu(null); setCtxSub(null); setStatusConfirm(null); setAssignPicker(null);
     };
     document.addEventListener("mousedown", close);
     return () => document.removeEventListener("mousedown", close);
-  }, [ctxMenu, statusConfirm]);
+  }, [ctxMenu, statusConfirm, assignPicker]);
   const [view, setView] = useState<"table" | "board" | "scheduler">("table");
   const [woPage, setWoPage] = useState(1);   // table-view pagination
   const [drag, setDrag] = useState<string | null>(null);
@@ -322,6 +325,75 @@ export default function WorkOrdersHub() {
     } catch (e: any) { await alertDialog(e.message || "Could not archive"); }
     finally { setBusy(false); }
   }
+  async function bulkAssign(employeeId: string) {
+    if (sel.size === 0) return;
+    setBusy(true);
+    const count = sel.size;
+    const name = assignees.find((a) => a.id === employeeId)?.name || "tech";
+    try {
+      await api.post("/orders/bulk", { order_ids: [...sel], action: "assign", value: employeeId || null });
+      setSel(new Set()); refetch();
+      showNotice(employeeId ? `${count} order${count === 1 ? "" : "s"} assigned to ${name}` : `${count} order${count === 1 ? "" : "s"} unassigned`);
+    } catch (e: any) { showNotice(e?.message || "Could not assign"); }
+    finally { setBusy(false); setAssignPicker(null); }
+  }
+
+  function printReceipts() {
+    const selOrders = rows.filter((o) => sel.has(o.id));
+    if (selOrders.length === 0) return;
+    const w = window.open("", "_blank");
+    if (!w) { showNotice("Pop-up blocked. Please allow pop-ups for this site."); return; }
+    const html = `<!DOCTYPE html><html><head><title>Work Order Receipts</title><style>
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #111; }
+      .receipt { page-break-after: always; padding: 24px; max-width: 400px; margin: 0 auto; }
+      .receipt:last-child { page-break-after: auto; }
+      .header { text-align: center; border-bottom: 2px solid #111; padding-bottom: 12px; margin-bottom: 16px; }
+      .header h1 { font-size: 18px; font-weight: 700; }
+      .header .sub { font-size: 11px; color: #666; margin-top: 4px; }
+      .row { display: flex; justify-content: space-between; padding: 4px 0; font-size: 13px; }
+      .row .label { color: #666; }
+      .row .value { font-weight: 600; text-align: right; }
+      .section { margin-top: 12px; padding-top: 8px; border-top: 1px dashed #ccc; }
+      .section-title { font-size: 11px; font-weight: 700; text-transform: uppercase; color: #999; letter-spacing: 0.5px; margin-bottom: 6px; }
+      .total { font-size: 16px; font-weight: 700; border-top: 2px solid #111; margin-top: 12px; padding-top: 8px; }
+      .footer { margin-top: 20px; text-align: center; font-size: 10px; color: #999; }
+      .barcode { font-family: monospace; font-size: 14px; letter-spacing: 2px; text-align: center; margin: 12px 0; padding: 8px; border: 1px solid #ddd; background: #fafafa; }
+      @media print { body { margin: 0; } .receipt { padding: 16px; } }
+    </style></head><body>
+    ${selOrders.map((o) => `<div class="receipt">
+      <div class="header">
+        <h1>Work Order Receipt</h1>
+        <div class="sub">Printed ${new Date().toLocaleDateString()} ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</div>
+      </div>
+      <div class="barcode">${o.order_number || o.id}</div>
+      <div class="section">
+        <div class="section-title">Order Details</div>
+        <div class="row"><span class="label">Order #</span><span class="value">${o.order_number || o.id}</span></div>
+        <div class="row"><span class="label">Status</span><span class="value">${(o.status || "").replace(/_/g, " ").replace(/\\b\\w/g, (c: string) => c.toUpperCase())}</span></div>
+        ${o.assigned_to?.name ? `<div class="row"><span class="label">Technician</span><span class="value">${o.assigned_to.name}</span></div>` : ""}
+        ${o.due_at ? `<div class="row"><span class="label">Due</span><span class="value">${new Date(o.due_at).toLocaleDateString()}</span></div>` : ""}
+        ${o.scheduled_for ? `<div class="row"><span class="label">Scheduled</span><span class="value">${new Date(o.scheduled_for).toLocaleDateString()}</span></div>` : ""}
+      </div>
+      <div class="section">
+        <div class="section-title">Client</div>
+        <div class="row"><span class="label">Name</span><span class="value">${o.client?.name || "Walk-in"}</span></div>
+        ${o.client?.phone ? `<div class="row"><span class="label">Phone</span><span class="value">${o.client.phone}</span></div>` : ""}
+      </div>
+      ${o.device ? `<div class="section">
+        <div class="section-title">Device / Asset</div>
+        <div class="row"><span class="label">Device</span><span class="value">${[o.device.brand, o.device.model].filter(Boolean).join(" ") || "N/A"}</span></div>
+        ${(o.device as any).serial ? `<div class="row"><span class="label">Serial</span><span class="value">${(o.device as any).serial}</span></div>` : ""}
+      </div>` : ""}
+      <div class="total"><div class="row"><span class="label">Total</span><span class="value">${o.total != null ? "$" + Number(o.total).toFixed(2) : "TBD"}</span></div></div>
+      <div class="footer">Thank you for your business</div>
+    </div>`).join("")}
+    </body></html>`;
+    w.document.write(html);
+    w.document.close();
+    w.onload = () => w.print();
+  }
+
   // Archived orders overlay (backend: GET /orders/archived).
   const [archived, setArchived] = useState<any[] | null | "loading">(null);
   function openArchived() { setArchived("loading"); api.get<{ items: any[] }>("/orders/archived").then((r) => setArchived(r.items || [])).catch(() => setArchived([])); }
@@ -671,14 +743,16 @@ export default function WorkOrdersHub() {
               {common === "new" && allUnassigned && (
                 <>
                   <div className="px-3 py-1 text-[11px] font-bold text-ink-tertiary uppercase tracking-wide">Suggested</div>
-                  <button onClick={() => { setCtxMenu(null); showNotice("Assign will be available in a future update."); }} className={`${menuItem} bg-primary/5 text-primary font-semibold`}><M n="person_add" c="text-sm" />Assign {sel.size} new orders</button>
+                  <button onClick={() => { const r = ctxRef.current?.getBoundingClientRect() || new DOMRect(ctxMenu.x, ctxMenu.y, 0, 0); setCtxMenu(null); setCtxSub(null); setAssignPicker({ rect: r }); }} className={`${menuItem} bg-primary/5 text-primary font-semibold`}><M n="person_add" c="text-sm" />Assign {sel.size} new orders</button>
                   <div className="border-t border-slate-100 my-1" />
                 </>
               )}
               <div className="px-3 py-1 text-[11px] font-bold text-ink-tertiary uppercase tracking-wide">Actions</div>
               {!ctxSub ? (
                 <>
+                  <button onClick={() => { const r = ctxRef.current?.getBoundingClientRect() || new DOMRect(ctxMenu.x, ctxMenu.y, 0, 0); setCtxMenu(null); setCtxSub(null); setAssignPicker({ rect: r }); }} className={menuItem}><M n="person_add" c="text-sm text-ink-tertiary" />Assign to tech</button>
                   <button onClick={() => setCtxSub("status")} className={menuItem}><M n="swap_horiz" c="text-sm text-ink-tertiary" />Change status<M n="chevron_right" c="text-sm text-ink-tertiary ml-auto" /></button>
+                  <button onClick={() => { setCtxMenu(null); printReceipts(); }} className={menuItem}><M n="print" c="text-sm text-ink-tertiary" />Print receipts</button>
                   <button onClick={() => { setCtxMenu(null); bulkArchive(); }} className={menuItem}><M n="archive" c="text-sm text-ink-tertiary" />Archive</button>
                 </>
               ) : (
@@ -695,6 +769,35 @@ export default function WorkOrdersHub() {
               )}
               <div className="border-t border-slate-100 my-1" />
               <button onClick={() => setSel(new Set())} className={`${menuItem} text-ink-tertiary`}><M n="deselect" c="text-sm" />Deselect all</button>
+            </div>
+          </div>
+        );
+      })()}
+
+      {assignPicker && (() => {
+        const r = assignPicker.rect;
+        const popH = Math.min(assignees.length * 36 + 80, 320);
+        const fitsBelow = r.bottom + 8 + popH < window.innerHeight;
+        const top = fitsBelow ? r.bottom + 8 : Math.max(8, r.top - popH - 8);
+        return (
+          <div ref={assignRef} className="fixed z-[60] bg-white border border-slate-200 rounded-xl shadow-drawer w-[240px] animate-menu-in" style={{ top: `${top}px`, left: `${Math.min(r.left, window.innerWidth - 260)}px` }}>
+            <div className="px-3 py-2 border-b border-slate-100">
+              <div className="text-sm font-bold text-ink-primary">Assign {sel.size} order{sel.size === 1 ? "" : "s"}</div>
+              <div className="text-[11px] text-ink-secondary">Select a technician</div>
+            </div>
+            <div className="max-h-[240px] overflow-y-auto py-1">
+              {assignees.length === 0 && <div className="px-3 py-4 text-xs text-ink-tertiary text-center">No technicians available</div>}
+              {assignees.map((a) => (
+                <button key={a.id} disabled={busy} onClick={() => bulkAssign(a.id)} className="flex items-center gap-2 w-full text-left px-3 py-2 text-[13px] text-ink-primary hover:bg-slate-50 transition-colors">
+                  <span className="w-6 h-6 rounded-full bg-primary/10 text-primary text-[11px] font-bold flex items-center justify-center flex-shrink-0">{(a.name || "?")[0].toUpperCase()}</span>
+                  {a.name}
+                </button>
+              ))}
+            </div>
+            <div className="border-t border-slate-100 py-1">
+              <button disabled={busy} onClick={() => bulkAssign("")} className="flex items-center gap-2 w-full text-left px-3 py-2 text-[13px] text-ink-tertiary hover:bg-slate-50 transition-colors">
+                <M n="person_off" c="text-sm" />Unassign
+              </button>
             </div>
           </div>
         );
