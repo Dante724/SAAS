@@ -339,7 +339,7 @@ export default function ClientsHub() {
                     </td></tr>
                   )}
                   {pageC.map((c) => (
-                    <tr key={c.id} className={`hover:bg-slate-50 cursor-pointer ${sel.has(c.id) ? "bg-primary/5" : ""}`} {...clickableRow(() => setOpenClient(c.id))}>
+                    <tr key={c.id} className={`hover:bg-blue-50/30 cursor-pointer ${sel.has(c.id) ? "bg-primary/5" : ""}`} {...clickableRow(() => setOpenClient(c.id))}>
                       <td className="py-3 pl-4 pr-1" onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label="Select row" checked={sel.has(c.id)} onChange={() => toggle(c.id)} className="accent-primary cursor-pointer" /></td>
                       <td className="py-2.5 px-4"><span className="flex items-center gap-2.5 min-w-0"><Avatar name={/\p{L}/u.test(c.name || "") ? c.name : null} size={26} /><span className="font-semibold text-ink-primary truncate">{c.name || "—"}</span></span></td>
                       <td className="py-3 px-4 tabular-nums whitespace-nowrap">{c.phone || "—"}</td>
@@ -378,7 +378,7 @@ export default function ClientsHub() {
                     title={q ? "No suppliers found." : "No suppliers yet."}
                     action={q ? undefined : <button onClick={() => setNewSupplier(true)} className={`${btnPrimary} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />New supplier</button>} />}
                   {pageS.map((s) => (
-                    <tr key={s.id} {...clickableRow(() => s.client_id ? setOpenClient(s.client_id) : setOpenSupplier(s))} className="hover:bg-slate-50 cursor-pointer">
+                    <tr key={s.id} {...clickableRow(() => s.client_id ? setOpenClient(s.client_id) : setOpenSupplier(s))} className="hover:bg-blue-50/30 cursor-pointer">
                       <td className="py-3 px-4 font-semibold text-ink-primary">{s.name || "—"}</td>
                       <td className="py-3 px-4">{s.contact_name || "—"}</td>
                       <td className="py-3 px-4 tabular-nums">{s.phone || "—"}</td>

@@ -146,13 +146,13 @@ export default function TimesheetsHub() {
           {/* entries */}
           <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
             <div className="p-3.5 border-b border-slate-100 flex items-center justify-between"><span className="text-xs font-bold text-ink-primary ">Entries</span><span className="text-[11px] text-ink-tertiary">{sheet?.entry_count ?? 0} · {sheet?.approved_count ?? 0} approved</span></div>
-            <table className="w-full text-xs">
+            <table className="w-full text-left border-collapse text-xs">
               <thead><tr className={theadRowClass}><th className="text-left py-2.5 px-4">Started</th><th className="text-left py-2.5 px-4">For</th><th className="text-right py-2.5 px-4">Duration</th><th className="text-left py-2.5 px-4">State</th><th className="py-2.5 px-4"></th></tr></thead>
               <tbody className="divide-y divide-slate-100">
                 {sheet == null && <SkeletonRows cols={5} />}
                 {sheet?.entries?.length === 0 && <tr><td colSpan={5} className="py-6 text-center text-ink-tertiary">No entries in this range.</td></tr>}
                 {sheet?.entries?.map((e) => (
-                  <tr key={e.id}>
+                  <tr key={e.id} className="hover:bg-blue-50/30">
                     <td className="py-2.5 px-4 text-ink-secondary">{fmtServerTime(e.started_at) || "—"}</td>
                     <td className="py-2.5 px-4 font-semibold text-ink-primary">{e.order_number || e.category || "—"}{e.billable ? "" : <span className="ml-1 text-[11px] text-ink-tertiary">Not billable</span>}
                       {entryNote(e) && <div className="mt-0.5 text-2xs font-medium text-ink-tertiary">{entryNote(e)}</div>}</td>

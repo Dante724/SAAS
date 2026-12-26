@@ -159,7 +159,7 @@ export default function InvoicesHub() {
                   const late = daysLate(i);
                   const owed = (i.balance_due || 0) > 0;
                   return (
-                    <tr key={i.id} {...clickableRow(() => setOpenInv(i.id))} className={`hover:bg-slate-50/80 cursor-pointer ${invSel.has(i.id) ? "bg-primary/5" : ""}`}>
+                    <tr key={i.id} {...clickableRow(() => setOpenInv(i.id))} className={`hover:bg-blue-50/30 cursor-pointer ${invSel.has(i.id) ? "bg-primary/5" : ""}`}>
                       <td className="py-2.5 pl-4 pr-2" onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label="Select row" checked={invSel.has(i.id)} onChange={() => setInvSel((s) => { const n = new Set(s); n.has(i.id) ? n.delete(i.id) : n.add(i.id); return n; })} className="w-4 h-4 rounded border-slate-300 text-primary cursor-pointer accent-primary" /></td>
                       <td className="py-2.5 px-4 tabular-nums font-semibold text-primary whitespace-nowrap"><button onClick={(e) => { e.stopPropagation(); setOpenInv(i.id); }} className="hover:underline">{i.invoice_number}</button></td>
                       <td className="py-2.5 px-4">{i.client_name

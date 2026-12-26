@@ -72,7 +72,7 @@ export default function CreditNotesList() {
             {p.err && <tr><td colSpan={7} className="py-6 px-4 text-rose-600">{p.err}</td></tr>}
             {rows?.length === 0 && <tr><td colSpan={7} className="py-6 px-4 text-ink-tertiary">{status || search ? "No credit notes match." : "No credit notes yet. Create one from an invoice, or here for a customer's goodwill credit."}</td></tr>}
             {rows?.map((c) => (
-              <tr key={c.id} {...clickableRow(() => setOpen(c.id))} className="hover:bg-slate-50/80 cursor-pointer">
+              <tr key={c.id} {...clickableRow(() => setOpen(c.id))} className="hover:bg-blue-50/30 cursor-pointer">
                 <td className="py-2.5 px-4 tabular-nums font-semibold text-primary">{c.number || <span className="font-sans font-semibold text-ink-tertiary">Draft</span>}</td>
                 <td className="py-2.5 px-4 font-semibold text-ink-primary">{c.client_name || "—"}</td>
                 <td className="py-2.5 px-4 tabular-nums text-ink-tertiary">{c.invoice_number || <span className="font-sans">Standalone</span>}</td>

@@ -49,9 +49,9 @@ export default function ExpensesPanel() {
           tabs={[{ id: "all", label: "All expenses" }, { id: "missing", label: "Missing receipts", count: missing?.length || null }]} />
       </div>
 
-      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-x-auto">
+      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden overflow-x-auto">
         {view === "all" ? (<>
-          <table className="w-full text-left text-xs">
+          <table className="w-full text-left border-collapse text-xs">
             <thead><tr className={theadRowClass}><th className="py-3 px-4">Date</th><th className="py-3 px-4">What for</th><th className="py-3 px-4">Category</th><th className="py-3 px-4 text-right">Amount</th><th className="py-3 px-4">Receipt</th></tr></thead>
             <tbody className="divide-y divide-slate-100 text-ink-secondary">
               {!rows && <SkeletonRows cols={5} />}
@@ -69,7 +69,7 @@ export default function ExpensesPanel() {
           </table>
           {rows && rows.length > 0 && <TableCount total={rows.length} noun="expenses" />}
         </>) : (<>
-          <table className="w-full text-left text-xs">
+          <table className="w-full text-left border-collapse text-xs">
             <thead><tr className={theadRowClass}><th className="py-3 px-4">Date</th><th className="py-3 px-4">What for</th><th className="py-3 px-4">Paid from</th><th className="py-3 px-4 text-right">Amount</th><th className="py-3 px-4"></th></tr></thead>
             <tbody className="divide-y divide-slate-100 text-ink-secondary">
               {!missing && <SkeletonRows cols={5} />}

@@ -628,7 +628,7 @@ export default function InventoryHub() {
           )}
           <div className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden">
             <div className="overflow-x-auto">
-            <table data-density={density} className="w-full min-w-[880px] text-left border-collapse">
+            <table data-density={density} className="w-full min-w-[880px] text-left border-collapse text-xs">
               <thead><tr className={theadRowClass}>
                 <th className="py-3.5 pl-5 pr-2 w-10"><input type="checkbox" aria-label="Select all" checked={pAllSel} onChange={pToggleAll} className="w-4 h-4 rounded border-slate-300 text-primary cursor-pointer accent-primary" /></th>
                 <SortHeader label="Product" field="name" sort={pSort} onSort={pOnSort} className="!py-3.5 !px-3" /><SortHeader label="Category" field="category" sort={pSort} onSort={pOnSort} className="!py-3.5 !px-3" /><SortHeader label="Unit" field="unit" sort={pSort} onSort={pOnSort} className="!py-3.5 !px-3" />
@@ -731,7 +731,7 @@ export default function InventoryHub() {
           )}
           <div className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden">
             <div className="overflow-x-auto">
-            <table className="w-full min-w-[720px] text-left border-collapse">
+            <table className="w-full min-w-[720px] text-left border-collapse text-xs">
               <thead><tr className={theadRowClass}>
                 <th className="py-3.5 pl-5 pr-2 w-10"><input type="checkbox" aria-label="Select all" checked={!!assets?.length && assets.every((a) => asel.has(a.id))} onChange={(e) => setAsel((s) => { const n = new Set(s); (assets || []).forEach((a) => (e.target.checked ? n.add(a.id) : n.delete(a.id))); return n; })} className="w-4 h-4 rounded border-slate-300 text-primary cursor-pointer accent-primary" /></th>
                 <SortHeader label="Device / Model" field="device" sort={aSort} onSort={aOnSort} className="!py-3.5 !px-3" /><SortHeader label="Serial / VIN / IMEI" field="serial" sort={aSort} onSort={aOnSort} className="!py-3.5 !px-3" /><SortHeader label="Ownership" field="ownership" sort={aSort} onSort={aOnSort} className="!py-3.5 !px-3" /><SortHeader label="Status" field="status" sort={aSort} onSort={aOnSort} className="!py-3.5 !pl-3 !pr-5" />
@@ -775,7 +775,7 @@ export default function InventoryHub() {
           })()}
           <div className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden">
             <div className="overflow-x-auto">
-            <table className="w-full min-w-[720px] text-left border-collapse">
+            <table className="w-full min-w-[720px] text-left border-collapse text-xs">
               <thead><tr className={theadRowClass}>
                 <th className="py-3.5 pl-5 pr-1 w-8"><span className="sr-only">Select draft POs to merge</span></th>
                 <th className="py-3.5 pl-2 px-3">PO number</th><th className="py-3.5 px-3">Supplier</th><th className="py-3.5 px-3">Expected</th><th className="py-3.5 px-3 text-right">Total ({currencySymbol()})</th><th className="py-3.5 px-3 text-center">Status</th><th className="py-3.5 pr-5 pl-2 w-12"><span className="sr-only">Print</span></th>
