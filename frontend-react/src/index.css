@@ -228,3 +228,7 @@ input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible { outlin
 /* A full-screen layer (scrim, dialog wrapper) never takes a margin. Inside a space-y-* parent it
    otherwise inherits a top margin and the dark backdrop stops short of the top edge. */
 .fixed.inset-0 { margin: 0 !important; }
+
+/* Urgency row accents — inset box-shadow left border on table rows */
+tr.urg-overdue { box-shadow: inset 3px 0 0 0 #f43f5e; }
+tr.urg-soon    { box-shadow: inset 3px 0 0 0 #f59e0b; }
