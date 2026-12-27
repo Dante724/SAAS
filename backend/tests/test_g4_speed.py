@@ -53,12 +53,15 @@ ENDPOINTS = [
 # fine where it is needed: raise the ceiling with it.
 # finance_summary: 49 measured (review of #318: the month's profit shares the P&L's lean core and the
 # all-time job figures; it was 60 with a full P&L run inside it).
+# rp01 (+1 on every report and report page): the caller's role is read for its Reports list
+# (services/role_limits). The role is usually loaded already by the permission check; the owner's
+# check doesn't load it, so for this test's owner it is one more statement.
 CEILING = {
-    "home": 47, "home_feed": 19, "reports_dashboard": 38, "finance_summary": 52, "pnl_month": 31,
-    "pnl_year": 31, "job_profitability_30d": 20, "job_profitability_year": 20, "total_profit_month": 70,
-    "total_profit_year": 70, "wo_profit_year": 22, "profit_by_type_year": 22, "lost_money_year": 23,
-    "dropped_jobs_year": 25, "technicians_year": 12, "lead_sources_year": 10, "location_comparison": 44,
-    "trends": 14, "business_insights": 37,
+    "home": 47, "home_feed": 19, "reports_dashboard": 39, "finance_summary": 52, "pnl_month": 31,
+    "pnl_year": 31, "job_profitability_30d": 21, "job_profitability_year": 21, "total_profit_month": 71,
+    "total_profit_year": 71, "wo_profit_year": 23, "profit_by_type_year": 23, "lost_money_year": 24,
+    "dropped_jobs_year": 26, "technicians_year": 13, "lead_sources_year": 11, "location_comparison": 45,
+    "trends": 15, "business_insights": 38,
 }
 # Generous: at 10,000 jobs the slowest takes ~2 s on a laptop (it took ~4.5 s before); a budget is a
 # guard against a return to minutes, not a benchmark, so a slow CI runner doesn't fail it.

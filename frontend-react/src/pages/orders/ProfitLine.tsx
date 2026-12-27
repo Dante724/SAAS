@@ -25,7 +25,7 @@ export default function ProfitLine({ data, sym }: { data: ProfitLineData; sym?: 
     <div data-testid="profit-line" className={`rounded-2xl border px-4 py-3 text-sm ${loss ? "border-rose-200 bg-rose-50/60" : "border-emerald-200 bg-emerald-50/50"}`}>
       <div className="text-xs font-semibold text-ink-secondary">{loss ? "This job lost money" : "Job profit"}</div>
       <div className={`mt-0.5 font-semibold tabular-nums ${loss ? "text-rose-700" : "text-ink-primary"}`}>{profitSentence(data, sym)}</div>
-      <div className="mt-1 text-xs text-ink-tertiary">Before tax and running costs like rent. Same figures as Reports › Job profitability.</div>
+      <div className="mt-1 text-xs text-ink-tertiary">Before tax and running costs like rent. Same figures as Reports › Work order profitability.</div>
     </div>
   );
 }

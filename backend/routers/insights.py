@@ -17,10 +17,13 @@ from backend.models import (
     Employee, Order, OrderStatus, Sale, Payment, WorkOrderType, Location, InsightCard,
 )
 from backend.services.auth import get_current_employee, require_perm
+from backend.services.role_limits import report_allowed
 from backend.services.money import q2
 from backend.services.dates import day_start_utc, now_utc, shop_tzname, utc_to_wall
 
-router = APIRouter(prefix="/api/reports/insights", tags=["insights"])
+# rp01: a page on Reports with its own key on a role's Reports list
+router = APIRouter(prefix="/api/reports/insights", tags=["insights"],
+                   dependencies=[Depends(report_allowed("insights"))])
 
 # ── builder config (drives the UI) ───────────────────────────────
 SUBJECTS = {
