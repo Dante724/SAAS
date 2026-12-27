@@ -7,6 +7,7 @@ import JobPicker from "../../components/JobPicker";
 import { api, ApiError } from "../../api/client";
 import { useMe, hasFeature } from "../../context/Me";
 import { buttonClass } from "../../components/Button";
+import Drawer from "../../components/Drawer";
 import { Badge } from "../../components/Card";
 import { useShopClock, fmtShop, toShopWall, fromShopWall } from "../../lib/shopTime";
 import { type Task, STATUS_LABEL, normStatus, statusLabel, normPriority, isAuto, AUTO_LABEL, AUTO_HINT } from "./taskModel";
@@ -72,10 +73,10 @@ export default function TaskPanel({ taskId, seed, emps, onClose, onUnavailable, 
   }, [taskId]);
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !confirmDel) { onClose(); return; }
-      // Keep Tab inside the panel while it is open (it is a modal dialog).
-      if (e.key !== "Tab" || !box.current) return;
-      const f = [...box.current.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')].filter((el) => !el.closest("[hidden]"));
+      // Keep Tab inside the panel while it is open (it is a modal dialog). Escape is the Drawer's.
+      const panel = box.current?.closest<HTMLElement>('[aria-modal="true"]');
+      if (e.key !== "Tab" || !panel) return;
+      const f = [...panel.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')].filter((el) => !el.closest("[hidden]"));
       if (!f.length) return;
       const firstEl = f[0], lastEl = f[f.length - 1];
       if (e.shiftKey && (document.activeElement === firstEl || document.activeElement === box.current)) { e.preventDefault(); lastEl.focus(); }
@@ -83,7 +84,7 @@ export default function TaskPanel({ taskId, seed, emps, onClose, onUnavailable, 
     };
     window.addEventListener("keydown", keys);
     return () => window.removeEventListener("keydown", keys);
-  }, [onClose, confirmDel]);
+  }, []);
 
   async function patch(id: string, body: any, note?: string) {
     try { await api.patch(`/tasks/${id}`, body); if (note) flash(note); onChanged(); load(id); }
@@ -126,35 +127,45 @@ export default function TaskPanel({ taskId, seed, emps, onClose, onUnavailable, 
   const nameOf = (id: string) => emps.find((x) => x.id === id)?.name || sel?.assignee_names?.[selIds.indexOf(id)] || "?";
 
   return (
-    <div className="fixed inset-0 flex justify-end" style={{ zIndex: 50 }}>
-      <div className="absolute inset-0 bg-ink-primary/35" aria-hidden="true" onClick={onClose} />
-      <div ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-label={`Task: ${sel?.title || ""}`} className="outline-none relative h-full w-full max-w-[480px] bg-white shadow-clay-drawer flex flex-col border-l border-slate-200/90 animate-[slideIn_.3s_cubic-bezier(.16,1,.3,1)]">
-        <style>{`@keyframes slideIn{from{transform:translateX(100%)}to{transform:translateX(0)}}`}</style>
-        {!sel || !shopTz ? (<>
+    <Drawer label={`Task: ${sel?.title || ""}`} onClose={() => { if (!confirmDel) onClose(); }} size="sm" z={50} flush
+      header={!sel || !shopTz ? (
           <header className="px-6 py-4 border-b border-slate-100 flex items-start justify-between gap-2 bg-slate-50/70">
             <span className="sk block h-5 w-48 rounded mt-1" aria-hidden="true" />
             <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary flex-shrink-0"><M n="close" c="text-base" /></button>
           </header>
-          {tzFailed
-            ? <ErrorState title="Couldn't reach your shop's clock" body="Due times can't be shown or changed until it loads." onRetry={retryTz} />
-            : <div className="p-6 space-y-3" role="status"><span className="sr-only">Loading…</span><span className="sk block h-8 w-64 rounded" /><span className="sk block h-20 w-full rounded" /><span className="sk block h-8 w-full rounded" /></div>}
-        </>) : (<>
+      ) : (
           <header className="px-6 py-4 border-b border-slate-100 flex items-start justify-between gap-2 bg-slate-50/70">
             <div className="flex-1 min-w-0">
               <input value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} onBlur={() => saveText("title")}
                 onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") { e.stopPropagation(); setDraft({ ...draft, title: sel.title || "" }); } }}
-                aria-label="Task title" className="w-full bg-transparent text-base font-bold text-ink-primary rounded-md px-1 -mx-1 hover:bg-white focus:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40" />
-              <p className="text-2xs text-ink-tertiary mt-0.5 flex items-center gap-1.5">{sel.completed_at ? `Completed ${atShop(sel.completed_at, tz)}` : `Due ${atShop(sel.due_at, tz)}`}{isAuto(sel) && <span title={AUTO_HINT}><Badge tone="neutral" size="sm" className="gap-0.5"><M n="bolt" c="text-2xs" />{AUTO_LABEL}<span className="sr-only">: {AUTO_HINT}</span></Badge></span>}</p>
+                aria-label="Task title" className="w-full bg-transparent text-base font-semibold text-ink-primary rounded-md px-1 -mx-1 hover:bg-white focus:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40" />
+              <p className="text-xs text-ink-tertiary mt-0.5 flex items-center gap-1.5">{sel.completed_at ? `Completed ${atShop(sel.completed_at, tz)}` : `Due ${atShop(sel.due_at, tz)}`}{isAuto(sel) && <span title={AUTO_HINT}><Badge tone="neutral" size="sm" className="gap-0.5"><M n="bolt" c="text-xs" />{AUTO_LABEL}<span className="sr-only">: {AUTO_HINT}</span></Badge></span>}</p>
             </div>
             <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary flex-shrink-0"><M n="close" c="text-base" /></button>
           </header>
-          <div className="flex-1 overflow-y-auto p-6 space-y-4 text-xs">
+      )}
+      footer={sel && shopTz ? (<>
+            {confirmDel ? (<>
+              <span className="text-xs font-semibold text-ink-primary">Delete this task?</span>
+              <button autoFocus onClick={() => deleteTask(sel)} className={buttonClass("dangerSolid", "md")}>Delete</button>
+              <button onClick={() => setConfirmDel(false)} className={buttonClass("secondary", "md")}>Cancel</button>
+            </>) : (
+              <button onClick={() => setConfirmDel(true)} className={buttonClass("danger", "md")}><M n="delete" c="text-sm" />Delete task</button>
+            )}
+      </>) : undefined}>
+        <div ref={box} tabIndex={-1} className="outline-none">
+        {!sel || !shopTz ? (<>
+          {tzFailed
+            ? <ErrorState title="Couldn't reach your shop's clock" body="Due times can't be shown or changed until it loads." onRetry={retryTz} />
+            : <div className="p-6 space-y-3" role="status"><span className="sr-only">Loading…</span><span className="sk block h-8 w-64 rounded" /><span className="sk block h-20 w-full rounded" /><span className="sk block h-8 w-full rounded" /></div>}
+        </>) : (
+          <div className="p-6 space-y-4 text-xs">
             {/* status buttons */}
             <div className="flex items-center gap-1.5">
               {(["todo", "in_progress", "done"] as const).map((s) => (
-                <button key={s} onClick={() => patch(sel.id, { status: s }, `Marked ${STATUS_LABEL[s]}`)} aria-pressed={(sel.completed_at ? "done" : normStatus(sel.status)) === s} className={`px-3 py-1.5 rounded-lg text-2xs font-bold ${(sel.completed_at ? "done" : normStatus(sel.status)) === s ? "bg-primary text-white shadow-clay-sm" : "bg-slate-100 text-ink-secondary hover:bg-slate-200"}`}>{STATUS_LABEL[s]}</button>
+                <button key={s} onClick={() => patch(sel.id, { status: s }, `Marked ${STATUS_LABEL[s]}`)} aria-pressed={(sel.completed_at ? "done" : normStatus(sel.status)) === s} className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${(sel.completed_at ? "done" : normStatus(sel.status)) === s ? "bg-primary text-white shadow-clay-sm" : "bg-slate-100 text-ink-secondary hover:bg-slate-200"}`}>{STATUS_LABEL[s]}</button>
               ))}
-              {clockOk && <button onClick={() => startTimer(sel.id)} className="ml-auto px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 text-2xs font-bold flex items-center gap-1 hover:bg-emerald-100"><M n="play_arrow" c="text-sm" />Start timer</button>}
+              {clockOk && <button onClick={() => startTimer(sel.id)} className="ml-auto px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-semibold flex items-center gap-1 hover:bg-emerald-100"><M n="play_arrow" c="text-sm" />Start timer</button>}
             </div>
             <div><label htmlFor="task-desc" className="block font-semibold text-ink-tertiary mb-1">Description</label>
               <textarea id="task-desc" rows={3} value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} onBlur={() => saveText("description")}
@@ -172,7 +183,7 @@ export default function TaskPanel({ taskId, seed, emps, onClose, onUnavailable, 
               <label className="block font-semibold text-ink-tertiary mb-1">Assigned to</label>
               <div className="flex flex-wrap gap-1.5 mb-2">
                 {selIds.length === 0 && <span className="text-ink-tertiary">Unassigned</span>}
-                {selIds.map((id) => <span key={id} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-50 text-primary border border-blue-200 text-2xs font-semibold">{nameOf(id)}<button aria-label={`Remove ${nameOf(id)}`} onClick={() => toggleAssignee(id)} className="rounded-full hover:text-rose-600"><M n="close" c="text-2xs" /></button></span>)}
+                {selIds.map((id) => <span key={id} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-50 text-primary border border-blue-200 text-xs font-semibold">{nameOf(id)}<button aria-label={`Remove ${nameOf(id)}`} onClick={() => toggleAssignee(id)} className="rounded-full hover:text-rose-600"><M n="close" c="text-xs" /></button></span>)}
               </div>
               <div className="max-h-32 overflow-y-auto rounded-lg border border-slate-200 divide-y divide-slate-100">
                 {emps.map((e) => (
@@ -187,7 +198,7 @@ export default function TaskPanel({ taskId, seed, emps, onClose, onUnavailable, 
               <JobPicker value={sel.order_id ? { id: sel.order_id, order_number: sel.order_number } : null}
                 onChange={(j) => patch(sel.id, { order_id: j ? j.id : "" }, j ? "Work order linked" : "Work order unlinked")} />
             </div>
-            {sel.client_name && <div className="text-2xs text-ink-tertiary"><b className="text-ink-secondary">Customer:</b> {sel.client_name}</div>}
+            {sel.client_name && <div className="text-xs text-ink-tertiary"><b className="text-ink-secondary">Customer:</b> {sel.client_name}</div>}
 
             {/* subtasks */}
             {sel.subtasks && sel.subtasks.length > 0 && (
@@ -207,7 +218,7 @@ export default function TaskPanel({ taskId, seed, emps, onClose, onUnavailable, 
 
             {/* activity + comments */}
             <div className="pt-2 border-t border-slate-100">
-              <div className="text-2xs font-bold text-ink-tertiary mb-2">Activity &amp; comments</div>
+              <div className="text-xs font-semibold text-ink-tertiary mb-2">Activity &amp; comments</div>
               <div className="flex items-center gap-2 mb-3">
                 <input value={comment} onChange={(e) => setComment(e.target.value)} onKeyDown={(e) => e.key === "Enter" && postComment(sel.id)} className={inp} aria-label="Comment" placeholder="Add a comment…" />
                 <button onClick={() => postComment(sel.id)} className={buttonClass("primary", "md")}>Post</button>
@@ -216,24 +227,15 @@ export default function TaskPanel({ taskId, seed, emps, onClose, onUnavailable, 
                 {feed.length === 0 && <EmptyState size="inline" title="No activity yet." />}
                 {feed.map((f) => (
                   <div key={f.id} className="flex gap-2.5">
-                    <div className={`w-6 h-6 rounded-full flex-shrink-0 flex items-center justify-center text-white text-2xs font-bold ${f.kind === "comment" ? "bg-primary" : "bg-slate-400"}`}>{f.kind === "comment" ? (f.author_name || "?").slice(0, 1).toUpperCase() : <M n="bolt" c="text-xs" />}</div>
-                    <div className="flex-1 min-w-0"><div className="text-xs text-ink-primary">{f.body}</div><div className="text-2xs text-ink-tertiary">{f.author_name || "System"}{f.kind !== "comment" ? " · system" : ""} · {atShop(f.created_at, tz)}</div></div>
+                    <div className={`w-6 h-6 rounded-full flex-shrink-0 flex items-center justify-center text-white text-xs font-semibold ${f.kind === "comment" ? "bg-primary" : "bg-slate-400"}`}>{f.kind === "comment" ? (f.author_name || "?").slice(0, 1).toUpperCase() : <M n="bolt" c="text-xs" />}</div>
+                    <div className="flex-1 min-w-0"><div className="text-xs text-ink-primary">{f.body}</div><div className="text-xs text-ink-tertiary">{f.author_name || "System"}{f.kind !== "comment" ? " · system" : ""} · {atShop(f.created_at, tz)}</div></div>
                   </div>
                 ))}
               </div>
             </div>
           </div>
-          <div className="p-4 border-t border-slate-100 bg-slate-50/70 flex items-center gap-2">
-            {confirmDel ? (<>
-              <span className="text-xs font-semibold text-ink-primary">Delete this task?</span>
-              <button autoFocus onClick={() => deleteTask(sel)} className={buttonClass("dangerSolid", "md")}>Delete</button>
-              <button onClick={() => setConfirmDel(false)} className={buttonClass("secondary", "md")}>Cancel</button>
-            </>) : (
-              <button onClick={() => setConfirmDel(true)} className={buttonClass("danger", "md")}><M n="delete" c="text-sm" />Delete task</button>
-            )}
-          </div>
-        </>)}
-      </div>
-    </div>
+        )}
+        </div>
+    </Drawer>
   );
 }

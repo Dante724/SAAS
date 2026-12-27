@@ -1,5 +1,5 @@
-// QA 18 Dec 2026 (M4-M6): money controls on a job's Invoices and payments tab are greyed, with
-// a plain reason, for a role that can't use them — never hidden, never a silent 403.
+// QA 18 Dec 2026 (M4-M6), owner rule 22 Dec 2026: money controls on a job's Invoices and payments
+// tab are left out for a role that can't use them (like Orderry) — never greyed, never a silent 403.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 
@@ -23,18 +23,17 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("InvoicesTab money rights", () => {
-  it("greys the deposit, points, coupon and gift card for a role with none of the rights, and says why", async () => {
+  it("leaves out the deposit, points, coupon and gift card for a role with none of the rights, with no note", async () => {
     allowed.set = new Set(["can_view_invoices_tab"]);
     render(<InvoicesTab orderId="o1" total={100} onFlash={vi.fn()} />);
-    expect(await screen.findByRole("button", { name: "Set" })).toBeDisabled();
-    for (const n of ["25%", "50%", "100%"]) expect(screen.getByRole("button", { name: n })).toBeDisabled();
-    expect(screen.getByLabelText("Deposit amount")).toBeDisabled();
-    expect(screen.getByText(/Setting a deposit needs the “Take payments at the till and on jobs \(cash, card, pay link\)” permission/)).toBeInTheDocument();
-    for (const n of ["Loyalty points", "Coupon code", "Gift card"]) expect(screen.getByLabelText(n)).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Redeem points" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Apply coupon" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Redeem gift card" })).toBeDisabled();
-    expect(screen.getByText(/A gift card needs the “Take payments at the till and on jobs \(cash, card, pay link\)” permission; points and coupons need the “Give discounts without a manager's PIN/)).toBeInTheDocument();
+    await screen.findByText(/collected/);
+    expect(screen.queryByRole("button", { name: "Set" })).toBeNull();
+    for (const n of ["25%", "50%", "100%"]) expect(screen.queryByRole("button", { name: n })).toBeNull();
+    expect(screen.queryByLabelText("Deposit amount")).toBeNull();
+    expect(screen.queryByText("Requested deposit")).toBeNull();
+    for (const n of ["Loyalty points", "Coupon code", "Gift card"]) expect(screen.queryByLabelText(n)).toBeNull();
+    expect(screen.queryByText("Rewards & credits")).toBeNull();
+    expect(screen.queryByText(/permission/)).toBeNull();
   });
 
   it("someone who takes payments can set a deposit and take a gift card, but not points or coupons", async () => {
@@ -43,15 +42,30 @@ describe("InvoicesTab money rights", () => {
     expect(await screen.findByRole("button", { name: "25%" })).toBeEnabled();
     expect(screen.getByLabelText("Deposit amount")).toBeEnabled();
     expect(screen.getByLabelText("Gift card")).toBeEnabled();
-    expect(screen.getByLabelText("Coupon code")).toBeDisabled();
-    expect(screen.queryByText(/Setting a deposit needs/)).not.toBeInTheDocument();
-    expect(screen.getByText(/^Points and coupons need the “Give discounts without a manager's PIN/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Coupon code")).toBeNull();
+    expect(screen.queryByLabelText("Loyalty points")).toBeNull();
+    expect(screen.queryByText(/permission/)).toBeNull();
   });
 
-  it("says invoices need a permission instead of 'No invoices or payments yet'", async () => {
+  it("someone with the discount right also gets points and coupons", async () => {
+    allowed.set = new Set(["can_view_invoices_tab", "can_take_payments", "can_discount_no_approval"]);
+    render(<InvoicesTab orderId="o1" total={100} onFlash={vi.fn()} />);
+    expect(await screen.findByLabelText("Coupon code")).toBeEnabled();
+    expect(screen.getByLabelText("Loyalty points")).toBeEnabled();
+    expect(screen.getByLabelText("Gift card")).toBeEnabled();
+  });
+
+  it("without View invoices, shows neither a permission note nor 'No invoices or payments yet'", async () => {
     allowed.set = new Set(["can_view_invoices_tab"]);
     render(<InvoicesTab orderId="o1" total={100} onFlash={vi.fn()} />);
-    expect(await screen.findByText(/needs the “View invoices” permission/)).toBeInTheDocument();
+    await screen.findByText(/collected/);
+    expect(screen.queryByText(/View invoices/)).not.toBeInTheDocument();
     expect(screen.queryByText("No invoices or payments yet.")).not.toBeInTheDocument();
+  });
+
+  it("with View invoices, an empty job says 'No invoices or payments yet'", async () => {
+    allowed.set = new Set(["can_view_invoices_tab", "can_view_invoices"]);
+    render(<InvoicesTab orderId="o1" total={100} onFlash={vi.fn()} />);
+    expect(await screen.findByText("No invoices or payments yet.")).toBeInTheDocument();
   });
 });

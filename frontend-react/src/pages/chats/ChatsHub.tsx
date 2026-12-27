@@ -12,8 +12,8 @@ import { clickableRow } from "../../lib/clickable";
 import { theadRowClass } from "../../components/Table";
 import { TeamNoteEntry } from "../../components/TeamNotes";
 import { newKey } from "../../go/lib/photos";
-import { needsPermission } from "../../components/permissionText";
 import { buttonClass } from "../../components/Button";
+import Dialog from "../../components/Dialog";
 
 export type ChatStatus = "new" | "reply_needed" | "replied" | "completed";
 type Thread = { id: string; channel?: string; contact_phone?: string; contact_name?: string; client_name?: string; last_body?: string; last_message_at?: string; order_id?: string | null; status?: ChatStatus; is_spam?: boolean };
@@ -48,12 +48,11 @@ export function notDeliveredText(channel?: string | null): string {
   return `Not delivered: ${why} (Settings › Integrations)`;
 }
 const msgStatus = (s?: string, channel?: string | null) => (s === "not_delivered" ? notDeliveredText(channel) : s ? humanize(s) : "");
-const NO_NEW_CHAT = needsPermission("Reply to customers from the inbox", "New chat");
 const NEW_CHANNELS: [string, string][] = [["sms", "SMS"], ["whatsapp", "WhatsApp"]];
 const fieldCls = "glass-input rounded-xl px-3 py-2 text-sm text-ink-primary";
 
 function Pill({ hue, children }: { hue: string; children: React.ReactNode }) {
-  return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap" style={{ background: tint(hue), color: hueText(hue) }}>{children}</span>;
+  return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold whitespace-nowrap" style={{ background: tint(hue), color: hueText(hue) }}>{children}</span>;
 }
 export function StatusBadge({ status }: { status?: ChatStatus }) {
   const s = STATUS[status || "new"];
@@ -205,8 +204,8 @@ export default function ChatsHub() {
   return (
     <Shell title="Chats">
       <div className="px-4 md:px-6 pt-3 pb-2 border-b border-slate-200/60 flex items-center gap-2 flex-shrink-0">
-        <button type="button" onClick={() => setNewChat({ channel: "sms", phone: "", name: "", busy: false, err: null })} disabled={!canReply}
-          title={canReply ? undefined : NO_NEW_CHAT} className={buttonClass("primary", "sm")}><M n="add" c="text-sm" />New chat</button>
+        {canReply && <button type="button" onClick={() => setNewChat({ channel: "sms", phone: "", name: "", busy: false, err: null })}
+          className={buttonClass("primary", "md")}><M n="add" c="text-sm" />New chat</button>}
         <div className="h-9 flex items-center bg-slate-100 p-0.5 rounded-xl border border-slate-200/60 text-xs">
           <button onClick={() => setLayout("split")} className={`h-full px-2.5 rounded-lg font-semibold flex items-center gap-1.5 ${layout === "split" ? "bg-white text-ink-primary shadow-xs" : "text-ink-tertiary hover:text-ink-primary"}`}><M n="chat_bubble" c="text-xs" />Conversation</button>
           <button onClick={() => setLayout("list")} className={`h-full px-2.5 rounded-lg font-semibold flex items-center gap-1.5 ${layout === "list" ? "bg-white text-ink-primary shadow-xs" : "text-ink-tertiary hover:text-ink-primary"}`}><M n="table_rows" c="text-xs" />List</button>
@@ -220,7 +219,7 @@ export default function ChatsHub() {
             <button key={k} role="tab" aria-selected={tab === k} onClick={() => pickTab(k)}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 border transition-colors ${tab === k ? "bg-white text-ink-primary border-slate-300 shadow-2xs" : "border-transparent text-ink-secondary hover:text-ink-primary hover:bg-slate-100"}`}>
               {k === "spam" && <M n="report" c="text-xs" />}{label}
-              {n > 0 && <span className="tabular-nums text-[11px] font-medium text-ink-tertiary">{n}</span>}
+              {n > 0 && <span className="tabular-nums text-xs font-medium text-ink-tertiary">{n}</span>}
             </button>
           );
         })}
@@ -277,8 +276,8 @@ export default function ChatsHub() {
                     <Avatar name={nameOf(t)} size={36} />
                     <div className="flex-1 min-w-0">
                       <div className="flex items-baseline justify-between gap-2">
-                        <span className={`text-[13px] text-ink-primary truncate ${waiting ? "font-semibold" : "font-medium"}`}>{nameOf(t)}</span>
-                        <span className="text-[11px] text-ink-tertiary tabular-nums flex-shrink-0">{fmt(t.last_message_at)}</span>
+                        <span className={`text-sm text-ink-primary truncate ${waiting ? "font-semibold" : "font-medium"}`}>{nameOf(t)}</span>
+                        <span className="text-xs text-ink-tertiary tabular-nums flex-shrink-0">{fmt(t.last_message_at)}</span>
                       </div>
                       <div className="flex items-center gap-2 mt-0.5">
                         <span className={`text-xs truncate flex-1 min-w-0 ${waiting ? "text-ink-secondary" : "text-ink-tertiary"}`}><span className="font-medium">{chName(t)}</span> · {t.last_body || t.contact_phone}</span>
@@ -365,8 +364,8 @@ export default function ChatsHub() {
                   const out = m.direction === "out" || m.direction === "outbound";
                   return (
                     <div key={m.id} className={`flex flex-col max-w-[85%] md:max-w-[70%] ${out ? "ml-auto items-end" : "items-start"}`}>
-                      <div className={`px-3 py-2 rounded-2xl text-[13px] leading-relaxed ${out ? "bg-primary text-white rounded-br-md" : "bg-white border border-slate-200 text-ink-primary rounded-bl-md shadow-2xs"}`}>{m.body}</div>
-                      <span className={`text-[11px] mt-1 tabular-nums ${m.status === "not_delivered" ? "text-rose-600" : "text-ink-tertiary"}`}>{fmt(m.created_at)}{m.status ? ` · ${msgStatus(m.status, sel.channel)}` : ""}</span>
+                      <div className={`px-3 py-2 rounded-2xl text-sm leading-relaxed ${out ? "bg-primary text-white rounded-br-md" : "bg-white border border-slate-200 text-ink-primary rounded-bl-md shadow-2xs"}`}>{m.body}</div>
+                      <span className={`text-xs mt-1 tabular-nums ${m.status === "not_delivered" ? "text-rose-600" : "text-ink-tertiary"}`}>{fmt(m.created_at)}{m.status ? ` · ${msgStatus(m.status, sel.channel)}` : ""}</span>
                     </div>
                   );
                 })}
@@ -387,26 +386,23 @@ export default function ChatsHub() {
       </div>
       )}
       {newChat && (
-        <div className="fixed inset-0 z-50 grid place-items-center p-4">
-          <div className="absolute inset-0 bg-ink-primary/30" aria-hidden="true" onClick={() => !newChat.busy && setNewChat(null)} />
-          <form role="dialog" aria-modal="true" aria-label="New chat" onSubmit={(e) => { e.preventDefault(); startChat(); }}
-            className="relative w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-menu space-y-3">
-            <h2 className="text-sm font-semibold text-ink-primary">New chat</h2>
+        <Dialog title="New chat" size="sm" onClose={() => { if (!newChat.busy) setNewChat(null); }}
+          footer={<>
+              <button type="submit" form="new-chat-form" disabled={newChat.busy} className={buttonClass("primary", "md")}>{newChat.busy ? "Starting…" : "Start chat"}</button>
+              <button type="button" onClick={() => setNewChat(null)} disabled={newChat.busy} className={buttonClass("ghost", "md")}>Cancel</button>
+          </>}>
+          <form id="new-chat-form" onSubmit={(e) => { e.preventDefault(); startChat(); }} className="space-y-3">
             {newChat.err && <p role="alert" className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{newChat.err}</p>}
             <div><label htmlFor="nc-channel" className="block text-xs font-medium text-ink-secondary mb-1">Channel</label>
               <TeklySelect id="nc-channel" value={newChat.channel} onChange={(e) => setNewChat({ ...newChat, channel: e.target.value })} className={`${fieldCls} w-full`}>
                 {NEW_CHANNELS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</TeklySelect></div>
             <div><label htmlFor="nc-phone" className="block text-xs font-medium text-ink-secondary mb-1">Phone number</label>
-              <input id="nc-phone" type="tel" autoFocus value={newChat.phone} onChange={(e) => setNewChat({ ...newChat, phone: e.target.value })} className={`${fieldCls} w-full`} placeholder="+1 555 555 0123" /></div>
+              <input id="nc-phone" type="tel" autoFocus value={newChat.phone} onChange={(e) => setNewChat({ ...newChat, phone: e.target.value })} className={`${fieldCls} w-full`} placeholder="Include the country code" /></div>
             <div><label htmlFor="nc-name" className="block text-xs font-medium text-ink-secondary mb-1">Name (optional)</label>
               <input id="nc-name" value={newChat.name} onChange={(e) => setNewChat({ ...newChat, name: e.target.value })} className={`${fieldCls} w-full`} /></div>
-            <p className="text-2xs text-ink-tertiary">If the number belongs to a customer, the chat is linked to them.</p>
-            <div className="flex items-center gap-2 pt-1">
-              <button type="submit" disabled={newChat.busy} className={buttonClass("primary", "md")}>{newChat.busy ? "Starting…" : "Start chat"}</button>
-              <button type="button" onClick={() => setNewChat(null)} disabled={newChat.busy} className={buttonClass("ghost", "md")}>Cancel</button>
-            </div>
+            <p className="text-xs text-ink-tertiary">If the number belongs to a customer, the chat is linked to them.</p>
           </form>
-        </div>
+        </Dialog>
       )}
       {toast && <div role="status" className="fixed bottom-6 left-1/2 -translate-x-1/2 bg-ink-primary text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-menu z-[70]">{toast}</div>}
     </Shell>

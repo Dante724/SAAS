@@ -13,6 +13,7 @@ from backend.models import (
     Account, Employee, Part, Payment,
 )
 from backend.services.auth import assert_perm, get_current_employee, has_perm, require_perm
+from backend.services.currency import group_amount
 from backend.services.dates import now_utc
 from backend.services.money import Qty  # NUMERIC input bounds (N3)
 
@@ -361,7 +362,7 @@ async def refuse_double_refund(db, org_id: str, order_id: str, account_id: str, 
         Refund.voided_at.is_(None), Refund.amount == q2(abs(amount)), Refund.created_at >= since)
         .limit(1))).scalar_one_or_none()
     if hit:
-        raise HTTPException(409, f"{q2(abs(amount)):.2f} was just refunded on this job from this cashbox. "
+        raise HTTPException(409, f"{group_amount(q2(abs(amount)))} was just refunded on this job from this cashbox. "
                                  "If the customer is owed more, refund again in a moment.")
 
 
@@ -456,7 +457,7 @@ async def _create_refund(data: RefundIn, db: AsyncSession, current: Employee, *,
             await resync_write_off(db, order, current.id)
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "refund", refund.id,
-                           f"Refund {data.amount:g} from {acct.name}")
+                           f"Refund {group_amount(data.amount)} from {acct.name}")
     await db.commit()
     return {"id": refund.id, "amount": data.amount}
 
@@ -645,7 +646,7 @@ async def delete_refund(
                        diff={"amount": float(refund.amount or 0), "order_id": refund.order_id, "reason": reason,
                              "payment_id": pay.id if pay is not None else None})
     from backend.routers.feed import log_system_event
-    await log_system_event(db, current.org_id, "refund", refund.id, f"Refund {float(refund.amount or 0):g} deleted: {reason}")
+    await log_system_event(db, current.org_id, "refund", refund.id, f"Refund {group_amount(float(refund.amount or 0))} deleted: {reason}")
     out = {"ok": True, "id": refund.id, "voided_at": refund.voided_at.isoformat()}
     voided_ids = [p.id for p in pays]
     await db.commit()

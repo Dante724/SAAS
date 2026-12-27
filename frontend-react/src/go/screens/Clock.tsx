@@ -3,7 +3,7 @@
 // queued clock-in replayed later would record the wrong time.
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Clock3, Timer } from "lucide-react";
+import { Clock3 } from "lucide-react";
 import { api } from "../../api/client";
 import { useMe } from "../../context/Me";
 import { Card, Empty, GoButton, Page, PrimaryButton, SkeletonRows } from "../components/ui";
@@ -62,14 +62,11 @@ export default function Clock() {
 
       {!loading && attendance && (
         <Card className="p-5 mb-4">
-          <div className="flex items-center gap-3">
-            <span className={`flex h-11 w-11 items-center justify-center rounded-xl ${shift ? "bg-emerald-50 text-emerald-700" : "bg-slate-50 text-ink-tertiary"}`}><Clock3 size={22} /></span>
-            <div>
-              <p className="font-semibold text-ink-primary">Shift</p>
-              <p className="text-go-sub text-ink-secondary">{shift ? `Clocked in at ${clock(shift.started_at)}` : "You're clocked out"}</p>
-            </div>
+          <div>
+            <p className="font-semibold text-ink-primary">Shift</p>
+            <p className="text-go-sub text-ink-secondary">{shift ? `Clocked in at ${clock(shift.started_at)}` : "You're clocked out"}</p>
           </div>
-          {shift && <p className="mt-4 text-go-display font-bold leading-none tabular-nums tracking-tight text-ink-primary">{hm(shift.elapsed_sec + since)}</p>}
+          {shift && <p className="mt-4 text-go-display font-semibold leading-none tabular-nums tracking-tight text-ink-primary">{hm(shift.elapsed_sec + since)}</p>}
           {/* Clock in is the main (sapphire) button; once clocked in, Clock out is a plain secondary one */}
           {shift
             ? <GoButton main className="mt-5 w-full" disabled={!!busy} onClick={() => act("shift", "/timeclock/shift/clock-out", undefined, "Clocked out")}>{busy === "shift" ? "Clocking out…" : "Clock out"}</GoButton>
@@ -79,16 +76,13 @@ export default function Clock() {
 
       {!loading && jobTimer && (
         <Card className="p-5">
-          <div className="flex items-center gap-3">
-            <span className={`flex h-11 w-11 items-center justify-center rounded-xl ${entry ? "bg-blue-50 text-blue-700" : "bg-slate-50 text-ink-tertiary"}`}><Timer size={22} /></span>
-            <div className="min-w-0">
-              <p className="font-semibold text-ink-primary">Job timer</p>
-              <p className="text-go-sub text-ink-secondary truncate">
-                {entry ? <>Since {clock(entry.started_at)}{entry.order_id ? <> on <Link className="font-semibold text-primary" to={`/job/${encodeURIComponent(entry.order_id)}`}>{entry.order_number}</Link></> : entry.task_title ? ` on ${entry.task_title}` : ""}</> : "Not running"}
-              </p>
-            </div>
+          <div className="min-w-0">
+            <p className="font-semibold text-ink-primary">Job timer</p>
+            <p className="text-go-sub text-ink-secondary truncate">
+              {entry ? <>Since {clock(entry.started_at)}{entry.order_id ? <> on <Link className="font-semibold text-primary" to={`/job/${encodeURIComponent(entry.order_id)}`}>{entry.order_number}</Link></> : entry.task_title ? ` on ${entry.task_title}` : ""}</> : "Not running"}
+            </p>
           </div>
-          {entry && <p className="mt-4 text-go-display font-bold leading-none tabular-nums tracking-tight text-ink-primary">{hm(entry.duration_sec + since)}</p>}
+          {entry && <p className="mt-4 text-go-display font-semibold leading-none tabular-nums tracking-tight text-ink-primary">{hm(entry.duration_sec + since)}</p>}
           {entry
             ? <GoButton main className="mt-5 w-full" disabled={!!busy} onClick={() => act("timer", "/timeclock/stop", {}, "Timer stopped")}>{busy === "timer" ? "Stopping…" : "Stop timer"}</GoButton>
             : <p className="mt-4 text-go-sub text-ink-secondary">Start the timer from a job so the time lands on it.</p>}

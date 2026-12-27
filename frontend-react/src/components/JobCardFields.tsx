@@ -8,10 +8,15 @@ import CustomFields from "./CustomFields";
 // any marked "Before closing" — those must be fillable here or the order could never be closed.
 type LayoutItem = { ref: string; kind: string; key: string; label: string; visible: boolean; require?: string; field?: any };
 
-export default function JobCardFields({ orderId, typeId, value, onSaved, onFlash, onStale }: {
+// A role without "Edit work orders" reads the values as text (owner 24 Dec 2026: hidden, not greyed).
+const asText = (v: any) => v === true ? "Yes" : v === false ? "No" : Array.isArray(v) ? (v.length ? v.join(", ") : "—")
+  : v == null || String(v).trim() === "" ? "—" : String(v);
+
+export default function JobCardFields({ orderId, typeId, value, onSaved, onFlash, onStale, readOnly }: {
   orderId: string; typeId?: string | null; value?: Record<string, any> | null;
   onSaved: (v: Record<string, any>) => void; onFlash: (m: string) => void;
   onStale?: () => void;   // someone else saved the job first: reload it
+  readOnly?: boolean;
 }) {
   const [layout, setLayout] = useState<LayoutItem[] | null>(null);
   const [draft, setDraft] = useState<Record<string, any>>(value || {});
@@ -46,11 +51,26 @@ export default function JobCardFields({ orderId, typeId, value, onSaved, onFlash
     } finally { setBusy(false); }
   }
 
+  if (readOnly) {
+    const items = shown.map((id) => layout.find((i) => i.ref === `cf:${id}`)).filter(Boolean) as LayoutItem[];
+    return (
+      <div className="p-4 rounded-xl bg-slate-50/80 border border-slate-200 space-y-3">
+        <span className="text-xs font-semibold text-ink-tertiary">Details</span>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3">
+          {items.map((i) => i.kind === "header"
+            ? <p key={i.ref} className="sm:col-span-2 text-xs font-semibold text-ink-secondary pt-1">{i.label}</p>
+            : <div key={i.ref}><div className="text-xs font-medium text-ink-secondary mb-1.5">{i.field?.field_label || i.label}</div>
+                <div className="text-sm text-ink-primary break-words">{asText((value || {})[i.field?.field_key || i.key])}</div></div>)}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="p-4 rounded-xl bg-slate-50/80 border border-slate-200 space-y-3">
       <div className="flex items-center justify-between">
-        <span className="text-[11px] font-bold text-ink-tertiary ">Details</span>
-        {dirty && <button type="button" disabled={busy} onClick={save} className="px-3 py-1 rounded-lg bg-primary text-white text-[11px] font-bold disabled:opacity-60">{busy ? "Saving…" : "Save"}</button>}
+        <span className="text-xs font-semibold text-ink-tertiary ">Details</span>
+        {dirty && <button type="button" disabled={busy} onClick={save} className="px-3 py-1 rounded-lg bg-primary text-white text-xs font-semibold disabled:opacity-60">{busy ? "Saving…" : "Save"}</button>}
       </div>
       <CustomFields typeId={typeId} only={shown} bare closeIds={closeIds} value={draft} onChange={setDraft} creating={false} />
     </div>

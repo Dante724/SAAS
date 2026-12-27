@@ -1,7 +1,7 @@
 // Money-safety: cancelling the "Delete this transaction?" prompt must not void anything.
 // promptDialog resolves null on Cancel / Escape / backdrop, "" on OK with no reason.
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { within, describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("../../components/Shell", () => ({ M: ({ n }: { n: string }) => <i data-icon={n} />, default: ({ children }: any) => <div>{children}</div> }));
@@ -259,25 +259,58 @@ describe("CashPanel entry double-click", { timeout: 15000 }, () => {
 
 // QA 2026-12-13 P6: front desk saw a live "New cashbox" that then failed.
 describe("CashPanel new cashbox permission", { timeout: 15000 }, () => {
-  it("Cashbox is greyed with the reason when the role can't create accounts", async () => {
+  it("Cashbox is left out when the role can't create accounts (like Orderry)", async () => {
     denied = ["can_manage_accounts"];
     render(<CashPanel />);
-    const add = await screen.findByRole("button", { name: "Cashbox" }, LOAD) as HTMLButtonElement;
-    expect(add.disabled).toBe(true);
-    expect(add.title).toMatch(/“Create, edit and delete accounts” permission/);
+    await screen.findByRole("button", { name: /Income/ }, LOAD);
+    expect(screen.queryByRole("button", { name: "Cashbox" })).toBeNull();
+    expect(screen.queryByText(/Create, edit and delete accounts/)).toBeNull();
   });
 
-  it("New cashbox on the empty page is greyed with the reason too", async () => {
+  it("New cashbox on the empty page is left out too", async () => {
     denied = ["can_manage_accounts"]; accountItems = [];
     render(<CashPanel />);
-    const add = await screen.findByRole("button", { name: "New cashbox" }, LOAD) as HTMLButtonElement;
-    expect(add.disabled).toBe(true);
-    expect(screen.getByText(/“Create, edit and delete accounts” permission/)).toBeTruthy();
+    await screen.findByText("No cashboxes yet", undefined, LOAD);
+    expect(screen.queryByText("Add your first cashbox")).toBeNull();
+    expect(screen.queryByRole("button", { name: "New cashbox" })).toBeNull();
+    expect(screen.queryByText(/Create, edit and delete accounts/)).toBeNull();
   });
 
   it("with the permission, Cashbox opens the new cashbox form", async () => {
     render(<CashPanel />);
     const add = await screen.findByRole("button", { name: "Cashbox" }, LOAD) as HTMLButtonElement;
     expect(add.disabled).toBe(false);
+    // QA Dec 2026 (low #9): the panel it opens is titled for what it makes, not "New account".
+    await userEvent.setup().click(add);
+    expect(await screen.findByRole("heading", { name: "New cashbox" })).toBeInTheDocument();
+    expect(screen.queryByText("New account")).not.toBeInTheDocument();
+  });
+});
+
+// Audit bug (Dec 22): the cashbox's Access tab is obeyed. What it doesn't allow is greyed out
+// (not hidden), and a hidden balance says so instead of showing 0.
+describe("CashPanel follows the cashbox's Access tab", { timeout: 15000 }, () => {
+  it("greys out what the cashbox doesn't allow and doesn't show a hidden balance as 0", async () => {
+    denied = ["can_manage_accounts"];
+    accountItems = [{ id: "acc1", name: "Safe", payment_option: "cash", allowed_actions: ["income"] },
+                    { id: "acc2", name: "Bank", payment_option: "card", balance: 0 }];
+    render(<CashPanel />);
+    expect(await screen.findAllByText("Hidden", undefined, LOAD)).not.toHaveLength(0);
+    expect(screen.getByRole("button", { name: /Income/ })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /Expense/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Transfer/ })).toBeDisabled();
+    expect(await screen.findByText(/transactions are hidden/i)).toBeInTheDocument();
+    expect(calls.some((c) => c.url.startsWith("/api/cash/transactions?"))).toBe(false);
+  });
+});
+
+// Design audit 22 Dec 2026: the chosen cashbox's balance showed in the side list and again as a 48px number.
+describe("CashPanel balance shown once", { timeout: 15000 }, () => {
+  it("shows the Till's balance once, in the list", async () => {
+    accountItems = [{ id: "acc1", name: "Till", payment_option: "cash", balance: 2750 }, { id: "acc2", name: "Bank", payment_option: "card", balance: 0 }];
+    const { container } = render(<CashPanel />);
+    await within(container).findByText("In today", {}, LOAD);
+    // a ledger row's "balance after" is a different figure; the cashbox balance itself shows once
+    expect(within(container).getAllByText(/2,750/).filter((e) => !e.closest("table"))).toHaveLength(1);
   });
 });

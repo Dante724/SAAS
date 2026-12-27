@@ -133,7 +133,7 @@ function Menu({ opts, value, disabled, className, id, title, style, autoFocus, a
               const on = o.value === value;
               return (
                 <div key={`${o.group || ""}:${o.value}:${i}`}>
-                  {head && <p className="px-3 pt-2 pb-1 text-2xs font-semibold text-ink-tertiary">{head}</p>}
+                  {head && <p className="px-3 pt-2 pb-1 text-xs font-semibold text-ink-tertiary">{head}</p>}
                   <button type="button" role="option" aria-selected={on} data-i={i} disabled={o.disabled}
                     onMouseEnter={() => setActive(i)} onClick={() => pick(o)}
                     className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-left text-sm transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${on ? "text-primary font-semibold" : "text-ink-primary"} ${i === active ? "bg-slate-100" : ""}`}>

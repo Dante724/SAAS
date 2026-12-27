@@ -27,7 +27,8 @@ from backend.models import (
     StaffNotification,
     TimeEntry,
 )
-from backend.services.auth import get_current_employee, record_scope
+from backend.services import scoping
+from backend.services.auth import get_current_employee, has_perm, record_scope
 from backend.services.dates import now_utc, shop_tzname, today_in, wall_now_for
 
 LIST_CAP = 100   # cards per list on Today; the stats still count every job
@@ -308,14 +309,19 @@ async def client_history(
     if not client:
         raise HTTPException(404, "Contact not found")
 
+    # Re-check 24 Dec 2026: only the jobs (and the invoices billing them) this person may open, as
+    # the work-order and invoice lists; a technician limited to their own jobs saw every job,
+    # invoice and team note of the customer here.
+    scope = await scoping.scope_for(db, current)
     orders = (await db.execute(select(Order).where(
-        Order.org_id == current.org_id, Order.client_id == client_id)
+        Order.org_id == current.org_id, Order.client_id == client_id, *scoping.order_conds(scope))
         .order_by(Order.created_at.desc()))).scalars().all()
     order_ids = [o.id for o in orders]
     cards, outstanding = await _order_history_cards(db, current.org_id, orders)
 
     invoices = (await db.execute(select(Invoice).where(
-        Invoice.org_id == current.org_id, Invoice.client_id == client_id)
+        Invoice.org_id == current.org_id, Invoice.client_id == client_id,
+        *scoping.invoice_conds(scope, current.org_id))
         .order_by(Invoice.created_at.desc()))).scalars().all()
     inv_out = [{"id": i.id, "invoice_number": i.invoice_number, "status": i.status,
                 "total": i.total, "amount_paid": i.amount_paid,
@@ -342,9 +348,11 @@ async def client_history(
                            for c in rec_rows]
 
     warranties = [c for c in cards if c["warranty_until"]]
+    show_info = await has_perm(db, current, "can_view_client_info")   # how to reach the customer
     return {
         "client": {"id": client.id, "name": client.name,
-                   "phone": getattr(client, "phone", None), "email": getattr(client, "email", None)},
+                   "phone": getattr(client, "phone", None) if show_info else None,
+                   "email": getattr(client, "email", None) if show_info else None},
         "stats": {"orders": len(orders), "outstanding_balance": outstanding,
                   "open_invoices": sum(1 for i in inv_out if i["balance"] > 0)},
         "orders": cards, "invoices": inv_out, "devices": dev_out,
@@ -364,8 +372,9 @@ async def device_history(
         Device.id == device_id, Device.org_id == current.org_id))).scalar_one_or_none()
     if not device:
         raise HTTPException(404, "Device not found")
-    orders = (await db.execute(select(Order).where(
-        Order.org_id == current.org_id, Order.device_id == device_id)
+    orders = (await db.execute(select(Order).where(   # only the jobs this person may open
+        Order.org_id == current.org_id, Order.device_id == device_id,
+        *scoping.order_conds(await scoping.scope_for(db, current)))
         .order_by(Order.created_at.desc()))).scalars().all()
     cards, outstanding = await _order_history_cards(db, current.org_id, orders)
     return {

@@ -13,7 +13,7 @@ POST   /api/orders/{id}/continue          "Continue as a linked job": a new job 
 GET    /api/orders/{id}/linked            jobs linked to this one (continued from / in, split from / off)
 
 Every query matches org_id AND order_id. Writes need the shop setting on (services/multi_asset)
-and the "Create tickets" role permission.
+and the "Create work orders" role permission.
 """
 from typing import Optional
 

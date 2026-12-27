@@ -43,7 +43,7 @@ export function Page({ title, caption, subtitle, right, back, footer, children }
       {/* the "+" button floats over lists: leave room so it never covers the last row */}
       <div className={`px-4 ${footer ? "pb-6" : FAB_CLEARANCE}`}>
         {caption && <p className="text-go-caption font-medium text-ink-tertiary tabular-nums">{caption}</p>}
-        <h1 className="text-go-display font-bold tracking-tight text-ink-primary">{title}</h1>
+        <h1 className="text-go-display font-semibold tracking-tight text-ink-primary">{title}</h1>
         {subtitle && <div className="mt-0.5 text-go-body text-ink-secondary">{subtitle}</div>}
         <div className="mt-4">{children}</div>
       </div>
@@ -141,7 +141,7 @@ export function SkeletonRows({ n = 4 }: { n?: number }) {
 export function Empty({ icon, title, body, action }: { icon: ReactNode; title: string; body?: string; action?: ReactNode }) {
   return (
     <Card className="px-6 py-10 text-center">
-      <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-slate-50 text-ink-tertiary">{icon}</div>
+      <div className="mb-3 flex justify-center text-ink-tertiary" aria-hidden="true">{icon}</div>
       <p className="text-go-body font-semibold text-ink-primary">{title}</p>
       {body && <p className="mt-1 text-go-body text-ink-secondary">{body}</p>}
       {action && <div className="mt-4">{action}</div>}

@@ -89,8 +89,8 @@ export const SEC_FEATURE: Partial<Record<SectionId, "sso" | "inventory" | "notif
 };
 
 // Permission each section needs (any one of them opens it), the same codes its API checks.
-// Everything not listed needs "Manage company settings". A section the role can't use stays in
-// the menu, greyed, with the reason (owner rule: grey, don't hide).
+// Everything not listed needs "Manage company settings". A section the role can't use is left out
+// of the menu (owner 2026-12-17); a typed link to one explains why it won't open.
 const SEC_PERM: Partial<Record<SectionId, string[]>> = {
   team: ["can_manage_employees", "can_manage_roles", "can_manage_payroll"],   // people, roles, commissions
   checklists: ["can_manage_checklist_templates"],
@@ -114,7 +114,7 @@ export const sectionPerms = (id: string): string[] => SEC_PERM[id as SectionId] 
 /** Every permission that opens some part of Settings: holding any one of them lets you in. */
 export const SETTINGS_AREA_PERMS: string[] = [...new Set([...DEFAULT_PERM, ...Object.values(SEC_PERM).flat()])];
 
-/** Why a section is greyed for this role, or null when the role can use it. */
+/** Why a section won't open for this role (shown only for a typed link), or null when the role can use it. */
 export function sectionLock(id: string, can: (code?: string) => boolean): string | null {
   const codes = sectionPerms(id);
   if (codes.some((c) => can(c))) return null;

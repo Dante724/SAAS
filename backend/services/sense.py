@@ -22,6 +22,7 @@ from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.models import AutomationSetting, Device, Order, OrderLine, Recommendation
+from backend.services.currency import format_money, group_amount
 
 log = logging.getLogger("tekly.sense")
 
@@ -416,7 +417,7 @@ async def build_brief(db: AsyncSession, org_id: str, *, show_money: bool, now: O
 
 def brief_text(b: dict, money_fmt=None) -> str:
     sym = b.get("currency") or ""
-    money_fmt = money_fmt or (lambda v: f"{sym}{v:,.2f}")
+    money_fmt = money_fmt or (lambda v: format_money(v, sym))
     y = b["yesterday"]
     lines = [f"Good morning — {b['shop']}, {b['date']}", "",
              f"Yesterday: {y['jobs_closed']} job{'s' if y['jobs_closed'] != 1 else ''} closed"
@@ -788,7 +789,7 @@ async def watchdog(db: AsyncSession, org_id: str, now: Optional[datetime] = None
                           "rule": f"Drawer closed more than {th['cash_tolerance']} under the expected cash",
                           "count": 1, "others_median": None, "amount": short,
                           "evidence": [{"date": sh.closed_at.date().isoformat(), "ref": None,
-                                        "what": f"Expected {float(sh.expected_cash):.2f}, counted {float(sh.closing_float):.2f}",
+                                        "what": f"Expected {group_amount(float(sh.expected_cash))}, counted {group_amount(float(sh.closing_float))}",
                                         "amount": short}]})
     flags.sort(key=lambda f: (-f["amount"], f["kind"]))
     return {"window_days": WATCH_DAYS, "thresholds": th, "flags": flags,

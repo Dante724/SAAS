@@ -7,10 +7,9 @@
 // the deposit and the signature follow once the job exists and never block it.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { CalendarClock, Camera, Check, ChevronLeft, Loader2, PenLine, Plus, Search, Smartphone, User, UserPlus, X } from "lucide-react";
+import { CalendarClock, Camera, Check, ChevronLeft, Loader2, PenLine, Plus, Search, Smartphone, UserPlus, X } from "lucide-react";
 import { api } from "../../api/client";
 import { useMe } from "../../context/Me";
-import { needsPermission } from "../../components/permissionText";
 import { Card, GoButton, IconButton, Page, PrimaryButton, goArea, goField } from "../components/ui";
 import Chip from "../components/Chip";
 import IntakeFields, { intakeFieldsFrom } from "../components/IntakeFields";
@@ -255,8 +254,7 @@ export default function NewJob() {
         <Label>Customer</Label>
         {client ? (
           <Card className="p-3 flex items-center gap-3">
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-primary"><User size={20} /></span>
-            <div className="min-w-0 flex-1"><p className="font-semibold text-ink-primary truncate">{client.name}</p>{client.phone && <p className="text-go-sub text-ink-secondary">{client.phone}</p>}</div>
+            <div className="min-w-0 flex-1 pl-1"><p className="font-semibold text-ink-primary truncate">{client.name}</p>{client.phone && <p className="text-go-sub text-ink-secondary">{client.phone}</p>}</div>
             <IconButton label="Change customer" tone="tertiary" onClick={() => { setClient(null); setDeviceId(null); setNewDevice(null); }} icon={<X size={20} />} />
           </Card>
         ) : adding ? (
@@ -389,12 +387,13 @@ export default function NewJob() {
             <Plus size={18} />{lines.length ? "Add another" : mayQuote ? "Add services, parts or a price" : "Add a price"}
           </GoButton>
         </Card>
-        <div className="mt-3 flex items-center gap-3">
-          <label htmlFor="deposit" className="flex-1 px-1 text-go-body text-ink-secondary">Ask for a deposit</label>
-          <input id="deposit" value={deposit} onChange={(e) => setDeposit(e.target.value)} placeholder="0" inputMode="decimal" disabled={!mayDeposit}
-            aria-describedby={mayDeposit ? undefined : "deposit-lock"} className={goField("!w-36 text-right tabular-nums disabled:opacity-50")} />
-        </div>
-        {!mayDeposit && <p id="deposit-lock" className="mt-1 px-1 text-go-caption text-ink-tertiary">{needsPermission("Take payments at the till and on jobs (cash, card, pay link)")}</p>}
+        {mayDeposit && (
+          <div className="mt-3 flex items-center gap-3">
+            <label htmlFor="deposit" className="flex-1 px-1 text-go-body text-ink-secondary">Ask for a deposit</label>
+            <input id="deposit" value={deposit} onChange={(e) => setDeposit(e.target.value)} placeholder="0" inputMode="decimal"
+              className={goField("!w-36 text-right tabular-nums")} />
+          </div>
+        )}
       </section>
 
       <section className="mb-5">

@@ -318,6 +318,20 @@ def _doc_section(key: str, label: str, inner: str) -> str:
     return f'<section data-block="{key}" data-label="{label}">{inner}</section>'
 
 
+# QA 22 Dec 2026: figures (Qty, Price, Amount) on the right so they line up and never wrap; "#" narrow.
+_B = "border:1px solid #ddd;padding:6px;"
+_ITEM_COLS = [("#", "{Row Number}", "width:1%;white-space:nowrap;"), ("Item", "{Product Name}", "text-align:left;"),
+              ("Qty", "{Product Qty}", "text-align:right;white-space:nowrap;"),
+              ("Price", "{Product Price}", "text-align:right;white-space:nowrap;"),
+              ("Amount", "{Product Amount}", "text-align:right;white-space:nowrap;")]
+_ITEMS_HTML = ('<h3>Work</h3><table style="width:100%;border-collapse:collapse;margin:8px 0"><thead><tr>'
+               + "".join(f'<th style="{_B}{al}background:#f5f5f5">{h}</th>' for h, _, al in _ITEM_COLS)
+               + "</tr></thead><tbody><tr>"
+               + "".join(f'<td style="{_B}{al}vertical-align:top">{v}</td>' for _, v, al in _ITEM_COLS)
+               + "</tr></tbody></table>")
+# The block as shops were seeded with it before; a default nobody edited is upgraded from it.
+ITEMS_HTML_V1 = '<h3>Work</h3><table style="width:100%;border-collapse:collapse;margin:8px 0"><thead><tr><th style="border:1px solid #ddd;padding:6px;text-align:left;background:#f5f5f5">#</th><th style="border:1px solid #ddd;padding:6px;text-align:left;background:#f5f5f5">Item</th><th style="border:1px solid #ddd;padding:6px;text-align:left;background:#f5f5f5">Qty</th><th style="border:1px solid #ddd;padding:6px;text-align:left;background:#f5f5f5">Price</th><th style="border:1px solid #ddd;padding:6px;text-align:left;background:#f5f5f5">Amount</th></tr></thead><tbody><tr><td style="border:1px solid #ddd;padding:6px">{Row Number}</td><td style="border:1px solid #ddd;padding:6px">{Product Name}</td><td style="border:1px solid #ddd;padding:6px">{Product Qty}</td><td style="border:1px solid #ddd;padding:6px">{Product Price}</td><td style="border:1px solid #ddd;padding:6px">{Product Amount}</td></tr></tbody></table>'
+
 # plain-{token} section snippets — mirror the editor's Blocks library. The FE
 # turns {Tokens} into pills on load, so the stub output drops straight onto the canvas.
 _DOC_BLOCKS = {
@@ -327,7 +341,7 @@ _DOC_BLOCKS = {
     "device": ("Device / asset", '<p><strong>Device:</strong> {Asset Brand} {Asset Model} · SN {Asset Serial Number}</p>'),
     # Forms → Customize → "Shows on: Printed receipt" decides which fields this lists.
     "custom_fields": ("Form details", '<div>{Custom Fields}</div>'),
-    "items": ("Line items", '<h3>Work</h3><table style="width:100%;border-collapse:collapse;margin:8px 0"><thead><tr><th style="border:1px solid #ddd;padding:6px;text-align:left;background:#f5f5f5">#</th><th style="border:1px solid #ddd;padding:6px;text-align:left;background:#f5f5f5">Item</th><th style="border:1px solid #ddd;padding:6px;text-align:left;background:#f5f5f5">Qty</th><th style="border:1px solid #ddd;padding:6px;text-align:left;background:#f5f5f5">Price</th><th style="border:1px solid #ddd;padding:6px;text-align:left;background:#f5f5f5">Amount</th></tr></thead><tbody><tr><td style="border:1px solid #ddd;padding:6px">{Row Number}</td><td style="border:1px solid #ddd;padding:6px">{Product Name}</td><td style="border:1px solid #ddd;padding:6px">{Product Qty}</td><td style="border:1px solid #ddd;padding:6px">{Product Price}</td><td style="border:1px solid #ddd;padding:6px">{Product Amount}</td></tr></tbody></table>'),
+    "items": ("Line items", _ITEMS_HTML),
     "totals": ("Totals", '<p style="text-align:right">Subtotal {Subtotal}<br/>Tax {Tax Value}<br/><strong>Total {Order Total}</strong><br/>Balance due {Order Balance Due}</p>'),
     "deposit": ("Deposit", '<p style="text-align:right">Deposit required: <strong>{Order Prepayment}</strong></p>'),
     "summary": ("Work summary", '<p style="font-size:12px;color:#555">{Work Summary}</p>'),

@@ -32,7 +32,11 @@ jobs:
           python-version: "3.11"
       - run: pip install pip-audit==2.9.0
       # --disable-pip: audit the exact hashed pins without resolving a new environment.
-      - run: pip-audit -r requirements.lock --disable-pip --strict
+      # Ignored advisories, each with why it doesn't reach Tekly and when to drop the ignore:
+      #  - GHSA-rr9w-vmjp-9cg9 (Pillow <= 13.0.0, moderate, published 21 Dec 2026): ImageMath integer
+      #    divide/modulo can crash on INT32_MIN / -1. Tekly never uses PIL.ImageMath. No patched
+      #    Pillow is released yet: bump pillow in requirements.lock and remove this ignore once it is.
+      - run: pip-audit -r requirements.lock --disable-pip --strict --ignore-vuln GHSA-rr9w-vmjp-9cg9
 
   secrets:
     name: gitleaks (full history)

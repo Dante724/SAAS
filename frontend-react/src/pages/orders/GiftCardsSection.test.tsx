@@ -1,6 +1,6 @@
 // PR C2: gift cards on the customer screen. Staff see codes masked ("GC-…1A2B"); a new card's full
-// code is shown once, with Copy and "I've noted it"; the owner can export the full codes (greyed,
-// not hidden, for everyone else); roles that can't look cards up see a muted line, not an error.
+// code is shown once, with Copy and "I've noted it"; the owner can export the full codes (hidden
+// for everyone else, 22 Dec 2026); roles that can't look cards up or issue them don't see the section.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, within, fireEvent, waitFor, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -86,17 +86,18 @@ describe("GiftCardsSection", () => {
     expect(await within(section()).findByRole("button", { name: /Export codes/ })).toBeEnabled();
   });
 
-  it("for a manager the export is greyed, not hidden, with a hint", async () => {
+  it("for a manager without the export right, Export codes is hidden, with no hint", async () => {
     render(<GiftCardsSection clientId="c1" canIssue />);
-    const btn = await within(section()).findByRole("button", { name: /Export codes/ });
-    expect(btn).toBeDisabled();
-    expect(within(section()).getByText("Only the owner can export full gift-card codes.")).toBeInTheDocument();
+    await within(section()).findByText("GC-…9F3C");
+    expect(within(section()).queryByRole("button", { name: /Export codes/ })).toBeNull();
+    expect(within(section()).queryByText(/Only the owner can export/)).toBeNull();
   });
 
-  it("a role that can't look cards up sees a muted line and nothing is fetched", async () => {
+  it("a role that can't look cards up or issue them doesn't see the section and nothing is fetched", async () => {
     who.denied = ["can_take_payments", "can_view_finance"];
     render(<GiftCardsSection clientId="c1" canIssue={false} />);
-    expect(within(section()).getByText("Ask someone who takes payments to see gift cards.")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Gift cards" })).toBeNull();
+    expect(screen.queryByText(/Ask someone/)).toBeNull();
     expect(calls.some((c) => c.path === "/api/giftcards")).toBe(false);
   });
 
@@ -115,10 +116,14 @@ describe("GiftCardsSection", () => {
     expect(await within(section()).findByRole("alert")).toHaveTextContent("Gift card value must be more than 0 and at most 10,000");
   });
 
-  it("someone who can't issue cards sees the button greyed with the reason (QA 17 Dec 2026)", () => {
+  it("someone who can't issue cards doesn't see the Issue button (22 Dec 2026)", () => {
     render(<GiftCardsSection clientId="c1" canIssue={false} />);
-    const b = screen.getByRole("button", { name: "Issue gift card" });
-    expect(b).toBeDisabled();
-    expect(b.getAttribute("title")).toContain("Take payments");
+    expect(screen.queryByRole("button", { name: "Issue gift card" })).toBeNull();
+  });
+
+  it("someone who can issue cards sees the Issue button enabled", async () => {
+    render(<GiftCardsSection clientId="c1" canIssue />);
+    expect(screen.getByRole("button", { name: "Issue gift card" })).toBeEnabled();
+    await within(section()).findByText("GC-…9F3C");
   });
 });

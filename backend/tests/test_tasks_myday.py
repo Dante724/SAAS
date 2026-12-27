@@ -998,12 +998,14 @@ async def test_alert_texts_show_the_shop_clock(client, tenant, db):
     """M3: bell and push texts show the due time on the shop's clock; a date-only due shows no time."""
     me = await _me(client, tenant)
     _, e1 = await _employee(client, db, me["org_id"], "m3@x.dev")
-    await _task(client, tenant, title="dated", assigned_to_id=e1.id, due_at="2026-12-24")
-    await _task(client, tenant, title="timed", assigned_to_id=e1.id, due_at="2026-12-24T14:30:00+05:30")
+    later = today_in(TZ) + timedelta(days=3)          # never "today", whatever the clock says
+    label = f"{later:%d %b}".lstrip("0")
+    await _task(client, tenant, title="dated", assigned_to_id=e1.id, due_at=later.isoformat())
+    await _task(client, tenant, title="timed", assigned_to_id=e1.id, due_at=f"{later.isoformat()}T14:30:00+05:30")
     today = await _task(client, tenant, title="today", assigned_to_id=e1.id, due_at=today_in(TZ).isoformat())
     bodies = {n.body for n in await _bell(db, e1.id, "task.assigned")}
-    assert "dated · due 24 Dec" in bodies
-    assert "timed · due 24 Dec 14:30" in bodies
+    assert f"dated · due {label}" in bodies
+    assert f"timed · due {label} 14:30" in bodies
     assert "today · due today" in bodies
     assert today
 

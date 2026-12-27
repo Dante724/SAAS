@@ -59,11 +59,11 @@ describe("ExpensesPanel new expense", () => {
     expect(save.disabled).toBe(false);
   });
 
-  it("New expense is greyed with the reason when the role can't record expenses", async () => {
+  it("New expense is left out when the role can't record expenses (like Orderry)", async () => {
     denied = ["can_create_expenses"];
     render(<ExpensesPanel />);
-    const btn = await screen.findByRole("button", { name: "New expense" }) as HTMLButtonElement;
-    expect(btn.disabled).toBe(true);
-    expect(btn.title).toMatch(/“Record expenses” permission/);
+    await screen.findByRole("button", { name: /All expenses/ });
+    expect(screen.queryByRole("button", { name: "New expense" })).toBeNull();
+    expect(screen.queryByText(/Record expenses/)).toBeNull();
   });
 });

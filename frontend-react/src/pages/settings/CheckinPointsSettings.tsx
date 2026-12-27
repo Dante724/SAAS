@@ -48,6 +48,8 @@ function PointRow({ p, types, canEdit, onSaved, onFlash }: { p: Point; types: Jo
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
   const [menu, setMenu] = useState(false);
+  // Open upward when the row is near the bottom of the window, so every item stays in view.
+  const [menuUp, setMenuUp] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   useEffect(() => setF(p), [p]);
   useEffect(() => {
@@ -84,20 +86,19 @@ function PointRow({ p, types, canEdit, onSaved, onFlash }: { p: Point; types: Jo
   return (
     <div className={p.active ? "" : "bg-slate-50/60"}>
       <div className="flex items-center gap-3 px-5 py-4">
-        <span className={`h-10 w-10 shrink-0 rounded-xl grid place-items-center ${p.active ? "bg-primary/10 text-primary" : "bg-slate-100 text-ink-tertiary"}`}><M n="qr_code_2" c="text-xl" /></span>
         <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="min-w-0 flex-1 text-left">
           <span className="flex items-center gap-2">
             <span className="text-sm font-semibold text-ink-primary truncate">{p.name}</span>
-            <span className={`text-[11px] font-semibold px-1.5 py-0.5 rounded-md ${p.active ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-ink-tertiary"}`}>{p.active ? "Active" : "Off"}</span>
+            <span className={`text-xs font-semibold px-1.5 py-0.5 rounded-md ${p.active ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-ink-tertiary"}`}>{p.active ? "Active" : "Off"}</span>
           </span>
           <span className="block text-xs text-ink-tertiary truncate">{MODE_HINT[p.mode]} · {p.scans} scans · {p.submits} check-ins</span>
         </button>
         <button onClick={poster} className={buttonClass("secondary", "md")}><M n="print" c="text-sm" />Print poster</button>
         <div ref={menuRef} className="relative">
-          <button type="button" aria-label={`More for ${p.name}`} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((m) => !m)}
+          <button type="button" aria-label={`More for ${p.name}`} aria-haspopup="menu" aria-expanded={menu} onClick={(e) => { setMenuUp(window.innerHeight - e.currentTarget.getBoundingClientRect().bottom < 220); setMenu((m) => !m); }}
             className="h-9 w-9 rounded-xl border border-slate-200 bg-white grid place-items-center text-ink-secondary hover:bg-slate-50"><M n="more_horiz" c="text-base" /></button>
           {menu && (
-            <div role="menu" className="absolute right-0 top-full mt-1.5 z-40 w-52 bg-raised rounded-xl border border-slate-200/80 shadow-clay-card p-1">
+            <div role="menu" className={`absolute right-0 ${menuUp ? "bottom-full mb-1.5" : "top-full mt-1.5"} z-40 w-52 bg-raised rounded-xl border border-slate-200/80 shadow-clay-card p-1`}>
               <button role="menuitem" className={item} onClick={() => { setMenu(false); openAuthedDoc(`/api/checkins/points/${p.id}/qr.svg`).catch(() => onFlash("Couldn't download the QR")); }}><M n="download" c="text-base text-ink-tertiary" />Download QR</button>
               <button role="menuitem" className={item} onClick={copy}><M n="link" c="text-base text-ink-tertiary" />Copy link</button>
               <a role="menuitem" className={item} href={p.path} target="_blank" rel="noopener noreferrer" onClick={() => setMenu(false)}><M n="open_in_new" c="text-base text-ink-tertiary" />Preview</a>
@@ -189,7 +190,7 @@ export default function CheckinPointsSettings() {
   for (const p of points || []) byLoc.set(p.location || "", [...(byLoc.get(p.location || "") || []), p]);
 
   return (
-    <section className="max-w-4xl space-y-4 pb-10">
+    <section className="space-y-4">
       <div className="flex flex-col items-start gap-3">
         <div className="min-w-0">
           <h2 className="text-base font-semibold text-ink-primary">Self check-in</h2>

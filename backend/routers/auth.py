@@ -836,6 +836,40 @@ async def invite_accept(data: InviteAccept, request: Request, db: AsyncSession =
     return out
 
 
+# ── ph01: your own photo (Orderry's personal avatar) ────────────────────────────────────────────
+
+@router.put("/me/photo")
+async def set_my_photo(payload: dict, current: Employee = Depends(get_current_employee),
+                       db: AsyncSession = Depends(get_db)):
+    """Set or replace your own photo. Body: {data} (a data URL). Cropped square and shrunk."""
+    from backend.services import media as _media
+    from backend.services import team_photos
+    data = payload.get("data")
+    if not isinstance(data, str) or not data:
+        raise HTTPException(400, "data (a photo as a data URL) is required")
+    try:
+        await team_photos.set_photo(db, current, data)
+    except team_photos.NotAPicture as e:
+        raise HTTPException(415, str(e))
+    except _media.MediaTooLarge as e:
+        raise HTTPException(413, str(e))
+    await _audit(db, org_id=current.org_id, actor_id=current.id, action="employee.photo_set",
+                 entity_type="employee", entity_id=current.id)
+    await db.commit()
+    return {"ok": True}
+
+
+@router.delete("/me/photo", status_code=204)
+async def remove_my_photo(current: Employee = Depends(get_current_employee),
+                          db: AsyncSession = Depends(get_db)):
+    from backend.services import team_photos
+    if current.avatar_blob_id:
+        await team_photos.remove_photo(db, current)
+        await _audit(db, org_id=current.org_id, actor_id=current.id, action="employee.photo_removed",
+                     entity_type="employee", entity_id=current.id)
+        await db.commit()
+
+
 @router.get("/me")
 async def me(current: Employee = Depends(get_current_employee),
              db: AsyncSession = Depends(get_db)):
@@ -898,6 +932,7 @@ async def me(current: Employee = Depends(get_current_employee),
         "permissions": permissions,
         # build 144cb: account-security surface for the UI (verify banner, 2FA badge)
         "email_verified": bool(current.email_verified),
+        "has_photo": bool(current.avatar_blob_id),   # ph01: their own photo in the person circles
         "mfa_enabled": bool(current.mfa_enabled),
         "pin_set": bool(current.pin_hash),   # Tekly Go payment PIN
         # build 144cd: org 2FA policy — the app forces enrollment when required and not yet set up

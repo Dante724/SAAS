@@ -42,7 +42,8 @@ async def _role(client, H, body):
 
 def test_new_role_without_template_starts_with_nothing():
     perms = P.new_role_permissions(None, {"can_create_tickets": True, "can_view_cashflow": False})
-    assert {c for c, v in perms.items() if v} == {"can_create_tickets"}
+    # "Edit work orders" follows the job rights when not sent (EDIT_FOLLOWS, 24 Dec 2026); nothing else
+    assert {c for c, v in perms.items() if v} == {"can_create_tickets", "can_edit_tickets"}
     assert set(perms) >= P.ALL_CODES
 
 
@@ -63,10 +64,10 @@ async def test_partial_map_through_both_endpoints_grants_only_what_was_sent(clie
     assert r.status_code == 201, r.text
     T = await _person(client, H, r.json()["id"])
     me = (await client.get("/api/auth/me", headers=T)).json()["permissions"]
-    assert {c for c, v in me.items() if v} == set(sent)
+    assert {c for c, v in me.items() if v} == set(sent) | {"can_edit_tickets"}   # EDIT_FOLLOWS
     # the role editor path behaves the same
     role = await _role(client, H, {"name": "Desk", "permissions": sent})
-    assert {c for c, v in role["permissions"].items() if v} == set(sent)
+    assert {c for c, v in role["permissions"].items() if v} == set(sent) | {"can_edit_tickets"}
 
 
 @pytest.mark.asyncio
@@ -184,7 +185,7 @@ async def test_closing_an_unpaid_job_needs_the_payments_right(client):
     r = await client.patch(f"/api/orders/{o['id']}/status", json={"status": "done"}, headers=T)
     assert r.status_code == 403, r.text
     msg = r.json()["detail"]
-    assert msg.startswith(f"{o['order_number']} still has ") and "100.00 to pay. Take the payment first, " \
+    assert msg.startswith(f"{o['order_number']} still has ") and "$100 to pay. Take the payment first, " \
         "or ask someone who takes payments to close it." in msg and "can_" not in msg, msg
     assert (await client.get(f"/api/orders/{o['id']}", headers=H)).json()["status"] == "ready"
     # the right to take client payments is what lets someone close it unpaid (no finance needed)

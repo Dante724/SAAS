@@ -82,11 +82,12 @@ describe("Return to supplier form", () => {
     expect(calls.some((c) => c.url.includes("/api/serials?part_id=p2&status=in_stock"))).toBe(true);
   });
 
-  it("without finance rights the cash refund is greyed, with the reason written", async () => {
+  it("without finance rights the cash refund isn't offered, and no permission note", async () => {
     finance = false;
     render(<SupplierReturnModal products={PRODUCTS} preselected={[]} onClose={() => {}} onDone={() => {}} />);
-    expect(screen.getByRole("radio", { name: "The supplier refunds us now" })).toBeDisabled();
-    expect(screen.getByRole("note")).toHaveTextContent(/permission/i);
+    expect(screen.queryByRole("radio", { name: "The supplier refunds us now" })).toBeNull();
+    expect(screen.getByRole("radio", { name: "Credit our balance with the supplier" })).toBeChecked();
+    expect(screen.queryByRole("note")).toBeNull();
     expect(calls.some((c) => c.url.startsWith("/api/cash/accounts"))).toBe(false);
   });
 });

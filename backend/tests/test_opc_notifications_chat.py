@@ -63,7 +63,7 @@ def test_format_money_keeps_cents_and_uses_the_symbol():
     assert format_money(229.5, "$", "USD") == "$229.50"
     assert format_money(1234567.891, "€", "EUR") == "€1,234,567.89"
     assert format_money(1500, "¥", "JPY") == "¥1,500"           # zero-decimal currency
-    assert format_money(5, "AED", "AED") == "AED 5.00"
+    assert format_money(5, "AED", "AED") == "AED 5"              # whole amounts: no .00 (22 Dec)
 
 
 async def test_total_in_a_sent_message_uses_org_currency_with_decimals(client, tenant, db):
@@ -142,7 +142,7 @@ async def test_new_variables_render_in_a_rule_send(client, tenant, db):
                                                           NotificationLog.template_id == tpl.id)
                             .execution_options(populate_existing=True))).scalars().first()
     assert log.body.startswith("Hi Sam Rivera (+15550100). Born 14 March, age ")
-    assert "Due $150.00 of $150.00." in log.body
+    assert "Due $150 of $150." in log.body
     assert "Booked Fri 30 Oct, 10:00." in log.body
     # a link went out (one link row, only its hash kept); the history copy hides the live token
     from backend.models import ClientPortalLink

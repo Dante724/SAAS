@@ -22,7 +22,6 @@ import ExpensesPanel from "./ExpensesPanel";
 import { loadFailed } from "../../lib/notice";
 import { Badge } from "../../components/Card";
 import { theadRowClass } from "../../components/Table";
-import { needsPermission } from "../../components/permissionText";
 
 type Tab = "cashboxes" | "overview" | "pnl" | "expenses" | "reconcile" | "balances" | "refunds" | "payroll";
 type Account = { id: string; name?: string; balance?: number; payment_option?: string; is_virtual?: boolean; currency_code?: string | null; currency_symbol?: string | null };
@@ -44,9 +43,10 @@ export function dayRange(from?: string | null, to?: string | null): string {
 }
 
 /** The Finance tabs this role can use. A role with payroll rights but no finance right (a
- *  bookkeeper who only runs payroll) gets just Payroll; the rest are left out, as in Settings. */
+ *  bookkeeper who only runs payroll) gets just Payroll; the rest are left out, as in Settings.
+ *  Payroll needs its own rights even with the finance right: it shows everyone's pay (QA H1). */
 export function financeTabs(can: (code?: string) => boolean, payrollOn: boolean): Tab[] {
-  const payroll: Tab[] = payrollOn && (can("can_view_finance") || PAYROLL_PERMS.some((c) => can(c))) ? ["payroll"] : [];
+  const payroll: Tab[] = payrollOn && PAYROLL_PERMS.every((c) => can(c)) ? ["payroll"] : [];
   if (!can("can_view_finance")) return payroll;
   return [...(can("can_view_cashbox") ? ["cashboxes" as Tab] : []), "overview", "pnl", "expenses", "reconcile", "balances", "refunds", ...payroll];
 }
@@ -108,7 +108,7 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
   const pTo = pToPick || fin?.profit_period?.date_to || shopNow;
   const pnlDefaultsReady = !!fin?.profit_period || !!shopTz || shopClockFailed;
   const pnlLoaded = useRef<string | null>(null);   // the range last asked for; a newer ask wins
-  const cur = (n?: number) => money(n, undefined, true);   // same formatter as Overview
+  const cur = (n?: number) => money(n);   // same formatter as Overview
   async function loadPnl() {
     const range = `date_from=${pFrom}&date_to=${pTo}`;
     pnlLoaded.current = range;
@@ -148,7 +148,7 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
       const home = (c?: string | null) => !base || !c || c.toUpperCase() === base;
       const tills = pool.filter((a) => !a.is_virtual && home(a.currency_code));
       if (!tills.length) { await alertDialog(`Add a cashbox or bank account${me?.currency_code ? ` in ${me.currency_code}` : ""} first. The pay is taken out of it.`); return; }
-      const labels = tills.map((a, i) => `${a.name || "Account"}${tills.findIndex((b) => b.name === a.name) !== i ? ` (${i + 1})` : ""}`);
+      const labels = tills.map((a, i) => `${a.name || "Cashbox"}${tills.findIndex((b) => b.name === a.name) !== i ? ` (${i + 1})` : ""}`);
       const picked = tills.length === 1 ? labels[0] : await selectDialog("Which account is the pay coming out of?", labels, { title: "Mark paid", confirmLabel: "Next" });
       if (!picked) return;
       const acct = tills[labels.indexOf(picked)];
@@ -163,10 +163,13 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
       setPayingId(id);
       // One key per run until it is paid: retrying a failed or timed-out pay posts it once.
       const key = (payKeys.current[id] ||= idempotencyKey());
-      await api.postOnce(`/payroll/runs/${id}/pay`, { account_id: acct.id }, key);
+      const res = await api.postOnce<{ overdrawn?: boolean }>(`/payroll/runs/${id}/pay`, { account_id: acct.id }, key);
       delete payKeys.current[id];
       loadRuns();
       if (financeOk) api.get<any>("/cash/summary").then(setCash).catch(loadFailed("the cash summary"));
+      // QA 21 Dec 2026 (M1): without balances there was no warning at all. The server says when the
+      // pay took the account below zero; say so, without the amount (that's finance data).
+      if (res?.overdrawn && !hasBal) await alertDialog(`Marked paid. ${picked} is now below zero. Let whoever handles the money know, so they can top it up.`, "Account below zero");
     } catch (e: any) { await alertDialog(`Could not mark paid: ${e.message}`); } finally { payingRef.current = false; setPayingId(null); }
   }
   // A draft is a preview: Confirm pay makes it final (and payable), Discard throws it away.
@@ -202,12 +205,22 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
     } catch (e: any) { await alertDialog(`Could not void the run: ${e.message}`); } finally { payingRef.current = false; setPayingId(null); }
   }
 
-  useEffect(() => {
-    if (!financeOk) return;   // a payroll-only role: these are finance data it may not see
+  const loadOverview = () => {
     api.get<any>("/finance/reports/summary").then(setFin).catch(() => setFin({}));
     api.get<any>("/cash/summary").then(setCash).catch(() => setCash({ accounts: [] }));
+  };
+  useEffect(() => {
+    if (!financeOk) return;   // a payroll-only role: these are finance data it may not see
+    loadOverview();
     api.get<any>("/regions/pack").then(setPack).catch(() => setPack(null));
   }, []);
+  // QA low #5: money recorded on another tab (Cashboxes, Expenses, Payroll) shows when Overview
+  // is opened again, not only after a page reload.
+  const tabMounted = useRef(false);
+  useEffect(() => {
+    if (!tabMounted.current) { tabMounted.current = true; return; }   // the first load is above
+    if (tab === "overview" && financeOk) loadOverview();
+  }, [tab]);
   useEffect(() => {
     if (tab === "reconcile" && !recon) api.get<{ items: any[]; count: number }>("/finance/reconciliation").then(setRecon).catch(() => setRecon({ items: [], count: 0 }));
     if (tab === "balances" && !balances) api.get<{ items: Balance[] }>("/cash/balances").then((r) => setBalances(r.items || [])).catch(() => setBalances([]));
@@ -255,7 +268,7 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
         {tab === "overview" && (<>
           {can("can_export_accountant") && (
             <div className="space-y-2.5">
-              <div><h3 className="text-sm font-bold text-ink-primary">For your accountant</h3><p className="text-xs text-ink-tertiary">Pick dates to export a period.</p></div>
+              <div><h3 className="text-sm font-semibold text-ink-primary">For your accountant</h3><p className="text-xs text-ink-tertiary">Pick dates to export a period.</p></div>
               <div className="flex items-center gap-1.5 flex-wrap">
                 <button onClick={() => { const qs = [exFrom && `date_from=${exFrom}`, exTo && `date_to=${exTo}`].filter(Boolean).join("&"); openAuthedDoc(`/finance/export/accountant.csv${qs ? `?${qs}` : ""}`).catch(() => alertDialog("Could not export.")); }} className={btnGhost}><M n="download" c="text-sm" />Export for accountant</button>
                 <DateField mode="date" value={exFrom} onChange={setExFrom} placeholder="From" className="w-36" />
@@ -266,13 +279,13 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
           )}
           <PageSummary stats={kpiStats} />
           <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
-            <div className="p-3.5 border-b border-slate-100 text-xs font-bold text-ink-primary ">Cash accounts</div>
+            <div className="p-3.5 border-b border-slate-100 text-xs font-semibold text-ink-primary ">Cash accounts</div>
             <div className="divide-y divide-slate-100">
-              {accounts.length === 0 && <div className="p-6 text-xs text-ink-tertiary flex flex-col items-start gap-3"><span>No cash accounts yet. Add your till or bank account to see what's in it.</span>{can("can_view_cashbox") && <button onClick={() => setTab("cashboxes")} className={btnPrimary}><M n="add" c="text-sm" />Add a cashbox</button>}</div>}
+              {accounts.length === 0 && <div className="p-6 text-xs text-ink-tertiary flex flex-col items-start gap-3"><span>No cashboxes yet. Add your till or bank account to see what's in it.</span>{can("can_view_cashbox") && <button onClick={() => setTab("cashboxes")} className={btnPrimary}><M n="add" c="text-sm" />Add a cashbox</button>}</div>}
               {accounts.map((a) => (
                 <div key={a.id} className="px-5 py-3 flex items-center justify-between text-xs">
-                  <div className="flex items-center gap-2.5"><div className="w-8 h-8 rounded-lg bg-blue-50 text-primary flex items-center justify-center"><M n={a.payment_option === "cash" ? "payments" : a.payment_option === "card" ? "credit_card" : "account_balance"} c="text-sm" /></div><span className="font-bold text-ink-primary">{a.name}</span>{a.is_virtual && <span className="text-[11px] px-1.5 py-0.5 rounded bg-slate-100 text-ink-tertiary font-bold ">Virtual</span>}</div>
-                  <span className="tabular-nums font-bold text-ink-primary">{money(a.balance, a.currency_symbol || undefined)}</span>
+                  <div className="flex items-center gap-2.5"><M n={a.payment_option === "cash" ? "payments" : a.payment_option === "card" ? "credit_card" : "account_balance"} c="text-base text-ink-tertiary" /><span className="font-semibold text-ink-primary">{a.name}</span>{a.is_virtual && <span className="text-xs px-1.5 py-0.5 rounded bg-slate-100 text-ink-tertiary font-semibold ">Virtual</span>}</div>
+                  <span className="tabular-nums font-semibold text-ink-primary">{money(a.balance, a.currency_symbol || undefined)}</span>
                 </div>
               ))}
             </div>
@@ -283,8 +296,8 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
           <>
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm p-3.5 space-y-2.5">
               <div className="flex items-baseline gap-3 flex-wrap">
-                <h3 className="text-sm font-bold text-ink-primary">Profit &amp; loss</h3>
-                <span className="text-[11px] text-ink-tertiary">Did the shop make money?</span>
+                <h3 className="text-sm font-semibold text-ink-primary">Profit &amp; loss</h3>
+                <span className="text-xs text-ink-tertiary">Did the shop make money?</span>
               </div>
               <div className="flex items-center gap-2 text-xs flex-wrap">
                 <DateField mode="date" value={pFrom} onChange={setPFrom} className="w-36" />
@@ -297,20 +310,20 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
             {!pnlBusy && pnl && (
               <>
                 <div className={`rounded-2xl border shadow-clay-card p-5 ${pnl.net_profit >= 0 ? "bg-emerald-50/60 border-emerald-200" : "bg-rose-50/60 border-rose-200"}`}>
-                  <p className="text-[11px] font-bold text-ink-tertiary">Net profit {pnl.net_profit >= 0 ? "(you made money)" : "(you're in the red)"}</p>
+                  <p className="text-xs font-semibold text-ink-tertiary">Net profit {pnl.net_profit >= 0 ? "(you made money)" : "(you're in the red)"}</p>
                   <p className={`text-3xl font-bold tabular-nums ${pnl.net_profit >= 0 ? "text-emerald-700" : "text-rose-700"}`}>{cur(pnl.net_profit)}</p>
-                  <p className="text-[11px] text-ink-tertiary mt-1">Net margin {pnl.net_margin_pct}% · {pnl.invoice_count} invoices · {dayRange(pnl.date_from, pnl.date_to)}</p>
+                  <p className="text-xs text-ink-tertiary mt-1">Net margin {pnl.net_margin_pct}% · {pnl.invoice_count} invoices · {dayRange(pnl.date_from, pnl.date_to)}</p>
                 </div>
                 <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card p-4 text-xs text-ink-secondary max-w-2xl">
-                  <div className="flex justify-between py-1.5 border-b border-slate-100"><span>Net revenue{revenueMarks(pnl).map((f) => <sup key={f.marker} className="ml-0.5 font-bold text-primary" aria-label="See note below">{f.marker}</sup>)}</span><span className="tabular-nums font-semibold text-ink-primary">{cur(pnl.revenue)}</span></div>
+                  <div className="flex justify-between py-1.5 border-b border-slate-100"><span>Net revenue{revenueMarks(pnl).map((f) => <sup key={f.marker} className="ml-0.5 font-semibold text-primary" aria-label="See note below">{f.marker}</sup>)}</span><span className="tabular-nums font-semibold text-ink-primary">{cur(pnl.revenue)}</span></div>
                   <div className="flex justify-between py-1.5 border-b border-slate-100"><span>− Cost of parts (COGS)</span><span className="tabular-nums text-rose-600">−{cur(pnl.cogs)}</span></div>
-                  <div className="flex justify-between py-1.5 border-b border-slate-100 font-bold text-ink-primary"><span>= Gross profit</span><span className="tabular-nums">{cur(pnl.gross_profit)} <span className="text-[11px] text-ink-tertiary">({pnl.gross_margin_pct}%)</span></span></div>
+                  <div className="flex justify-between py-1.5 border-b border-slate-100 font-semibold text-ink-primary"><span>= Gross profit</span><span className="tabular-nums">{cur(pnl.gross_profit)} <span className="text-xs text-ink-tertiary">({pnl.gross_margin_pct}%)</span></span></div>
                   <div className="flex justify-between py-1.5 border-b border-slate-100"><span>− Operating expenses</span><span className="tabular-nums text-rose-600">−{cur(pnl.opex)}</span></div>
                   <div className="flex justify-between py-1.5 border-b border-slate-100"><span>− Processing fees (card/online)</span><span className="tabular-nums text-rose-600">−{cur(pnl.fees)}</span></div>
-                  <div className="flex justify-between py-2 font-bold text-sm text-ink-primary"><span>= Net profit</span><span className={`tabular-nums ${pnl.net_profit >= 0 ? "text-emerald-700" : "text-rose-700"}`}>{cur(pnl.net_profit)}</span></div>
+                  <div className="flex justify-between py-2 font-semibold text-sm text-ink-primary"><span>= Net profit</span><span className={`tabular-nums ${pnl.net_profit >= 0 ? "text-emerald-700" : "text-rose-700"}`}>{cur(pnl.net_profit)}</span></div>
                   <div className="flex justify-between pt-2 mt-1 border-t border-slate-100 text-ink-tertiary"><span>Tax collected (not counted as revenue)</span><span className="tabular-nums">{cur(pnl.tax_collected)}</span></div>
-                  {(pnl.footnotes || []).map((f: PnlFootnote) => <p key={f.marker} className="mt-2 text-2xs text-ink-secondary" data-testid="pnl-footnote"><span className="font-bold text-primary mr-1">{f.marker}</span>{f.text}</p>)}
-                  <p className="mt-2 text-[11px] text-ink-tertiary">Revenue is accrual (issued invoices); expenses are cash-basis for the period.{pack?.region ? ` Region: ${String(pack.region).toUpperCase()} · ${pack.currency_code}` : ""}</p>
+                  {(pnl.footnotes || []).map((f: PnlFootnote) => <p key={f.marker} className="mt-2 text-xs text-ink-secondary" data-testid="pnl-footnote"><span className="font-semibold text-primary mr-1">{f.marker}</span>{f.text}</p>)}
+                  <p className="mt-2 text-xs text-ink-tertiary">Revenue is accrual (issued invoices); expenses are cash-basis for the period.{pack?.region ? ` Region: ${String(pack.region).toUpperCase()} · ${pack.currency_code}` : ""}</p>
                 </div>
               </>
             )}
@@ -323,7 +336,7 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
         {tab === "reconcile" && (
           <div className="space-y-3">
             <div className="flex items-center gap-2">
-              <h3 className="text-base font-bold text-ink-primary">Needs your eyes</h3>
+              <h3 className="text-base font-semibold text-ink-primary">Needs your eyes</h3>
               {recon && <Badge tone={recon.count ? "danger" : "success"} size="sm">{recon.count} {recon.count === 1 ? "issue" : "issues"}</Badge>}
             </div>
             <button onClick={recordPayout} className={btnGhost}><M n="account_balance" c="text-sm" />Record payout</button>
@@ -332,18 +345,15 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
             {recon && !recon.count && (
               <div className="bg-emerald-50/60 border border-emerald-200 rounded-2xl p-8 text-center">
                 <M n="verified" c="text-3xl text-emerald-600" />
-                <div className="text-sm font-bold text-emerald-800 mt-1">Your books are clean</div>
+                <div className="text-sm font-semibold text-emerald-800 mt-1">Your books are clean</div>
                 <div className="text-xs text-emerald-700/80">No overpayments, unbalanced drawers, or drifted balances.</div>
               </div>
             )}
             {recon && recon.items.map((it: any, i: number) => (
               <div key={i} className="bg-white rounded-xl border border-slate-200/90 shadow-clay-sm p-4 flex items-start gap-3">
-                <div className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${it.severity === "high" ? "bg-rose-50 text-rose-600" : "bg-amber-50 text-amber-600"}`}>
-                  <M n={it.type === "double_paid" ? "paid" : it.type === "drawer_unbalanced" ? "point_of_sale" : "sync_problem"} c="text-lg" />
-                </div>
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2"><h4 className="text-sm font-bold text-ink-primary">{it.title}</h4>
-                    <span className={`text-[11px] px-1.5 py-0.5 rounded font-bold  ${it.severity === "high" ? "bg-rose-100 text-rose-700" : "bg-amber-100 text-amber-700"}`}>{sentence(it.severity)}</span></div>
+                  <div className="flex items-center gap-2"><h4 className="text-sm font-semibold text-ink-primary">{it.title}</h4>
+                    <span className={`text-xs px-1.5 py-0.5 rounded font-semibold  ${it.severity === "high" ? "bg-rose-100 text-rose-700" : "bg-amber-100 text-amber-700"}`}>{sentence(it.severity)}</span></div>
                   <p className="text-xs text-ink-secondary mt-0.5">{it.detail}</p>
                 </div>
               </div>
@@ -358,7 +368,7 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
               headerAction={can("can_accrue_payroll") && can("can_manage_payroll") && <button onClick={runPayroll} disabled={runBusy} className={btnPrimary}><M n="save" c="text-sm" />{runBusy ? "Running…" : "Run payroll (draft)"}</button>} />
 
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
-              <div className="p-3.5 border-b border-slate-100 text-xs font-bold text-ink-primary ">Payroll runs</div>
+              <div className="p-3.5 border-b border-slate-100 text-xs font-semibold text-ink-primary ">Payroll runs</div>
               <table className="w-full text-left border-collapse text-xs">
                 <thead><tr className={theadRowClass}>
                   <th className="py-3 px-4">Period</th><th className="py-3 px-4">Employee</th><th className="py-3 px-4">Status</th><th className="py-3 px-4 text-right">Gross</th><th className="py-3 px-4">Confirmed</th><th className="py-3 px-4 text-right">Action</th>
@@ -370,22 +380,25 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
                     const paid = r.status === "paid";
                     const voided = r.status === "void";
                     const draft = r.status === "draft";
-                    // Greyed with the reason, never hidden: the role can't confirm pay, or the month isn't over.
-                    const accrueWhy = !can("can_accrue_payroll") ? needsPermission("Confirm pay")
-                      : !can("can_manage_payroll") ? needsPermission("Manage payroll")
-                      : String(r.period_end || "").slice(0, 7) >= shopMonth ? "You can confirm this once the month is over." : null;
+                    // Confirm pay / Discard are left out for a role without both payroll rights (like Orderry);
+                    // greyed with the reason only while the month isn't over.
+                    const mayAccrue = can("can_accrue_payroll") && can("can_manage_payroll");
+                    const accrueWhy = String(r.period_end || "").slice(0, 7) >= shopMonth ? "You can confirm this once the month is over." : null;
                     return (
                       <tr key={r.id} className="hover:bg-blue-50/30">
                         <td className="py-2.5 px-4 font-semibold text-ink-primary">{dayRange(r.period_start, r.period_end)}</td>
                         <td className="py-2.5 px-4">{r.employee_name || "—"}</td>
                         <td className="py-2.5 px-4"><span title={voided ? r.void_reason || undefined : undefined}><Badge tone={paid ? "success" : voided ? "neutral" : "warning"} size="sm">{voided ? "Voided" : sentence(r.status || "draft")}</Badge></span></td>
-                        <td className="py-2.5 px-4 text-right tabular-nums font-bold text-ink-primary">{money(r.totals?.gross_total ?? r.gross_total)}</td>
+                        <td className="py-2.5 px-4 text-right tabular-nums font-semibold text-ink-primary">{money(r.totals?.gross_total ?? r.gross_total)}
+                          {/* QA low #2: the manual bonuses and fines join the total at Confirm pay */}
+                          {draft && ((r.pending_bonuses || 0) > 0 || (r.pending_fines || 0) > 0) && <div className="mt-0.5 text-xs font-normal text-ink-tertiary">Bonuses and fines are added when you confirm pay.</div>}</td>
                         <td className="py-2.5 px-4 text-ink-tertiary">{r.accrued_at ? fmtServerTime(r.accrued_at, { month: "short", day: "numeric", year: "numeric" }) : "—"}</td>
                         <td className="py-2.5 px-4 text-right space-x-3">
-                          {draft && <button onClick={() => accrueRun(r.id)} disabled={!!payingId || !!accrueWhy} title={accrueWhy || undefined} className="text-primary font-semibold hover:underline disabled:text-ink-placeholder disabled:no-underline disabled:cursor-not-allowed">{payingId === r.id ? "Confirming…" : "Confirm pay"}</button>}
-                          {draft && <button onClick={() => discardRun(r.id)} disabled={!!payingId || !can("can_accrue_payroll") || !can("can_manage_payroll")} title={!can("can_accrue_payroll") ? needsPermission("Confirm pay") : !can("can_manage_payroll") ? needsPermission("Manage payroll") : undefined} className="text-ink-secondary font-semibold hover:underline disabled:text-ink-placeholder disabled:no-underline disabled:cursor-not-allowed">Discard</button>}
-                          {!draft && !paid && !voided && <button onClick={() => markPaid(r)} disabled={!!payingId} className="text-primary font-semibold hover:underline disabled:opacity-50 disabled:no-underline">{payingId === r.id ? "Marking…" : "Mark paid"}</button>}
-                          {!draft && !voided && <button onClick={() => voidRun(r.id)} disabled={!!payingId} className="text-rose-600 font-semibold hover:underline disabled:opacity-50 disabled:no-underline">Void</button>}
+                          {draft && mayAccrue && <button onClick={() => accrueRun(r.id)} disabled={!!payingId || !!accrueWhy} title={accrueWhy || undefined} className="text-primary font-semibold hover:underline disabled:text-ink-placeholder disabled:no-underline disabled:cursor-not-allowed">{payingId === r.id ? "Confirming…" : "Confirm pay"}</button>}
+                          {draft && mayAccrue && <button onClick={() => discardRun(r.id)} disabled={!!payingId} className="text-ink-secondary font-semibold hover:underline disabled:text-ink-placeholder disabled:no-underline disabled:cursor-not-allowed">Discard</button>}
+                          {/* QA H1: paying out or voiding needs Confirm pay; hidden for a role without it */}
+                          {!draft && can("can_accrue_payroll") && !paid && !voided && <button onClick={() => markPaid(r)} disabled={!!payingId} className="text-primary font-semibold hover:underline disabled:text-ink-placeholder disabled:no-underline disabled:cursor-not-allowed">{payingId === r.id ? "Marking…" : "Mark paid"}</button>}
+                          {!draft && can("can_accrue_payroll") && !voided && <button onClick={() => voidRun(r.id)} disabled={!!payingId} className="text-rose-600 font-semibold hover:underline disabled:text-ink-placeholder disabled:no-underline disabled:cursor-not-allowed">Void</button>}
                         </td>
                       </tr>
                     );
@@ -417,9 +430,9 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
                 {balances?.length === 0 && <tr><td colSpan={3} className="py-6 px-4 text-ink-tertiary">Everyone is settled up.</td></tr>}
                 {pageBal.map((b) => (
                   <tr key={b.id} className="hover:bg-blue-50/30">
-                    <td className="py-2.5 px-4 font-bold text-ink-primary">{b.name}</td>
+                    <td className="py-2.5 px-4 font-semibold text-ink-primary">{b.name}</td>
                     <td className="py-2.5 px-4 tabular-nums">{b.phone || "—"}</td>
-                    {(() => { const bv = balanceView(b.balance); return <td className={`py-2.5 px-4 text-right tabular-nums font-bold ${bv.className}`}>{bv.label} {money(bv.amount)}</td>; })()}
+                    {(() => { const bv = balanceView(b.balance); return <td className={`py-2.5 px-4 text-right tabular-nums font-semibold ${bv.className}`}>{bv.label} {money(bv.amount)}</td>; })()}
                   </tr>
                 ))}
               </tbody>

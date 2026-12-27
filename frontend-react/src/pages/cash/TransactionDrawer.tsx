@@ -8,7 +8,6 @@ import { api } from "../../api/client";
 import { useMe } from "../../context/Me";
 import { money } from "../orders/types";
 import { fmtServerTime } from "../../lib/serverTime";
-import { needsPermission } from "../../components/permissionText";
 import type { Attachment } from "../../lib/attachments";
 
 export type TagLite = { id: string; name: string; color?: string; system?: boolean };
@@ -27,17 +26,20 @@ const show = (v: unknown) => (Array.isArray(v) ? (v.length ? v.join(", ") : "non
 /** One history line per changed field: "Category: Repairs → Accessories". */
 export const changeLines = (h: TxnHistory) => Object.entries(h.changes).map(([k, c]) => `${FIELD_LABEL[k] || k}: ${show(c.from)} → ${show(c.to)}`);
 
-/** The reason Save is greyed out, in the app's permission wording when it's a missing right. */
+/** True when the server locks the transaction only because the role lacks "Correct account transactions". */
+export const lockedByRight = (reason?: string | null) => !!reason && /Correct account transactions/.test(reason);
+
+/** The reason Save is greyed out. A missing right gives no note: Save is left out instead (like Orderry). */
 export function lockText(reason?: string | null): string | null {
   if (!reason) return null;
-  if (/Correct account transactions/.test(reason)) return needsPermission("Correct account transactions", "Saving changes");
+  if (lockedByRight(reason)) return null;
   if (/^Already sent to /.test(reason)) return `${reason}. Change it there instead, so both sets of books match.`;
   return reason;
 }
 
 /** P2-08: a transaction's edit screen. Category, comment and tags can change; amount, date and
  *  account never do (they're shown, read-only). Save is the main action, on the left; greyed with
- *  the reason when the transaction is locked. */
+ *  the reason when the transaction is locked, and left out for a role without the right to correct it. */
 export default function TransactionDrawer({ txnId, sym, onClose, onSaved }: { txnId: string; sym?: string; onClose: () => void; onSaved?: () => void }) {
   const { can } = useMe();
   const [t, setT] = useState<TxnDetail | null>(null);
@@ -60,6 +62,8 @@ export default function TransactionDrawer({ txnId, sym, onClose, onSaved }: { tx
   }, [txnId]);
 
   const lock = t && !t.editable ? lockText(t.locked_reason) : null;
+  const noRight = !!t && !t.editable && lockedByRight(t.locked_reason);
+  const mayAddFiles = can("can_view_finance");
   const dirty = !!t && (form.comment !== (t.comment || "") || form.cash_flow_item_id !== (t.cash_flow_item_id || "")
     || [...form.tag_ids].sort().join() !== t.tags.map((x) => x.id).sort().join());
   const cats = flow.filter((f) => !t?.direction || (f.direction || "income") === t.direction);
@@ -83,7 +87,7 @@ export default function TransactionDrawer({ txnId, sym, onClose, onSaved }: { tx
     <Drawer label="Transaction" title={t ? `${out ? "Money out" : "Money in"} · ${money(Math.abs(t.amount || 0), sym, true)}` : "Transaction"}
       sub={t ? `${t.account || "—"} · ${fmtServerTime(t.actual_date || undefined) || "—"}` : undefined} onClose={onClose}
       footer={<>
-        <Button variant="primary" onClick={save} busy={busy} disabled={!t || !t.editable || !dirty}>Save changes</Button>
+        {!noRight && <Button variant="primary" onClick={save} busy={busy} disabled={!t || !t.editable || !dirty}>Save changes</Button>}
         <Button variant="secondary" onClick={onClose}>Close</Button>
       </>}>
       {!t && !err && <div className="h-40 rounded-xl bg-slate-50 animate-pulse" />}
@@ -91,11 +95,19 @@ export default function TransactionDrawer({ txnId, sym, onClose, onSaved }: { tx
       {t && (<>
         {lock && <LockNote testId="txn-lock">{lock}</LockNote>}
         <dl className="grid grid-cols-3 gap-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3 text-xs" aria-label="Fixed details">
-          <div><dt className="text-ink-tertiary">Amount</dt><dd className="font-semibold text-ink-primary tabular-nums">{money(t.amount, sym, true)}</dd></div>
+          <div><dt className="text-ink-tertiary">Amount</dt><dd className="font-semibold text-ink-primary tabular-nums">{money(t.amount, sym)}</dd></div>
           <div><dt className="text-ink-tertiary">Date</dt><dd className="font-semibold text-ink-primary">{fmtServerTime(t.actual_date || undefined) || "—"}</dd></div>
-          <div><dt className="text-ink-tertiary">Account</dt><dd className="font-semibold text-ink-primary truncate">{t.account || "—"}</dd></div>
-          <p className="col-span-3 text-2xs text-ink-tertiary">Amount, date and account never change. To fix the amount, use Correct on the ledger.</p>
+          <div><dt className="text-ink-tertiary">Cashbox</dt><dd className="font-semibold text-ink-primary truncate">{t.account || "—"}</dd></div>
+          <p className="col-span-3 text-xs text-ink-tertiary">Amount, date and account never change. To fix the amount, use Correct on the ledger.</p>
         </dl>
+        {noRight ? (
+          // Without "Correct account transactions" the details read as plain text: no greyed boxes (like Orderry).
+          <dl aria-label="Details" className="grid grid-cols-1 gap-3 text-xs">
+            <div><dt className="text-ink-tertiary">Category</dt><dd className="font-semibold text-ink-primary">{t.cash_flow_item || (t.direction == null ? "Transfers have no category" : "No category")}</dd></div>
+            <div><dt className="text-ink-tertiary">Comment</dt><dd className="text-ink-primary whitespace-pre-wrap">{t.comment || "—"}</dd></div>
+            <div><dt className="text-ink-tertiary">Tags</dt><dd className="text-ink-primary">{t.tags.length ? t.tags.map((x) => x.name).join(", ") : "—"}</dd></div>
+          </dl>
+        ) : (<>
         <Field label="Category" htmlFor="txn-cat" hint={t.sale_income ? "Money from a sale can move to another income category only. The move is noted on the Profit & loss." : undefined}>
           <Select id="txn-cat" value={form.cash_flow_item_id} disabled={!t.editable || t.direction == null} onChange={(e) => setForm({ ...form, cash_flow_item_id: e.target.value })}>
             <option value="">{t.direction == null ? "Transfers have no category" : "No category"}</option>
@@ -120,8 +132,9 @@ export default function TransactionDrawer({ txnId, sym, onClose, onSaved }: { tx
             })}
           </div>
         </div>
+        </>)}
         <AttachmentsPanel recordType="transaction" recordId={t.id} initial={t.attachments} removeBlockedReason={t.remove_blocked_reason}
-          addBlockedReason={can("can_view_finance") ? null : needsPermission("Use finance: invoices, payments, cash shifts", "Adding receipts")} />
+          addBlockedReason={null} canAdd={mayAddFiles} />
         <section aria-label="History" className="space-y-1.5">
           <h3 className="text-sm font-semibold text-ink-primary">History</h3>
           {hist.length === 0 && <p className="text-xs text-ink-tertiary">Not changed since it was recorded.</p>}

@@ -218,10 +218,20 @@ async def test_editing_a_client_with_an_older_spelling_of_a_list_source_is_not_a
 
 
 # ── Review of #318: Overview and P&L agree for a branch-limited user, and stay lean ─────────────
-async def _branch_setup(client, tenant, db, *, branches=1, tz="America/New_York"):
+def _branch_tz_same_day() -> str:
+    """A branch clock that isn't the shop's (UTC) but is on the same calendar day right now, so the
+    shop's "today" and the branch's "today" agree whatever hour the suite runs. A fixed New York
+    clock made these tests fail every night 00:00-05:00 UTC, when New York is still on yesterday
+    and an expense dated the shop's today is rightly outside the branch's month-so-far."""
+    from datetime import datetime, timezone
+    return "Asia/Kolkata" if datetime.now(timezone.utc).hour < 12 else "America/New_York"
+
+
+async def _branch_setup(client, tenant, db, *, branches=1, tz=None):
     """A main-branch job (1000) and expense (300), `branches` extra branches (in `tz`, not the
     shop's clock) each with a 100 job and a 25 expense, and a login limited to those branches."""
     import uuid
+    tz = tz or _branch_tz_same_day()
 
     from backend.models import Location
     from backend.tests.test_w4_reports_scope import REPORT_PERMS, _branch, _loc, _me, _scoped_login

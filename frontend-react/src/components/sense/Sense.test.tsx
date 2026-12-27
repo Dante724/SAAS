@@ -109,7 +109,7 @@ describe("Tekly Sense", () => {
 
   it("shows drafted messages and sends one on the owner's OK", async () => {
     const u = userEvent.setup();
-    render(<AgentDraftsCard />);
+    render(<MeProvider><AgentDraftsCard /></MeProvider>);   // the card waits for the signed-in role
     expect(await screen.findByText(/invoice INV-7 is now due/)).toBeTruthy();
     await u.click(screen.getByRole("button", { name: "Send" }));
     expect(calls.find((c) => c.url.includes("/drafts/approve"))?.body).toEqual({ ids: ["d1"] });

@@ -2,12 +2,14 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
 import { M } from "../../components/Shell";
+import Drawer from "../../components/Drawer";
 import { api } from "../../api/client";
 import { selectDialog } from "../../lib/dialog";
 import Switch from "../../components/Switch";
 import { cellRules, inView, isCustomerRule, toggleCell } from "../../lib/notifRules";
 import { clickable } from "../../lib/clickable";
 import { serverDate } from "../../lib/serverTime";
+import { money } from "../orders/types";
 
 /* Settings › Notifications › Customers — "what your customer gets": a journey strip (comes in,
    in the shop, ready and done, updates and payment), then one card per moment. Each message
@@ -22,13 +24,12 @@ type Rule = any;
 const SAMPLE: Record<string, string> = {
   "{Client First Name}": "Sam", "{Client Name}": "Sam Rivera", "{Client Last Name}": "Rivera",
   "{Order Number}": "WO-1042", "{Asset Brand}": "Apple", "{Asset Model}": "iPhone 14", "{Asset Type}": "Phone",
-  "{Order Total}": "$229.00", "{Order Balance Due}": "$229.00", "{Balance Due}": "$229.00",
   "{Public Order URL}": "shop.link/t/8F2K", "{Order Payment URL}": "shop.link/p/8F2K", "{Order Scheduled Date}": "Oct 18, 10:00 AM",
   "{Today Date}": new Date().toLocaleDateString(), "{Location}": "Main Shop",
   // Short message variables (services/message_vars.py on the server).
   "{client_name}": "Sam Rivera", "{client_first_name}": "Sam", "{client_last_name}": "Rivera", "{client_phone}": "(555) 010-0123",
   "{client_birthday}": "14 March", "{client_age}": "36", "{order_number}": "WO-1042", "{device}": "Apple iPhone 14",
-  "{technician}": "Alex", "{scheduled_for}": "Fri 18 Oct, 10:00", "{total}": "$229.00", "{balance_due}": "$129.00",
+  "{technician}": "Alex", "{scheduled_for}": "Fri 18 Oct, 10:00",
   "{portal_link}": "shop.link/portal/8F2K",
 };
 export const CHIPS: [string, string][] = [["{Client First Name}", "First name"], ["{client_last_name}", "Last name"], ["{client_phone}", "Phone"],
@@ -36,8 +37,11 @@ export const CHIPS: [string, string][] = [["{Client First Name}", "First name"],
   ["{balance_due}", "Balance due"], ["{scheduled_for}", "Scheduled for"], ["{Public Order URL}", "Tracking link"],
   ["{portal_link}", "Customer portal"], ["{client_birthday}", "Birthday"], ["{client_age}", "Age"], ["{Company Name}", "Shop name"]];
 
+// Sample amounts in the shop's own money format (its symbol, no .00).
+const SAMPLE_MONEY: Record<string, number> = { "{Order Total}": 229, "{Order Balance Due}": 229, "{Balance Due}": 229, "{total}": 229, "{balance_due}": 129 };
+
 function fill(text: string, extra: Record<string, string>) {
-  return (text || "").replace(/\{[^}]+\}/g, (m) => extra[m] ?? SAMPLE[m] ?? m);
+  return (text || "").replace(/\{[^}]+\}/g, (m) => extra[m] ?? (m in SAMPLE_MONEY ? money(SAMPLE_MONEY[m]) : SAMPLE[m]) ?? m);
 }
 
 // Mirrors the engine's built-in wording when a rule has no template (services/notification_rules._render).
@@ -170,12 +174,12 @@ export default function CustomerMessages({ rules, templates, statusesFor, shopNa
     return (
       <div className="group flex items-start gap-3 px-4 py-3.5 hover:bg-slate-50/70 cursor-pointer" {...clickable(() => { setAdding(false); setEditing(row); })}>
         {row.color ? <span className="mt-1.5 w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ background: row.color, boxShadow: `0 0 0 3px ${row.color}22` }} />
-          : <span className="mt-0.5 w-6 h-6 rounded-lg bg-slate-100 text-ink-secondary grid place-items-center flex-shrink-0"><M n={row.allStatuses ? "all_inclusive" : row.event === "payment_received" ? "payments" : row.event === "comment_added" ? "chat_bubble" : "login"} c="text-[13px]" /></span>}
+          : <span className="mt-0.5 flex-shrink-0 inline-flex"><M n={row.allStatuses ? "all_inclusive" : row.event === "payment_received" ? "payments" : row.event === "comment_added" ? "chat_bubble" : "login"} c="text-[16px] text-ink-tertiary" /></span>}
         <div className="flex-1 min-w-0">
           <div className="text-sm font-medium text-ink-primary truncate">{row.label}</div>
-          {note && <div className="text-[11px] text-ink-tertiary truncate">{note}</div>}
+          {note && <div className="text-xs text-ink-tertiary truncate">{note}</div>}
           {anyOn(row) && <div className="mt-1 text-xs text-ink-secondary truncate italic">“{previewOf(row)}”</div>}
-          <div className="mt-1 flex flex-wrap gap-x-2 text-[11px]">
+          <div className="mt-1 flex flex-wrap gap-x-2 text-xs">
             {st.sent > 0 && <span className="text-ink-tertiary">Sent {st.sent} this week{st.last ? ` · last ${ago(st.last)}` : ""}</span>}
             {st.failed > 0 && <span className="text-rose-600">{st.failed} didn't go through</span>}
             {replaces.length > 0 && <span className="text-ink-tertiary">Sent instead of the “{ca!.label}” {replaces.join(" and ")}</span>}
@@ -186,8 +190,8 @@ export default function CustomerMessages({ rules, templates, statusesFor, shopNa
             const on = isOn(row, ch);
             return (
               <button key={ch} type="button" role="switch" aria-checked={on} disabled={busy === `${row.id}:${ch}`} aria-label={`${l} when ${row.label}`} onClick={() => toggle(row, ch)}
-                className={`inline-flex items-center gap-1 h-8 px-2.5 rounded-full text-[11px] font-semibold border transition-colors disabled:opacity-50 ${on ? "bg-primary/10 border-primary/30 text-primary" : "border-dashed border-slate-300 text-ink-tertiary hover:text-ink-secondary hover:border-slate-400"}`}>
-                <M n={on ? "check" : icon} c="text-[13px]" />{l}
+                className={`inline-flex items-center gap-1 h-8 px-2.5 rounded-full text-xs font-semibold border transition-colors disabled:opacity-50 ${on ? "bg-primary/10 border-primary/30 text-primary" : "border-dashed border-slate-300 text-ink-tertiary hover:text-ink-secondary hover:border-slate-400"}`}>
+                <M n={on ? "check" : icon} c="text-sm" />{l}
               </button>
             );
           })}
@@ -198,7 +202,7 @@ export default function CustomerMessages({ rules, templates, statusesFor, shopNa
   };
 
   return (
-    <div className="max-w-4xl space-y-4 pb-10">
+    <div className="space-y-4">
       <div className="flex items-start gap-3">
         <div>
           <h2 className="text-base font-semibold text-ink-primary">Notifications</h2>
@@ -210,7 +214,7 @@ export default function CustomerMessages({ rules, templates, statusesFor, shopNa
       {view !== "customers" ? renderOther(view) : (<>
         {testMode.length > 0 && (
           <div className="flex items-center gap-3 rounded-2xl bg-amber-50 border border-amber-200/80 px-4 py-3">
-            <span className="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 grid place-items-center flex-shrink-0"><M n="warning" c="text-base" /></span>
+            <span className="flex-shrink-0 inline-flex"><M n="warning" c="text-[16px] text-amber-700" /></span>
             <div className="min-w-0 flex-1 text-xs text-amber-900 leading-relaxed"><span className="font-semibold">{testMode.join(" and ")} are in test mode.</span> They're saved in the log but nobody receives them until you connect {testMode.length === 2 ? "a phone number and a mail account" : testMode[0] === "Texts" ? "a phone number" : "a mail account"}.</div>
           </div>
         )}
@@ -221,9 +225,9 @@ export default function CustomerMessages({ rules, templates, statusesFor, shopNa
 
         {/* What your customer gets: the job's journey, one stop per moment. */}
         <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card p-5">
-          <div className="text-[11px] font-semibold text-ink-tertiary mb-3">What your customer gets</div>
+          <div className="text-xs font-semibold text-ink-tertiary mb-3">What your customer gets</div>
           <div className="relative grid grid-cols-2 md:grid-cols-4 gap-3">
-            <div className="hidden md:block absolute top-5 left-[12%] right-[12%] h-0.5 bg-primary/30" />
+            <div className="hidden md:block absolute top-2 left-[12%] right-[12%] h-0.5 bg-primary/30" />
             {MOMENTS.map((m) => {
               const on = listed.filter((r) => r.moment === m.key && anyOn(r));
               const first = on[0];
@@ -231,12 +235,12 @@ export default function CustomerMessages({ rules, templates, statusesFor, shopNa
                 <button key={m.key} type="button" onMouseEnter={() => setPeek(m.key)} onMouseLeave={() => setPeek(null)} onFocus={() => setPeek(m.key)} onBlur={() => setPeek(null)}
                   onClick={() => document.getElementById(`moment-${m.key}`)?.scrollIntoView({ behavior: "smooth", block: "start" })}
                   className="relative flex flex-col items-center text-center gap-1.5 rounded-xl px-2 py-1 hover:bg-slate-50">
-                  <span className={`relative z-10 w-10 h-10 rounded-2xl grid place-items-center ring-4 ring-white ${on.length ? "bg-primary text-white" : "bg-slate-100 text-ink-tertiary"}`}><M n={m.icon} c="text-lg" /></span>
+                  <span aria-hidden="true" className={`relative z-10 w-2.5 h-2.5 rounded-full ring-4 ring-white ${on.length ? "bg-primary" : "bg-slate-300"}`} />
                   <span className="text-xs font-semibold text-ink-primary">{m.label}</span>
-                  <span className={`text-[11px] ${on.length ? "text-primary" : "text-ink-tertiary"}`}>{on.length ? `${on.length} message${on.length === 1 ? "" : "s"}` : "Nothing sent"}</span>
+                  <span className={`text-xs ${on.length ? "text-primary" : "text-ink-tertiary"}`}>{on.length ? `${on.length} message${on.length === 1 ? "" : "s"}` : "Nothing sent"}</span>
                   {peek === m.key && first && (
-                    <span className="absolute top-full mt-2 z-20 w-56 text-left rounded-2xl rounded-tl-md bg-white border border-slate-200 shadow-clay-drawer px-3 py-2 text-[11.5px] leading-snug text-ink-primary">
-                      <span className="block text-[11px] font-semibold text-ink-tertiary mb-0.5">{first.label}</span>{previewOf(first)}
+                    <span className="absolute top-full mt-2 z-20 w-56 text-left rounded-2xl rounded-tl-md bg-white border border-slate-200 shadow-clay-drawer px-3 py-2 text-xs leading-snug text-ink-primary">
+                      <span className="block text-xs font-semibold text-ink-tertiary mb-0.5">{first.label}</span>{previewOf(first)}
                     </span>
                   )}
                 </button>
@@ -251,10 +255,9 @@ export default function CustomerMessages({ rules, templates, statusesFor, shopNa
           const canAdd = (m.key === "shop" || m.key === "done") && unlisted.some((r) => r.moment === m.key);
           return (
             <section key={m.key} id={`moment-${m.key}`} className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden scroll-mt-4">
-              <div className="flex items-center gap-2.5 px-4 pt-4 pb-2">
-                <span className="w-7 h-7 rounded-lg bg-primary/10 text-primary grid place-items-center"><M n={m.icon} c="text-[15px]" /></span>
+              <div className="flex items-baseline gap-2.5 px-4 pt-4 pb-2">
                 <span className="text-sm font-semibold text-ink-primary">{m.label}</span>
-                <span className="text-[11px] text-ink-tertiary">{m.hint}</span>
+                <span className="text-xs text-ink-tertiary">{m.hint}</span>
               </div>
               <div className="divide-y divide-slate-100">{rows.map((r) => <RowView key={r.id} row={r} />)}</div>
               {canAdd && (
@@ -268,7 +271,6 @@ export default function CustomerMessages({ rules, templates, statusesFor, shopNa
 
         <div className="grid md:grid-cols-2 gap-3">
           <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card p-4 flex items-start gap-3">
-            <span className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 grid place-items-center flex-shrink-0"><M n="bedtime" c="text-lg" /></span>
             <div className="flex-1 min-w-0">
               <div className="text-sm font-medium text-ink-primary">Quiet hours</div>
               <div className="text-xs text-ink-tertiary">{quiet?.some ? "On for some messages. Switch to set it for all." : "Messages that would go out after hours wait until you open."}</div>
@@ -276,17 +278,15 @@ export default function CustomerMessages({ rules, templates, statusesFor, shopNa
             <Switch label="Quiet hours" on={!!quiet?.on} disabled={!quiet} onChange={(v) => setQuietHours(v)} />
           </div>
           <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card p-4 flex items-start gap-3">
-            <span className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 grid place-items-center flex-shrink-0"><M n="smartphone" c="text-lg" /></span>
             <div className="min-w-0">
               <div className="text-sm font-medium text-ink-primary">{stats ? `Texts reach ${stats.texting.with_phone - stats.texting.opted_out} of ${stats.texting.with_phone} customers` : "Who can get texts"}</div>
-              <div className="text-[11px] text-ink-tertiary">{stats?.texting.opted_out ? `${stats.texting.opted_out} replied STOP. They can reply START to get texts again.` : "Customers can reply STOP to any text to turn them off."}</div>
+              <div className="text-xs text-ink-tertiary">{stats?.texting.opted_out ? `${stats.texting.opted_out} replied STOP. They can reply START to get texts again.` : "Customers can reply STOP to any text to turn them off."}</div>
             </div>
           </div>
         </div>
 
         <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card p-4">
           <div className="flex items-start gap-3">
-            <span className="w-9 h-9 rounded-xl bg-primary/10 text-primary grid place-items-center flex-shrink-0"><M n="event_available" c="text-lg" /></span>
             <div className="min-w-0 flex-1">
               <div className="text-sm text-ink-primary">Appointment reminders</div>
               <div className="text-xs text-ink-tertiary">{reminderRules.filter((r) => r.active).length
@@ -319,9 +319,9 @@ function ReminderQuickAdd({ rules, onChanged, flash }: { rules: Rule[]; onChange
   return (
     <div className="mt-3 flex items-center gap-2 flex-wrap">
       {rules.map((r) => (
-        <span key={r.id} className="inline-flex items-center gap-1 pl-2.5 pr-1 py-1 rounded-full bg-slate-100 text-[11px] text-ink-secondary">
+        <span key={r.id} className="inline-flex items-center gap-1 pl-2.5 pr-1 py-1 rounded-full bg-slate-100 text-xs text-ink-secondary">
           {r.channel === "sms" ? "Text" : "Email"} · {fmtOffset(r.reminder_offset_min)}
-          <button aria-label="Remove reminder" onClick={() => del(r)} className="w-4 h-4 grid place-items-center rounded-full hover:bg-slate-200"><M n="close" c="text-[11px]" /></button>
+          <button aria-label="Remove reminder" onClick={() => del(r)} className="w-4 h-4 grid place-items-center rounded-full hover:bg-slate-200"><M n="close" c="text-xs" /></button>
         </span>
       ))}
       {open ? (
@@ -358,10 +358,6 @@ function MessageEditor({ row, rt, channels, rules, templates, shopName, flash, s
     const r = ruleFor(ch); const t = r?.template_id ? templates.find((x) => x.id === r.template_id) : null;
     setBody(t?.body_template || ""); setSubject(t?.subject || ""); setOn(!!r?.active || (!!startOn && ch === firstOn)); setDelay(r?.delay_min || 0); setHours(!!r?.working_hours_only);
   }, [ch]);  // eslint-disable-line
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k);
-  }, [onClose]);
 
   const extra = { "{Order Status}": row.status ? row.label : "Ready for pickup", "{status}": row.status ? row.label : "Ready for pickup",
     "{Company Name}": shopName || "Your shop", "{shop_name}": shopName || "Your shop" };
@@ -406,17 +402,14 @@ function MessageEditor({ row, rt, channels, rules, templates, shopName, flash, s
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 bg-ink-primary/30" aria-hidden="true" onClick={onClose} />
-      <div role="dialog" aria-label={`Message for ${row.label}`} className="relative w-[640px] max-w-full bg-white h-full shadow-clay-drawer flex flex-col border-l border-slate-200/90 animate-[slideIn_.28s_cubic-bezier(.16,1,.3,1)]">
-        <style>{`@keyframes slideIn{from{transform:translateX(100%)}to{transform:translateX(0)}}`}</style>
+    <Drawer size="lg" flush label={`Message for ${row.label}`} onClose={onClose}
+      header={
         <div className="px-5 pt-5 pb-3">
           <div className="flex items-center gap-3">
-            {row.color ? <span className="w-3.5 h-3.5 rounded-full flex-shrink-0" style={{ background: row.color, boxShadow: `0 0 0 3px #fff, 0 0 0 5px ${row.color}55` }} />
-              : <span className="w-9 h-9 rounded-xl bg-primary/10 text-primary grid place-items-center flex-shrink-0"><M n="send" c="text-lg" /></span>}
+            {row.color && <span className="w-3.5 h-3.5 rounded-full flex-shrink-0" style={{ background: row.color, boxShadow: `0 0 0 3px #fff, 0 0 0 5px ${row.color}55` }} />}
             <div className="flex-1 min-w-0">
               <div className="text-lg font-semibold text-ink-primary truncate">{row.status ? `When a ${rt === "estimate" ? "estimate" : "job"} becomes ${row.label}` : row.label}</div>
-              <div className="text-[11px] text-ink-tertiary">{row.sub || "Sent to the customer automatically"}</div>
+              <div className="text-xs text-ink-tertiary">{row.sub || "Sent to the customer automatically"}</div>
             </div>
             <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-100 grid place-items-center text-ink-tertiary flex-shrink-0"><M n="close" c="text-base" /></button>
           </div>
@@ -425,7 +418,7 @@ function MessageEditor({ row, rt, channels, rules, templates, shopName, flash, s
               {channels.map(([k, l, icon]) => (
                 <button key={k} onClick={() => setCh(k)} aria-pressed={ch === k}
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${ch === k ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>
-                  <M n={icon} c="text-[13px]" />{l}{ruleFor(k)?.active && <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />}
+                  <M n={icon} c="text-sm" />{l}{ruleFor(k)?.active && <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />}
                 </button>
               ))}
             </div>
@@ -435,8 +428,14 @@ function MessageEditor({ row, rt, channels, rules, templates, shopName, flash, s
             </span>
           </div>
         </div>
-
-        <div className="flex-1 overflow-y-auto px-5 pb-5">
+      }
+      footer={<>
+          <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Save"}</button>
+          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
+          <button onClick={sendSample} className={buttonClass("secondary", "md", "ml-auto")}><M n="send" c="text-sm" />Send me a sample</button>
+          {body.trim() && <button onClick={() => setBody("")} className="px-3 py-2 rounded-xl text-xs font-semibold text-ink-secondary hover:bg-slate-100">Use standard wording</button>}
+      </>}>
+        <div className="px-5 pb-5">
           <div className="grid md:grid-cols-[minmax(0,1fr)_236px] gap-5">
             <div className="space-y-3 min-w-0">
               {ch === "email" && (
@@ -447,18 +446,18 @@ function MessageEditor({ row, rt, channels, rules, templates, shopName, flash, s
               )}
               <label className="block">
                 <span className="flex items-center text-sm font-medium text-ink-primary mb-1.5">Message
-                  {!body.trim() && <span className="ml-2 text-[11px] font-normal text-ink-tertiary">Using the standard wording</span>}
+                  {!body.trim() && <span className="ml-2 text-xs font-normal text-ink-tertiary">Using the standard wording</span>}
                 </span>
                 <textarea ref={setRef} value={body} onChange={(e) => setBody(e.target.value)} rows={6} placeholder={defaultBody(row)}
                   className="glass-input w-full rounded-xl px-3 py-2 text-sm resize-y leading-relaxed" />
               </label>
               <div className="flex flex-wrap gap-1.5">
                 {CHIPS.map(([t, l]) => (
-                  <button key={t} type="button" onClick={() => insert(t)} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 text-[11px] text-ink-secondary hover:border-primary/40 hover:text-primary"><M n="add" c="text-[11px]" />{l}</button>
+                  <button key={t} type="button" onClick={() => insert(t)} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 text-xs text-ink-secondary hover:border-primary/40 hover:text-primary"><M n="add" c="text-xs" />{l}</button>
                 ))}
               </div>
               {!body.trim() && <button type="button" onClick={() => setBody(suggestedBody(row))} className="text-xs font-semibold text-primary hover:underline">Start from a friendlier message</button>}
-              {ch === "sms" && <div className="text-[11px] text-ink-tertiary">{preview.length} characters · {segments} text{segments === 1 ? "" : "s"} per send{segments > 1 ? " (each costs as one message)" : ""}</div>}
+              {ch === "sms" && <div className="text-xs text-ink-tertiary">{preview.length} characters · {segments} text{segments === 1 ? "" : "s"} per send{segments > 1 ? " (each costs as one message)" : ""}</div>}
 
               <div className="pt-3 border-t border-slate-100 space-y-2.5">
                 <div className="text-sm font-medium text-ink-primary">When to send</div>
@@ -478,11 +477,11 @@ function MessageEditor({ row, rt, channels, rules, templates, shopName, flash, s
             </div>
 
             <div>
-              <div className="text-[11px] font-semibold text-ink-tertiary mb-2">Preview</div>
+              <div className="text-xs font-semibold text-ink-tertiary mb-2">Preview</div>
               {ch === "email" ? (
                 <div className="rounded-2xl border border-slate-200 overflow-hidden bg-white">
                   <div className="px-3 py-2 border-b border-slate-100 bg-slate-50">
-                    <div className="text-[11px] text-ink-tertiary">From {shopName || "Your shop"}</div>
+                    <div className="text-xs text-ink-tertiary">From {shopName || "Your shop"}</div>
                     <div className="text-xs font-semibold text-ink-primary truncate">{fill(subject.trim() || (row.status ? "Update on {Order Number}" : "Your order {Order Number}"), extra)}</div>
                   </div>
                   <div className="p-3 text-[12px] text-ink-primary leading-relaxed whitespace-pre-wrap break-words">{preview}</div>
@@ -490,27 +489,19 @@ function MessageEditor({ row, rt, channels, rules, templates, shopName, flash, s
               ) : (
                 <div className="rounded-[28px] border-[6px] border-slate-800 bg-slate-50 overflow-hidden mx-auto w-[220px]">
                   <div className="bg-white px-3 py-2 text-center border-b border-slate-100">
-                    <div className="w-7 h-7 rounded-full bg-slate-200 mx-auto grid place-items-center text-[11px] font-semibold text-ink-secondary">{(shopName || "S").slice(0, 1).toUpperCase()}</div>
-                    <div className="text-[11px] text-ink-secondary mt-0.5 truncate">{shopName || "Your shop"}</div>
+                    <div className="w-7 h-7 rounded-full bg-slate-200 mx-auto grid place-items-center text-xs font-semibold text-ink-secondary">{(shopName || "S").slice(0, 1).toUpperCase()}</div>
+                    <div className="text-xs text-ink-secondary mt-0.5 truncate">{shopName || "Your shop"}</div>
                   </div>
                   <div className="p-2.5 min-h-[220px] flex flex-col justify-end">
-                    <div className="self-start max-w-[92%] bg-white border border-slate-200 rounded-2xl rounded-bl-md px-2.5 py-1.5 text-[11.5px] text-ink-primary leading-snug whitespace-pre-wrap break-words shadow-sm">{preview}</div>
+                    <div className="self-start max-w-[92%] bg-white border border-slate-200 rounded-2xl rounded-bl-md px-2.5 py-1.5 text-xs text-ink-primary leading-snug whitespace-pre-wrap break-words shadow-sm">{preview}</div>
                   </div>
                 </div>
               )}
-              <p className="text-[11px] text-ink-tertiary mt-2 text-center">Sample customer and job. Real details are filled in when it sends.</p>
+              <p className="text-xs text-ink-tertiary mt-2 text-center">Sample customer and job. Real details are filled in when it sends.</p>
             </div>
           </div>
           {err && <div className="mt-4 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
         </div>
-
-        <div className="px-5 py-4 border-t border-slate-100 flex items-center gap-2">
-          <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Save"}</button>
-          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
-          <button onClick={sendSample} className={buttonClass("secondary", "md", "ml-auto")}><M n="send" c="text-sm" />Send me a sample</button>
-          {body.trim() && <button onClick={() => setBody("")} className="px-3 py-2 rounded-xl text-xs font-semibold text-ink-secondary hover:bg-slate-100">Use standard wording</button>}
-        </div>
-      </div>
-    </div>
+    </Drawer>
   );
 }

@@ -1,5 +1,5 @@
 // QA 12-13 P1: a technician without "Create invoices" saw a live New invoice button that ended in
-// a refusal. It's greyed, with the reason, the same in the empty state.
+// a refusal. Now it's left out (like Orderry), the same in the empty state.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 
@@ -16,12 +16,11 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("InvoicesHub without Create invoices", () => {
-  it("greys New invoice and says which permission it needs", async () => {
+  it("leaves New invoice out, with no permission note", async () => {
     render(<InvoicesHub />);
-    const btn = await screen.findByRole("button", { name: /^new invoice$/i });
-    expect(btn).toBeDisabled();
-    expect(btn).toHaveAttribute("title", expect.stringContaining("“Create invoices”"));
-    const first = await screen.findByRole("button", { name: /create your first invoice/i });
-    expect(first).toBeDisabled();
+    await screen.findByText("No invoices yet");
+    expect(screen.queryByRole("button", { name: /^new invoice$/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /create your first invoice/i })).toBeNull();
+    expect(screen.queryByText(/Create invoices/)).toBeNull();
   });
 });

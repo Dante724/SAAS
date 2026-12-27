@@ -44,3 +44,12 @@ export function buildReportConfig(ui: {
       : undefined,
   };
 }
+
+/** A report column that holds money, read from its name ("Total", "Labor cost", "Gross pay"), so the
+ *  table shows ₹0 and ₹9,400 instead of 0 and 9400. Counts, hours and shares stay plain numbers. */
+export function isMoneyColumn(label: string): boolean {
+  const l = (label || "").toLowerCase();
+  if (/(#|\bhours?\b|\bshare\b|%|\bcount\b|\brate\b %)/.test(l)) return false;
+  return /\b(total|paid|value|cost|pay|wages?|commission|revenue|profit|amount|owed|balance|earned|written off|price|sales|refund(ed)?|tips?|deposit|due|margin)\b/.test(l)
+    && !/^(work orders|jobs|new customers)$/.test(l);
+}

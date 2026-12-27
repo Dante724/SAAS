@@ -9,6 +9,7 @@ import { alertDialog, confirmDialog } from "../../lib/dialog";
 import { countRows } from "./countSheet";
 import type { Product } from "./types";
 import { buttonClass } from "../../components/Button";
+import Drawer from "../../components/Drawer";
 import { Badge } from "../../components/Card";
 import { theadRowClass } from "../../components/Table";
 
@@ -133,22 +134,23 @@ export default function StocktakeDrawer({ id, onClose, onDone }:
   const locBins = bins.filter((b) => b.location_id === form.location_id);
   const choice = (on: boolean) => `flex-1 rounded-lg border px-3 py-2 text-xs font-semibold text-left ${on ? "border-primary bg-primary/5 text-primary" : "border-slate-200 text-ink-secondary"}`;
   const fld = "w-full bg-white border border-slate-200 rounded-lg text-sm px-3 py-2";
-  const lbl = "block text-[11px] font-semibold text-ink-tertiary mb-1";
+  const lbl = "block text-xs font-semibold text-ink-tertiary mb-1";
   const btnGhost = "px-3 py-2 rounded-lg border border-slate-200 bg-white text-ink-secondary hover:bg-slate-50 font-semibold text-xs flex items-center gap-1 disabled:opacity-50";
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={onClose} />
-      <div className="relative w-[680px] max-w-full bg-white h-full shadow-drawer flex flex-col">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
-          <h2 className="font-bold text-ink-primary flex items-center gap-2"><M n="fact_check" c="text-base text-primary" />{stId ? (posted ? "Stock take (posted)" : "Count in progress") : "New stock take"}
-            {sheet && !posted && <Badge tone="warning" size="sm">Draft</Badge>}
-            {sheet?.blind && <Badge size="sm">Blind</Badge>}
-            {sheet?.by_bin && <Badge tone="info" size="sm">Bin by bin</Badge>}
-          </h2>
-          <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button>
-        </div>
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+    <Drawer label="Stock take" onClose={onClose}
+      title={<span className="flex items-center gap-2">{stId ? (posted ? "Stock take (posted)" : "Count in progress") : "New stock take"}
+        {sheet && !posted && <Badge tone="warning" size="sm">Draft</Badge>}
+        {sheet?.blind && <Badge size="sm">Blind</Badge>}
+        {sheet?.by_bin && <Badge tone="info" size="sm">Bin by bin</Badge>}
+      </span>}
+      footer={<>
+          {!stId && <button onClick={start} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Starting…" : "Start count"}</button>}
+          {stId && !posted && !posting && <button onClick={() => setPosting(true)} disabled={busy || !sheet} className={buttonClass("primary", "md")}>Post count…</button>}
+          {stId && !posted && posting && <button onClick={post} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Posting…" : "Post and adjust stock"}</button>}
+          <button onClick={posting ? () => setPosting(false) : stId && !posted ? onDone : onClose} className="px-4 py-2 rounded-lg border border-slate-200 text-ink-secondary hover:bg-slate-100 font-semibold text-xs">{posting ? "Back" : posted ? "Close" : stId ? "Save draft and close" : "Cancel"}</button>
+          {stId && !posted && !posting && <button onClick={discard} className="ml-auto px-3 py-2 rounded-lg text-rose-600 hover:bg-rose-50 font-semibold text-xs">Discard draft</button>}
+      </>}>
           {err && <div role="alert" className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2 whitespace-pre-line">{err}</div>}
 
           {!stId ? (
@@ -187,8 +189,8 @@ export default function StocktakeDrawer({ id, onClose, onDone }:
               {!posted && (
                 <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 space-y-2">
                   <div className="flex items-center justify-between">
-                    <label className="block text-[11px] font-semibold text-ink-tertiary">Scan or type a code — a bin label, a barcode, SKU, MPN or serial</label>
-                    {curBin && <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-blue-50 border border-blue-100 text-primary text-[11px] font-bold"><M n="warehouse" c="text-sm" />In bin {curBin.name}
+                    <label className="block text-xs font-semibold text-ink-tertiary">Scan or type a code — a bin label, a barcode, SKU, MPN or serial</label>
+                    {curBin && <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-blue-50 border border-blue-100 text-primary text-xs font-semibold"><M n="warehouse" c="text-sm" />In bin {curBin.name}
                       {!sheet?.bin_id && <button aria-label="Stop counting in this bin" onClick={() => setCurBin(null)} className="ml-0.5"><M n="close" c="text-sm" /></button>}</span>}
                   </div>
                   <div className="flex items-center gap-2">
@@ -222,15 +224,15 @@ export default function StocktakeDrawer({ id, onClose, onDone }:
                     {lines?.map((l) => (
                       <tr key={l.id}>
                         <td className="py-2 px-3"><span className="font-semibold text-ink-primary">{l.part_name}</span>{l.sku && <span className="ml-1.5 font-mono text-ink-tertiary">{l.sku}</span>}
-                          {l.is_unknown && <span className="ml-1.5 px-1.5 rounded bg-amber-50 text-amber-700 text-[10px] font-bold">New</span>}
-                          {l.serial_mismatch && <div className="text-[11px] text-amber-700">{l.note || "Serial is somewhere else in the system"}</div>}</td>
+                          {l.is_unknown && <span className="ml-1.5 px-1.5 rounded bg-amber-50 text-amber-700 text-xs font-semibold">New</span>}
+                          {l.serial_mismatch && <div className="text-xs text-amber-700">{l.note || "Serial is somewhere else in the system"}</div>}</td>
                         {showBin && <td className="py-2 px-3">{l.bin || "No bin"}</td>}
                         <td className="py-2 px-3 text-right tabular-nums">{hideBook ? "•" : l.system_qty}</td>
                         <td className="py-2 px-3 text-right">
                           {posted ? <span className="tabular-nums">{l.counted_qty ?? "—"}</span> :
                             <input type="number" min={0} value={l.counted_qty ?? ""} onChange={(e) => setCount(l, e.target.value === "" ? 0 : Math.max(0, Number(e.target.value)))} aria-label={`Counted ${l.part_name}`} className="w-20 bg-white border border-slate-200 rounded-lg text-xs px-2 py-1 text-right" />}
                         </td>
-                        <td className={`py-2 px-3 text-right tabular-nums font-bold ${hideBook || (l.variance || 0) === 0 ? "text-ink-tertiary" : (l.variance || 0) < 0 ? "text-rose-600" : "text-emerald-600"}`}>{hideBook || l.counted_qty == null ? "—" : `${(l.variance || 0) > 0 ? "+" : ""}${l.variance || 0}`}</td>
+                        <td className={`py-2 px-3 text-right tabular-nums font-semibold ${hideBook || (l.variance || 0) === 0 ? "text-ink-tertiary" : (l.variance || 0) < 0 ? "text-rose-600" : "text-emerald-600"}`}>{hideBook || l.counted_qty == null ? "—" : `${(l.variance || 0) > 0 ? "+" : ""}${l.variance || 0}`}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -247,15 +249,6 @@ export default function StocktakeDrawer({ id, onClose, onDone }:
               )}
             </>
           )}
-        </div>
-        <div className="px-5 py-4 border-t border-slate-200 flex items-center gap-2">
-          {!stId && <button onClick={start} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Starting…" : "Start count"}</button>}
-          {stId && !posted && !posting && <button onClick={() => setPosting(true)} disabled={busy || !sheet} className={buttonClass("primary", "md")}>Post count…</button>}
-          {stId && !posted && posting && <button onClick={post} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Posting…" : "Post and adjust stock"}</button>}
-          <button onClick={posting ? () => setPosting(false) : stId && !posted ? onDone : onClose} className="px-4 py-2 rounded-lg border border-slate-200 text-ink-secondary hover:bg-slate-100 font-semibold text-xs">{posting ? "Back" : posted ? "Close" : stId ? "Save draft and close" : "Cancel"}</button>
-          {stId && !posted && !posting && <button onClick={discard} className="ml-auto px-3 py-2 rounded-lg text-rose-600 hover:bg-rose-50 font-semibold text-xs">Discard draft</button>}
-        </div>
-      </div>
-    </div>
+    </Drawer>
   );
 }

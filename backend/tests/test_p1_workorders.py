@@ -141,7 +141,7 @@ async def test_header_edit_with_a_stale_version_is_refused(client, tenant):
 # ── WO-04 + Q20: /schedule and /notes ────────────────────────────────────────
 @pytest.mark.asyncio
 async def test_schedule_needs_can_assign_staff_to_change_the_assignee(client, tenant, db):
-    T, _ = await _role_user(client, tenant, permissions={"can_assign_staff": False})
+    T, _ = await _role_user(client, tenant, permissions={"can_assign_staff": False, "can_edit_tickets": True})
     other = await _employee(client, tenant)
     o = await _order(client, tenant)
     r = await client.patch(f"/api/orders/{o['id']}/schedule", json={"assigned_to_id": other}, headers=T)
@@ -223,7 +223,7 @@ async def test_inquiry_conversion_honours_one_open_ticket_per_asset(client, tena
                                                   "client_id": cid}, headers=tenant)
     r = await client.post(f"/api/leads/{again.json()['id']}/convert", headers=tenant)
     assert r.status_code == 409, r.text
-    assert "open ticket" in r.json()["detail"]
+    assert "open work order" in r.json()["detail"]
 
 
 @pytest.mark.asyncio

@@ -13,7 +13,6 @@ import { btnGhost } from "../invoices/billing";
 import { clickableRow } from "../../lib/clickable";
 import { Badge, type BadgeTone } from "../../components/Card";
 import { theadRowClass } from "../../components/Table";
-import { needsPermissions } from "../../components/permissionText";
 import { buttonClass } from "../../components/Button";
 import AdjustmentDialog from "./AdjustmentDialog";
 
@@ -65,8 +64,7 @@ export default function PayrollCalcPanel({ month, onMonth, headerAction }: { mon
   // The server refuses a bonus or penalty on your own pay unless you own the shop (assert_not_self).
   const ownPay = (id: string) => !!me && me.id === id && !me.is_owner && !me.is_shop_owner ? "You can't change your own pay. Ask the owner." : undefined;
   const mayBonus = can("can_create_bonuses"), mayPenalty = can("can_create_penalties");
-  const noAdjust = !mayBonus && !mayPenalty ? needsPermissions([
-    { name: "Create bonuses", what: ["Adding a bonus"] }, { name: "Create penalties", what: ["adding a penalty"] }]) : undefined;
+  const mayAdjust = mayBonus || mayPenalty;   // neither right: the add button is left out (like Orderry)
 
   useEffect(() => {
     api.get<any>("/staff/locations").then((r) => setLocations((r.items || r || []).map((l: any) => ({ id: l.id, name: l.name })))).catch(() => setLocations([]));
@@ -168,7 +166,7 @@ export default function PayrollCalcPanel({ month, onMonth, headerAction }: { mon
                 <Fragment key={p.employee_id}>
                   <tr className={`hover:bg-blue-50/30 cursor-pointer ${isOpen ? "bg-blue-50/40" : ""}`} {...clickableRow(() => toggle(p.employee_id))}>
                     <td className="py-2 pl-3 pr-1"><button type="button" aria-expanded={isOpen} aria-label={`${isOpen ? "Hide" : "Show"} breakdown for ${p.name || "employee"}`} onClick={(e) => { e.stopPropagation(); toggle(p.employee_id); }} className="w-7 h-7 rounded-md grid place-items-center text-ink-tertiary hover:bg-slate-100"><M n={isOpen ? "expand_more" : "chevron_right"} c="text-sm" /></button></td>
-                    <td className="py-2 px-3"><span className="flex items-center gap-2.5 min-w-0"><Avatar name={p.name} size={26} /><span className="font-semibold text-ink-primary truncate">{p.name || "—"}</span>{acc && <Badge tone={acc[1]} size="sm">{acc[0]}</Badge>}</span></td>
+                    <td className="py-2 px-3"><span className="flex items-center gap-2.5 min-w-0"><Avatar name={p.name} personId={p.employee_id} size={26} /><span className="font-semibold text-ink-primary truncate">{p.name || "—"}</span>{acc && <Badge tone={acc[1]} size="sm">{acc[0]}</Badge>}</span></td>
                     <td className="py-2.5 px-3">{p.position || "—"}</td>
                     <td className="py-2.5 px-3">{WAGE[p.wage_type || ""] || "—"}</td>
                     <td className={`py-2.5 px-3 text-right tabular-nums ${Number(p.base_salary) ? "" : "text-ink-tertiary"}`}>{money(p.base_salary)}</td>
@@ -190,7 +188,7 @@ export default function PayrollCalcPanel({ month, onMonth, headerAction }: { mon
                             <div className="px-4 py-3">
                               <div className="flex items-center justify-between gap-2 mb-1.5">
                                 <span className="text-xs font-semibold text-ink-secondary">Bonuses and penalties</span>
-                                <button type="button" onClick={() => setAdjusting(p)} disabled={!!(noAdjust || ownPay(p.employee_id))} title={noAdjust || ownPay(p.employee_id)} className={buttonClass("secondary", "sm")}><M n="add" c="text-sm" />Add bonus or penalty</button>
+                                {mayAdjust && <button type="button" onClick={() => setAdjusting(p)} disabled={!!ownPay(p.employee_id)} title={ownPay(p.employee_id)} className={buttonClass("secondary", "sm")}><M n="add" c="text-sm" />Add bonus or penalty</button>}
                               </div>
                               {d.bonuses.length + d.penalties.length === 0 ? <div className="text-xs text-ink-tertiary">None this month.</div> : (
                                 <ul className="space-y-1">

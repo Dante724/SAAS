@@ -4,6 +4,7 @@ import { api } from "../../api/client";
 import Button from "../../components/Button";
 import EmptyState from "../../components/EmptyState";
 import Shell, { M } from "../../components/Shell";
+import { useMe } from "../../context/Me";
 import { loadFailed, showNotice } from "../../lib/notice";
 import AllChanges from "./AllChanges";
 import { knownShopTz, useShopTz } from "../../lib/shopTime";
@@ -43,6 +44,7 @@ export function runNote(r: Run): string {
 }
 
 export default function ActivityLogPage() {
+  const { can } = useMe();
   const [runs, setRuns] = useState<Run[] | null>(null);
   const [open, setOpen] = useState<Record<string, Row[] | "loading">>({});
   const [busy, setBusy] = useState<string | null>(null);
@@ -91,7 +93,7 @@ export default function ActivityLogPage() {
                       <div className="min-w-0 flex-1 space-y-0.5">
                         <p className="text-sm font-semibold text-ink-primary">{r.title}
                           {r.skipped_count > 0 && <span className="font-medium text-ink-tertiary"> · {r.skipped_count} skipped</span>}
-                          {r.silent && <span className="ml-2 align-middle px-1.5 py-0.5 rounded-md bg-slate-100 text-2xs font-medium text-ink-secondary">No customer messages</span>}
+                          {r.silent && <span className="ml-2 align-middle px-1.5 py-0.5 rounded-md bg-slate-100 text-xs font-medium text-ink-secondary">No customer messages</span>}
                         </p>
                         <p className="text-xs text-ink-tertiary">{[r.actor_name, when(r.created_at)].filter(Boolean).join(" · ")}{runNote(r) && <> · <span className={r.undone_at ? "text-ink-secondary" : ""}>{runNote(r)}</span></>}</p>
                         {(r.count + r.skipped_count) > 0 && (
@@ -144,7 +146,7 @@ export default function ActivityLogPage() {
             </div>
           )}
         </div>
-        <AllChanges />
+        {can("can_view_reports") && <AllChanges />}
       </div>
     </Shell>
   );

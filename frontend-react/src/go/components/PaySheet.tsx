@@ -144,7 +144,7 @@ export default function PaySheet({ open, onClose, orderId, orderNumber, customer
             <div className="text-center">
               <p className="text-go-sub font-semibold text-ink-tertiary">{customer || "Customer"} pays</p>
               <input value={finishTo ? String(remaining) : amountRaw} readOnly={!!finishTo} onChange={(e) => setAmountRaw(e.target.value)} inputMode="decimal" aria-label="Amount"
-                className="mt-1 w-full bg-transparent text-center text-go-display font-bold tabular-nums tracking-tight text-ink-primary focus:outline-none" />
+                className="mt-1 w-full bg-transparent text-center text-go-display font-semibold tabular-nums tracking-tight text-ink-primary focus:outline-none" />
               <p className="text-go-sub text-ink-secondary">{amount && amount < remaining ? `Part payment · ${fmt(remaining)} owed` : `Balance due ${fmt(remaining)}`}</p>
             </div>
 
@@ -162,7 +162,7 @@ export default function PaySheet({ open, onClose, orderId, orderNumber, customer
                     <Chip key={v} on={tendered === v} onClick={() => setTendered(v)} className="tabular-nums">{fmt(v)}</Chip>
                   ))}
                 </div>
-                {tendered != null && tendered > amount && <p className="mt-3 text-center text-go-title font-bold text-emerald-700">Change {fmt(changeDue(tendered, amount))}</p>}
+                {tendered != null && tendered > amount && <p className="mt-3 text-center text-go-title font-semibold text-emerald-700">Change {fmt(changeDue(tendered, amount))}</p>}
               </div>
             )}
 

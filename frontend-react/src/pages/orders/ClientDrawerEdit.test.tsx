@@ -67,14 +67,15 @@ describe("ClientDrawer edit fields", () => {
     expect(await screen.findByText("Sam Ortiz already has this number.")).toBeInTheDocument();
   });
 
-  it("without the edit right the fields are greyed with the reason", async () => {
+  it("without the edit right the details show as plain values, not fields, with no note", async () => {
     denied = ["can_create_clients"];
     open();
-    expect(await screen.findByLabelText(/^Name/)).toBeDisabled();
-    expect(screen.getByLabelText("Phone number")).toBeDisabled();
-    expect(screen.getByLabelText("Email address")).toBeDisabled();
-    expect(screen.getByLabelText("Notes")).toBeDisabled();
-    expect(screen.getByTestId("edit-denied")).toHaveTextContent(/Create and edit contacts/);
+    await screen.findByText("Name");
+    expect(screen.queryByLabelText(/^Name/)).toBeNull();
+    expect(screen.queryByLabelText("Phone number")).toBeNull();
+    expect(screen.queryByLabelText("Email address")).toBeNull();
+    expect(screen.queryByLabelText("Notes")).toBeNull();
+    expect(screen.queryByText(/Create and edit contacts/)).toBeNull();
   });
 
   it("without the client info right, contact details stay hidden and the name stays editable", async () => {
@@ -82,6 +83,8 @@ describe("ClientDrawer edit fields", () => {
     open({ ...STORED, phone: null, email: null, notes: null, client_info_hidden: true });
     expect(await screen.findByLabelText(/^Name/)).toBeEnabled();
     expect(screen.queryByLabelText("Phone number")).toBeNull();
-    expect(screen.getAllByText("Hidden").length).toBeGreaterThanOrEqual(3);
+    expect(screen.queryByText("Phone number")).toBeNull();
+    expect(screen.queryByText("Email address")).toBeNull();
+    expect(screen.queryByText("Hidden")).toBeNull();
   });
 });

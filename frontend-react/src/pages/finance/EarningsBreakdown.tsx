@@ -17,9 +17,9 @@ export type BreakdownRule = {
 };
 
 const EVENT_LABEL: Record<string, string> = {
-  labor_performed: "Labour done", product_sold: "Parts sold", order_closed: "Order closed",
+  get labor_performed() { return laborText("Labour done"); }, product_sold: "Parts sold", order_closed: "Order closed",
   order_closed_success: "Order closed successfully", order_closed_fail: "Order closed unsuccessfully",
-  order_created: "Order created", assignee_labor: "Labour on their orders", assignee_product: "Parts on their orders",
+  order_created: "Order created", get assignee_labor() { return laborText("Labour on their orders"); }, assignee_product: "Parts on their orders",
   task_closed: "Task done",
 };
 

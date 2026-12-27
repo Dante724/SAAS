@@ -5,10 +5,6 @@ import SkeletonRows from "../../components/SkeletonRows";
 import { theadRowClass } from "../../components/Table";
 import { buttonClass } from "../../components/Button";
 import { api } from "../../api/client";
-import LockNote from "../../components/LockNote";
-import { permName } from "../../components/permissionText";
-
-const DELETE_PERM = "Delete and merge contacts";
 
 // P2-14: contacts deleted in the last 30 days. Each one comes back with its own record (and its
 // tags) when restored. Same right as delete; the server only lists what this person could delete.
@@ -53,7 +49,6 @@ export default function RecentlyDeletedDrawer({ canRestore, onClose, onRestored 
     <Drawer title="Recently deleted" label="Recently deleted contacts" onClose={onClose} size="lg"
       sub="Deleted contacts stay here for 30 days. Restore brings one back with its tags."
       footer={<button onClick={onClose} className={buttonClass("secondary", "md")}>Close</button>}>
-      {!canRestore && <LockNote testId="deleted-denied">Recently deleted contacts appear here once you have {permName(DELETE_PERM)}, the same right as deleting them.</LockNote>}
       {err && <p role="alert" className="text-xs font-semibold text-status-overdue-ink">{err}</p>}
       <div className="rounded-2xl border border-slate-200/90 overflow-hidden">
         <table className="w-full text-left border-collapse text-xs">

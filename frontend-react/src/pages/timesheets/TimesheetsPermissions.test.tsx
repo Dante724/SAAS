@@ -1,5 +1,5 @@
 // QA 12-13 bug 27, P2: a new time entry starts an hour back (a start of "now" ends in the future and
-// is refused), and a technician sees Approve range / Add shift greyed with the reason.
+// is refused), and a technician doesn't see Approve range / Add shift at all (like Orderry).
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -25,14 +25,13 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe("Timesheets for a technician", () => {
-  it("greys Approve range and Add shift / absence with the reason", async () => {
+  it("leaves Approve range and Add shift / absence out (like Orderry)", async () => {
     render(<TimesheetsHub />);
-    const approve = await screen.findByRole("button", { name: "Approve range" });
-    expect(approve).toBeDisabled();
-    expect(approve).toHaveAttribute("title", expect.stringMatching(/Approve staff hours/));
-    const shift = screen.getByRole("button", { name: /add shift \/ absence/i });
-    expect(shift).toBeDisabled();
-    expect(shift).toHaveAttribute("title", expect.stringMatching(/Manage staff schedules/));
+    await screen.findByRole("button", { name: /add entry/i });
+    await screen.findByText("Planned shifts");
+    expect(screen.queryByRole("button", { name: "Approve range" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /add shift \/ absence/i })).toBeNull();
+    expect(screen.queryByText(/Approve staff hours|Manage staff schedules/)).toBeNull();
   });
 
   it("a manager gets both live", async () => {

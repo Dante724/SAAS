@@ -1,6 +1,6 @@
 // P3-08 — Marketing: jobs, revenue and profit per source and campaign, what the shop spent and the
 // cost per job. The figures are Job profitability's (one profit engine, services/profit). Profit
-// shows only for people with "See profit"; everyone else sees the column greyed with the reason.
+// shows only for people with "See profit"; for everyone else the column is left out (like Orderry).
 import { useEffect, useState } from "react";
 import TeklySelect from "../../components/TeklySelect";
 import DateField from "../../components/DateField";
@@ -8,6 +8,7 @@ import DirectorySelect from "../../components/DirectorySelect";
 import { buttonClass } from "../../components/Button";
 import { theadRowClass } from "../../components/Table";
 import { M } from "../../components/Shell";
+import Drawer from "../../components/Drawer";
 import { api } from "../../api/client";
 import { money } from "../orders/types";
 import { useMe } from "../../context/Me";
@@ -24,16 +25,14 @@ const firstOfMonth = () => { const d = shopTodayDate(); return iso(new Date(d.ge
 const inp = "glass-input rounded-lg px-2.5 py-1.5 text-xs";
 const num = "py-2.5 px-4 text-right tabular-nums";
 
-export function profitCell(c: { profit?: number | null }, locked: string | null) {
-  if (locked || c.profit == null) return <span className="text-ink-tertiary" title={locked || undefined}>—</span>;
+export function profitCell(c: { profit?: number | null }) {
+  if (c.profit == null) return <span className="text-ink-tertiary">—</span>;
   return <span className={c.profit < 0 ? "text-rose-600" : "text-ink-primary"}>{money(c.profit)}</span>;
 }
 
-export const SPEND_LOCKED = "Needs the Record expenses right";
-
 export default function MarketingReport({ locs }: { locs: { id: string; name: string }[] }) {
   const { can } = useMe();
-  const mayAddSpend = can("can_create_expenses");
+  const mayAddSpend = can("can_create_expenses");   // without it Add spend is left out (like Orderry)
   const [from, setFrom] = useState(firstOfMonth());
   const [to, setTo] = useState(() => iso(shopTodayDate()));
   const [locId, setLocId] = useState("");
@@ -50,13 +49,13 @@ export default function MarketingReport({ locs }: { locs: { id: string; name: st
   }
   useEffect(load, [from, to, locId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const locked = rep?.profit_locked || null;
+  const showProfit = !rep?.profit_locked;   // the server sends a reason when the role can't see profit
   const row = (c: Cell, label: React.ReactNode, sub = false, key?: string) => (
     <tr key={key} className={sub ? "bg-slate-50/50" : "odd:bg-white"}>
       <td className={`py-2.5 px-4 ${sub ? "pl-10 text-ink-secondary" : "font-semibold text-ink-primary"}`}>{label}</td>
       <td className={num}>{c.jobs}</td>
       <td className={num}>{money(c.revenue)}</td>
-      <td className={`${num} ${locked ? "bg-slate-50" : ""}`}>{profitCell(c, locked)}</td>
+      {showProfit && <td className={num}>{profitCell(c)}</td>}
       <td className={num}>{c.spend ? money(c.spend) : <span className="text-ink-tertiary">—</span>}</td>
       <td className={num}>{c.cost_per_job != null ? money(c.cost_per_job) : <span className="text-ink-tertiary">—</span>}</td>
     </tr>
@@ -65,9 +64,8 @@ export default function MarketingReport({ locs }: { locs: { id: string; name: st
   return (
     <div className="space-y-4">
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm p-3.5 flex items-center gap-2 flex-wrap text-xs">
-        <button type="button" onClick={() => setSpendOpen(true)} disabled={!mayAddSpend} title={mayAddSpend ? undefined : SPEND_LOCKED}
-          className={buttonClass("primary", "sm")}><M n="add" c="text-sm" />Add spend</button>
-        {!mayAddSpend && <span className="text-2xs text-ink-tertiary">{SPEND_LOCKED}</span>}
+        {mayAddSpend && <button type="button" onClick={() => setSpendOpen(true)}
+          className={buttonClass("primary", "sm")}><M n="add" c="text-sm" />Add spend</button>}
         <div className="ml-auto flex items-center gap-2 flex-wrap">
           {locs.length > 1 && (
             <TeklySelect aria-label="Location" value={locId} onChange={(e) => setLocId(e.target.value)} className={inp}>
@@ -87,19 +85,17 @@ export default function MarketingReport({ locs }: { locs: { id: string; name: st
       {rep && (
         <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
           <div className="p-3.5 border-b border-slate-100 flex items-baseline justify-between gap-3">
-            <h3 className="text-sm font-bold text-ink-primary">Where your paying customers came from</h3>
-            <p className="text-2xs text-ink-tertiary">Jobs finished in the period, as in Job profitability</p>
+            <h3 className="text-sm font-semibold text-ink-primary">Where your paying customers came from</h3>
+            <p className="text-xs text-ink-tertiary">Jobs finished in the period, as in Job profitability</p>
           </div>
           <table className="w-full text-left border-collapse text-xs">
             <thead><tr className={theadRowClass}>
               <th className="py-3 px-4">Source</th><th className="py-3 px-4 text-right">Jobs</th><th className="py-3 px-4 text-right">Revenue</th>
-              <th className={`py-3 px-4 text-right ${locked ? "text-ink-tertiary" : ""}`} title={locked || undefined}>
-                Profit{locked && <span className="ml-1 font-normal">({locked})</span>}
-              </th>
+              {showProfit && <th className="py-3 px-4 text-right">Profit</th>}
               <th className="py-3 px-4 text-right">Spend</th><th className="py-3 px-4 text-right">Cost per paying job</th>
             </tr></thead>
             <tbody className="divide-y divide-slate-100 font-medium text-ink-secondary">
-              {rep.sources.length === 0 && <tr><td colSpan={6} className="py-8 px-4 text-center text-ink-tertiary">No paid jobs or spend in this period.</td></tr>}
+              {rep.sources.length === 0 && <tr><td colSpan={showProfit ? 6 : 5} className="py-8 px-4 text-center text-ink-tertiary">No paid jobs or spend in this period.</td></tr>}
               {rep.sources.flatMap((s) => {
                 const hasCamps = s.campaigns.length > 0;
                 const label = (
@@ -110,7 +106,7 @@ export default function MarketingReport({ locs }: { locs: { id: string; name: st
                         <M n={open[s.source] ? "expand_more" : "chevron_right"} c="text-sm" />{s.source}
                       </button>
                     ) : <span className="pl-5">{s.source}</span>}
-                    {hasCamps && <span className="text-2xs font-normal text-ink-tertiary">{s.campaigns.length} campaign{s.campaigns.length > 1 ? "s" : ""}</span>}
+                    {hasCamps && <span className="text-xs font-normal text-ink-tertiary">{s.campaigns.length} campaign{s.campaigns.length > 1 ? "s" : ""}</span>}
                   </span>
                 );
                 return [row(s, label, false, s.source),
@@ -118,9 +114,9 @@ export default function MarketingReport({ locs }: { locs: { id: string; name: st
               })}
             </tbody>
             {rep.sources.length > 0 && (
-              <tfoot><tr className="border-t border-slate-200 font-bold text-ink-primary">
+              <tfoot><tr className="border-t border-slate-200 font-semibold text-ink-primary">
                 <td className="py-2.5 px-4">Total</td><td className={num}>{rep.totals.jobs}</td><td className={num}>{money(rep.totals.revenue)}</td>
-                <td className={`${num} ${locked ? "bg-slate-50" : ""}`}>{profitCell(rep.totals, locked)}</td>
+                {showProfit && <td className={num}>{profitCell(rep.totals)}</td>}
                 <td className={num}>{money(rep.totals.spend)}</td>
                 <td className={num}>{rep.totals.cost_per_job != null ? money(rep.totals.cost_per_job) : "—"}</td>
               </tr></tfoot>
@@ -128,7 +124,7 @@ export default function MarketingReport({ locs }: { locs: { id: string; name: st
           </table>
         </div>
       )}
-      {spendOpen && <SpendDrawer from={from} to={to} onClose={() => setSpendOpen(false)} onChanged={load} canDelete={mayAddSpend} />}
+      {spendOpen && mayAddSpend && <SpendDrawer from={from} to={to} onClose={() => setSpendOpen(false)} onChanged={load} canDelete={mayAddSpend} />}
     </div>
   );
 }
@@ -157,13 +153,8 @@ function SpendDrawer({ from, to, onClose, onChanged, canDelete }: { from: string
   }
 
   return (
-    <div role="presentation" className="fixed inset-0 z-50 flex justify-end bg-slate-900/20" onClick={onClose}>
-      <div role="dialog" aria-label="Marketing spend" className="h-full w-full max-w-md bg-white shadow-xl flex flex-col" onClick={(e) => e.stopPropagation()}>
-        <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-ink-primary">Marketing spend</h3>
-          <button aria-label="Close" onClick={onClose} className="w-7 h-7 rounded-lg hover:bg-slate-100 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button>
-        </div>
-        <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
+    <Drawer size="sm" title="Marketing spend" label="Marketing spend" onClose={onClose}>
+        <div className="space-y-4 text-xs">
           <p className="text-ink-tertiary">What you paid for ads and promotions each month. It gives the cost per paying job in the report.</p>
           <div className="grid grid-cols-2 gap-3">
             <label className="space-y-1"><span className="font-medium text-ink-secondary">Month</span>
@@ -195,7 +186,6 @@ function SpendDrawer({ from, to, onClose, onChanged, canDelete }: { from: string
             </ul>
           </div>
         </div>
-      </div>
-    </div>
+    </Drawer>
   );
 }

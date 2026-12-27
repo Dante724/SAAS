@@ -14,7 +14,6 @@ import { useMe } from "../../context/Me";
 import { money } from "../orders/types";
 import { fmtDay } from "../../lib/serverTime";
 import { clickable } from "../../lib/clickable";
-import { needsPermission } from "../../components/permissionText";
 import TransactionDrawer from "../cash/TransactionDrawer";
 import type { Attachment } from "../../lib/attachments";
 
@@ -32,7 +31,7 @@ export default function ExpensesPanel() {
   const [missing, setMissing] = useState<Missing[] | null>(null);
   const [open, setOpen] = useState<{ kind: "expense" | "transaction"; id: string } | null>(null);
   const [adding, setAdding] = useState(false);
-  const addWhy = can("can_create_expenses") ? null : needsPermission("Record expenses");
+  const mayAdd = can("can_create_expenses");
 
   const load = () => {
     api.get<{ items: Expense[] }>("/finance/expenses?limit=200").then((r) => setRows(r.items || [])).catch(() => setRows([]));
@@ -43,8 +42,8 @@ export default function ExpensesPanel() {
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-3 flex-wrap">
-        {/* W5: an expense can be recorded here, not only from Cash. Greyed with the reason, never hidden. */}
-        <Button variant="primary" icon={<Plus size={14} aria-hidden />} onClick={() => setAdding(true)} disabled={!!addWhy} title={addWhy || undefined}>New expense</Button>
+        {/* W5: an expense can be recorded here, not only from Cash. Left out for a role without the right (like Orderry). */}
+        {mayAdd && <Button variant="primary" icon={<Plus size={14} aria-hidden />} onClick={() => setAdding(true)}>New expense</Button>}
         <Tabs label="Which expenses" look="chips" value={view} onChange={setView}
           tabs={[{ id: "all", label: "All expenses" }, { id: "missing", label: "Missing receipts", count: missing?.length || null }]} />
       </div>
@@ -61,7 +60,7 @@ export default function ExpensesPanel() {
                   <td className="py-2.5 px-4 whitespace-nowrap">{fmtDay(e.expense_date) || "—"}</td>
                   <td className="py-2.5 px-4 font-semibold text-ink-primary">{e.description || "—"}</td>
                   <td className="py-2.5 px-4">{e.category || "—"}</td>
-                  <td className="py-2.5 px-4 text-right tabular-nums font-semibold text-ink-primary">{money(e.amount, undefined, true)}</td>
+                  <td className="py-2.5 px-4 text-right tabular-nums font-semibold text-ink-primary">{money(e.amount)}</td>
                   <td className="py-2.5 px-4">{e.attachment_count ? <span className="inline-flex items-center gap-1 text-ink-secondary"><Paperclip size={13} aria-hidden />{e.attachment_count}</span> : <Badge tone="warning" size="sm">Missing</Badge>}</td>
                 </tr>
               ))}
@@ -79,7 +78,7 @@ export default function ExpensesPanel() {
                   <td className="py-2.5 px-4 whitespace-nowrap">{fmtDay(m.date) || "—"}</td>
                   <td className="py-2.5 px-4 font-semibold text-ink-primary">{m.description || "—"}</td>
                   <td className="py-2.5 px-4">{m.kind === "transaction" ? m.account || "Cashbox" : "Business expense"}</td>
-                  <td className="py-2.5 px-4 text-right tabular-nums font-semibold text-ink-primary">{money(m.amount, undefined, true)}</td>
+                  <td className="py-2.5 px-4 text-right tabular-nums font-semibold text-ink-primary">{money(m.amount)}</td>
                   <td className="py-2.5 px-4 text-right"><Button size="sm" variant="secondary" icon={<Paperclip size={13} aria-hidden />} onClick={() => setOpen({ kind: m.kind, id: m.id })}>Add receipt</Button></td>
                 </tr>
               ))}
@@ -91,7 +90,7 @@ export default function ExpensesPanel() {
 
       {adding && <NewExpenseDrawer categories={[...new Set((rows || []).map((r) => r.category).filter((c): c is string => !!c))]}
         onClose={() => setAdding(false)} onSaved={() => { setAdding(false); setView("all"); load(); }} />}
-      {open?.kind === "expense" && <ExpenseDrawer id={open.id} canAdd={can("can_create_expenses")} onClose={() => { setOpen(null); load(); }} />}
+      {open?.kind === "expense" && <ExpenseDrawer id={open.id} canAdd={mayAdd} onClose={() => { setOpen(null); load(); }} />}
       {open?.kind === "transaction" && <TransactionDrawer txnId={open.id} onClose={() => { setOpen(null); load(); }} />}
     </div>
   );
@@ -102,11 +101,11 @@ function ExpenseDrawer({ id, canAdd, onClose }: { id: string; canAdd: boolean; o
   useEffect(() => { api.get<ExpenseDetail>(`/finance/expenses/${id}`).then(setE).catch(() => setE(null)); }, [id]);
   return (
     <Drawer label="Expense" title={e ? e.description || "Expense" : "Expense"} size="sm"
-      sub={e ? `${money(e.amount, undefined, true)} · ${fmtDay(e.expense_date) || "—"}${e.category ? ` · ${e.category}` : ""}` : undefined}
+      sub={e ? `${money(e.amount)} · ${fmtDay(e.expense_date) || "—"}${e.category ? ` · ${e.category}` : ""}` : undefined}
       onClose={onClose} footer={<Button variant="secondary" onClick={onClose}>Close</Button>}>
       {!e && <div className="h-40 rounded-xl bg-slate-50 animate-pulse" />}
       {e && <AttachmentsPanel recordType="expense" recordId={e.id} initial={e.attachments} removeBlockedReason={e.remove_blocked_reason}
-        addBlockedReason={canAdd ? null : needsPermission("Record expenses", "Adding receipts")} />}
+        addBlockedReason={null} canAdd={canAdd} />}
     </Drawer>
   );
 }

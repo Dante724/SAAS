@@ -290,7 +290,7 @@ async def test_label_price_without_taxes_is_net_of_an_included_tax(client):
     assert r.status_code == 200, r.text
     p = await _product(client, H, sell_price=120)
     html = await _label(client, H, "<b>{Price}</b>|<i>{Product Price Without Taxes}</i>", p["id"])
-    assert "<i>100.00</i>" in html and "<b>120.00</b>" in html, html[-300:]
+    assert "<i>100</i>" in html and "<b>120</b>" in html, html[-300:]
 
 
 # ── 9 ──────────────────────────────────────────────────────────────────────────

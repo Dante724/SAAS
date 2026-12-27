@@ -30,7 +30,7 @@ export default function BinScanField({ onBin, locationId, current, onClear, labe
     <div>
       <div className="flex items-center gap-2">
         {current ? (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-blue-50 border border-blue-100 text-primary text-xs font-bold">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-blue-50 border border-blue-100 text-primary text-xs font-semibold">
             <M n="warehouse" c="text-sm" />{label}: {current.name}
             {onClear && <button aria-label="Clear bin" onClick={onClear} className="ml-1 text-primary hover:text-ink-primary"><M n="close" c="text-sm" /></button>}
           </span>
@@ -40,7 +40,7 @@ export default function BinScanField({ onBin, locationId, current, onClear, labe
           className="flex-1 min-w-0 bg-white border border-slate-200 rounded-lg text-xs px-2.5 py-1.5" />
         <ScanButton title="Scan a bin with the camera" onScan={(c) => resolve(c)} />
       </div>
-      {err && <div className="mt-1 text-[11px] text-rose-600">{err}</div>}
+      {err && <div className="mt-1 text-xs text-rose-600">{err}</div>}
     </div>
   );
 }

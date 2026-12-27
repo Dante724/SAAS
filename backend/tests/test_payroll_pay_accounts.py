@@ -12,7 +12,8 @@ async def test_payroll_only_role_lists_pay_accounts_without_balances(client, db,
     till = (await client.post("/api/cash/accounts", headers=H,
                               json={"name": "Front till", "payment_option": "cash"})).json()
     payroll_only = await _role(db, s["org"], "Payroll only", perms_explicit=True,
-                               permissions={"can_manage_payroll": True, "can_view_payroll": True})
+                               permissions={"can_manage_payroll": True, "can_view_payroll": True,
+                                            "can_accrue_payroll": True})
     _, P, _ = await _person(client, db, s["org"], s["l1"], payroll_only, "Pam")
 
     assert (await client.get("/api/cash/accounts", headers=P)).status_code == 403   # unchanged

@@ -6,7 +6,6 @@ import { promptDialog } from "../../lib/dialog";
 import { money } from "./types";
 import { parseMoneyInput } from "../../lib/moneyInput";
 import { useMe } from "../../context/Me";
-import { needsPermission } from "../../components/permissionText";
 
 // E5 — an estimate's terms and history: valid until, the deposit asked for at approval, the
 // customer's decline reason, and earlier versions (revisions).
@@ -74,22 +73,23 @@ export default function EstimateTerms({ orderId, d, onChanged, onFlash }: {
         <label className="flex items-center gap-2">
           <span className="font-medium text-ink-secondary">Valid until</span>
           <span className="w-[150px]"><DateField mode="date" value={d.estimate_valid_until || ""} onChange={(v) => setValid(v)} /></span>
-          {expired && <span className="text-[11px] font-semibold text-rose-600">Expired</span>}
+          {expired && <span className="text-xs font-semibold text-rose-600">Expired</span>}
         </label>
-        <label className="flex items-center gap-2">
-          <span className="font-medium text-ink-secondary">Deposit at approval</span>
-          <input value={dep} onChange={(e) => setDep(e.target.value.replace(/[^\d.,\s]/g, ""))} onBlur={saveDeposit}
-            onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
-            inputMode="decimal" placeholder="None" aria-label="Deposit at approval" disabled={!mayPay}
-            aria-describedby={mayPay ? undefined : `est-dep-lock-${orderId}`} className="glass-input w-24 py-1.5 px-2 text-xs rounded-lg tabular-nums disabled:opacity-50" />
-        </label>
+        {mayPay && (
+          <label className="flex items-center gap-2">
+            <span className="font-medium text-ink-secondary">Deposit at approval</span>
+            <input value={dep} onChange={(e) => setDep(e.target.value.replace(/[^\d.,\s]/g, ""))} onBlur={saveDeposit}
+              onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
+              inputMode="decimal" placeholder="None" aria-label="Deposit at approval"
+              className="glass-input w-24 py-1.5 px-2 text-xs rounded-lg tabular-nums" />
+          </label>
+        )}
         <button type="button" onClick={() => setShowHist((v) => !v)} disabled={!items.length}
           className="flex items-center gap-1 text-ink-secondary hover:text-ink-primary disabled:opacity-60 disabled:hover:text-ink-secondary">
           <M n="history" c="text-sm" />Revision {d.estimate_revision || 1}{items.length ? ` · ${items.length} earlier` : ""}
           {items.length > 0 && <M n={showHist ? "expand_less" : "expand_more"} c="text-sm" />}
         </button>
       </div>
-      {!mayPay && <p id={`est-dep-lock-${orderId}`} className="flex items-center gap-1.5 text-2xs text-ink-tertiary"><M n="lock" c="text-xs" />{needsPermission("Take payments at the till and on jobs (cash, card, pay link)")}</p>}
       {showHist && items.length > 0 && (
         <ol className="rounded-xl border border-slate-200 bg-slate-50/70 divide-y divide-slate-200/70">
           {[...items].reverse().map((r) => (
@@ -97,7 +97,7 @@ export default function EstimateTerms({ orderId, d, onChanged, onFlash }: {
               <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
                 <span className="font-semibold text-ink-primary">Revision {r.revision}</span>
                 {r.total != null && <span className="tabular-nums text-ink-primary">{money(r.total)}</span>}
-                {r.decision && <span className={`text-[11px] font-semibold ${r.decision === "approved" ? "text-emerald-700" : "text-rose-600"}`}>{DECISION[r.decision] || r.decision}</span>}
+                {r.decision && <span className={`text-xs font-semibold ${r.decision === "approved" ? "text-emerald-700" : "text-rose-600"}`}>{DECISION[r.decision] || r.decision}</span>}
                 <span className="text-ink-tertiary">{fmtDay(r.created_at)}{r.created_by_name ? ` · ${r.created_by_name}` : ""}</span>
               </div>
               {r.note && <div className="mt-0.5 text-ink-secondary">Why it was revised: {r.note}</div>}

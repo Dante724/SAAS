@@ -35,7 +35,7 @@ from backend.core import paging as _paging
 from backend.services.money import MAX_MONEY, add_to_column, check_money, claim_status, q2
 from backend.services import scoping
 from backend.services.money import Pct, Rate  # NUMERIC input bounds (N3)
-from backend.services.currency import rate_at_scale
+from backend.services.currency import group_amount, rate_at_scale
 
 
 async def _check_backdating(db, org_id, issued_at: Optional[datetime] = None):
@@ -113,7 +113,7 @@ async def post_transaction(db, org_id, account_id, txn_type, amount, *,
     acc = (await db.execute(select(Account).where(
         Account.id == account_id, Account.org_id == org_id))).scalar_one_or_none() if account_id else None
     if acc is None:
-        raise HTTPException(404, "Account not found")
+        raise HTTPException(404, "Cashbox not found")
     # Audit SEC-02 / FIN-05: a role limited to some cashboxes can't move money in any other.
     scoping.assert_account_allowed(db, acc.id)
     txn = Transaction(
@@ -140,6 +140,11 @@ async def post_transaction(db, org_id, account_id, txn_type, amount, *,
         # till, the single org-wide open shift. 2+ candidate drawers → leave unlinked.
         if txn_type in ("income", "expense"):
             txn.shift_id = await open_drawer_shift(db, org_id, acc)
+    # QA low #5: Home and Reports keep the shop's figures for a few seconds; money just moved,
+    # so drop them and the next visit shows it.
+    from backend.routers.reports import bust_dash, bust_dash_after_commit
+    await bust_dash(org_id)
+    bust_dash_after_commit(db, org_id)      # and again once saved (a read in between re-caches)
     return txn
 
 
@@ -167,8 +172,33 @@ async def open_drawer_shift(db, org_id, acc) -> Optional[str]:
         .with_for_update(read=True))).scalar_one_or_none()
 
 
+# A cashbox's Access tab. Money in/out and transfers are refused when unticked; balance and
+# transactions are hidden from staff who don't set up cashboxes (whoever does always sees them).
+ACCOUNT_ACTIONS = ("balance", "transactions", "income", "transfer_in", "expense", "transfer_out")
+_ACTION_NAMES = {"income": "income", "expense": "expenses", "transfer_in": "transfers in",
+                 "transfer_out": "transfers out"}
+
+
+def account_actions(a: Account) -> list[str]:
+    """What this cashbox allows; an old cashbox with no list allows everything."""
+    if not isinstance(a.allowed_actions, list):
+        return list(ACCOUNT_ACTIONS)
+    return [x for x in ACCOUNT_ACTIONS if x in a.allowed_actions]
+
+
+def assert_account_action(a: Account, action: str) -> None:
+    if action not in account_actions(a):
+        raise HTTPException(403, f"\"{a.name}\" doesn't allow {_ACTION_NAMES[action]}. "
+                                 "Change it on the cashbox's Access tab.")
+
+
+async def _sees_everything(db, current: Employee) -> bool:
+    return await has_perm(db, current, "can_manage_accounts")
+
+
 def _ser_account(a: Account) -> dict:
     return {
+        "allowed_actions": account_actions(a),
         "id": a.id, "name": a.name, "icon": a.icon, "payment_option": a.payment_option,
         "is_company": a.is_company, "is_virtual": a.is_virtual, "balance": a.balance,
         "fee_pct": a.fee_pct, "fee_fixed": a.fee_fixed, "location_id": a.location_id,
@@ -188,6 +218,17 @@ class AccountIn(BaseModel):
     fee_pct: Pct = 0.0
     fee_fixed: float = 0.0
     currency_code: Optional[str] = None   # Build 144cr: chosen at create, locked after
+    allowed_actions: Optional[list[str]] = None   # the Access tab; None = leave as is (all, when new)
+
+    @field_validator("allowed_actions")
+    @classmethod
+    def _known_actions(cls, v):
+        if v is None:
+            return v
+        bad = sorted(set(v) - set(ACCOUNT_ACTIONS))
+        if bad:
+            raise ValueError(f"Unknown action: {', '.join(bad)}")
+        return [x for x in ACCOUNT_ACTIONS if x in v]
 
 
 @router.get("/accounts")
@@ -215,8 +256,9 @@ async def list_accounts(
     # sees those (role rights still gate the whole finance area).
     rows = [a for a in rows if scoping.account_allowed(db, a.id)]
     items = [_ser_account(a) for a in rows]
-    if not finance:
-        for it in items:
+    everything = await _sees_everything(db, current)
+    for a, it in zip(rows, items):
+        if not finance or (not everything and "balance" not in account_actions(a)):
             it.pop("balance", None)
     return {"items": items}
 
@@ -235,6 +277,8 @@ async def total_money(
         Currency.org_id == current.org_id, Currency.active == True))).scalars().all()}  # noqa: E712
     rows = (await db.execute(scoping.scope_accounts(select(Account).where(
         Account.org_id == current.org_id, Account.active == True), db, Account.id))).scalars().all()  # noqa: E712
+    if not await _sees_everything(db, current):
+        rows = [a for a in rows if "balance" in account_actions(a)]
     groups: dict[str, dict] = {}
     for a in rows:
         code = a.currency_code or base
@@ -261,6 +305,7 @@ async def create_account(
         is_virtual=data.is_virtual, location_id=data.location_id,
         fee_pct=data.fee_pct, fee_fixed=data.fee_fixed,
         currency_code=((data.currency_code or "").strip().upper() or None),  # 144cr
+        allowed_actions=data.allowed_actions,
     )
     db.add(a)
     await db.commit()
@@ -278,13 +323,15 @@ async def update_account(
 ):
     a = (await db.execute(select(Account).where(Account.id == account_id, Account.org_id == current.org_id))).scalar_one_or_none()
     if not a:
-        raise HTTPException(404, "Account not found")
+        raise HTTPException(404, "Cashbox not found")
     scoping.assert_account_allowed(db, a.id)
     if not data.name.strip():
         raise HTTPException(400, "Name is required")
     a.name, a.icon, a.payment_option = data.name, data.icon, data.payment_option
     a.is_company, a.is_virtual = data.is_company, data.is_virtual
     a.fee_pct, a.fee_fixed = data.fee_pct, data.fee_fixed
+    if data.allowed_actions is not None:
+        a.allowed_actions = data.allowed_actions
     await db.commit()
     return _ser_account(a)
 
@@ -298,12 +345,12 @@ async def delete_account(
     a = (await db.execute(select(Account).where(Account.id == account_id, Account.org_id == current.org_id)
                           .with_for_update())).scalar_one_or_none()
     if not a:
-        raise HTTPException(404, "Account not found")
+        raise HTTPException(404, "Cashbox not found")
     scoping.assert_account_allowed(db, a.id)
     # Audit FIN-10: a deactivated account drops out of Total money and every cashbox list, so
     # money still in it vanished from the reports. Move it out first (a transfer), then close it.
     if q2(a.balance or 0) != 0:
-        raise HTTPException(409, f"“{a.name}” still holds {q2(a.balance or 0):.2f}. Transfer the money to "
+        raise HTTPException(409, f"“{a.name}” still holds {group_amount(q2(a.balance or 0))}. Transfer the money to "
                                  "another account first, then deactivate it.")
     a.active = False
     await db.commit()
@@ -381,6 +428,10 @@ async def _create_transaction(data: TxnIn, db: AsyncSession, current: Employee):
     if data.txn_type not in ("income", "expense"):
         raise HTTPException(400, "Use income or expense (transfer has its own endpoint)")
     await assert_perm(db, current, "can_create_incomes" if data.txn_type == "income" else "can_create_expenses")
+    acc = (await db.execute(select(Account).where(
+        Account.id == data.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
+    if acc is not None:   # an unknown one is refused by post_transaction
+        assert_account_action(acc, data.txn_type)
     amt = q2(abs(data.amount)) * (1 if data.txn_type == "income" else -1)
     retro = False
     actual = None
@@ -566,6 +617,8 @@ async def delete_transaction(
             # reverse; do NOT touch other rows' balance_after
             await add_to_column(db, acc, "balance", -float(leg.amount or 0))
     await db.commit()
+    from backend.routers.reports import bust_dash
+    await bust_dash(current.org_id)          # QA low #5: Home/Reports show it at once
     return {"ok": True, "voided": len(legs)}
 
 
@@ -673,6 +726,8 @@ async def restore_transaction(
         if acc:
             await add_to_column(db, acc, "balance", float(leg.amount or 0))
     await db.commit()
+    from backend.routers.reports import bust_dash
+    await bust_dash(current.org_id)          # QA low #5: Home/Reports show it at once
     return {"ok": True, "restored": len(legs)}
 
 
@@ -716,9 +771,20 @@ async def _txn_detail(db, current: Employee, t: Transaction) -> dict:
     }
 
 
+async def _hidden_txn_accounts(db, current: Employee) -> set[str]:
+    """Cashboxes whose transactions this person may not see (Access tab unticked, and they don't
+    set up cashboxes)."""
+    if await _sees_everything(db, current):
+        return set()
+    accs = (await db.execute(select(Account).where(Account.org_id == current.org_id))).scalars().all()
+    return {a.id for a in accs if "transactions" not in account_actions(a)}
+
+
 async def _visible_txn(db, current: Employee, txn_id: str) -> Transaction:
     t = await _get_txn(db, current.org_id, txn_id)
     scoping.assert_account_allowed(db, t.account_id)      # SEC-02: only cashboxes this role may use
+    if t.account_id in await _hidden_txn_accounts(db, current):
+        raise HTTPException(403, "This cashbox's transactions are hidden. Ask whoever sets up cashboxes.")
     floor = await cash_flow_floor(db, current)
     if floor and t.actual_date and t.actual_date < floor:
         raise HTTPException(403, 'Older money movements need the "View the cash flow for any period" right.')
@@ -830,7 +896,9 @@ async def _transfer(data: TransferIn, db: AsyncSession, current: Employee):
     to = (await db.execute(select(Account).where(
         Account.id == data.to_account_id, Account.org_id == current.org_id))).scalar_one_or_none()
     if not frm or not to:
-        raise HTTPException(404, "Account not found")
+        raise HTTPException(404, "Cashbox not found")
+    assert_account_action(frm, "transfer_out")
+    assert_account_action(to, "transfer_in")
 
     base = await _org_base_code(db, current.org_id)
     from_ccy = frm.currency_code or base
@@ -959,6 +1027,24 @@ async def _before_new_invoice(db, org_id, o, check_backdating):
         await _check_backdating(db, org_id)
 
 
+async def post_processing_fee(db, org_id, acc, amount, *, ref_type, ref_id, number, actor_id) -> float:
+    """The card or payment service's cut of money taken into `acc` (its fee % and fixed fee), as
+    its own expense under "Transaction fees", linked to the document so deleting it takes the fee
+    back too. One rule for every way money comes in (job payments, till sales, card readers), as
+    the account says: takings into it cost that much. Returns the fee (0 when none is set)."""
+    if not (acc.fee_pct or acc.fee_fixed):
+        return 0.0
+    fee = q2(abs(amount) * (acc.fee_pct or 0) / 100 + (acc.fee_fixed or 0))
+    if fee <= 0:
+        return 0.0
+    item = (await db.execute(select(CashFlowItem).where(
+        CashFlowItem.org_id == org_id, CashFlowItem.name == "Transaction fees"))).scalar_one_or_none()
+    await post_transaction(db, org_id, acc.id, "fee", -fee, cash_flow_item_id=item.id if item else None,
+                           comment=f"Processing fee for {number}", ref_type=ref_type, ref_id=ref_id,
+                           employee_id=actor_id)
+    return fee
+
+
 async def post_order_payment(db, org_id, o, amount, acc, method, *, actor_id=None, reference=None,
                              provider_ref=None, comment=None, check_backdating=True):
     """Money in for a work order, into a cashbox: income transaction (+ the account's processing
@@ -987,18 +1073,8 @@ async def post_order_payment(db, org_id, o, amount, acc, method, *, actor_id=Non
                            comment=comment or f"Payment for {o.order_number}", ref_type="order",
                            ref_id=o.id, employee_id=actor_id)
 
-    # transaction fee (auto-deduct as expense)
-    fee = 0.0
-    if acc.fee_pct or acc.fee_fixed:
-        fee = q2(abs(amount) * acc.fee_pct / 100 + acc.fee_fixed)
-        if fee > 0:
-            fee_item = (await db.execute(
-                select(CashFlowItem).where(CashFlowItem.org_id == org_id, CashFlowItem.name == "Transaction fees")
-            )).scalar_one_or_none()
-            await post_transaction(db, org_id, acc.id, "fee", -fee,
-                                   cash_flow_item_id=fee_item.id if fee_item else None,
-                                   comment=f"Processing fee for {o.order_number}", ref_type="order",
-                                   ref_id=o.id, employee_id=actor_id)
+    fee = await post_processing_fee(db, org_id, acc, amount, ref_type="order", ref_id=o.id,
+                                    number=o.order_number, actor_id=actor_id)
 
     pays = await apply_order_payment(
         db, o, amount, method=method, account_id=acc.id, received_by_id=actor_id,
@@ -1034,7 +1110,7 @@ async def _refuse_double_click(db, org_id, order_id, account_id, amount) -> None
         Transaction.ref_id == order_id, Transaction.txn_type == "invoice_payment", Transaction.status != "deleted",
         Transaction.amount == q2(abs(amount)), Transaction.created_at >= since).limit(1))).scalar_one_or_none()
     if hit:
-        raise HTTPException(409, f"{q2(abs(amount)):.2f} was just taken for this job into this account. "
+        raise HTTPException(409, f"{group_amount(q2(abs(amount)))} was just taken for this job into this account. "
                                  "If the customer is paying again, take it again in a moment.")
 
 
@@ -1094,7 +1170,7 @@ async def _pay_order(order_id: str, data: OrderPaymentIn, db: AsyncSession, curr
     # Never more than the balance due (credit notes included): money for later goes in as a
     # prepayment, an invoice overpayment through Invoices › Record payment.
     if q2(amount) > q2(remaining):
-        raise HTTPException(400, f"That's more than is owed. The balance due is {q2(max(remaining, 0)):.2f}.")
+        raise HTTPException(400, f"That's more than is owed. The balance due is {group_amount(q2(max(remaining, 0)))}.")
 
     from backend.routers.feed import log_system_event
 
@@ -1107,7 +1183,7 @@ async def _pay_order(order_id: str, data: OrderPaymentIn, db: AsyncSession, curr
         from backend.services.ledger import available_credit, spend_credit
         credit = await available_credit(db, current.org_id, o.client_id, order_id)
         if q2(amount) > credit:
-            raise HTTPException(400, f"This customer has only {credit:.2f} of credit to pay from. "
+            raise HTTPException(400, f"This customer has only {group_amount(credit)} of credit to pay from. "
                                      "Take the rest in cash or by card.")
         await _before_new_invoice(db, current.org_id, o, True)
         await apply_order_payment(db, o, amount, method="balance", received_by_id=current.id,
@@ -1128,10 +1204,10 @@ async def _pay_order(order_id: str, data: OrderPaymentIn, db: AsyncSession, curr
 
     # cash/cashless/card -> must hit an account
     if not data.account_id:
-        raise HTTPException(400, "Select a cashbox/account")
+        raise HTTPException(400, "Select a cashbox")
     acc = (await db.execute(select(Account).where(Account.id == data.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
     if not acc:
-        raise HTTPException(404, "Account not found")
+        raise HTTPException(404, "Cashbox not found")
     scoping.assert_account_allowed(db, acc.id)
     if not keyed:
         from backend.services.invoice_money import lock_order
@@ -1208,7 +1284,7 @@ async def _prepay_order(order_id: str, data: PrepayIn, db: AsyncSession, current
         raise HTTPException(400, "Amount must be positive")
     acc = (await db.execute(select(Account).where(Account.id == data.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
     if not acc:
-        raise HTTPException(404, "Account not found")
+        raise HTTPException(404, "Cashbox not found")
     scoping.assert_account_allowed(db, acc.id)
     if not keyed:
         await _refuse_double_click(db, current.org_id, o.id, acc.id, data.amount)
@@ -1254,7 +1330,9 @@ async def refund_overpayment(
     data: PrepayIn,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_view_finance")),
+    # QA low #8: the same rights as a till refund ("Create returns" + the refund right for the
+    # payment type, checked below), not "Use finance".
+    current: Employee = Depends(require_perm("can_create_returns")),
 ):
     """Audit FIN-01: a retry with the same Idempotency-Key gets the first answer back instead of
     paying out again; without a key, the same refund again within a few seconds is refused."""
@@ -1282,7 +1360,7 @@ async def _refund_overpayment(order_id: str, data: PrepayIn, db: AsyncSession, c
     await db.refresh(o)
     acc = (await db.execute(select(Account).where(Account.id == data.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
     if not acc:
-        raise HTTPException(404, "Account not found")
+        raise HTTPException(404, "Cashbox not found")
     scoping.assert_account_allowed(db, acc.id)
     # Only money actually received beyond the total, or a deposit still held on an open job, can go
     # back out here — this endpoint used to pay any amount (or a negative one) out of the till.
@@ -1295,8 +1373,8 @@ async def _refund_overpayment(order_id: str, data: PrepayIn, db: AsyncSession, c
     if data.amount is None or data.amount <= 0:
         raise HTTPException(400, "Refund amount must be positive")
     if data.amount > room + 0.005:
-        raise HTTPException(400, f"Only the overpayment can be refunded here ({excess:g})" if room <= excess + 0.005
-                                 else f"Only the deposit still held can be refunded here ({room:g})")
+        raise HTTPException(400, f"Only the overpayment can be refunded here ({group_amount(excess)})" if room <= excess + 0.005
+                                 else f"Only the deposit still held can be refunded here ({group_amount(room)})")
     too_much = await refunds.refund_cap_error(db, o, data.amount)   # PR C1 (H4): less credit notes
     if too_much:
         raise HTTPException(400, too_much)
@@ -1313,7 +1391,7 @@ async def _refund_overpayment(order_id: str, data: PrepayIn, db: AsyncSession, c
                                action="refund.other_tender_approved",
                                after={"amount": data.amount, "order_number": o.order_number})
     from backend.routers.feed import log_system_event
-    await log_system_event(db, current.org_id, "order", order_id, f"{what} {data.amount:g} from {acc.name}")
+    await log_system_event(db, current.org_id, "order", order_id, f"{what} {group_amount(data.amount)} from {acc.name}")
     await db.commit()
     return {"ok": True, "refunded": data.amount, "id": refund.id}
 
@@ -1413,6 +1491,9 @@ async def void_document_legs(db, org_id, ref_type, ref_id, reason, actor_id) -> 
         leg.status = "deleted"
         leg.void_reason = reason
         leg.voided_by_id = actor_id
+    if legs:
+        from backend.routers.reports import bust_dash
+        await bust_dash(org_id)              # QA low #5
     return len(legs)
 
 
@@ -1443,6 +1524,11 @@ async def list_transactions(
         scoping.assert_account_allowed(db, account_id)
         q = q.where(Transaction.account_id == account_id)
     q = scoping.scope_accounts(q, db, Transaction.account_id)   # SEC-02: only usable cashboxes
+    hidden = await _hidden_txn_accounts(db, current)             # the Access tab
+    if account_id and account_id in hidden:
+        raise HTTPException(403, "This cashbox's transactions are hidden. Ask whoever sets up cashboxes.")
+    if hidden:
+        q = q.where(Transaction.account_id.notin_(sorted(hidden)))
     since = await cash_flow_floor(db, current)
     if since:
         q = q.where(Transaction.actual_date >= since)
@@ -1546,6 +1632,8 @@ async def cash_summary(
 ):
     accts = (await db.execute(scoping.scope_accounts(select(Account).where(
         Account.org_id == current.org_id, Account.active == True), db, Account.id))).scalars().all()  # noqa: E712
+    if not await _sees_everything(db, current):   # the Access tab: balance hidden from staff
+        accts = [a for a in accts if "balance" in account_actions(a)]
     # Every till into one home-currency figure: a foreign till (a CHF float) is converted with its
     # stored rate (Currency.rate = home per 1 unit). With no rate it is listed in `unconverted`
     # and left out of the total, never counted as home money.

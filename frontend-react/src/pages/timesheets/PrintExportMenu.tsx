@@ -36,7 +36,7 @@ export default function PrintExportMenu({ from, to, onError }: { from: string; t
   return (
     <>
       <button type="button" data-print-export aria-haspopup="menu" aria-expanded={open} disabled={busy}
-        onClick={() => setOpen((v) => !v)} className={buttonClass("secondary", "md", "!h-[38px]")}>
+        onClick={() => setOpen((v) => !v)} className={buttonClass("secondary", "md")}>
         <M n="print" c="text-sm" />{busy ? "Preparing…" : "Print & export"}<M n="expand_more" c="text-sm" />
       </button>
       {open && (
@@ -44,7 +44,7 @@ export default function PrintExportMenu({ from, to, onError }: { from: string; t
           <button type="button" role="menuitem" onClick={() => run("rota")} className={row}><M n="calendar_month" c="text-base text-ink-tertiary" />Print rota</button>
           <button type="button" role="menuitem" onClick={() => run("timesheet")} className={row}><M n="print" c="text-base text-ink-tertiary" />Print timesheet</button>
           <button type="button" role="menuitem" onClick={() => run("csv")} className={row}><M n="download" c="text-base text-ink-tertiary" />Download timesheet (CSV)</button>
-          <p className="px-3 pb-1.5 pt-1 text-2xs text-ink-tertiary">For the dates above</p>
+          <p className="px-3 pb-1.5 pt-1 text-xs text-ink-tertiary">For the dates above</p>
         </FloatingMenu>
       )}
     </>

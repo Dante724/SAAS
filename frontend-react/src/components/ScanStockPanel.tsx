@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import TeklySelect from "./TeklySelect";
 import { M } from "./Shell";
+import Dialog from "./Dialog";
 import { api } from "../api/client";
 import ScanButton from "./ScanButton";
 import { loadFailed } from "../lib/notice";
@@ -49,36 +50,31 @@ export default function ScanStockPanel({ onClose, onPosted }: { onClose: () => v
   const verb = { receive: "Receive", writeoff: "Write off", adjust: "Count / adjust" }[mode];
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-ink-primary/45" role="presentation" onClick={onClose}>
-      <div className="w-[380px] bg-raised rounded-2xl shadow-clay-card border border-slate-200/80 overflow-hidden" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100">
-          <span className="text-base font-semibold text-ink-primary flex items-center gap-2"><M n="qr_code_scanner" c="text-base text-primary" />Scan to stock</span>
-          <button aria-label="Close" onClick={onClose} className="w-7 h-7 rounded-lg hover:bg-slate-100 grid place-items-center text-ink-tertiary"><M n="close" c="text-base" /></button>
-        </div>
-        <div className="p-4 space-y-3">
+    <Dialog title={<span className="flex items-center gap-2"><M n="qr_code_scanner" c="text-base text-primary" />Scan to stock</span>} label="Scan to stock" onClose={onClose} size="sm" z={70}>
+        <div className="space-y-3">
           <div className="grid grid-cols-2 gap-2">
-            <div><label className="block text-[11px] font-semibold text-ink-tertiary mb-1">Location</label>
+            <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Location</label>
               <TeklySelect value={loc} onChange={(e) => setLoc(e.target.value)} className="glass-input rounded-xl px-3 py-2 text-xs w-full">{locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>
-            <div><label className="block text-[11px] font-semibold text-ink-tertiary mb-1">Action</label>
+            <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Action</label>
               <TeklySelect value={mode} onChange={(e) => setMode(e.target.value as any)} className="glass-input rounded-xl px-3 py-2 text-xs w-full">
                 <option value="receive">Receive</option><option value="writeoff">Write off</option><option value="adjust">Count / adjust</option></TeklySelect></div>
           </div>
           <div className="flex items-end gap-2">
-            <div className="w-20"><label className="block text-[11px] font-semibold text-ink-tertiary mb-1">Qty</label>
+            <div className="w-20"><label className="block text-xs font-semibold text-ink-tertiary mb-1">Qty</label>
               <input type="number" min={1} value={qty} onChange={(e) => setQty(Math.max(1, Number(e.target.value) || 1))} className="glass-input rounded-xl px-3 py-2 text-xs w-full font-mono" /></div>
-            <div className="flex-1"><label className="block text-[11px] font-semibold text-ink-tertiary mb-1">Scan / type code</label>
+            <div className="flex-1"><label className="block text-xs font-semibold text-ink-tertiary mb-1">Scan / type code</label>
               <input ref={ref} value={code} onChange={(e) => setCode(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") post(); }} placeholder="SKU / barcode" className="glass-input rounded-xl px-3 py-2 text-xs w-full font-mono" /></div>
             <ScanButton title="Scan with camera" onScan={(c) => { setCode(c); post(c); }} />
           </div>
           {mode !== "writeoff" && (
-            <div><label className="block text-[11px] font-bold text-ink-tertiary mb-1">IMEI / serial (serial-tracked items)</label>
+            <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">IMEI / serial (serial-tracked items)</label>
               <input value={serial} onChange={(e) => setSerial(e.target.value)} placeholder="Fill in before scanning a phone's barcode" className="glass-input rounded-lg px-3 py-2 text-sm w-full font-mono" /></div>
           )}
-          <div className="text-[11px] text-ink-tertiary">{verb} {qty} to the selected location per scan. Enter posts each one. To write off a phone, scan its IMEI.</div>
+          <div className="text-xs text-ink-tertiary">{verb} {qty} to the selected location per scan. Enter posts each one. To write off a phone, scan its IMEI.</div>
           {log.length > 0 && (
             <div className="max-h-52 overflow-y-auto rounded-lg border border-slate-200/70 divide-y divide-slate-100">
               {log.map((r, i) => (
-                <div key={i} className="flex items-center gap-2 px-2.5 py-1.5 text-[11px]">
+                <div key={i} className="flex items-center gap-2 px-2.5 py-1.5 text-xs">
                   <M n={r.ok ? "check_circle" : "error"} c={`text-sm ${r.ok ? "text-emerald-500" : "text-rose-500"}`} />
                   <span className="font-mono text-ink-secondary">{r.code}</span>
                   <span className={`ml-auto ${r.ok ? "text-ink-primary" : "text-rose-600"}`}>{r.msg}</span>
@@ -87,7 +83,6 @@ export default function ScanStockPanel({ onClose, onPosted }: { onClose: () => v
             </div>
           )}
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }

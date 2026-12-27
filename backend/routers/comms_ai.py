@@ -25,6 +25,7 @@ from backend.models import (
 )
 from backend.services.auth import get_current_employee, require_perm
 from backend.services.dates import now_utc
+from backend.services.wording import humanize
 
 router = APIRouter(prefix="/api", tags=["comms-ai"])
 
@@ -331,7 +332,7 @@ async def decide_approval(
     if not req:
         raise HTTPException(404, "Approval request not found")
     if req.status != "pending":
-        raise HTTPException(409, f"This request is already {req.status}")
+        raise HTTPException(409, f"This request is already {humanize(req.status)}")
     if req.requested_by_id == current.id:
         raise HTTPException(403, "You cannot decide your own approval request")
     if data.decision not in ("approve", "reject"):

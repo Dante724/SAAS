@@ -38,6 +38,7 @@ from backend.services.batching import names_by_id, rows_by
 from backend.services.numbering import next_number
 from backend.services.money import add_to_column, claim_status, q2
 from backend.services.dates import now_utc
+from backend.services.wording import humanize
 from backend.services.owned import require_location, require_owned_ids
 from backend.services.money import Qty  # NUMERIC input bounds (N3)
 
@@ -385,7 +386,7 @@ async def change_status(
     if not t:
         raise HTTPException(404, "Transfer not found")
     if t.status in ("completed", "canceled"):
-        raise HTTPException(409, f"Transfer is {t.status} — no further changes")
+        raise HTTPException(409, f"Transfer is {humanize(t.status)} — no further changes")
     new = data.status
     prev = t.status
     lines = await _lines(db, tid)
@@ -601,7 +602,7 @@ async def receive_lines(
     if not t:
         raise HTTPException(404, "Transfer not found")
     if t.status not in ("in_transit", "received"):
-        raise HTTPException(409, f"Can't verify a transfer that is {t.status}")
+        raise HTTPException(409, f"Can't verify a transfer that is {humanize(t.status)}")
 
     discrepancies = 0
     for r in data.lines:

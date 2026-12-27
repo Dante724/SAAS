@@ -36,6 +36,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.models import Client, ClientLedgerEntry
+from backend.services.currency import group_amount
 from backend.services.money import q2
 
 
@@ -315,7 +316,7 @@ async def spend_credit(db: AsyncSession, org_id: str, client_id: str, amount: fl
     if res.rowcount != 1:
         credit = q2(max(0.0, -(float((await db.execute(select(Client.balance).where(
             Client.id == client_id))).scalar() or 0) - held) - earmarked))
-        raise HTTPException(400, f"This customer has only {credit:.2f} of credit to pay from. "
+        raise HTTPException(400, f"This customer has only {group_amount(credit)} of credit to pay from. "
                                  "Take the rest in cash or by card.")
     for ref_type, ref_id, amt, note in rows:
         db.add(ClientLedgerEntry(org_id=org_id, client_id=client_id, entry_type="charge", amount=amt,

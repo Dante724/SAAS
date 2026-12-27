@@ -1,5 +1,5 @@
-// F14: the customer's Communication tab needs "See customer chats". Without it the tab is greyed
-// with the reason (owner rule: grey, don't hide) and its messages are never requested.
+// F14: the customer's Communication tab needs "See customer chats". Without it the tab is left out
+// (owner rule 22 Dec 2026: hide what a role can't do, like Orderry) and its messages are never requested.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -27,20 +27,13 @@ afterEach(() => vi.unstubAllGlobals());
 const drawer = () => render(<MemoryRouter><ClientDrawer clientId="c1" onClose={() => {}} /></MemoryRouter>);
 
 describe("Client drawer › Communications tab", () => {
-  it("is greyed with the reason when the role can't see customer chats", async () => {
+  it("is left out when the role can't see customer chats, with no note", async () => {
     perms.deny = new Set(["can_view_chats"]);
     drawer();
-    const tab = await screen.findByRole("tab", { name: "Communications" });
-    expect(tab).toBeDisabled();
-    expect(tab).toHaveAttribute("title", expect.stringContaining("See customer chats"));
+    await screen.findByRole("tab", { name: "Loyalty" });
+    expect(screen.queryByRole("tab", { name: "Communications" })).toBeNull();
+    expect(screen.queryByText(/See customer chats/)).toBeNull();
     expect(urls.some((u) => u.includes("/communication"))).toBe(false);
-  });
-
-  it("shows the reason as visible text under the tabs, not only a hover tooltip", async () => {
-    perms.deny = new Set(["can_view_chats"]);
-    drawer();
-    const note = await screen.findByTestId("comms-denied");
-    expect(note).toHaveTextContent("Communications needs the “See customer chats” permission. Ask the owner to add it to your role.");
   });
 
   it("is available with the right", async () => {
@@ -48,24 +41,21 @@ describe("Client drawer › Communications tab", () => {
     const tab = await screen.findByRole("tab", { name: "Communications" });
     expect(tab).not.toBeDisabled();
     expect(tab).not.toHaveAttribute("title");
-    expect(screen.queryByTestId("comms-denied")).toBeNull();
   });
 });
 
-// Owner rule: grey, don't hide. Without "Delete and merge contacts" the drawer's Delete stays,
-// greyed, with the reason in visible text.
+// Owner rule 22 Dec 2026: without "Delete and merge contacts" the drawer's Delete is left out.
 describe("Client drawer › Delete", () => {
-  it("is greyed with the reason without the permission", async () => {
+  it("is hidden without the permission, with no note", async () => {
     perms.deny = new Set(["can_delete_clients"]);
     drawer();
-    const del = await screen.findByRole("button", { name: /Delete customer/ });
-    expect(del).toBeDisabled();
-    expect(screen.getByTestId("delete-denied")).toHaveTextContent("Needs the “Delete and merge contacts” permission. Ask the owner to add it to your role.");
+    await screen.findByRole("button", { name: "Save" });
+    expect(screen.queryByRole("button", { name: /Delete customer/ })).toBeNull();
+    expect(screen.queryByText(/Delete and merge contacts/)).toBeNull();
   });
 
   it("is usable with the permission", async () => {
     drawer();
     expect(await screen.findByRole("button", { name: /Delete customer/ })).not.toBeDisabled();
-    expect(screen.queryByTestId("delete-denied")).toBeNull();
   });
 });

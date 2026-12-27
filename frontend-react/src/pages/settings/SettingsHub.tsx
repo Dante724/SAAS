@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { laborText } from "../../lib/labor";
 import type { RoleLevels, RoleLimits } from "./TeamSettings";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
@@ -7,6 +8,7 @@ import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import Shell, { M } from "../../components/Shell";
 import EmptyState from "../../components/EmptyState";
+import Drawer from "../../components/Drawer";
 import DateField from "../../components/DateField";
 import { api } from "../../api/client";
 import type { FormKey } from "../../components/FormCustomizer";
@@ -29,6 +31,7 @@ import { clickable, clickableRow } from "../../lib/clickable";
 import { Badge, type BadgeTone } from "../../components/Card";
 import { useCardReaders } from "../../lib/cardReaders";
 import { serverDate } from "../../lib/serverTime";
+import { channelName } from "../../lib/notifRules";
 
 // Each settings page is its own chunk, fetched when its section opens (the hub was one ~470 kB file).
 const TemplateEditorDrawer = lazy(() => import("./TemplateEditorDrawer"));
@@ -147,8 +150,8 @@ const DOC_LANGS: [string, string][] = [["en", "English"], ["hi", "हिन्�
 const PAYROLL_EVENT_LABELS: Record<string, string> = {
   order_created: "Order created", order_closed: "Order closed (any outcome)",
   order_closed_success: "Order closed — success", order_closed_fail: "Order closed — declined / fail",
-  labor_performed: "Labour performed", product_sold: "Product sold",
-  assignee_labor: "Assignee's labour", assignee_product: "Assignee's product sale",
+  get labor_performed() { return laborText("Labour performed"); }, product_sold: "Product sold",
+  get assignee_labor() { return laborText("Assignee's labour"); }, assignee_product: "Assignee's product sale",
   task_closed: "Task closed",
 };
 const PAYROLL_EVENTS = Object.keys(PAYROLL_EVENT_LABELS);
@@ -183,8 +186,6 @@ export default function SettingsHub() {
   const secLock = secPicked === "overview" ? null : lockOf(secPicked);
   const sec: Section = secLock ? "locked" : secPicked;
   const lockedLabel = ALL_NAV.find((n) => n.id === secPicked)?.label || "This section";
-  const lockCls = "disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-transparent";
-  const lockIcon = (id: string) => lockOf(id) ? <M n="lock" c="ml-auto text-sm text-ink-tertiary" /> : null;
   const [q, setQ] = useState("");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [co, setCo] = useState<any>(null);
@@ -388,7 +389,7 @@ export default function SettingsHub() {
             const hits = searchSections(q).filter((n) => NAV.includes(n));
             if (!hits.length) return <div className="text-xs text-ink-tertiary px-2.5 py-3">No settings match "{q}".</div>;
             return hits.map((n) => (
-              <button key={n.id} onClick={() => { setSec(n.id); setQ(""); }} disabled={!!lockOf(n.id)} title={lockOf(n.id) || undefined} className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2.5 mb-0.5 text-ink-secondary hover:bg-slate-100 ${lockCls}`}><M n={n.icon} c="text-base" />{n.label}<span className="ml-auto text-[11px] text-ink-tertiary font-medium">{CATS.find((c) => c.id === SEC_CAT[n.id])?.label}</span>{lockOf(n.id) && <M n="lock" c="text-sm text-ink-tertiary" />}</button>
+              <button key={n.id} onClick={() => { setSec(n.id); setQ(""); }} className="w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2.5 mb-0.5 text-ink-secondary hover:bg-slate-100"><M n={n.icon} c="text-base" />{n.label}<span className="ml-auto text-xs text-ink-tertiary font-medium">{CATS.find((c) => c.id === SEC_CAT[n.id])?.label}</span></button>
             ));
           })() : CATS.map((cat) => {
             const items = NAV.filter((n) => SEC_CAT[n.id] === cat.id);
@@ -396,27 +397,26 @@ export default function SettingsHub() {
             const col = !!collapsed[cat.id];
             return (
               <div key={cat.id} className="mb-1">
-                <button onClick={() => setCollapsed((s) => ({ ...s, [cat.id]: !s[cat.id] }))} className="w-full flex items-center gap-1.5 px-2 py-1.5 text-[11px] font-bold text-ink-tertiary hover:text-ink-secondary">
+                <button onClick={() => setCollapsed((s) => ({ ...s, [cat.id]: !s[cat.id] }))} className="w-full flex items-center gap-1.5 px-2 py-1.5 text-xs font-semibold text-ink-tertiary hover:text-ink-secondary">
                   {cat.label}<M n="expand_more" c={`text-sm ml-auto transition-transform ${col ? "-rotate-90" : ""}`} />
                 </button>
                 {!col && items.map((n) => (
-                  <button key={n.id} onClick={() => setSec(n.id)} disabled={!!lockOf(n.id)} title={lockOf(n.id) || undefined} className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2.5 mb-0.5 ${sec === n.id ? "bg-blue-50/80 text-primary" : "text-ink-secondary hover:bg-slate-100"} ${lockCls}`}><M n={n.icon} c="text-base" />{n.label}{lockIcon(n.id)}</button>
+                  <button key={n.id} onClick={() => setSec(n.id)} className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2.5 mb-0.5 ${sec === n.id ? "bg-blue-50/80 text-primary" : "text-ink-secondary hover:bg-slate-100"}`}><M n={n.icon} c="text-base" />{n.label}</button>
                 ))}
               </div>
             );
           })}
         </aside>
 
-        {/* pb-80: scroll room below the last card so dropdowns near the bottom
-            (e.g. the Public-pages status pickers) have space to open downward. */}
-        <div className="flex-1 min-w-0 overflow-y-auto p-6 pb-80">
+        {/* The page ends where its content ends; dropdowns near the bottom open upward (TeklySelect). */}
+        <div className="flex-1 min-w-0 overflow-y-auto p-6 pb-10">
           <Suspense fallback={sectionLoading}>
           {/* Narrow screens hide the section list; the Overview's category cards are the menu. */}
           {sec !== "overview" && (
             <button onClick={() => setSec("overview")} className="md:hidden mb-3 -ml-1 flex items-center gap-1.5 px-1 py-2 text-xs font-semibold text-primary"><M n="arrow_back" c="text-sm" />All settings</button>
           )}
           {sec === "overview" && (
-            <div className="max-w-3xl space-y-5">
+            <div className="space-y-5">
               <p className="text-sm text-ink-secondary">Set up your shop once, change anything later.</p>
               {canRunSetup(can) && <SetupChecklist goSection={setSec} navigate={(to) => navigate(to)} />}
               {/* The second search is for phones only: wider screens have the one above the left menu. */}
@@ -436,10 +436,10 @@ export default function SettingsHub() {
                       </div>
                       <div className="flex flex-col">
                         {items.map((n) => (
-                          <button key={n.id} onClick={() => setSec(n.id)} disabled={!!lockOf(n.id)} title={lockOf(n.id) || undefined} className={`group flex items-center gap-2.5 px-2 py-1.5 -mx-1 rounded-lg text-left hover:bg-slate-50 ${lockCls}`}>
+                          <button key={n.id} onClick={() => setSec(n.id)} className="group flex items-center gap-2.5 px-2 py-1.5 -mx-1 rounded-lg text-left hover:bg-slate-50">
                             <M n={n.icon} c="text-[15px] text-ink-tertiary group-hover:text-primary" />
                             <span className="text-xs text-ink-secondary group-hover:text-ink-primary">{n.label}</span>
-                            {lockIcon(n.id) || <M n="chevron_right" c="ml-auto text-sm text-ink-tertiary opacity-0 group-hover:opacity-100" />}
+                            <M n="chevron_right" c="ml-auto text-sm text-ink-tertiary opacity-0 group-hover:opacity-100" />
                           </button>
                         ))}
                       </div>
@@ -459,7 +459,7 @@ export default function SettingsHub() {
             <GeneralSettings co={co} setCo={setCo} saved={coSaved} onSave={saveCompany} rebuilding={rebuilding} onRebuild={rebuildBalances}
               opts={{ countries: COUNTRY_META, timezones: TIMEZONES, currencies: CURRENCIES, docLangs: DOC_LANGS, industries: INDUSTRIES }} />
           )}
-          {sec === "general" && co && <div className="max-w-4xl mt-5"><RetentionCard Card={SectionCard} /></div>}
+          {sec === "general" && co && <div className="mt-5"><RetentionCard Card={SectionCard} /></div>}
 
           {sec === "statuses" && (
             <StatusList statuses={statuses} recordType={statusRT} onRecordType={(rt) => { setStatusRT(rt); setStatuses([]); }}
@@ -534,7 +534,7 @@ export default function SettingsHub() {
           )}
 
           {sec === "industry" && (
-            <div className="max-w-4xl space-y-5">
+            <div className="space-y-5">
               <IndustryNote onChange={() => setSec("general")} />
               <MultiAssetSwitch />
               <AssetCatalog />
@@ -554,7 +554,7 @@ export default function SettingsHub() {
           {sec === "public" && <div className="mt-8"><CheckinPointsSettings /></div>}
 
           {sec === "integrations" && (
-            <div className="max-w-4xl space-y-5">
+            <div className="space-y-5">
               <IntegrationsHub data={integrations} goSection={setSec} reload={() => setIntegrations(null)} pro={{ accounting: proOk("accounting_sync"), api: proOk("api_keys") }} />
               {cardReaders && <CardReadersCard />}
               <TelephonySettings />
@@ -625,12 +625,12 @@ function DeliveryStatusBanner() {
   const anySim = order.some((k) => ch[k] === "simulated");
   return (
     <div className={"rounded-xl border p-4 " + (anySim ? "border-amber-300 bg-amber-50" : "border-emerald-300 bg-emerald-50")}>
-      <div className="text-[13px] font-bold text-ink-primary">Message delivery</div>
+      <div className="text-sm font-semibold text-ink-primary">Message delivery</div>
       <div className="mt-2 flex flex-wrap gap-2">
         {order.map((k) => (
           <span key={k} className={"inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-semibold " + (ch[k] === "live" ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-ink-secondary")}>
             <span className={"h-1.5 w-1.5 rounded-full " + (ch[k] === "live" ? "bg-emerald-500" : "bg-slate-400")} />
-            {k === "whatsapp" ? "WhatsApp" : k === "push" ? "Push" : k.toUpperCase()} · {ch[k] === "simulated" ? "practice mode" : ch[k]}
+            {k === "push" ? "Push" : channelName(k)} · {ch[k] === "simulated" ? "practice mode" : ch[k]}
           </span>
         ))}
       </div>
@@ -700,7 +700,7 @@ function NotificationsSettings({ fixedView, rules, templates, automations, reloa
 
   const ruleCols: [string, (r: any) => string][] = [
     ["Event", (r) => EVENT_LABEL(isInternal, r.module || "order", r.event) + (r.trigger_status_key ? ` → ${humanize(r.trigger_status_key)}` : "")],
-    ["Send via", (r) => (r.channel === "push" ? "In-app / push" : String(r.channel || "—").toUpperCase())],
+    ["Send via", (r) => channelName(r.channel)],
     ["Template", (r) => (isInternal ? "—" : tplName(r.template_id))],
     ["Location", (r) => (r.location_id ? "Selected" : "All")],
     ["Status", (r) => (r?.active ? "Active" : "Off")],
@@ -710,7 +710,7 @@ function NotificationsSettings({ fixedView, rules, templates, automations, reloa
   const modLabel = mods.find((m) => m.key === module)?.label || module;
 
   return (
-    <div className="max-w-3xl space-y-5">
+    <div className="space-y-5">
       {!fixedView && <DeliveryStatusBanner />}
 
       {/* External / Internal / Automations */}
@@ -726,7 +726,7 @@ function NotificationsSettings({ fixedView, rules, templates, automations, reloa
       {view === "automations" ? (
         <>
           <SectionCard title="Automation rules" count={automations?.length} onAdd={() => onEditAutomation(null)}>
-            <p className="px-3.5 pt-3 text-[11px] text-ink-tertiary">Trigger an action when something happens — create a task, assign a tech, add a tag, call a webhook, or fire a notification. Also runs on overdue orders and low stock.</p>
+            <p className="px-3.5 pt-3 text-xs text-ink-tertiary">Trigger an action when something happens — create a task, assign a tech, add a tag, call a webhook, or fire a notification. Also runs on overdue orders and low stock.</p>
             <SecTable rows={automations} onRowClick={(r) => onEditAutomation(r)} onDelete={onDeleteAutomation}
               cols={[["Rule", (r) => r.name || "—"], ["Event", (r) => (r.event ? optLabel(r.event) : "—")], ["Action", (r) => (r.action_type ? ACTION_LABELS[r.action_type] || humanize(r.action_type) : "—")], ["Status", (r) => (r?.active ? "Active" : "Off")]]} />
           </SectionCard>
@@ -753,7 +753,7 @@ function NotificationsSettings({ fixedView, rules, templates, automations, reloa
             title={`${module === "order" ? (recType === "estimate" ? "Estimates" : "Jobs") : modLabel} notifications`}
             count={eventRules.length}
             onAdd={() => setRuleEdit("new")}>
-            <p className="px-3.5 pt-3 text-[11px] text-ink-tertiary">
+            <p className="px-3.5 pt-3 text-xs text-ink-tertiary">
               {isInternal
                 ? "Keep your team informed — the assigned technician and the order's manager get these."
                 : "Customers receive notifications only if they've given consent (set per contact, or defaulted in Settings › General)."}
@@ -763,16 +763,16 @@ function NotificationsSettings({ fixedView, rules, templates, automations, reloa
 
           {remindersAllowed && (
             <SectionCard title="Reminders" count={reminderRules.length} onAdd={() => setRuleEdit({ __reminder: true })}>
-              <p className="px-3.5 pt-3 text-[11px] text-ink-tertiary">Remind customers ahead of a scheduled appointment.</p>
+              <p className="px-3.5 pt-3 text-xs text-ink-tertiary">Remind customers ahead of a scheduled appointment.</p>
               <SecTable rows={reminderRules} onRowClick={(r) => setRuleEdit(r)} onDelete={delRule}
-                cols={[["Before", (r) => `${r.reminder_offset_min || 0} min`], ["Send via", (r) => String(r.channel || "—").toUpperCase()], ["Template", (r) => tplName(r.template_id)], ["Location", (r) => (r.location_id ? "Selected" : "All")], ["Status", (r) => (r?.active ? "Active" : "Off")]]} />
+                cols={[["Before", (r) => `${r.reminder_offset_min || 0} min`], ["Send via", (r) => channelName(r.channel)], ["Template", (r) => tplName(r.template_id)], ["Location", (r) => (r.location_id ? "Selected" : "All")], ["Status", (r) => (r?.active ? "Active" : "Off")]]} />
             </SectionCard>
           )}
 
           <SectionCard title="Message templates" count={templates?.length ?? undefined} onAdd={() => setTplEdit("new")}>
             <SecTable rows={templates} onRowClick={(r) => setTplEdit(r)}
               onDelete={async (r) => { if (await confirmDialog("Delete this template?", { danger: true, confirmLabel: "Delete" })) { try { await api.del(`/notifications/templates/${r.id}`); flash("Deleted"); reloadTemplates(); } catch (e: any) { flash(`Failed: ${e.message}`); } } }}
-              cols={[["Title", (t) => t.name || (t.trigger_event ? optLabel(t.trigger_event) : "—")], ["Type", (t) => (t.channel === "email" ? "Email" : t.channel === "sms" ? "SMS" : String(t.channel || "—").toUpperCase())], ["Status", (t) => (t?.active ? "Active" : "Off")]]} />
+              cols={[["Title", (t) => t.name || (t.trigger_event ? optLabel(t.trigger_event) : "—")], ["Type", (t) => channelName(t.channel)], ["Status", (t) => (t?.active ? "Active" : "Off")]]} />
           </SectionCard>
         </>
       )}
@@ -858,17 +858,11 @@ function NotifRuleDrawer({ module, internal, recordType, forceReminder, rule, te
     : (EXTERNAL_MODULES.concat(INTERNAL_MODULES).find((m) => m.key === module)?.label || module);
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={onClose} />
-      <div className="relative w-[440px] max-w-full bg-white h-full shadow-drawer flex flex-col">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
-          <div>
-            <span className="text-[11px] font-bold text-primary block">{scopeLabel} · {modLabel}</span>
-            <h2 className="font-bold text-ink-primary">{rule?.id ? "Edit notification" : isReminder ? "New reminder" : "New notification"}</h2>
-          </div>
-          <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button>
-        </div>
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+    <Drawer size="sm" label={rule?.id ? "Edit notification" : isReminder ? "New reminder" : "New notification"} title={rule?.id ? "Edit notification" : isReminder ? "New reminder" : "New notification"} sub={`${scopeLabel} · ${modLabel}`} onClose={onClose}
+      footer={<>
+          <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Save"}</button>
+          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
+      </>}>
           {err && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
           {!isReminder && (
             <div><label className={lbl}>Event</label>
@@ -882,7 +876,7 @@ function NotifRuleDrawer({ module, internal, recordType, forceReminder, rule, te
                 value={f.trigger_status_key}
                 list={statuses.map((s: any) => ({ key: s.key || s.id, name: s.name, status_group: s.status_group, color: s.color }))}
                 onChange={(v) => set("trigger_status_key", v)} />
-              <div className="mt-1 text-[11px] text-ink-tertiary">Leave "Any" to fire on every status change, or pick a specific status.</div></div>
+              <div className="mt-1 text-xs text-ink-tertiary">Leave "Any" to fire on every status change, or pick a specific status.</div></div>
           )}
           {!isReminder && f.event === "status_changed" && !statusRT && (
             <div><label className={lbl}>Only when the status is (optional)</label>
@@ -890,7 +884,7 @@ function NotifRuleDrawer({ module, internal, recordType, forceReminder, rule, te
           )}
           <div><label className={lbl}>Send via</label>
             <TeklySelect value={f.channel} onChange={(e) => set("channel", e.target.value)} className={field}>
-              {channels.map((c) => <option key={c} value={c}>{c === "push" ? "In-app / push" : c.toUpperCase()}</option>)}
+              {channels.map((c) => <option key={c} value={c}>{channelName(c)}</option>)}
             </TeklySelect></div>
           {!internal && (
             <div><label className={lbl}>Template</label>
@@ -898,7 +892,7 @@ function NotifRuleDrawer({ module, internal, recordType, forceReminder, rule, te
                 <option value="">Default message</option>
                 {tplOpts.map((t) => <option key={t.id} value={t.id}>{t.name || optLabel(t.trigger_event)}</option>)}
               </TeklySelect>
-              <div className="mt-1 text-[11px] text-ink-tertiary">No template → a sensible default message is sent.</div>
+              <div className="mt-1 text-xs text-ink-tertiary">No template → a sensible default message is sent.</div>
             </div>
           )}
           {isReminder && (
@@ -927,13 +921,7 @@ function NotifRuleDrawer({ module, internal, recordType, forceReminder, rule, te
           <ToggleRow label="Only send during working hours" on={f.working_hours_only} onToggle={() => set("working_hours_only", !f.working_hours_only)} />
           {!internal && <ToggleRow label="Try the customer's latest chat first" on={f.chat_first} onToggle={() => set("chat_first", !f.chat_first)} />}
           <ToggleRow label="Active" on={f.active} onToggle={() => set("active", !f.active)} />
-        </div>
-        <div className="px-5 py-4 border-t border-slate-200 flex items-center gap-2">
-          <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Save"}</button>
-          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
-        </div>
-      </div>
-    </div>
+    </Drawer>
   );
 }
 
@@ -1079,14 +1067,13 @@ function NotifTemplateDrawer({ tpl, module, onClose, onSaved }: {
     } catch (e: any) { setErr(e?.message || "Could not save"); setBusy(false); }
   }
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={onClose} />
-      <div className="relative w-[720px] max-w-full bg-white h-full shadow-drawer flex flex-col">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
-          <h2 className="font-bold text-ink-primary">{tpl?.id ? "Edit template" : "New template"}</h2>
-          <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button>
-        </div>
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+    <Drawer size="lg" label={tpl?.id ? "Edit template" : "New template"} title={tpl?.id ? "Edit template" : "New template"} onClose={onClose}
+      footer={<>
+          <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Save"}</button>
+          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
+          <button onClick={sendTest} className={buttonClass("secondary", "md", "ml-auto")}>Send test</button>
+          {testMsg && <span className="text-xs text-emerald-600 font-medium">{testMsg}</span>}
+      </>}>
           {err && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
           {/* Type: SMS vs Email — the editor changes with it */}
           <div><label className={lbl}>Type</label>
@@ -1119,15 +1106,7 @@ function NotifTemplateDrawer({ tpl, module, onClose, onSaved }: {
             {!isEmail && <CharCounter text={String(f.body_template ?? "")} sms />}
           </div>
           <ToggleRow label="Active" on={f.active} onToggle={() => set("active", !f.active)} />
-        </div>
-        <div className="px-5 py-4 border-t border-slate-200 flex items-center gap-2">
-          <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Save"}</button>
-          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
-          <button onClick={sendTest} className={buttonClass("secondary", "md", "ml-auto")}>Send test</button>
-          {testMsg && <span className="text-[11px] text-emerald-600 font-medium">{testMsg}</span>}
-        </div>
-      </div>
-    </div>
+    </Drawer>
   );
 }
 
@@ -1187,7 +1166,7 @@ export function FeedbackSettingsEditor() {
   }
   const inp = "glass-input w-72 max-w-full rounded-xl px-3 py-2 text-sm text-ink-primary";
   return (
-    <div className="max-w-3xl"><SectionCard title="Customer feedback">
+    <div><SectionCard title="Customer feedback">
       {!c ? <div className="p-5 text-xs text-ink-tertiary">Loading…</div> : (
         <>
           <SettingGroup title="When to ask">
@@ -1315,9 +1294,10 @@ function IntegrationsHub({ data, goSection, reload, pro = { accounting: true, ap
         {groups.map((g) => (
           <div key={g.group}>
             <p className="text-xs font-semibold text-ink-tertiary px-1 pb-2">{g.group}</p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {/* One list per group, not boxes inside the card (design audit 22 Dec 2026). */}
+            <div className="border-t border-slate-100 divide-y divide-slate-100">
               {g.cards.map((c) => (
-                <div key={c.name} className="border border-slate-200/90 rounded-xl p-3.5 flex flex-col gap-1.5 bg-white hover:border-slate-300 transition-colors">
+                <div key={c.name} className="px-1 py-3.5 flex flex-col gap-1.5">
                   <div className="flex items-start justify-between gap-2">
                     <span className="text-sm font-semibold text-ink-primary leading-tight">{c.name}</span>
                     <Badge tone={B[c.badge.tone]} size="sm">{c.badge.text}</Badge>
@@ -1387,21 +1367,20 @@ function CredDrawer({ provider, status, onClose, onSaved }: {
     catch (e: any) { setErr(e.message || "Failed"); } finally { setBusy(false); }
   }
   return createPortal(
-    <div className="fixed inset-0 z-[90] flex justify-end" onMouseDown={onClose}>
-      <div className="absolute inset-0 bg-black/30" />
-      <div className="relative w-full max-w-md bg-white h-full shadow-drawer flex flex-col animate-[slideIn_.15s_ease]" onMouseDown={(e) => e.stopPropagation()}>
-        <style>{`@keyframes slideIn{from{transform:translateX(24px);opacity:.6}to{transform:none;opacity:1}}`}</style>
-        <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
-          <div>
-            <h3 className="text-sm font-bold text-ink-primary">{label[provider] || provider} keys</h3>
-            <p className="text-[11px] text-ink-tertiary mt-0.5">These keys are used only by your shop — never shared with other companies.</p>
+    <Drawer z={90} size="sm" label={`${label[provider] || provider} keys`} title={`${label[provider] || provider} keys`} sub="These keys are used only by your shop — never shared with other companies." onClose={onClose} flush
+      footer={<div className="w-full flex items-center justify-between">
+          <div className="flex gap-2">
+            <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Save keys"}</button>
+            <button onClick={onClose} className="px-3 py-2 rounded-lg text-xs font-semibold text-ink-secondary hover:bg-slate-100">Cancel</button>
           </div>
-          <button aria-label="Close" onClick={onClose} className="w-8 h-8 grid place-items-center rounded-lg hover:bg-slate-100"><M n="close" /></button>
-        </div>
-        <div className="flex-1 overflow-y-auto p-5 space-y-3">
+          {status?.source === "org" || status?.source === "unreadable"
+            ? <button onClick={clearKeys} disabled={busy} className="text-[12px] font-semibold text-rose-600 hover:underline">Remove keys</button>
+            : <span />}
+      </div>}>
+        <div className="p-5 space-y-3">
           {fields.map((f) => (
             <div key={f.key}>
-              <label className="block text-[11px] font-semibold text-ink-tertiary mb-1">{f.label}</label>
+              <label className="block text-xs font-semibold text-ink-tertiary mb-1">{f.label}</label>
               <input
                 type={f.secret ? "password" : "text"}
                 defaultValue={f.secret ? "" : (f.value || "")}
@@ -1412,17 +1391,7 @@ function CredDrawer({ provider, status, onClose, onSaved }: {
           ))}
           {err && <div className="text-xs text-rose-600">{err}</div>}
         </div>
-        <div className="px-5 py-3 border-t border-slate-100 flex items-center justify-between">
-          <div className="flex gap-2">
-            <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Save keys"}</button>
-            <button onClick={onClose} className="px-3 py-2 rounded-lg text-xs font-semibold text-ink-secondary hover:bg-slate-100">Cancel</button>
-          </div>
-          {status?.source === "org" || status?.source === "unreadable"
-            ? <button onClick={clearKeys} disabled={busy} className="text-[12px] font-semibold text-rose-600 hover:underline">Remove keys</button>
-            : <span />}
-        </div>
-      </div>
-    </div>, document.body);
+    </Drawer>, document.body);
 }
 
 /* ── Webhooks → /webhooks (B15: endpoints, events, delivery log, test, secret) ── */
@@ -1500,18 +1469,16 @@ function EmployeeEditorDrawer({ emp, roles, onClose, onSaved }: { emp: any | nul
   const lblc = "block text-xs font-medium text-ink-secondary mb-1.5";
   const fld = "w-full bg-white border border-slate-200 rounded-xl px-3 py-2.5 text-sm text-ink-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/10";
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={onClose} />
-      <div className="relative w-[540px] max-w-full bg-white h-full shadow-clay-drawer flex flex-col border-l border-slate-200/90 animate-[slideIn_.3s_cubic-bezier(.16,1,.3,1)]">
-        <style>{`@keyframes slideIn{from{transform:translateX(100%)}to{transform:translateX(0)}}`}</style>
+    <Drawer size="md" label={isNew ? "Add a teammate" : (f.name || "Teammate")} onClose={onClose}
+      header={
         <div className="px-5 pt-5 pb-3">
           <div className="flex items-center gap-3">
             {isNew ? <span className="w-11 h-11 rounded-full bg-slate-100 text-ink-tertiary grid place-items-center flex-shrink-0"><M n="person_add" c="text-lg" /></span> : <Avatar name={f.name || "?"} size={44} />}
             <div className="flex-1 min-w-0">
               <div className="text-lg font-semibold text-ink-primary truncate">{isNew ? "Add a teammate" : (f.name || "Teammate")}</div>
-              <div className="text-[11px] text-ink-tertiary truncate">{isNew ? "They get an account to sign in with" : [f.position, f.email].filter(Boolean).join(" · ")}</div>
+              <div className="text-xs text-ink-tertiary truncate">{isNew ? "They get an account to sign in with" : [f.position, f.email].filter(Boolean).join(" · ")}</div>
             </div>
-            {!isNew && f.active === false && <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-rose-50 text-rose-600">Blocked</span>}
+            {!isNew && f.active === false && <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-rose-50 text-rose-600">Blocked</span>}
             <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-100 grid place-items-center text-ink-tertiary flex-shrink-0"><M n="close" c="text-base" /></button>
           </div>
           <div className="mt-4 inline-flex rounded-xl bg-slate-100 p-1">
@@ -1521,21 +1488,25 @@ function EmployeeEditorDrawer({ emp, roles, onClose, onSaved }: { emp: any | nul
             ))}
           </div>
         </div>
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+      }
+      footer={<>
+          <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : isNew ? "Add teammate" : "Save"}</button>
+          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
+      </>}>
           {err && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
 
           {tab === "general" && (
           <div className="space-y-4">
             <div className="grid grid-cols-2 gap-3">
-              <div><label className={lblc}>Full name</label><input value={f.name || ""} onChange={(e) => set("name", e.target.value)} className={fld} /></div>
-              <div><label className={lblc}>Position</label><input value={f.position || ""} onChange={(e) => set("position", e.target.value)} className={fld} placeholder="Technician" /></div>
-              <div><label className={lblc}>Email</label><input value={f.email || ""} onChange={(e) => set("email", e.target.value)} className={fld} /></div>
-              <div><label className={lblc}>Phone</label><input value={f.phone || ""} onChange={(e) => set("phone", e.target.value)} className={`${fld} tabular-nums`} /></div>
-              <div><label className={lblc}>Name on documents</label><input value={f.public_name || ""} onChange={(e) => set("public_name", e.target.value)} className={fld} /></div>
-              <div><label className={lblc}>Tax ID</label><input value={f.tax_id || ""} onChange={(e) => set("tax_id", e.target.value)} className={`${fld} font-mono`} /></div>
-              <div><label className={lblc}>Hired date</label><DateField mode="date" value={(f.hired_at || "").slice(0, 10)} onChange={(v) => set("hired_at", v)} /></div>
+              <div><label htmlFor="st-full-name" className={lblc}>Full name</label><input id="st-full-name" value={f.name || ""} onChange={(e) => set("name", e.target.value)} className={fld} /></div>
+              <div><label htmlFor="st-position" className={lblc}>Position</label><input id="st-position" value={f.position || ""} onChange={(e) => set("position", e.target.value)} className={fld} placeholder="Technician" /></div>
+              <div><label htmlFor="st-email" className={lblc}>Email</label><input id="st-email" value={f.email || ""} onChange={(e) => set("email", e.target.value)} className={fld} /></div>
+              <div><label htmlFor="st-phone" className={lblc}>Phone</label><input id="st-phone" value={f.phone || ""} onChange={(e) => set("phone", e.target.value)} className={`${fld} tabular-nums`} /></div>
+              <div><label htmlFor="st-name-on-documents" className={lblc}>Name on documents</label><input id="st-name-on-documents" value={f.public_name || ""} onChange={(e) => set("public_name", e.target.value)} className={fld} /></div>
+              <div><label htmlFor="st-tax-id" className={lblc}>Tax ID</label><input id="st-tax-id" value={f.tax_id || ""} onChange={(e) => set("tax_id", e.target.value)} className={`${fld} font-mono`} /></div>
+              <div><span className={lblc}>Hired date</span><DateField label="Hired date" mode="date" value={(f.hired_at || "").slice(0, 10)} onChange={(v) => set("hired_at", v)} /></div>
             </div>
-            <div><label className={lblc}>Note</label><textarea value={f.note || ""} onChange={(e) => set("note", e.target.value)} rows={2} className={fld} /></div>
+            <div><label htmlFor="st-note" className={lblc}>Note</label><textarea id="st-note" value={f.note || ""} onChange={(e) => set("note", e.target.value)} rows={2} className={fld} /></div>
             <div>
               <label className={lblc}>Skills</label>
               <div className="flex flex-wrap gap-1.5 mb-1.5">
@@ -1556,14 +1527,14 @@ function EmployeeEditorDrawer({ emp, roles, onClose, onSaved }: { emp: any | nul
           {tab === "access" && (
           <div className="space-y-4">
             <div className="grid grid-cols-2 gap-3">
-              <div><label className={lblc}>Role</label>
-                <TeklySelect value={f.role_id || ""} onChange={(e) => set("role_id", e.target.value)} className={`${fld} appearance-none`}><option value="">{f.role_id ? "Choose a role…" : emp?.id && emp.id === me?.id && me?.is_owner ? "Owner (full access)" : "No role (no access yet)"}</option>{roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</TeklySelect></div>
-              <div><label className={lblc}>Home location</label>
-                <TeklySelect value={f.location_id || ""} onChange={(e) => set("location_id", e.target.value)} className={`${fld} appearance-none`}><option value="">All locations</option>{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>
+              <div><label htmlFor="st-role" className={lblc}>Role</label>
+                <TeklySelect id="st-role" value={f.role_id || ""} onChange={(e) => set("role_id", e.target.value)} className={`${fld} appearance-none`}><option value="">{f.role_id ? "Choose a role…" : emp?.id && emp.id === me?.id && me?.is_owner ? "Owner (full access)" : "No role (no access yet)"}</option>{roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</TeklySelect></div>
+              <div><label htmlFor="st-home-location" className={lblc}>Home location</label>
+                <TeklySelect id="st-home-location" value={f.location_id || ""} onChange={(e) => set("location_id", e.target.value)} className={`${fld} appearance-none`}><option value="">All locations</option>{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>
             </div>
             {!isNew && (
               <label className="flex items-center justify-between py-1 cursor-pointer">
-                <div><div className="text-xs font-semibold text-ink-primary">Active</div><div className="text-[11px] text-ink-tertiary">Blocked employees can't sign in.</div></div>
+                <div><div className="text-xs font-semibold text-ink-primary">Active</div><div className="text-xs text-ink-tertiary">Blocked employees can't sign in.</div></div>
                 <button type="button" onClick={() => set("active", !(f.active !== false))} className={`w-10 h-6 rounded-full transition-colors flex-shrink-0 ${f.active !== false ? "bg-primary" : "bg-slate-300"} relative`}><span className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all ${f.active !== false ? "left-[18px]" : "left-0.5"}`} /></button>
               </label>
             )}
@@ -1573,11 +1544,11 @@ function EmployeeEditorDrawer({ emp, roles, onClose, onSaved }: { emp: any | nul
           {tab === "payroll" && (
           <div className="space-y-4">
             <div className="grid grid-cols-3 gap-3">
-              <div><label className={lblc}>Wage type</label>
-                <TeklySelect value={f.wage_type || "fixed"} onChange={(e) => set("wage_type", e.target.value)} className={`${fld} appearance-none`}><option value="fixed">Fixed salary</option><option value="hourly">Hourly</option></TeklySelect></div>
-              <div><label className={lblc}>Wage value</label><input type="number" value={f.wage_value ?? ""} onChange={(e) => set("wage_value", e.target.value)} className={`${fld} font-mono`} /></div>
-              <div><label className={lblc}>Pay hours from</label>
-                <TeklySelect value={f.hourly_basis === "attendance" ? "attendance" : "labour"} onChange={(e) => set("hourly_basis", e.target.value)} className={`${fld} appearance-none`}><option value="labour">Approved job timesheets</option><option value="attendance">Shop clock-in / out</option></TeklySelect></div>
+              <div><label htmlFor="st-wage-type" className={lblc}>Wage type</label>
+                <TeklySelect id="st-wage-type" value={f.wage_type || "fixed"} onChange={(e) => set("wage_type", e.target.value)} className={`${fld} appearance-none`}><option value="fixed">Fixed salary</option><option value="hourly">Hourly</option></TeklySelect></div>
+              <div><label htmlFor="st-wage-value" className={lblc}>Wage value</label><input id="st-wage-value" type="number" value={f.wage_value ?? ""} onChange={(e) => set("wage_value", e.target.value)} className={`${fld} font-mono`} /></div>
+              <div><label htmlFor="st-pay-hours-from" className={lblc}>Pay hours from</label>
+                <TeklySelect id="st-pay-hours-from" value={f.hourly_basis === "attendance" ? "attendance" : "labour"} onChange={(e) => set("hourly_basis", e.target.value)} className={`${fld} appearance-none`}><option value="labour">Approved job timesheets</option><option value="attendance">Shop clock-in / out</option></TeklySelect></div>
             </div>
             <div className="divide-y divide-slate-100">
               <label className="flex items-center justify-between py-2 cursor-pointer"><span className="text-xs font-semibold text-ink-primary">Work-order / job timer</span>
@@ -1592,7 +1563,7 @@ function EmployeeEditorDrawer({ emp, roles, onClose, onSaved }: { emp: any | nul
           {tab === "security" && !isNew && (
             <div className="space-y-4">
                 <div className="flex items-end gap-2">
-                <div className="flex-1"><label className={lblc}>Set new password</label><input value={pw} onChange={(e) => setPw(e.target.value)} type="text" placeholder="Min 8 chars" className={fld} /></div>
+                <div className="flex-1"><label htmlFor="st-set-new-password" className={lblc}>Set new password</label><input id="st-set-new-password" value={pw} onChange={(e) => setPw(e.target.value)} type="text" placeholder="Min 8 chars" className={fld} /></div>
                 <button onClick={resetPassword} disabled={!pw.trim()} className={buttonClass("secondary", "md")}>Set</button>
               </div>
               <div className="flex gap-2">
@@ -1601,19 +1572,13 @@ function EmployeeEditorDrawer({ emp, roles, onClose, onSaved }: { emp: any | nul
               </div>
               {!isSelf && (
                 <div className="border-t border-slate-100 pt-4">
-                  <label className={lblc}>Signed-in devices</label>
+                  <div className={lblc}>Signed-in devices</div>
                   <DeviceList base={`/staff/employees/${emp.id}/sessions`} person={(f.name || emp.name || "This person").split(" ")[0]} />
                 </div>
               )}
             </div>
           )}
-        </div>
-        <div className="px-5 py-4 border-t border-slate-100 flex items-center gap-2">
-          <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : isNew ? "Add teammate" : "Save"}</button>
-          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
-        </div>
-      </div>
-    </div>
+    </Drawer>
   );
 }
 
@@ -1648,84 +1613,74 @@ function PayrollRuleDrawer({ rule, employees, statuses, onClose, onSaved }: { ru
     try { await api.del(`/payroll/rules/${rule.id}`); onSaved("Rule deleted"); } catch (e: any) { setErr(e?.message || "Failed"); }
   }
 
-  const lblc = "block text-[11px] font-bold text-ink-tertiary  mb-1";
+  const lblc = "block text-xs font-semibold text-ink-tertiary  mb-1";
   const fld = "glass-input w-full py-2 px-3 text-xs font-semibold text-ink-primary rounded-lg";
   const isPct = f.calc_type === "percent";
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={onClose} />
-      <div className="relative w-[520px] max-w-full bg-white h-full shadow-clay-drawer flex flex-col border-l border-slate-200/90 animate-[slideIn_.3s_cubic-bezier(.16,1,.3,1)]">
-        <style>{`@keyframes slideIn{from{transform:translateX(100%)}to{transform:translateX(0)}}`}</style>
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100">
-          <div><span className="text-[11px] font-bold text-primary block">Team › Payroll rules</span><h2 className="font-bold text-ink-primary">{isNew ? "New commission rule" : f.name}</h2></div>
-          <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-100 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button>
-        </div>
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+    <Drawer size="md" label={isNew ? "New commission rule" : f.name} title={isNew ? "New commission rule" : f.name} sub="Team › Payroll rules" onClose={onClose}
+      footer={<div className="w-full flex items-center justify-between gap-2">
+          <div className="flex gap-2">
+            <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : isNew ? "Add rule" : "Save"}</button>
+            <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
+          </div>
+          {!isNew ? <button onClick={del} className="px-3 py-2 rounded-lg text-xs font-semibold text-rose-600 hover:bg-rose-50">Delete</button> : <span />}
+      </div>}>
           {err && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
 
           <div className="bg-white rounded-xl border border-slate-200/90 shadow-clay-card p-4 space-y-3">
-            <h3 className="text-xs font-bold text-ink-primary">Trigger</h3>
-            <div><label className={lblc}>Rule name</label><input value={f.name || ""} onChange={(e) => set("name", e.target.value)} className={fld} /></div>
-            <div><label className={lblc}>Pays when this happens (event)</label>
-              <TeklySelect value={f.event} onChange={(e) => set("event", e.target.value)} className={fld}>
+            <h3 className="text-xs font-semibold text-ink-primary">Trigger</h3>
+            <div><label htmlFor="st-rule-name" className={lblc}>Rule name</label><input id="st-rule-name" value={f.name || ""} onChange={(e) => set("name", e.target.value)} className={fld} /></div>
+            <div><label htmlFor="st-pays-when-this-happens-event" className={lblc}>Pays when this happens (event)</label>
+              <TeklySelect id="st-pays-when-this-happens-event" value={f.event} onChange={(e) => set("event", e.target.value)} className={fld}>
                 {PAYROLL_EVENTS.map((ev) => <option key={ev} value={ev}>{PAYROLL_EVENT_LABELS[ev]}</option>)}
               </TeklySelect></div>
-            <div><label className={lblc}>Applies to</label>
-              <TeklySelect value={f.employee_id || ""} onChange={(e) => set("employee_id", e.target.value)} className={fld}>
+            <div><label htmlFor="st-applies-to" className={lblc}>Applies to</label>
+              <TeklySelect id="st-applies-to" value={f.employee_id || ""} onChange={(e) => set("employee_id", e.target.value)} className={fld}>
                 <option value="">All employees (or by role default)</option>
                 {employees.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
               </TeklySelect></div>
           </div>
 
           <div className="bg-white rounded-xl border border-slate-200/90 shadow-clay-card p-4 space-y-3">
-            <h3 className="text-xs font-bold text-ink-primary">Amount</h3>
+            <h3 className="text-xs font-semibold text-ink-primary">Amount</h3>
             <div className="grid grid-cols-2 gap-3">
-              <div><label className={lblc}>Type</label>
-                <TeklySelect value={f.calc_type} onChange={(e) => set("calc_type", e.target.value)} className={fld}><option value="percent">Percentage</option><option value="flat">Flat amount</option></TeklySelect></div>
-              <div><label className={lblc}>{isPct ? "Percent (%)" : "Amount"}</label><input type="number" value={f.amount ?? ""} onChange={(e) => set("amount", e.target.value)} className={`${fld} font-mono`} /></div>
+              <div><label htmlFor="st-type" className={lblc}>Type</label>
+                <TeklySelect id="st-type" value={f.calc_type} onChange={(e) => set("calc_type", e.target.value)} className={fld}><option value="percent">Percentage</option><option value="flat">Flat amount</option></TeklySelect></div>
+              <div><label htmlFor="st-amount" className={lblc}>{isPct ? "Percent (%)" : "Amount"}</label><input id="st-amount" type="number" value={f.amount ?? ""} onChange={(e) => set("amount", e.target.value)} className={`${fld} font-mono`} /></div>
               {isPct && (
-                <div><label className={lblc}>Percentage of</label>
-                  <TeklySelect value={f.percent_basis} onChange={(e) => set("percent_basis", e.target.value)} className={fld}><option value="total">Line / order total</option><option value="margin">Gross profit (margin)</option></TeklySelect></div>
+                <div><label htmlFor="st-percentage-of" className={lblc}>Percentage of</label>
+                  <TeklySelect id="st-percentage-of" value={f.percent_basis} onChange={(e) => set("percent_basis", e.target.value)} className={fld}><option value="total">Line / order total</option><option value="margin">Gross profit (margin)</option></TeklySelect></div>
               )}
-              <div><label className={lblc}>Coefficient (×)</label><input type="number" step="0.1" value={f.coefficient ?? ""} onChange={(e) => set("coefficient", e.target.value)} className={`${fld} font-mono`} /></div>
+              <div><label htmlFor="st-coefficient" className={lblc}>Coefficient (×)</label><input id="st-coefficient" type="number" step="0.1" value={f.coefficient ?? ""} onChange={(e) => set("coefficient", e.target.value)} className={`${fld} font-mono`} /></div>
             </div>
           </div>
 
           <div className="bg-white rounded-xl border border-slate-200/90 shadow-clay-card p-4 space-y-3">
-            <h3 className="text-xs font-bold text-ink-primary">Conditions</h3>
+            <h3 className="text-xs font-semibold text-ink-primary">Conditions</h3>
             <div className="grid grid-cols-2 gap-3">
-              <div><label className={lblc}>Earned</label>
-                <TeklySelect value={f.calc_timing} onChange={(e) => set("calc_timing", e.target.value)} className={fld}>{PAYROLL_TIMINGS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</TeklySelect></div>
+              <div><label htmlFor="st-earned" className={lblc}>Earned</label>
+                <TeklySelect id="st-earned" value={f.calc_timing} onChange={(e) => set("calc_timing", e.target.value)} className={fld}>{PAYROLL_TIMINGS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</TeklySelect></div>
               {f.calc_timing === "on_status" && (
-                <div><label className={lblc}>At status</label>
-                  <TeklySelect value={f.trigger_status_key || ""} onChange={(e) => set("trigger_status_key", e.target.value)} className={fld}><option value="">— pick —</option>{statuses.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}</TeklySelect></div>
+                <div><label htmlFor="st-at-status" className={lblc}>At status</label>
+                  <TeklySelect id="st-at-status" value={f.trigger_status_key || ""} onChange={(e) => set("trigger_status_key", e.target.value)} className={fld}><option value="">— pick —</option>{statuses.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}</TeklySelect></div>
               )}
-              <div><label className={lblc}>Only for orders</label>
-                <TeklySelect value={f.term_condition} onChange={(e) => set("term_condition", e.target.value)} className={fld}>{PAYROLL_TERMS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</TeklySelect></div>
-              <div><label className={lblc}>Level</label>
-                <TeklySelect value={f.rule_level} onChange={(e) => set("rule_level", e.target.value)} className={fld}>{PAYROLL_LEVELS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</TeklySelect></div>
+              <div><label htmlFor="st-only-for-orders" className={lblc}>Only for orders</label>
+                <TeklySelect id="st-only-for-orders" value={f.term_condition} onChange={(e) => set("term_condition", e.target.value)} className={fld}>{PAYROLL_TERMS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</TeklySelect></div>
+              <div><label htmlFor="st-level" className={lblc}>Level</label>
+                <TeklySelect id="st-level" value={f.rule_level} onChange={(e) => set("rule_level", e.target.value)} className={fld}>{PAYROLL_LEVELS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</TeklySelect></div>
               {f.rule_level === "category" && (
-                <div className="col-span-2"><label className={lblc}>Category name</label><input value={f.category || ""} onChange={(e) => set("category", e.target.value)} className={fld} placeholder="e.g. Screens" /></div>
+                <div className="col-span-2"><label htmlFor="st-category-name" className={lblc}>Category name</label><input id="st-category-name" value={f.category || ""} onChange={(e) => set("category", e.target.value)} className={fld} placeholder="e.g. Screens" /></div>
               )}
               {(f.rule_level === "product" || f.rule_level === "service") && (
-                <div className="col-span-2"><label className={lblc}>{f.rule_level === "product" ? "Product" : "Service"} ID</label><input value={(f.rule_level === "product" ? f.product_id : f.service_id) || ""} onChange={(e) => set(f.rule_level === "product" ? "product_id" : "service_id", e.target.value)} className={`${fld} font-mono`} placeholder="Paste the catalog item ID" /></div>
+                <div className="col-span-2"><label htmlFor="st-item-id" className={lblc}>{f.rule_level === "product" ? "Product" : "Service"} ID</label><input id="st-item-id" value={(f.rule_level === "product" ? f.product_id : f.service_id) || ""} onChange={(e) => set(f.rule_level === "product" ? "product_id" : "service_id", e.target.value)} className={`${fld} font-mono`} placeholder="Paste the catalog item ID" /></div>
               )}
             </div>
             <label className="flex items-center justify-between py-1 cursor-pointer">
-              <div><div className="text-xs font-semibold text-ink-primary">Reverse if the order is deleted</div><div className="text-[11px] text-ink-tertiary">Claws back the commission when the source record is removed.</div></div>
+              <div><div className="text-xs font-semibold text-ink-primary">Reverse if the order is deleted</div><div className="text-xs text-ink-tertiary">Claws back the commission when the source record is removed.</div></div>
               <button type="button" onClick={() => set("cancel_if_deleted", !(f.cancel_if_deleted !== false))} className={`w-10 h-6 rounded-full flex-shrink-0 relative transition-colors ${f.cancel_if_deleted !== false ? "bg-primary" : "bg-slate-300"}`}><span className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all ${f.cancel_if_deleted !== false ? "left-[18px]" : "left-0.5"}`} /></button>
             </label>
           </div>
-        </div>
-        <div className="px-5 py-4 border-t border-slate-100 flex items-center justify-between gap-2 bg-slate-50/60">
-          <div className="flex gap-2">
-            <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : isNew ? "Add rule" : "Save"}</button>
-            <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
-          </div>
-          {!isNew ? <button onClick={del} className="px-3 py-2 rounded-lg text-xs font-bold text-rose-600 hover:bg-rose-50">Delete</button> : <span />}
-        </div>
-      </div>
-    </div>
+    </Drawer>
   );
 }
 
@@ -1752,26 +1707,19 @@ function FormFieldsDrawer({ type, onClose, onChanged }: { type: any; onClose: ()
   }
   async function del(id: string) { try { await api.del(`/forms/fields/${id}`); load(); onChanged(); } catch { /* ignore */ } }
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={onClose} />
-      <div className="relative w-[480px] max-w-full bg-white h-full shadow-drawer flex flex-col">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
-          <div><h2 className="font-bold text-ink-primary">Custom fields</h2><p className="text-[11px] text-ink-tertiary">{type.name || type.label}</p></div>
-          <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button>
-        </div>
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+    <Drawer size="sm" label="Custom fields" title="Custom fields" sub={type.name || type.label} onClose={onClose}>
           <div className="rounded-xl border border-slate-200 divide-y divide-slate-100">
             {!fields && <div className="p-4 text-xs text-ink-tertiary">Loading…</div>}
             {fields?.length === 0 && <EmptyState size="section" icon={<M n="tune" c="text-lg" />} title="No custom fields yet." />}
             {fields?.map((f) => (
               <div key={f.id} className="flex items-center justify-between px-4 py-2.5 text-xs">
-                <div><span className="font-bold text-ink-primary">{f.field_label}</span><span className="ml-2 text-[11px] bg-slate-100 text-ink-tertiary px-1.5 py-0.5 rounded">{f.field_type}</span>{f.required && <span className="ml-1 text-[11px] text-rose-600 font-semibold">required</span>}{f.show_when_field_key && <span className="ml-1 text-[11px] text-primary font-semibold">conditional</span>}{f.upsell_comparator && <span className="ml-1 text-[11px] text-amber-700 font-semibold">upsell</span>}{f.gate_status_key && <span className="ml-1 text-[11px] text-rose-600 font-semibold">gate</span>}</div>
+                <div><span className="font-semibold text-ink-primary">{f.field_label}</span><span className="ml-2 text-xs bg-slate-100 text-ink-tertiary px-1.5 py-0.5 rounded">{f.field_type}</span>{f.required && <span className="ml-1 text-xs text-rose-600 font-semibold">required</span>}{f.show_when_field_key && <span className="ml-1 text-xs text-primary font-semibold">conditional</span>}{f.upsell_comparator && <span className="ml-1 text-xs text-amber-700 font-semibold">upsell</span>}{f.gate_status_key && <span className="ml-1 text-xs text-rose-600 font-semibold">gate</span>}</div>
                 <button onClick={() => del(f.id)} className="text-rose-600 font-semibold hover:underline">Delete</button>
               </div>
             ))}
           </div>
           <div className="rounded-xl border border-slate-200 p-4 space-y-3">
-            <div className="text-[11px] font-bold text-ink-tertiary">Add a field</div>
+            <div className="text-xs font-semibold text-ink-tertiary">Add a field</div>
             <input value={nf.field_label} onChange={(e) => setNf({ ...nf, field_label: e.target.value })} placeholder="Field label" className="w-full bg-white border border-slate-200 rounded-lg text-sm px-3 py-2 focus:outline-none focus:ring-1 focus:ring-primary" />
             <div className="flex items-center gap-3">
               <TeklySelect value={nf.field_type} onChange={(e) => setNf({ ...nf, field_type: e.target.value })} className="bg-white border border-slate-200 rounded-lg text-sm px-3 py-2 capitalize">
@@ -1826,9 +1774,7 @@ function FormFieldsDrawer({ type, onClose, onChanged }: { type: any; onClose: ()
               </>}
             </div>
           </div>
-        </div>
-      </div>
-    </div>
+    </Drawer>
   );
 }
 
@@ -1837,14 +1783,14 @@ function SecTable({ rows, cols, onRowClick, onDelete }: { rows: any[] | null | u
   if (rows.length === 0) return <div className="p-5 text-xs text-ink-tertiary">Nothing here yet.</div>;
   return (
     <table className="w-full text-left border-collapse text-xs">
-      <thead><tr className="bg-slate-50/60 border-b border-slate-100 text-ink-tertiary text-[11px] font-bold ">
+      <thead><tr className="bg-slate-50/60 border-b border-slate-100 text-ink-tertiary text-xs font-semibold ">
         {cols.map(([h]) => <th key={h} className="py-2.5 px-4">{h}</th>)}
         {(onRowClick || onDelete) && <th className="py-2.5 px-4 text-right">Actions</th>}
       </tr></thead>
       <tbody className="divide-y divide-slate-100 font-medium text-ink-secondary">
         {rows.map((r, i) => (
           <tr key={r?.id || i} className={`hover:bg-blue-50/30 ${onRowClick ? "cursor-pointer" : ""}`} {...clickableRow(onRowClick ? () => onRowClick(r) : undefined)}>
-            {cols.map(([h, fn], j) => <td key={h} className={`py-2.5 px-4 ${j === 0 ? "font-bold text-ink-primary" : ""}`}>{fn(r)}</td>)}
+            {cols.map(([h, fn], j) => <td key={h} className={`py-2.5 px-4 ${j === 0 ? "font-semibold text-ink-primary" : ""}`}>{fn(r)}</td>)}
             {(onRowClick || onDelete) && (
               <td className="py-2.5 px-4 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                 {onRowClick && <button onClick={() => onRowClick(r)} className="text-primary font-semibold hover:underline mr-3">Edit</button>}
@@ -1883,7 +1829,7 @@ function VarPicker({ onInsert, module }: { onInsert: (tok: string) => void; modu
   return (
     <div className="border border-slate-200 rounded-lg bg-slate-50/60 flex flex-col max-h-[460px]">
       <div className="p-2 border-b border-slate-200">
-        <div className="text-[11px] font-semibold text-ink-tertiary mb-1 px-1">Insert variable</div>
+        <div className="text-xs font-semibold text-ink-tertiary mb-1 px-1">Insert variable</div>
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search variables…" className="w-full bg-white border border-slate-200 rounded-md text-xs px-2 py-1.5 focus:outline-none focus:ring-1 focus:ring-primary" />
       </div>
       <div className="flex-1 overflow-y-auto p-1.5 space-y-1">
@@ -1894,14 +1840,14 @@ function VarPicker({ onInsert, module }: { onInsert: (tok: string) => void; modu
             <div key={g.group}>
               <button type="button" onClick={() => setOpen((o) => ({ ...o, [g.group]: !isOpen }))}
                 className="w-full flex items-center justify-between px-2 py-1.5 rounded-md hover:bg-slate-200/60 text-left">
-                <span className="text-[11px] font-bold text-ink-secondary ">{g.group}</span>
+                <span className="text-xs font-semibold text-ink-secondary ">{g.group}</span>
                 <M n={isOpen ? "expand_less" : "expand_more"} c="text-sm text-ink-tertiary" />
               </button>
               {isOpen && (
                 <div className="flex flex-wrap gap-1 px-1.5 pb-1.5">
                   {g.items.map((tok) => (
                     <button key={tok} type="button" onClick={() => onInsert(tok)} title={`Insert ${tok}`}
-                      className="text-[11px] tabular-nums px-1.5 py-0.5 rounded border border-slate-200 bg-white hover:bg-primary hover:text-white hover:border-primary transition-colors">
+                      className="text-xs tabular-nums px-1.5 py-0.5 rounded border border-slate-200 bg-white hover:bg-primary hover:text-white hover:border-primary transition-colors">
                       {tok.replace(/^\{|\}$/g, "")}
                     </button>
                   ))}
@@ -1926,7 +1872,7 @@ function CharCounter({ text, sms }: { text: string; sms: boolean }) {
   const len = text.length;
   const seg = smsSegments(len);
   return (
-    <div className="mt-1 flex items-center gap-2 text-[11px] text-ink-tertiary">
+    <div className="mt-1 flex items-center gap-2 text-xs text-ink-tertiary">
       <span>{len} character{len === 1 ? "" : "s"}</span>
       {sms && (
         <>
@@ -1964,14 +1910,12 @@ function EditorDrawer({ title, fields, initial, varModule, onClose, onSave, onDe
     try { await onSave(v); } catch (e: any) { setErr(e?.message || "Could not save"); setBusy(false); }
   }
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={onClose} />
-      <div className={`relative ${hasVars ? "w-[720px]" : "w-[440px]"} max-w-full bg-white h-full shadow-drawer flex flex-col`}>
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
-          <h2 className="font-bold text-ink-primary">{title}</h2>
-          <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button>
-        </div>
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+    <Drawer size={hasVars ? "lg" : "sm"} label={title} title={title} onClose={onClose}
+      footer={<>
+          <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Save"}</button>
+          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
+          {onDelete && initial?.id && <button onClick={async () => { if (await confirmDialog("Delete this item?", { danger: true, confirmLabel: "Delete" })) { await onDelete(); } }} className="ml-auto h-9 px-3.5 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 mr-auto">Delete</button>}
+      </>}>
           {err && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
           {fields.map((f) => (
             f.type === "checkbox" ? (
@@ -2019,14 +1963,7 @@ function EditorDrawer({ title, fields, initial, varModule, onClose, onSave, onDe
             </div>
             )
           ))}
-        </div>
-        <div className="px-5 py-4 border-t border-slate-200 flex items-center gap-2">
-          <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Save"}</button>
-          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
-          {onDelete && initial?.id && <button onClick={async () => { if (await confirmDialog("Delete this item?", { danger: true, confirmLabel: "Delete" })) { await onDelete(); } }} className="ml-auto h-9 px-3.5 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 mr-auto">Delete</button>}
-        </div>
-      </div>
-    </div>
+    </Drawer>
   );
 }
 
@@ -2111,7 +2048,7 @@ function StatusMultiSelect({ value, list, onChange, single, placeholder }: {
               style={{ background: smsTintBg(s?.color), border: `0.5px solid ${smsTintBorder(s?.color)}`, color: s?.color || SMS_DEFAULT_COLOR }}>
               <span className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ background: s?.color || SMS_DEFAULT_COLOR }} />
               {s?.name || key}
-              <span {...clickable((e) => { e.stopPropagation(); pick(key); })} aria-label={`Remove ${s?.name || key}`} className="w-4 h-4 grid place-items-center rounded-full hover:bg-black/5 cursor-pointer"><M n="close" c="text-[12px]" /></span>
+              <span {...clickable((e) => { e.stopPropagation(); pick(key); })} aria-label={`Remove ${s?.name || key}`} className="w-4 h-4 grid place-items-center rounded-full hover:bg-slate-200/60 cursor-pointer"><M n="close" c="text-[12px]" /></span>
             </span>
           );
         })}
@@ -2132,13 +2069,13 @@ function StatusMultiSelect({ value, list, onChange, single, placeholder }: {
           <div className="flex-1 min-h-0 overflow-y-auto p-1.5 space-y-0.5">
             {!single && cur.length > 0 && (
               <div className="flex items-center justify-end px-1 pb-0.5">
-                <button type="button" onClick={() => setCur([])} className="text-[11px] font-semibold text-primary hover:underline">Clear all</button>
+                <button type="button" onClick={() => setCur([])} className="text-xs font-semibold text-primary hover:underline">Clear all</button>
               </div>
             )}
             {shown.length === 0 && <div className="px-2 py-3 text-xs text-ink-tertiary text-center">{list.length === 0 ? "No statuses yet." : "No match"}</div>}
             {groups.map((g) => (
               <div key={g}>
-                <p className="px-2.5 pt-2 pb-0.5 text-[11px] font-bold text-ink-tertiary ">{grpLabel(g)}</p>
+                <p className="px-2.5 pt-2 pb-0.5 text-xs font-semibold text-ink-tertiary ">{grpLabel(g)}</p>
                 {shown.filter((s) => (s.status_group || "other") === g).map((s) => {
                   const sel = cur.includes(s.key);
                   return (
@@ -2178,7 +2115,7 @@ function EcommerceSettings() {
   }
   const platformName = (p: string) => (p === "woocommerce" ? "WooCommerce" : p === "shopify" ? "Shopify" : humanize(p));
   return (
-    <div className="max-w-3xl"><SectionCard title="E-commerce stores" count={items?.length}>
+    <div><SectionCard title="E-commerce stores" count={items?.length}>
       <div className="px-5 py-3 border-b border-slate-100">
         {!open && <button type="button" onClick={() => setOpen(true)} className={btnPrimary}><M n="add" c="text-sm" />Connect store</button>}
         {open && (
@@ -2240,7 +2177,7 @@ function SsoSettings() {
     <div><label htmlFor={`sso-${k}`} className={lbl}>{label}</label><input id={`sso-${k}`} type={extra.type || "text"} value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} placeholder={extra.placeholder} className={field} /></div>
   );
   return (
-    <div className="max-w-3xl"><SectionCard title="SSO connections" count={items?.length}>
+    <div><SectionCard title="SSO connections" count={items?.length}>
       <div className="px-5 py-3 border-b border-slate-100">
         {!open && <button type="button" onClick={() => setOpen(true)} className={btnPrimary}><M n="add" c="text-sm" />Add connection</button>}
         {open && (
@@ -2302,7 +2239,7 @@ function ApprovalsSettings() {
   }
   const pill = (s: string): BadgeTone => s === "approved" ? "success" : s === "rejected" ? "danger" : "warning";
   return (
-    <div className="max-w-3xl"><SectionCard title="Approval requests" count={items?.length}>
+    <div><SectionCard title="Approval requests" count={items?.length}>
       <div className="px-5 py-2.5 border-b border-slate-100">
         <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1">
           {([["pending", "Pending"], ["all", "All"]] as const).map(([s, l]) => <button key={s} type="button" onClick={() => setFilter(s)} aria-pressed={filter === s}
@@ -2399,13 +2336,13 @@ function AssetCatalog() {
         <div className={box}>
           <div className="px-4 py-2.5 border-b border-slate-100 text-sm font-semibold text-ink-primary">Groups ({groups.length})</div>
           <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto">
-            <button type="button" onClick={() => { setGsel(""); setBsel(""); }} className={`w-full text-left px-4 py-2 text-xs font-bold ${!gsel ? "bg-blue-50/60 text-primary" : "text-ink-secondary hover:bg-slate-50"}`}>All groups</button>
+            <button type="button" onClick={() => { setGsel(""); setBsel(""); }} className={`w-full text-left px-4 py-2 text-xs font-semibold ${!gsel ? "bg-blue-50/60 text-primary" : "text-ink-secondary hover:bg-slate-50"}`}>All groups</button>
             {groups.map((g) => {
               const rule = ruleFor(g.id);
               return (
                 <div key={g.id} className={`px-4 py-2 flex items-center gap-2 ${gsel === g.id ? "bg-blue-50/60" : "hover:bg-slate-50"}`}>
                   <button type="button" onClick={() => { setGsel(g.id); setBsel(""); }} className="flex-1 text-left min-w-0">
-                    <div className="text-xs font-bold text-ink-primary truncate">{g.label}</div>
+                    <div className="text-xs font-semibold text-ink-primary truncate">{g.label}</div>
                     {rule && <div className="text-xs text-ink-tertiary">ID: {(rule.allowed_kinds || []).map((k: string) => ID_LABEL[k] || k).join(" / ") || "—"}</div>}
                   </button>
                   {!g.is_system && <button aria-label="Close" type="button" onClick={() => delRow("groups", g.id)} className="text-ink-tertiary hover:text-rose-600"><M n="close" c="text-sm" /></button>}
@@ -2423,7 +2360,7 @@ function AssetCatalog() {
             {shownBrands.length === 0 && <p className="px-4 py-3 text-xs text-ink-tertiary">No brands.</p>}
             {shownBrands.map((b) => (
               <div key={b.id} className={`px-4 py-2 flex items-center gap-2 ${bsel === b.id ? "bg-blue-50/60" : "hover:bg-slate-50"}`}>
-                <button type="button" onClick={() => setBsel(b.id)} className="flex-1 text-left text-xs font-bold text-ink-primary truncate">{b.name}</button>
+                <button type="button" onClick={() => setBsel(b.id)} className="flex-1 text-left text-xs font-semibold text-ink-primary truncate">{b.name}</button>
                 {!b.is_system && <button aria-label="Close" type="button" onClick={() => delRow("brands", b.id)} className="text-ink-tertiary hover:text-rose-600"><M n="close" c="text-sm" /></button>}
               </div>
             ))}
@@ -2439,7 +2376,7 @@ function AssetCatalog() {
             {bsel && shownModels.length === 0 && <p className="px-4 py-3 text-xs text-ink-tertiary">No models for this brand.</p>}
             {bsel && shownModels.map((m) => (
               <div key={m.id} className="px-4 py-2 flex items-center gap-2 hover:bg-slate-50">
-                <span className="flex-1 text-xs font-bold text-ink-primary truncate">{m.name}{(m.year_from || m.year_to) ? <span className="text-ink-tertiary font-normal"> · {m.year_from || "…"}–{m.year_to || "…"}</span> : null}</span>
+                <span className="flex-1 text-xs font-semibold text-ink-primary truncate">{m.name}{(m.year_from || m.year_to) ? <span className="text-ink-tertiary font-normal"> · {m.year_from || "…"}–{m.year_to || "…"}</span> : null}</span>
                 {!m.is_system && <button aria-label="Close" type="button" onClick={() => delRow("models", m.id)} className="text-ink-tertiary hover:text-rose-600"><M n="close" c="text-sm" /></button>}
               </div>
             ))}
@@ -2459,10 +2396,9 @@ function IndustryNote({ onChange }: { onChange: () => void }) {
   const cur = (d?.templates || []).find((t: any) => t.key === d?.current);
   return (
     <div className="flex items-center gap-3 bg-white rounded-2xl border border-slate-200/90 shadow-clay-card px-5 py-4">
-      <span className="w-9 h-9 rounded-xl bg-primary/10 text-primary grid place-items-center flex-shrink-0"><M n="handyman" c="text-lg" /></span>
       <div className="min-w-0">
         <div className="text-sm text-ink-primary">{cur ? <>Your shop repairs: <span className="font-semibold">{cur.label}</span></> : "What your shop repairs"}</div>
-        <div className="text-[11px] text-ink-tertiary">The brands, models and groups below follow this. Change it in General.</div>
+        <div className="text-xs text-ink-tertiary">The brands, models and groups below follow this. Change it in General.</div>
       </div>
       <button onClick={onChange} className={buttonClass("secondary", "md", "ml-auto flex-shrink-0")}>Change</button>
     </div>
@@ -2485,7 +2421,6 @@ function MultiAssetSwitch() {
   return (
     <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card px-5 py-4">
       <div className="flex items-start gap-3">
-        <span className="w-9 h-9 rounded-xl bg-primary/10 text-primary grid place-items-center flex-shrink-0"><M n="inventory" c="text-lg" /></span>
         <div className="min-w-0">
           <div className="text-sm font-semibold text-ink-primary">Several items per job</div>
           <div className="text-xs text-ink-tertiary leading-relaxed">For customers who drop off a batch, like six tools at once. One job holds every item, each with its own problem and result, and each service or part can be marked for one item.</div>
@@ -2591,7 +2526,7 @@ function CloseRules({ type, onChanged, inline }: { type: any; onChanged?: () => 
           <span title={label}>{short[k]}</span>
         </label>
       ))}
-      {err && <p role="alert" className="text-2xs text-rose-600">{err}</p>}
+      {err && <p role="alert" className="text-xs text-rose-600">{err}</p>}
     </div>
   );
   return (
@@ -2603,7 +2538,7 @@ function CloseRules({ type, onChanged, inline }: { type: any; onChanged?: () => 
           <span>{label}</span>
         </label>
       ))}
-      {err && <p role="alert" className="text-[11px] text-rose-600">{err}</p>}
+      {err && <p role="alert" className="text-xs text-rose-600">{err}</p>}
     </div>
   );
 }
@@ -2672,7 +2607,7 @@ function FormsDesigner({ types, onAddType, onEditType, onDeleteType, onAdvanced,
   const menu = "absolute top-full mt-1.5 z-40 bg-white rounded-2xl border border-slate-200/90 shadow-drawer p-1.5";
   const item = "w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-left text-xs transition-colors";
   return (
-    <div className="max-w-6xl space-y-4">
+    <div className="space-y-4">
       <Tabs label="Forms" value={group} onChange={(id) => { setGroup(id); setOpen(""); }}
         tabs={FORM_GROUPS.map((x) => ({ id: x.id, label: x.label, icon: <M n={x.icon} c="text-sm" /> }))} />
 
@@ -2717,7 +2652,7 @@ function FormsDesigner({ types, onAddType, onEditType, onDeleteType, onAdvanced,
               {open === "more" && (
                 <div role="menu" className={`${menu} right-0 w-72`}>
                   {onEditType && <button role="menuitem" onClick={() => { setOpen(""); onEditType(type); }} className={`${item} text-ink-primary hover:bg-slate-50`}><M n="edit" c="text-sm text-ink-tertiary" />Edit name, colour and start status</button>}
-                  <button role="menuitem" onClick={() => { setOpen(""); onAdvanced(type); }} className={`${item} text-ink-primary hover:bg-slate-50`}><M n="tune" c="text-sm text-ink-tertiary" /><span>Advanced rules<span className="block text-2xs font-normal text-ink-tertiary">Show only when, upsell, block status</span></span></button>
+                  <button role="menuitem" onClick={() => { setOpen(""); onAdvanced(type); }} className={`${item} text-ink-primary hover:bg-slate-50`}><M n="tune" c="text-sm text-ink-tertiary" /><span>Advanced rules<span className="block text-xs font-normal text-ink-tertiary">Show only when, upsell, block status</span></span></button>
                   <div className="my-1 border-t border-slate-100" />
                   <button role="menuitem" disabled={!!type.is_default} title={type.is_default ? "The default job type can't be deleted" : undefined}
                     onClick={() => { setOpen(""); onDeleteType(type); }} className={`${item} text-rose-600 hover:bg-rose-50 disabled:opacity-40 disabled:hover:bg-transparent disabled:cursor-not-allowed`}><M n="delete" c="text-sm" />Delete this job type</button>
@@ -2729,7 +2664,6 @@ function FormsDesigner({ types, onAddType, onEditType, onDeleteType, onAdvanced,
           <RequiredSkillsInline type={type} onChanged={onChanged} />
         </div>) : (
           <div className="flex items-center gap-3 h-full">
-            <span className="w-9 h-9 rounded-xl grid place-items-center bg-slate-50 border border-slate-200/80 text-ink-tertiary"><M n={g.icon} c="text-base" /></span>
             <div>
               <div className="text-xs font-semibold text-ink-primary">One {title.toLowerCase()} form</div>
               <div className="text-xs text-ink-tertiary mt-0.5">{g.note}</div>

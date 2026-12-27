@@ -4,7 +4,7 @@ import { money } from "../pages/orders/types";
 // Shared table pieces. Header cells all look the same; number and money columns are right-aligned
 // with tabular digits in both the header and the cells, so totals line up.
 export const tableClass = "w-full text-left border-collapse text-xs";
-export const theadRowClass = "bg-slate-50/80 border-b border-slate-200 text-ink-tertiary text-2xs font-semibold";
+export const theadRowClass = "bg-slate-50/80 border-b border-slate-200 text-ink-tertiary text-xs font-semibold";
 
 export function Th({ num = false, className = "", ...rest }: ThHTMLAttributes<HTMLTableCellElement> & { num?: boolean }) {
   return <th className={`py-3 px-4 ${num ? "text-right" : ""} ${className}`} {...rest} />;

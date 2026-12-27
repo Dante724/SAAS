@@ -45,6 +45,8 @@ export default function AutoPrintPicker({ event }: { event: AutoPrintEvent }) {
     } finally { setSaving(null); }
   }
 
+  // A role that can't manage settings doesn't see the auto-print switch at all (like Orderry).
+  if (!canEdit) return null;
   const label = on.length === 0 ? "Auto-print off" : on.length === 1 ? on[0].name : `${on.length} auto-print`;
   return (
     <>
@@ -56,12 +58,12 @@ export default function AutoPrintPicker({ event }: { event: AutoPrintEvent }) {
       {open && (
         <FloatingMenu anchorSel={`[data-auto-print="${event}"]`} onClose={() => setOpen(false)} width={264}>
           <div>
-            <div className="text-[11px] font-bold text-ink-tertiary px-2 py-1">Print automatically when {WHEN[event]}</div>
+            <div className="text-xs font-semibold text-ink-tertiary px-2 py-1">Print automatically when {WHEN[event]}</div>
             {(tpls || []).map((t) => {
               const checked = (t.auto_print_events || []).includes(event);
               return (
-                <label key={t.id} className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-ink-primary ${canEdit ? "hover:bg-slate-50 cursor-pointer" : "opacity-70"}`}>
-                  <input type="checkbox" checked={checked} disabled={!canEdit || saving === t.id} onChange={() => toggle(t)} />
+                <label key={t.id} className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-ink-primary hover:bg-slate-50 cursor-pointer`}>
+                  <input type="checkbox" checked={checked} disabled={saving === t.id} onChange={() => toggle(t)} />
                   <span className="truncate">{t.name}</span>
                 </label>
               );
@@ -70,11 +72,10 @@ export default function AutoPrintPicker({ event }: { event: AutoPrintEvent }) {
               <p className="px-2 py-1.5 text-ink-tertiary">No documents can print here yet. Add one in Settings → Documents you print.</p>
             )}
             {tpls === null && <p className="px-2 py-1.5 text-ink-tertiary">Loading…</p>}
-            <p className="px-2 pt-1.5 mt-1 border-t border-slate-100 text-[11px] text-ink-tertiary">
-              {canEdit ? "Applies to the whole shop. Untick everything and nothing prints by itself."
-                : "Only someone who manages settings can change this."}
+            <p className="px-2 pt-1.5 mt-1 border-t border-slate-100 text-xs text-ink-tertiary">
+              Applies to the whole shop. Untick everything and nothing prints by itself.
             </p>
-            {err && <p className="px-2 py-1 text-[11px] text-rose-600">{err}</p>}
+            {err && <p className="px-2 py-1 text-xs text-rose-600">{err}</p>}
           </div>
         </FloatingMenu>
       )}

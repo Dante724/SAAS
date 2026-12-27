@@ -25,12 +25,64 @@ router = APIRouter(prefix="/api/reports", tags=["reports"])
 
 # Short per-org cache for the dashboard tiles: every reports visit (and every tab) used to
 # re-run all of these aggregates. Shop-wide numbers, the same for everyone allowed to see
-# them, so a few seconds of staleness is harmless (no invalidation: up to _DASH_TTL_S stale).
+# them, so a few seconds of staleness is harmless. Recording money drops the shop's entries
+# (bust_dash, QA low #5), so Home and Reports show a payment at once instead of up to
+# _DASH_TTL_S later.
 # With REDIS_URL set the entry lives in Redis (`dash:{org_id}`), shared by every worker;
 # without Redis, or while it is unreachable, the bounded in-process dict below is used and
 # the request never fails because of the cache.
 _DASH_TTL_S = 30
 _dash_cache: dict = {}   # org_id -> (expires_at, payload)
+
+
+def _dash_org(key) -> Optional[str]:
+    """The shop an in-process entry belongs to: the org id, or the 2nd item of a tuple key."""
+    return key if isinstance(key, str) else (key[1] if isinstance(key, tuple) and len(key) > 1 else None)
+
+
+async def _dash_gen_key(r, oid: str, redis_key: str) -> str:
+    """The Redis key under the shop's current generation: bust_dash bumps `dashgen:{oid}`, so
+    every older entry of the shop is never read again (and expires on its own)."""
+    gen = await r.get(f"dashgen:{oid}")
+    if isinstance(gen, bytes):
+        gen = gen.decode()
+    return f"{redis_key}:g{gen}" if gen else redis_key
+
+
+async def bust_dash(oid: str) -> None:
+    """Drop a shop's cached dashboard figures (Reports tiles, Home): called when money is
+    recorded. Never fails the caller."""
+    for k in [k for k in list(_dash_cache) if _dash_org(k) == oid]:
+        _dash_cache.pop(k, None)
+    from backend.services import ratelimit
+    r = await ratelimit.get_aredis()
+    if r is not None:
+        try:
+            await r.incr(f"dashgen:{oid}")
+        except Exception:   # noqa: BLE001 — Redis down: its entries lapse within _DASH_TTL_S
+            ratelimit.aredis_failed()
+
+
+def bust_dash_after_commit(db, oid: str) -> None:
+    """Clear the shop's figures again once this session commits: a dashboard read between the
+    money being posted and the commit would otherwise store the old figures for the whole TTL."""
+    from sqlalchemy import event
+    s = db.sync_session
+    pending = s.info.setdefault("dash_bust", set())
+    if not pending:
+        def _after_commit(sess):
+            oids = sess.info.pop("dash_bust", set())
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                loop = None
+            for o in oids:
+                for k in [k for k in list(_dash_cache) if _dash_org(k) == o]:
+                    _dash_cache.pop(k, None)
+                if loop is not None:
+                    loop.create_task(bust_dash(o))      # Redis: bump the shop's generation
+        event.listen(s, "after_commit", _after_commit, once=True)
+    pending.add(oid)
 
 
 async def _dash_get(oid: str, *, key=None, redis_key=None):
@@ -41,7 +93,7 @@ async def _dash_get(oid: str, *, key=None, redis_key=None):
     r = await ratelimit.get_aredis()
     if r is not None:
         try:
-            raw = await r.get(redis_key or f"dash:{oid}")
+            raw = await r.get(await _dash_gen_key(r, oid, redis_key or f"dash:{oid}"))
             return json.loads(raw) if raw else None
         except Exception:   # noqa: BLE001 — Redis down or bad entry: fall back in-process
             ratelimit.aredis_failed()
@@ -57,7 +109,7 @@ async def _dash_put(oid: str, out: dict, *, key=None, redis_key=None, ttl: int =
     r = await ratelimit.get_aredis()
     if r is not None:
         try:
-            await r.set(redis_key or f"dash:{oid}", json_dumps(out), ex=ttl)
+            await r.set(await _dash_gen_key(r, oid, redis_key or f"dash:{oid}"), json_dumps(out), ex=ttl)
             return
         except Exception:   # noqa: BLE001 — fall back in-process
             ratelimit.aredis_failed()
@@ -871,11 +923,32 @@ async def _rep_stock_levels(db, org, df, dt, **kw):
     return cols, data
 
 
+def _activity_conds(org, kw) -> list:
+    """Re-check 24 Dec 2026: the activity log shows only what its reader may open (the jobs of their
+    branches and of their own work, their contacts, and inquiries only with "See inquiries")."""
+    from sqlalchemy import and_, or_
+
+    from backend.models import Client, Lead
+    from backend.services import scoping
+    scope, may_leads = kw.get("access"), kw.get("may_leads", True)
+    if scope is None or scope.full:
+        return [] if may_leads else [EventFeedItem.entity_type != "lead"]
+    E = EventFeedItem
+    allowed = [and_(E.entity_type == "order", E.entity_id.in_(scoping.visible_orders_subq(scope, org))),
+               and_(E.entity_type == "client", E.entity_id.in_(
+                   select(Client.id).where(Client.org_id == org, *scoping.client_conds(scope))))]
+    if may_leads:
+        allowed.append(and_(E.entity_type == "lead", E.entity_id.in_(
+            select(Lead.id).where(Lead.org_id == org, *scoping.lead_conds(scope)))))
+    return [or_(*allowed)]
+
+
 async def _rep_activity_log(db, org, df, dt, **kw):
     # Text only: the row's photo or file never leaves the database for this report (PERF-05).
     rows = (await db.execute(select(
         EventFeedItem.created_at, EventFeedItem.entity_type, EventFeedItem.body).where(
-        EventFeedItem.org_id == org, EventFeedItem.created_at >= df, EventFeedItem.created_at <= dt)
+        EventFeedItem.org_id == org, EventFeedItem.created_at >= df, EventFeedItem.created_at <= dt,
+        *_activity_conds(org, kw))
         .order_by(EventFeedItem.created_at.desc()).limit(500))).all()
     cols = ["When", "Entity", "Event"]
     data = [[_local(r.created_at, kw), r.entity_type or "—", r.body or ""] for r in rows]
@@ -1431,6 +1504,11 @@ async def _builder_kw(db, current, report_key: str, location_id, role_id, employ
     # SEC-04: inventory reports cover only the warehouses the caller reaches
     kw = {"location_id": location_id, "reach": await warehouses.reach(db, current),
           **(filters.kw if filters else {})}
+    if report_key == "activity_log":
+        from backend.services import scoping
+        from backend.services.auth import has_perm
+        kw.update(access=await scoping.scope_for(db, current),
+                  may_leads=await has_perm(db, current, "can_view_leads"))
     if report_key in PAYROLL_REPORTS:
         from backend.services.payroll_views import assert_payroll_scope, payroll_scope_ids
         if employee_id:
@@ -1645,13 +1723,20 @@ async def company_dashboard(
     they are kept for HOME_DASHBOARD_CACHE_S seconds (Redis when set, so every worker shares
     them); what money a caller may see is decided per request, after the cache."""
     from backend.config import settings
+    from backend.services import scoping
     oid = current.org_id
     location_id = await _scoped_location(db, current, location_id)
+    # QA 21 Dec 2026 (M3): a role that sees only its own jobs (or not every status) counts only the
+    # jobs its work-order list shows, and its "by assignee" holds no one else's workload. Those
+    # figures are that person's, so they are kept under their own key.
+    jobs_scope = await scoping.scope_for(db, current)
+    job_conds = scoping.order_conds(jobs_scope) if (jobs_scope.own_orders or jobs_scope.hidden_statuses) else []
+    who = f":{current.id}" if job_conds else ""
     ttl = int(getattr(settings, "HOME_DASHBOARD_CACHE_S", 0) or 0)
-    ckey, rkey = ("home", oid, location_id or ""), f"home:{oid}:{location_id or ''}"
+    ckey, rkey = ("home", oid, location_id or "", who), f"home:{oid}:{location_id or ''}{who}"
     out = await _dash_get(oid, key=ckey, redis_key=rkey) if ttl > 0 else None
     if out is None:
-        out = await _company_figures(db, oid, location_id)
+        out = await _company_figures(db, oid, location_id, job_conds)
         if ttl > 0:
             await _dash_put(oid, out, key=ckey, redis_key=rkey, ttl=ttl)
 
@@ -1692,8 +1777,9 @@ async def _perm_set(db, current: Employee, codes: tuple) -> dict:
     return {c: bool(role) and role_allows(role, c) for c in codes}
 
 
-async def _company_figures(db, oid: str, location_id: Optional[str]) -> dict:
-    """Home's figures for the whole shop (or one branch), before any role hides money."""
+async def _company_figures(db, oid: str, location_id: Optional[str], job_conds: list = ()) -> dict:
+    """Home's figures for the whole shop (or one branch), before any role hides money.
+    `job_conds` narrows the job counts to the jobs the caller's role may see (scoping.order_conds)."""
     from backend.models import Account, OrderStatus
     now = now_utc()
     tz = await shop_tzname(db, oid)   # today/this month start on the shop's clock, not UTC's
@@ -1710,6 +1796,7 @@ async def _company_figures(db, oid: str, location_id: Optional[str]) -> dict:
     scope = [Order.org_id == oid, Order.is_estimate == False]  # noqa: E712
     if location_id:
         scope.append(Order.location_id == location_id)
+    scope.extend(job_conds)
     statuses = (await db.execute(select(OrderStatus).where(OrderStatus.org_id == oid, OrderStatus.record_type == "work_order"))).scalars().all()
     grp = {s.key: s.status_group for s in statuses}
     closed_groups = {"closed", "dropped"}
@@ -2158,10 +2245,21 @@ async def home_feed(
     ).scalar() or 0
 
     items = []
+    # Re-check 24 Dec 2026: an item links to a page; someone who can't open that page doesn't get it
+    # (a payroll-only role was sent to Inquiries). Same rights as the menu (frontend NAV_PERM).
+    # The role is already loaded (Home's statement budget): the owner check runs only if it says no.
+    from backend.services.auth import is_shop_owner
+    from backend.services.permissions import role_allows
+    need = {"unpaid": "can_view_invoices", "inquiries": "can_view_leads"}
+    denied = {c for c in set(need.values()) if role is not None and not role_allows(role, c)}
+    if denied and await is_shop_owner(db, current):
+        denied = set()
 
     def add(key, kind, icon, n, title, to):
         if sources is not None and key not in sources:
             return  # owner turned this signal off for this role
+        if need.get(key) in denied:
+            return
         if n and n > 0:
             items.append({"key": key, "kind": kind, "icon": icon, "count": int(n), "title": title, "to": to})
 

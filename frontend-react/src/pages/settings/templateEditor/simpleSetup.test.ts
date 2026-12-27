@@ -15,7 +15,7 @@ describe("sections", () => {
     expect(labels(invoice)).toEqual(["Header", "Customer", "Line items", "Totals", "Terms & notes"]);
     const r = parse(receipt);
     expect(contentRoot(r.body).tagName).toBe("DIV");
-    expect(sections(r).map((s) => s.tagName)).toEqual(["P", "P", "P", "TABLE", "TABLE", "P"]);
+    expect(sections(r).map((s) => s.tagName)).toEqual(["P", "P", "P", "TABLE", "TABLE", "DIV", "P", "DIV"]);
   });
   it("parsing and saving back without a change keeps every condition where it was", () => {
     const back = serialize(parse(receipt));

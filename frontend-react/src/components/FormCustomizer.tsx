@@ -113,13 +113,13 @@ export default function FormCustomizer({ form, typeId, title }: { form: FormKey;
 
   const addSlot = (at: number) => addAt === at ? (
     <div className="rounded-xl border border-dashed border-primary/60 bg-blue-50/40 p-3 space-y-2.5">
-      <div className="flex items-center justify-between"><span className="text-xs font-bold text-primary">Add a field here</span>
+      <div className="flex items-center justify-between"><span className="text-xs font-semibold text-primary">Add a field here</span>
         <button onClick={() => setAddAt(null)} className="text-ink-tertiary hover:text-ink-primary"><M n="close" c="text-sm" /></button></div>
       {sugg.length > 0 && <div className="flex flex-wrap gap-1.5">
         {sugg.map((s) => <button key={s.label} onClick={() => createField(s.label, s.field_type, s.options, at)}
           className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-ink-secondary hover:border-primary hover:text-primary flex items-center gap-1"><M n="add" c="text-xs" />{s.label}</button>)}
       </div>}
-      {hidden.length > 0 && <div className="flex flex-wrap gap-1.5 items-center"><span className="text-[11px] text-ink-tertiary">Hidden:</span>
+      {hidden.length > 0 && <div className="flex flex-wrap gap-1.5 items-center"><span className="text-xs text-ink-tertiary">Hidden:</span>
         {hidden.map((h) => <button key={h.ref} onClick={() => { const next = (items || []).filter((x) => x.ref !== h.ref); next.splice(Math.min(at, next.length), 0, { ...h, visible: true }); persist(next); setAddAt(null); setSel(h.ref); }}
           className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-ink-tertiary hover:text-primary flex items-center gap-1"><M n="visibility" c="text-xs" />{h.label}</button>)}
       </div>}
@@ -131,7 +131,7 @@ export default function FormCustomizer({ form, typeId, title }: { form: FormKey;
   ) : (
     <div className="relative h-2">
       <button onClick={() => { setAddAt(at); setSel(null); }} aria-label="Add a field here"
-        className="group absolute inset-x-0 -top-1.5 h-5 z-10 flex items-center gap-2 text-[11px] font-semibold text-transparent hover:text-primary">
+        className="group absolute inset-x-0 -top-1.5 h-5 z-10 flex items-center gap-2 text-xs font-semibold text-transparent hover:text-primary">
         <span className="flex-1 h-px bg-transparent group-hover:bg-primary/40" /><span className="flex items-center gap-1 px-2 rounded-full group-hover:bg-white"><M n="add" c="text-sm" />Add a field</span><span className="flex-1 h-px bg-transparent group-hover:bg-primary/40" />
       </button>
     </div>
@@ -141,7 +141,7 @@ export default function FormCustomizer({ form, typeId, title }: { form: FormKey;
     <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] gap-5 items-start">
       <div className="bg-slate-50/80 rounded-2xl border border-slate-200/80 p-4">
         <div className="flex items-center gap-2 mb-3">
-          <span className="text-sm font-bold text-ink-primary">{title || "Form"}</span>
+          <span className="text-sm font-semibold text-ink-primary">{title || "Form"}</span>
           <span className="text-xs text-ink-tertiary">Drag to reorder · click to edit</span>
           <span className={`ml-auto text-xs font-semibold flex items-center gap-1 ${state === "error" ? "text-rose-600" : "text-emerald-700"}`}>
             {state === "saving" && "Saving…"}{state === "saved" && <><M n="check" c="text-sm" />Saved</>}{state === "error" && "Couldn't save — try again"}</span>
@@ -150,7 +150,7 @@ export default function FormCustomizer({ form, typeId, title }: { form: FormKey;
           <div className="rounded-xl border border-slate-200 bg-white/60 px-3 py-2.5 mb-2 flex items-center gap-2.5" title="Always first and always required">
             <M n="lock" c="text-ink-tertiary text-base" />
             <div className="flex-1 min-w-0"><div className="text-xs font-semibold text-ink-secondary mb-1">Name<span className="text-rose-500">*</span>
-              <span className="ml-1.5 px-1.5 py-px rounded bg-slate-100 text-[11px] font-semibold text-ink-tertiary">Always first</span></div>
+              <span className="ml-1.5 px-1.5 py-px rounded bg-slate-100 text-xs font-semibold text-ink-tertiary">Always first</span></div>
               <div className="h-8 rounded-lg bg-slate-50 border border-slate-200/80" /></div>
           </div>
         )}
@@ -171,8 +171,8 @@ export default function FormCustomizer({ form, typeId, title }: { form: FormKey;
                 {it.kind === "header" ? (
                   <div className="flex items-center gap-2 px-3 py-2">
                     <M n="drag_indicator" c="text-ink-tertiary cursor-grab text-base" />
-                    <span className="text-[11px] font-bold text-ink-primary flex-1">{it.label}</span>
-                    <span className="text-[11px] font-semibold text-ink-tertiary">Section</span>
+                    <span className="text-xs font-semibold text-ink-primary flex-1">{it.label}</span>
+                    <span className="text-xs font-semibold text-ink-tertiary">Section</span>
                     <Arrows idx={idx} n={items.length} move={move} />
                   </div>
                 ) : (
@@ -181,9 +181,9 @@ export default function FormCustomizer({ form, typeId, title }: { form: FormKey;
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-1.5 text-xs font-semibold text-ink-secondary mb-1">
                         {it.label}{it.require === "intake" && <span className="text-rose-500">*</span>}
-                        {it.require === "close" && <span className="px-1.5 py-px rounded bg-amber-50 text-[11px] font-semibold text-amber-700">Before closing</span>}
-                        {it.kind === "system" && <span className="px-1.5 py-px rounded bg-slate-100 text-[11px] font-semibold text-ink-tertiary">Built-in</span>}
-                        {it.field?.directory_key && <span className="px-1.5 py-px rounded bg-violet-50 text-[11px] font-semibold text-violet-700">List: {dirs.find((d) => d.key === it.field?.directory_key)?.name || it.field.directory_key}</span>}
+                        {it.require === "close" && <span className="px-1.5 py-px rounded bg-amber-50 text-xs font-semibold text-amber-700">Before closing</span>}
+                        {it.kind === "system" && <span className="px-1.5 py-px rounded bg-slate-100 text-xs font-semibold text-ink-tertiary">Built-in</span>}
+                        {it.field?.directory_key && <span className="px-1.5 py-px rounded bg-slate-100 text-xs font-semibold text-ink-secondary">List: {dirs.find((d) => d.key === it.field?.directory_key)?.name || it.field.directory_key}</span>}
                       </div>
                       <div className="h-8 rounded-lg bg-slate-50 border border-slate-200/80 flex items-center px-3 text-xs text-ink-tertiary truncate">
                         {it.kind === "system" ? SYS_HINT[it.key] || "" : (it.field?.placeholder || HINT[it.field?.field_type || "text"])}</div>
@@ -201,7 +201,7 @@ export default function FormCustomizer({ form, typeId, title }: { form: FormKey;
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm p-4 lg:sticky lg:top-4 space-y-3.5 text-sm">
         {!selected ? (
           <div className="text-ink-tertiary text-sm space-y-2">
-            <div className="font-bold text-ink-primary">Customize this form</div>
+            <div className="font-semibold text-ink-primary">Customize this form</div>
             <p>Drag a field to move it, or click it to rename it, make it required, change the answer type or hide it.</p>
             <p>Use <span className="font-semibold text-primary">Add a field</span> between fields to add one exactly where it belongs.</p>
           </div>
@@ -235,7 +235,7 @@ function FieldPanel({ it, dirs, form, onLabel, onField, onRequired, onHide, onDe
   const [opts, setOpts] = useState((it.field?.options || []).join(", "));
   const [ph, setPh] = useState(it.field?.placeholder || "");
   const f = it.field;
-  const lbl = "block text-[11px] font-bold   text-ink-tertiary mb-1.5";
+  const lbl = "block text-xs font-semibold   text-ink-tertiary mb-1.5";
   const chip = (on: boolean) => `px-3 py-1.5 rounded-lg text-xs font-semibold border ${on ? "bg-primary text-white border-primary" : "bg-white text-ink-secondary border-slate-200 hover:border-slate-300"}`;
   const isChoice = f && (f.field_type === "select" || f.field_type === "multiselect");
   // A yes/no always has an answer at intake, so "required" for it only means "ticked before closing".
@@ -243,8 +243,8 @@ function FieldPanel({ it, dirs, form, onLabel, onField, onRequired, onHide, onDe
   return (
     <>
       <div className="flex items-center gap-2">
-        <span className="font-bold text-ink-primary flex-1 truncate">{it.label}</span>
-        <span className="text-[11px] font-semibold text-ink-tertiary">{it.kind === "system" ? "Built-in field" : it.kind === "header" ? "Section" : TYPE_LABEL[f?.field_type || ""] || f?.field_type}</span>
+        <span className="font-semibold text-ink-primary flex-1 truncate">{it.label}</span>
+        <span className="text-xs font-semibold text-ink-tertiary">{it.kind === "system" ? "Built-in field" : it.kind === "header" ? "Section" : TYPE_LABEL[f?.field_type || ""] || f?.field_type}</span>
       </div>
       {it.kind !== "system" && (
         <div><label className={lbl}>{it.kind === "header" ? "Section name" : "Label"}</label>
@@ -256,7 +256,7 @@ function FieldPanel({ it, dirs, form, onLabel, onField, onRequired, onHide, onDe
           <div className="flex flex-wrap gap-1.5"><button onClick={() => onRequired("")} className={chip(!it.require)}>Optional</button>
             {!isBool && <button onClick={() => onRequired("intake")} className={chip(it.require === "intake")}>At intake</button>}
             {form === "order" && <button onClick={() => onRequired("close")} className={chip(it.require === "close")}>Before closing</button>}</div>
-          <p className="text-[11px] text-ink-tertiary mt-1.5">{it.require === "intake" ? "Can't save the form without it."
+          <p className="text-xs text-ink-tertiary mt-1.5">{it.require === "intake" ? "Can't save the form without it."
             : it.require === "close" ? `Can be empty at check-in, but the work order can't be closed until it's ${isBool ? "ticked" : "filled"}.`
             : "Staff can leave it empty."}</p></div>
       )}
@@ -284,7 +284,7 @@ function FieldPanel({ it, dirs, form, onLabel, onField, onRequired, onHide, onDe
               {(form === "order" || form === "device") && f.field_type !== "header" && (
                 <button onClick={() => onField({ ask_at_checkin: !f.ask_at_checkin })} className={chip(!!f.ask_at_checkin)}>Self check-in</button>)}
             </div>
-            <p className="text-[11px] text-ink-tertiary mt-1.5">
+            <p className="text-xs text-ink-tertiary mt-1.5">
               {form === "order" && it.require === "close" ? "Needed before closing, so it always shows on the job card. " : ""}
               Receipts list it wherever a template has the “Form details” block; the portal shows it on the customer's tracking page.
               {(form === "order" || form === "device") && " Self check-in asks the customer this on the check-in page, so only tick fields a customer should see."}</p></div>

@@ -31,7 +31,7 @@ const TONE: Record<BadgeTone, [string, string]> = {
 export function Badge({ children, tone = "neutral", dot = false, size = "md", className = "" }: { children: ReactNode; tone?: BadgeTone; dot?: boolean; size?: "sm" | "md"; className?: string }) {
   const [fill, dotColor] = TONE[tone];
   return (
-    <span className={`inline-flex items-center gap-1.5 ${size === "sm" ? "h-5 px-1.5" : "h-6 px-2"} rounded-full text-2xs font-semibold whitespace-nowrap ${fill} ${className}`}>
+    <span className={`inline-flex items-center gap-1.5 ${size === "sm" ? "h-5 px-1.5" : "h-6 px-2"} rounded-full text-xs font-semibold whitespace-nowrap ${fill} ${className}`}>
       {dot && <span className={`h-1.5 w-1.5 rounded-full ${dotColor}`} aria-hidden="true" />}{children}
     </span>
   );
