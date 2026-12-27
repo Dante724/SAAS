@@ -387,7 +387,7 @@ export default function SettingsHub() {
           <button onClick={() => { setSec("overview"); setQ(""); }} className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2.5 mb-2 ${sec === "overview" && !q ? "bg-blue-50/80 text-primary" : "text-ink-secondary hover:bg-slate-100"}`}><M n="grid_view" c="text-base" />Overview</button>
           {q.trim() ? (() => {
             const hits = searchSections(q).filter((n) => NAV.includes(n));
-            if (!hits.length) return <div className="text-xs text-ink-tertiary px-2.5 py-3">No settings match "{q}".</div>;
+            if (!hits.length) return <div className="text-xs text-ink-tertiary px-2.5 py-3">No settings match “{q}”.</div>;
             return hits.map((n) => (
               <button key={n.id} onClick={() => { setSec(n.id); setQ(""); }} className="w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2.5 mb-0.5 text-ink-secondary hover:bg-slate-100"><M n={n.icon} c="text-base" />{n.label}<span className="ml-auto text-xs text-ink-tertiary font-medium">{CATS.find((c) => c.id === SEC_CAT[n.id])?.label}</span></button>
             ));
@@ -1508,18 +1508,9 @@ function EmployeeEditorDrawer({ emp, roles, onClose, onSaved }: { emp: any | nul
             </div>
             <div><label htmlFor="st-note" className={lblc}>Note</label><textarea id="st-note" value={f.note || ""} onChange={(e) => set("note", e.target.value)} rows={2} className={fld} /></div>
             <div>
-              <label className={lblc}>Skills</label>
-              <div className="flex flex-wrap gap-1.5 mb-1.5">
-                {(f.skills || []).map((s: string) => (
-                  <span key={s} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 border border-slate-200 text-xs font-medium text-ink-secondary">
-                    {s}
-                    <button type="button" onClick={() => set("skills", (f.skills || []).filter((x: string) => x !== s))} className="text-ink-tertiary hover:text-ink-primary"><M n="close" c="text-[14px]" /></button>
-                  </span>
-                ))}
-              </div>
-              <input placeholder="Type a skill and press Enter" className={fld}
-                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); const v = (e.target as HTMLInputElement).value.trim().toLowerCase(); if (v && !(f.skills || []).includes(v)) { set("skills", [...(f.skills || []), v]); (e.target as HTMLInputElement).value = ""; } } }} />
-              <div className="text-[10px] text-ink-tertiary mt-1">Used for smart assignment matching</div>
+              <label htmlFor="st-skills" className={lblc}>Skills</label>
+              <SkillTags id="st-skills" skills={f.skills || []} onChange={(v) => set("skills", v)} />
+              <div className="text-xs text-ink-tertiary mt-1">Used to suggest technicians for a job</div>
             </div>
           </div>
           )}
@@ -2543,13 +2534,35 @@ function CloseRules({ type, onChanged, inline }: { type: any; onChanged?: () => 
   );
 }
 
+// Skills as removable tags with a box to add one (Enter adds it).
+function SkillTags({ id, skills, onChange, disabled }: { id: string; skills: string[]; onChange: (next: string[]) => void; disabled?: boolean }) {
+  const [text, setText] = useState("");
+  function add() {
+    const v = text.trim().toLowerCase();
+    if (v && !skills.includes(v)) onChange([...skills, v]);
+    setText("");
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {skills.map((s) => (
+        <span key={s} className="inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-lg bg-slate-100 border border-slate-200 text-xs font-medium text-ink-secondary">
+          {s}
+          <button type="button" aria-label={`Remove ${s}`} disabled={disabled} onClick={() => onChange(skills.filter((x) => x !== s))} className="w-5 h-5 grid place-items-center rounded text-ink-tertiary hover:text-ink-primary hover:bg-slate-200"><M n="close" c="text-xs" /></button>
+        </span>
+      ))}
+      <div className="w-48"><input id={id} value={text} disabled={disabled} onChange={(e) => setText(e.target.value)} placeholder="Type a skill, press Enter" className="glass-input w-full h-8 rounded-lg px-2.5 text-xs"
+        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(); } }} /></div>
+    </div>
+  );
+}
+
 function RequiredSkillsInline({ type, onChanged }: { type: any; onChanged?: () => void }) {
   const [skills, setSkills] = useState<string[]>(type.required_skills || []);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
   useEffect(() => { setSkills(type.required_skills || []); }, [type.id, type.required_skills]);
   async function save(next: string[]) {
     const prev = skills;
-    setSkills(next); setBusy(true);
+    setSkills(next); setBusy(true); setErr(null);
     try {
       await api.put(`/forms/types/${type.id}`, {
         name: type.name, color: type.color || "#4f8ef7", initial_status: type.initial_status || "new",
@@ -2559,20 +2572,14 @@ function RequiredSkillsInline({ type, onChanged }: { type: any; onChanged?: () =
         required_skills: next,
       });
       onChanged?.();
-    } catch { setSkills(prev); }
+    } catch (e: any) { setSkills(prev); setErr(e?.message || "Couldn't save the skills. Try again."); }
     finally { setBusy(false); }
   }
   return (
-    <div className="flex flex-wrap items-center gap-1.5 mt-1">
-      <span className="text-[11px] font-semibold text-ink-tertiary mr-1">Required skills</span>
-      {skills.map((s) => (
-        <span key={s} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 border border-slate-200 text-[11px] font-medium text-ink-secondary">
-          {s}
-          <button type="button" disabled={busy} onClick={() => save(skills.filter((x) => x !== s))} className="text-ink-tertiary hover:text-ink-primary"><M n="close" c="text-[12px]" /></button>
-        </span>
-      ))}
-      <input placeholder="+ add skill" disabled={busy} className="w-24 text-[11px] bg-transparent outline-none text-ink-secondary placeholder:text-ink-tertiary"
-        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); const v = (e.target as HTMLInputElement).value.trim().toLowerCase(); if (v && !skills.includes(v)) { save([...skills, v]); (e.target as HTMLInputElement).value = ""; } } }} />
+    <div className="flex flex-wrap items-center gap-2">
+      <label htmlFor="ft-skills" className="text-xs text-ink-secondary">Skills needed</label>
+      <SkillTags id="ft-skills" skills={skills} onChange={save} disabled={busy} />
+      {err && <p role="alert" className="text-xs text-rose-600">{err}</p>}
     </div>
   );
 }

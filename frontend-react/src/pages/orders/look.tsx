@@ -47,3 +47,35 @@ export function dueText(iso: string | null | undefined, open: boolean): [string,
   if (late) return [days >= 0 ? "Due earlier today" : `${-days} day${days === -1 ? "" : "s"} late`, true];
   return [days === 0 ? "Due today" : days === 1 ? "Due tomorrow" : `Due in ${days} days`, false];
 }
+
+export type StatusLook = { name?: string; color?: string };
+// Colours for a status that has none of its own: [pill, dot].
+const PILL: Record<string, [string, string]> = {
+  new: ["bg-blue-100 text-blue-800 border-blue-200", "bg-blue-600"],
+  diagnosed: ["bg-blue-100 text-blue-800 border-blue-200", "bg-blue-600"],
+  waiting_parts: ["bg-amber-100 text-amber-800 border-amber-200", "bg-amber-600"],
+  in_progress: ["bg-cyan-50 text-cyan-800 border-cyan-200", "bg-cyan-600"],
+  in_repair: ["bg-cyan-50 text-cyan-800 border-cyan-200", "bg-cyan-600"],
+  ready: ["bg-green-100 text-green-800 border-green-200", "bg-green-600"],
+  done: ["bg-green-100 text-green-800 border-green-200", "bg-green-600"],
+  delivered: ["bg-slate-100 text-slate-700 border-slate-200", "bg-slate-500"],
+};
+// The status's own name and colour from Settings › Statuses; the key is only a fallback.
+// Used by the table, the board and the scheduler alike, so a status looks the same everywhere.
+export function statusTone(status?: string, st?: StatusLook): { cls: string; style?: React.CSSProperties; dotCls: string; dotStyle?: React.CSSProperties } {
+  if (st?.color) {
+    return { cls: "text-ink-primary", style: { background: tint(st.color), boxShadow: `inset 0 0 0 1px ${tint(st.color, 25)}` }, dotCls: "", dotStyle: { background: st.color } };
+  }
+  const key = (status || "").toLowerCase().replace(/\s+/g, "_");
+  const [cls, dot] = PILL[key] || ["bg-slate-100 text-slate-700 border-slate-200", "bg-slate-500"];
+  return { cls: `border ${cls}`, dotCls: dot };
+}
+export function statusPill(status?: string, st?: StatusLook, small = false) {
+  const label = st?.name || (status || "Not set").replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+  const t = statusTone(status, st);
+  return (
+    <span className={`${small ? "px-1.5 py-0.5 gap-1" : "px-2.5 py-1 gap-1.5"} rounded-full text-xs font-semibold inline-flex items-center whitespace-nowrap max-w-full truncate ${t.cls}`} style={t.style}>
+      <span className={`${small ? "w-1 h-1" : "w-1.5 h-1.5"} rounded-full flex-shrink-0 ${t.dotCls}`} style={t.dotStyle} />{label}
+    </span>
+  );
+}
