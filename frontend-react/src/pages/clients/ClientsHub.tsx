@@ -1,6 +1,6 @@
 import SkeletonRows from "../../components/SkeletonRows";
 import { humanize } from "../../lib/humanize";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Shell, { M } from "../../components/Shell";
 import { api } from "../../api/client";
 import { downloadSheet } from "../../lib/downloadSheet";
@@ -17,6 +17,7 @@ import DataTable, { useColumnPrefs, type ColumnDef } from "../../components/Data
 import { useClientSort, TableCount } from "../../components/Table";
 import { useDebounced, useServerPage } from "../../hooks/useServerPage";
 import { confirmDialog } from "../../lib/dialog";
+import { showNotice } from "../../lib/notice";
 import TagFilterChip from "./TagFilterChip";
 import { useMe } from "../../context/Me";
 import { Avatar } from "../orders/look";
@@ -55,6 +56,9 @@ export default function ClientsHub() {
   const [printIds, setPrintIds] = useState<string[] | null>(null);   // one row's "Print label", else the selection
   const [mergePrev, setMergePrev] = useState<any>(null);
   const [merged, setMerged] = useState<{ logId: string; targetName: string; count: number } | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
+  const ctxRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (!ctxMenu) return; const h = (e: MouseEvent) => { if (ctxRef.current && !ctxRef.current.contains(e.target as Node)) setCtxMenu(null); }; document.addEventListener("mousedown", h); return () => document.removeEventListener("mousedown", h); }, [ctxMenu]);
 
   // Clients page on the server (search included); suppliers are few and stay client-side.
   const dq = useDebounced(q.trim());
@@ -117,7 +121,7 @@ export default function ClientsHub() {
   async function bulkDelete() {
     if (!(await confirmDialog(`Delete ${sel.size} contact(s)? This cannot be undone.`, { danger: true, confirmLabel: "Delete" }))) return;
     setBulkBusy(true);
-    try { for (const id of sel) await api.del(`/clients/${id}`); clearSel(); loadClients(); }
+    try { const count = sel.size; for (const id of sel) await api.del(`/clients/${id}`); clearSel(); loadClients(); showNotice(`${count} contact${count === 1 ? "" : "s"} deleted`); }
     catch (e: any) { setErr(e.message || "Bulk delete failed"); }
     finally { setBulkBusy(false); }
   }
@@ -156,6 +160,7 @@ export default function ClientsHub() {
     const head = ["Name", "Phone", "Email", "Tier", "Balance", "Orders"];
     const body = chosen.map((c) => [c.name ?? "", c.phone ?? "", c.email ?? "", c.loyalty_tier || "Standard", c.balance ?? 0, c.order_count ?? 0]);
     downloadSheet([head, ...body], "csv", `contacts-${isoDate()}`);
+    showNotice(`Exported ${chosen.length} contact${chosen.length === 1 ? "" : "s"}`);
   }
 
   return (
@@ -198,18 +203,6 @@ export default function ClientsHub() {
             </div>
           )}
 
-          {tab === "clients" && sel.size > 0 && (
-            <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 bg-white border border-slate-200/80 rounded-xl px-4 py-2 flex items-center gap-2 text-xs font-medium shadow-[0_8px_30px_rgba(0,0,0,0.12)] backdrop-blur-sm animate-menu-in">
-              <span className="text-ink-primary font-semibold">{sel.size} selected</span>
-              <div className="h-4 w-px bg-slate-200" />
-              <button onClick={() => { setPrintIds(null); setPrintDlg(true); }} disabled={bulkBusy} className="px-2.5 py-1 rounded-lg border border-slate-200 text-ink-secondary hover:bg-slate-50 flex items-center gap-1"><M n="print" c="text-sm" />Print</button>
-              <button onClick={bulkExport} disabled={bulkBusy} className="px-2.5 py-1 rounded-lg border border-slate-200 text-ink-secondary hover:bg-slate-50 flex items-center gap-1"><M n="download" c="text-sm" />Export CSV</button>
-              <button onClick={bulkMerge} disabled={bulkBusy || sel.size < 2} className="px-2.5 py-1 rounded-lg border border-slate-200 text-ink-secondary hover:bg-slate-50 disabled:opacity-40 flex items-center gap-1"><M n="merge" c="text-sm" />Merge</button>
-              <button onClick={bulkDelete} disabled={bulkBusy} className="px-2.5 py-1 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 flex items-center gap-1"><M n="delete" c="text-sm" />Delete</button>
-              <button aria-label="Close" onClick={clearSel} className="ml-auto p-1 rounded-md text-ink-tertiary hover:text-ink-secondary hover:bg-slate-100"><M n="close" c="text-sm" /></button>
-            </div>
-          )}
-
           {tab === "clients" && (
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm overflow-hidden">
               {!rows && !err ? (
@@ -230,6 +223,7 @@ export default function ClientsHub() {
                   sort={cSort.sort}
                   onSort={cSort.onSort}
                   onRowClick={(c: any) => setOpenClient(c.id)}
+                  onRowContextMenu={(c: any, e: React.MouseEvent) => { if (sel.has(c.id) && sel.size > 0) { e.preventDefault(); setCtxMenu({ x: e.clientX, y: e.clientY }); } }}
                   rowClassName={(c: any) => sel.has(c.id) ? "bg-primary/5" : ""}
                   emptyState={
                     tagId || dq ? <div className="py-10 px-4 text-center text-ink-tertiary">{tagId ? "No clients with this tag." : "No clients found."}</div> : (
@@ -240,6 +234,13 @@ export default function ClientsHub() {
                     )
                   }
                 />
+              )}
+              {sel.size > 0 && (
+                <div className="flex items-center gap-1.5 px-4 py-2 text-xs text-primary bg-primary/5 border-t border-primary/10">
+                  <M n="info" c="text-sm" />
+                  <span><span className="font-bold">{sel.size}</span> selected — right-click for actions</span>
+                  <button onClick={clearSel} className="ml-auto p-0.5 text-primary/50 hover:text-primary"><M n="close" c="text-sm" /></button>
+                </div>
               )}
               <TableCount total={cp.total} noun="clients" />
               {rows && cRows.length > 0 && <Pager total={cp.total} page={cp.page} pageSize={cp.pageSize} onPage={cp.setPage} noun="clients" />}
@@ -282,6 +283,21 @@ export default function ClientsHub() {
         endpoint="/documents/render-client-labels" idKey="client_ids"
         docTypes={["client_label", "label", "contact_card"]} />
       {mergePrev && <MergePreviewDialog preview={mergePrev} busy={bulkBusy} onCancel={() => setMergePrev(null)} onConfirm={confirmMerge} />}
+
+      {ctxMenu && (
+        <div ref={ctxRef} className="fixed z-[60]" style={{ top: ctxMenu.y, left: ctxMenu.x }}>
+          <div className="bg-white border border-slate-200 rounded-xl shadow-drawer py-1.5 w-[220px] animate-menu-in">
+            <div className="px-3 py-1 text-[11px] font-bold text-ink-tertiary uppercase tracking-wide">Actions</div>
+            <button onClick={() => { setCtxMenu(null); setPrintIds(null); setPrintDlg(true); }} className="flex items-center gap-2 w-full text-left px-3 py-2 rounded-lg text-[13px] text-ink-primary hover:bg-slate-50 transition-colors"><M n="print" c="text-sm text-ink-tertiary" />Print labels</button>
+            <button onClick={() => { setCtxMenu(null); bulkExport(); }} className="flex items-center gap-2 w-full text-left px-3 py-2 rounded-lg text-[13px] text-ink-primary hover:bg-slate-50 transition-colors"><M n="download" c="text-sm text-ink-tertiary" />Export CSV</button>
+            {sel.size >= 2 && <button onClick={() => { setCtxMenu(null); bulkMerge(); }} className="flex items-center gap-2 w-full text-left px-3 py-2 rounded-lg text-[13px] text-ink-primary hover:bg-slate-50 transition-colors"><M n="merge" c="text-sm text-ink-tertiary" />Merge {sel.size} contacts</button>}
+            <div className="border-t border-slate-100 my-1" />
+            <button onClick={() => { setCtxMenu(null); bulkDelete(); }} className="flex items-center gap-2 w-full text-left px-3 py-2 rounded-lg text-[13px] text-rose-600 hover:bg-rose-50 transition-colors"><M n="delete" c="text-sm" />Delete {sel.size} contact{sel.size === 1 ? "" : "s"}</button>
+            <div className="border-t border-slate-100 my-1" />
+            <button onClick={() => { setCtxMenu(null); clearSel(); }} className="flex items-center gap-2 w-full text-left px-3 py-2 rounded-lg text-[13px] text-ink-tertiary hover:bg-slate-50 transition-colors"><M n="deselect" c="text-sm" />Deselect all</button>
+          </div>
+        </div>
+      )}
     </Shell>
   );
 }
