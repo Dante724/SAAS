@@ -35,7 +35,9 @@ const REPORT_PAGE = 50;
 // Shared by the report export and the custom-report export.
 const exportAoa = downloadSheet;
 
-type Catalog = { tabs: { name: string; reports: { key: string; title: string }[] }[] };
+// `pages`: the other pages on Reports the role has (rp01: each has its own key on the role's Reports
+// list). Left out by an older server = all of them.
+type Catalog = { tabs: { name: string; reports: { key: string; title: string }[] }[]; pages?: string[] };
 type RunResult = { key: string; title: string; columns: { key: string; label: string; align?: string }[] | string[]; rows: any[]; row_count: number };
 
 // Dependency-free horizontal bar chart (CSS widths, no canvas/lib). Values may be negative.
@@ -369,8 +371,13 @@ function ReportsPage() {
   const [prevTotals, setPrevTotals] = useState<(number | null)[] | null>(null);
   const [page, setPage] = useState(1);
   const [ppage, setPpage] = useState(1);
+  // The role can't open this report (rp01: roles can be limited to some reports).
+  const [denied, setDenied] = useState(false);
 
-  useEffect(() => { api.get<any>("/reports/dashboard").then((r) => setDash(r?.stats || r || {})).catch(() => setDash({})); }, []);
+  // A report page is shown once the catalog says the role has it (rp01).
+  const pageOk = (key: string) => !!cat && (!cat.pages || cat.pages.includes(key));
+  const showSummary = pageOk("summary");
+  useEffect(() => { if (showSummary) api.get<any>("/reports/dashboard").then((r) => setDash(r?.stats || r || {})).catch(() => setDash({})); }, [showSummary]);
   useEffect(() => { api.get<any>("/staff/locations").then((r) => setLocs(r.items || r || [])).catch(() => setLocs([])); }, []);
   useEffect(() => {
     // Open the report you had last time (with its location and filters), else the first one.
@@ -431,14 +438,14 @@ function ReportsPage() {
   const gv = (o: any, keys: string[], fb = "—") => { for (const k of keys) { const v = o?.[k]; if (v !== undefined && v !== null && v !== "") return String(v); } return fb; };
 
   async function runWith(key: string, f: string, t: string, flt: ReportFilters = filters, loc: string = locId) {
-    setActive(key); setLoading(true); setSort(null); setQ(""); setChartCol(null); setPrevTotals(null); setPage(1);
+    setActive(key); setLoading(true); setSort(null); setQ(""); setChartCol(null); setPrevTotals(null); setPage(1); setDenied(false);
     remember(key, flt, loc);
     try {
       const qs = new URLSearchParams({ date_from: f, date_to: t, ...filterParams(key, flt) });
       if (loc) qs.set("location_id", loc);
       const r = await api.get<RunResult>(`/reports/run/${key}?${qs.toString()}`); setResult(r);
       loadPrevPeriod(key, f, t, r, flt, loc);   // fire-and-forget; never blocks the table
-    } catch { setResult(null); } finally { setLoading(false); }
+    } catch (e: any) { setResult(null); setDenied(e?.status === 403); } finally { setLoading(false); }
   }
   const run = (key: string) => runWith(key, from, to);
 
@@ -521,10 +528,24 @@ function ReportsPage() {
     : [];
   const deltaPct = (cur: number, prev: number) => prev === 0 ? null : ((cur - prev) / Math.abs(prev)) * 100;
 
+  // Each page shows only for a role that has it: its right, and its key on the role's Reports list.
+  const viewTabs = ([["reports", "Reports", "summarize"],
+    ...(can("can_see_profit") && pageOk("total_profit") ? [["total_profit", "Total profit", "savings"]] : []),
+    ...(pageOk("custom_reports") ? [["custom", "Custom report", "tune"]] : []),
+    ...(pageOk("business_analytics") ? [["fleet", "Business & analytics", "insights"]] : []),
+    ...(pageOk("wo_profitability") ? [["profitability", "Work order profitability", "payments"]] : []),
+    ...(can("can_view_cashflow") && pageOk("marketing") ? [["marketing", "Marketing", "campaign"]] : []),
+    ...(pageOk("insights") ? [["insights", "Insights", "lightbulb"]] : []),
+    ...(pageOk("feedback") ? [["feedback", "Feedback", "reviews"]] : []),
+    ...(can("can_manage_settings") ? [["gopilot", "Go pilot", "qr_code_scanner"]] : [])] as [typeof view, string, string][]);
+  // A page taken off the role mid-session: back to the report list.
+  const viewShown = viewTabs.some(([id]) => id === view);
+  useEffect(() => { if (cat && !viewShown) setView("reports"); }, [cat, viewShown]);
+
   return (
     <Shell title="Reports">
       <Tabs label="Reports sections" className="px-6 pt-3 bg-white/40 flex-shrink-0" value={view} onChange={setView}
-        tabs={([["reports", "Reports", "summarize"], ...(can("can_see_profit") ? [["total_profit", "Total profit", "savings"]] : []), ["custom", "Custom report", "tune"], ["fleet", "Business & analytics", "insights"], ["profitability", "Job profitability", "payments"], ...(can("can_view_cashflow") ? [["marketing", "Marketing", "campaign"]] : []), ["insights", "Insights", "lightbulb"], ["feedback", "Feedback", "reviews"], ...(can("can_manage_settings") ? [["gopilot", "Go pilot", "qr_code_scanner"]] : [])] as [typeof view, string, string][]).map(([id, label, icon]) => ({ id, label, icon: <M n={icon} c="text-sm" /> }))} />
+        tabs={viewTabs.map(([id, label, icon]) => ({ id, label, icon: <M n={icon} c="text-sm" /> }))} />
 
       {view === "custom" && <CustomView />}
       {view === "total_profit" && <div className="flex-1 overflow-y-auto px-6 py-5"><TotalProfit locs={locs} /></div>}
@@ -537,7 +558,7 @@ function ReportsPage() {
         <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
           {view === "profitability" && (
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
-              <div className="p-3.5 border-b border-slate-100 text-xs font-semibold text-ink-primary ">Job profitability</div>
+              <div className="p-3.5 border-b border-slate-100 text-xs font-semibold text-ink-primary ">Work order profitability</div>
               <table className="w-full text-left border-collapse text-xs">
                 <thead><tr className={theadRowClass}>
                   <th className="py-3 px-4">Order</th><th className="py-3 px-4">Customer</th><th className="py-3 px-4 text-right">Sales</th><th className="py-3 px-4 text-right">Costs</th><th className="py-3 px-4 text-right">Profit</th><th className="py-3 px-4 text-right">Margin</th>
@@ -560,7 +581,7 @@ function ReportsPage() {
               </table>
               {profit && profit.length > 0 && (
                 <Pager total={profit.length} page={Math.min(ppage, Math.max(1, Math.ceil(profit.length / REPORT_PAGE)))}
-                       pageSize={REPORT_PAGE} onPage={setPpage} noun="jobs" />
+                       pageSize={REPORT_PAGE} onPage={setPpage} noun="work orders" />
               )}
             </div>
           )}
@@ -636,7 +657,7 @@ function ReportsPage() {
 
       {view === "reports" && (
       <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
-        <PageSummary stats={kpiStats} />
+        {showSummary && <PageSummary stats={kpiStats} />}
 
         <div className="flex flex-col md:flex-row gap-4">
           {/* report catalog */}
@@ -644,7 +665,7 @@ function ReportsPage() {
             {!cat && <div className="p-3 text-xs text-ink-tertiary">Loading…</div>}
             {cat?.tabs.map((t) => (
               <div key={t.name} className="mb-2">
-                <div className="text-xs font-semibold text-ink-tertiary px-2 py-1.5">{t.name === "Work Orders" ? "Work orders" : laborText(t.name)}</div>
+                <div className="text-xs font-semibold text-ink-tertiary px-2 py-1.5">{laborText(t.name)}</div>
                 {t.reports.map((r) => (
                   <button key={r.key} onClick={() => run(r.key)} className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-2 transition-colors ${active === r.key ? "bg-blue-50/80 text-primary font-semibold" : "text-ink-secondary hover:bg-slate-100"}`} title={laborText(r.title)}><span className="line-clamp-2">{laborText(r.title)}</span></button>
                 ))}
@@ -682,7 +703,7 @@ function ReportsPage() {
                   {REPORT_FILTERS[active].includes("hideZero") && (
                     <label className="inline-flex items-center gap-1.5 text-ink-secondary cursor-pointer">
                       <input type="checkbox" className="accent-primary" checked={filters.hideZero} onChange={(e) => changeFilter({ hideZero: e.target.checked })} />
-                      Hide jobs with a zero total
+                      Hide work orders with a zero total
                     </label>
                   )}
                   {REPORT_FILTERS[active].includes("status") && dropStatuses.length > 1 && (
@@ -692,8 +713,8 @@ function ReportsPage() {
                     </TeklySelect>
                   )}
                   {REPORT_FILTERS[active].includes("typeId") && woTypes.length > 0 && (
-                    <TeklySelect aria-label="Job type" value={filters.typeId} onChange={(e) => changeFilter({ typeId: e.target.value })} className="glass-input px-2.5 py-1.5 rounded-lg">
-                      <option value="">Any job type</option>
+                    <TeklySelect aria-label="Work order type" value={filters.typeId} onChange={(e) => changeFilter({ typeId: e.target.value })} className="glass-input px-2.5 py-1.5 rounded-lg">
+                      <option value="">Any work order type</option>
                       {woTypes.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
                     </TeklySelect>
                   )}
@@ -787,7 +808,8 @@ function ReportsPage() {
                 <Pager total={viewRows.length} page={safePage} pageSize={REPORT_PAGE} onPage={setPage}
                        noun={q.trim() ? "matching rows" : "rows"} />
               )}
-              {!loading && !result && <div className="p-12 text-center"><M n="insert_chart" c="mx-auto mb-2 text-4xl text-ink-placeholder" /><p className="mt-2 text-xs text-ink-tertiary">Pick a report from the left to get started.</p></div>}
+              {!loading && !result && denied && <div className="p-12 text-center"><M n="lock" c="mx-auto mb-2 text-4xl text-ink-placeholder" /><p className="mt-2 text-xs text-ink-tertiary">You don't have access to this report.</p></div>}
+              {!loading && !result && !denied && <div className="p-12 text-center"><M n="insert_chart" c="mx-auto mb-2 text-4xl text-ink-placeholder" /><p className="mt-2 text-xs text-ink-tertiary">Pick a report from the left to get started.</p></div>}
             </div>
           </div>
         </div>

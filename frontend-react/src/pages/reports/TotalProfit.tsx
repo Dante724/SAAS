@@ -74,7 +74,7 @@ export default function TotalProfit({ locs }: { locs: { id: string; name: string
   const showOther = !!other && (other.revenue !== 0 || (other.profit ?? 0) !== 0 || other.tax !== 0);
   const cards: { key: CardKey; title: string; hint: string; icon: string }[] = [
     { key: "jobs", title: "Jobs", hint: "Jobs closed, or invoiced and sent", icon: "build" },
-    { key: "dropped", title: "Dropped jobs", hint: "Money paid and kept on jobs that weren't finished", icon: "block" },
+    { key: "dropped", title: "Dropped work orders", hint: "Money paid and kept on work orders that weren't finished", icon: "block" },
     { key: "sales", title: "Counter sales", hint: "Sales without a job", icon: "point_of_sale" },
     ...(showOther ? [{ key: "other" as const, title: "Refunds and other", hint: "Refunds and returns made this period for jobs from other periods, plus invoices not tied to a job", icon: "undo" }] : []),
   ];

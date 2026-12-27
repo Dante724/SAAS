@@ -281,11 +281,20 @@ async def scope_for(db, current) -> AccessScope:
 
 
 # ── SQL filters for lists ──────────────────────────────────────────────────────────────────────
+def own_order_cond(employee_id):
+    """"Only work orders assigned to them" (owner 24 Dec 2026, Orderry's "My orders"): the person is
+    the assigned technician or the manager. Unassigned work orders are not theirs."""
+    return or_(Order.assigned_to_id == employee_id, Order.manager_id == employee_id)
+
+
+def is_own_order(employee_id, order) -> bool:
+    return employee_id is not None and employee_id in (order.assigned_to_id, getattr(order, "manager_id", None))
+
+
 def order_conds(scope: AccessScope) -> list:
     conds = []
     if scope.own_orders:
-        # orders assigned to me, or that nobody owns yet
-        conds.append(or_(Order.assigned_to_id == scope.employee_id, Order.assigned_to_id.is_(None)))
+        conds.append(own_order_cond(scope.employee_id))
     if scope.locations is not None:
         conds.append(Order.location_id.in_(sorted(scope.locations)))
     if scope.hidden_statuses:
@@ -359,7 +368,7 @@ def thread_conds(scope: AccessScope, org_id: str) -> list:
 
 # ── single records ─────────────────────────────────────────────────────────────────────────────
 def order_visible(scope: AccessScope, order) -> bool:
-    if scope.own_orders and order.assigned_to_id not in (scope.employee_id, None):
+    if scope.own_orders and not is_own_order(scope.employee_id, order):
         return False
     if scope.locations is not None and order.location_id not in scope.locations:
         return False   # SEC-03: an empty selection allows nothing

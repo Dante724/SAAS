@@ -86,7 +86,7 @@ export default function MarketingReport({ locs }: { locs: { id: string; name: st
         <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
           <div className="p-3.5 border-b border-slate-100 flex items-baseline justify-between gap-3">
             <h3 className="text-sm font-semibold text-ink-primary">Where your paying customers came from</h3>
-            <p className="text-xs text-ink-tertiary">Jobs finished in the period, as in Job profitability</p>
+            <p className="text-xs text-ink-tertiary">Jobs finished in the period, as in Work order profitability</p>
           </div>
           <table className="w-full text-left border-collapse text-xs">
             <thead><tr className={theadRowClass}>
