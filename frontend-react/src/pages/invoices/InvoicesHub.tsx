@@ -34,6 +34,9 @@ export default function InvoicesHub() {
   const [invPrint, setInvPrint] = useState(false);
   // E-invoicing (Peppol, ZATCA, …) only where the shop's region has a standard; US/CA have none.
   const [einv, setEinv] = useState(false);
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
+  const ctxRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (!ctxMenu) return; const h = (e: MouseEvent) => { if (ctxRef.current && !ctxRef.current.contains(e.target as Node)) setCtxMenu(null); }; document.addEventListener("mousedown", h); return () => document.removeEventListener("mousedown", h); }, [ctxMenu]);
   const reloadInvoices = () => ip.reload();
   const { can } = useMe();
   // Deleting cancels an invoice nobody has paid on (the API refuses one with payments).
@@ -111,9 +114,6 @@ export default function InvoicesHub() {
           )}
           {view === "credit_notes" ? <CreditNotesList /> : <>
           <div className="flex justify-end items-center gap-2">
-            {invSel.size > 0 && (
-              <button onClick={() => setInvPrint(true)} className={btnGhost + " bg-white"}><M n="print" c="text-sm" />Print {invSel.size} selected</button>
-            )}
             <button onClick={() => setNewInv(true)} className={btnPrimary}><M n="add" c="text-sm" />New invoice</button>
           </div>
           {invoices?.length === 0 && !ip.err ? (
@@ -175,9 +175,17 @@ export default function InvoicesHub() {
                   onSort={invSort.onSort}
                   onRowClick={(i) => setOpenInv(i.id)}
                   rowClassName={(i) => invSel.has(i.id) ? "bg-primary/5" : ""}
+                  onRowContextMenu={(inv, e) => { if (invSel.has(inv.id) && invSel.size > 0) { e.preventDefault(); setCtxMenu({ x: e.clientX, y: e.clientY }); } }}
                 />
               )}
             </div>
+            {invSel.size > 0 && (
+              <div className="flex items-center gap-1.5 px-4 py-2 text-xs text-primary bg-primary/5 border-t border-primary/10">
+                <M n="info" c="text-sm" />
+                <span><span className="font-bold">{invSel.size}</span> selected &mdash; right-click for actions</span>
+                <button onClick={() => setInvSel(new Set())} className="ml-auto p-0.5 text-primary/50 hover:text-primary"><M n="close" c="text-sm" /></button>
+              </div>
+            )}
             <TableCount total={ip.total} noun="invoices" />
             {invoices && invoices.length > 0 && <Pager total={ip.total} page={ip.page} pageSize={ip.pageSize} onPage={ip.setPage} noun="invoices" />}
           </div>
@@ -189,6 +197,16 @@ export default function InvoicesHub() {
       <BulkPrintDialog open={invPrint} onClose={() => setInvPrint(false)} ids={[...invSel]} noun="invoice"
         endpoint="/documents/render-invoice-batch" idKey="invoice_ids"
         docTypes={["invoice"]} copies={false} />
+      {ctxMenu && (
+        <div ref={ctxRef} className="fixed z-[60]" style={{ top: ctxMenu.y, left: ctxMenu.x }}>
+          <div className="bg-white border border-slate-200 rounded-xl shadow-drawer py-1.5 w-[220px] animate-menu-in">
+            <div className="px-3 py-1 text-[11px] font-bold text-ink-tertiary uppercase tracking-wide">Actions</div>
+            <button onClick={() => { setCtxMenu(null); setInvPrint(true); }} className="flex items-center gap-2 w-full text-left px-3 py-2 rounded-lg text-[13px] text-ink-primary hover:bg-slate-50 transition-colors"><M n="print" c="text-sm text-ink-tertiary" />Print {invSel.size} invoice{invSel.size === 1 ? "" : "s"}</button>
+            <div className="border-t border-slate-100 my-1" />
+            <button onClick={() => { setCtxMenu(null); setInvSel(new Set()); }} className="flex items-center gap-2 w-full text-left px-3 py-2 rounded-lg text-[13px] text-ink-tertiary hover:bg-slate-50 transition-colors"><M n="deselect" c="text-sm" />Deselect all</button>
+          </div>
+        </div>
+      )}
     </Shell>
   );
 }

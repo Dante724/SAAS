@@ -116,6 +116,10 @@ export default function InventoryHub() {
   const [auditRows, setAuditRows] = useState<Record<string, any[] | null>>({});
   const [psel, setPsel] = useState<Set<string>>(new Set());
   const [asel, setAsel] = useState<Set<string>>(new Set());   // asset selection
+  const [pCtxMenu, setPCtxMenu] = useState<{ x: number; y: number } | null>(null);
+  const [aCtxMenu, setACtxMenu] = useState<{ x: number; y: number } | null>(null);
+  const pCtxRef = useRef<HTMLDivElement>(null);
+  const aCtxRef = useRef<HTMLDivElement>(null);
   const PAGE_SIZE = 50;                 // numbered pagination — 50 rows/page (Stock + Devices)
   const [pPage, setPPage] = useState(1);   // Stock page
   const [secPage, setSecPage] = useState(1);  // shared page for the other tabs (PO + audit) — one visible at a time
@@ -150,7 +154,7 @@ export default function InventoryHub() {
     } catch (e: any) { setLabelErr(e?.message || "Couldn't print these labels"); }
   }
   const labelSelCount = labelMode === "asset" ? asel.size : psel.size;
-  const [pBusy, setPBusy] = useState(false);
+  const [, setPBusy] = useState(false);
   const [action, setAction] = useState<null | { kind: "transfer" | "stocktake" | "write-off" | "return" | "conversion" }>(null);
   const [stk, setStk] = useState<null | { id?: string }>(null);
   const [conv, setConv] = useState(false);
@@ -345,6 +349,8 @@ export default function InventoryHub() {
   // Numbered pagination (50/page). Reset to page 1 when the filtered set changes, and
   // clamp if the current page falls off the end (e.g. after an archive/delete).
   useEffect(() => { setPPage(1); }, [pq, avail, cat, wh]);
+  useEffect(() => { if (!pCtxMenu) return; const h = (e: MouseEvent) => { if (pCtxRef.current && !pCtxRef.current.contains(e.target as Node)) setPCtxMenu(null); }; document.addEventListener("mousedown", h); return () => document.removeEventListener("mousedown", h); }, [pCtxMenu]);
+  useEffect(() => { if (!aCtxMenu) return; const h = (e: MouseEvent) => { if (aCtxRef.current && !aCtxRef.current.contains(e.target as Node)) setACtxMenu(null); }; document.addEventListener("mousedown", h); return () => document.removeEventListener("mousedown", h); }, [aCtxMenu]);
   const pPages = Math.max(1, Math.ceil(shownProducts.length / PAGE_SIZE));
   const pageProducts = shownProducts.slice((Math.min(pPage, pPages) - 1) * PAGE_SIZE, Math.min(pPage, pPages) * PAGE_SIZE);
   const pageAssets = assets || [];
@@ -493,20 +499,6 @@ export default function InventoryHub() {
               <button aria-label="Compact" onClick={() => setDens("compact")} className={`p-1.5 rounded-md ${density === "compact" ? "bg-primary/10 text-primary" : "text-ink-tertiary hover:text-ink-secondary"}`} title="Compact"><M n="density_small" c="text-base" /></button>
             </div>
           </div>
-          {psel.size > 0 && (
-            <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 bg-white border border-slate-200/80 rounded-xl px-4 py-2 flex items-center gap-2 text-xs font-medium shadow-[0_8px_30px_rgba(0,0,0,0.12)] backdrop-blur-sm animate-menu-in">
-              <span className="text-ink-primary font-semibold">{psel.size} selected</span>
-              <div className="h-4 w-px bg-slate-200" />
-              <button onClick={() => openLabelDlg("product")} disabled={pBusy} className="px-2.5 py-1 rounded-lg border border-slate-200 text-ink-secondary hover:bg-slate-50 flex items-center gap-1"><M n="print" c="text-sm" />Print labels</button>
-              <button onClick={pExport} disabled={pBusy} className="px-2.5 py-1 rounded-lg border border-slate-200 text-ink-secondary hover:bg-slate-50 flex items-center gap-1"><M n="download" c="text-sm" />Export CSV</button>
-              <button onClick={() => pAddBarcodes(true)} disabled={pBusy} className="px-2.5 py-1 rounded-lg border border-slate-200 text-ink-secondary hover:bg-slate-50 flex items-center gap-1"><M n="barcode" c="text-sm" />Barcodes</button>
-              <button onClick={pMarkup} disabled={pBusy} className="px-2.5 py-1 rounded-lg border border-slate-200 text-ink-secondary hover:bg-slate-50 flex items-center gap-1"><M n="percent" c="text-sm" />Adjust price</button>
-              <button onClick={() => setBulkAdj(true)} disabled={pBusy} className="px-2.5 py-1 rounded-lg border border-slate-200 text-ink-secondary hover:bg-slate-50 flex items-center gap-1"><M n="tune" c="text-sm" />Adjust qty</button>
-              <button onClick={() => setAction({ kind: "write-off" })} disabled={pBusy} className="px-2.5 py-1 rounded-lg border border-slate-200 text-ink-secondary hover:bg-slate-50 flex items-center gap-1"><M n="delete_sweep" c="text-sm" />Write off</button>
-              {can("can_delete_products") && <button onClick={pDelete} disabled={pBusy} className="px-2.5 py-1 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 flex items-center gap-1"><M n="archive" c="text-sm" />Archive</button>}
-              <button aria-label="Close" onClick={pClear} className="ml-auto p-1 rounded-md text-ink-tertiary hover:text-ink-secondary hover:bg-slate-100"><M n="close" c="text-sm" /></button>
-            </div>
-          )}
           <div className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden">
             {!products ? (
               <SkeletonRows cols={stockCols} />
@@ -524,6 +516,7 @@ export default function InventoryHub() {
                 sort={pSort.sort}
                 onSort={pSort.onSort}
                 onRowClick={(p) => setDrawer({ kind: "product", id: p.id })}
+                onRowContextMenu={(p, e) => { if (psel.has(p.id) && psel.size > 0) { e.preventDefault(); setPCtxMenu({ x: e.clientX, y: e.clientY }); } }}
                 rowClassName={(p) => psel.has(p.id) ? "bg-primary/5" : ""}
                 tableAttrs={{ "data-density": density }}
                 emptyState={
@@ -555,6 +548,13 @@ export default function InventoryHub() {
                 }
               />
             )}
+            {psel.size > 0 && (
+              <div className="flex items-center gap-1.5 px-4 py-2 text-xs text-primary bg-primary/5 border-t border-primary/10">
+                <M n="info" c="text-sm" />
+                <span><span className="font-bold">{psel.size}</span> selected &mdash; right-click for actions</span>
+                <button onClick={pClear} className="ml-auto p-0.5 text-primary/50 hover:text-primary"><M n="close" c="text-sm" /></button>
+              </div>
+            )}
             <TableCount total={shownProducts.length} noun="items in stock" />
             <Pager total={shownProducts.length} page={Math.min(pPage, pPages)} pageSize={PAGE_SIZE} onPage={setPPage} noun="items in stock" />
           </div>
@@ -570,14 +570,6 @@ export default function InventoryHub() {
             </select>
             {searchBar("Search serial, IMEI, plate, client…", aq, setAq)}
           </div>
-          {asel.size > 0 && (
-            <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 bg-white border border-slate-200/80 rounded-xl px-4 py-2 flex items-center gap-2 text-xs font-medium shadow-[0_8px_30px_rgba(0,0,0,0.12)] backdrop-blur-sm animate-menu-in">
-              <span className="text-ink-primary font-semibold">{asel.size} selected</span>
-              <div className="h-4 w-px bg-slate-200" />
-              <button onClick={() => openLabelDlg("asset")} className="px-2.5 py-1 rounded-lg border border-slate-200 text-ink-secondary hover:bg-slate-50 flex items-center gap-1"><M n="print" c="text-sm" />Print labels</button>
-              <button aria-label="Close" onClick={() => setAsel(new Set())} className="ml-auto p-1 rounded-md text-ink-tertiary hover:text-ink-secondary hover:bg-slate-100"><M n="close" c="text-sm" /></button>
-            </div>
-          )}
           <div className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden">
             {!assets ? (
               <SkeletonRows cols={6} />
@@ -595,11 +587,19 @@ export default function InventoryHub() {
                 sort={aSort.sort}
                 onSort={aSort.onSort}
                 onRowClick={(a) => setAssetOpen(a.id)}
+                onRowContextMenu={(a, e) => { if (asel.has(a.id) && asel.size > 0) { e.preventDefault(); setACtxMenu({ x: e.clientX, y: e.clientY }); } }}
                 rowClassName={(a) => asel.has(a.id) ? "bg-primary/5" : ""}
                 emptyState={
                   <div className="py-6 px-5 text-ink-tertiary">{daq ? 'Nothing matches "' + daq + '".' : aState === "written_off" ? "No written-off " + term.assets.toLowerCase() + "." : "No " + term.assets.toLowerCase() + " registered."}</div>
                 }
               />
+            )}
+            {asel.size > 0 && (
+              <div className="flex items-center gap-1.5 px-4 py-2 text-xs text-primary bg-primary/5 border-t border-primary/10">
+                <M n="info" c="text-sm" />
+                <span><span className="font-bold">{asel.size}</span> selected &mdash; right-click for actions</span>
+                <button onClick={() => setAsel(new Set())} className="ml-auto p-0.5 text-primary/50 hover:text-primary"><M n="close" c="text-sm" /></button>
+              </div>
             )}
             <TableCount total={ap.total} noun="devices & assets" />
             <Pager total={ap.total} page={ap.page} pageSize={ap.pageSize} onPage={ap.setPage} noun="devices & assets" />
@@ -713,6 +713,36 @@ export default function InventoryHub() {
       {bulkAdj && <BulkAdjustModal items={(products || []).filter((p) => psel.has(p.id))} onClose={() => setBulkAdj(false)} onDone={() => { setBulkAdj(false); pClear(); loadProducts(); }} />}
       {toOrderOpen && <PartsToOrderModal onClose={() => setToOrderOpen(false)} onCreated={() => { setToOrderOpen(false); setPos(null); setTab("purchase-orders"); }} />}
       {scanStock && <ScanStockPanel onClose={() => setScanStock(false)} onPosted={loadProducts} />}
+
+      {/* Products right-click context menu */}
+      {pCtxMenu && (
+        <div ref={pCtxRef} className="fixed z-[60]" style={{ top: pCtxMenu.y, left: pCtxMenu.x }}>
+          <div className="bg-white border border-slate-200 rounded-xl shadow-drawer py-1.5 w-[220px] animate-menu-in">
+            <div className="px-3 py-1 text-[11px] font-bold text-ink-tertiary uppercase tracking-wide">Actions</div>
+            <button onClick={() => { setPCtxMenu(null); openLabelDlg("product"); }} className="flex items-center gap-2 w-full text-left px-3 py-2 rounded-lg text-[13px] text-ink-primary hover:bg-slate-50 transition-colors"><M n="print" c="text-sm text-ink-tertiary" />Print labels</button>
+            <button onClick={() => { setPCtxMenu(null); pExport(); }} className="flex items-center gap-2 w-full text-left px-3 py-2 rounded-lg text-[13px] text-ink-primary hover:bg-slate-50 transition-colors"><M n="download" c="text-sm text-ink-tertiary" />Export CSV</button>
+            <button onClick={() => { setPCtxMenu(null); pAddBarcodes(true); }} className="flex items-center gap-2 w-full text-left px-3 py-2 rounded-lg text-[13px] text-ink-primary hover:bg-slate-50 transition-colors"><M n="barcode" c="text-sm text-ink-tertiary" />Generate barcodes</button>
+            <button onClick={() => { setPCtxMenu(null); pMarkup(); }} className="flex items-center gap-2 w-full text-left px-3 py-2 rounded-lg text-[13px] text-ink-primary hover:bg-slate-50 transition-colors"><M n="percent" c="text-sm text-ink-tertiary" />Adjust price</button>
+            <button onClick={() => { setPCtxMenu(null); setBulkAdj(true); }} className="flex items-center gap-2 w-full text-left px-3 py-2 rounded-lg text-[13px] text-ink-primary hover:bg-slate-50 transition-colors"><M n="tune" c="text-sm text-ink-tertiary" />Adjust quantity</button>
+            <button onClick={() => { setPCtxMenu(null); setAction({ kind: "write-off" }); }} className="flex items-center gap-2 w-full text-left px-3 py-2 rounded-lg text-[13px] text-ink-primary hover:bg-slate-50 transition-colors"><M n="delete_sweep" c="text-sm text-ink-tertiary" />Write off</button>
+            {can("can_delete_products") && (<><div className="border-t border-slate-100 my-1" /><button onClick={() => { setPCtxMenu(null); pDelete(); }} className="flex items-center gap-2 w-full text-left px-3 py-2 rounded-lg text-[13px] text-rose-600 hover:bg-rose-50 transition-colors"><M n="archive" c="text-sm" />Archive {psel.size} product{psel.size === 1 ? "" : "s"}</button></>)}
+            <div className="border-t border-slate-100 my-1" />
+            <button onClick={() => { setPCtxMenu(null); pClear(); }} className="flex items-center gap-2 w-full text-left px-3 py-2 rounded-lg text-[13px] text-ink-tertiary hover:bg-slate-50 transition-colors"><M n="deselect" c="text-sm" />Deselect all</button>
+          </div>
+        </div>
+      )}
+
+      {/* Assets right-click context menu */}
+      {aCtxMenu && (
+        <div ref={aCtxRef} className="fixed z-[60]" style={{ top: aCtxMenu.y, left: aCtxMenu.x }}>
+          <div className="bg-white border border-slate-200 rounded-xl shadow-drawer py-1.5 w-[220px] animate-menu-in">
+            <div className="px-3 py-1 text-[11px] font-bold text-ink-tertiary uppercase tracking-wide">Actions</div>
+            <button onClick={() => { setACtxMenu(null); openLabelDlg("asset"); }} className="flex items-center gap-2 w-full text-left px-3 py-2 rounded-lg text-[13px] text-ink-primary hover:bg-slate-50 transition-colors"><M n="print" c="text-sm text-ink-tertiary" />Print labels</button>
+            <div className="border-t border-slate-100 my-1" />
+            <button onClick={() => { setACtxMenu(null); setAsel(new Set()); }} className="flex items-center gap-2 w-full text-left px-3 py-2 rounded-lg text-[13px] text-ink-tertiary hover:bg-slate-50 transition-colors"><M n="deselect" c="text-sm" />Deselect all</button>
+          </div>
+        </div>
+      )}
     </Shell>
   );
 }
