@@ -1,8 +1,10 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import { M } from "../../components/Shell";
 import { Order } from "./types";
 import { api } from "../../api/client";
 import WODrawer from "./WODrawer";
+
+type WorkingHours = Record<string, { open?: string; close?: string; closed?: boolean }>;
 
 type Status = { id: string; name?: string; key?: string; status_group?: string; color?: string };
 type SchedulerViewProps = {
@@ -24,6 +26,50 @@ export default function SchedulerView({ allOrders, PILL, norm, stOf, onRefetch, 
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [resizing, setResizing] = useState<{ id: string; startY: number; startDur: number } | null>(null);
+  const [workingHours, setWorkingHours] = useState<WorkingHours | null>(null);
+
+  useEffect(() => {
+    api.get<any>("/staff/locations").then((r) => {
+      const locs = r.items || r || [];
+      const active = locs.find((l: any) => l.active !== false);
+      if (active?.working_hours) setWorkingHours(active.working_hours);
+    }).catch(() => {});
+  }, []);
+
+  const DAY_KEYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+  const bizHours = useMemo(() => {
+    if (!workingHours) return { start: 9, end: 18 };
+    let earliest = 24, latest = 0;
+    for (const day of Object.values(workingHours)) {
+      if (day.closed) continue;
+      const openH = day.open ? parseInt(day.open.split(":")[0], 10) : 9;
+      const closeH = day.close ? parseInt(day.close.split(":")[0], 10) + (parseInt(day.close.split(":")[1] || "0", 10) > 0 ? 1 : 0) : 18;
+      earliest = Math.min(earliest, openH);
+      latest = Math.max(latest, closeH);
+    }
+    if (earliest >= latest) return { start: 9, end: 18 };
+    return { start: earliest, end: latest };
+  }, [workingHours]);
+
+  const isDayOff = (d: Date) => {
+    if (!workingHours) return false;
+    const dayKey = DAY_KEYS[d.getDay()];
+    return workingHours[dayKey]?.closed === true;
+  };
+
+  const isOutsideHours = (d: Date, hour: number) => {
+    if (!workingHours) return false;
+    const dayKey = DAY_KEYS[d.getDay()];
+    const day = workingHours[dayKey];
+    if (!day) return false;
+    if (day.closed) return true;
+    const openH = day.open ? parseInt(day.open.split(":")[0], 10) : 9;
+    const closeH = day.close ? parseInt(day.close.split(":")[0], 10) : 18;
+    const closeM = day.close ? parseInt(day.close.split(":")[1] || "0", 10) : 0;
+    const closeTotal = closeH * 60 + closeM;
+    const slotTotal = hour * 60;
+    return slotTotal < openH * 60 || slotTotal >= closeTotal;
+  };
 
   const monday = (d: Date) => { const x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; };
   const isoD = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -199,7 +245,7 @@ export default function SchedulerView({ allOrders, PILL, norm, stOf, onRefetch, 
       {/* DAY — time-grid with tech columns */}
       {schedMode === "day" && (() => {
         const items = dayItems(anchor);
-        const START_HOUR = 9, END_HOUR = 18, SLOT_MIN = 30;
+        const START_HOUR = bizHours.start, END_HOUR = bizHours.end, SLOT_MIN = 30;
         const slots = Array.from({ length: (END_HOUR - START_HOUR) * 60 / SLOT_MIN }, (_, i) => {
           const totalMin = START_HOUR * 60 + i * SLOT_MIN;
           const h = Math.floor(totalMin / 60), m = totalMin % 60;
@@ -240,13 +286,18 @@ export default function SchedulerView({ allOrders, PILL, norm, stOf, onRefetch, 
                   const techItems = items.filter((o) => (o.assigned_to_id || "__un") === tid);
                   return (
                     <div key={tid} className="relative border-l border-slate-200/60" style={{ height: totalGridH }}>
-                      {slots.map((_, i) => (
-                        <div key={i}
-                          onClick={() => { const scheduledFor = `${isoD(anchor)}T${String(START_HOUR + Math.floor((i * SLOT_MIN) / 60)).padStart(2, "0")}:${String((i * SLOT_MIN) % 60).padStart(2, "0")}:00`; onCreate({ assigneeId: tid === "__un" ? undefined : tid, scheduledFor }); }}
-                          className="absolute left-0 right-0 border-t border-slate-100 hover:bg-primary/5 cursor-pointer transition-colors"
-                          style={{ top: i * SLOT_H, height: SLOT_H }}
-                        />
-                      ))}
+                      {slots.map((s, i) => {
+                        const outside = isOutsideHours(anchor, s.h);
+                        return (
+                          <div key={i}
+                            onClick={() => { const scheduledFor = `${isoD(anchor)}T${String(START_HOUR + Math.floor((i * SLOT_MIN) / 60)).padStart(2, "0")}:${String((i * SLOT_MIN) % 60).padStart(2, "0")}:00`; onCreate({ assigneeId: tid === "__un" ? undefined : tid, scheduledFor }); }}
+                            className={`absolute left-0 right-0 border-t border-slate-100 hover:bg-primary/5 cursor-pointer transition-colors ${outside ? "bg-slate-50/80" : ""}`}
+                            style={{ top: i * SLOT_H, height: SLOT_H }}
+                          >
+                            {outside && <div className="absolute inset-0 bg-[repeating-linear-gradient(45deg,transparent,transparent_4px,rgba(148,163,184,0.08)_4px,rgba(148,163,184,0.08)_8px)]" />}
+                          </div>
+                        );
+                      })}
                       {techItems.map((o) => {
                         const dur = o.duration_min || 60;
                         const top = topOf(o.scheduled_for);
@@ -286,15 +337,17 @@ export default function SchedulerView({ allOrders, PILL, norm, stOf, onRefetch, 
           {weekDays.map((d) => {
             const items = dayItems(d); const isToday = d.getTime() === today.getTime();
             const isPast = d.getTime() < today.getTime();
+            const dayOff = isDayOff(d);
             const dateKey = isoD(d);
             const isDropHere = dropTarget === dateKey && dragId !== null;
             return (
               <div key={d.toISOString()}
                 onDragOver={(e) => onDragOver(e, dateKey)} onDragLeave={onDragLeave} onDrop={(e) => onDrop(e, d)}
-                className={`rounded-2xl border flex flex-col min-h-[200px] transition-colors ${isDropHere ? "border-primary bg-primary/10 ring-2 ring-primary/30" : isToday ? "border-primary/40 bg-primary/5 ring-1 ring-primary/20" : isPast ? "border-slate-200/50 bg-slate-50/30" : "border-slate-200/70 bg-slate-50/60"}`}>
+                className={`rounded-2xl border flex flex-col min-h-[200px] transition-colors ${isDropHere ? "border-primary bg-primary/10 ring-2 ring-primary/30" : isToday ? "border-primary/40 bg-primary/5 ring-1 ring-primary/20" : dayOff ? "border-slate-200/50 bg-slate-100/50" : isPast ? "border-slate-200/50 bg-slate-50/30" : "border-slate-200/70 bg-slate-50/60"}`}>
                 <div className={`px-2.5 py-2 border-b text-center ${isToday ? "border-primary/30" : "border-slate-200/70"}`}>
                   <div className={`text-[11px] font-bold ${isPast && !isToday ? "text-ink-tertiary/50" : "text-ink-tertiary"}`}>{d.toLocaleDateString([], { weekday: "short" })}</div>
                   <div className={`text-sm font-bold ${isToday ? "text-primary" : isPast ? "text-ink-tertiary/60" : "text-ink-primary"}`}>{d.getDate()}</div>
+                  {dayOff && items.length === 0 && <div className="text-[10px] font-semibold mt-0.5 text-ink-tertiary/60">Closed</div>}
                   {items.length > 0 && <div className={`text-[10px] font-semibold mt-0.5 ${isToday ? "text-primary/70" : "text-ink-tertiary"}`}>{items.length} job{items.length !== 1 ? "s" : ""}</div>}
                 </div>
                 <div className="p-1.5 space-y-1.5 overflow-y-auto flex-1">
@@ -325,13 +378,14 @@ export default function SchedulerView({ allOrders, PILL, norm, stOf, onRefetch, 
           <div className="grid grid-cols-7 gap-1">
             {Array.from({ length: nWeeks * 7 }, (_, i) => { const d = new Date(rFrom); d.setDate(d.getDate() + i); return d; }).map((d) => {
               const items = dayItems(d); const inMonth = d.getMonth() === anchor.getMonth(); const isToday = d.getTime() === today.getTime();
+              const dayOff = isDayOff(d);
               const dateKey = isoD(d);
               const isDropHere = dropTarget === dateKey && dragId !== null;
               return (
                 <div key={d.toISOString()}
                   onDragOver={(e) => onDragOver(e, dateKey)} onDragLeave={onDragLeave} onDrop={(e) => onDrop(e, d)}
                   onClick={() => { if (items.length === 0) handleEmptyClick(d); }}
-                  className={`rounded-lg border p-1 min-h-[92px] transition-colors ${items.length === 0 && !isDropHere ? "cursor-pointer hover:border-primary/40 hover:bg-primary/5" : ""} ${isDropHere ? "border-primary bg-primary/10 ring-2 ring-primary/30" : isToday ? "border-primary/40 bg-primary/5" : inMonth ? "border-slate-200/70 bg-white" : "border-slate-100 bg-slate-50/40"}`}>
+                  className={`rounded-lg border p-1 min-h-[92px] transition-colors ${items.length === 0 && !isDropHere ? "cursor-pointer hover:border-primary/40 hover:bg-primary/5" : ""} ${isDropHere ? "border-primary bg-primary/10 ring-2 ring-primary/30" : isToday ? "border-primary/40 bg-primary/5" : dayOff && inMonth ? "border-slate-200/50 bg-slate-100/50" : inMonth ? "border-slate-200/70 bg-white" : "border-slate-100 bg-slate-50/40"}`}>
                   <div className={`text-[11px] font-bold mb-1 ${isToday ? "text-primary" : inMonth ? "text-ink-secondary" : "text-ink-tertiary"}`}>{d.getDate()}</div>
                   <div className="space-y-0.5">
                     {items.slice(0, 3).map((o) => {

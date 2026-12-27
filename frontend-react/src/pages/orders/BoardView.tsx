@@ -17,6 +17,8 @@ type BoardViewProps = {
 };
 
 const GROUP_KEY = "ros_board_group";
+const HIDDEN_TECHS_KEY = "ros_board_hidden_techs";
+const SHOW_IMAGE_KEY = "ros_board_show_image";
 
 export default function BoardView({ statuses, rows, boardCounts, pill, PILL, norm, onStatusChange, onRefetch }: BoardViewProps) {
   const [drag, setDrag] = useState<string | null>(null);
@@ -27,10 +29,31 @@ export default function BoardView({ statuses, rows, boardCounts, pill, PILL, nor
   const [gearOpen, setGearOpen] = useState(false);
   const [slideOrder, setSlideOrder] = useState<Order | null>(null);
   const [statusMenu, setStatusMenu] = useState<{ orderId: string; rect: DOMRect } | null>(null);
+  const [hiddenTechs, setHiddenTechs] = useState<Set<string>>(() => {
+    try { const v = localStorage.getItem(HIDDEN_TECHS_KEY); if (v) return new Set(JSON.parse(v)); } catch {}
+    return new Set();
+  });
+  const [showImage, setShowImage] = useState(() => {
+    try { return localStorage.getItem(SHOW_IMAGE_KEY) === "true"; } catch { return false; }
+  });
 
   useEffect(() => {
     try { localStorage.setItem(GROUP_KEY, groupBy); } catch {}
   }, [groupBy]);
+
+  useEffect(() => {
+    try { localStorage.setItem(HIDDEN_TECHS_KEY, JSON.stringify([...hiddenTechs])); } catch {}
+  }, [hiddenTechs]);
+
+  useEffect(() => {
+    try { localStorage.setItem(SHOW_IMAGE_KEY, String(showImage)); } catch {}
+  }, [showImage]);
+
+  const toggleTech = (key: string) => {
+    setHiddenTechs((prev) => { const next = new Set(prev); if (next.has(key)) next.delete(key); else next.add(key); return next; });
+  };
+
+  const allTechKeys = Array.from(new Set(rows.map((o) => o.assigned_to?.name || "Unassigned"))).sort();
 
   const countFor = (key: string) => Object.entries(boardCounts).reduce((n, [k, v]) => n + (norm(k) === key ? v : 0), 0);
 
@@ -66,13 +89,28 @@ export default function BoardView({ statuses, rows, boardCounts, pill, PILL, nor
       <div className="relative">
         <button onClick={() => setGearOpen((o) => !o)} className="w-8 h-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 flex items-center justify-center text-ink-secondary" aria-label="Board settings"><M n="settings" c="text-base" /></button>
         {gearOpen && (
-          <div className="absolute left-0 top-10 z-30 w-48 bg-white border border-slate-200 rounded-xl shadow-drawer p-2" onMouseLeave={() => setGearOpen(false)}>
+          <div className="absolute left-0 top-10 z-30 w-56 bg-white border border-slate-200 rounded-xl shadow-drawer p-2" onMouseLeave={() => setGearOpen(false)}>
             <div className="text-[11px] font-bold text-ink-tertiary px-2 py-1">Group by</div>
             <label className="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 cursor-pointer text-xs font-medium text-ink-primary">
-              <input type="radio" name="board-group" checked={groupBy === "status"} onChange={() => { setGroupBy("status"); setGearOpen(false); }} className="accent-primary" />Status
+              <input type="radio" name="board-group" checked={groupBy === "status"} onChange={() => setGroupBy("status")} className="accent-primary" />Status
             </label>
             <label className="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 cursor-pointer text-xs font-medium text-ink-primary">
-              <input type="radio" name="board-group" checked={groupBy === "tech"} onChange={() => { setGroupBy("tech"); setGearOpen(false); }} className="accent-primary" />Technician
+              <input type="radio" name="board-group" checked={groupBy === "tech"} onChange={() => setGroupBy("tech")} className="accent-primary" />Technician
+            </label>
+            {allTechKeys.length > 0 && (
+              <>
+                <div className="border-t border-slate-200/70 my-1.5" />
+                <div className="text-[11px] font-bold text-ink-tertiary px-2 py-1">Show technicians</div>
+                {allTechKeys.map((name) => (
+                  <label key={name} className="flex items-center gap-2 px-2 py-1 rounded-lg hover:bg-slate-50 cursor-pointer text-xs text-ink-primary">
+                    <input type="checkbox" checked={!hiddenTechs.has(name)} onChange={() => toggleTech(name)} className="accent-primary rounded w-3.5 h-3.5" />{name}
+                  </label>
+                ))}
+              </>
+            )}
+            <div className="border-t border-slate-200/70 my-1.5" />
+            <label className="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 cursor-pointer text-xs text-ink-primary">
+              <input type="checkbox" checked={showImage} onChange={(e) => setShowImage(e.target.checked)} className="accent-primary rounded w-3.5 h-3.5" />Display device image
             </label>
           </div>
         )}
@@ -90,8 +128,8 @@ export default function BoardView({ statuses, rows, boardCounts, pill, PILL, nor
       techMap.get(key)!.cards.push(o);
     });
     const unassigned = techMap.get("__unassigned");
-    const techs = [...techMap.entries()].filter(([k]) => k !== "__unassigned").sort((a, b) => a[1].name.localeCompare(b[1].name));
-    if (unassigned) techs.push(["__unassigned", unassigned]);
+    const techs = [...techMap.entries()].filter(([k]) => k !== "__unassigned" && !hiddenTechs.has(techMap.get(k)!.name)).sort((a, b) => a[1].name.localeCompare(b[1].name));
+    if (unassigned && !hiddenTechs.has("Unassigned")) techs.push(["__unassigned", unassigned]);
 
     return (
       <>
@@ -118,6 +156,7 @@ export default function BoardView({ statuses, rows, boardCounts, pill, PILL, nor
                         {pill(o.status, statuses.find((s) => norm(s.key || s.name) === norm(o.status)))}
                       </button>
                     </div>
+                    {showImage && (o.device as any)?.photo_url && <img src={(o.device as any).photo_url} alt="" className="w-full h-20 object-cover rounded-lg mb-1.5" />}
                     <div className="text-xs font-bold text-ink-primary truncate">{o.client?.name || "Walk-in"}</div>
                     <div className="text-[11px] text-ink-secondary truncate">{deviceName(o.device)}</div>
                     <div className="mt-1.5 flex items-center justify-between">
@@ -143,7 +182,7 @@ export default function BoardView({ statuses, rows, boardCounts, pill, PILL, nor
       <div className="flex gap-3 overflow-x-auto pb-2">
         {statuses.map((s) => {
           const key = s.key || norm(s.name);
-          const cards = rows.filter((o) => norm(o.status) === key);
+          const cards = rows.filter((o) => norm(o.status) === key && !hiddenTechs.has(o.assigned_to?.name || "Unassigned"));
           const n = countFor(key);
           const [cls, dot] = PILL[key] || ["bg-slate-100 text-slate-700", "bg-slate-500"];
           return (
@@ -167,6 +206,7 @@ export default function BoardView({ statuses, rows, boardCounts, pill, PILL, nor
                         {pill(o.status, statuses.find((st) => norm(st.key || st.name) === norm(o.status)))}
                       </button>
                     </div>
+                    {showImage && (o.device as any)?.photo_url && <img src={(o.device as any).photo_url} alt="" className="w-full h-20 object-cover rounded-lg mb-1.5" />}
                     <div className="text-xs font-bold text-ink-primary truncate">{o.client?.name || "Walk-in"}</div>
                     <div className="text-[11px] text-ink-secondary truncate">{deviceName(o.device)}</div>
                     <div className="mt-1.5 flex items-center justify-between">
