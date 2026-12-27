@@ -27,6 +27,8 @@ export default function SchedulerView({ allOrders, PILL, norm, stOf, onRefetch, 
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [resizing, setResizing] = useState<{ id: string; startY: number; startDur: number } | null>(null);
   const [workingHours, setWorkingHours] = useState<WorkingHours | null>(null);
+  type TechWorkload = { employee_id: string; name: string; scheduled_count: number; scheduled_minutes: number; daily_capacity_minutes: number; utilization_pct: number; skills: string[] };
+  const [workload, setWorkload] = useState<TechWorkload[]>([]);
 
   useEffect(() => {
     api.get<any>("/staff/locations").then((r) => {
@@ -35,6 +37,11 @@ export default function SchedulerView({ allOrders, PILL, norm, stOf, onRefetch, 
       if (active?.working_hours) setWorkingHours(active.working_hours);
     }).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    const dateStr = isoD(anchor);
+    api.get<{ technicians: TechWorkload[] }>(`/orders/scheduler/workload?date_str=${dateStr}`).then((r) => setWorkload(r.technicians || [])).catch(() => setWorkload([]));
+  }, [anchor]);
 
   const DAY_KEYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
   const bizHours = useMemo(() => {
@@ -180,6 +187,25 @@ export default function SchedulerView({ allOrders, PILL, norm, stOf, onRefetch, 
 
   const durLabel = (min: number) => min >= 60 ? `${Math.floor(min / 60)}h${min % 60 ? ` ${min % 60}m` : ""}` : `${min}m`;
 
+  const WorkloadBar = ({ techId }: { techId: string }) => {
+    const w = workload.find((t) => t.employee_id === techId);
+    if (!w) return null;
+    const pct = Math.min(w.utilization_pct, 100);
+    const color = w.utilization_pct > 90 ? "bg-red-500" : w.utilization_pct > 70 ? "bg-amber-500" : "bg-emerald-500";
+    return (
+      <div className="mt-1 flex items-center gap-1.5" title={`${w.scheduled_minutes} of ${w.daily_capacity_minutes} min`}>
+        <div className="flex-1 h-1.5 rounded-full bg-slate-200 overflow-hidden">
+          <div className={`h-full rounded-full ${color} transition-all`} style={{ width: `${pct}%` }} />
+        </div>
+        <span className={`text-[10px] font-bold tabular-nums ${w.utilization_pct > 90 ? "text-red-600" : "text-ink-tertiary"}`}>{w.utilization_pct}%</span>
+      </div>
+    );
+  };
+
+  const totalMinutes = workload.reduce((s, t) => s + t.scheduled_minutes, 0);
+  const totalCapacity = workload.reduce((s, t) => s + t.daily_capacity_minutes, 0);
+  const overCapacity = totalCapacity > 0 && totalMinutes > totalCapacity;
+
   const DragCard = ({ o, showTime = true, compact = false }: { o: any; showTime?: boolean; compact?: boolean }) => {
     const key = norm(o.status); const [cls, dot] = PILL[key] || ["bg-slate-100 text-slate-700", "bg-slate-500"];
     const dur = o.duration_min || 60;
@@ -242,6 +268,13 @@ export default function SchedulerView({ allOrders, PILL, norm, stOf, onRefetch, 
         <span className="ml-auto text-[11px] font-semibold text-ink-tertiary">{list.length} scheduled</span>
       </div>
 
+      {overCapacity && (
+        <div className="mb-3 px-3 py-2 rounded-xl border border-red-200 bg-red-50 flex items-center gap-2">
+          <M n="warning" c="text-base text-red-600" />
+          <span className="text-xs font-semibold text-red-700">Over capacity: {durLabel(totalMinutes)} scheduled vs {durLabel(totalCapacity)} available</span>
+        </div>
+      )}
+
       {/* DAY — time-grid with tech columns */}
       {schedMode === "day" && (() => {
         const items = dayItems(anchor);
@@ -271,6 +304,7 @@ export default function SchedulerView({ allOrders, PILL, norm, stOf, onRefetch, 
                       {tid === "__un" && <M n="person_off" c="text-base text-ink-tertiary" />}
                       <span className="text-xs font-bold text-ink-primary truncate">{tname}</span>
                     </div>
+                    {tid !== "__un" && <WorkloadBar techId={tid} />}
                   </div>
                 ))}
               </div>
@@ -420,7 +454,10 @@ export default function SchedulerView({ allOrders, PILL, norm, stOf, onRefetch, 
               </div>
               {techs.map(([tid, tname]) => (
                 <div key={tid} className="grid border-t border-slate-200/60" style={{ gridTemplateColumns: "160px repeat(7, 1fr)" }}>
-                  <div className="px-2 py-2 text-xs font-bold text-ink-primary flex items-center gap-1.5"><span className="w-6 h-6 rounded-full bg-primary grid place-items-center text-white text-[11px] font-bold flex-shrink-0">{(tname || "?").slice(0, 2).toUpperCase()}</span><span className="truncate">{tname}</span></div>
+                  <div className="px-2 py-2 text-xs font-bold text-ink-primary">
+                    <div className="flex items-center gap-1.5"><span className="w-6 h-6 rounded-full bg-primary grid place-items-center text-white text-[11px] font-bold flex-shrink-0">{(tname || "?").slice(0, 2).toUpperCase()}</span><span className="truncate">{tname}</span></div>
+                    {tid !== "__un" && <WorkloadBar techId={tid} />}
+                  </div>
                   {weekDays.map((d) => {
                     const items = dayItems(d).filter((o) => (o.assigned_to_id || "__un") === tid);
                     const isToday = d.getTime() === today.getTime();
