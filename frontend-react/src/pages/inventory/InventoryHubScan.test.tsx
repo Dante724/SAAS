@@ -30,7 +30,7 @@ it("opens a bin, then a product, scanned while on the page", async () => {
   const Go = () => { const nav = useNavigate(); return <><button onClick={() => nav("/inventory?tab=bins&open=b1")}>bin</button><button onClick={() => nav("/inventory?open=p1")}>product</button></>; };
   render(<MemoryRouter initialEntries={["/inventory"]}><Go /><InventoryHub /></MemoryRouter>);
   fireEvent.click(screen.getByText("bin"));
-  expect(await screen.findByText("Storage bins")).toBeInTheDocument();
+  expect(await screen.findByText("Shelf A")).toBeInTheDocument();
   await waitFor(() => expect(urls).toContain("/api/bins/b1/contents"));
   fireEvent.click(screen.getByText("product"));
   await waitFor(() => expect(urls.some((u) => u.startsWith("/api/catalog/products/p1"))).toBe(true));
