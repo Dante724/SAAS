@@ -11,36 +11,31 @@
   }
 }
 
-/* Compact 16 px checkboxes (Orderry-style) */
+/* Compact 16 px checkboxes (Orderry-style). Phones and touch screens get 24 px further down. */
 input[type="checkbox"] {
-  width: 16px !important;
-  height: 16px !important;
-  max-width: 16px;
-  max-height: 16px;
+  width: 16px;
+  height: 16px;
   border-radius: 4px;
-  border: 1.5px solid rgb(203 213 225) !important;
-  appearance: none !important;
-  -webkit-appearance: none !important;
-  background-color: #fff;
-  cursor: pointer;
+  border: 1.5px solid rgb(203 213 225);
+  appearance: none;
+  -webkit-appearance: none;
+  background-color: rgb(var(--c-card));
   flex-shrink: 0;
   transition: background-color 0.1s, border-color 0.1s;
 }
+.dark input[type="checkbox"]:not(:checked, :indeterminate) { border-color: rgb(var(--c-line-300)); }
+input[type="checkbox"]:disabled { opacity: .5; }
 input[type="checkbox"]:checked {
-  background-color: var(--c-primary, #0059ba);
-  border-color: var(--c-primary, #0059ba);
+  background-color: rgb(var(--c-primary-fill));
+  border-color: rgb(var(--c-primary-fill));
   background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 16 16' fill='white' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M12.207 4.793a1 1 0 010 1.414l-5 5a1 1 0 01-1.414 0l-2-2a1 1 0 011.414-1.414L6.5 9.086l4.293-4.293a1 1 0 011.414 0z'/%3E%3C/svg%3E");
   background-size: 100%;
   background-position: center;
   background-repeat: no-repeat;
 }
-input[type="checkbox"]:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 3px rgba(0, 89, 186, 0.15);
-}
 input[type="checkbox"]:indeterminate {
-  background-color: var(--c-primary, #0059ba);
-  border-color: var(--c-primary, #0059ba);
+  background-color: rgb(var(--c-primary-fill));
+  border-color: rgb(var(--c-primary-fill));
   background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 16 16' fill='white' xmlns='http://www.w3.org/2000/svg'%3E%3Crect x='3' y='7' width='10' height='2' rx='1'/%3E%3C/svg%3E");
   background-size: 100%;
   background-position: center;

@@ -1,4 +1,6 @@
 import { type ReactNode, type ThHTMLAttributes, type TdHTMLAttributes, useState, useMemo, useCallback } from "react";
+import { ChevronDown, ChevronUp } from "lucide-react";
+import { nounFor } from "../lib/pager";
 import { money } from "../pages/orders/types";
 
 // Shared table pieces. Header cells all look the same; number and money columns are right-aligned
@@ -20,40 +22,13 @@ export function Money({ value, symbol, cents = false, className = "" }: { value?
   return <span className={`tabular-nums whitespace-nowrap ${className}`}>{money(value ?? 0, symbol, cents)}</span>;
 }
 
-// ---------------------------------------------------------------------------
-// Sortable column header — click to toggle asc / desc / none.
-// ---------------------------------------------------------------------------
 export type SortDir = "asc" | "desc" | null;
 
-export function SortHeader({ label, field, sort, onSort, num = false, className = "" }: {
-  label: string; field: string; sort: { field: string | null; dir: SortDir };
-  onSort: (field: string, dir: SortDir) => void; num?: boolean; className?: string;
-}) {
-  const active = sort.field === field;
-  const next = (): SortDir => {
-    if (!active) return "asc";
-    if (sort.dir === "asc") return "desc";
-    return null;
-  };
-  return (
-    <th className={`py-3 px-4 select-none cursor-pointer group/sh ${num ? "text-right" : ""} ${className}`}
-      onClick={() => onSort(field, next())} aria-sort={active ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}>
-      <span className="inline-flex items-center gap-1">
-        {num && <SortArrow active={active} dir={sort.dir} />}
-        {label}
-        {!num && <SortArrow active={active} dir={sort.dir} />}
-      </span>
-    </th>
-  );
-}
-
-function SortArrow({ active, dir }: { active: boolean; dir: SortDir }) {
-  return (
-    <span className={`inline-flex flex-col text-[8px] leading-none ${active ? "text-primary" : "text-ink-muted opacity-0 group-hover/sh:opacity-100"} transition-opacity`} aria-hidden="true">
-      <span className={active && dir === "asc" ? "text-primary" : ""}>▲</span>
-      <span className={active && dir === "desc" ? "text-primary" : ""}>▼</span>
-    </span>
-  );
+// The arrow beside a sortable column's name (DataTable). It shows on hover or keyboard focus until
+// that column is the one sorted by.
+export function SortArrow({ active, dir }: { active: boolean; dir: SortDir }) {
+  const Icon = active && dir === "desc" ? ChevronDown : ChevronUp;
+  return <Icon size={12} aria-hidden="true" className={active ? "text-primary" : "text-ink-tertiary opacity-0 group-hover/sh:opacity-100 group-focus-visible/sh:opacity-100"} />;
 }
 
 // ---------------------------------------------------------------------------
@@ -94,10 +69,9 @@ export function useClientSort<T>(defaults?: { field: string | null; dir: SortDir
 // TableCount — "Total — N" footer for tables without a Pager.
 // ---------------------------------------------------------------------------
 export function TableCount({ total, noun }: { total: number; noun: string }) {
-  const label = total === 1 ? noun.replace(/s$/, "").replace(/ies$/, "y") : noun;
   return (
     <div className="px-5 py-2.5 bg-slate-50/60 border-t border-slate-100 text-xs text-ink-tertiary">
-      Total — <span className="font-semibold text-ink-primary tabular-nums">{total}</span> {label}
+      Total — <span className="font-semibold text-ink-primary tabular-nums">{total}</span> {nounFor(total, noun)}
     </div>
   );
 }

@@ -1,6 +1,9 @@
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useId, useRef, useState } from "react";
 import { Settings2 } from "lucide-react";
-import { tableClass, theadRowClass, Td, type SortDir } from "./Table";
+import FloatingMenu from "./FloatingMenu";
+import SkeletonRows from "./SkeletonRows";
+import { clickableRow } from "../lib/clickable";
+import { SortArrow, tableClass, theadRowClass, Td, type SortDir } from "./Table";
 import type { ColumnDef } from "./useColumnPrefs";
 
 export type { ColumnDef } from "./useColumnPrefs";
@@ -22,6 +25,10 @@ type DataTableProps<T> = {
   rowClassName?: (row: T) => string;
   tableAttrs?: { [key: `data-${string}`]: string };
   emptyState?: ReactNode;
+  /** Rows are still loading: placeholder rows show under the header. */
+  loading?: boolean;
+  /** Loading failed: this shows in place of the rows. */
+  error?: ReactNode;
   before?: ReactNode;
   after?: ReactNode;
   className?: string;
@@ -44,6 +51,8 @@ export default function DataTable<T>({
   rowClassName,
   tableAttrs,
   emptyState,
+  loading = false,
+  error,
   before,
   after,
   className = "",
@@ -54,6 +63,7 @@ export default function DataTable<T>({
   const [dragCol, setDragCol] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const showChooser = !!(allColumns && hidden && onToggleColumn);
+  const span = columns.length + (showChooser ? 1 : 0);
 
   return (
     <div className={`overflow-x-auto ${className}`}>
@@ -97,16 +107,22 @@ export default function DataTable<T>({
           </tr>
         </thead>
         <tbody>
-          {rows.length === 0 && emptyState ? (
+          {error ? (
             <tr>
-              <td colSpan={columns.length + (showChooser ? 1 : 0)}>{emptyState}</td>
+              <td colSpan={span} className="p-0">{error}</td>
+            </tr>
+          ) : loading ? (
+            <SkeletonRows cols={span} />
+          ) : rows.length === 0 && emptyState ? (
+            <tr>
+              <td colSpan={span} className="p-0">{emptyState}</td>
             </tr>
           ) : (
             rows.map((row) => (
               <tr
                 key={rowKey(row)}
                 className={`border-b border-slate-100 hover:bg-blue-50/30 transition-colors${onRowClick ? " cursor-pointer" : ""}${rowClassName ? " " + rowClassName(row) : ""}`}
-                onClick={onRowClick ? () => onRowClick(row) : undefined}
+                {...clickableRow(onRowClick && (() => onRowClick(row)))}
                 onContextMenu={onRowContextMenu ? (e) => onRowContextMenu(row, e) : undefined}
               >
                 {columns.map((c) => (
@@ -126,7 +142,7 @@ export default function DataTable<T>({
 }
 
 // ---------------------------------------------------------------------------
-// Header cell — handles sort click, resize drag handle, and column reorder DnD
+// Header cell: handles sort click, resize drag handle, and column reorder DnD
 // ---------------------------------------------------------------------------
 
 function HeaderCell<T>({
@@ -219,29 +235,20 @@ function HeaderCell<T>({
 
   return (
     <th
-      className={`py-3 px-4 relative select-none${isSortable ? " cursor-pointer group/sh" : ""}${col.num ? " text-right" : ""}${isDragging ? " opacity-50" : ""}`}
-      onClick={isSortable ? () => onSort!(col.sortField!, nextDir()) : undefined}
+      className={`py-3 px-4 relative select-none${col.num ? " text-right" : ""}${isDragging ? " opacity-50" : ""}`}
       aria-sort={sortActive ? (sort!.dir === "asc" ? "ascending" : "descending") : undefined}
       {...dndProps}
     >
-      <span className="inline-flex items-center gap-1">
-        {isSortable && col.num && <SortArrow active={sortActive} dir={sort!.dir} />}
-        {col.label}
-        {isSortable && !col.num && <SortArrow active={sortActive} dir={sort!.dir} />}
-      </span>
+      {isSortable ? (
+        <button type="button" onClick={() => onSort!(col.sortField!, nextDir())} className="group/sh inline-flex items-center gap-1 font-semibold">
+          {col.num && <SortArrow active={sortActive} dir={sort!.dir} />}
+          {col.label}
+          {!col.num && <SortArrow active={sortActive} dir={sort!.dir} />}
+        </button>
+      ) : col.label}
       {col.resizable !== false && <ResizeHandle onMouseDown={handleMouseDown} />}
       {isDragOver && <DropIndicator />}
     </th>
-  );
-}
-
-// Sort direction arrows — mirrors the look from Table.tsx SortHeader
-function SortArrow({ active, dir }: { active: boolean; dir: SortDir }) {
-  return (
-    <span className={`inline-flex flex-col text-[8px] leading-none ${active ? "text-primary" : "text-ink-muted opacity-0 group-hover/sh:opacity-100"} transition-opacity`} aria-hidden="true">
-      <span className={active && dir === "asc" ? "text-primary" : ""}>▲</span>
-      <span className={active && dir === "desc" ? "text-primary" : ""}>▼</span>
-    </span>
   );
 }
 
@@ -265,7 +272,7 @@ function DropIndicator() {
 }
 
 // ---------------------------------------------------------------------------
-// Column chooser — gear icon that opens a dropdown with checkboxes
+// Column chooser: gear icon that opens a menu with checkboxes
 // ---------------------------------------------------------------------------
 
 function ColumnChooser<T>({
@@ -278,21 +285,14 @@ function ColumnChooser<T>({
   onToggle: (key: string) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onClick = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener("mousedown", onClick);
-    return () => document.removeEventListener("mousedown", onClick);
-  }, [open]);
+  const id = useId();
 
   return (
-    <div className="relative" ref={ref}>
+    <>
       <button
         type="button"
+        data-columns={id}
+        aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
         className="p-1.5 rounded-md text-ink-tertiary hover:text-ink-primary hover:bg-slate-500/10 transition-colors"
         title="Show/hide columns"
@@ -300,24 +300,17 @@ function ColumnChooser<T>({
       >
         <Settings2 size={15} />
       </button>
+      {/* Drawn above the page: inside the table's scroll box a short list would cut it off. */}
       {open && (
-        <div className="absolute right-0 top-full mt-1 z-50 bg-white border border-slate-200 rounded-lg shadow-lg py-1 min-w-[180px] max-h-[320px] overflow-y-auto">
+        <FloatingMenu anchorSel={`[data-columns="${id}"]`} onClose={() => setOpen(false)} width={208}>
           {allColumns.filter((c) => typeof c.label === "string" && c.label !== "").map((c) => (
-            <label
-              key={c.key}
-              className="flex items-center gap-2 px-3 py-1.5 hover:bg-slate-50 cursor-pointer text-sm"
-            >
-              <input
-                type="checkbox"
-                checked={!hidden.has(c.key)}
-                onChange={() => onToggle(c.key)}
-                className="accent-primary"
-              />
+            <label key={c.key} className="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 cursor-pointer text-xs font-medium text-ink-primary">
+              <input type="checkbox" checked={!hidden.has(c.key)} onChange={() => onToggle(c.key)} />
               <span className="truncate">{c.label}</span>
             </label>
           ))}
-        </div>
+        </FloatingMenu>
       )}
-    </div>
+    </>
   );
 }
