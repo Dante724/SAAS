@@ -22,7 +22,7 @@ type Kpis = { new?: number; urgent?: number; overdue?: number; receivables?: num
 type Status = { id: string; name?: string; key?: string; status_group?: string; color?: string };
 type SavedView = { id: string; name: string; params: any; is_shared?: boolean; mine?: boolean };
 type Facets = { status_counts: Record<string, number>; assignees: { id: string; name: string }[]; open_jobs: number };
-type BoardCard = { id: string; order_number?: string; status?: string; priority?: number; total?: number; client_id?: string | null; client_name?: string | null; device?: string | null; assigned_to_id?: string | null; assigned_to_name?: string | null; scheduled_for?: string | null };
+type BoardCard = { id: string; order_number?: string; status?: string; priority?: number; total?: number; client_id?: string | null; client_name?: string | null; device?: string | null; assigned_to_id?: string | null; assigned_to_name?: string | null; scheduled_for?: string | null; status_age_hours?: number; parts_blocked?: boolean; type_id?: string };
 // Board cards are a slimmer shape than list rows; map them onto Order so one card renderer serves both.
 const cardToOrder = (c: BoardCard): Order => ({
   id: c.id, order_number: c.order_number, status: c.status, priority: c.priority, total: c.total, is_estimate: false,
@@ -30,6 +30,7 @@ const cardToOrder = (c: BoardCard): Order => ({
   device: c.device ? { brand: c.device } : null,
   assigned_to: c.assigned_to_name ? { name: c.assigned_to_name } : null,
   scheduled_for: c.scheduled_for,
+  status_age_hours: c.status_age_hours, parts_blocked: c.parts_blocked, type_id: c.type_id,
 });
 const WO_PAGE_SIZE = 50;
 
@@ -80,6 +81,7 @@ export default function WorkOrdersHub() {
   const [total, setTotal] = useState(0);                         // rows matching the filters (server count)
   const [facets, setFacets] = useState<Facets | null>(null);
   const [boardCounts, setBoardCounts] = useState<Record<string, number>>({});
+  const [wipData, setWipData] = useState<Record<string, { limit?: number | null; over?: boolean }>>({});
   const [tick, setTick] = useState(0);
   const [flags, setFlags] = useState<Record<string, { stalled: boolean; predicted_ready_at: string | null; over_by_min: number | null }>>({});
   const [err, setErr] = useState<string | null>(null);
@@ -173,8 +175,8 @@ export default function WorkOrdersHub() {
     const p = filterParams();
     if (view === "board") {
       p.set("per_column", "50");
-      api.get<{ columns: { cards: BoardCard[] }[]; status_counts?: Record<string, number> }>(`/orders/board?${p}`)
-        .then((r) => { if (!live) return; setOrders(r.columns.flatMap((c) => c.cards || []).map(cardToOrder)); setBoardCounts(r.status_counts || {}); setErr(null); })
+      api.get<{ columns: { key: string; cards: BoardCard[]; wip_limit?: number | null; wip_over?: boolean }[]; status_counts?: Record<string, number> }>(`/orders/board?${p}`)
+        .then((r) => { if (!live) return; setOrders(r.columns.flatMap((c) => c.cards || []).map(cardToOrder)); setBoardCounts(r.status_counts || {}); setWipData(Object.fromEntries(r.columns.map((c) => [c.key, { limit: c.wip_limit, over: c.wip_over }]))); setErr(null); })
         .catch((e) => live && setErr(String(e.message || e)));
     } else {
       if (filter) p.set("status", filter);
@@ -506,7 +508,7 @@ export default function WorkOrdersHub() {
 
         {/* Board (kanban) — extracted component with tech grouping + slide-over drawer */}
         {view === "board" && (
-          <BoardView statuses={statuses} rows={rows} boardCounts={boardCounts} pill={pill} PILL={PILL} norm={norm} onStatusChange={moveTo} onRefetch={refetch} />
+          <BoardView statuses={statuses} rows={rows} boardCounts={boardCounts} wipData={wipData} pill={pill} PILL={PILL} norm={norm} onStatusChange={moveTo} onRefetch={refetch} />
         )}
 
         {/* Scheduler — extracted component with click-to-create + slide-over drawer */}

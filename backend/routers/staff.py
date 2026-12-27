@@ -78,6 +78,7 @@ class EmployeeUpdate(BaseModel):
     tax_id: Optional[str] = None
     public_name: Optional[str] = None
     note: Optional[str] = None
+    skills: Optional[list[str]] = None
     active: Optional[bool] = None
 
 class PasswordReset(BaseModel):
@@ -133,6 +134,7 @@ async def list_employees(
              "position": e.position,
              "hired_at": hr(e, e.hired_at.isoformat() if e.hired_at else None),
              "tax_id": pay(e, e.tax_id), "public_name": e.public_name, "note": contact(e, e.note),
+             "skills": e.skills or [],
              "location_id": e.location_id, "role_id": e.role_id, "active": e.active,
              # whether their role shows them in the work order's Managers / Assignee pickers
              "in_managers": listed[e.id][0], "in_assignees": listed[e.id][1]} for e in employees]
@@ -433,6 +435,11 @@ async def update_employee(
     if payload.get("active") and not emp.active:
         from backend.services.billing import assert_can_add
         await assert_can_add(db, current.org_id, "team_members")
+    if "skills" in payload:
+        sk = payload["skills"]
+        if not isinstance(sk, list) or len(sk) > 50:
+            raise HTTPException(400, "skills must be a list of up to 50 strings")
+        payload["skills"] = list(dict.fromkeys(s.strip().lower()[:60] for s in sk if isinstance(s, str) and s.strip()))
     if "hired_at" in payload:
         payload["hired_at"] = _parse_date(payload["hired_at"])
     changes = {k: {"from": getattr(emp, k), "to": v} for k, v in payload.items()
@@ -454,6 +461,28 @@ async def update_employee(
         from backend.services.billing import sync_seats
         await sync_seats(db, current.org_id)
     return {"ok": True}
+
+
+class SkillsIn(BaseModel):
+    skills: list[str] = []
+
+
+@router.patch("/staff/me/skills")
+async def update_own_skills(
+    data: SkillsIn,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    if not isinstance(data.skills, list) or len(data.skills) > 50:
+        raise HTTPException(400, "skills must be a list of up to 50 strings")
+    current.skills = list(dict.fromkeys(
+        s.strip().lower()[:60] for s in data.skills if isinstance(s, str) and s.strip()
+    ))
+    await audit.record(db, org_id=current.org_id, actor_id=current.id, action="employee.skills_self_update",
+                       entity_type="employee", entity_id=current.id,
+                       diff={"skills": current.skills})
+    await db.commit()
+    return {"skills": current.skills}
 
 
 @router.post("/employees/{emp_id}/password")
