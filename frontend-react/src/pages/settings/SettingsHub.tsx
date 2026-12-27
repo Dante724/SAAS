@@ -2613,6 +2613,7 @@ function RequiredSkillsInline({ type, onChanged }: { type: any; onChanged?: () =
   const [busy, setBusy] = useState(false);
   useEffect(() => { setSkills(type.required_skills || []); }, [type.id, type.required_skills]);
   async function save(next: string[]) {
+    const prev = skills;
     setSkills(next); setBusy(true);
     try {
       await api.put(`/forms/types/${type.id}`, {
@@ -2623,7 +2624,7 @@ function RequiredSkillsInline({ type, onChanged }: { type: any; onChanged?: () =
         required_skills: next,
       });
       onChanged?.();
-    } catch { setSkills(skills); }
+    } catch { setSkills(prev); }
     finally { setBusy(false); }
   }
   return (

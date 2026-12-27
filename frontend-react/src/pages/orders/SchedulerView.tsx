@@ -29,6 +29,7 @@ export default function SchedulerView({ allOrders, PILL, norm, stOf, onRefetch, 
   const [workingHours, setWorkingHours] = useState<WorkingHours | null>(null);
   type TechWorkload = { employee_id: string; name: string; scheduled_count: number; scheduled_minutes: number; daily_capacity_minutes: number; utilization_pct: number; skills: string[] };
   const [workload, setWorkload] = useState<TechWorkload[]>([]);
+  const [workloadTick, setWorkloadTick] = useState(0);
 
   useEffect(() => {
     api.get<any>("/staff/locations").then((r) => {
@@ -41,7 +42,7 @@ export default function SchedulerView({ allOrders, PILL, norm, stOf, onRefetch, 
   useEffect(() => {
     const dateStr = isoD(anchor);
     api.get<{ technicians: TechWorkload[] }>(`/orders/scheduler/workload?date_str=${dateStr}`).then((r) => setWorkload(r.technicians || [])).catch(() => setWorkload([]));
-  }, [anchor]);
+  }, [anchor, workloadTick]);
 
   const DAY_KEYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
   const bizHours = useMemo(() => {
@@ -128,7 +129,7 @@ export default function SchedulerView({ allOrders, PILL, norm, stOf, onRefetch, 
     setSched((prev) => (prev || []).map((o) => o.id === orderId ? { ...o, scheduled_for } : o));
     try {
       await api.patch(`/orders/${orderId}/schedule`, { scheduled_for });
-      onRefetch();
+      onRefetch(); setWorkloadTick((t) => t + 1);
     } catch {
       setSched((prev) => (prev || []).map((o) => o.id === orderId ? { ...o, scheduled_for: order.scheduled_for } : o));
     }
@@ -139,7 +140,7 @@ export default function SchedulerView({ allOrders, PILL, norm, stOf, onRefetch, 
     setSched((prev) => (prev || []).map((o) => o.id === orderId ? { ...o, duration_min: clamped } : o));
     try {
       await api.patch(`/orders/${orderId}/schedule`, { duration_min: clamped });
-      onRefetch();
+      onRefetch(); setWorkloadTick((t) => t + 1);
     } catch {
       onRefetch();
     }
@@ -480,7 +481,7 @@ export default function SchedulerView({ allOrders, PILL, norm, stOf, onRefetch, 
         );
       })()}
 
-      {slideOrder && <WODrawer order={slideOrder} onClose={() => setSlideOrder(null)} onChanged={onRefetch} />}
+      {slideOrder && <WODrawer order={slideOrder} onClose={() => setSlideOrder(null)} onChanged={() => { onRefetch(); setWorkloadTick((t) => t + 1); }} />}
     </div>
   );
 }
