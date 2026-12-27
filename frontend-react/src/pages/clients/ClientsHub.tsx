@@ -20,7 +20,7 @@ import { useDebounced, useServerPage } from "../../hooks/useServerPage";
 import { alertDialog, confirmDialog } from "../../lib/dialog";
 import TagFilterChip from "./TagFilterChip";
 import { Avatar } from "../orders/look";
-import { MoreMenu, btnDanger, btnGhost, btnPrimary } from "../invoices/billing";
+import { MoreMenu, btnGhost, btnPrimary } from "../invoices/billing";
 import MembershipsView from "../memberships/MembershipsView";
 import { hueText, tint } from "../../lib/tint";
 import ImportDrawer from "../../components/ImportDrawer";
@@ -326,16 +326,6 @@ export default function ClientsHub() {
             ...(canDelete && sel.size > 1 ? [{ label: "Merge", icon: "merge", onClick: bulkMerge }] : []),
             ...(canDelete ? [{ label: "Delete", icon: "delete", onClick: bulkDelete, danger: true }] : []),
           ]} />}
-          {tab === "clients" && sel.size > 0 && (
-            <div className="bg-primary/5 rounded-2xl border border-primary/30 shadow-clay-sm px-4 py-2.5 flex flex-wrap items-center gap-2 text-xs font-semibold">
-              <span className="text-primary mr-1">{sel.size} selected</span>
-              <button onClick={() => { setPrintIds(null); setPrintDlg(true); }} disabled={bulkBusy} className={btnGhost}><M n="print" c="text-sm" />Print</button>
-              {canExport && <button onClick={bulkExport} disabled={bulkBusy} className={btnGhost}><M n="download" c="text-sm" />Export</button>}
-              {canDelete && <button onClick={bulkMerge} disabled={bulkBusy || sel.size < 2} className={btnGhost}><M n="merge" c="text-sm" />Merge</button>}
-              {canDelete && <button onClick={bulkDelete} disabled={bulkBusy} className={btnDanger}><M n="delete" c="text-sm" />Delete</button>}
-              <button aria-label="Close" onClick={clearSel} className="ml-auto h-9 w-9 grid place-items-center rounded-xl hover:bg-slate-200/60 text-ink-tertiary"><M n="close" c="text-sm" /></button>
-            </div>
-          )}
 
           {tab === "clients" && (
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm overflow-hidden">
@@ -355,6 +345,12 @@ export default function ClientsHub() {
                 loading={!rows}
                 error={err && !rows ? <div className="px-4 py-3">{errNote}</div> : undefined}
                 onRowClick={(c) => setOpenClient(c.id)}
+                selection={{ count: sel.size, onClear: clearSel, label: "Selected contacts", actions: <>
+                  <button onClick={() => { setPrintIds(null); setPrintDlg(true); }} disabled={bulkBusy} className={buttonClass("secondary", "sm")}><M n="print" c="text-sm" />Print</button>
+                  {canExport && <button onClick={bulkExport} disabled={bulkBusy} className={buttonClass("secondary", "sm")}><M n="download" c="text-sm" />Export</button>}
+                  {canDelete && <button onClick={bulkMerge} disabled={bulkBusy || sel.size < 2} className={buttonClass("secondary", "sm")}><M n="merge" c="text-sm" />Merge</button>}
+                  {canDelete && <button onClick={bulkDelete} disabled={bulkBusy} className={buttonClass("danger", "sm")}><M n="delete" c="text-sm" />Delete</button>}
+                </> }}
                 onRowContextMenu={(c, e) => { if (sel.has(c.id) && !bulkBusy) rowMenu.openAt(e); }}
                 rowClassName={(c) => sel.has(c.id) ? "bg-primary/5" : ""}
                 emptyState={err ? undefined : <div className="py-10 px-4 text-center">

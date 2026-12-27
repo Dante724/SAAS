@@ -51,4 +51,26 @@ describe("DataTable", () => {
     expect(screen.getByText("Couldn't load")).toBeTruthy();
     expect(screen.queryByText("Nothing here")).toBeNull();
   });
+  it("puts the bulk buttons in the heading row, so ticking adds nothing above the rows", async () => {
+    const onClear = vi.fn();
+    function Picking({ count }: { count: number }) {
+      const tick: ColumnDef<Row> = { key: "sel", label: <input type="checkbox" aria-label="Select all" />, render: () => null };
+      const p = useColumnPrefs<Row>("p", [tick, text("a", "Alpha"), text("z", "Zed")]);
+      return <DataTable<Row> columns={p.columns} columnWidths={p.columnWidths} onResize={p.onResize} onReorder={p.onReorder} allColumns={p.allColumns} hidden={p.hidden} onToggleColumn={p.toggleColumn}
+        rows={[{ id: "1", name: "one" }]} rowKey={(r) => r.id} selection={{ count, onClear, label: "Selected things", actions: <button>Print</button> }} />;
+    }
+    const { rerender, container } = render(<Picking count={0} />);
+    const shape = () => [container.querySelectorAll("thead tr").length, container.querySelector("table")!.parentElement!.children.length];
+    const before = shape();
+    expect(screen.queryByRole("region")).toBeNull();
+    rerender(<Picking count={2} />);
+    expect(shape()).toEqual(before);
+    const bar = screen.getByRole("region", { name: "Selected things" });
+    expect(bar.closest("thead")).toBeTruthy();
+    expect(bar.textContent).toContain("2 selected");
+    expect(screen.getByRole("checkbox", { name: "Select all" })).toBeTruthy();
+    expect(screen.queryByText("Alpha")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Clear selection" }));
+    expect(onClear).toHaveBeenCalledOnce();
+  });
 });

@@ -1,6 +1,7 @@
 import { type ReactNode, useCallback, useId, useRef, useState } from "react";
 import { Settings2 } from "lucide-react";
 import FloatingMenu from "./FloatingMenu";
+import SelectionBar from "./SelectionBar";
 import SkeletonRows from "./SkeletonRows";
 import { clickableRow } from "../lib/clickable";
 import { SortArrow, tableClass, theadRowClass, Td, type SortDir } from "./Table";
@@ -23,6 +24,8 @@ type DataTableProps<T> = {
   onRowClick?: (row: T) => void;
   onRowContextMenu?: (row: T, e: React.MouseEvent) => void;
   rowClassName?: (row: T) => string;
+  /** Bulk ticking: while count > 0 the headings after the first (tick box) column give way to these buttons. */
+  selection?: { count: number; onClear: () => void; label: string; actions: ReactNode };
   tableAttrs?: { [key: `data-${string}`]: string };
   emptyState?: ReactNode;
   /** Rows are still loading: placeholder rows show under the header. */
@@ -49,6 +52,7 @@ export default function DataTable<T>({
   onRowClick,
   onRowContextMenu,
   rowClassName,
+  selection,
   tableAttrs,
   emptyState,
   loading = false,
@@ -64,6 +68,7 @@ export default function DataTable<T>({
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const showChooser = !!(allColumns && hidden && onToggleColumn);
   const span = columns.length + (showChooser ? 1 : 0);
+  const picking = !!selection && selection.count > 0;
 
   return (
     <div className={`overflow-x-auto ${className}`}>
@@ -77,7 +82,7 @@ export default function DataTable<T>({
         </colgroup>
         <thead>
           <tr className={theadRowClass}>
-            {columns.map((c) => (
+            {(picking ? columns.slice(0, 1) : columns).map((c) => (
               <HeaderCell
                 key={c.key}
                 col={c}
@@ -99,7 +104,12 @@ export default function DataTable<T>({
                 }}
               />
             ))}
-            {showChooser && (
+            {picking && (
+              <th colSpan={span - 1} className="py-3 px-4">
+                <SelectionBar count={selection.count} onClear={selection.onClear} label={selection.label} hint="or right-click a ticked row">{selection.actions}</SelectionBar>
+              </th>
+            )}
+            {showChooser && !picking && (
               <th className="w-10 p-0 align-middle text-center sticky right-0 bg-slate-50">
                 <ColumnChooser allColumns={allColumns} hidden={hidden} onToggle={onToggleColumn} />
               </th>
