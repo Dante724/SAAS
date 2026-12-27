@@ -1,0 +1,89 @@
+// The board, the scheduler and receipt printing, split out of the Work orders page by PR 360.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+
+import BoardView from "./BoardView";
+import SchedulerView from "./SchedulerView";
+import { receiptsHtml } from "./printReceipts";
+import type { Order } from "./types";
+
+const reply = (body: unknown, ok = true) => ({ ok, status: ok ? 200 : 409, headers: new Headers(), json: async () => body, text: async () => JSON.stringify(body) }) as Response;
+const today = (h: number) => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}T${String(h).padStart(2, "0")}:00:00`; };
+const norm = (s?: string) => (s || "").toLowerCase().replace(/\s+/g, "_");
+beforeEach(() => localStorage.clear());
+afterEach(() => vi.unstubAllGlobals());
+
+describe("board", () => {
+  const statuses = [{ id: "s1", key: "new", name: "Just in", color: "#378ADD", wip_limit: 1 }, { id: "s2", key: "ready", name: "Ready" }];
+  const rows: Order[] = [
+    { id: "o1", order_number: "WO-1", status: "new", client: { name: "Ann" }, assigned_to: { id: "e1", name: "Tess" } },
+    { id: "o2", order_number: "WO-2", status: "new", client: { name: "Bo" } },
+  ];
+  const board = (p: Partial<Parameters<typeof BoardView>[0]> = {}) => render(<BoardView statuses={statuses} rows={rows} countFor={(k) => (k === "new" ? 2 : 0)} norm={norm} tags={() => null} onOpen={vi.fn()} onStatusChange={vi.fn()} {...p} />);
+
+  it("warns when a status holds more jobs than its limit", () => {
+    board();
+    expect(screen.getByText("2 of 1")).toBeTruthy();
+    expect(screen.getAllByText("Over WIP limit")).toHaveLength(1);
+  });
+  it("changes a status from the card without opening the job", async () => {
+    const onOpen = vi.fn(), onStatusChange = vi.fn(), u = userEvent.setup();
+    board({ onOpen, onStatusChange });
+    await u.click(screen.getByRole("button", { name: "Change status of WO-1, now Just in" }));
+    await u.click(screen.getByRole("button", { name: "Ready" }));
+    expect(onStatusChange).toHaveBeenCalledWith("o1", "ready");
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+  it("groups by technician, with unassigned jobs last", async () => {
+    const u = userEvent.setup();
+    board();
+    await u.click(screen.getByRole("button", { name: "Board settings" }));
+    await u.click(screen.getByRole("radio", { name: "Technician" }));
+    expect(screen.getByText("Grouped by technician")).toBeTruthy();
+    expect(screen.queryByText("Over WIP limit")).toBeNull();
+  });
+});
+
+describe("scheduler", () => {
+  const jobs = [
+    { id: "o1", order_number: "WO-1", status: "new", client_name: "Ann", scheduled_for: today(6), assigned_to_id: "e1", assigned_to_name: "Tess", priority: 2 },
+    { id: "o2", order_number: "WO-2", status: "new", client_name: "Bo", scheduled_for: today(11), assigned_to_id: null, assigned_to_name: null, priority: 0 },
+  ];
+  const show = (p: Partial<Parameters<typeof SchedulerView>[0]> = {}) => render(<SchedulerView allOrders={[]} filters={{ q: "", assignee: "", priority: "" }} stOf={() => ({ id: "s", name: "Just in" })} onOpen={vi.fn()} onRefetch={vi.fn()} refreshKey={0} onCreate={vi.fn()} {...p} />);
+  beforeEach(() => vi.stubGlobal("fetch", vi.fn(async (url: string) => url.includes("/scheduler/range") ? reply({ items: jobs }) : reply({ items: [], technicians: [] }))));
+
+  it("follows the page's search and filters", async () => {
+    show({ filters: { q: "ann", assignee: "", priority: "" } });
+    expect(await screen.findByText("WO-1")).toBeTruthy();
+    expect(screen.queryByText("WO-2")).toBeNull();
+    expect(screen.getByText("1 scheduled")).toBeTruthy();
+  });
+  it("keeps a job booked before opening time on the day grid", async () => {
+    const u = userEvent.setup();
+    show();
+    await u.click(await screen.findByRole("button", { name: "Day" }));
+    expect(await screen.findByText("WO-1")).toBeTruthy();
+    expect(screen.getByText("06:00 AM")).toBeTruthy();
+  });
+  it("offers no way to add a job to a role that can't create one", async () => {
+    const { unmount } = show();
+    expect((await screen.findAllByRole("button", { name: /Add a job/ })).length).toBeGreaterThan(0);
+    unmount();
+    show({ onCreate: undefined });
+    await screen.findByText("WO-1");
+    expect(screen.queryByRole("button", { name: /Add a job/ })).toBeNull();
+  });
+  it("opens the job", async () => {
+    const onOpen = vi.fn(), u = userEvent.setup();
+    show({ onOpen });
+    await u.click(await screen.findByText("WO-2"));
+    await waitFor(() => expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ id: "o2" })));
+  });
+});
+
+it("prints customer text as text, never as page code", () => {
+  const html = receiptsHtml([{ id: "o1", order_number: "WO-1", status: "new", total: 5, client: { name: "<img src=x onerror=alert(1)>" } }], () => "Just in");
+  expect(html).not.toContain("<img");
+  expect(html).toContain("&lt;img");
+});

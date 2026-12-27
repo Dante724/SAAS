@@ -15,6 +15,7 @@ export type Order = {
   created_at?: string;
   scheduled_for?: string | null;
   due_at?: string | null;
+  device_image_url?: string | null;   // needs sign-in: show with AuthedImage
   status_age_hours?: number;
   parts_blocked?: boolean;
   type_id?: string;
