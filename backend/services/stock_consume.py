@@ -7,11 +7,11 @@ merging a line, raising its qty, converting an estimate, writing off pending sto
 - locks the location's stock rows (``FOR UPDATE`` where the database supports it) and draws with
   ``allow_short=False``, so two jobs racing for the last unit can't both take it — whatever could
   not be drawn is returned to the caller, who books it as pending;
-- logs one negative "use" movement for what was actually drawn;
+- logs one negative "use" movement per bin for what was actually drawn;
 - draws the FIFO cost layers for the drawn units (never more than the layers hold, so a short layer
   set can't half-consume and then abort) and folds their cost into the line's unit cost, weighted
   with the units the line already carried;
-- allocates in-stock serialized units onto the order.
+- allocates in-stock serialized units onto the order, from the location and bins the stock left.
 
 Reservation bookkeeping (whose holds the units come from) stays with the caller, who decides how
 much may be taken before calling this.
@@ -30,19 +30,18 @@ async def lock_rows(db, part_id: str, location_id: str):
     return await stock_rows.rows(db, part_id, location_id, lock=True)
 
 
-async def _draw_what_is_there(db, part_id, location_id, qty) -> float:
+async def _draw_what_is_there(db, part_id, location_id, qty, bin_id=None) -> list:
+    """Draw up to `qty`, `bin_id` first: [(bin, qty), …], one entry per bin."""
     try:
-        await stock_rows.draw(db, part_id, location_id, qty)
-        return qty
+        return stock_rows.per_bin(await stock_rows.draw(db, part_id, location_id, qty, bin_id=bin_id))
     except stock_rows.NotEnoughStock as e:
         have = min(max(e.have, 0.0), qty)
         if have <= _EPS:
-            return 0.0
+            return []
         try:
-            await stock_rows.draw(db, part_id, location_id, have)
-            return have
+            return stock_rows.per_bin(await stock_rows.draw(db, part_id, location_id, have, bin_id=bin_id))
         except stock_rows.NotEnoughStock:
-            return 0.0
+            return []
 
 
 def _layer_q(org_id, part_id, location_id, *, warehouse_id=None, live=True):
@@ -203,31 +202,52 @@ async def restore_layers(db, org_id, part_id, location_id, qty, *, warehouse_id=
     return float(done + exact)
 
 
-async def _allocate_serials(db, org_id, part_id, order_id, n: int) -> None:
+async def allocate_serials(db, *, org_id: str, part_id: str, order_id: str, location_id: str, drawn,
+                           bin_id: str | None = None, serial_number: str | None = None) -> list:
+    """Put the serial units behind a draw ([(bin, qty), …] at `location_id`) on the job: the named
+    unit first, then units from the bins the stock came from. Returns them."""
     from fastapi import HTTPException
 
     from backend.services.serialized import allocate_serialized_item
-    for _ in range(max(n, 0)):
+    picks = [(t_bin, None) for t_bin, t_qty in drawn for _ in range(int(t_qty))]
+    if serial_number:      # the named unit stands in for one unit of its own bin
+        i = next((k for k, (b, _s) in enumerate(picks) if b == bin_id), 0)
+        picks = [(bin_id, serial_number)] + picks[:i] + picks[i + 1:]
+    used: list = []
+    for p_bin, p_sn in picks[:int(sum(q for _b, q in drawn))]:
         try:
-            await allocate_serialized_item(db, org_id=org_id, part_id=part_id, order_id=order_id)
+            used.append(await allocate_serialized_item(
+                db, org_id=org_id, part_id=part_id, order_id=order_id, bin_id=p_bin, serial_number=p_sn,
+                location_id=location_id, unbinned=p_bin is None and not p_sn))
         except HTTPException:
-            break          # not a serialized part (or none left) — fine
+            if p_sn:
+                raise HTTPException(409, f"Serial {p_sn} isn't in stock for this product")
+            try:      # nothing left in that bin: any unit in stock here
+                used.append(await allocate_serialized_item(
+                    db, org_id=org_id, part_id=part_id, order_id=order_id, location_id=location_id))
+            except HTTPException:
+                break  # not a serialized part (or none left) — fine
+    return used
 
 
 async def consume_for_line(db, *, org_id: str, order_id: str, line, location_id: str, qty: float,
-                           part_id: str | None = None, alert: bool = True) -> float:
-    """Take up to `qty` units for `line` (whose `qty` already includes them). Returns the units
-    actually drawn; the caller books `qty - drawn` as pending."""
+                           part_id: str | None = None, alert: bool = True, bin_id: str | None = None,
+                           label: str | None = None) -> float:
+    """Take up to `qty` units for `line` (whose `qty` already includes them), from `bin_id` first.
+    Returns the units actually drawn; the caller books `qty - drawn` as pending. `label` is the serial
+    units' passport line."""
     from backend.models import StockMovement
     part_id = part_id or line.ref_id
     if not part_id or qty <= _EPS:
         return 0.0
     await lock_rows(db, part_id, location_id)
-    taken = await _draw_what_is_there(db, part_id, location_id, qty)
+    drawn = await _draw_what_is_there(db, part_id, location_id, qty, bin_id)
+    taken = sum(q for _b, q in drawn)
     if taken <= _EPS:
         return 0.0
-    db.add(StockMovement(part_id=part_id, location_id=location_id, movement_type="use",
-                         qty=-taken, ref_type="order", ref_id=order_id))
+    for t_bin, t_qty in drawn:
+        db.add(StockMovement(part_id=part_id, location_id=location_id, bin_id=t_bin, movement_type="use",
+                             qty=-t_qty, ref_type="order", ref_id=order_id))
     layered, layer_cost = await _consume_layers(db, org_id, part_id, taken, location_id, journal=line)
     if layered > _EPS:
         old_cost = float(line.cost_price or 0)
@@ -239,7 +259,10 @@ async def consume_for_line(db, *, org_id: str, order_id: str, line, location_id:
                                     / max(total_units, taken), 4)
         else:
             line.cost_price = round(new_unit, 4)
-    await _allocate_serials(db, org_id, part_id, order_id, int(taken))
+    from backend.services import serial_log
+    serial_log.record_many(db, await allocate_serials(
+        db, org_id=org_id, part_id=part_id, order_id=order_id, location_id=location_id, drawn=drawn),
+        "used", ref_type="order", ref_id=order_id, label=label or "Used on a job")
     if alert:
         from backend.services import inventory_alerts as _alerts  # 144bo: low-stock alert
         await _alerts.maybe_low_stock_by_id(db, org_id, part_id)

@@ -2351,12 +2351,13 @@ async def receive_po(
         # Single source of truth: global WAC + StockMovement + FIFO batch + serials.
         from backend.services import inventory_alerts as _alerts
         before_oh = await _alerts.global_on_hand(db, part.id)
+        made: dict = {}
         await stock_posting.apply_receipt_line(
             db, org_id=current.org_id, part=part, location_id=po.location_id,
             qty=recv, unit_cost=unit_cost, created_by_id=current.id,
             ref_type="po", ref_id=po_id, bin_id=line_bin, supplier_id=po.supplier_id,
             serials=checked_serials.get(pl.id) or None, create_batch=True,
-            cost_known=pl.unit_cost is not None)
+            cost_known=pl.unit_cost is not None, out=made)
         # 144bo: reset low-stock dedupe + notify any job that was waiting on this part.
         after_oh = await _alerts.global_on_hand(db, part.id)
         await _alerts.on_received(db, current.org_id, part, before_oh, after_oh)
@@ -2364,7 +2365,8 @@ async def receive_po(
         #    for it instead of landing as free stock. Orderry reserves incoming goods too;
         #    we go further by keeping the exact cost layer as well. ──
         from backend.services.po_links import apply_receipt_to_orders
-        to_reserve = recv - await apply_receipt_to_orders(db, current.org_id, po, pl, recv)
+        to_reserve = recv - await apply_receipt_to_orders(
+            db, current.org_id, po, pl, recv, bin_id=made["batch"].bin_id)
         if pl.reserved_order_id and to_reserve > 0:
             from backend.models import StockReservation
             await stock_rows.reserve(db, pl.part_id, po.location_id, to_reserve,   # ii144a: on the location

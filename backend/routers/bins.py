@@ -277,6 +277,16 @@ async def delete_bin(
         .where(StockLevel.bin_id == b.id, Part.org_id == current.org_id))).scalar() or 0
     if qty > 0:
         raise HTTPException(409, f"Bin still holds {qty:g} units — move them out first")
+    # The bin is empty, so a unit still pointing here had drifted from its stock: it becomes unbinned.
+    from backend.models import SerializedItem
+    from backend.services import serial_log
+    stray = (await db.execute(select(SerializedItem).where(
+        SerializedItem.org_id == current.org_id, SerializedItem.bin_id == b.id,
+        SerializedItem.status == "in_stock").with_for_update())).scalars().all()
+    for u in stray:
+        u.bin_id = None
+    serial_log.record_many(db, stray, "moved", ref_type="bin", ref_id=b.id, label=f"Bin {b.name} deleted",
+                           actor_id=current.id)
     b.active = False
     await _set_default(db, current.org_id, b, False)
     await db.commit()
