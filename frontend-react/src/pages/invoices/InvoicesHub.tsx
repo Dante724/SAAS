@@ -7,6 +7,7 @@ import DateField from "../../components/DateField";
 import CatalogPicker from "../../components/CatalogPicker";
 import BulkPrintDialog from "../../components/BulkPrintDialog";
 import Pager from "../../components/Pager";
+import { buttonClass } from "../../components/Button";
 import DataTable, { useColumnPrefs, type ColumnDef } from "../../components/DataTable";
 import SelectionMenu, { useSelectionMenu } from "../../components/SelectionMenu";
 import { useServerPage } from "../../hooks/useServerPage";
@@ -133,11 +134,8 @@ export default function InvoicesHub() {
               tabs={[{ id: "invoices", label: "Invoices" }, { id: "credit_notes", label: "Credit notes" }]} />
           )}
           {view === "credit_notes" ? <CreditNotesList /> : <>
-          {(mayCreate || invSel.size > 0) && <div className="flex items-center gap-2">
-            {mayCreate && <button onClick={() => setNewInv(true)} className={btnPrimary}><M n="add" c="text-sm" />New invoice</button>}
-            {invSel.size > 0 && (
-              <button onClick={() => setInvPrint(true)} className={btnGhost}><M n="print" c="text-sm" />Print {invSel.size} selected</button>
-            )}
+          {mayCreate && <div className="flex items-center gap-2">
+            {mayCreate && <button aria-label="New invoice" onClick={() => setNewInv(true)} className={btnPrimary}><M n="add" c="text-sm" />Invoice</button>}
           </div>}
           {invoices?.length === 0 && !ip.err ? (
             <div className="bg-white rounded-2xl border border-slate-200/90">
@@ -194,6 +192,9 @@ export default function InvoicesHub() {
                 loading={!invoices}
                 error={ip.err ? <div className="py-6 px-4 text-rose-600">{ip.err}</div> : undefined}
                 onRowClick={(i) => setOpenInv(i.id)}
+                selection={{ count: invSel.size, onClear: () => setInvSel(new Set()), label: "Selected invoices", actions: <>
+                  <button onClick={() => setInvPrint(true)} className={buttonClass("secondary", "sm")}><M n="print" c="text-sm" />Print</button>
+                </> }}
                 onRowContextMenu={(i, e) => { if (invSel.has(i.id)) rowMenu.openAt(e); }}
                 rowClassName={(i) => invSel.has(i.id) ? "bg-primary/5" : ""}
               />

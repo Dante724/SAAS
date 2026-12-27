@@ -387,20 +387,6 @@ export default function WorkOrdersHub() {
           </div>
         </div>
 
-        {/* Bulk action bar (P2-04): at most five actions, the rest under More. Each opens the preview. */}
-        {sel.size > 0 && (
-          <div className="bg-white text-ink-primary rounded-xl border border-slate-200/90 px-4 py-2.5 flex flex-wrap items-center gap-2 text-xs font-semibold" role="region" aria-label="Selected work orders">
-            <span className="tabular-nums pr-1">{sel.size} selected</span>
-            <div className="h-4 w-px bg-slate-200 mr-1" />
-            <button data-wo-menu="bulk-status" aria-expanded={menu === "bulk-status"} onClick={() => toggleMenu("bulk-status")} className={bulkBtn}><M n="flag" c="text-sm" />Status<M n="expand_more" c="text-sm" /></button>
-            {canAssign && <button data-wo-menu="bulk-assign" aria-expanded={menu === "bulk-assign"} onClick={openAssign} className={bulkBtn}><M n="engineering" c="text-sm" />Assign<M n="expand_more" c="text-sm" /></button>}
-            {canPriority && <button data-wo-menu="bulk-priority" aria-expanded={menu === "bulk-priority"} onClick={() => toggleMenu("bulk-priority")} className={bulkBtn}><M n="priority_high" c="text-sm" />Priority<M n="expand_more" c="text-sm" /></button>}
-            {canInvoice && <button onClick={() => setBulk({ action: "create_invoice", title: "Create an invoice for each work order" })} className={bulkBtn}><M n="request_quote" c="text-sm" />Invoice</button>}
-            {canArchive && <button onClick={() => setBulk(archiveReq())} className={bulkBtn}><M n="archive" c="text-sm" />Archive</button>}
-            <button data-wo-menu="bulk-more" aria-expanded={menu === "bulk-more"} onClick={() => toggleMenu("bulk-more")} className={bulkBtn}><M n="more_horiz" c="text-sm" />More</button>
-            <button onClick={() => setSel(new Set())} className="ml-auto px-2.5 py-1 rounded-lg text-ink-secondary hover:bg-slate-100">Clear selection</button>
-          </div>
-        )}
         {menu === "bulk-status" && (
           <FloatingMenu anchorSel={bulkAnchor("bulk-status")} onClose={closeMenu} width={220}>
             <div className="px-2 py-1 text-xs font-semibold text-ink-tertiary">Set status to</div>
@@ -493,6 +479,15 @@ export default function WorkOrdersHub() {
               loading={!orders}
               error={err ? <div className="py-6 px-4 text-status-overdue-ink">Couldn't load the work orders. {err}</div> : undefined}
               onRowClick={(o) => setOpen(o)}
+              selection={{ count: sel.size, onClear: () => setSel(new Set()), label: "Selected work orders", actions: <>
+                {/* P2-04: at most five actions, the rest under More. Each opens the preview. */}
+                <button data-wo-menu="bulk-status" aria-expanded={menu === "bulk-status"} onClick={() => toggleMenu("bulk-status")} className={bulkBtn}><M n="flag" c="text-sm" />Status<M n="expand_more" c="text-sm" /></button>
+                {canAssign && <button data-wo-menu="bulk-assign" aria-expanded={menu === "bulk-assign"} onClick={openAssign} className={bulkBtn}><M n="engineering" c="text-sm" />Assign<M n="expand_more" c="text-sm" /></button>}
+                {canPriority && <button data-wo-menu="bulk-priority" aria-expanded={menu === "bulk-priority"} onClick={() => toggleMenu("bulk-priority")} className={bulkBtn}><M n="priority_high" c="text-sm" />Priority<M n="expand_more" c="text-sm" /></button>}
+                {canInvoice && <button onClick={() => setBulk({ action: "create_invoice", title: "Create an invoice for each work order" })} className={bulkBtn}><M n="request_quote" c="text-sm" />Invoice</button>}
+                {canArchive && <button onClick={() => setBulk(archiveReq())} className={bulkBtn}><M n="archive" c="text-sm" />Archive</button>}
+                <button data-wo-menu="bulk-more" aria-expanded={menu === "bulk-more"} onClick={() => toggleMenu("bulk-more")} className={bulkBtn}><M n="more_horiz" c="text-sm" />More</button>
+              </> }}
               onRowContextMenu={(o, e) => { if (!sel.has(o.id)) return; e.preventDefault(); setRowAt({ x: e.clientX, y: e.clientY }); setMenu("row"); }}
               rowClassName={(o) => [sel.has(o.id) ? "bg-primary/5" : "", urgency(o) === "overdue" ? "urg-overdue" : urgency(o) === "due_soon" ? "urg-soon" : ""].join(" ").trim()}
               emptyState={emptyState}

@@ -51,8 +51,8 @@ describe("Catalog → Products without Manage inventory", () => {
     state.me = STOCK_KEEPER; state.products = [{ id: "p1", name: "Screen", sell_price: 10 }];
     renderIt(<Products onOpen={vi.fn()} />);
     expect(await screen.findByText("Screen")).toBeInTheDocument();
-    const names = screen.getAllByRole("button").map((b) => b.textContent?.trim()).filter((t) => /New product|Import|Categories/.test(t || ""));
-    expect(names).toEqual(["New product", "Import", "Categories"]);
+    const names = screen.getAllByRole("button").map((b) => b.textContent?.trim()).filter((t) => /^Product$|Import|Categories/.test(t || ""));
+    expect(names).toEqual(["Product", "Import", "Categories"]);
     fireEvent.click(screen.getByRole("button", { name: /More actions for Screen/ }));
     expect(await screen.findByText("Edit")).toBeInTheDocument();
     expect(screen.getByText("Duplicate")).toBeInTheDocument();
@@ -79,7 +79,7 @@ describe("Catalog → Job kits without Manage job kits", () => {
     renderIt(<Bundles onOpen={vi.fn()} />);
     expect(await screen.findByText(/No job kits yet/)).toBeInTheDocument();
     const names = screen.getAllByRole("button").map((b) => b.textContent?.trim());
-    expect(names.slice(0, 3)).toEqual(["New job kit", "Import", "Categories"]);
+    expect(names.slice(0, 3)).toEqual(["Job kit", "Import", "Categories"]);
     expect(screen.getByRole("button", { name: /Create your first job kit/ })).toBeInTheDocument();
   });
 });

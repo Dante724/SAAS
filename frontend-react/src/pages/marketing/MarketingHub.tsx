@@ -72,7 +72,7 @@ export default function MarketingHub() {
       <div className="flex-1 overflow-y-auto px-4 md:px-6 py-5">
         {tab === "campaigns" && (
           <div className="space-y-3">
-            {manage && <div className="flex"><button onClick={() => setDraft({ channel: "sms", segment: "all" })} className={buttonClass("primary", "md")}><M n="add" c="text-sm" />New campaign</button></div>}
+            {manage && <div className="flex"><button aria-label="New campaign" onClick={() => setDraft({ channel: "sms", segment: "all" })} className={buttonClass("primary", "md")}><M n="add" c="text-sm" />Campaign</button></div>}
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
               <div className="overflow-x-auto">
               <table className="w-full min-w-[640px] text-left text-xs">

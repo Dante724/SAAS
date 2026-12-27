@@ -99,7 +99,7 @@ export default function InquiriesHub() {
   const EmptyLeads = () => (
     <EmptyState size="section" icon={<M n="inbox" c="text-lg" />} title="No inquiries yet"
       body="Missed calls show up here on their own. Create a work order from one to start the job."
-      action={<button onClick={() => { setCreate(true); setCreateErr(null); }} className="h-9 px-4 rounded-xl bg-primary text-white text-xs font-semibold shadow-clay-sm hover:brightness-110 inline-flex items-center gap-1.5"><M n="add" c="text-sm" />New inquiry</button>} />
+      action={<button aria-label="New inquiry" onClick={() => { setCreate(true); setCreateErr(null); }} className="h-9 px-4 rounded-xl bg-primary text-white text-xs font-semibold shadow-clay-sm hover:brightness-110 inline-flex items-center gap-1.5"><M n="add" c="text-sm" />Inquiry</button>} />
   );
   const Chips = ({ l }: { l: Lead }) => {
     const s = sla(l); const calls = callsLabel(l);
@@ -126,7 +126,7 @@ export default function InquiriesHub() {
     <Shell title="Inquiries">
       <div className="flex-1 overflow-hidden flex flex-col">
         <div className="px-6 pt-4 pb-2 flex flex-wrap items-center gap-2 flex-shrink-0">
-          <button onClick={() => { setCreate(true); setCreateErr(null); }} className="h-9 px-4 rounded-xl bg-primary text-white text-xs font-semibold shadow-clay-sm hover:brightness-110 flex items-center gap-1.5"><M n="add" c="text-sm" />New inquiry</button>
+          <button aria-label="New inquiry" onClick={() => { setCreate(true); setCreateErr(null); }} className="h-9 px-4 rounded-xl bg-primary text-white text-xs font-semibold shadow-clay-sm hover:brightness-110 flex items-center gap-1.5"><M n="add" c="text-sm" />Inquiry</button>
           <div className="h-9 flex items-center bg-slate-100/90 p-0.5 rounded-xl border border-slate-200/60 text-xs">
             <button onClick={() => setView("board")} aria-pressed={view === "board"} className={`h-full px-2.5 rounded-lg font-semibold flex items-center gap-1.5 ${view === "board" ? "bg-white text-ink-primary shadow-xs" : "text-ink-tertiary hover:text-ink-primary"}`}><M n="view_kanban" c="text-xs" />Pipeline</button>
             <button onClick={() => setView("list")} aria-pressed={view === "list"} className={`h-full px-2.5 rounded-lg font-semibold flex items-center gap-1.5 ${view === "list" ? "bg-white text-ink-primary shadow-xs" : "text-ink-tertiary hover:text-ink-primary"}`}><M n="table_rows" c="text-xs" />List</button>

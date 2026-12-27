@@ -97,7 +97,7 @@ describe("Products › bulk actions", () => {
   });
 });
 
-// Polish: New stock posting and Write off damaged stock call routes that need "Manage inventory"
+// Polish: Stock posting and Write off damaged stock call routes that need "Manage inventory"
 // (POST /inventory/postings/*, POST /stock-docs/write-offs). Without it they're left out of the
 // menu (owner rule 22 Dec 2026, like Orderry), and so is the Reorder list, which needs it too.
 describe("Products › Actions menu", () => {
@@ -110,7 +110,7 @@ describe("Products › Actions menu", () => {
   it("hides stock posting, write-off and the reorder list without Manage inventory", async () => {
     perms.deny = new Set(["can_manage_inventory"]);
     await openActions();
-    for (const name of [/New stock posting/, /Write off damaged stock/, /Reorder list/])
+    for (const name of [/^Stock posting$/, /Write off damaged stock/, /Reorder list/])
       expect(screen.queryByRole("button", { name })).toBeNull();
     expect(screen.queryByText(/Manage inventory/)).toBeNull();
     expect(screen.getByRole("button", { name: /Products to order for jobs/ })).not.toBeDisabled();
@@ -118,7 +118,7 @@ describe("Products › Actions menu", () => {
 
   it("leaves them usable with the right", async () => {
     await openActions();
-    for (const name of [/New stock posting/, /Write off damaged stock/]) {
+    for (const name of [/^Stock posting$/, /Write off damaged stock/]) {
       const item = screen.getByRole("button", { name });
       expect(item).not.toBeDisabled();
       expect(item).not.toHaveAttribute("title");

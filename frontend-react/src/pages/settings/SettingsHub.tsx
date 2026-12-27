@@ -2650,7 +2650,7 @@ function FormsDesigner({ types, onAddType, onEditType, onDeleteType, onAdvanced,
                     );
                   })}
                   <div className="my-1 border-t border-slate-100" />
-                  <button role="menuitem" onClick={() => { setOpen(""); onAddType(); }} className={`${item} text-primary font-semibold hover:bg-blue-50`}><M n="add" c="text-sm" />New job type</button>
+                  <button aria-label="New job type" role="menuitem" onClick={() => { setOpen(""); onAddType(); }} className={`${item} text-primary font-semibold hover:bg-blue-50`}><M n="add" c="text-sm" />Job type</button>
                 </div>
               )}
             </div>
