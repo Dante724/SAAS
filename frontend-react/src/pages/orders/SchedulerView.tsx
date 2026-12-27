@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { M } from "../../components/Shell";
 import { Order } from "./types";
 import { api } from "../../api/client";
@@ -21,6 +21,9 @@ export default function SchedulerView({ allOrders, PILL, norm, stOf, onRefetch, 
   const [anchor, setAnchor] = useState<Date>(() => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; });
   const [sched, setSched] = useState<any[] | null>(null);
   const [slideOrder, setSlideOrder] = useState<Order | null>(null);
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const [resizing, setResizing] = useState<{ id: string; startY: number; startDur: number } | null>(null);
 
   const monday = (d: Date) => { const x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; };
   const isoD = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -30,12 +33,23 @@ export default function SchedulerView({ allOrders, PILL, norm, stOf, onRefetch, 
     if (schedMode === "month") {
       const first = new Date(anchor.getFullYear(), anchor.getMonth(), 1);
       const gridStart = monday(first);
-      const gridEnd = new Date(gridStart); gridEnd.setDate(gridEnd.getDate() + 41);
+      const last = new Date(anchor.getFullYear(), anchor.getMonth() + 1, 0);
+      const lastMonday = monday(last);
+      const gridEnd = new Date(lastMonday); gridEnd.setDate(gridEnd.getDate() + 6);
       return [gridStart, gridEnd];
     }
     const ws = monday(anchor); const we = new Date(ws); we.setDate(we.getDate() + 6);
     return [ws, we];
   }
+
+  const monthWeeks = () => {
+    if (schedMode !== "month") return 6;
+    const first = new Date(anchor.getFullYear(), anchor.getMonth(), 1);
+    const gridStart = monday(first);
+    const last = new Date(anchor.getFullYear(), anchor.getMonth() + 1, 0);
+    const days = Math.round((last.getTime() - gridStart.getTime()) / 86400000) + 1;
+    return Math.min(Math.ceil(days / 7), 6);
+  };
 
   useEffect(() => {
     const [from, to] = schedRange();
@@ -51,20 +65,106 @@ export default function SchedulerView({ allOrders, PILL, norm, stOf, onRefetch, 
   const dayItems = (d: Date) => list.filter((o) => o.scheduled_for && sameDay(o.scheduled_for, d)).sort((a, b) => a.scheduled_for.localeCompare(b.scheduled_for));
   const openCard = (o: any) => setSlideOrder(allOrders.find((x) => x.id === o.id) || o);
 
-  const Card = (o: any, showTime = true) => {
+  const reschedule = useCallback(async (orderId: string, newDate: Date) => {
+    const order = list.find((o) => o.id === orderId);
+    if (!order) return;
+    const oldDt = new Date(order.scheduled_for);
+    const newDt = new Date(newDate);
+    newDt.setHours(oldDt.getHours(), oldDt.getMinutes(), 0, 0);
+    const scheduled_for = newDt.toISOString();
+    setSched((prev) => (prev || []).map((o) => o.id === orderId ? { ...o, scheduled_for } : o));
+    try {
+      await api.patch(`/orders/${orderId}/schedule`, { scheduled_for });
+      onRefetch();
+    } catch {
+      setSched((prev) => (prev || []).map((o) => o.id === orderId ? { ...o, scheduled_for: order.scheduled_for } : o));
+    }
+  }, [list, onRefetch]);
+
+  const updateDuration = useCallback(async (orderId: string, durationMin: number) => {
+    const clamped = Math.max(15, Math.min(480, Math.round(durationMin / 15) * 15));
+    setSched((prev) => (prev || []).map((o) => o.id === orderId ? { ...o, duration_min: clamped } : o));
+    try {
+      await api.patch(`/orders/${orderId}/schedule`, { duration_min: clamped });
+      onRefetch();
+    } catch {
+      onRefetch();
+    }
+  }, [onRefetch]);
+
+  const onDragStart = (e: React.DragEvent, orderId: string) => {
+    setDragId(orderId);
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", orderId);
+    if (e.currentTarget instanceof HTMLElement) e.currentTarget.style.opacity = "0.5";
+  };
+  const onDragEnd = (e: React.DragEvent) => {
+    setDragId(null); setDropTarget(null);
+    if (e.currentTarget instanceof HTMLElement) e.currentTarget.style.opacity = "1";
+  };
+  const onDragOver = (e: React.DragEvent, dateKey: string) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; setDropTarget(dateKey); };
+  const onDragLeave = () => setDropTarget(null);
+  const onDrop = (e: React.DragEvent, targetDate: Date) => {
+    e.preventDefault();
+    const orderId = e.dataTransfer.getData("text/plain");
+    if (orderId) reschedule(orderId, targetDate);
+    setDragId(null); setDropTarget(null);
+  };
+
+  useEffect(() => {
+    if (!resizing) return;
+    const onMove = (e: MouseEvent) => {
+      if (!resizing) return;
+      const dy = e.clientY - resizing.startY;
+      const newDur = resizing.startDur + Math.round(dy / 2);
+      const clamped = Math.max(15, Math.min(480, Math.round(newDur / 15) * 15));
+      setSched((prev) => (prev || []).map((o) => o.id === resizing.id ? { ...o, duration_min: clamped } : o));
+    };
+    const onUp = () => {
+      if (resizing) {
+        const order = list.find((o) => o.id === resizing.id);
+        if (order) updateDuration(resizing.id, order.duration_min || 60);
+      }
+      setResizing(null);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    return () => { window.removeEventListener("mousemove", onMove); window.removeEventListener("mouseup", onUp); };
+  }, [resizing, list, updateDuration]);
+
+  const durLabel = (min: number) => min >= 60 ? `${Math.floor(min / 60)}h${min % 60 ? ` ${min % 60}m` : ""}` : `${min}m`;
+
+  const DragCard = ({ o, showTime = true, compact = false }: { o: any; showTime?: boolean; compact?: boolean }) => {
     const key = norm(o.status); const [cls, dot] = PILL[key] || ["bg-slate-100 text-slate-700", "bg-slate-500"];
+    const dur = o.duration_min || 60;
     return (
-      <button key={o.id} onClick={() => openCard(o)} className="w-full text-left bg-white rounded-lg border border-slate-200/80 shadow-clay-sm p-2 hover:border-primary/40 transition-colors">
-        <div className="flex items-center justify-between gap-1">
-          <span className="font-mono font-bold text-primary text-[11px] truncate">{o.order_number || o.id?.slice(0, 6)}</span>
-          {showTime && <span className="text-[11px] font-semibold text-ink-tertiary flex-shrink-0">{hhmm(o.scheduled_for)}</span>}
-        </div>
-        <div className="text-[11px] font-bold text-ink-primary truncate">{o.client_name || "Walk-in"}</div>
-        <div className="mt-1 flex items-center justify-between gap-1">
-          <span className={`px-1.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 ${cls}`}><span className={`w-1 h-1 rounded-full ${dot}`} />{stOf(o)?.name || (o.status || "").replace(/_/g, " ")}</span>
-          {o.assigned_to_name && <span className="text-[11px] text-ink-tertiary truncate">{o.assigned_to_name}</span>}
-        </div>
-      </button>
+      <div
+        draggable
+        onDragStart={(e) => onDragStart(e, o.id)}
+        onDragEnd={onDragEnd}
+        className={`group/card relative w-full text-left bg-white rounded-lg border shadow-clay-sm hover:border-primary/40 transition-colors select-none ${dragId === o.id ? "border-primary/60 ring-1 ring-primary/20" : "border-slate-200/80"} ${compact ? "p-1" : "p-2"} cursor-grab active:cursor-grabbing`}
+      >
+        <button onClick={() => openCard(o)} className="w-full text-left">
+          <div className="flex items-center justify-between gap-1">
+            <span className={`font-mono font-bold text-primary truncate ${compact ? "text-[10px]" : "text-[11px]"}`}>{o.order_number || o.id?.slice(0, 6)}</span>
+            {showTime && <span className={`font-semibold text-ink-tertiary flex-shrink-0 ${compact ? "text-[10px]" : "text-[11px]"}`}>{hhmm(o.scheduled_for)}</span>}
+          </div>
+          {!compact && <div className="text-[11px] font-bold text-ink-primary truncate">{o.client_name || "Walk-in"}</div>}
+          <div className={`flex items-center justify-between gap-1 ${compact ? "" : "mt-1"}`}>
+            <span className={`px-1.5 py-0.5 rounded-full font-semibold inline-flex items-center gap-1 ${cls} ${compact ? "text-[10px]" : "text-[11px]"}`}><span className={`w-1 h-1 rounded-full ${dot}`} />{stOf(o)?.name || (o.status || "").replace(/_/g, " ")}</span>
+            {!compact && o.assigned_to_name && <span className="text-[11px] text-ink-tertiary truncate">{o.assigned_to_name}</span>}
+          </div>
+          {!compact && <div className="mt-1 flex items-center gap-1 text-[10px] text-ink-tertiary"><M n="schedule" c="text-xs" />{durLabel(dur)}</div>}
+        </button>
+        {!compact && (
+          <div
+            onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); setResizing({ id: o.id, startY: e.clientY, startDur: dur }); }}
+            className="absolute bottom-0 left-2 right-2 h-2 cursor-ns-resize flex items-center justify-center opacity-0 group-hover/card:opacity-100 transition-opacity"
+          >
+            <div className="w-8 h-0.5 rounded-full bg-slate-300" />
+          </div>
+        )}
+      </div>
     );
   };
 
@@ -79,6 +179,8 @@ export default function SchedulerView({ allOrders, PILL, norm, stOf, onRefetch, 
     const scheduledFor = `${isoD(date)}T09:00:00`;
     onCreate({ assigneeId: techId, scheduledFor });
   };
+
+  const nWeeks = monthWeeks();
 
   return (
     <div>
@@ -105,7 +207,7 @@ export default function SchedulerView({ allOrders, PILL, norm, stOf, onRefetch, 
           {dayItems(anchor).map((o) => (
             <div key={o.id} className="flex items-stretch gap-2">
               <div className="w-16 flex-shrink-0 text-right text-[11px] tabular-nums font-semibold text-ink-tertiary pt-2">{hhmm(o.scheduled_for)}</div>
-              <div className="flex-1">{Card(o, false)}</div>
+              <div className="flex-1"><DragCard o={o} showTime={false} /></div>
             </div>
           ))}
           {dayItems(anchor).length > 0 && (
@@ -122,11 +224,15 @@ export default function SchedulerView({ allOrders, PILL, norm, stOf, onRefetch, 
           {weekDays.map((d) => {
             const items = dayItems(d); const isToday = d.getTime() === today.getTime();
             const isPast = d.getTime() < today.getTime();
+            const dateKey = isoD(d);
+            const isDropHere = dropTarget === dateKey && dragId !== null;
             return (
-              <div key={d.toISOString()} className={`rounded-2xl border flex flex-col min-h-[200px] max-h-[calc(100vh-340px)] ${isToday ? "border-primary/40 bg-primary/5 ring-1 ring-primary/20" : isPast ? "border-slate-200/50 bg-slate-50/40" : "border-slate-200/70 bg-slate-50/60"}`}>
+              <div key={d.toISOString()}
+                onDragOver={(e) => onDragOver(e, dateKey)} onDragLeave={onDragLeave} onDrop={(e) => onDrop(e, d)}
+                className={`rounded-2xl border flex flex-col min-h-[200px] transition-colors ${isDropHere ? "border-primary bg-primary/10 ring-2 ring-primary/30" : isToday ? "border-primary/40 bg-primary/5 ring-1 ring-primary/20" : isPast ? "border-slate-200/50 bg-slate-50/30" : "border-slate-200/70 bg-slate-50/60"}`}>
                 <div className={`px-2.5 py-2 border-b text-center ${isToday ? "border-primary/30" : "border-slate-200/70"}`}>
-                  <div className={`text-[11px] font-bold ${isPast && !isToday ? "text-ink-tertiary/60" : "text-ink-tertiary"}`}>{d.toLocaleDateString([], { weekday: "short" })}</div>
-                  <div className={`text-sm font-bold ${isToday ? "text-primary" : isPast ? "text-ink-tertiary" : "text-ink-primary"}`}>{d.getDate()}</div>
+                  <div className={`text-[11px] font-bold ${isPast && !isToday ? "text-ink-tertiary/50" : "text-ink-tertiary"}`}>{d.toLocaleDateString([], { weekday: "short" })}</div>
+                  <div className={`text-sm font-bold ${isToday ? "text-primary" : isPast ? "text-ink-tertiary/60" : "text-ink-primary"}`}>{d.getDate()}</div>
                   {items.length > 0 && <div className={`text-[10px] font-semibold mt-0.5 ${isToday ? "text-primary/70" : "text-ink-tertiary"}`}>{items.length} job{items.length !== 1 ? "s" : ""}</div>}
                 </div>
                 <div className="p-1.5 space-y-1.5 overflow-y-auto flex-1">
@@ -135,7 +241,7 @@ export default function SchedulerView({ allOrders, PILL, norm, stOf, onRefetch, 
                       <M n="add" c="text-xs" />
                     </button>
                   )}
-                  {items.map((o) => Card(o))}
+                  {items.map((o) => <DragCard key={o.id} o={o} />)}
                   {items.length > 0 && (
                     <button onClick={() => handleEmptyClick(d)} className="w-full text-[11px] text-ink-tertiary py-1.5 text-center rounded-lg border border-dashed border-transparent hover:border-primary/30 hover:text-primary transition-colors flex items-center justify-center gap-0.5 opacity-0 hover:opacity-100">
                       <M n="add" c="text-xs" />
@@ -155,17 +261,24 @@ export default function SchedulerView({ allOrders, PILL, norm, stOf, onRefetch, 
             {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((w) => <div key={w} className="text-[11px] font-bold text-ink-tertiary text-center py-1">{w}</div>)}
           </div>
           <div className="grid grid-cols-7 gap-1">
-            {Array.from({ length: 42 }, (_, i) => { const d = new Date(rFrom); d.setDate(d.getDate() + i); return d; }).map((d) => {
+            {Array.from({ length: nWeeks * 7 }, (_, i) => { const d = new Date(rFrom); d.setDate(d.getDate() + i); return d; }).map((d) => {
               const items = dayItems(d); const inMonth = d.getMonth() === anchor.getMonth(); const isToday = d.getTime() === today.getTime();
+              const dateKey = isoD(d);
+              const isDropHere = dropTarget === dateKey && dragId !== null;
               return (
                 <div key={d.toISOString()}
+                  onDragOver={(e) => onDragOver(e, dateKey)} onDragLeave={onDragLeave} onDrop={(e) => onDrop(e, d)}
                   onClick={() => { if (items.length === 0) handleEmptyClick(d); }}
-                  className={`rounded-lg border p-1 min-h-[92px] ${items.length === 0 ? "cursor-pointer hover:border-primary/40 hover:bg-primary/5" : ""} ${isToday ? "border-primary/40 bg-primary/5" : inMonth ? "border-slate-200/70 bg-white" : "border-slate-100 bg-slate-50/40"}`}>
+                  className={`rounded-lg border p-1 min-h-[92px] transition-colors ${items.length === 0 && !isDropHere ? "cursor-pointer hover:border-primary/40 hover:bg-primary/5" : ""} ${isDropHere ? "border-primary bg-primary/10 ring-2 ring-primary/30" : isToday ? "border-primary/40 bg-primary/5" : inMonth ? "border-slate-200/70 bg-white" : "border-slate-100 bg-slate-50/40"}`}>
                   <div className={`text-[11px] font-bold mb-1 ${isToday ? "text-primary" : inMonth ? "text-ink-secondary" : "text-ink-tertiary"}`}>{d.getDate()}</div>
                   <div className="space-y-0.5">
                     {items.slice(0, 3).map((o) => {
-                      const key = norm(o.status); const [cls] = PILL[key] || ["bg-slate-100 text-slate-700"];
-                      return <button key={o.id} onClick={(e) => { e.stopPropagation(); openCard(o); }} className={`w-full text-left truncate rounded px-1 py-0.5 text-[11px] font-semibold ${cls}`}>{hhmm(o.scheduled_for)} {o.order_number || o.client_name || ""}</button>;
+                      const k = norm(o.status); const [cls2] = PILL[k] || ["bg-slate-100 text-slate-700"];
+                      return (
+                        <div key={o.id} draggable onDragStart={(e) => onDragStart(e, o.id)} onDragEnd={onDragEnd} className="cursor-grab active:cursor-grabbing">
+                          <button onClick={(e) => { e.stopPropagation(); openCard(o); }} className={`w-full text-left truncate rounded px-1 py-0.5 text-[11px] font-semibold ${cls2} hover:ring-1 hover:ring-primary/30`}>{hhmm(o.scheduled_for)} {o.order_number || o.client_name || ""}</button>
+                        </div>
+                      );
                     })}
                     {items.length > 3 && <div className="text-[11px] text-ink-tertiary px-1">+{items.length - 3} more</div>}
                   </div>
@@ -195,12 +308,15 @@ export default function SchedulerView({ allOrders, PILL, norm, stOf, onRefetch, 
                   {weekDays.map((d) => {
                     const items = dayItems(d).filter((o) => (o.assigned_to_id || "__un") === tid);
                     const isToday = d.getTime() === today.getTime();
+                    const dateKey = `${isoD(d)}_${tid}`;
+                    const isDropHere = dropTarget === dateKey && dragId !== null;
                     return (
                       <div key={d.toISOString()}
+                        onDragOver={(e) => onDragOver(e, dateKey)} onDragLeave={onDragLeave} onDrop={(e) => onDrop(e, d)}
                         onClick={() => { if (items.length === 0) handleEmptyClick(d, tid === "__un" ? undefined : tid, tid === "__un" ? undefined : tname); }}
-                        className={`px-1 py-1 border-l border-slate-200/60 space-y-1 min-h-[54px] ${items.length === 0 ? "cursor-pointer hover:bg-primary/5" : ""} ${isToday ? "bg-primary/5" : ""}`}>
-                        {items.length === 0 && <div className="w-full h-full min-h-[40px] rounded border border-dashed border-transparent hover:border-primary/30 flex items-center justify-center"><M n="add" c="text-xs text-transparent group-hover:text-primary/40" /></div>}
-                        {items.map((o) => Card(o))}
+                        className={`px-1 py-1 border-l border-slate-200/60 space-y-1 min-h-[54px] transition-colors ${items.length === 0 ? "cursor-pointer hover:bg-primary/5" : ""} ${isDropHere ? "bg-primary/10 ring-2 ring-primary/30" : isToday ? "bg-primary/5" : ""}`}>
+                        {items.length === 0 && <div className="w-full h-full min-h-[40px] rounded border border-dashed border-transparent hover:border-primary/30 flex items-center justify-center"><M n="add" c="text-xs text-slate-300 hover:text-primary/40" /></div>}
+                        {items.map((o) => <DragCard key={o.id} o={o} compact />)}
                       </div>
                     );
                   })}
