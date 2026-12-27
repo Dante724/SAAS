@@ -250,7 +250,7 @@ function HeaderCell<T>({
       {...dndProps}
     >
       {isSortable ? (
-        <button type="button" onClick={() => onSort!(col.sortField!, nextDir())} className="group/sh inline-flex items-center gap-1 font-semibold">
+        <button type="button" onClick={() => onSort!(col.sortField!, nextDir())} className="group/sh inline-flex items-center gap-1 align-top font-semibold">
           {col.num && <SortArrow active={sortActive} dir={sort!.dir} />}
           {col.label}
           {!col.num && <SortArrow active={sortActive} dir={sort!.dir} />}
