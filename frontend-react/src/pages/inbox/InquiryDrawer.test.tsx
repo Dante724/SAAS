@@ -82,6 +82,12 @@ describe("InquiryDrawer", () => {
     expect(patch.body).toEqual({ device_model: "iPhone 14", lead_type_id: "t1" });
   });
 
+  it("shows where the customer came from, separate from how they got in touch", async () => {
+    render(<InquiryDrawer lead={lead({ marketing: { source: "Google Maps", campaign: null, medium: null } })} types={types} onClose={() => {}} onChanged={() => {}} onOpenOrder={() => {}} />);
+    expect(screen.getByText("Google Maps")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Edit source" })).toBeEnabled();
+  });
+
   it("converts to a job and reports the job number", async () => {
     const u = userEvent.setup();
     const onChanged = vi.fn();

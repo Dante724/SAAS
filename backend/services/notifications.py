@@ -376,6 +376,12 @@ async def operator_text_cap(db, org_id: str, creds: dict, *, transactional: bool
     return cap - cap * pct // 100
 
 
+def email_provider_configured() -> bool:
+    """Is a real email service set up (not the logging stand-in)? Lets a caller say "no email
+    service is set up" only when that is the reason a send failed."""
+    return not isinstance(_adapter_for("email"), SimulatedAdapter)
+
+
 async def send_direct_email(recipient: str, subject: str, body: str) -> dict:
     """Build 144cb — fire a one-off transactional email (password reset, email
     verification, teammate invite) through the same adapter seam as order
@@ -454,10 +460,10 @@ async def dispatch_order_notifications(db: AsyncSession, *, org_id: str, order_i
             recipient=recipient, subject=subject, body=body, send_at=now)
         if not recipient:
             log.status = "skipped"
-            log.error = f"Client has no {t.channel} on file"
+            log.error = f"Customer has no {t.channel} on file"
         elif not channel_consented(client, t.channel):
             log.status = "skipped"
-            log.error = f"No client consent for {t.channel}"
+            log.error = f"No customer consent for {t.channel}"
         else:
             log.status = "scheduled"      # the outbox sweep sends it (services/notification_rules.run_due)
             queued += 1
@@ -465,7 +471,7 @@ async def dispatch_order_notifications(db: AsyncSession, *, org_id: str, order_i
         # Mirror into the order event feed (the communication history trail).
         verb = "queued" if log.status == "scheduled" else "skipped (no contact or consent)"
         await log_system_event(db, org_id, "order", order.id,
-                               f"{t.channel.upper()} notification {verb} to client")
+                               f"{t.channel.upper()} notification {verb} to customer")
 
     await (db.commit() if commit else db.flush())
     return queued

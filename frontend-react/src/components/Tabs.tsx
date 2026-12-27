@@ -44,7 +44,7 @@ export default function Tabs<T extends string>({ tabs, value, onChange, look = "
           ? `-mb-px py-3 border-b-2 text-sm ${on ? "text-primary border-primary" : "text-ink-secondary border-transparent hover:text-ink-primary"}`
           : look === "segmented"
           ? `h-7 px-3 rounded-lg text-xs ${on ? "bg-white text-ink-primary shadow-2xs" : "text-ink-secondary hover:text-ink-primary"}`
-          : `h-8 px-3 rounded-full ring-1 ring-inset text-xs ${on ? "bg-primary/10 text-primary ring-primary/20" : "bg-white text-ink-secondary ring-slate-200 hover:text-ink-primary hover:bg-slate-50"}`;
+          : `h-8 px-3 rounded-lg ring-1 ring-inset text-xs ${on ? "bg-primary/10 text-primary ring-primary/20" : "bg-white text-ink-secondary ring-slate-200 hover:text-ink-primary hover:bg-slate-50"}`;
         return (
           <button key={t.id} type="button" disabled={t.disabled} title={t.title} onClick={() => onChange(t.id)}
             {...(isTabs ? { role: "tab", "aria-selected": on } : { "aria-pressed": on })}

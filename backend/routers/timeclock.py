@@ -14,7 +14,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, select, union
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.db.database import get_db
@@ -825,10 +825,12 @@ async def _apply_labour_billing(db: AsyncSession, e: TimeEntry, *, remove: bool 
     id, so re-editing time updates the same line instead of stacking new ones.
     Never breaks the timer action: when the line can't follow the time, the reason is logged and
     returned (LAB-08: failures were swallowed), and the caller shows it."""
+    if not e.order_id:
+        return None
+    from backend.services.wording import shop_labor_word
+    labor = await shop_labor_word(db, e.org_id)          # "Labor" for a US shop, else "Labour"
     try:
         async with db.begin_nested():     # a refused invoice change undoes the line change too
-            if not e.order_id:
-                return None
             from backend.models import Order, OrderLine
             line = (await db.execute(select(OrderLine).where(
                 OrderLine.order_id == e.order_id, OrderLine.line_type == "labour",
@@ -838,7 +840,7 @@ async def _apply_labour_billing(db: AsyncSession, e: TimeEntry, *, remove: bool 
                 from backend.services.invoice_money import locking_invoice
                 if await locking_invoice(db, line.id):
                     # billed on a sent or paid invoice: the line stays as it was invoiced
-                    return "This time is on a sent invoice, so its labour line was not changed"
+                    return f"This time is on a sent invoice, so its {labor.lower()} line was not changed"
             seconds = int(e.duration_sec or 0)
             hours = q4(seconds / 3600.0)
             enabled = await _clock_labour_billing_on(db, e.org_id)
@@ -856,7 +858,7 @@ async def _apply_labour_billing(db: AsyncSession, e: TimeEntry, *, remove: bool 
 
             rate = float(e.billable_rate or 0)
             total = labour_money(seconds, rate)
-            desc = (e.note or "Labour (tracked time)")
+            desc = (e.note or f"{labor} (tracked time)")
             if line:
                 line.qty = hours
                 line.unit_price = rate
@@ -874,7 +876,7 @@ async def _apply_labour_billing(db: AsyncSession, e: TimeEntry, *, remove: bool 
     except Exception as exc:  # noqa: BLE001 — the time change itself must still save
         log.exception("labour billing failed for time entry %s", e.id)
         detail = getattr(exc, "detail", None)
-        return f"The labour line could not be updated{': ' + str(detail) if detail else ''}"
+        return f"The {labor.lower()} line could not be updated{': ' + str(detail) if detail else ''}"
     return None
 
 
@@ -1147,7 +1149,7 @@ async def edit_entry(
         if new_start is not None:
             days.add(utc_to_wall(new_start, tz).date())
         if await _day_in_closed_payroll(db, e, days):
-            raise HTTPException(409, "This day is in payroll that's already accrued. "
+            raise HTTPException(409, "This day is in pay that's already confirmed. "
                                      "Add a bonus or penalty this month instead.")
         await _unapprove(db, e, current, tz, action="unapprove")
         e.needs_review = True               # a manager's edit below confirms it, the person's own can't
@@ -1351,7 +1353,10 @@ async def entry_audit(
     names = await _emp_map(db, current.org_id)
     rows = (await db.execute(select(TimeEntryAudit).where(
         TimeEntryAudit.time_entry_id == eid).order_by(TimeEntryAudit.at.asc()))).scalars().all()
+    from backend.services.wording import time_entry_audit_text
+    # `text` is the plain line people read; the raw fields stay for older clients.
     return {"items": [{"action": a.action, "field": a.field, "old": a.old_value, "new": a.new_value,
+                       "text": time_entry_audit_text(a.action, a.field, a.old_value, a.new_value),
                        "actor": names.get(a.actor_id, "—"), "at": utc_iso(a.at)} for a in rows]}
 
 
@@ -1480,24 +1485,28 @@ async def my_work(
     from sqlalchemy.orm import aliased
     service = func.lower(func.coalesce(func.nullif(OrderLine.kind, ""), OrderLine.line_type, "")) \
         .in_(("service", "labour", "labor"))
-    all_mine = (select(OrderLine.order_id).join(Order, Order.id == OrderLine.order_id).where(
-        OrderLine.technician_id == current.id, Order.org_id == current.org_id, service,
-        Order.is_estimate == False, Order.archived == False,   # noqa: E712
-        Order.closed_at.is_(None)))
-    orders_total = (await db.execute(
-        select(func.count()).select_from(all_mine.distinct().subquery()))).scalar() or 0
+    # "Mine" = open jobs where a service line names me, plus open jobs assigned to me
+    # (Order.assigned_to_id) with no line of mine yet: those get a card with no lines.
+    is_open = (Order.org_id == current.org_id, Order.is_estimate == False,   # noqa: E712
+               Order.archived == False, Order.closed_at.is_(None))         # noqa: E712
+    by_line = select(OrderLine.order_id.label("order_id")).join(Order, Order.id == OrderLine.order_id).where(
+        OrderLine.technician_id == current.id, service, *is_open)
+    by_assignee = select(Order.id.label("order_id")).where(Order.assigned_to_id == current.id, *is_open)
+    all_mine = union(by_line, by_assignee).subquery()   # UNION: a job matched both ways counts once
+    orders_total = (await db.execute(select(func.count()).select_from(all_mine))).scalar() or 0
     J = aliased(Order)
-    first = (select(J.id).where(J.id.in_(all_mine))
-             .order_by(func.coalesce(J.priority, 0).desc(), J.due_at.is_(None), J.due_at, J.created_at, J.id)
-             .limit(MY_WORK_CAP).subquery())
+    urgency = (func.coalesce(J.priority, 0).desc(), J.due_at.is_(None), J.due_at, J.created_at, J.id)
+    first = (select(J.id).where(J.id.in_(select(all_mine.c.order_id)))
+             .order_by(*urgency).limit(MY_WORK_CAP).subquery())
     my_line_q = (select(OrderLine).join(Order, Order.id == OrderLine.order_id).where(
         OrderLine.technician_id == current.id, service, Order.id.in_(select(first.c.id)))
         .order_by(func.coalesce(Order.priority, 0).desc(), Order.due_at.is_(None), Order.due_at,
                   Order.created_at, Order.id, OrderLine.id))
     lines = (await db.execute(my_line_q)).scalars().all()
     my_line_ids = select(my_line_q.subquery().c.id)
-    open_orders = (await db.execute(select(Order).where(
-        Order.id.in_(select(my_line_q.subquery().c.order_id))))).scalars().all()
+    # the bay's jobs, most urgent first (the same order as `first`)
+    open_orders = (await db.execute(select(J).where(J.id.in_(select(first.c.id)))
+                                    .order_by(*urgency))).scalars().all()
     open_ids = {o.id: o.order_number for o in open_orders}
     # measured actual seconds per line (job time, any tech) via shared helper source
     line_secs: dict = {}
@@ -1519,7 +1528,7 @@ async def my_work(
     # see checklist progress without opening the drawer. Status/next-status come from the
     # org's configurable work_order workflow; checklist progress from OrderChecklistItem.
     orders = []
-    my_order_ids = list(dict.fromkeys(l["order_id"] for l in my_lines))
+    my_order_ids = [o.id for o in open_orders]
     if my_order_ids:
         from sqlalchemy import case
         from backend.models import OrderChecklistItem, OrderStatus, Client, Device
@@ -1530,7 +1539,7 @@ async def my_work(
             OrderStatus.active == True).order_by(OrderStatus.sort_order))).scalars().all()  # noqa: E712
         by_key = {s.key: s for s in wf}
         order_by_id = {o.id: o for o in open_orders}
-        mine_orders = select(my_line_q.subquery().c.order_id)
+        mine_orders = select(first.c.id)
         # checklist progress per order (done/total)
         prog = {oid: (int(d or 0), int(t)) for oid, d, t in (await db.execute(
             select(OrderChecklistItem.order_id,
@@ -2031,7 +2040,9 @@ async def bill_tracked(
     # one line for every entry: the time-weighted average of their own billable and cost rates
     rate = q2(sum(e.duration_sec * float(e.billable_rate or 0) for e in rows) / total_sec)
     cost = q2(sum(e.duration_sec * float(e.cost_rate or 0) for e in rows) / total_sec)
-    li = LineIn(line_type="labour", kind="service", description=f"Tracked labor ({hours}h)",
+    from backend.services.wording import shop_labor_word
+    li = LineIn(line_type="labour", kind="service",
+                description=f"{await shop_labor_word(db, current.org_id)} (tracked time)",
                 qty=hours, unit_price=rate)
     await _assert_line_rights(db, current, li)          # a line from outside the catalog
     if (await _order_perms(db, current)).get("can_add_services") is False:

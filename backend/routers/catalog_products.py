@@ -13,7 +13,7 @@ import io
 import re
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile, File
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select
@@ -33,8 +33,9 @@ from backend.services.owned import get_owned_or_404, require_unique_name
 from backend.services.redact import can_see_costs, drop_cost_fields
 from backend.services import valuation
 from backend.core.spreadsheet import (
-    MAX_IMPORT_ROWS, MAX_XLSX_BYTES, open_xlsx, safe_row, too_many_rows, unguard_cell,
+    MAX_XLSX_BYTES, open_xlsx, parse_off_loop, safe_row, unguard_cell, xlsx_data_rows,
 )
+from backend.services.import_cells import MAX_IMPORT_COLS
 from backend.services.money import Pct, Qty  # NUMERIC input bounds (N3)
 
 router = APIRouter(prefix="/api/catalog", tags=["catalog-products"])
@@ -232,7 +233,8 @@ def _ser_product(p: Part, qty=0.0, reserved=0.0, variant_count=0, image=_FULL, h
     """`image`: what goes in image_data — the full photo by default; lists pass a small thumbnail
     (and `has_image`) so a catalogue of photos isn't sent whole on every list."""
     img = p.image_data if image is _FULL else image
-    margin = round((p.sell_price - p.avg_cost) / p.avg_cost * 100, 1) if p.avg_cost else None
+    from backend.services.margin import unit_margin_pct
+    margin = unit_margin_pct(p.sell_price, p.avg_cost, p.cost_price)
     return {"id": p.id, "name": p.name, "code": p.code, "sku": p.sku, "mpn": p.mpn, "barcode": p.barcode,
             "barcode_type": p.barcode_type, "brand": p.brand, "category_id": p.category_id,
             "description": p.description, "default_supplier_id": p.default_supplier_id,
@@ -500,8 +502,16 @@ async def _thumbnails(db, ids: list) -> dict:
 
 
 @router.post("/products", status_code=201)
-async def create_product(data: ProductIn, db: AsyncSession = Depends(get_db),
+async def create_product(data: ProductIn, request: Request, db: AsyncSession = Depends(get_db),
                          current: Employee = Depends(require_perm("can_manage_inventory"))):
+    """QA 12-13 bug 5: the drawer sends one Idempotency-Key per opened form, so a double-click
+    (or a retried request) gets the first product back instead of a second one."""
+    from backend.services.idempotency import run_once
+    return await run_once(db, current.org_id, request, "catalog.products.create", data.model_dump(),
+                          lambda: _create_product(data, db, current))
+
+
+async def _create_product(data: ProductIn, db: AsyncSession, current: Employee):
     # ii144a: SKU and barcode are always unique; the shop's chosen identifier (name by default) too.
     data.barcode = _checked_barcode(data.barcode_type if data.barcode_type in BARCODE_TYPES else None,
                                     product_codes.clean(data.barcode))
@@ -601,12 +611,15 @@ async def bulk_products(data: BulkProductsIn, db: AsyncSession = Depends(get_db)
 # ── Excel export / import ────────────────────────────────────────────────────
 # MPN (opa) goes last so existing sheets keep their column positions; import matches by header.
 _COLS = ["Code", "SKU", "Barcode", "Name", "Category", "UoM", "Cost price",
-         "Sell price", "Min stock", "Client warranty (days)", "Serialized", "MPN"]
+         "Sell price", "Min stock", "Customer warranty (days)", "Serialized", "MPN"]
 
+
+# Old header -> current header, so sheets exported before a rename still import.
+_OLD_COLS = {"Client warranty (days)": "Customer warranty (days)"}
 
 _FIELD_COL = {"code": "Code", "sku": "SKU", "barcode": "Barcode", "category_id": "Category", "uom": "UoM",
               "cost_price": "Cost price", "sell_price": "Sell price", "min_stock": "Min stock",
-              "warranty_days": "Client warranty (days)", "serialized": "Serialized"}
+              "warranty_days": "Customer warranty (days)", "serialized": "Serialized"}
 
 
 class ProductExportIn(BaseModel):
@@ -686,25 +699,36 @@ def _text(v) -> Optional[str]:
     return product_codes.clean(v)
 
 
+def _read_products_sheet(raw: bytes) -> list:
+    """(sheet row number, cell values) of the active sheet's non-blank rows, bounded like every
+    import (core/spreadsheet.xlsx_data_rows). Runs in parse_off_loop's threads."""
+    wb = open_xlsx(raw)
+    try:
+        return list(xlsx_data_rows(wb.active, MAX_IMPORT_COLS))
+    finally:
+        wb.close()
+
+
 @router.post("/products/import")
 async def import_products(file: UploadFile = File(...), db: AsyncSession = Depends(get_db),
                           current: Employee = Depends(require_perm("can_manage_inventory"))):
     """Create / update products from an Excel sheet. Each row is checked on its own: good rows are
     imported, bad ones come back as {row, message} (sheet row numbers). Nothing imports → 409."""
-    wb = open_xlsx(await file.read(MAX_XLSX_BYTES + 1))
-    ws = wb.active
-    if (ws.max_row or 0) - 1 > MAX_IMPORT_ROWS:
-        raise HTTPException(413, too_many_rows(ws.max_row - 1))
-    header = [str(c.value).strip() if c.value is not None else "" for c in next(ws.iter_rows(min_row=1, max_row=1))]
+    sheet = await parse_off_loop(_read_products_sheet, await file.read(MAX_XLSX_BYTES + 1))
+    first = sheet[0][1] if sheet and sheet[0][0] == 1 else ()       # the header is row 1
+    header = [str(v).strip() if v is not None else "" for v in first]
     idx = {name: header.index(name) for name in _COLS if name in header}
+    for old, new in _OLD_COLS.items():      # a sheet exported before a column was renamed
+        if new not in idx and old in header:
+            idx[new] = header.index(old)
     if "Name" not in idx:
         raise HTTPException(400, "Import file must have a 'Name' column")
     created = updated = 0
     errors: list[dict] = []
     # Pass 1 — read + check every row on its own (no writes yet).
     rows: list[dict] = []
-    for rownum, row in enumerate(ws.iter_rows(min_row=2), start=2):
-        cells = [unguard_cell(c.value) for c in row]
+    for rownum, row in (sheet[1:] if first else sheet):
+        cells = [unguard_cell(v) for v in row]
 
         def g(col, cells=cells):
             i = idx.get(col)
@@ -730,7 +754,7 @@ async def import_products(file: UploadFile = File(...), db: AsyncSession = Depen
                           cost_price=_num(g("Cost price"), "Cost price"),
                           sell_price=_num(g("Sell price"), "Sell price"),
                           min_stock=_num(g("Min stock"), "Min stock", integer=True),
-                          warranty_days=_num(g("Client warranty (days)"), "Client warranty", integer=True),
+                          warranty_days=_num(g("Customer warranty (days)"), "Customer warranty", integer=True),
                           serialized=str(g("Serialized") or "no").strip().lower() in ("yes", "true", "1"))
             mpn = None
             if "MPN" in idx:          # an older sheet without the column leaves MPNs alone

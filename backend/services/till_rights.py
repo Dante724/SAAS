@@ -39,7 +39,9 @@ APPROVAL_TTL = timedelta(minutes=5)
 BASE_CODE = {"sale_discount": "can_set_discount", "sale_price": "can_edit_sale_price"}
 YES_CODE = {"sale_discount": "can_discount_no_approval", "sale_price": "can_edit_sale_price_no_approval"}
 
-DISCOUNT_DENIED = "Your role can't give discounts. Ask a manager to ring up this sale."
+# Names the same right as the till's greyed discount boxes. A price edit below list lands here too.
+DISCOUNT_DENIED = ("A discount needs the “Give discounts (jobs, the till, coupons)” permission, and a price "
+                   "below the list price is a discount. Ask a manager to ring up this sale.")
 PRICE_DENIED = "Your role can't change prices. Use the list price or ask a manager."
 USED_OR_EXPIRED = ("That manager approval was already used, has expired, or was for a different cart. "
                    "Ask the manager to approve it again.")

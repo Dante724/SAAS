@@ -2,11 +2,16 @@ import { useEffect, useState } from "react";
 import TeklySelect from "../../components/TeklySelect";
 import { M } from "../../components/Shell";
 import Tabs from "../../components/Tabs";
+import Drawer from "../../components/Drawer";
 import { api } from "../../api/client";
 import { buttonClass } from "../../components/Button";
 
-export type Account = { id: string; name?: string; icon?: string; payment_option?: string; is_company?: boolean; is_virtual?: boolean; fee_pct?: number; fee_fixed?: number; currency_code?: string; balance?: number };
+export type Account = { id: string; name?: string; icon?: string; payment_option?: string; is_company?: boolean; is_virtual?: boolean; fee_pct?: number; fee_fixed?: number; currency_code?: string; balance?: number; allowed_actions?: string[] };
 type Props = { edit?: Account | null; onClose: () => void; onSaved: () => void };
+
+// The cashbox's Access tab, in the server's order (routers/cash.ACCOUNT_ACTIONS).
+export const ACCOUNT_ACTIONS = ["balance", "transactions", "income", "transfer_in", "expense", "transfer_out"] as const;
+type Action = (typeof ACCOUNT_ACTIONS)[number];
 
 const ICONS = ["account_balance", "payments", "credit_card", "savings", "account_balance_wallet", "currency_exchange"];
 
@@ -33,7 +38,8 @@ export default function NewAccountDrawer({ edit, onClose, onSaved }: Props) {
   const [fees, setFees] = useState(!!(edit?.fee_pct || edit?.fee_fixed));
   const [feePct, setFeePct] = useState(String(edit?.fee_pct ?? 0));
   const [feeFixed, setFeeFixed] = useState(String(edit?.fee_fixed ?? 0));
-  const [acts, setActs] = useState({ balance: true, txns: true, income: true, inTransfer: true, expense: true, outTransfer: true });
+  const [acts, setActs] = useState<Set<string>>(new Set(edit?.allowed_actions ?? ACCOUNT_ACTIONS));
+  const tick = (a: Action) => (on: boolean) => setActs((s) => { const n = new Set(s); if (on) n.add(a); else n.delete(a); return n; });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -41,7 +47,8 @@ export default function NewAccountDrawer({ edit, onClose, onSaved }: Props) {
     if (!name.trim()) { setErr("Title is required"); setTab("general"); return; }
     setBusy(true); setErr(null);
     const body = { name: name.trim(), icon, payment_option: pay, is_company: type === "company", is_virtual: virtual,
-      fee_pct: fees ? parseFloat(feePct) || 0 : 0, fee_fixed: fees ? parseFloat(feeFixed) || 0 : 0, currency_code: currency };
+      fee_pct: fees ? parseFloat(feePct) || 0 : 0, fee_fixed: fees ? parseFloat(feeFixed) || 0 : 0, currency_code: currency,
+      allowed_actions: ACCOUNT_ACTIONS.filter((a) => acts.has(a)) };
     try {
       if (edit) await api.put(`/cash/accounts/${edit.id}`, body); else await api.post("/cash/accounts", body);
       onSaved();
@@ -58,29 +65,22 @@ export default function NewAccountDrawer({ edit, onClose, onSaved }: Props) {
   );
 
   return (
-    <div className="fixed inset-0 flex justify-end" style={{ zIndex: 60 }}>
-      <div className="absolute inset-0 bg-ink-primary/35" aria-hidden="true" onClick={onClose} />
-      <div className="relative h-full w-full max-w-[540px] bg-white shadow-clay-drawer flex flex-col border-l border-slate-200/90 animate-[slideIn_.3s_cubic-bezier(.16,1,.3,1)]">
-        <style>{`@keyframes slideIn{from{transform:translateX(100%)}to{transform:translateX(0)}}`}</style>
-        <header className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
-          <h3 className="text-lg font-bold text-ink-primary">{edit ? "Configure account" : "New account"}</h3>
-          <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-100 flex items-center justify-center text-ink-tertiary hover:text-ink-primary"><M n="close" c="text-lg" /></button>
-        </header>
-        <Tabs look="underline" label="Account sections" className="px-6" value={tab} onChange={setTab}
-          tabs={[{ id: "general", label: "General" }, { id: "access", label: "Access" }]} />
-
-        <div className="flex-1 overflow-y-auto p-6 space-y-5 text-xs">
+    <Drawer z={60} title={edit ? "Configure cashbox" : "New cashbox"} label={edit ? "Configure cashbox" : "New cashbox"} onClose={onClose}
+      tabs={<Tabs look="underline" label="Account sections" value={tab} onChange={setTab}
+        tabs={[{ id: "general", label: "General" }, { id: "access", label: "Access" }]} />}
+      footer={<>
+        <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : edit ? "Save changes" : "Create"}</button>
+        <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
+      </>}>
+        <div className="space-y-5 text-xs">
           {tab === "general" ? (<>
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-full bg-primary text-white flex items-center justify-center shadow-clay-sm"><M n={icon} c="text-xl" /></div>
-              <div className="flex items-center gap-1.5 flex-wrap">
-                {ICONS.map((ic) => <button key={ic} type="button" aria-label={`Select icon ${ic}`} onClick={() => setIcon(ic)} className={`w-8 h-8 rounded-lg border flex items-center justify-center ${icon === ic ? "border-primary bg-blue-50 text-primary" : "border-slate-200 text-ink-tertiary hover:bg-slate-50"}`}><M n={ic} c="text-base" /></button>)}
-              </div>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {ICONS.map((ic) => <button key={ic} type="button" aria-label={`Select icon ${ic}`} onClick={() => setIcon(ic)} className={`w-8 h-8 rounded-lg border flex items-center justify-center ${icon === ic ? "border-primary bg-blue-50 text-primary" : "border-slate-200 text-ink-tertiary hover:bg-slate-50"}`}><M n={ic} c="text-base" /></button>)}
             </div>
             <div><label className="block font-semibold text-ink-secondary mb-1">Title <span className="text-rose-500">*</span></label><input autoFocus value={name} onChange={(e) => setName(e.target.value)} className="glass-input w-full px-3 py-2.5 rounded-lg text-sm font-semibold text-ink-primary" placeholder="e.g. Main Register" /></div>
             <div><label className="block font-semibold text-ink-secondary mb-1">Currency <span className="text-rose-500">*</span></label>
               <TeklySelect value={currency} onChange={(e) => setCurrency(e.target.value)} disabled={!!edit} className="glass-input w-full px-3 py-2.5 rounded-lg text-sm font-semibold text-ink-primary appearance-none disabled:opacity-60">{curOpts.map(([c, l]) => <option key={c} value={c}>{l}</option>)}</TeklySelect>
-              {edit && <p className="text-[11px] text-ink-tertiary mt-1">Currency is locked after creation.</p>}</div>
+              {edit && <p className="text-xs text-ink-tertiary mt-1">Currency is locked after creation.</p>}</div>
             <div><label className="block font-semibold text-ink-secondary mb-1.5">Type</label><Seg opts={[["company", "Company account"], ["location", "Location account"]]} value={type} onChange={(v) => setType(v as any)} /></div>
             <Check v={virtual} set={setVirtual} label="Virtual account" />
             <div><label className="block font-semibold text-ink-secondary mb-1.5">Payment option</label><Seg opts={[["cash", "Cash"], ["cashless", "Cashless"], ["card", "Credit card"]]} value={pay} onChange={setPay} /></div>
@@ -88,29 +88,24 @@ export default function NewAccountDrawer({ edit, onClose, onSaved }: Props) {
               <Check v={fees} set={setFees} label="Include transaction fees" />
               {fees && (
                 <div className="grid grid-cols-2 gap-3 pl-6">
-                  <div><label className="block font-semibold text-ink-secondary mb-1">Percentage fee (%)</label><input type="number" value={feePct} onChange={(e) => setFeePct(e.target.value)} className="glass-input w-full px-3 py-2 rounded-lg text-xs font-mono font-bold" /></div>
-                  <div><label className="block font-semibold text-ink-secondary mb-1">Flat fee ({currency})</label><input type="number" value={feeFixed} onChange={(e) => setFeeFixed(e.target.value)} className="glass-input w-full px-3 py-2 rounded-lg text-xs font-mono font-bold" /></div>
+                  <div><label className="block font-semibold text-ink-secondary mb-1">Percentage fee (%)</label><input type="number" value={feePct} onChange={(e) => setFeePct(e.target.value)} className="glass-input w-full px-3 py-2 rounded-lg text-xs font-mono font-semibold" /></div>
+                  <div><label className="block font-semibold text-ink-secondary mb-1">Flat fee ({currency})</label><input type="number" value={feeFixed} onChange={(e) => setFeeFixed(e.target.value)} className="glass-input w-full px-3 py-2 rounded-lg text-xs font-mono font-semibold" /></div>
                 </div>
               )}
             </div>
           </>) : (
             <div className="space-y-4">
-              <h4 className="text-sm font-bold text-ink-primary">Allowed account actions</h4>
-              <div className="space-y-2.5"><Check v={acts.balance} set={(b) => setActs({ ...acts, balance: b })} label="View the account balance" /><Check v={acts.txns} set={(b) => setActs({ ...acts, txns: b })} label="View account transactions" /></div>
+              <h4 className="text-sm font-semibold text-ink-primary">Allowed cashbox actions</h4>
+              <p className="text-xs text-ink-secondary">Unticked money actions are refused for everyone. Unticked viewing is hidden from staff who can't set up cashboxes.</p>
+              <div className="space-y-2.5"><Check v={acts.has("balance")} set={tick("balance")} label="View the cashbox balance" /><Check v={acts.has("transactions")} set={tick("transactions")} label="View cashbox transactions" /></div>
               <div className="grid grid-cols-2 gap-6 pt-2">
-                <div className="space-y-2.5"><div className="text-[11px] font-bold text-ink-tertiary">Incoming operations</div><Check v={acts.income} set={(b) => setActs({ ...acts, income: b })} label="Income" /><Check v={acts.inTransfer} set={(b) => setActs({ ...acts, inTransfer: b })} label="Transfer" /></div>
-                <div className="space-y-2.5"><div className="text-[11px] font-bold text-ink-tertiary">Outgoing operations</div><Check v={acts.expense} set={(b) => setActs({ ...acts, expense: b })} label="Expense" /><Check v={acts.outTransfer} set={(b) => setActs({ ...acts, outTransfer: b })} label="Transfer" /></div>
+                <div className="space-y-2.5"><div className="text-xs font-semibold text-ink-tertiary">Incoming operations</div><Check v={acts.has("income")} set={tick("income")} label="Income" /><Check v={acts.has("transfer_in")} set={tick("transfer_in")} label="Transfer in" /></div>
+                <div className="space-y-2.5"><div className="text-xs font-semibold text-ink-tertiary">Outgoing operations</div><Check v={acts.has("expense")} set={tick("expense")} label="Expense" /><Check v={acts.has("transfer_out")} set={tick("transfer_out")} label="Transfer out" /></div>
               </div>
             </div>
           )}
           {err && <div className="text-status-overdue-ink font-semibold">{err}</div>}
         </div>
-
-        <div className="p-4 border-t border-slate-100 bg-blue-50/30 flex items-center justify-start gap-2">
-          <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : edit ? "Save changes" : "Create"}</button>
-          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
-        </div>
-      </div>
-    </div>
+    </Drawer>
   );
 }

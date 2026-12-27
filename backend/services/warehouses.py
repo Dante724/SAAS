@@ -293,7 +293,7 @@ async def asset_warehouse_for_client(db: AsyncSession, org_id: str, client_id: s
         return w
     from backend.models import Client
     name = (await db.execute(select(Client.name).where(Client.id == client_id))).scalar_one_or_none()
-    w = Warehouse(org_id=org_id, name=f"{name or 'Client'} (assets)", kind="asset",
+    w = Warehouse(org_id=org_id, name=f"{name or 'Customer'} (assets)", kind="asset",
                   scope="company", asset_role="client", client_id=client_id, allowed_actions=[])
     db.add(w)
     await db.flush()

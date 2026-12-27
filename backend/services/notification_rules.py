@@ -317,10 +317,10 @@ async def evaluate(db: AsyncSession, *, org_id: str, order_id: str, event: str,
 
         if not recipient:
             log.status = "skipped"
-            log.error = f"Client has no {channel} on file"
+            log.error = f"Customer has no {channel} on file"
         elif not channel_consented(client, channel):
             log.status = "skipped"
-            log.error = f"No client consent for {channel}"
+            log.error = f"No customer consent for {channel}"
         else:
             log.status = "scheduled"      # the outbox sweep sends it when due
             if send_at <= now:
@@ -488,9 +488,9 @@ async def queue_reminders(db: AsyncSession, *, org_id: str,
             recipient = (client.email if rule.channel == "email" else client.phone) if client else None
             body = await with_opt_out(db, org_id, order.client_id, rule.channel, body)
             if not recipient:
-                status, err = "skipped", f"Client has no {rule.channel} on file"
+                status, err = "skipped", f"Customer has no {rule.channel} on file"
             elif not channel_consented(client, rule.channel):
-                status, err = "skipped", f"No client consent for {rule.channel}"
+                status, err = "skipped", f"No customer consent for {rule.channel}"
             else:
                 status, err = "scheduled", None
             db.add(NotificationLog(
@@ -674,8 +674,8 @@ async def _hold_or_skip(db: AsyncSession, org_id: str, log, now: datetime) -> bo
             Client.id == log.client_id, Client.org_id == org_id))).scalar_one_or_none()
         if c is None or not channel_consented(c, log.channel):
             log.status, log.claimed_at = "skipped", None
-            log.error = ("Client no longer on file" if c is None
-                         else f"No client consent for {log.channel}")
+            log.error = ("Customer no longer on file" if c is None
+                         else f"No customer consent for {log.channel}")
             return True
     return False
 
@@ -890,7 +890,8 @@ async def evaluate_appointment(db: AsyncSession, *, org_id: str, appointment_id:
         elif event == "status_changed" and b.status == "no_show":
             subject, body = "Missed appointment", f"We missed you at your {when} appointment — get in touch to rebook."
         elif event == "status_changed":
-            subject, body = "Appointment update", f"Update on your {when} appointment: {b.status}."
+            from backend.services.wording import humanize
+            subject, body = "Appointment update", f"Your {when} appointment is now {humanize(b.status)}."
         else:
             subject, body = "Your appointment", f"Your appointment is booked for {when}."
         send_at = now + timedelta(minutes=rule.delay_min or 0)
@@ -907,7 +908,7 @@ async def evaluate_appointment(db: AsyncSession, *, org_id: str, appointment_id:
             log.error = f"No {rule.channel} on file"
         elif not await _appointment_consented(db, b, rule.channel):
             log.status = "skipped"
-            log.error = f"No client consent for {rule.channel}"
+            log.error = f"No customer consent for {rule.channel}"
         else:
             log.status = "scheduled"      # the outbox sweep sends it when due
             if send_at <= now:
@@ -1027,6 +1028,7 @@ async def notify_staff_order(db: AsyncSession, *, org_id: str, order_id: str, ev
         .scalars().all()) if people else set()
 
     sent = 0
+    status_name = None                 # the shop's name for the new status, looked up once
     for rule in rules:
         if rule.record_type and getattr(order, "record_type", "work_order") != rule.record_type:
             continue
@@ -1037,8 +1039,12 @@ async def notify_staff_order(db: AsyncSession, *, org_id: str, order_id: str, ev
         targets = set(active)              # assignee + manager, not whoever made the change
         if not targets:
             continue
+        if status_key and status_name is None:
+            from backend.services.wording import order_status_name
+            status_name = await order_status_name(db, org_id, order.status,
+                                                  "estimate" if order.is_estimate else "work_order")
         subject = f"{order.order_number}: {event.replace('_', ' ')}"
-        body = (f"Work order {order.order_number} is now {order.status}."
+        body = (f"Work order {order.order_number} is now {status_name}."
                 if status_key else f"Work order {order.order_number}: {event.replace('_', ' ')}.")
         for emp_id in targets:
             if rule.channel in ("push", "in_app"):
@@ -1137,10 +1143,10 @@ async def notify_contact_birthdays(db: AsyncSession, *, org_id: str,
             db.add(log)
             if not recipient:
                 log.status = "skipped"
-                log.error = f"Client has no {rule.channel} on file"
+                log.error = f"Customer has no {rule.channel} on file"
             elif not channel_consented(c, rule.channel):
                 log.status = "skipped"
-                log.error = f"No client consent for {rule.channel}"
+                log.error = f"No customer consent for {rule.channel}"
             else:
                 log.status = "scheduled"      # the outbox sweep sends it
                 sent += 1

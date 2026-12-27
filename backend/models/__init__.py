@@ -252,6 +252,7 @@ class Organisation(Base):
     # optional: when on, stopping a job timer on an order adds/updates a labour line
     # priced by tracked time × the employee's billable rate (Orderry "time → service").
     clock_labour_billing: Mapped[bool] = mapped_column(Boolean, default=False)
+    part_arrived_alerts: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))  # P3-05: "Part arrived" on/off (services/part_arrivals)
     # ── Public pages / online appointment config (Orderry "Public pages") ──
     appointment_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     page_color: Mapped[str] = mapped_column(String(16), default="#3b6fe0")
@@ -446,6 +447,8 @@ class Employee(OrgScoped, Base):
     tax_id: Mapped[Optional[str]] = mapped_column(String(60))       # Employee ITN / tax number
     public_name: Mapped[Optional[str]] = mapped_column(String(200))  # name shown on public documents
     note: Mapped[Optional[str]] = mapped_column(Text)              # internal note
+    # ph01: the person's own photo (Orderry's personal avatar), a media blob; null = initials.
+    avatar_blob_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("media_blobs.id", ondelete="SET NULL"), index=True)  # the file guard looks photos up by it
     token_version: Mapped[int] = mapped_column(Integer, default=0)
     must_reset_password: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))  # H1: still on the old default password
     mfa_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -543,7 +546,14 @@ class Client(OrgScoped, Base):
     addr_region: Mapped[Optional[str]] = mapped_column(String(120))
     addr_postcode: Mapped[Optional[str]] = mapped_column(String(20))
     addr_country: Mapped[Optional[str]] = mapped_column(String(2))   # ISO 3166-1 alpha-2
-    source: Mapped[Optional[str]] = mapped_column(String(100))
+    source: Mapped[Optional[str]] = mapped_column(String(100))   # marketing source (lead_source list)
+    # mk01 (P3-06): how the record was made (call, appointment, a chat or inquiry channel). Kept apart
+    # from `source` so a channel never takes the place of where the customer heard of the shop.
+    created_from: Mapped[Optional[str]] = mapped_column(String(30))
+    # mk01 (P3-06): campaign (Campaigns list) and medium (cpc, email...: link tracking). Copied
+    # forward, never overwritten automatically once recorded (services/marketing_source).
+    campaign: Mapped[Optional[str]] = mapped_column(String(120))
+    medium: Mapped[Optional[str]] = mapped_column(String(60))
     # 144ja — contact birthday (ISO YYYY-MM-DD, string keeps sqlite/postgres identical).
     # Drives the Contacts-module birthday notification (Orderry parity).
     birthday: Mapped[Optional[str]] = mapped_column(String(10))
@@ -771,6 +781,11 @@ class Order(OrgScoped, Base):
     # Why a job was cancelled (a value from the "Cancellation reasons" directory), set when the
     # order enters a dropped-group status. Feeds the cancellations-by-reason report.
     cancel_reason: Mapped[Optional[str]] = mapped_column(String(120))
+    # mk01 (P3-06): marketing source/campaign/medium, copied from the inquiry or client when the
+    # job is made (db/marketing_carry) and never overwritten automatically.
+    source: Mapped[Optional[str]] = mapped_column(String(100))
+    campaign: Mapped[Optional[str]] = mapped_column(String(120))
+    medium: Mapped[Optional[str]] = mapped_column(String(60))
     # What the customer still owed when the job was dropped, written off so it isn't left as a
     # debt (balance due and the contact ledger both net it out). Back to 0 when reopened.
     written_off: Mapped[float] = mapped_column(Money(12, 2), default=0.0, server_default="0")
@@ -1057,6 +1072,11 @@ class Appointment(OrgScoped, Base):
     note: Mapped[Optional[str]] = mapped_column(Text)
     order_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("orders.id"), index=True)  # Build 85: appointment → work order
     client_phone: Mapped[Optional[str]] = mapped_column(String(40))                   # Build 85: public appointments
+    # mk02 (P3-07): where an online booking came from (utm tags on the link); passed to the client
+    # and the job made from it, never overwriting theirs (services/marketing_source)
+    source: Mapped[Optional[str]] = mapped_column(String(100))
+    campaign: Mapped[Optional[str]] = mapped_column(String(120))
+    medium: Mapped[Optional[str]] = mapped_column(String(60))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     # API v2 (bk1): last change, for GET /api/v2/appointments?updated_since= (UTC, like created_at).
     updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime, default=_now, onupdate=_now)
@@ -1879,6 +1899,8 @@ class Account(OrgScoped, Base):
     currency_code: Mapped[Optional[str]] = mapped_column(String(8))
     fee_pct: Mapped[float] = mapped_column(Money(9, 4), default=0.0)      # transaction fee %
     fee_fixed: Mapped[float] = mapped_column(Money(12, 2), default=0.0)    # transaction fee fixed
+    # The cashbox's Access tab (routers/cash.ACCOUNT_ACTIONS): what may be done with it. Null = all.
+    allowed_actions: Mapped[Optional[list]] = mapped_column(JSON)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
 
@@ -2986,7 +3008,11 @@ class Lead(OrgScoped, Base):
     name: Mapped[str] = mapped_column(String(200))             # contact name as given
     phone: Mapped[Optional[str]] = mapped_column(String(40))
     email: Mapped[Optional[str]] = mapped_column(String(200))
-    source: Mapped[str] = mapped_column(String(30), default="phone")  # phone|walk_in|whatsapp|instagram|web|other
+    source: Mapped[str] = mapped_column(String(30), default="phone")  # the CHANNEL: phone|walk_in|whatsapp|instagram|web|other
+    # mk01 (P3-06): where the customer heard of the shop (services/marketing_source)
+    marketing_source: Mapped[Optional[str]] = mapped_column(String(100))
+    campaign: Mapped[Optional[str]] = mapped_column(String(120))
+    medium: Mapped[Optional[str]] = mapped_column(String(60))
     inquiry: Mapped[Optional[str]] = mapped_column(Text)        # what they asked for
     status: Mapped[str] = mapped_column(String(20), default="new", index=True)  # new|in_progress|won|lost
     client_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("clients.id"), index=True)
@@ -3160,6 +3186,10 @@ class Sale(OrgScoped, Base):
     voided_at: Mapped[Optional[datetime]] = mapped_column(DateTime)   # deleted ("Delete sales"): kept, but reversed
     voided_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
     void_reason: Mapped[Optional[str]] = mapped_column(String(300))
+    # mk01 (P3-06): marketing source, copied from the client when the sale is made
+    source: Mapped[Optional[str]] = mapped_column(String(100))
+    campaign: Mapped[Optional[str]] = mapped_column(String(120))
+    medium: Mapped[Optional[str]] = mapped_column(String(60))
 
 
 class SaleLine(OrgScoped, Base):
@@ -4159,6 +4189,23 @@ class Call(OrgScoped, Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
 
 
+class MarketingSpend(OrgScoped, Base):
+    """P3-08: what the shop spent on a source (and campaign) in a month, entered by hand, so the
+    Marketing report can show cost per paying job (mk03)."""
+    __tablename__ = "marketing_spend"
+    __table_args__ = (Index("ix_marketing_spend_org_month", "org_id", "month"),
+                      CheckConstraint("amount >= 0", name="amount_not_negative"))
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
+    month: Mapped[date] = mapped_column(Date)                 # the first day of the month
+    source: Mapped[str] = mapped_column(String(100))
+    campaign: Mapped[Optional[str]] = mapped_column(String(120))
+    amount: Mapped[Decimal] = mapped_column(Money(12, 2), default=Decimal("0"), server_default="0")
+    note: Mapped[Optional[str]] = mapped_column(String(200))
+    created_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
+    created_at: Mapped[Optional[datetime]] = mapped_column(DateTime, default=_now)
+
+
 class Campaign(OrgScoped, Base):
     """A7 — a marketing campaign (SMS/email blast to a client segment)."""
     __tablename__ = "campaigns"
@@ -4255,6 +4302,28 @@ class TaskOverdueAlert(OrgScoped, Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
 
 
+
+class PartArrival(OrgScoped, Base):
+    """P3-05: stock came in for a job that was waiting for it ("Part arrived: iPhone 13 screen").
+
+    One row per job per arrival (services/part_arrivals). It shows on the job until someone acts
+    on it (dismisses it, or texts the customer) or the job moves on: a row is live only while
+    `cleared_at` is null and the job is still in the status it was in (`status`) when the part
+    came in. The customer text is only ever sent by a person, never from here."""
+    __tablename__ = "part_arrivals"
+    __table_args__ = (Index("ix_part_arrivals_org_order", "org_id", "order_id"),)   # also serves org_id alone
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
+    order_id: Mapped[str] = mapped_column(String, ForeignKey("orders.id", ondelete="CASCADE"), index=True)
+    part_ids: Mapped[Optional[list]] = mapped_column(JSON, default=list)
+    parts: Mapped[str] = mapped_column(String(300))            # display names, "iPhone 13 screen, Battery"
+    status: Mapped[str] = mapped_column(String(50))            # the job's status when the part came in
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+    cleared_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    cleared_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id", ondelete="SET NULL"),
+                                                         index=True)
+    cleared_how: Mapped[Optional[str]] = mapped_column(String(20))   # dismissed | sent (the customer was messaged) | switched_off
+
 all_models = [
     Organisation, Location, Role, Employee, Shift, WageRecord,
     Client, Device, OrderStatus, Order, OrderLine, OrderItem, OrderStatusLog, OrderComment,
@@ -4281,6 +4350,7 @@ all_models = [
     PriceTypeItem,
     NotificationPreference,
     AutomationRule, AutomationFire, TaskOverdueAlert,
+    PartArrival,
 ]
 
 

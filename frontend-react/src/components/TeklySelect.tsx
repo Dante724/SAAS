@@ -115,7 +115,9 @@ function Menu({ opts, value, disabled, className, id, title, style, autoFocus, a
         <span className="block truncate">{cur ? cur.label : (opts[0]?.label ?? "")}</span>
       </button>
       {open && pos && createPortal(
-        <div ref={panel} onKeyDown={keys}
+        // data-tk-popover: panels that close on an outside click (MyDay's ChipPanel) treat this list,
+        // drawn on <body>, as inside them, so picking an option isn't lost to that close.
+        <div ref={panel} onKeyDown={keys} data-tk-popover=""
           className="fixed z-[200] bg-white rounded-2xl border border-slate-200/90 shadow-drawer p-1.5 flex flex-col"
           style={{ left: pos.left, top: pos.top, bottom: pos.bottom, minWidth: pos.width, width: "max-content", maxWidth: Math.min(420, window.innerWidth - pos.left - 8), maxHeight: pos.maxH }}>
           {searchable && (
@@ -131,7 +133,7 @@ function Menu({ opts, value, disabled, className, id, title, style, autoFocus, a
               const on = o.value === value;
               return (
                 <div key={`${o.group || ""}:${o.value}:${i}`}>
-                  {head && <p className="px-3 pt-2 pb-1 text-2xs font-semibold text-ink-tertiary">{head}</p>}
+                  {head && <p className="px-3 pt-2 pb-1 text-xs font-semibold text-ink-tertiary">{head}</p>}
                   <button type="button" role="option" aria-selected={on} data-i={i} disabled={o.disabled}
                     onMouseEnter={() => setActive(i)} onClick={() => pick(o)}
                     className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-left text-sm disabled:opacity-40 disabled:cursor-not-allowed ${on ? "text-primary font-semibold" : "text-ink-primary"} ${i === active ? "bg-slate-100" : ""}`}>

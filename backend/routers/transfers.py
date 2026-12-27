@@ -38,6 +38,7 @@ from backend.services.batching import names_by_id, rows_by
 from backend.services.numbering import next_number
 from backend.services.money import add_to_column, claim_status, q2
 from backend.services.dates import now_utc
+from backend.services.wording import humanize
 from backend.services.owned import require_location, require_owned_ids
 from backend.services.money import Qty  # NUMERIC input bounds (N3)
 
@@ -364,7 +365,7 @@ async def create_transfer(
                                  serial_ids=[u.id for u in units] or None))
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "transfer", t.id,
-                           f"Transfer {t.transfer_number} drafted ({len(data.lines)} line(s))")
+                           f"Transfer {t.transfer_number} drafted ({len(data.lines)} line(s))", by=current)
     await db.commit()
     return {"id": t.id, "transfer_number": t.transfer_number, "status": t.status}
 
@@ -385,7 +386,7 @@ async def change_status(
     if not t:
         raise HTTPException(404, "Transfer not found")
     if t.status in ("completed", "canceled"):
-        raise HTTPException(409, f"Transfer is {t.status} — no further changes")
+        raise HTTPException(409, f"Transfer is {humanize(t.status)} — no further changes")
     new = data.status
     prev = t.status
     lines = await _lines(db, tid)
@@ -460,7 +461,7 @@ async def change_status(
                                      ref_type="transfer_cancel", ref_id=t.id))
         from backend.routers.feed import log_system_event
         await log_system_event(db, current.org_id, "transfer", t.id,
-                               f"Transfer {t.transfer_number} canceled")
+                               f"Transfer {t.transfer_number} canceled", by=current)
         await db.commit()
         return {"ok": True, "status": t.status}
 
@@ -562,7 +563,7 @@ async def change_status(
 
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "transfer", t.id,
-                           f"Transfer {t.transfer_number}: {new.replace('_', ' ')}")
+                           f"Transfer {t.transfer_number}: {new.replace('_', ' ')}", by=current)
     await db.commit()
     return {"ok": True, "status": t.status}
 
@@ -601,7 +602,7 @@ async def receive_lines(
     if not t:
         raise HTTPException(404, "Transfer not found")
     if t.status not in ("in_transit", "received"):
-        raise HTTPException(409, f"Can't verify a transfer that is {t.status}")
+        raise HTTPException(409, f"Can't verify a transfer that is {humanize(t.status)}")
 
     discrepancies = 0
     for r in data.lines:
@@ -624,6 +625,10 @@ async def receive_lines(
     if t.status == "in_transit":
         t.status = "received"
         t.received_at = now_utc()
+        from backend.routers.feed import log_system_event
+        short = f" ({discrepancies} line(s) not as sent)" if discrepancies else ""
+        await log_system_event(db, current.org_id, "transfer", t.id,
+                               f"Transfer {t.transfer_number}: received{short}", by=current)
     await db.commit()
     return {"ok": True, "status": t.status, "discrepancies": discrepancies}
 

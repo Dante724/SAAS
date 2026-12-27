@@ -3,6 +3,7 @@ import { api } from "../api/client";
 import { setCurrencySymbol, symbolFor } from "../pages/orders/types";
 import { getLocale } from "../i18n";
 import { setLaborSpelling } from "../lib/labor";
+import { SETTINGS_AREA_PERMS } from "../pages/settings/settingsRegistry";
 
 // Global signed-in-user context — the React equivalent of legacy `App.me`.
 // Boots once from /api/auth/me and exposes:
@@ -17,8 +18,11 @@ export type Me = {
   country?: string | null;   // ISO alpha-2; decides "Labor" vs "Labour"
   clock_wo_enabled?: boolean; clock_attendance_enabled?: boolean;
   track_job_hours?: boolean; track_attendance?: boolean;
-  mfa_enabled?: boolean; mfa_required?: boolean; email_verified?: boolean;
+  mfa_enabled?: boolean; mfa_required?: boolean; email_verified?: boolean; has_photo?: boolean;
   pin_set?: boolean;   // Tekly Go payment PIN
+  // PR C1: three-way rights. "approval" = allowed at the till with a manager's PIN; `permissions`
+  // keeps saying only what this person may do outright.
+  levels?: { sale_discount?: "allow" | "approval" | "deny"; sale_price?: "allow" | "approval" | "deny" };
   location_id?: string | null;
   support?: { email?: string; url?: string };
   card_readers?: boolean;   // card readers switched on for this server (off by default)
@@ -151,5 +155,35 @@ export const NAV_PERM: Record<string, string> = {
   "/invoices": "can_view_invoices",
   "/cash": "can_view_finance",
   "/reports": "can_view_reports",
-  "/settings": "can_manage_settings",
+  // Re-check 24 Dec 2026: a payroll-only role saw these and every action there was refused.
+  "/inquiries": "can_view_leads",
+  "/chats": "can_view_chats",
+  "/sales": "can_create_sales",
 };
+
+// Areas any one of several permissions opens. Settings holds company settings, team, roles,
+// checklists, card readers and more: someone who may use one part gets in, and the parts their
+// role can't use are greyed there with the reason (settingsRegistry.sectionLock).
+// The rights the Payroll tab needs, all of them: the server refuses its calculation and runs
+// without either (QA 21 Dec 2026, H1: Manage payroll alone showed everyone's pay).
+export const PAYROLL_PERMS = ["can_view_payroll", "can_manage_payroll"];
+export const NAV_PERM_ANY: Record<string, string[]> = {
+  "/settings": SETTINGS_AREA_PERMS,
+  // Re-check 24 Dec 2026: own bulk changes (work orders, contacts, stock), or every change with View
+  // reports. A role with none of these saw only "You don't have the right to see every change".
+  "/activity": ["can_view_reports", "can_edit_tickets", "can_create_clients", "can_manage_inventory"],
+};
+// Areas a second set of rights also opens, when the role has every one of them.
+// Owner 2026-12-17: someone with only payroll rights opens Finance and sees just its Payroll tab.
+export const NAV_PERM_ALSO_ALL: Record<string, string[]> = {
+  "/finance": PAYROLL_PERMS,
+};
+
+/** May this role open the area at `path`? One rule for the menu, the command bar and the route guard. */
+export function navAllowed(can: (code?: string) => boolean, path: string): boolean {
+  const also = NAV_PERM_ALSO_ALL[path];
+  if (also && also.every((c) => can(c))) return true;
+  const any = NAV_PERM_ANY[path];
+  if (any) return any.some((c) => can(c));
+  return can(NAV_PERM[path]);
+}

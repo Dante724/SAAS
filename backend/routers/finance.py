@@ -11,6 +11,7 @@ from backend.models import Invoice, Payment, CashShift, CashDrawerMovement, Expe
 from backend.services.auth import assert_perm, get_current_employee, require_perm, record_scope
 from backend.services import scoping
 from backend.core import paging as _paging
+from backend.services.currency import group_amount
 from backend.services.money import MAX_MONEY, check_money, d2, dec, msum, q2, q4  # noqa: F401 — money quantizers used module-wide
 from backend.core.spreadsheet import safe_row
 from backend.services.invoicing import DISPLAY_MODES, balance_due as _balance_due
@@ -436,7 +437,7 @@ async def update_invoice(
             ok = (await db.execute(select(Client.id).where(
                 Client.id == pid, Client.org_id == current.org_id))).scalar_one_or_none()
             if not ok:
-                raise HTTPException(404, "Payer client not found")
+                raise HTTPException(404, "Payer contact not found")
         inv.payer_client_id = pid
     await db.commit()
     await db.refresh(inv)
@@ -486,7 +487,7 @@ async def create_invoice(
     for cid in {data.client_id, data.payer_client_id} - {None, ""}:
         if not (await db.execute(select(Client.id).where(
                 Client.id == cid, Client.org_id == current.org_id))).scalar_one_or_none():
-            raise HTTPException(404, "Client not found")
+            raise HTTPException(404, "Contact not found")
     from backend.services.order_money import refuse_archived
     for o in by_id.values():
         refuse_archived(o)
@@ -623,7 +624,8 @@ async def send_invoice_email(
             link = track_link(order)
     org_name = await _org_name(db, current.org_id)
     subject = data.subject or f"Invoice {inv.invoice_number}"
-    amount = f"{float(inv.total or 0):.2f}"
+    from backend.services.currency import org_money
+    amount = (await org_money(db, current.org_id))(inv.total)
     attachment = None
     fname = f"invoice-{inv.invoice_number or invoice_id[:8]}.pdf"
     if channel == "email":
@@ -755,11 +757,11 @@ async def _record_payment(invoice_id: str, data: "PaymentIn", db: AsyncSession, 
             raise HTTPException(409, "This invoice is already settled")
         if not data.overpay:
             raise HTTPException(400, f"Payment exceeds the invoice balance ({remaining}). "
-                                     "Keep the difference as client balance or refund it.")
+                                     "Keep the difference as customer balance or refund it.")
         if data.method == "balance":
-            raise HTTPException(422, "A payment from client balance can't be more than the invoice balance")
+            raise HTTPException(422, "A payment from customer balance can't be more than the invoice balance")
         if data.overpay == "keep_balance" and not inv.client_id:
-            raise HTTPException(422, "This invoice has no client to keep the difference for. Refund it instead.")
+            raise HTTPException(422, "This invoice has no customer to keep the difference for. Refund it instead.")
         if data.overpay == "refund":
             await assert_perm(db, current, "can_create_returns")    # paying money back out
     if data.method == "balance":
@@ -768,7 +770,7 @@ async def _record_payment(invoice_id: str, data: "PaymentIn", db: AsyncSession, 
         from backend.services.ledger import available_credit
         credit = await available_credit(db, current.org_id, inv.client_id, inv.order_id)
         if float(applied) > credit + 0.005:
-            raise HTTPException(400, f"This client has only {credit:.2f} of credit to pay from. "
+            raise HTTPException(400, f"This customer has only {group_amount(credit)} of credit to pay from. "
                                      "Take the rest in cash or by card.")
     # When the money came in: today by default; an earlier day is a retroactive cash entry.
     paid_at, retro = now_utc(), False
@@ -787,12 +789,12 @@ async def _record_payment(invoice_id: str, data: "PaymentIn", db: AsyncSession, 
     # payment with no account wrote no till leg, so the invoice showed paid while no drawer or cash
     # report ever saw the money. Only a payment from client balance moves no money.
     if data.method != "balance" and not data.account_id:
-        raise HTTPException(400, "Select the cashbox/account the money goes into")
+        raise HTTPException(400, "Select the cashbox the money goes into")
     if data.account_id:
         acc = (await db.execute(select(Account).where(
             Account.id == data.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
         if not acc:
-            raise HTTPException(404, "Account not found")
+            raise HTTPException(404, "Cashbox not found")
         from backend.services import scoping
         scoping.assert_account_allowed(db, acc.id)
     # B10: cash taken against an invoice belongs to the open drawer shift, like order payments,
@@ -856,11 +858,11 @@ async def _record_payment(invoice_id: str, data: "PaymentIn", db: AsyncSession, 
     if excess > 0 and data.overpay == "keep_balance":
         kept = excess
         credit = _pay(excess, invoice_id=None, order_id=None, kind="prepayment",
-                      reference=f"Overpayment on invoice {label} kept as client balance")
+                      reference=f"Overpayment on invoice {label} kept as customer balance")
         await db.flush()
         if moves_cash:
             await post_transaction(db, current.org_id, acc.id, "invoice_payment", float(excess),
-                                   comment=f"Overpayment on invoice {label} (client balance)", ref_type="client",
+                                   comment=f"Overpayment on invoice {label} (customer balance)", ref_type="client",
                                    ref_id=inv.client_id, employee_id=current.id, is_retroactive=retro,
                                    actual_date=paid_at)
         await post_contact_ledger(db, current.org_id, inv.client_id, "advance", -float(excess),
@@ -1274,9 +1276,18 @@ async def close_shift(
 @router.post("/expenses", status_code=201)
 async def add_expense(
     data: ExpenseIn,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_create_expenses")),
 ):
+    """Record an expense. A retry with the same Idempotency-Key gets the first answer back
+    instead of recording the expense twice."""
+    from backend.services.idempotency import run_once
+    return await run_once(db, current.org_id, request, "finance.expense", data,
+                          lambda: _add_expense(data, db, current))
+
+
+async def _add_expense(data: ExpenseIn, db: AsyncSession, current: Employee):
     expense = Expense(
         org_id=current.org_id,
         location_id=data.location_id,
@@ -1478,11 +1489,18 @@ async def profit_and_loss(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_see_profit")),
 ):
-    """Owner P&L: net revenue − parts COGS − operating expenses, org-scoped."""
+    """Owner P&L: net revenue − parts COGS − operating expenses, org-scoped. A role limited to
+    some branches sees only theirs: with no location_id, those branches together (the same
+    figures as its Finance › Overview); another branch is refused (403, as check_location_access
+    refuses everywhere)."""
+    from backend.routers.reports import _allowed_for, _require_some
     from backend.services.auth import check_location_access
     from backend.services.finance_pnl import compute_pnl
+    allow = await _allowed_for(db, current)
+    _require_some(allow)
     await check_location_access(db, current, location_id)
-    return await compute_pnl(db, current.org_id, date_from, date_to, location_id)
+    scope = location_id or (None if allow is None else sorted(allow))
+    return await compute_pnl(db, current.org_id, date_from, date_to, scope)
 
 
 @router.get("/reports/summary")
@@ -1498,46 +1516,55 @@ async def finance_summary(
     # branch ticked = none, a 403)
     allow = await _allowed_for(db, current)
     _require_some(allow)
-    if allow is None:
-        total_revenue = (await money_rules.net_sales(db, oid))["revenue"]
-        total_outstanding = await money_rules.receivables(db, oid)
-        total_expenses = await money_rules.operating_expenses(db, oid)
-        invoice_count = (await db.execute(
-            select(func.count()).select_from(Invoice).where(Invoice.org_id == oid)
-        )).scalar() or 0
-    else:
-        locs = sorted(allow)
-        dropped = await money_rules.dropped_keys(db, oid)
-        total_revenue = total_outstanding = 0.0
-        for loc in locs:
-            total_revenue += (await money_rules.net_sales(db, oid, None, None, loc, dropped=dropped))["revenue"]
-            total_outstanding += await money_rules.receivables(db, oid, loc, dropped=dropped)
-        total_expenses = await _branch_expenses(db, oid, locs)
-        invoice_count = (await db.execute(select(func.count()).select_from(Invoice).where(
-            Invoice.org_id == oid,
-            Invoice.order_id.in_(select(Order.id).where(Order.org_id == oid, Order.location_id.in_(locs))))
-        )).scalar() or 0
+    # one set of statements whatever the number of branches: the revenue helpers take a list of
+    # branches and sum them in the database (it was ~30 statements per branch)
+    locs = None if allow is None else sorted(allow)
+    dropped = await money_rules.dropped_keys(db, oid)
+    every_job: dict = {}      # each earned job's figures (all time per job): this month's reuse them
+    total_revenue = (await money_rules.net_sales(db, oid, None, None, locs, dropped=dropped,
+                                                 jobs=every_job))["revenue"]
+    total_outstanding = await money_rules.receivables(db, oid, locs, dropped=dropped)
+    total_expenses = await money_rules.operating_expenses(db, oid, locations=locs)
+    iq = select(func.count()).select_from(Invoice).where(Invoice.org_id == oid)
+    if locs is not None:
+        iq = iq.where(Invoice.order_id.in_(select(Order.id).where(Order.org_id == oid, Order.location_id.in_(locs))))
+    invoice_count = (await db.execute(iq)).scalar() or 0
+    # QA 12-13 bug 21: profit is the Profit & loss figure (net revenue − cost of parts − operating
+    # expenses − processing fees) for a stated period, this month so far on the shop's calendar,
+    # not all-time sales minus all-time expenses with no cost of parts.
+    profit, period = await _month_profit(db, oid, locs, dropped, every_job)
     return {
         "total_revenue": q2(total_revenue),
         "total_outstanding": q2(total_outstanding),
         "total_expenses": q2(total_expenses),
-        "gross_profit": q2(dec(total_revenue) - dec(total_expenses)),
+        "profit_before_tax": profit,
+        "profit_period": period,
+        "gross_profit": profit,     # the old key, kept for older screens: the same P&L figure
         "invoice_count": invoice_count,
     }
 
 
-async def _branch_expenses(db, oid: str, locs: list) -> float:
-    """services/revenue.operating_expenses for some branches only: their expense records, plus
-    expense transactions on their branches' cashboxes (never a refund to a customer)."""
-    from backend.models import Account, Transaction
-    from backend.services.revenue import is_customer_refund
-    txns = (await db.execute(select(func.coalesce(func.sum(func.abs(Transaction.amount)), 0))
-        .join(Account, Account.id == Transaction.account_id).where(
-        Transaction.org_id == oid, Transaction.txn_type == "expense", Transaction.status != "deleted",
-        ~is_customer_refund(), Account.location_id.in_(locs)))).scalar() or 0
-    recs = (await db.execute(select(func.coalesce(func.sum(Expense.amount), 0)).where(
-        Expense.org_id == oid, Expense.location_id.in_(locs)))).scalar() or 0
-    return q2(float(txns) + float(recs))
+async def _month_profit(db, oid: str, locs: Optional[list], dropped: set, every_job: dict) -> tuple:
+    """(profit before tax, {date_from, date_to}) for this month so far: the P&L's money lines
+    (services/finance_pnl.pnl_core, the same function /pnl uses), without the P&L's extras.
+    A role limited to branches gets those branches' P&L: their sales and cost of parts less the
+    expenses and fees that belong to them. The clock is the one /pnl reads for the same request:
+    one branch's own clock (as /pnl?location_id=), else the shop's. `every_job`: the figures of
+    every job earned so far (net_sales(jobs=) of all time); a job's figures don't depend on the
+    period, so this month's jobs are picked from them instead of being worked out again."""
+    from backend.services.finance_pnl import pnl_core
+    from backend.services.revenue import earned_jobs_query
+    tz = await shop_tzname(db, oid, locs[0] if locs and len(locs) == 1 else None)
+    today = today_in(tz)
+    d0, d1 = today.replace(day=1).isoformat(), today.isoformat()
+    df, dt = report_edge(d0, tz, end=False), report_edge(d1, tz, end=True)
+    month = (await db.execute(await earned_jobs_query(db, oid, df, dt, locs, cols=(Order.id,),
+                                                      include_dropped=True, dropped=dropped))).scalars().all()
+    earned = {j: every_job[j] for j in month if j in every_job}
+    if len(earned) != len(month):      # a job earned between the two reads: work them all out afresh
+        earned = None
+    core = await pnl_core(db, oid, df, dt, tz, locs, dropped=dropped, earned=earned)
+    return q2(core["net_profit"]), {"date_from": d0, "date_to": d1}
 
 
 # ── 144bk: accountant export ──────────────────────────────────────────

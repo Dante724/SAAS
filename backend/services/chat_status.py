@@ -25,6 +25,12 @@ AUTO_COMPLETE_AFTER = timedelta(hours=24)
 # Channels a provider webhook may post. "call" is accepted for old integrations of the
 # retired /api/inbox hook, which took it.
 CHANNELS = ("whatsapp", "sms", "email", "facebook", "instagram", "call")
+# Outbound statuses where nothing reached the customer: the provider refused it ("failed"), or no
+# provider is set up for the channel ("not_delivered"). Such a message is not a reply and shows as
+# not delivered everywhere (thread status, the customer's Communication timeline).
+UNDELIVERED = ("failed", "not_delivered")
+# Channels whose handle is a phone number, stored in E.164 so a reply finds its thread.
+PHONE_CHANNELS = ("sms", "whatsapp", "call")
 
 
 # P2-11 (D12): kinds of chat_messages row. A "note" is an internal team note on a job or customer;

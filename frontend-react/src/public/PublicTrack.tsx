@@ -530,7 +530,7 @@ export function TrackView({ d, updatedAt, api, extrasApi, reload, onResponded, t
                     <ul className="mt-2 divide-y divide-slate-100">
                       {addedRecs.map((r) => (
                         <li key={r.id} className="flex items-center gap-3 py-2.5">
-                          <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-emerald-50 text-emerald-700"><Check size={14} /></span>
+                          <Check size={16} className="shrink-0 text-emerald-700" aria-hidden="true" />
                           <span className="min-w-0 flex-1">
                             <span className="block text-base text-ink-primary">{r.title}</span>
                             {(r.decided_by_name || r.decided_at) && <span className="block text-xs text-ink-tertiary">Confirmed{r.decided_by_name ? ` by ${r.decided_by_name}` : ""}{r.decided_at ? `, ${fmtDate(r.decided_at)}` : ""}</span>}

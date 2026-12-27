@@ -1,4 +1,5 @@
 import SkeletonRows from "../../components/SkeletonRows";
+import { laborText } from "../../lib/labor";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
 import PageSummary, { type SummaryStat } from "../../components/PageSummary";
@@ -11,6 +12,8 @@ import { TableEmpty } from "../../components/EmptyState";
 import { api } from "../../api/client";
 import { AgentDraftsCard, MorningBriefCard, WatchdogPanel } from "../../components/sense/Sense";
 import { Product, Service, Bundle, money } from "../inventory/types";
+import { accountSymbol } from "../orders/types";
+import { shopTodayDate, useShopTz } from "../../lib/shopTime";
 import CategoryManager from "../../components/CategoryManager";
 import Pager from "../../components/Pager";
 import { useServerPage } from "../../hooks/useServerPage";
@@ -73,6 +76,8 @@ type Dash = {
   kpis?: {
     new?: number; urgent?: number; overdue?: number; receivables?: number;
     ar?: number; ap?: number; total_money?: number; cash?: number; cashless?: number;
+    // foreign tills with no exchange rate, in their own currency: left out of the figures above
+    unconverted?: { code: string; amount: number }[];
   };
   status_mix?: { group: string; count: number }[];
   monthly?: {
@@ -135,6 +140,7 @@ const FEED_ACTIONS: Record<string, { label: string; icon: string }> = {
 };
 function Dashboard() {
   const navigate = useNavigate();
+  useShopTz();   // "Today" is the shop's day: re-render once its timezone has loaded
   const [d, setD] = useState<Dash | null>(null);
   const [err, setErr] = useState(false);
   const [feed, setFeed] = useState<{ items: FeedItem[]; ok: boolean } | null>(null);
@@ -155,6 +161,8 @@ function Dashboard() {
     info: "bg-blue-50 text-primary border-blue-100",
   };
   const k = d?.kpis ?? {}, t = d?.today ?? {}, m = d?.monthly ?? {};
+  // A foreign till with no exchange rate isn't in "In your accounts": named apart, as on Finance.
+  const unconverted = k.unconverted ?? [];
   const isZero = (n?: number) => !n;
   // A role that can't see money gets null for it from the server; those tiles are left out.
   const has = (v: unknown) => v !== null && v !== undefined;
@@ -163,22 +171,28 @@ function Dashboard() {
   const loading = !d && !err;
   const sk = (w = "w-14") => <span className={`sk inline-block h-7 ${w} align-middle`} aria-hidden />;
   const val = (v: string) => (loading ? sk() : v);
+  // Owner 2026-12-18: every tile stays, but each shows only to someone with the right its page
+  // needs (the same code the menu, the route guard and the API use) and is left out otherwise,
+  // never greyed. Money also needs the figure itself: the server sends null when it's hidden.
+  // Job counts open the work-order list, which no right gates.
+  const { can } = useMe();
+  const show = (v: unknown, ...perms: string[]) => perms.every((p) => can(p)) && (loading || has(v));
   const stats: SummaryStat[] = [
     { label: "New jobs today", value: val(String(t.work_orders ?? 0)), onClick: () => navigate("/orders") },
-    ...(loading || has(t.revenue) ? [{ label: "Sales today", value: val(money(t.revenue)), hint: "After returns and refunds", onClick: () => navigate("/reports") }] : []),
-    ...(loading || has(t.paid) ? [{ label: "Paid today", value: val(money(t.paid)), hint: t.refunds ? `${money(t.refunds)} refunded` : "Money in", onClick: () => navigate("/finance") }] : []),
+    ...(show(t.revenue, "can_view_finance", "can_view_reports") ? [{ label: "Sales today", value: val(money(t.revenue)), hint: "After returns and refunds", onClick: () => navigate("/reports") }] : []),
+    ...(show(t.paid, "can_view_finance") ? [{ label: "Paid today", value: val(money(t.paid)), hint: t.refunds ? `${money(t.refunds)} refunded` : "Money in", onClick: () => navigate("/finance") }] : []),
     { label: "Waiting to start", value: val(String(k.new ?? 0)), onClick: () => navigate("/orders?status=new") },
     { label: "Urgent", value: val(String(k.urgent ?? 0)), onClick: () => navigate("/orders?priority=urgent") },
     { label: "Late", value: val(String(k.overdue ?? 0)), tone: "bad", zero: isZero(k.overdue), onClick: () => navigate("/orders") },
-    ...(loading || has(k.receivables) ? [{ label: "To collect", value: val(money(k.receivables)), onClick: () => navigate("/invoices") }] : []),
-    ...(loading || has(k.total_money) ? [{ label: "In your accounts", value: val(money(k.total_money)),
-      hint: loading ? <span className="sk inline-block h-3 w-24 align-middle" aria-hidden /> : `${money(k.cash)} cash · ${money(k.cashless)} bank`, onClick: () => navigate("/finance") }] : []),
+    ...(show(k.receivables, "can_view_finance", "can_view_invoices") ? [{ label: "To collect", value: val(money(k.receivables)), onClick: () => navigate("/invoices") }] : []),
+    ...(show(k.total_money, "can_view_finance", "can_view_balance") ? [{ label: "In your accounts", value: val(money(k.total_money)),
+      hint: loading ? <span className="sk inline-block h-3 w-24 align-middle" aria-hidden /> : `${money(k.cash)} cash · ${money(k.cashless)} bank${unconverted.length ? `. Not included, no exchange rate: ${unconverted.map((u) => money(u.amount, accountSymbol(u.code))).join(", ")}. Add a rate in Settings › Currencies.` : ""}`, onClick: () => navigate("/finance") }] : []),
   ];
   return (
     <div className="space-y-6">
       <div>
         <h2 className="text-xl font-semibold text-ink-primary">Today</h2>
-        <p className="text-sm text-ink-tertiary">{new Date().toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })}</p>
+        <p className="text-sm text-ink-tertiary">{shopTodayDate().toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })}</p>
       </div>
 
       <MorningBriefCard onOpen={(to) => navigate(to)} />
@@ -210,8 +224,8 @@ function Dashboard() {
               className="w-full flex items-center gap-2 py-0.5 text-left focus:outline-none">
               <M n={expanded ? "expand_more" : "chevron_right"} c="text-ink-tertiary text-base" />
               <h3 className="text-sm font-semibold text-ink-primary">Needs you</h3>
-              {n > 0 && <span className="text-[11px] font-bold bg-rose-100 text-rose-600 rounded-full px-1.5 py-0.5 leading-none">{n}</span>}
-              {feed.ok && <span className="text-[11px] font-semibold text-emerald-600 flex items-center gap-1"><M n="check_circle" c="text-xs" />All caught up</span>}
+              {n > 0 && <span className="text-xs font-semibold bg-rose-100 text-rose-600 rounded-full px-1.5 py-0.5 leading-none">{n}</span>}
+              {feed.ok && <span className="text-xs font-semibold text-emerald-600 flex items-center gap-1"><M n="check_circle" c="text-xs" />All caught up</span>}
             </button>
             {expanded && (
               feed.ok ? (
@@ -233,7 +247,7 @@ function Dashboard() {
                     );
                   })}
                   {n > FEED_CAP && (
-                    <button onClick={() => setFeedShowAll((v) => !v)} className="text-[11px] font-semibold text-primary hover:underline px-1 pt-1">
+                    <button onClick={() => setFeedShowAll((v) => !v)} className="text-xs font-semibold text-primary hover:underline px-1 pt-1">
                       {feedShowAll ? "Show less" : `Show ${n - FEED_CAP} more`}
                     </button>
                   )}
@@ -245,21 +259,21 @@ function Dashboard() {
       })()}
 
       {err && <div className="rounded-xl border border-amber-200 bg-amber-50 text-amber-700 text-sm px-4 py-3">Couldn't load dashboard metrics right now.</div>}
-      <PageSummary stats={stats} />
+      <PageSummary stats={stats} fill />
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className="rounded-2xl bg-white border border-slate-200/80 shadow-clay-sm p-5">
-          <h3 className="text-sm font-bold text-ink-primary mb-3">This month</h3>
+          <h3 className="text-sm font-semibold text-ink-primary mb-3">This month</h3>
           <div className="grid grid-cols-2 gap-4 text-sm">
             <Metric l="Jobs in" v={String(m.work_orders_created ?? 0)} loading={loading} />
             <Metric l="Jobs finished" v={String(m.work_orders_won ?? 0)} loading={loading} />
-            {(loading || has(m.revenue)) && <Metric l="Sales" v={money(m.revenue)} loading={loading} />}
-            {(loading || has(m.paid)) && <Metric l="Paid" v={money(m.paid)} loading={loading} />}
+            {show(m.revenue, "can_view_finance") && <Metric l="Sales" v={money(m.revenue)} loading={loading} />}
+            {show(m.paid, "can_view_finance") && <Metric l="Paid" v={money(m.paid)} loading={loading} />}
             <Metric l="Finished share" v={`${m.conversion ?? 0}%`} loading={loading} />
-            {(loading || has(m.avg_work_order)) && <Metric l="Average job" v={money(m.avg_work_order)} loading={loading} />}
+            {show(m.avg_work_order, "can_view_finance") && <Metric l="Average job" v={money(m.avg_work_order)} loading={loading} />}
           </div>
         </div>
         <div className="rounded-2xl bg-white border border-slate-200/80 shadow-clay-sm p-5">
-          <h3 className="text-sm font-bold text-ink-primary mb-3">Open jobs by stage</h3>
+          <h3 className="text-sm font-semibold text-ink-primary mb-3">Open jobs by stage</h3>
           {loading ? (
             <div className="space-y-2" aria-hidden>{[0, 1, 2].map((i) => <div key={i} className="h-5 flex items-center"><span className="sk h-3.5 w-40" /></div>)}</div>
           ) : (d?.status_mix ?? []).length === 0 ? (
@@ -298,11 +312,11 @@ export function EmployeeHours() {
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="text-xl font-bold text-ink-primary">Employee hours</h2>
-        <p className="text-sm text-ink-tertiary">Who's on the clock and recent labour time entries.</p>
+        <h2 className="text-xl font-semibold text-ink-primary">Employee hours</h2>
+        <p className="text-sm text-ink-tertiary">Who's on the clock and recent {laborText("labour")} time entries.</p>
       </div>
       <div className="rounded-2xl bg-white border border-slate-200/80 shadow-clay-sm p-5">
-        <h3 className="text-sm font-bold text-ink-primary mb-3">On the clock now</h3>
+        <h3 className="text-sm font-semibold text-ink-primary mb-3">On the clock now</h3>
         {!roster ? <p className="text-sm text-ink-tertiary">Loading…</p> :
           onClock.length === 0 ? <p className="text-sm text-ink-tertiary">Nobody is currently clocked in.</p> :
           <div className="flex flex-wrap gap-3">
@@ -326,11 +340,11 @@ export function EmployeeHours() {
             {entries?.length === 0 && <TableEmpty cols={6} icon={<M n="schedule" c="text-lg" />} title="No time entries yet." />}
             {pageEntries.map((e) => (
               <tr key={e.id} className="hover:bg-blue-50/30">
-                <td className="py-3 px-5 font-bold text-ink-primary">{e.employee_name || "—"}</td>
+                <td className="py-3 px-5 font-semibold text-ink-primary">{e.employee_name || "—"}</td>
                 <td className="py-3 px-3 text-primary font-mono">{e.order_number || "—"}</td>
                 <td className="py-3 px-3 text-ink-secondary capitalize">{e.category || "—"}</td>
                 <td className="py-3 px-3 text-ink-secondary">{fmtServerTime(e.started_at, {}) || "—"}</td>
-                <td className="py-3 px-3 text-right tabular-nums font-bold text-ink-primary">{hm(e.duration_min)}</td>
+                <td className="py-3 px-3 text-right tabular-nums font-semibold text-ink-primary">{hm(e.duration_min)}</td>
                 <td className="py-3 px-3">{e.running
                   ? <Badge tone="success" size="sm">Running</Badge>
                   : <Badge size="sm">Done</Badge>}</td>
@@ -402,7 +416,7 @@ export function Services({ onOpen, refresh }: { onOpen: (s?: Service) => void; r
               <tr key={s.id} className="hover:bg-slate-50 cursor-pointer" {...clickableRow(() => onOpen(s))}>
                 <td className="py-3 px-5">
                   <span className="font-semibold text-ink-primary">{s.name}</span>
-                  {s.bookable === false && <span title="Clients can't pick this service when they book online" className="block text-[11px] text-ink-tertiary mt-0.5">Not bookable online</span>}
+                  {s.bookable === false && <span title="Customers can't pick this service when they book online" className="block text-xs text-ink-tertiary mt-0.5">Not bookable online</span>}
                 </td>
                 <td className="py-3 px-3 text-ink-secondary">{s.category_name || s.category || <span className="text-ink-tertiary">—</span>}</td>
                 <td className="py-3 px-3 text-right text-ink-secondary tabular-nums">{s.duration_min ? `${s.duration_min} min` : "—"}</td>
@@ -436,6 +450,9 @@ export function Products({ onOpen, refresh }: { onOpen: (p?: Product) => void; r
     api.get<any>("/catalog/categories?entity_type=product").then((r) => { walk(r.tree || [], 0); setCats(flat); }).catch(() => setCats([]));
   };
   const { can } = useMe();
+  // Products and categories are saved through /catalog/products and /catalog/categories, which need
+  // "Manage inventory" on the server: without it the role reads the list, nothing more (owner rule).
+  const canEdit = can("can_manage_inventory");
   const [importing, setImporting] = useState(false);
   const [err, setErr] = useState(false);
   const load = () => { setErr(false); api.get<{ items: Product[] }>("/catalog/products").then((r) => setItems(r.items || [])).catch(() => { setItems([]); setErr(true); }); };
@@ -453,9 +470,9 @@ export function Products({ onOpen, refresh }: { onOpen: (p?: Product) => void; r
       {cat && <CategoryManager entity="product" onClose={() => setCat(false)} onChanged={loadCats} />}
       {importing && <ImportDrawer kind="products" onClose={() => setImporting(false)} onDone={() => { load(); loadCats(); }} />}
       <div className="flex items-center gap-3 flex-wrap">
-        <button onClick={() => onOpen()} className={`${primaryBtn} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />New product</button>
+        {canEdit && <button onClick={() => onOpen()} className={`${primaryBtn} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />New product</button>}
         {(can("can_create_products") || can("can_edit_products") || can("can_manage_inventory")) && <button onClick={() => setImporting(true)} className={ghostBtn}><M n="upload" c="text-sm" />Import</button>}
-        <button onClick={() => setCat(true)} className={ghostBtn}><M n="inventory" c="text-sm" />Categories</button>
+        {canEdit && <button onClick={() => setCat(true)} className={ghostBtn}><M n="inventory" c="text-sm" />Categories</button>}
         <TeklySelect aria-label="Category" value={catFilter} onChange={(e) => setCatFilter(e.target.value)} className={filterCls(!!catFilter)}>
           <option value="">Category: All</option>
           {cats.map((c) => <option key={c.id} value={c.id}>{`${"  ".repeat(c.depth)}${c.name}`}</option>)}
@@ -476,8 +493,10 @@ export function Products({ onOpen, refresh }: { onOpen: (p?: Product) => void; r
             {items && err && <tr><td colSpan={8} className="py-6 px-5 text-rose-600">Couldn't load products. <button onClick={load} className="font-semibold underline">Try again</button></td></tr>}
             {items && !err && rows.length === 0 && (items.length
               ? <TableEmpty cols={8} icon={<M n="search_off" c="text-lg" />} title="No products match" body="Search by name, SKU, MPN or barcode, or clear the category filter." />
-              : <TableEmpty cols={8} icon={<M n="inventory_2" c="text-lg" />} title="No products yet" body="Products are the parts and items you sell. Add one to use it on jobs and at the till."
-                  action={<button onClick={() => onOpen()} className={primaryBtn}><M n="add" c="text-sm" />New product</button>} />)}
+              : canEdit
+                ? <TableEmpty cols={8} icon={<M n="inventory_2" c="text-lg" />} title="No products yet" body="Products are the parts and items you sell. Add one to use it on jobs and at the till."
+                    action={<button onClick={() => onOpen()} className={primaryBtn}><M n="add" c="text-sm" />New product</button>} />
+                : <TableEmpty cols={8} icon={<M n="inventory_2" c="text-lg" />} title="No products yet" body="Products are the parts and items the shop sells. They show here once they're added." />)}
             {pageRows.map((p) => (
               <tr key={p.id} className="hover:bg-slate-50 cursor-pointer" {...clickableRow(() => onOpen(p))}>
                 <td className="py-3 px-5 font-semibold text-ink-primary">{p.name}</td>
@@ -487,10 +506,10 @@ export function Products({ onOpen, refresh }: { onOpen: (p?: Product) => void; r
                 <td className="py-3 px-3 text-right text-ink-secondary tabular-nums">{money(p.cost_price)}</td>
                 <td className="py-3 px-3 text-right font-semibold text-ink-primary tabular-nums">{money(p.sell_price)}</td>
                 <td className={`py-3 px-3 text-right tabular-nums ${(p.qty_available ?? 0) <= 0 ? "text-ink-tertiary" : p.low_stock ? "text-amber-700 font-semibold" : "text-ink-primary"}`}>{p.qty_available ?? 0}</td>
-                <td className="py-3 pr-4 text-right"><RowMenu label={`More actions for ${p.name}`} items={[
+                <td className="py-3 pr-4 text-right">{canEdit && <RowMenu label={`More actions for ${p.name}`} items={[
                   { label: "Edit", icon: "edit", onClick: () => onOpen(p) },
                   { label: "Duplicate", icon: "content_copy", onClick: () => onOpen({ ...p, id: undefined as unknown as string, name: `${p.name || ""} (copy)`, sku: undefined, code: undefined, barcode: undefined, mpn: undefined }) },
-                ]} /></td>
+                ]} />}</td>
               </tr>
             ))}
           </tbody>
@@ -505,6 +524,10 @@ export function Products({ onOpen, refresh }: { onOpen: (p?: Product) => void; r
 /* ── Bundles tab ───────────────────────────────────────────────── */
 export function Bundles({ onOpen, refresh }: { onOpen: (b?: Bundle) => void; refresh?: number }) {
   const { can } = useMe();
+  // Kits save through /bundles ("Manage job kits" and "Manage company settings" on the server);
+  // categories through /catalog/categories ("Manage inventory"). What a role can't do is left out.
+  const canEdit = can("can_manage_bundles") && can("can_manage_settings");
+  const canCats = can("can_manage_inventory");
   const [items, setItems] = useState<Bundle[] | null>(null);
   const [cat, setCat] = useState(false);
   const load = () => api.get<{ items: Bundle[] }>("/bundles").then((r) => setItems(r.items || [])).catch(() => setItems([]));
@@ -512,26 +535,27 @@ export function Bundles({ onOpen, refresh }: { onOpen: (b?: Bundle) => void; ref
   return (
     <div className="space-y-4">
       {cat && <CategoryManager entity="bundle" onClose={() => setCat(false)} onChanged={load} />}
-      {/* Same buttons in the same spots as Services and Products; Import is greyed here (kits can't be imported) so nothing slides. */}
-      <div className="flex items-center gap-3 flex-wrap">
-        {can("can_manage_bundles") && <button onClick={() => onOpen()} className={`${primaryBtn} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />New job kit</button>}
-        <button disabled title="Job kits can't be imported" className={`${ghostBtn} disabled:opacity-40 disabled:cursor-not-allowed`}><M n="upload" c="text-sm" />Import</button>
-        <button onClick={() => setCat(true)} className={ghostBtn}><M n="inventory" c="text-sm" />Categories</button>
-      </div>
+      {/* Same buttons in the same spots as Services and Products; Import is greyed here (kits can't be imported) so nothing slides.
+          A role that can't make kits gets no greyed Import either: it would sit alone, holding no spot. */}
+      {(canEdit || canCats) && <div className="flex items-center gap-3 flex-wrap">
+        {canEdit && <button onClick={() => onOpen()} className={`${primaryBtn} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />New job kit</button>}
+        {canEdit && <button disabled title="Job kits can't be imported" className={`${ghostBtn} disabled:opacity-40 disabled:cursor-not-allowed`}><M n="upload" c="text-sm" />Import</button>}
+        {canCats && <button onClick={() => setCat(true)} className={ghostBtn}><M n="inventory" c="text-sm" />Categories</button>}
+      </div>}
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card p-6 space-y-3">
         {!items && <p className="text-xs text-ink-tertiary">Loading job kits…</p>}
         {items?.length === 0 && (
           <div className="flex flex-col items-start gap-3">
             <p className="text-xs text-ink-tertiary">No job kits yet. A job kit sells a set of parts and services together at one price, like "Screen replacement".</p>
-            {can("can_manage_bundles") && <button onClick={() => onOpen()} className={primaryBtn}><M n="add" c="text-sm" />Create your first job kit</button>}
+            {canEdit && <button onClick={() => onOpen()} className={primaryBtn}><M n="add" c="text-sm" />Create your first job kit</button>}
           </div>
         )}
         {items?.map((bd) => (
           <div key={bd.id} {...clickable(() => onOpen(bd))} className="border border-slate-200/80 rounded-xl p-4 bg-white flex items-center justify-between shadow-clay-sm hover:border-primary/40 cursor-pointer transition-all">
-            <div><div className="font-bold text-ink-primary text-sm flex items-center gap-1.5">{bd.name}{bd.broken && <span className="text-[11px] font-bold bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded">Needs fixing</span>}</div><div className="text-[11px] text-ink-tertiary">{(bd.components || []).length} components{bd.broken ? " · an item no longer exists" : ""}</div></div>
+            <div><div className="font-semibold text-ink-primary text-sm flex items-center gap-1.5">{bd.name}{bd.broken && <span className="text-xs font-semibold bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded">Needs fixing</span>}</div><div className="text-xs text-ink-tertiary">{(bd.components || []).length} components{bd.broken ? " · an item no longer exists" : ""}</div></div>
             <div className="text-right">
-              <span className="tabular-nums font-bold text-ink-primary text-sm">{money(bd.price)}</span>
-              {bd.total_std && bd.total_std > (bd.price || 0) && <span className="text-[11px] text-emerald-600 block font-semibold">Save {money(bd.total_std - (bd.price || 0))}</span>}
+              <span className="tabular-nums font-semibold text-ink-primary text-sm">{money(bd.price)}</span>
+              {bd.total_std && bd.total_std > (bd.price || 0) && <span className="text-xs text-emerald-600 block font-semibold">Save {money(bd.total_std - (bd.price || 0))}</span>}
             </div>
           </div>
         ))}

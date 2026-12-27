@@ -38,3 +38,12 @@ async def test_other_dated_reports_also_inclusive(client, tenant):
     today = (await shop_today_for(client, tenant)).isoformat()
     r = await client.get(f"/api/reports/run/wo_created?date_from={today}&date_to={today}", headers=tenant)
     assert r.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_activity_log_is_not_in_the_reports_list_but_still_runs(client, tenant):
+    """One Activity log, in the menu: the report leaves the Reports list and still runs there."""
+    cat = (await client.get("/api/reports/catalog", headers=tenant)).json()
+    keys = {r["key"] for t in cat["tabs"] for r in t["reports"]}
+    assert "activity_log" not in keys and "Activity Log" not in {t["name"] for t in cat["tabs"]}
+    assert (await client.get("/api/reports/run/activity_log", headers=tenant)).status_code == 200

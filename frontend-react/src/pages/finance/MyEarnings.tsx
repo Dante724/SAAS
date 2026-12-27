@@ -31,9 +31,9 @@ function monthRange(offset: number): [string, string] {
 }
 
 const STATUS: Record<Earnings["accrual_status"], { label: string; hint: string; tone: BadgeTone }> = {
-  not_accrued: { label: "Not accrued yet", hint: "These are live figures. They're final once your manager accrues the period.", tone: "neutral" },
-  draft: { label: "Draft", hint: "Your manager has drafted this period but not accrued it yet.", tone: "warning" },
-  accrued: { label: "Accrued", hint: "This period is accrued and waiting to be paid.", tone: "info" },
+  not_accrued: { label: "Not confirmed yet", hint: "These are live figures. They're final once your manager confirms the period.", tone: "neutral" },
+  draft: { label: "Draft", hint: "Your manager has drafted this period but not confirmed it yet.", tone: "warning" },
+  accrued: { label: "Confirmed", hint: "This period is confirmed and waiting to be paid.", tone: "info" },
   paid: { label: "Paid", hint: "This period has been paid out.", tone: "success" },
 };
 
@@ -48,7 +48,7 @@ function rangeText(a: string, b: string) {
 const signed = (n: number) => `${n < 0 ? "−" : ""}${money(Math.abs(n))}`;
 
 // Pay run stages, shown as the thin segmented bar the customer tracking page uses.
-const RUN_STAGES = ["Estimated", "Accrued", "Paid"] as const;
+const RUN_STAGES = ["Estimated", "Confirmed", "Paid"] as const;
 const runStage = (status: string) => (status === "paid" ? 2 : status === "draft" ? 0 : 1);
 
 type Stat = { label: string; value: string; hint?: string; go?: () => void };
@@ -137,11 +137,11 @@ export function EarningsView({ data }: { data: Earnings }) {
 
       <section aria-label="Pay runs" className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden">
         <div className="px-4 py-3.5 border-b border-slate-100"><h3 className="text-sm font-semibold text-ink-primary">Pay runs</h3></div>
-        {data.accruals.length === 0 ? <div className="px-4 py-6 text-xs text-ink-tertiary text-center">Nothing accrued for this period yet.</div> : (
+        {data.accruals.length === 0 ? <div className="px-4 py-6 text-xs text-ink-tertiary text-center">Nothing confirmed for this period yet.</div> : (
           <ul className="divide-y divide-slate-100">
             {data.accruals.map((r) => {
               const at = runStage(r.status);
-              const caption = at === 2 ? (r.paid_at ? `Paid ${longDate(r.paid_at.slice(0, 10))}` : "Paid") : at === 1 ? "Accrued, waiting to be paid" : "Estimated, not accrued yet";
+              const caption = at === 2 ? (r.paid_at ? `Paid ${longDate(r.paid_at.slice(0, 10))}` : "Paid") : at === 1 ? "Confirmed, waiting to be paid" : "Estimated, not confirmed yet";
               return (
                 <li key={r.id} data-testid="pay-run" className="px-4 py-3.5">
                   <div className="flex items-baseline gap-3">

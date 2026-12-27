@@ -82,7 +82,7 @@ describe("TemplateEditorDrawer", () => {
     expect(container.querySelector(".tk-text-page .tok-sample")).toBeTruthy();         // no data: a clearly fake sample
     expect(container.textContent || "").not.toMatch(VENDOR);
     fireEvent.click(screen.getByRole("switch", { name: "Show fields" }));
-    await waitFor(() => expect(Array.from(container.querySelectorAll(".tk-text-page .tok-pill")).map((e) => e.textContent)).toContain("Client Name"));
+    await waitFor(() => expect(Array.from(container.querySelectorAll(".tk-text-page .tok-pill")).map((e) => e.textContent)).toContain("Customer Name"));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(put).toHaveBeenCalled());
     expect(put.mock.calls[0][1].body_html).toBe(SEEDED_TEMPLATES["Credit note"]);
@@ -94,7 +94,7 @@ describe("TemplateEditorDrawer", () => {
     for (const b of ["Text", "Heading", "Image", "Shop logo", "Divider", "Two columns", "Items table", "Totals", "Signature line"]) {
       expect(panel.getByRole("button", { name: new RegExp(`^${b}$`) })).toBeInTheDocument();
     }
-    expect(panel.getByRole("button", { name: "Client Name" })).toBeInTheDocument();     // first group open
+    expect(panel.getByRole("button", { name: "Customer Name" })).toBeInTheDocument();     // first group open
     expect(screen.queryByRole("button", { name: /Variables/ })).toBeNull();            // no second list
     expect(screen.queryByRole("button", { name: /HTML/ })).toBeNull();                 // code is in More
     expect(container.textContent || "").not.toMatch(VENDOR);
@@ -175,7 +175,7 @@ describe("TemplateEditorDrawer", () => {
     const code = await openCode();
     fireEvent.change(code, { target: { value: "<p>Hi </p>" } });
     code.setSelectionRange(6, 6);
-    fireEvent.click(within(screen.getByRole("complementary", { name: "Fields list" })).getByRole("button", { name: "Client Name" }));
+    fireEvent.click(within(screen.getByRole("complementary", { name: "Fields list" })).getByRole("button", { name: "Customer Name" }));
     expect(code.value).toBe("<p>Hi {Client Name}</p>");
   });
 

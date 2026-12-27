@@ -58,6 +58,18 @@ def add_months(d: date, n: int) -> date:
     return date(y, m, min(d.day, calendar.monthrange(y, m)[1]))
 
 
+def monthly_period_end(anchor: date, start: date) -> date:
+    """End of the monthly period that starts on ``start``, for billing that began on ``anchor``
+    (the term's start). Months are counted from the anchor, so a member who started on the 31st
+    is billed on 28/29 February and on the 31st again after (stepping from the last period's end
+    clamped them to the 28th for good). A period that doesn't start on the anchor's schedule
+    (dates cut that way before) keeps its own day: nothing guesses the day that was lost."""
+    k = (start.year - anchor.year) * 12 + start.month - anchor.month
+    if k >= 0 and add_months(anchor, k) == start:
+        return add_months(anchor, k + 1)
+    return add_months(start, 1)
+
+
 def _md(s: Optional[str]) -> tuple[int, int]:
     try:
         mm, dd = (int(x) for x in (s or "").split("-"))
@@ -277,7 +289,7 @@ async def sell(db: AsyncSession, *, org_id: str, actor: Employee, plan_id: str, 
     client = (await db.execute(select(Client).where(
         Client.id == client_id, Client.org_id == org_id))).scalar_one_or_none()
     if not client:
-        raise HTTPException(404, "Client not found")
+        raise HTTPException(404, "Contact not found")
     device = None
     if device_id:
         device = (await db.execute(select(Device).where(
@@ -285,7 +297,7 @@ async def sell(db: AsyncSession, *, org_id: str, actor: Employee, plan_id: str, 
         if not device:
             raise HTTPException(404, "Asset not found")
         if device.client_id and device.client_id != client_id:
-            raise HTTPException(409, "That asset belongs to another client")
+            raise HTTPException(409, "That asset belongs to another customer")
         if not eligible(plan, device):
             raise HTTPException(409, f"{plan.name} isn't for this kind of asset")
         if any(m.plan_id == plan.id for m in await live_on_device(db, org_id, device.id)):
@@ -846,9 +858,9 @@ async def tell_client(db: AsyncSession, org_id: str, client: Client, key: str, s
                           send_at=now_utc())
     db.add(row)
     if not recipient:
-        row.status, row.error = "skipped", "Client has no phone or email on file"
+        row.status, row.error = "skipped", "Customer has no phone or email on file"
     elif not channel_consented(client, channel):
-        row.status, row.error = "skipped", f"No client consent for {channel}"
+        row.status, row.error = "skipped", f"No customer consent for {channel}"
     else:
         try:
             res = await _send(db, org_id, channel, recipient=recipient, subject=subject, body=body)
@@ -911,7 +923,7 @@ async def _next_period(db: AsyncSession, m: Membership, plan: MembershipPlan, to
         price = plan_offers(plan, m.billing) or m.price  # renewals use today's plan price
     else:
         t_start, t_end, price = m.term_start, m.term_end, m.price
-    end_ = t_end if m.billing == "yearly" else min(add_months(max(start, t_start), 1), t_end)
+    end_ = t_end if m.billing == "yearly" else min(monthly_period_end(t_start, max(start, t_start)), t_end)
     start = max(start, t_start)
     client = (await db.execute(select(Client).where(Client.id == m.client_id))).scalar_one()
     device = (await db.execute(select(Device).where(Device.id == m.device_id))).scalar_one_or_none() \
@@ -934,6 +946,8 @@ async def sweep(db: AsyncSession, org: Organisation, today: Optional[date] = Non
     notice = org.membership_renewal_notice_days or 0
     await sync_payments(db, org_id)
     shop = await _shop(db, org_id)
+    from backend.services.currency import org_formatter
+    money = org_formatter(org)
     await db.commit()
     ids = (await db.execute(select(Membership.id).where(
         Membership.org_id == org_id, Membership.status.in_(LIVE)))).scalars().all()
@@ -965,7 +979,7 @@ async def sweep(db: AsyncSession, org: Organisation, today: Optional[date] = Non
                 link = await pay_link(db, p)
                 what = f"Your {plan.name} renews on {p.period_start:%d %b}" if renewal \
                     else f"Your {plan.name} payment for {p.period_start:%B} is ready"
-                body = f"Hi {first}, {what}: {p.amount:.2f}. " + (f"Pay here: {link}" if link
+                body = f"Hi {first}, {what}: {money(p.amount)}. " + (f"Pay here: {link}" if link
                                                                    else f"Pay at {shop} or reply to this message.")
                 stats["messages"] += await tell_client(db, org_id, client, f"membership.due:{p.id}", what, body)
 
@@ -993,14 +1007,14 @@ async def sweep(db: AsyncSession, org: Organisation, today: Optional[date] = Non
                     link = await pay_link(db, p)
                     stats["messages"] += await tell_client(
                         db, org_id, client, f"membership.reminder:{p.id}", f"{plan.name} payment reminder",
-                        f"Hi {first}, your {plan.name} payment of {p.amount:.2f} is still open. "
+                        f"Hi {first}, your {plan.name} payment of {money(p.amount)} is still open. "
                         + (f"Pay here: {link}" if link else f"Pay at {shop}."))
                     p.nudges = 1
                 if late >= grace and m.status == "active":
                     m.status = "paused"
                     stats["paused"] += 1
                     await alert_manager(db, m, f"{client.name}: {plan.name} unpaid",
-                                        f"{p.amount:.2f} has been open {late} days. Benefits are paused.")
+                                        f"{money(p.amount)} has been open {late} days. Benefits are paused.")
                 if late >= lapse and m.status in ("active", "paused"):
                     await end(db, m, "unpaid", today)
                     stats["lapsed"] += 1

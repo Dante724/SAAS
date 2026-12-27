@@ -1,8 +1,9 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowLeft, Code, Copy, CheckCircle2, Info, MoreHorizontal, Plus, Printer, SlidersHorizontal, Trash2, Undo2, Wand2 } from "lucide-react";
+import { ArrowLeft, Code, Copy, CheckCircle2, Info, MoreHorizontal, Plus, Printer, SlidersHorizontal, Pencil, Trash2, Undo2 } from "lucide-react";
 import TeklySelect from "../../components/TeklySelect";
 import Tabs from "../../components/Tabs";
 import { buttonClass } from "../../components/Button";
+import Dialog from "../../components/Dialog";
 import LabelBarcodePicker, { LABEL_DOC_TYPES } from "./LabelBarcodePicker";
 import { M } from "../../components/Shell";
 import { api } from "../../api/client";
@@ -30,7 +31,7 @@ const DesignMode = lazy(() => import("./templateEditor/DesignMode"));
 const TextMode = lazy(() => import("./templateEditor/TextMode"));
 
 const MOST_USED = ["{Company Name}", "{Company Logo}", "{Company Phone}", "{Client Name}", "{Client Phone}", "{Order Number}",
-  "{Order Created Date}", "{Asset Brand}", "{Asset Model}", "{Asset Serial Number}", "{Order Complaint}", "{Items Table}",
+  "{Order Created Date}", "{Asset Brand}", "{Asset Model}", "{Asset Serial Number}", "{Order Complaint}",
   "{All Items Table}", "{Order Total}", "{Order Balance Due}", "{Barcode}"];
 const DOC_TYPES = ["estimate", "invoice", "credit_note", "receipt", "work_order", "label", "other"];
 // When a document of this type can print by itself (the server checks the same rule).
@@ -401,7 +402,7 @@ export default function TemplateEditorDrawer({ initial, onClose, reload }: {
                         <input type="checkbox" checked={on} onChange={() => setMeta({ ...meta, auto_print_on: toggleEvent(meta.auto_print_on, ev) })} /> {label}</label>
                     );
                   })}
-                  <span className="block text-2xs text-ink-tertiary mt-1">{meta.doc_type === "label"
+                  <span className="block text-xs text-ink-tertiary mt-1">{meta.doc_type === "label"
                     ? "One label per item on the job. Only labels that use {Asset …} variables can print by themselves."
                     : "Nothing ticked: it only prints when someone presses Print."}</span>
                 </fieldset>
@@ -419,9 +420,9 @@ export default function TemplateEditorDrawer({ initial, onClose, reload }: {
       {greyed.length > 0 && view !== "preview" && (
         <div className="px-4 py-1.5 bg-white border-b border-slate-200 flex flex-col gap-1 shrink-0" role="note" aria-label="Unavailable views">
           {greyed.map((m) => (
-            <span key={m} className="text-2xs text-ink-tertiary flex items-center gap-1.5 flex-wrap" data-testid={`reason-${m}`}>
+            <span key={m} className="text-xs text-ink-tertiary flex items-center gap-1.5 flex-wrap" data-testid={`reason-${m}`}>
               <Info size={13} aria-hidden="true" /><strong className="font-semibold text-ink-secondary">{MODE_NAME[m]} is unavailable for this template.</strong> {reasons?.[m]}
-              {fixes[m] && greyed.find((g) => fixes[g]) === m && <button type="button" onClick={() => setFixing({ mode: m, fix: fixes[m]! })} className={buttonClass("secondary", "sm", "ml-1")}><Wand2 size={13} aria-hidden="true" /> Make this editable visually</button>}
+              {fixes[m] && greyed.find((g) => fixes[g]) === m && <button type="button" onClick={() => setFixing({ mode: m, fix: fixes[m]! })} className={buttonClass("secondary", "sm", "ml-1")}><Pencil size={13} aria-hidden="true" /> Make this editable visually</button>}
             </span>
           ))}
         </div>
@@ -439,9 +440,9 @@ export default function TemplateEditorDrawer({ initial, onClose, reload }: {
             <div className="flex-1 min-h-0 flex">
               <aside className="w-64 shrink-0 bg-white border-r border-slate-200 overflow-y-auto" aria-label="Fields list"><FieldsPanel groups={varGroups} onPick={insertVar} /></aside>
               <div className="flex-1 min-w-0 flex flex-col bg-slate-900">
-                <div className="px-4 py-1.5 text-2xs font-semibold text-slate-300 border-b border-slate-700 flex items-center gap-2">
+                <div className="px-4 py-1.5 text-xs font-semibold text-slate-300 border-b border-slate-700 flex items-center gap-2">
                   <Code size={13} aria-hidden="true" /> Code. Changes show in Design and Text when you go back.
-                  <button type="button" onClick={() => choose(pickView(reasons || { design: null, text: null, html: null }, readPref()))} className="ml-auto h-7 px-2.5 rounded-lg text-2xs font-semibold text-slate-100 hover:bg-white/10">Back to the page</button>
+                  <button type="button" onClick={() => choose(pickView(reasons || { design: null, text: null, html: null }, readPref()))} className="ml-auto h-7 px-2.5 rounded-lg text-xs font-semibold text-slate-100 hover:bg-white/10">Back to the page</button>
                 </div>
                 <textarea ref={codeRef} value={html} onChange={(e) => setHtml(e.target.value)} spellCheck={false} aria-label="HTML source"
                   className="flex-1 w-full bg-slate-900 text-slate-100 font-mono text-xs leading-5 p-4 outline-none resize-none" />
@@ -450,7 +451,7 @@ export default function TemplateEditorDrawer({ initial, onClose, reload }: {
           )}
           {view === "preview" && (
             <div className="relative flex-1 min-h-0 overflow-auto">
-              {sample && <div className="absolute top-3 left-1/2 -translate-x-1/2 text-2xs text-ink-tertiary bg-white/80 border border-slate-200 rounded-full px-3 py-1">Preview using {sample}</div>}
+              {sample && <div className="absolute top-3 left-1/2 -translate-x-1/2 text-xs text-ink-tertiary bg-white/80 border border-slate-200 rounded-full px-3 py-1">Preview using {sample}</div>}
               <div className="min-h-full flex justify-center py-10 px-6">
                 <div className="doc-canvas bg-paper shadow-lg text-sm text-paper-ink" style={{ width: page.w, maxWidth: "100%", minHeight: page.minH, padding: page.pad, fontFamily: `${page.font}, Arial, sans-serif`, lineHeight: 1.5 }}
                   dangerouslySetInnerHTML={{ __html: preview ? sanitizeHtml(preview) : "<p style='color:#999'>Loading preview…</p>" }} />
@@ -466,7 +467,7 @@ export default function TemplateEditorDrawer({ initial, onClose, reload }: {
         <button onClick={printDoc} className={buttonClass("secondary", "md")}><Printer size={15} aria-hidden="true" /> Print at exact size</button>
         <span className="text-xs text-ink-tertiary" role="status" data-testid="save-status">{status}{status && currentId ? " · saves by itself" : ""}</span>
         {fieldData && !showFields && view !== "html" && view !== "preview" && (
-          <span className="ml-auto text-2xs text-ink-tertiary">{fieldData.sample ? `Fields show ${fieldData.sample}. ` : "No records yet: fields show sample values. "}Turn on Show fields to see their names.</span>
+          <span className="ml-auto text-xs text-ink-tertiary">{fieldData.sample ? `Fields show ${fieldData.sample}. ` : "No records yet: fields show sample values. "}Turn on Show fields to see their names.</span>
         )}
         {err && <span className={`${fieldData ? "" : "ml-auto"} text-xs text-rose-700`} role="alert">{err}</span>}
       </div>
@@ -478,41 +479,33 @@ export default function TemplateEditorDrawer({ initial, onClose, reload }: {
       )}
 
       {fixing && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center p-6" role="dialog" aria-modal="true" aria-label="Make this editable visually">
-          <div className="absolute inset-0 bg-ink-primary/40" onClick={() => setFixing(null)} aria-hidden="true" />
-          <div className="relative w-full max-w-2xl max-h-full overflow-y-auto bg-white rounded-2xl border border-slate-200 shadow-clay-drawer p-5 space-y-3">
-            <h2 className="text-sm font-semibold text-ink-primary">Make this template editable in {MODE_NAME[fixing.mode]}</h2>
+        <Dialog z={70} size="lg" label="Make this editable visually" title={<>Make this template editable in {MODE_NAME[fixing.mode]}</>} onClose={() => setFixing(null)}
+          footer={<>
+              <button type="button" onClick={applyFix} className={buttonClass("primary", "md")}>Make editable</button>
+              <button type="button" onClick={() => setFixing(null)} className={buttonClass("secondary", "md")}>Cancel</button>
+          </>}>
             <p className="text-xs text-ink-secondary">These changes rewrite the template so the visual views can hold it. It prints the same. Nothing is saved until you confirm.</p>
             <ol className="space-y-2.5">
               {fixing.fix.changes.map((c, i) => (
                 <li key={i} className="text-xs">
                   <div className="font-semibold text-ink-primary mb-1">{i + 1}. {c.what}</div>
-                  {c.before && c.before !== c.after && <pre className="whitespace-pre-wrap break-all font-mono text-2xs rounded-lg p-2 bg-rose-50 text-rose-800 border border-rose-100" aria-label="Before">{c.before.slice(0, 400)}</pre>}
-                  <pre className="whitespace-pre-wrap break-all font-mono text-2xs rounded-lg p-2 bg-emerald-50 text-emerald-800 border border-emerald-100" aria-label="After">{c.after.slice(0, 400)}</pre>
+                  {c.before && c.before !== c.after && <pre className="whitespace-pre-wrap break-all font-mono text-xs rounded-lg p-2 bg-rose-50 text-rose-800 border border-rose-100" aria-label="Before">{c.before.slice(0, 400)}</pre>}
+                  <pre className="whitespace-pre-wrap break-all font-mono text-xs rounded-lg p-2 bg-emerald-50 text-emerald-800 border border-emerald-100" aria-label="After">{c.after.slice(0, 400)}</pre>
                 </li>
               ))}
             </ol>
-            <div className="flex gap-2 pt-1">
-              <button type="button" onClick={applyFix} className={buttonClass("primary", "md")}>Make editable</button>
-              <button type="button" onClick={() => setFixing(null)} className={buttonClass("secondary", "md")}>Cancel</button>
-            </div>
-          </div>
-        </div>
+        </Dialog>
       )}
 
       {leaving && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center p-6" role="dialog" aria-modal="true" aria-label="Unsaved changes">
-          <div className="absolute inset-0 bg-ink-primary/40" onClick={() => setLeaving(null)} aria-hidden="true" />
-          <div className="relative w-full max-w-sm bg-white rounded-2xl border border-slate-200 shadow-clay-drawer p-5 space-y-3">
-            <h2 className="text-sm font-semibold text-ink-primary">Unsaved changes</h2>
-            <p className="text-xs text-ink-secondary">{currentId ? "Your last changes haven't been saved yet." : "This template hasn't been saved yet."}</p>
-            <div className="flex flex-wrap gap-2">
+        <Dialog z={70} size="sm" title="Unsaved changes" onClose={() => setLeaving(null)}
+          footer={<>
               <button type="button" onClick={async () => { const next = leaving; if (await save(false)) { setLeaving(null); next(); } }} className={buttonClass("primary", "md")}>Save and continue</button>
               <button type="button" onClick={() => { const next = leaving; setLeaving(null); next(); }} className={buttonClass("secondary", "md")}>Don't save</button>
               <button type="button" onClick={() => setLeaving(null)} className={buttonClass("ghost", "md")}>Keep editing</button>
-            </div>
-          </div>
-        </div>
+          </>}>
+            <p className="text-xs text-ink-secondary">{currentId ? "Your last changes haven't been saved yet." : "This template hasn't been saved yet."}</p>
+        </Dialog>
       )}
     </div>
   );

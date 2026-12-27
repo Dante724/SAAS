@@ -93,7 +93,7 @@ export default function CreditNoteDrawer({ id, invoice, clientId, onClose, onCha
         unit_price: Number(l.unit_price) || 0, tax_rate: Number(l.tax_rate) || 0 })) };
   }
   function check(): string | null {
-    if (!invoiceId && !client) return "Pick the client this credit is for.";
+    if (!invoiceId && !client) return "Pick the customer this credit is for.";
     if (lines.some((l) => String(l.description).trim() && (Number(l.qty) || 0) <= 0)) return "Quantities must be above zero.";
     if (!payload().lines.length) return "Add at least one line.";
     return null;
@@ -149,7 +149,7 @@ export default function CreditNoteDrawer({ id, invoice, clientId, onClose, onCha
   return (
     <Drawer z={60} label={title} onClose={onClose}
       title={<span className="flex items-center gap-2">{title}<StatusPill status={status} label={humanize(status)} /></span>}
-      sub={invoiceId ? <>Credits invoice {cn?.invoice_number || invoice?.invoice_number}</> : "Standalone: adds credit to the client's balance"}
+      sub={invoiceId ? <>Credits invoice {cn?.invoice_number || invoice?.invoice_number}</> : "Standalone: adds credit to the customer's balance"}
       footer={<>
         {editable && can("can_issue_credit_notes") && <button onClick={issue} disabled={busy || total <= 0} className={btnPrimary}>Issue {cash(total)}</button>}
         {editable && <button onClick={() => run(saveDraft)} disabled={busy} className={btnGhost}>{busy ? "Saving…" : "Save draft"}</button>}
@@ -166,17 +166,17 @@ export default function CreditNoteDrawer({ id, invoice, clientId, onClose, onCha
       {cn?.status === "canceled" && <div role="note" className="rounded-lg bg-slate-50 border border-slate-200 text-ink-secondary text-xs px-3 py-2">Canceled {fmtDate(cn.canceled_at)}. Nothing on it counts any more.</div>}
       {!invoiceId && (
         <div>
-          <label htmlFor="cn-client" className={labelCls}>Client</label>
+          <label htmlFor="cn-client" className={labelCls}>Customer</label>
           {editable ? (
             <TeklySelect id="cn-client" value={client} onChange={(e) => setClient(e.target.value)} className={inputCls}>
-              <option value="">{clients === null ? "Loading clients…" : "Pick a client"}</option>
+              <option value="">{clients === null ? "Loading contacts…" : "Pick a customer"}</option>
               {(clients || []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
               {cn?.client_id && !(clients || []).some((c) => c.id === cn.client_id) && <option value={cn.client_id}>{cn.client_name}</option>}
             </TeklySelect>
           ) : <div className="text-sm font-semibold text-ink-primary">{cn?.client_name || "—"}</div>}
         </div>
       )}
-      {invoiceId && <div className="text-sm text-ink-secondary">Client <span className="font-semibold text-ink-primary">{cn?.client_name || invoice?.customer?.name || "Walk-in"}</span></div>}
+      {invoiceId && <div className="text-sm text-ink-secondary">Customer <span className="font-semibold text-ink-primary">{cn?.client_name || invoice?.customer?.name || "Walk-in"}</span></div>}
       <div>
         <label htmlFor="cn-reason" className={labelCls}>Reason</label>
         {editable ? <input id="cn-reason" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} placeholder="Returned part, goodwill, price correction…" className={inputCls} />

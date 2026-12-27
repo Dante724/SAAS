@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../../api/client";
 import Button from "../../components/Button";
+import Dialog from "../../components/Dialog";
 import { M } from "../../components/Shell";
 
 // P2-02: every work-order bulk action opens this preview first. The server does a dry run with the
@@ -52,11 +53,6 @@ export default function BulkPreview({ ids, req, onClose, onDone, labelOf = (id) 
     api.post<BulkPreviewResult>("/orders/bulk/preview", body).then(setP).catch((e: any) => setErr(e?.message || "Couldn't check the selected work orders."));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !busy) onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [busy, onClose]);
 
   const isArchive = req.action === "archive";
   const countOk = !p?.needs_confirm_count || typed.trim() === String(ids.length);
@@ -75,14 +71,14 @@ export default function BulkPreview({ ids, req, onClose, onDone, labelOf = (id) 
   }
 
   return (
-    <div className="fixed inset-0 z-[150] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="bulk-preview-title">
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={() => !busy && onClose()} />
-      <div className="relative bg-white rounded-2xl shadow-menu border border-slate-200 w-full max-w-md p-5 space-y-4">
-        <div className="space-y-1">
-          <h3 id="bulk-preview-title" className="text-sm font-semibold text-ink-primary">{req.title}</h3>
-          <p className="text-xs text-ink-tertiary">{plural(ids.length, "work order")} selected</p>
-        </div>
-
+    <Dialog title={req.title} sub={`${plural(ids.length, "work order")} selected`} onClose={() => { if (!busy) onClose(); }} z={150}
+      footer={<>
+          <Button variant={isArchive ? "dangerSolid" : "primary"} disabled={!!blocked} busy={busy} onClick={run} title={blocked || undefined}>
+            {p ? (isArchive ? `Archive ${plural(p.will_change, "work order")}` : `Change ${plural(p.will_change, "work order")}`) : "Change"}
+          </Button>
+          <Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button>
+          {blocked && p && <span className="text-xs text-ink-tertiary">{blocked}</span>}
+      </>}>
         {!p && !err && <p className="text-xs text-ink-tertiary" aria-live="polite">Checking the selected work orders…</p>}
         {p && (
           <div className="space-y-3">
@@ -101,7 +97,7 @@ export default function BulkPreview({ ids, req, onClose, onDone, labelOf = (id) 
                 </button>
               )}
               {showSkipped && (
-                <ul className="max-h-32 overflow-y-auto text-2xs text-ink-tertiary space-y-0.5">
+                <ul className="max-h-32 overflow-y-auto text-xs text-ink-tertiary space-y-0.5">
                   {p.skipped.map((s) => <li key={s.id} className="truncate">{labelOf(s.id)} · {s.reason}</li>)}
                 </ul>
               )}
@@ -126,18 +122,18 @@ export default function BulkPreview({ ids, req, onClose, onDone, labelOf = (id) 
             )}
 
             {isArchive && (
-              <label className="block space-y-1"><span className="text-2xs font-semibold text-ink-secondary">Reason (optional)</span>
+              <label className="block space-y-1"><span className="text-xs font-semibold text-ink-secondary">Reason (optional)</span>
                 <input value={reason} onChange={(e) => setReason(e.target.value)} className="glass-input w-full rounded-xl px-3 py-2 text-sm" placeholder="Why are they being archived?" />
               </label>
             )}
 
             {p.needs_confirm_count && (
-              <label className="block space-y-1"><span className="text-2xs font-semibold text-ink-secondary">Type {ids.length} to confirm</span>
+              <label className="block space-y-1"><span className="text-xs font-semibold text-ink-secondary">Type {ids.length} to confirm</span>
                 <input value={typed} onChange={(e) => setTyped(e.target.value)} inputMode="numeric" autoFocus className="glass-input w-full rounded-xl px-3 py-2 text-sm tabular-nums" aria-label={`Type ${ids.length} to confirm`} />
               </label>
             )}
 
-            <p className="flex items-center gap-1.5 text-2xs text-ink-tertiary">
+            <p className="flex items-center gap-1.5 text-xs text-ink-tertiary">
               <M n={p.undoable ? "undo" : "lock"} c="text-xs" />
               {p.undoable ? "You can undo this for 24 hours." : p.refund ? "This can't be undone, because it gives money back. Check the list before you go on." : "This can't be undone. Check the list before you go on."}
             </p>
@@ -145,14 +141,6 @@ export default function BulkPreview({ ids, req, onClose, onDone, labelOf = (id) 
         )}
         {err && <p role="alert" className="text-xs text-status-overdue-ink">{err}</p>}
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant={isArchive ? "dangerSolid" : "primary"} disabled={!!blocked} busy={busy} onClick={run} title={blocked || undefined}>
-            {p ? (isArchive ? `Archive ${plural(p.will_change, "work order")}` : `Change ${plural(p.will_change, "work order")}`) : "Change"}
-          </Button>
-          <Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button>
-          {blocked && p && <span className="text-2xs text-ink-tertiary">{blocked}</span>}
-        </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }

@@ -297,7 +297,7 @@ class Products(Kind):
           help="Price when used on a job (blank = sell price)"),
         F("min_stock", "Min stock", "int", synonyms=("minimum stock", "reorder level", "reorder point", "min qty"),
           help="Low-stock alert below this", example=2),
-        F("warranty_days", "Warranty (days)", "int", synonyms=("client warranty days", "warranty", "client warranty"), example=90),
+        F("warranty_days", "Warranty (days)", "int", synonyms=("client warranty days", "warranty", "client warranty", "customer warranty days", "customer warranty"), example=90),
         F("supplier_warranty_days", "Supplier warranty (days)", "int", synonyms=("supplier warranty",)),
         F("brand", "Brand", maxlen=100, synonyms=("manufacturer", "make")),
         F("description", "Description", maxlen=5000, synonyms=("notes", "details")),
@@ -678,7 +678,7 @@ class Services(Kind):
 
 
 class Clients(Kind):
-    key, sheet, noun, table = "clients", "Clients", "client", "clients"
+    key, sheet, noun, table = "clients", "Contacts", "contact", "clients"
     access = ("can_create_clients",)
     fields = [
         F("name", "Name", required=True, maxlen=200, synonyms=("full name", "client", "customer", "contact", "company", "client name"),
@@ -686,7 +686,7 @@ class Clients(Kind):
         F("client_type", "Type", "choice", choices=("Person", "Organization"), synonyms=("client type", "contact type"),
           help="Person or Organization", example="Person"),
         F("phone", "Phone", "code", maxlen=50, synonyms=("mobile", "telephone", "phone number", "cell", "tel"),
-          help="Kept as text so the leading 0 or + stays. Used to find existing clients", example="+1 555 010 0001"),
+          help="Kept as text so the leading 0 or + stays. Used to find existing contacts", example="+1 555 010 0001"),
         F("email", "Email", maxlen=200, synonyms=("e mail", "email address", "mail"), example="jane@example.com"),
         F("address", "Address", maxlen=1000, synonyms=("street", "postal address")),
         F("notes", "Notes", maxlen=5000, synonyms=("comment", "comments", "note")),
@@ -731,7 +731,7 @@ class Clients(Kind):
         if row.target is None:
             row.action = "create"
             if not rec.get("name"):
-                row.errors.append("Name is required for a new client")
+                row.errors.append("Name is required for a new contact")
             row.changes = values
         else:
             row.action = "update"
@@ -766,9 +766,9 @@ class Assets(Kind):
         F("color", "Color", maxlen=50, synonyms=("colour",)),
         F("condition", "Condition", maxlen=50, synonyms=("state", "grade")),
         F("owner_phone", "Owner phone", "code", maxlen=50, synonyms=("client phone", "customer phone", "phone"),
-          help="Phone of an existing client. Blank owner = company asset"),
+          help="Phone of an existing customer. Blank owner = company asset"),
         F("owner_email", "Owner email", maxlen=200, synonyms=("client email", "customer email", "email"),
-          help="Email of an existing client (if no phone)"),
+          help="Email of an existing customer (if no phone)"),
         F("purchase_date", "Purchase date", "date", synonyms=("bought", "purchased", "date purchased"), help="YYYY-MM-DD"),
         F("purchase_price", "Purchase price", "num", cost=True, synonyms=("cost", "price paid")),
     ]
@@ -836,11 +836,11 @@ class Assets(Kind):
         elif rec.get("owner_phone"):
             owner = ctx.data["c_phone"].get(C.digits(rec["owner_phone"]))
             if owner is None:
-                row.errors.append(f"No client with phone {rec['owner_phone']} — import clients first")
+                row.errors.append(f"No contact with phone {rec['owner_phone']} — import contacts first")
         elif rec.get("owner_email"):
             owner = ctx.data["c_email"].get(rec["owner_email"].lower())
             if owner is None:
-                row.errors.append(f"No client with email {rec['owner_email']} — import clients first")
+                row.errors.append(f"No contact with email {rec['owner_email']} — import contacts first")
         if owner is not None:
             values["client_id"], values["owner_type"] = owner.id, "client"
         if row.target is None:
@@ -1076,6 +1076,12 @@ async def run(db, current, kind_key: str, headers: list, rows: list, mapping: di
     # undone. A re-commit of an identical (kind, headers, rows, mapping) while the earlier batch is
     # still inside the undo window is refused; the preview only warns.
     content_hash = _content_hash(kind_key, headers, rows, mapping)
+    if commit:
+        # The check below only sees imports that have committed. A retry sent while the first is
+        # still running passed it and imported everything again: the same file's commits now take
+        # turns, so the second sees the first's batch. Held to the end of this transaction, so a
+        # failed (rolled back) import leaves nothing that blocks running the file again.
+        await _lock_identical(db, org.id, kind_key, content_hash)
     earlier = await _recent_identical_batch(db, org.id, kind_key, content_hash)
     if earlier is not None:
         msg = _already_imported(earlier)     # before any rollback expires the batch's columns
@@ -1137,6 +1143,16 @@ def _content_hash(kind_key: str, headers: list, rows: list, mapping: dict) -> st
     as the client sent them."""
     blob = json.dumps([kind_key, headers, rows, mapping], sort_keys=True, default=str, ensure_ascii=False)
     return hashlib.sha256(blob.encode()).hexdigest()
+
+
+async def _lock_identical(db, org_id: str, kind_key: str, content_hash: str) -> None:
+    """Postgres: a transaction-scoped advisory lock on (shop, list, file content). SQLite has one
+    writer at a time already."""
+    if db.get_bind().dialect.name != "postgresql":
+        return
+    from sqlalchemy import text
+    await db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
+                     {"k": f"import:{org_id}:{kind_key}:{content_hash}"})
 
 
 async def _recent_identical_batch(db, org_id: str, kind_key: str, content_hash: str) -> Optional[ImportBatch]:

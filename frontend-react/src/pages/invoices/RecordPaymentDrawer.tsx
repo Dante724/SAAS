@@ -13,7 +13,7 @@ const METHODS: { key: string; label: string; option: PaymentOption | "" }[] = [
   { key: "cash", label: "Cash", option: "cash" },
   { key: "card", label: "Card", option: "card" },
   { key: "transfer", label: "Bank transfer", option: "cashless" },
-  { key: "balance", label: "Client balance", option: "" },
+  { key: "balance", label: "Customer balance", option: "" },
 ];
 
 export default function RecordPaymentDrawer({ invoice, onClose, onPaid }: { invoice: InvoiceDetail; onClose: () => void; onPaid: () => void }) {
@@ -50,7 +50,7 @@ export default function RecordPaymentDrawer({ invoice, onClose, onPaid }: { invo
 
   const problem =
     amt <= 0 ? "Enter an amount above zero."
-    : over && method === "balance" ? "A payment from client balance can't be more than the balance due."
+    : over && method === "balance" ? "A payment from customer balance can't be more than the balance due."
     : over && !overpay ? "Choose what to do with the difference."
     // Money that changes hands lands in a cashbox (the server refuses it otherwise); with none
     // for this method yet, the picker below offers to set one up.
@@ -102,7 +102,7 @@ export default function RecordPaymentDrawer({ invoice, onClose, onPaid }: { invo
       </div>
       {method !== "balance" && (
         <div>
-          <label htmlFor="pay-account" className={labelCls}>Account</label>
+          <label htmlFor="pay-account" className={labelCls}>Cashbox</label>
           {accounts === null ? <div className="text-xs text-ink-tertiary">Loading accounts…</div>
             : <AccountPicker id="pay-account" accounts={accounts} paymentOption={option} locationId={invoice.location_id}
                 value={accountId} onChange={setAccountId} onCreated={(a) => setAccounts((l) => [...(l || []), a])} selectClassName={inputCls} />}
@@ -119,15 +119,15 @@ export default function RecordPaymentDrawer({ invoice, onClose, onPaid }: { invo
           <label className={`flex items-start gap-2 text-xs ${!hasClient || method === "balance" ? "opacity-50" : ""}`}>
             <input type="radio" name="overpay" checked={overpay === "keep_balance"} disabled={!hasClient || method === "balance"}
               onChange={() => setOverpay("keep_balance")} className="mt-0.5 accent-primary" />
-            <span><span className="font-semibold text-ink-primary">Keep as client balance</span>
-              <span className="block text-ink-tertiary">{hasClient ? `${cash(excess)} stays on the client's account to use next time.` : "This invoice has no client to hold the credit."}</span></span>
+            <span><span className="font-semibold text-ink-primary">Keep as customer balance</span>
+              <span className="block text-ink-tertiary">{hasClient ? `${cash(excess)} stays on the customer's account to use next time.` : "This invoice has no customer to hold the credit."}</span></span>
           </label>
-          <label className={`flex items-start gap-2 text-xs ${!canRefund ? "opacity-50" : ""}`}>
-            <input type="radio" name="overpay" checked={overpay === "refund"} disabled={!canRefund}
+          {canRefund && <label className="flex items-start gap-2 text-xs">
+            <input type="radio" name="overpay" checked={overpay === "refund"}
               onChange={() => setOverpay("refund")} className="mt-0.5 accent-primary" />
             <span><span className="font-semibold text-ink-primary">Refund the difference</span>
-              <span className="block text-ink-tertiary">{canRefund ? `Hand ${cash(excess)} back now. It's recorded as a refund from the same account.` : "Your role can't create refunds."}</span></span>
-          </label>
+              <span className="block text-ink-tertiary">{`Hand ${cash(excess)} back now. It's recorded as a refund from the same account.`}</span></span>
+          </label>}
         </fieldset>
       )}
       <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-1.5 text-sm">

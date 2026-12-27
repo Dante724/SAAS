@@ -96,6 +96,15 @@ class RoleIn(BaseModel):
     payroll_visibility_days: Optional[int] = None
 
 
+@router.get("/photos")
+async def team_photos(db: AsyncSession = Depends(get_db),
+                      current: Employee = Depends(get_current_employee)):
+    """ph01: {employee_id: small square photo as a data URL} for this shop, for the person circles.
+    Everyone signed in to the shop sees teammates' faces, as in Orderry; another shop never does."""
+    from backend.services import team_photos as tp
+    return await tp.shop_photos(db, current.org_id)
+
+
 @router.get("/employees")
 async def list_employees(
     db: AsyncSession = Depends(get_db),
@@ -443,7 +452,7 @@ async def update_employee(
     for k, v in payload.items():
         setattr(emp, k, v)
     if changes.get("active", {}).get("to") is False:
-        await _forget_devices(db, emp)
+        await _end_sessions(db, emp, current)
         from backend.services.apikeys import flag_creator_keys
         await flag_creator_keys(db, emp, actor_id=current.id, why="switched off")
     await audit.record(db, org_id=current.org_id, actor_id=current.id, action="employee.update",
@@ -616,17 +625,27 @@ async def create_invite(data: InviteIn, db: AsyncSession = Depends(get_db),
     await db.commit()
     from backend.models import Organisation
     from backend.routers.auth import _link
+    from backend.services import notifications
     from backend.services.notifications import send_direct_email
     org = (await db.execute(select(Organisation).where(
         Organisation.id == current.org_id))).scalar_one_or_none()
     org_name = _shop_name(org)
     url = _link(f"/accept-invite?token={raw}")
-    await send_direct_email(
+    sent = await send_direct_email(
         email, "You're invited to join your team on Tekly",
         f"{(current.name or '')[:SHOP_NAME_IN_EMAIL_MAX]} invited you to join {org_name} on Tekly.\n\n"
         f"Set your password and get started:\n\n{url}\n\n"
         f"This invitation expires in 7 days.")
-    return {"ok": True, "invite_id": inv.id}
+    emailed = (sent or {}).get("status") == "sent"
+    out = {"ok": True, "invite_id": inv.id, "emailed": emailed}
+    if not emailed:
+        # QA 12-13 bug 20: with no email provider the invite went nowhere and nobody was told.
+        # The inviter (can_manage_employees, checked above) gets the link once, to pass on
+        # themselves; it is never stored or listed, so re-inviting issues a fresh one.
+        out["invite_url"] = url
+        # Why it wasn't emailed, so the screen blames a missing email service only when it is one.
+        out["reason"] = "send_failed" if notifications.email_provider_configured() else "no_provider"
+    return out
 
 
 @router.delete("/invites/{invite_id}")
@@ -710,12 +729,11 @@ async def delete_role(
     return {"ok": True}
 
 
-async def _forget_devices(db: AsyncSession, emp: Employee) -> None:
-    """CLI-02: someone who has left gets no more job pushes (order numbers, statuses and the
-    customer's complaint) on their own phone. Their browser subscribes again if they are ever
-    reactivated and sign in."""
-    from backend.services.sessions import forget_push
-    await forget_push(db, emp)
+async def _end_sessions(db: AsyncSession, emp: Employee, current: Employee) -> None:
+    """Switched off: every device is signed out and its tokens stop for good (pushes go too), so
+    switching the person back on later means signing in again, never the old sessions."""
+    from backend.services.sessions import sign_out_everywhere
+    await sign_out_everywhere(db, emp, actor_id=current.id, reason="deactivated")
 
 
 @router.delete("/employees/{emp_id}")
@@ -730,7 +748,7 @@ async def deactivate_employee(
         raise HTTPException(404, "Employee not found")
     await _assert_can_manage(db, current, emp)
     emp.active = False
-    await _forget_devices(db, emp)
+    await _end_sessions(db, emp, current)
     from backend.services.apikeys import flag_creator_keys
     await flag_creator_keys(db, emp, actor_id=current.id, why="switched off")
     await audit.record(db, org_id=current.org_id, actor_id=current.id, action="employee.deactivate",
@@ -901,8 +919,12 @@ async def get_company(
         "clock_wo_enabled": org.clock_wo_enabled if org.clock_wo_enabled is not None else True,
         "clock_attendance_enabled": org.clock_attendance_enabled if org.clock_attendance_enabled is not None else True,
         "clock_labour_billing": bool(getattr(org, "clock_labour_billing", False)),
+        "part_arrived_alerts": org.part_arrived_alerts,
         "require_mfa": bool(getattr(org, "require_mfa", False)),
         "max_sessions_per_login": getattr(org, "max_sessions_per_login", None),
+        # Settings › Finance › Invoices reads these back (QA 12-13 bug 16: they looked unsaved).
+        "auto_draft_invoice_on_close": bool(getattr(org, "auto_draft_invoice_on_close", False)),
+        "default_invoice_display": getattr(org, "default_invoice_display", None) or "detailed",
     }
     if not admin:
         for k in ("account_id", "company_note", "payment_provider", "require_mfa", "max_sessions_per_login"):
@@ -945,6 +967,7 @@ class CompanyIn(BaseModel):
     clock_wo_enabled: Optional[bool] = None            # build 144x: WO/job/task timer master switch
     clock_attendance_enabled: Optional[bool] = None    # build 144x: shop attendance master switch
     clock_labour_billing: Optional[bool] = None        # build 144y: bill labour from tracked time
+    part_arrived_alerts: Optional[bool] = None          # P3-05: "Part arrived" alerts on/off
     require_mfa: Optional[bool] = None                  # build 144cd: org-wide mandatory 2FA
     max_sessions_per_login: Optional[int] = None        # devices one login may use at once (null = no limit)
     oe_show_scheduled: Optional[bool] = None            # 144dr: show scheduled date on the track page
@@ -1037,6 +1060,11 @@ async def update_company(
         raise problem(422, f"{payload['currency']} isn't the symbol for {org.currency_code}.",
                       "currency contradicts currency_code", field="currency")
     old_tz = org.timezone
+    if payload.get("part_arrived_alerts", True) is None:
+        payload.pop("part_arrived_alerts")       # an empty value changes nothing (the column is NOT NULL)
+    if payload.get("part_arrived_alerts") is False and org.part_arrived_alerts:
+        from backend.services import part_arrivals
+        await part_arrivals.clear_all(db, org.id, current.id)
     for k, v in payload.items():
         setattr(org, k, v)
     # Launch B6: locations that followed the company clock (or never had one) follow the change;

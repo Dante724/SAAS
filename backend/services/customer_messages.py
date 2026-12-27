@@ -144,7 +144,7 @@ async def send_to_customer(db: AsyncSession, *, org_id: str, client: Optional[Cl
             db.add(NotificationLog(org_id=org_id, scope="client", channel=ch, trigger_event=trigger_event,
                                    order_id=order_id, client_id=client.id, recipient=recipient,
                                    subject=subject, body=body, status="skipped",
-                                   error="No consent" if recipient else f"Client has no {ch} on file"))
+                                   error="No consent" if recipient else f"Customer has no {ch} on file"))
         return {"status": status, "channel": ch,
                 "message": delivery_message(status, ch, saved=saved, error=error, client=client)}
 

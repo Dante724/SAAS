@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { money } from "../orders/types";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
 import { M } from "../../components/Shell";
@@ -16,11 +17,10 @@ const inp = "glass-input w-full rounded-xl px-3 py-2 text-sm text-ink-primary";
 const addBtn = buttonClass("primary", "md");
 
 // `actions` sit under the title on the left, main action first.
-function Card({ icon, title, hint, actions, children }: { icon: string; title: string; hint?: string; actions?: ReactNode; children?: ReactNode }) {
+function Card({ title, hint, actions, children }: { title: string; hint?: string; actions?: ReactNode; children?: ReactNode }) {
   return (
     <section className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card">
-      <div className="flex items-start gap-3 px-5 pt-4 pb-3">
-        <span className="w-9 h-9 rounded-xl bg-primary/10 text-primary grid place-items-center flex-shrink-0"><M n={icon} c="text-lg" /></span>
+      <div className="px-5 pt-4 pb-3">
         <div className="min-w-0">
           <h3 className="text-sm font-semibold text-ink-primary">{title}</h3>{hint && <p className="text-xs text-ink-tertiary">{hint}</p>}
           {actions && <div className="mt-3 flex flex-wrap items-center gap-2">{actions}</div>}
@@ -103,35 +103,38 @@ export function PricingPage({ types, currency, onAdd, onEdit, onDelete, tiers }:
   );
 
   return (
-    <div className="max-w-3xl space-y-5 pb-20">
+    <div className="space-y-5">
       <div>
         <h2 className="text-base font-semibold text-ink-primary">Pricing</h2>
         <p className="text-xs text-ink-tertiary">How parts are priced from their cost, and the guardrails that stop a job from losing money.</p>
       </div>
       {msg && <div className={`text-xs ${msg === "Saved" ? "text-emerald-700" : "text-rose-600"}`}>{msg}</div>}
 
-      <Card icon="sell" title="Price levels" hint="Each level adds a markup on cost. Use them for retail, trade, insurance customers…"
+      <Card title="Price levels" hint="Each level adds a markup on cost. Use them for retail, trade, insurance customers…"
         actions={<button onClick={onAdd} className={addBtn}><M n="add" c="text-sm" />Add level</button>}>
         {types == null ? <div className="text-xs text-ink-tertiary">Loading…</div> : list.length === 0 ? (
           <div className="rounded-xl border border-dashed border-slate-300 p-5 text-center text-xs text-ink-tertiary">No price levels yet. Parts sell at the price you set on each one.</div>
         ) : (
-          <div className="grid sm:grid-cols-2 gap-2.5">
+          // Price levels are rows in one list, not boxes inside the card (design audit 22 Dec 2026).
+          <div className="rounded-xl border border-slate-200 divide-y divide-slate-100">
             {list.map((t) => {
               const mk = Number(t.markup_pct ?? t.percent ?? t.value) || 0;
               return (
-                <div key={t.id} {...clickable(() => onEdit(t))} className="group relative rounded-xl border border-slate-200 p-3.5 cursor-pointer hover:border-slate-300 hover:bg-slate-50/60">
-                  <div className="flex items-center gap-2">
+                <div key={t.id} {...clickable(() => onEdit(t))} className="group relative flex flex-wrap items-center gap-x-4 gap-y-1 px-3.5 py-3 cursor-pointer hover:bg-slate-50/60">
+                  <div className="flex items-center gap-2 min-w-0">
                     <span className="text-sm font-medium text-ink-primary truncate">{t.name}</span>
-                    {t.is_default && <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded-md bg-primary/10 text-primary">Default</span>}
-                    <button aria-label={`Delete ${t.name}`} onClick={(e) => { e.stopPropagation(); onDelete(t); }}
-                      className="ml-auto w-6 h-6 rounded-md grid place-items-center text-ink-tertiary hover:bg-rose-50 hover:text-rose-600 opacity-0 group-hover:opacity-100 focus:opacity-100"><M n="close" c="text-sm" /></button>
+                    {t.is_default && <span className="text-xs font-semibold px-1.5 py-0.5 rounded-md bg-primary/10 text-primary">Default</span>}
                   </div>
-                  <div className="text-xl font-semibold text-ink-primary mt-1">+{mk}%</div>
-                  <div className="text-[11px] text-ink-tertiary">{cur}100 cost sells for {cur}{(100 * (1 + mk / 100)).toFixed(2)} · {pct(mk).toFixed(0)}% margin</div>
+                  <div className="text-xs text-ink-tertiary">{money(100, cur)} cost sells for {money(100 * (1 + mk / 100), cur)} · {pct(mk).toFixed(0)}% margin</div>
+                  <div className="ml-auto flex items-center gap-2">
+                    <span className="text-sm font-semibold text-ink-primary tabular-nums">+{mk}%</span>
+                    <button aria-label={`Delete ${t.name}`} onClick={(e) => { e.stopPropagation(); onDelete(t); }}
+                      className="w-6 h-6 rounded-md grid place-items-center text-ink-tertiary hover:bg-rose-50 hover:text-rose-600 opacity-0 group-hover:opacity-100 focus:opacity-100"><M n="close" c="text-sm" /></button>
+                  </div>
                   {(t.location_scope && t.location_scope !== "all") || t.starts_at || t.ends_at ? (
-                    <div className="flex gap-1 mt-2">
-                      {t.location_scope && t.location_scope !== "all" && <span className="text-[11px] px-1.5 py-0.5 rounded-md bg-slate-100 text-ink-secondary">Some locations</span>}
-                      {(t.starts_at || t.ends_at) && <span className="text-[11px] px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-700">Limited dates</span>}
+                    <div className="flex gap-1 basis-full">
+                      {t.location_scope && t.location_scope !== "all" && <span className="text-xs px-1.5 py-0.5 rounded-md bg-slate-100 text-ink-secondary">Some locations</span>}
+                      {(t.starts_at || t.ends_at) && <span className="text-xs px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-700">Limited dates</span>}
                     </div>
                   ) : null}
                 </div>
@@ -142,7 +145,7 @@ export function PricingPage({ types, currency, onAdd, onEdit, onDelete, tiers }:
       </Card>
 
       {list.length > 0 && (
-        <Card icon="percent" title="Try a price" hint="See what a part sells for at each level, and whether it clears your margin floor.">
+        <Card title="Try a price" hint="See what a part sells for at each level, and whether it clears your margin floor.">
           <div className="flex items-center gap-2 mb-3">
             <span className="text-xs text-ink-secondary">Part costs</span>
             <span className="relative"><span className="absolute left-3 top-2 text-sm text-ink-tertiary">{cur}</span>
@@ -155,7 +158,7 @@ export function PricingPage({ types, currency, onAdd, onEdit, onDelete, tiers }:
               return (
                 <div key={t.id} className="flex items-center gap-3 px-3 py-2 text-sm">
                   <span className="text-ink-secondary flex-1 truncate">{t.name}</span>
-                  <span className="font-semibold text-ink-primary">{cur}{(c * (1 + mk / 100)).toFixed(2)}</span>
+                  <span className="font-semibold text-ink-primary">{money(c * (1 + mk / 100), cur)}</span>
                   <span className={`w-24 text-right text-xs ${low ? "text-rose-600 font-semibold" : "text-ink-tertiary"}`}>{m.toFixed(0)}% margin{low ? " ⚠" : ""}</span>
                 </div>
               );
@@ -165,7 +168,7 @@ export function PricingPage({ types, currency, onAdd, onEdit, onDelete, tiers }:
       )}
 
       {d && (<>
-        <Card icon="description" title="Which price each document uses" hint="Picked automatically when you add a part. Staff can still change it on the line.">
+        <Card title="Which price each document uses" hint="Picked automatically when you add a part. Staff can still change it on the line.">
           <div className="grid sm:grid-cols-3 gap-3">
             {docPick("price_type_tickets_id", "Work orders")}
             {docPick("price_type_sales_id", "Counter sales")}
@@ -173,7 +176,7 @@ export function PricingPage({ types, currency, onAdd, onEdit, onDelete, tiers }:
           </div>
         </Card>
 
-        <Card icon="verified_user" title="Protect your margin" hint="Stop discounts and low prices from turning a job into a loss.">
+        <Card title="Protect your margin" hint="Stop discounts and low prices from turning a job into a loss.">
           <div className="space-y-4">
             <div>
               <div className="text-sm font-medium text-ink-primary mb-1.5">When a line's margin is below the floor</div>
@@ -199,7 +202,6 @@ export function PricingPage({ types, currency, onAdd, onEdit, onDelete, tiers }:
       {list.length > 0 && (
         <div className="rounded-2xl border border-slate-200/90 bg-white">
           <button onClick={() => setShowTiers((v) => !v)} aria-expanded={showTiers} className="w-full flex items-center gap-3 px-5 py-4 text-left">
-            <span className="w-9 h-9 rounded-xl bg-slate-100 text-ink-secondary grid place-items-center"><M n="trending_down" c="text-lg" /></span>
             <span><span className="block text-sm text-ink-primary">Quantity breaks</span><span className="block text-xs text-ink-tertiary">Lower the markup when someone buys more. Optional.</span></span>
             <M n={showTiers ? "expand_less" : "expand_more"} c="ml-auto text-base text-ink-tertiary" />
           </button>
@@ -245,9 +247,8 @@ export function InventoryPage({ warehouses, currency, onAdd, onEdit, onDelete }:
   const parts = list.filter((w) => w.kind !== "asset"); const items = list.filter((w) => w.kind === "asset");
   const place = (w: any) => (
     <div key={w.id} {...clickable(() => onEdit(w))} className={`group flex items-center gap-3 px-3 py-2.5 rounded-xl cursor-pointer hover:bg-slate-50 ${w.active === false ? "opacity-50" : ""}`}>
-      <span className={`w-9 h-9 rounded-xl grid place-items-center flex-shrink-0 ${w.kind === "asset" ? "bg-violet-50 text-violet-700" : "bg-amber-50 text-amber-700"}`}><M n={w.kind === "asset" ? "devices" : "inventory_2"} c="text-lg" /></span>
       <span className="min-w-0"><span className="block text-sm text-ink-primary truncate">{w.name}</span>
-        <span className="block text-[11px] text-ink-tertiary">{w.scope === "company" ? "Shared by all locations" : "One location"}{w.active === false ? " · Not in use" : ""}</span></span>
+        <span className="block text-xs text-ink-tertiary">{w.scope === "company" ? "Shared by all locations" : "One location"}{w.active === false ? " · Not in use" : ""}</span></span>
       <button aria-label={`Delete ${w.name}`} onClick={(e) => { e.stopPropagation(); onDelete(w); }}
         className="ml-auto w-7 h-7 rounded-lg grid place-items-center text-ink-tertiary hover:bg-rose-50 hover:text-rose-600 opacity-0 group-hover:opacity-100 focus:opacity-100"><M n="close" c="text-base" /></button>
       <M n="chevron_right" c="text-base text-ink-tertiary" />
@@ -255,23 +256,23 @@ export function InventoryPage({ warehouses, currency, onAdd, onEdit, onDelete }:
   );
 
   return (
-    <div className="max-w-3xl space-y-5 pb-20">
+    <div className="space-y-5">
       <div>
         <h2 className="text-base font-semibold text-ink-primary">Inventory</h2>
         <p className="text-xs text-ink-tertiary">Where parts and customers' items are kept, and how stock is tracked.</p>
       </div>
       {msg && <div className={`text-xs ${msg === "Saved" ? "text-emerald-700" : "text-rose-600"}`}>{msg}</div>}
 
-      <Card icon="warehouse" title="Where things are kept" hint="Parts you sell, and the customers' items you're repairing, each have their own places."
+      <Card title="Where things are kept" hint="Parts you sell, and the customers' items you're repairing, each have their own places."
         actions={<button onClick={onAdd} className={addBtn}><M n="add" c="text-sm" />Add place</button>}>
         {warehouses == null ? <div className="text-xs text-ink-tertiary">Loading…</div> : (
           <div className="grid md:grid-cols-2 gap-4">
             <div>
-              <div className="text-[11px] font-semibold text-ink-tertiary mb-1 px-1">Parts and stock</div>
+              <div className="text-xs font-semibold text-ink-tertiary mb-1 px-1">Parts and stock</div>
               {parts.length ? parts.map((w) => place(w)) : <div className="px-3 py-2 text-xs text-ink-tertiary">None yet</div>}
             </div>
             <div>
-              <div className="text-[11px] font-semibold text-ink-tertiary mb-1 px-1">Customers' items</div>
+              <div className="text-xs font-semibold text-ink-tertiary mb-1 px-1">Customers' items</div>
               {items.length ? items.map((w) => place(w)) : <div className="px-3 py-2 text-xs text-ink-tertiary">None yet</div>}
             </div>
           </div>
@@ -279,7 +280,7 @@ export function InventoryPage({ warehouses, currency, onAdd, onEdit, onDelete }:
       </Card>
 
       {c && (<>
-        <Card icon="inventory_2" title="Tracking stock">
+        <Card title="Tracking stock">
           {sw("enable_bins", "Shelf and bin locations", "Record exactly where each part sits.")}
           {sw("enable_reservations", "Hold parts for a job", "A part added to a job is set aside so it isn't sold.")}
           {c.enable_reservations && (
@@ -300,7 +301,7 @@ export function InventoryPage({ warehouses, currency, onAdd, onEdit, onDelete }:
                   <button key={v} type="button" onClick={() => set("po_to_job", v)} aria-pressed={on}
                     className={`text-left rounded-xl border p-3 transition-colors ${on ? "border-primary bg-primary/5 ring-2 ring-primary/15" : "border-slate-200 hover:border-slate-300"}`}>
                     <span className="flex items-center gap-2 text-xs font-semibold text-ink-primary"><M n={icon} c={`text-sm ${on ? "text-primary" : "text-ink-tertiary"}`} />{l}</span>
-                    <span className="block text-[11px] text-ink-tertiary mt-0.5">{hint}</span>
+                    <span className="block text-xs text-ink-tertiary mt-0.5">{hint}</span>
                   </button>
                 );
               })}
@@ -308,7 +309,7 @@ export function InventoryPage({ warehouses, currency, onAdd, onEdit, onDelete }:
           </div>
         </Card>
 
-        <Card icon="qr_code_2" title="Product codes" hint="How products are identified and how new codes are made. Codes you already have are never changed.">
+        <Card title="Product codes" hint="How products are identified and how new codes are made. Codes you already have are never changed.">
           <div className="space-y-4">
             <div>
               <div className="text-sm font-medium text-ink-primary mb-1.5">Each product is unique by</div>
@@ -341,7 +342,7 @@ export function InventoryPage({ warehouses, currency, onAdd, onEdit, onDelete }:
           </div>
         </Card>
 
-        <Card icon="devices" title="Customers' items" hint="Defaults when an item is checked in without these details.">
+        <Card title="Customers' items" hint="Defaults when an item is checked in without these details.">
           <div className="grid sm:grid-cols-2 gap-3">
             <Field label="Default item type"><input value={c.default_vehicle_type || "Car"} onChange={(e) => set("default_vehicle_type", e.target.value)} className={inp} /></Field>
             <Field label="Serial number pattern" hint="For items checked in without a serial. {T} = first letters of the item type.">
@@ -349,7 +350,7 @@ export function InventoryPage({ warehouses, currency, onAdd, onEdit, onDelete }:
           </div>
         </Card>
 
-        <Card icon="shopping_cart" title="Purchasing">
+        <Card title="Purchasing">
           <Field label="Purchase orders over this need approval" hint="0 = no approval needed">
             <div className="relative max-w-[200px]"><span className="absolute left-3 top-2.5 text-sm text-ink-tertiary">{currency || "$"}</span>
               <input type="number" min={0} value={c.po_approval_threshold ?? 0} onChange={(e) => set("po_approval_threshold", Number(e.target.value))} className={`${inp} pl-8`} /></div>

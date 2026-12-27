@@ -113,7 +113,8 @@ async def location_comparison(
     earned = await money_rules.earned_jobs_query(db, org, start, end, cols=(Order.location_id, func.count()))
     closed = dict((await db.execute(earned.group_by(Order.location_id))).all())
 
-    by_loc = await money_rules.net_sales_by_location(db, org, start, end)   # PERF-11: one pass
+    jobs: dict = {}
+    by_loc = await money_rules.net_sales_by_location(db, org, start, end, jobs=jobs)   # PERF-11: one pass
     rows = []
     for lid in {*locs, *created, *closed}:
         rev = by_loc.get(lid, 0.0) if lid else 0.0
@@ -126,7 +127,9 @@ async def location_comparison(
             "close_rate": min(100.0, round(n_closed / n_created * 100, 1)) if n_created else 0,
             "revenue": q2(rev),
         })
-    rest = q2((await money_rules.net_sales(db, org, start, end))["revenue"] - sum(r["revenue"] for r in rows))
+    # the same jobs' figures as the rows above, not worked out a second time
+    rest = q2((await money_rules.net_sales(db, org, start, end, earned=jobs))["revenue"]
+              - sum(r["revenue"] for r in rows))
     if rest:
         rows.append({"location_id": None, "location": "Not tied to a location", "orders_created": 0,
                      "orders_closed": 0, "close_rate": 0, "revenue": rest})
@@ -209,7 +212,7 @@ async def fleet_detail(
         Client.id == client_id, Client.org_id == current.org_id))).scalar_one_or_none()
     if not cl:
         from fastapi import HTTPException
-        raise HTTPException(404, "Client not found")
+        raise HTTPException(404, "Contact not found")
     terminal = await _terminal_keys(db, current.org_id)
     devices = (await db.execute(select(Device).where(Device.client_id == client_id))).scalars().all()
 
@@ -261,8 +264,10 @@ async def business_insights(
     created = (await db.execute(select(func.count()).select_from(Order).where(
         Order.org_id == current.org_id, Order.is_estimate == False, Order.archived == False,  # noqa: E712
         Order.created_at >= start))).scalar() or 0
-    earned = await money_rules.earned_jobs_query(db, current.org_id, start, end)
-    closed = list((await db.execute(earned)).scalars().all())
+    # the three columns read below (whole Order rows cost ~10x as much to load)
+    earned = await money_rules.earned_jobs_query(db, current.org_id, start, end,
+                                                 cols=(Order.id, Order.closed_at, Order.created_at))
+    closed = list((await db.execute(earned)).all())
     revenue = (await money_rules.net_sales(db, current.org_id, start, end))["revenue"]
     figs = await money_rules.job_figures(db, earned.with_only_columns(Order.id))
     jobs_revenue = sum(f["revenue"] for f in figs.values())
@@ -326,7 +331,7 @@ async def fleet_statement(
         Client.id == client_id, Client.org_id == current.org_id))).scalar_one_or_none()
     if not cl:
         from fastapi import HTTPException
-        raise HTTPException(404, "Client not found")
+        raise HTTPException(404, "Contact not found")
     start, _end, tz = await _shop_window(db, current.org_id, days)
     terminal = await _terminal_keys(db, current.org_id)
     devices = {d.id: d for d in (await db.execute(select(Device).where(

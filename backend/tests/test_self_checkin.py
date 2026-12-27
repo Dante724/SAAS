@@ -354,7 +354,10 @@ async def test_poster_and_points_need_settings_permission(client, tenant):
     html = await client.get(f"/api/checkins/points/{s['point']['id']}/poster", headers=tenant)
     assert html.status_code == 200 and "<svg" in html.json()["html"] and "Check in here" in html.json()["html"]
     role = (await client.post("/api/settings/rbac/roles", json={
-        "name": "Counter", "permissions": {"can_manage_settings": False}}, headers=tenant)).json()["id"]
+        # a counter clerk works the queue ("Create work orders"); re-check 24 Dec 2026: a role with no
+        # right to inquiries or jobs no longer sees the walk-ins (test_perm_data_leaks)
+        "name": "Counter", "permissions": {"can_manage_settings": False, "can_create_tickets": True}},
+        headers=tenant)).json()["id"]
     email = f"ctr-{uuid.uuid4().hex[:8]}@t.dev"
     await client.post("/api/staff/employees", json={"name": "Clerk", "email": email, "password": "pw-test-12345",
                                                     "role_id": role}, headers=tenant)

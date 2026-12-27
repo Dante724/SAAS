@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
 import { M } from "../../components/Shell";
+import Drawer from "../../components/Drawer";
 import EmptyState from "../../components/EmptyState";
 import Switch from "../../components/Switch";
 import { api } from "../../api/client";
@@ -69,7 +70,7 @@ export function TeamPage({ team, roles, invites, rules, catalog, payLabel, onEdi
     : tab === "roles" ? { label: "New role", icon: "add", on: onNewRole } : { label: "New rule", icon: "add", on: onNewRule };
 
   return (
-    <div className="max-w-3xl space-y-4">
+    <div className="space-y-4">
       <div>
         <h2 className="text-base font-semibold text-ink-primary">Your team</h2>
         <p className="text-xs text-ink-tertiary">Who works here, what they can do, and how commission is paid.</p>
@@ -114,7 +115,7 @@ export function TeamPage({ team, roles, invites, rules, catalog, payLabel, onEdi
                     <span className="block text-sm text-ink-primary truncate">{i.name || i.email}</span>
                     <span className="block text-xs text-ink-tertiary truncate">{i.name ? `${i.email} · ` : ""}{roleName(i.role_id) || "No role yet"}</span>
                   </span>
-                  <span className={`ml-auto text-[11px] font-semibold px-2 py-0.5 rounded-full ${i.expired ? "bg-rose-50 text-rose-600" : "bg-amber-50 text-amber-700"}`}>{i.expired ? "Invite expired" : "Invited"}</span>
+                  <span className={`ml-auto text-xs font-semibold px-2 py-0.5 rounded-full ${i.expired ? "bg-rose-50 text-rose-600" : "bg-amber-50 text-amber-700"}`}>{i.expired ? "Invite expired" : "Invited"}</span>
                   <button onClick={() => cancelInvite(i)} aria-label={`Cancel invite for ${i.email}`} className="w-7 h-7 rounded-lg grid place-items-center text-ink-tertiary hover:bg-rose-50 hover:text-rose-600 opacity-0 group-hover:opacity-100 focus:opacity-100"><M n="close" c="text-base" /></button>
                 </div>
               ))}
@@ -126,16 +127,16 @@ export function TeamPage({ team, roles, invites, rules, catalog, payLabel, onEdi
           {team && shown.length === 0 && <div className="p-6 text-center text-xs text-ink-tertiary">{ql ? `No one matches "${q}".` : "No one here yet. Invite your first teammate."}</div>}
           {shown.map((p) => (
             <div key={p.id} {...clickable(() => onEditPerson(p))} className={`flex items-center gap-3 px-3 py-2.5 rounded-xl cursor-pointer hover:bg-slate-50 ${p.active === false ? "opacity-60" : ""}`}>
-              <Avatar name={p.name} />
+              <Avatar name={p.name} personId={p.id} />
               <span className="min-w-0">
                 <span className="block text-sm font-medium text-ink-primary truncate">{p.name}</span>
                 <span className="block text-xs text-ink-tertiary truncate">{[p.position, p.email].filter(Boolean).join(" · ")}</span>
               </span>
               <span className="ml-auto flex items-center gap-2 flex-shrink-0">
                 {roleName(p.role_id)
-                  ? <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-ink-secondary inline-block first-letter:uppercase">{roleName(p.role_id)}</span>
-                  : <span className="text-[11px] px-2 py-0.5 rounded-full border border-dashed border-slate-300 text-ink-tertiary">No role</span>}
-                {p.active === false && <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-rose-50 text-rose-600">Blocked</span>}
+                  ? <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-ink-secondary inline-block first-letter:uppercase">{roleName(p.role_id)}</span>
+                  : <span className="text-xs px-2 py-0.5 rounded-full border border-dashed border-slate-300 text-ink-tertiary">No role</span>}
+                {p.active === false && <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-rose-50 text-rose-600">Blocked</span>}
                 <M n="chevron_right" c="text-base text-ink-tertiary" />
               </span>
             </div>
@@ -154,7 +155,6 @@ export function TeamPage({ team, roles, invites, rules, catalog, payLabel, onEdi
             return (
               <button key={r.id} onClick={() => onEditRole(r)} className="text-left bg-white rounded-2xl border border-slate-200/90 shadow-clay-card p-4 hover:border-slate-300 transition-colors">
                 <div className="flex items-center gap-2">
-                  <span className="w-9 h-9 rounded-xl bg-primary/10 text-primary grid place-items-center"><M n="badge" c="text-lg" /></span>
                   <span className="min-w-0">
                     <span className="block text-sm font-semibold text-ink-primary truncate">{r.name}</span>
                     <span className="block text-xs text-ink-tertiary">{allowedN == null ? "" : denied === 0 ? "Can do everything" : `Can do ${allowedN} of ${totalPerms} things`}</span>
@@ -162,11 +162,11 @@ export function TeamPage({ team, roles, invites, rules, catalog, payLabel, onEdi
                 </div>
                 {totalPerms > 0 && <div className="mt-3 h-1.5 rounded-full bg-slate-100 overflow-hidden"><div className="h-full rounded-full bg-primary" style={{ width: `${Math.round(((allowedN ?? 0) / totalPerms) * 100)}%` }} /></div>}
                 <div className="flex flex-wrap gap-1 mt-3 min-h-[22px]">
-                  {limits.length ? limits.map((l) => <span key={l} className="text-[11px] px-2 py-0.5 rounded-md bg-amber-50 text-amber-700">{l}</span>)
+                  {limits.length ? limits.map((l) => <span key={l} className="text-xs px-2 py-0.5 rounded-md bg-amber-50 text-amber-700">{l}</span>)
                     : <span className="text-xs text-ink-tertiary">Sees all records</span>}
                 </div>
                 <div className="flex items-center gap-2 mt-3 pt-3 border-t border-slate-100">
-                  <span className="flex -space-x-1.5">{members.slice(0, 4).map((m) => <span key={m.id} className="ring-2 ring-white rounded-full"><Avatar name={m.name} size={24} /></span>)}</span>
+                  <span className="flex -space-x-1.5">{members.slice(0, 4).map((m) => <span key={m.id} className="ring-2 ring-white rounded-full"><Avatar name={m.name} personId={m.id} size={24} /></span>)}</span>
                   <span className="text-xs text-ink-tertiary">{members.length ? `${members.length} ${members.length === 1 ? "person" : "people"}` : "No one has this role"}</span>
                 </div>
               </button>
@@ -192,7 +192,6 @@ export function TeamPage({ team, roles, invites, rules, catalog, payLabel, onEdi
             const l = payLabel(r);
             return (
               <div key={r.id} {...clickable(() => onEditRule(r))} className="flex items-center gap-3 px-3 py-3 rounded-xl cursor-pointer hover:bg-slate-50">
-                <span className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-700 grid place-items-center flex-shrink-0"><M n="payments" c="text-lg" /></span>
                 <span className="min-w-0">
                   <span className="block text-sm font-medium text-ink-primary truncate">{r.name}</span>
                   <span className="block text-xs text-ink-tertiary truncate">{l.event} · {who ? who.name : "Everyone it applies to"}</span>
@@ -232,7 +231,7 @@ export function TaskCommissionCard({ onFlash }: { onFlash: (m: string) => void }
       .then((r) => { setMode(r?.task_commission_mode || "split"); setAllowed(Array.isArray(r?.task_commission_modes) && r.task_commission_modes.length ? r.task_commission_modes : null); setState("ready"); })
       .catch((e: any) => setState(e?.status === 404 ? "missing" : e?.status === 403 ? "forbidden" : "error"));
   }
-  useEffect(() => { load(); }, []);
+  useEffect(() => { if (mayEdit) load(); }, [mayEdit]);
   async function save(next: string) {
     const prev = mode;
     setMode(next); setSaving(true);
@@ -240,22 +239,21 @@ export function TaskCommissionCard({ onFlash }: { onFlash: (m: string) => void }
     catch (e: any) { setMode(prev); onFlash(e?.status === 403 ? "Only people who manage payroll can change this" : "Couldn't save. Try again."); }
     finally { setSaving(false); }
   }
-  const off = state !== "ready" || saving || !mayEdit;
-  const forbidden = state === "forbidden" || !mayEdit;
-  const reason = state === "missing" ? "Coming soon."
-    : forbidden ? "Only people who manage payroll can change this."
+  // Like Orderry: a role without payroll rights doesn't see this card at all.
+  if (!mayEdit || state === "forbidden") return null;
+  const off = state !== "ready" || saving;
+  const reason = state === "missing" ? "This setting isn't available for your shop."
     : state === "error" ? "Couldn't load this setting."
     : undefined;
   const hint = TASK_COMMISSION_MODES.find(([v]) => v === (mode || "split"))?.[2];
   return (
     <section aria-labelledby="task-commission-h" className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card p-4 flex flex-col sm:flex-row sm:items-center gap-3">
-      <span className="w-9 h-9 rounded-xl bg-primary/10 text-primary grid place-items-center flex-shrink-0"><M n="group" c="text-lg" /></span>
       <div className="min-w-0 flex-1">
         <h3 id="task-commission-h" className="text-sm font-semibold text-ink-primary">When a task has several people</h3>
         <p className="text-xs text-ink-tertiary">How commission on a task is paid when more than one person is on it. {state === "ready" && hint} Changes apply to tasks closed from now on.</p>
         {/* The reason is on screen (not a hover tooltip), so it reads on a phone too. */}
         {reason && <p id="task-commission-why" className="mt-1 text-xs font-medium text-ink-secondary">{reason}</p>}
-        {state === "error" && !forbidden && <button onClick={load} className={buttonClass("link", "sm", "mt-1")}>Try again</button>}
+        {state === "error" && <button onClick={load} className={buttonClass("link", "sm", "mt-1")}>Try again</button>}
       </div>
       <span className="sm:w-64 flex-shrink-0">
         <TeklySelect value={mode || "split"} onChange={(e) => save(e.target.value)} disabled={off} aria-label="When a task has several people" aria-describedby={reason ? "task-commission-why" : undefined}
@@ -323,10 +321,6 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
   useEffect(() => { api.get<any>("/staff/locations").then((r) => setLocations(r.items || r || [])).catch(() => setLocations([])); }, []);
   useEffect(() => { api.get<any>("/staff/employees").then((r) => setPeople((r.items || r || []).map((e: any) => ({ id: e.id, name: e.name })))).catch(() => setPeople([])); }, []);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKey); return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
 
   // Saved roles are allow-lists on the server: a code they don't list is off, so show it off
   // (otherwise a permission added later looks granted here while the API refuses it).
@@ -391,9 +385,8 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
     catch (e: any) { setErr(e?.message || "Couldn't delete the role"); setBusy(false); }
   }
 
-  const Row = ({ icon, title, hint, children }: { icon: string; title: string; hint?: string; children: React.ReactNode }) => (
+  const Row = ({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) => (
     <div className="flex items-start gap-3 py-3.5 border-t border-slate-100 first:border-0">
-      <span className="w-8 h-8 rounded-lg bg-slate-100 text-ink-secondary grid place-items-center flex-shrink-0"><M n={icon} c="text-base" /></span>
       <div className="flex-1 min-w-0">
         <div className="text-sm text-ink-primary">{title}</div>
         {hint && <div className="text-xs text-ink-tertiary mb-2">{hint}</div>}
@@ -403,13 +396,10 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
   );
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 bg-ink-primary/30" aria-hidden="true" onClick={onClose} />
-      <div role="dialog" aria-label={isNew ? "New role" : `Edit ${name}`} className="relative w-[560px] max-w-full bg-white h-full shadow-clay-drawer flex flex-col border-l border-slate-200/90 animate-[slideIn_.28s_cubic-bezier(.16,1,.3,1)]">
-        <style>{`@keyframes slideIn{from{transform:translateX(100%)}to{transform:translateX(0)}}`}</style>
+    <Drawer size="md" flush label={isNew ? "New role" : `Edit ${name}`} onClose={onClose}
+      header={
         <div className="px-5 pt-5 pb-3">
           <div className="flex items-center gap-3">
-            <span className="w-9 h-9 rounded-xl bg-primary/10 text-primary grid place-items-center flex-shrink-0"><M n="badge" c="text-lg" /></span>
             <div className="flex-1 min-w-0">
               <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Role name, like Front desk" autoFocus={isNew} aria-label="Role name"
                 className="w-full text-lg font-semibold text-ink-primary bg-transparent outline-none placeholder:text-ink-tertiary placeholder:font-normal border-b border-transparent focus:border-slate-200 py-0.5" />
@@ -424,8 +414,15 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
             ))}
           </div>
         </div>
-
-        <div className="flex-1 overflow-y-auto px-5 pb-5 space-y-3">
+      }
+      footer={<>
+          <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : isNew ? "Create role" : "Save"}</button>
+          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
+          {!isNew && (members > 0
+            ? <span className="ml-auto text-xs text-ink-tertiary">{members} {members === 1 ? "person has" : "people have"} this role</span>
+            : <button onClick={remove} disabled={busy} className="ml-auto px-3 py-2 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50">Delete role</button>)}
+      </>}>
+        <div className="px-5 pb-5 space-y-3">
           {err && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
 
           {tab === "can" && (<>
@@ -468,7 +465,7 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
                     <button type="button" onClick={() => setOpen((o) => ({ ...o, [group]: !isOpen }))} aria-expanded={isOpen} className="flex items-center gap-2 min-w-0 flex-1 text-left">
                       <M n={isOpen ? "expand_more" : "chevron_right"} c="text-base text-ink-tertiary" />
                       <span className="text-sm text-ink-primary capitalize truncate">{group.replace(/_/g, " ")}</span>
-                      {items > 0 && <span className={`text-[11px] px-1.5 py-0.5 rounded-md ${onCount === 0 ? "bg-slate-100 text-ink-tertiary" : allOn ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>{allOn ? "All" : onCount === 0 ? "None" : `${onCount} of ${items}`}</span>}
+                      {items > 0 && <span className={`text-xs px-1.5 py-0.5 rounded-md ${onCount === 0 ? "bg-slate-100 text-ink-tertiary" : allOn ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>{allOn ? "All" : onCount === 0 ? "None" : `${onCount} of ${items}`}</span>}
                     </button>
                     {live.length > 0 && <Switch size="sm" on={allOn} onChange={() => grantAll(live, !allOn)} label={`${allOn ? "Turn off" : "Turn on"} all ${group.replace(/_/g, " ")}`} />}
                   </div>
@@ -478,13 +475,13 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
                         <div key={k}>
                           <div role="group" aria-label={levels[k].label} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pl-11 pr-4 py-2.5 border-t border-slate-100 first:border-0">
                             <span className="text-xs flex-1 min-w-[160px] text-ink-primary">{levels[k].label}
-                              {LEVEL_HINT[k] && <span className="block text-2xs text-ink-tertiary">{LEVEL_HINT[k]}</span>}</span>
+                              {LEVEL_HINT[k] && <span className="block text-xs text-ink-tertiary">{LEVEL_HINT[k]}</span>}</span>
                             <Choice value={levelOf(k)} set={(v) => setLevel(k, v)} options={LEVEL_CHOICES} />
                           </div>
                           {k === "sale_discount" && limKeys.includes("max_discount_pct") && (
                             <div className="flex items-center gap-3 pl-11 pr-4 py-2.5 border-t border-slate-100">
                               <span className="text-xs flex-1 text-ink-primary">{limits.max_discount_pct.label}
-                                <span className="block text-2xs text-ink-tertiary">{levelOf(k) === "no" ? "Not used while discounts are No." : "Over this, a manager enters their PIN. Empty: the shop's default."}</span></span>
+                                <span className="block text-xs text-ink-tertiary">{levelOf(k) === "no" ? "Not used while discounts are No." : "Over this, a manager enters their PIN. Empty: the shop's default."}</span></span>
                               <div className="flex items-center gap-1.5">
                                 <input type="number" min={0} max={100} step={1} inputMode="decimal" value={maxPct} onChange={(e) => setMaxPct(e.target.value)}
                                   placeholder="Shop default" aria-label={limits.max_discount_pct.label} disabled={levelOf(k) === "no"}
@@ -510,13 +507,13 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
 
           {tab === "sees" && (
             <div>
-              <Row icon="assignment_late" title="Work orders">
+              <Row title="Work orders">
                 <Choice value={orderScope} set={setOrderScope} options={[["all", "All jobs"], ["own", "Only jobs assigned to them"]]} />
               </Row>
-              <Row icon="contacts" title="Customers">
-                <Choice value={contactScope} set={setContactScope} options={[["all", "All customers"], ["own", "Only their own"]]} />
+              <Row title="Contacts">
+                <Choice value={contactScope} set={setContactScope} options={[["all", "All contacts"], ["own", "Only their own"]]} />
               </Row>
-              <Row icon="storefront" title="Locations" hint={locations.length < 2 ? "You have one location, so this only matters once you add another." : undefined}>
+              <Row title="Locations" hint={locations.length < 2 ? "You have one location, so this only matters once you add another." : undefined}>
                 <Choice value={locScope === "all" ? "all" : "some"} set={(v) => setLocScope(v === "all" ? "all" : "selected")} options={[["all", "All locations"], ["some", "Only some"]]} />
                 {locScope !== "all" && (
                   <div className="flex flex-wrap gap-1.5 mt-2">
@@ -529,7 +526,7 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
                   </div>
                 )}
               </Row>
-              <Row icon="group" title="Whose pay" hint="Whose pay they can see. Their own pay is set below.">
+              <Row title="Whose pay" hint="Whose pay they can see. Their own pay is set below.">
                 <Choice value={payrollScope} set={setPayrollScope} options={[["all", "Everyone"], ["own", "Only themselves"], ["selected", "Only some people"]]} />
                 {payrollScope === "selected" && (
                   <div className="flex flex-wrap gap-1.5 mt-2" role="group" aria-label="People whose pay they can see">
@@ -537,20 +534,20 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
                     {people.map((p) => { const on = payrollIds.includes(p.id); return (
                       <button key={p.id} type="button" onClick={() => setPayrollIds((s) => (on ? s.filter((x) => x !== p.id) : [...s, p.id]))} aria-pressed={on}
                         className={`inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-full text-xs border ${on ? "bg-white border-primary/40 text-ink-primary shadow-sm" : "border-dashed border-slate-300 text-ink-tertiary"}`}>
-                        <span aria-hidden="true" className="contents"><Avatar name={p.name} size={16} /></span>{p.name}{on && <M n="check" c="text-xs text-primary -mr-0.5" />}
+                        <span aria-hidden="true" className="contents"><Avatar name={p.name} personId={p.id} size={16} /></span>{p.name}{on && <M n="check" c="text-xs text-primary -mr-0.5" />}
                       </button>
                     ); })}
                   </div>
                 )}
               </Row>
-              <Row icon="payments" title="Pay history" hint="How far back they can see payroll. Leave empty for all of it.">
+              <Row title="Pay history" hint="How far back they can see payroll. Leave empty for all of it.">
                 <div className="flex items-center gap-2">
                   <input type="number" min={0} value={payrollDays} onChange={(e) => setPayrollDays(e.target.value)} placeholder="All" aria-label="Days of pay history"
                     className="w-24 bg-white border border-slate-200 rounded-xl px-3 py-2 text-sm outline-none focus:border-primary" />
                   <span className="text-xs text-ink-secondary">days</span>
                 </div>
               </Row>
-              <Row icon="visibility_off" title="Hidden statuses" hint="Jobs in these statuses don't appear for this role.">
+              <Row title="Hidden statuses" hint="Jobs in these statuses don't appear for this role.">
                 {statuses.length === 0 ? <EmptyState size="inline" title="No statuses yet." /> : (
                   <div className="flex flex-wrap gap-1.5">
                     {statuses.map((s) => { const on = hiddenStatuses.includes(s.key); return (
@@ -567,13 +564,13 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
 
           {tab === "home" && (
             <div>
-              <Row icon="dashboard" title="Opens on" hint="Where someone with this role lands when they open the app.">
+              <Row title="Opens on" hint="Where someone with this role lands when they open the app.">
                 <TeklySelect value={homeRoute} onChange={(e) => setHomeRoute(e.target.value)} aria-label="Landing page"
                   className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-sm outline-none focus:border-primary">
                   {LANDING_PAGES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
                 </TeklySelect>
               </Row>
-              <Row icon="notifications" title="Alerts on Home" hint="Pick what shows up. Pick none to show everything.">
+              <Row title="Alerts on Home" hint="Pick what shows up. Pick none to show everything.">
                 <div className="flex flex-wrap gap-1.5">
                   {FEED_SIGNALS.map(([key, label]) => { const on = feedSources.includes(key); return (
                     <button key={key} type="button" onClick={() => setFeedSources((s) => (on ? s.filter((k) => k !== key) : [...s, key]))} aria-pressed={on}
@@ -586,16 +583,7 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
             </div>
           )}
         </div>
-
-        <div className="px-5 py-4 border-t border-slate-100 flex items-center gap-2">
-          <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : isNew ? "Create role" : "Save"}</button>
-          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
-          {!isNew && (members > 0
-            ? <span className="ml-auto text-xs text-ink-tertiary">{members} {members === 1 ? "person has" : "people have"} this role</span>
-            : <button onClick={remove} disabled={busy} className="ml-auto px-3 py-2 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50">Delete role</button>)}
-        </div>
-      </div>
-    </div>
+    </Drawer>
   );
 }
 

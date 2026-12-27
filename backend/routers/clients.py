@@ -13,6 +13,7 @@ from backend.db.database import get_db
 from backend.models import Client, Device, Employee
 from backend.services.auth import assert_perm, get_current_employee, require_perm, record_scope
 from backend.core import paging as _paging
+from backend.services.currency import group_amount
 from backend.services.money import q2
 from backend.services.owned import get_owned_or_404
 from backend.core.spreadsheet import MAX_IMPORT_ROWS, safe_row
@@ -75,7 +76,32 @@ class DeviceIn(BaseModel):
 _DEVICE_LIGHT = (defer(Device.image_data), defer(Device.passcode_enc))
 
 
-def _ser_client(c: Client, supplier=None, order_count=None) -> dict:
+# "View the client info": without it a contact shows its name and what a job needs (devices,
+# job count, the watch-out note), not how to reach the customer, their money, notes or IDs.
+CLIENT_INFO_PERM = "can_view_client_info"
+HIDDEN_WITHOUT_INFO = (
+    "phone", "email", "address", "addr_street", "addr_city", "addr_region", "addr_postcode",
+    "addr_country", "birthday", "notes", "tax_id", "reg_no", "billing_address", "balance",
+    "discount_card", "disc_services_mode", "disc_services_value", "disc_services_price_type_id",
+    "disc_materials_mode", "disc_materials_value", "disc_materials_price_type_id", "custom_data",
+)
+
+
+def _hide_client_info(row: dict) -> dict:
+    for k in HIDDEN_WITHOUT_INFO:
+        row[k] = None
+    if row.get("supplier"):
+        row["supplier"] = {**row["supplier"], "balance": None}
+    row["client_info_hidden"] = True
+    return row
+
+
+def _ser_client(c: Client, supplier=None, order_count=None, *, show_info: bool = True) -> dict:
+    row = _ser_client_full(c, supplier, order_count)
+    return row if show_info else _hide_client_info(row)
+
+
+def _ser_client_full(c: Client, supplier=None, order_count=None) -> dict:
     return {
         # Build 144am — supplier role facet: the mirrored PO-facing Supplier row (lead
         # time, PO currency, what we owe). None when this contact isn't a supplier. Lets
@@ -85,12 +111,16 @@ def _ser_client(c: Client, supplier=None, order_count=None) -> dict:
                       "balance": float(supplier.balance or 0)} if supplier else None),
         "id": c.id, "name": c.name, "client_type": c.client_type, "phone": c.phone, "email": c.email,
         "address": c.address, "source": c.source, "birthday": c.birthday,
+        "marketing": {"source": c.source or None, "campaign": c.campaign, "medium": c.medium},   # P3-06
+        "created_from": c.created_from,   # call, appointment, a chat or inquiry channel
         "addr_street": c.addr_street, "addr_city": c.addr_city, "addr_region": c.addr_region,
         "addr_postcode": c.addr_postcode, "addr_country": c.addr_country, "loyalty_tier": c.loyalty_tier,
         "balance": c.balance, "blacklisted": c.blacklisted, "notes": c.notes,
         "watch_out": getattr(c, "watch_out", None),
         "is_supplier": c.is_supplier, "manager_id": c.manager_id, "payer_id": c.payer_id,
         "currency_code": c.currency_code,
+        "tax_id": c.tax_id, "reg_no": c.reg_no, "billing_address": c.billing_address,
+        "client_info_hidden": False,
         "discount_card": c.discount_card,
         "disc_services_mode": c.disc_services_mode, "disc_services_value": c.disc_services_value,
         "disc_services_price_type_id": c.disc_services_price_type_id,
@@ -171,7 +201,10 @@ async def list_clients(
     ids = [c.id for c in clients]
     counts = dict((await db.execute(select(Order.client_id, func.count()).where(
         Order.client_id.in_(ids)).group_by(Order.client_id))).all()) if ids else {}
-    return {"total": total, "items": [_ser_client(c, order_count=counts.get(c.id, 0)) for c in clients],
+    from backend.services.auth import has_perm
+    show = await has_perm(db, current, CLIENT_INFO_PERM)
+    return {"total": total, "items": [_ser_client(c, order_count=counts.get(c.id, 0), show_info=show)
+                                      for c in clients],
             "skip": skip, "limit": limit}
 
 async def _guard_duplicates(db: AsyncSession, org, client_type: Optional[str], *, phone=None,
@@ -273,7 +306,7 @@ async def _create_client(data: ClientIn, db: AsyncSession, current: Employee):
 @router.get("/duplicates")
 async def duplicate_phones(
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm(CLIENT_INFO_PERM)),   # lists phone numbers
 ):
     """C: surface clients sharing a phone so staff can merge them. Phone is the
     universal match key; duplicates silently break notifications and call history.
@@ -415,7 +448,7 @@ async def get_client(
     )
     client = result.scalar_one_or_none()
     if not client:
-        raise HTTPException(404, "Client not found")
+        raise HTTPException(404, "Contact not found")
     from backend.services import scoping
     if not await scoping.can_view_client(db, current, client):
         raise HTTPException(403, "You can only open contacts you manage")
@@ -426,7 +459,9 @@ async def get_client(
     # counted, not every order the client ever had loaded as full rows (PERF-04)
     n_orders = (await db.execute(select(func.count()).select_from(Order).where(
         Order.client_id == client.id, Order.org_id == current.org_id))).scalar_one()
-    return _ser_client(client, supplier=mirror, order_count=n_orders)
+    from backend.services.auth import has_perm
+    return _ser_client(client, supplier=mirror, order_count=n_orders,
+                       show_info=await has_perm(db, current, CLIENT_INFO_PERM))
 
 @router.post("/{client_id}/portal-link")
 async def issue_portal_link(
@@ -448,8 +483,11 @@ async def issue_portal_link(
         select(Client).where(Client.id == client_id, Client.org_id == current.org_id)
     )).scalar_one_or_none()
     if not client:
-        raise HTTPException(404, "Client not found")
+        raise HTTPException(404, "Contact not found")
     raw = await portal_links.issue(db, client, replace=replace)
+    from backend.services import audit
+    await audit.record(db, org_id=current.org_id, actor_id=current.id, action="client.portal_link_issue",
+                       entity_type="client", entity_id=client.id, diff={"replace": replace})   # never the token
     await db.commit()
     # `token` mirrors the track link's field name; `portal_token` stays for existing callers.
     return {"portal_token": raw, "token": raw, "portal_url": f"/portal/{raw}",
@@ -468,7 +506,7 @@ async def revoke_portal_links(
         select(Client).where(Client.id == client_id, Client.org_id == current.org_id)
     )).scalar_one_or_none()
     if not client:
-        raise HTTPException(404, "Client not found")
+        raise HTTPException(404, "Contact not found")
     await portal_links.revoke_all(db, client.id)
     await db.commit()
     return {"ok": True}
@@ -488,6 +526,14 @@ async def _guard_standing_discount(db, current: Employee, client: Optional[Clien
         await assert_perm(db, current, "can_discount_no_approval")   # PR C1: the "Yes" level
 
 
+def _required_name(value: Optional[str]) -> str:
+    """A contact always has a name: saved trimmed, never blank."""
+    name = (value or "").strip()
+    if not name:
+        raise HTTPException(422, "Enter the customer's name")
+    return name
+
+
 @router.put("/{client_id}")
 async def update_client(
     client_id: str, data: ClientIn,
@@ -497,16 +543,28 @@ async def update_client(
     result = await db.execute(select(Client).where(Client.id == client_id, Client.org_id == current.org_id))
     client = result.scalar_one_or_none()
     if not client:
-        raise HTTPException(404, "Client not found")
+        raise HTTPException(404, "Contact not found")
+    from backend.services.auth import has_perm
+    if not await has_perm(db, current, CLIENT_INFO_PERM):
+        # The form showed these blank: what comes back is not an edit, so the stored values stay.
+        kept = {k: getattr(client, k) for k in HIDDEN_WITHOUT_INFO
+                if k in ClientIn.model_fields and k != "custom_data"}
+        kept.update({k: float(v) for k, v in kept.items() if k.endswith("_value") and v is not None})
+        data = data.model_copy(update=kept)
+        data.custom_data = None
+        data.model_fields_set.difference_update(HIDDEN_WITHOUT_INFO)
+    data.name = _required_name(data.name)
     await _guard_edit(db, current, client, phone=data.phone, email=data.email, client_type=data.client_type)
     await _guard_standing_discount(db, current, client, data.model_dump())
     if "address" in data.model_fields_set and not any(k in data.model_fields_set for k in _addr.PARTS):
         _addr.typed_line(client, data.address)
+    if "source" in data.model_fields_set:
+        await _set_source(db, current, client, data.source)
     for k, v in data.model_dump().items():
         if v is None and k in ("custom_data", "consent_phone", "consent_email"):
             continue  # don't wipe values / null NOT-NULL consent on a partial update
-        if k == "custom_data" or k in _addr.PARTS:
-            continue  # handled below (rule resolver / address parts only when sent)
+        if k == "custom_data" or k == "source" or k in _addr.PARTS:
+            continue  # handled below (rule resolver / address parts only when sent) / above (source)
         setattr(client, k, v)
     _addr.apply(client, {k: getattr(data, k) for k in _addr.PARTS if k in data.model_fields_set})
     if data.custom_data is not None:
@@ -565,13 +623,24 @@ async def patch_client(
     client = (await db.execute(select(Client).where(
         Client.id == client_id, Client.org_id == current.org_id))).scalar_one_or_none()
     if not client:
-        raise HTTPException(404, "Client not found")
+        raise HTTPException(404, "Contact not found")
     fields = data.model_dump(exclude_unset=True)
+    if "name" in fields:
+        fields["name"] = _required_name(fields["name"])
+    hidden = sorted(set(fields) & set(HIDDEN_WITHOUT_INFO))
+    if hidden:
+        from backend.services.auth import has_perm
+        if not await has_perm(db, current, CLIENT_INFO_PERM):
+            from backend.services.owned import problem
+            raise problem(403, "Your role can't see this customer's details, so it can't change them.",
+                          "Needs the \"View the contact info\" right", fields=hidden)
     await _guard_edit(db, current, client, phone=fields.get("phone", client.phone),
                       email=fields.get("email", client.email),
                       client_type=fields.get("client_type") or client.client_type)
     await _guard_standing_discount(db, current, client, fields)
     cd = fields.pop("custom_data", None)
+    if "source" in fields:
+        await _set_source(db, current, client, fields.pop("source"))
     addr = {k: fields.pop(k) for k in _addr.PARTS if k in fields}
     if "address" in fields and not addr:
         _addr.typed_line(client, fields["address"])
@@ -586,6 +655,29 @@ async def patch_client(
     await _sync_supplier(db, current.org_id, client)
     await db.commit()
     return {"ok": True}
+
+
+async def _set_source(db: AsyncSession, current: Employee, client: Client, value: Optional[str]) -> None:
+    """The lead source picked on the client form (P3-06, D21). The first one is simply recorded;
+    changing a recorded one is a correction: "Create tickets" right, logged with before and after."""
+    from backend.services import marketing_source as mk
+    new = (value or "").strip() or None
+    if new:
+        # "google search " is the list's "Google search": store the list entry, so the Marketing
+        # report counts one source, not two spellings of it. A source not on the list stays as typed.
+        new = mk._match(new, await mk.list_values(db, current.org_id, "lead_source")) or new
+    old = (client.source or "").strip() or None
+    if new == old:
+        return
+    if old and new and mk._norm(new) == mk._norm(old):
+        # the same source in another spelling (an older "yelp " vs the list's "Yelp"): an ordinary
+        # save, not a correction, so it needs no extra right, keeps the campaign and logs nothing.
+        return
+    if not old:
+        client.source = new
+        return
+    # a campaign belongs to its source, so a new source starts without one
+    await mk.correct(db, current, client, "client", {"source": new})
 
 
 async def _sync_supplier(db: AsyncSession, org_id: str, client: Client) -> None:
@@ -632,7 +724,7 @@ async def delete_client(
     # caller's scope answers exactly as one that doesn't exist.
     from backend.services import scoping
     if not client or not scoping.client_visible(await scoping.scope_for(db, current), client):
-        raise HTTPException(404, "Client not found")
+        raise HTTPException(404, "Contact not found")
     # 144aw: a contact with any history (orders, invoices, payments, devices, ledger, …) must not
     # be hard-deleted — doing so would orphan or cascade financial history and, under enforced FKs,
     # crash with an IntegrityError. Discover every table that references clients.id from the mapper
@@ -735,7 +827,7 @@ async def add_device(
 ):
     result = await db.execute(select(Client).where(Client.id == client_id, Client.org_id == current.org_id))
     if not result.scalar_one_or_none():
-        raise HTTPException(404, "Client not found")
+        raise HTTPException(404, "Contact not found")
     from backend.models import Organisation
     from backend.services import industry as _ind
     org = (await db.execute(select(Organisation).where(Organisation.id == current.org_id))).scalar_one_or_none()
@@ -785,7 +877,7 @@ async def client_purchases(
     client = (await db.execute(select(Client).where(
         Client.id == client_id, Client.org_id == current.org_id))).scalar_one_or_none()
     if not client:
-        raise HTTPException(404, "Client not found")
+        raise HTTPException(404, "Contact not found")
 
     from backend.models import Order, Sale, SaleLine
     from backend.services import scoping
@@ -833,6 +925,13 @@ async def client_purchases(
 
     items.sort(key=lambda x: x["date"], reverse=True)
     total_spent = q2(sum(i["total"] or 0 for i in items))
+    from backend.services.auth import has_perm
+    if not await has_perm(db, current, "can_view_item_prices"):
+        # Re-check 24 Dec 2026: what was bought, not what it cost (as the job's own lines)
+        for i in items:
+            i.pop("unit_price", None)
+            i.pop("total", None)
+        total_spent = None
     dates = [i["date"] for i in items]
     return {
         "items": items,
@@ -933,6 +1032,22 @@ class MergeClientsIn(BaseModel):
 
 
 _MERGE_FILL_FIELDS = ("phone", "email", "address", "notes", "discount_card", "source", "manager_id")
+# P3-06: a source's campaign and medium travel with it, never on their own (services/marketing_source)
+_MERGE_MARKETING = ("campaign", "medium")
+_MERGE_FIELDS = _MERGE_FILL_FIELDS + _MERGE_MARKETING
+
+
+def _merge_fills(current: dict, source: dict) -> dict:
+    """What one merged contact fills in on the kept one: only its empty fields."""
+    out = {f: source.get(f) for f in _MERGE_FILL_FIELDS if not current.get(f) and source.get(f)}
+    have, theirs = (current.get("source") or "").strip().lower(), (source.get("source") or "").strip().lower()
+    if theirs and have in ("", theirs):          # takes their source, or already has the same one
+        out.update({f: source.get(f) for f in _MERGE_MARKETING if not current.get(f) and source.get(f)})
+    return out
+
+
+def _merge_values(c) -> dict:
+    return {f: getattr(c, f, None) for f in _MERGE_FIELDS}
 
 
 async def _resolve_merge(db, org_id: str, data: MergeClientsIn):
@@ -1047,12 +1162,11 @@ async def merge_clients_preview(
         moved["other records"] = other
 
     # Simulate the fill loop (first source with a value wins, target's own value is never overwritten).
-    fills, working = [], {f: getattr(target, f, None) for f in _MERGE_FILL_FIELDS}
+    fills, working = [], _merge_values(target)
     for s in sources:
-        for f in _MERGE_FILL_FIELDS:
-            if not working[f] and getattr(s, f, None):
-                working[f] = getattr(s, f)
-                fills.append({"field": f, "value": getattr(s, f), "from": s.name})
+        got = _merge_fills(working, _merge_values(s))
+        working.update(got)
+        fills += [{"field": f, "value": v, "from": s.name} for f, v in got.items()]
 
     src_balance = sum(float(s.balance or 0) for s in sources)
     return {
@@ -1082,7 +1196,7 @@ async def merge_clients(
     source_ids = {s.id for s in sources}
 
     # What the target looked like before, so undo can put it back.
-    target_before = {f: getattr(target, f, None) for f in _MERGE_FILL_FIELDS}
+    target_before = _merge_values(target)
     target_before["balance"] = float(target.balance or 0)
 
     fk_targets = _client_fk_targets()
@@ -1093,9 +1207,8 @@ async def merge_clients(
     snapshots = []
     for s in sources:
         snapshots.append(_snapshot_client(s))
-        for field in _MERGE_FILL_FIELDS:
-            if not getattr(target, field, None) and getattr(s, field, None):
-                setattr(target, field, getattr(s, field))
+        for field, value in _merge_fills(_merge_values(target), _merge_values(s)).items():
+            setattr(target, field, value)
         target.balance = (target.balance or 0) + (s.balance or 0)
 
         for model, attr in fk_targets:
@@ -1172,12 +1285,12 @@ async def undo_merge(
         restored_balance = sum(float(s.get("balance") or 0) for s in (log.source_snapshots or []))
         target.balance = (target.balance or 0) - restored_balance
         # Recompute what the merge filled (same first-source-wins logic) to know the merged value.
-        working = {f: before.get(f) for f in _MERGE_FILL_FIELDS}
+        working = dict(before)
         for snap in (log.source_snapshots or []):
-            for f in _MERGE_FILL_FIELDS:
-                if not working.get(f) and snap.get(f):
-                    working[f] = snap.get(f)
-        for f in _MERGE_FILL_FIELDS:
+            working.update(_merge_fills(working, snap))
+        for f in _MERGE_FIELDS:
+            if f not in before:
+                continue          # a merge logged before campaign and medium were carried: it never filled them
             orig, merged_val = before.get(f), working.get(f)
             if merged_val != orig and getattr(target, f, None) == merged_val:
                 setattr(target, f, orig)
@@ -1220,6 +1333,8 @@ async def _export_rows(db: AsyncSession, current: Employee, ids: Optional[list])
 
     from backend.services import scoping
     from backend.services.whole_export import logged_export
+    # A client export is client details too (as in the asset export's owner columns).
+    await assert_perm(db, current, CLIENT_INFO_PERM)
     role = await scoping.role_for(db, current)
     q = select(Client).where(Client.org_id == current.org_id).order_by(Client.name)
     if ids is not None:
@@ -1235,7 +1350,7 @@ async def _export_rows(db: AsyncSession, current: Employee, ids: Optional[list])
                              c.source or "", c.balance or 0, c.notes or ""]))
     # F17: every client export is logged and tells the owner (the selection and the whole list)
     await logged_export(db, current, action="client.export", entity_type="client",
-                        what="selected clients" if ids is not None else "clients",
+                        what="selected contacts" if ids is not None else "contacts",
                         counts={"clients": len(rows)})
     return StreamingResponse(
         iter([buf.getvalue()]), media_type="text/csv",
@@ -1247,7 +1362,7 @@ async def _export_rows(db: AsyncSession, current: Employee, ids: Optional[list])
 async def client_calls(
     client_id: str,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm(CLIENT_INFO_PERM)),   # the customer's numbers
 ):
     from backend.models import Call
     await get_owned_or_404(db, Client, client_id, current.org_id, "client")
@@ -1287,7 +1402,7 @@ async def client_feedback(
 async def client_balance(
     client_id: str,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm(CLIENT_INFO_PERM)),   # hidden on the contact too
 ):
     from backend.models import ClientLedgerEntry
     c = (await db.execute(select(Client).where(
@@ -1306,6 +1421,9 @@ async def client_balance(
             "entries": [{"id": e.id, "entry_type": e.entry_type, "amount": float(e.amount),
                          "note": e.note, "ref_type": e.ref_type, "ref_id": e.ref_id,
                          "created_at": e.created_at.isoformat()} for e in rows]}
+
+
+_KIND_WORDS = {"advance": "advance payment", "payout": "payout", "adjustment": "balance adjustment"}
 
 
 class BalanceMoveIn(BaseModel):
@@ -1364,7 +1482,7 @@ async def _move_balance(client_id: str, data: BalanceMoveIn, db: AsyncSession, c
         delta = amt if data.kind == "advance" else -amt   # advance → + into account; payout → −
         await post_transaction(db, current.org_id, data.account_id,
                                "income" if data.kind == "advance" else "expense", delta,
-                               comment=f"Client {data.kind}", ref_type="client", ref_id=client_id,
+                               comment=f"Customer {data.kind}", ref_type="client", ref_id=client_id,
                                employee_id=current.id)
     # Atomic UPDATE like post_contact_ledger (and after the cashbox, keeping the Account → Client
     # lock order): `c.balance = c.balance + signed` lost concurrent movements and left the
@@ -1385,7 +1503,7 @@ async def _move_balance(client_id: str, data: BalanceMoveIn, db: AsyncSession, c
             ClientLedgerEntry.created_at >= now_utc() - timedelta(seconds=_DOUBLE_CLICK_S)).limit(1))).first()
         if hit:
             await db.rollback()
-            raise HTTPException(409, f"This {data.kind} of {amt:.2f} was just recorded. If it's needed twice, "
+            raise HTTPException(409, f"This {_KIND_WORDS.get(data.kind, data.kind)} of {group_amount(amt)} was just recorded. If it's needed twice, "
                                      "record it again in a moment.")
     await db.commit()
     return {"id": entry.id, "balance": float(c.balance)}
@@ -1453,6 +1571,7 @@ async def client_communication(
     } for m in msgs]
     # C4: conversations from Chats (texts, WhatsApp, Meta, inbound email) belong here too.
     from backend.models import ChatMessage, ChatThread
+    from backend.services.chat_status import UNDELIVERED
     chats = dict((await db.execute(select(ChatThread.id, ChatThread.channel).where(
         ChatThread.org_id == current.org_id, ChatThread.client_id == client_id))).all())
     if chats:
@@ -1465,7 +1584,7 @@ async def client_communication(
                                        org_col=Emp.org_id, org_id=current.org_id))
         items += [{"id": m.id, "channel": chats.get(m.thread_id),
                    "direction": "inbound" if m.direction == "in" else "outbound", "body": m.body,
-                   "author": names.get(m.author_id), "delivered": m.status != "failed",
+                   "author": names.get(m.author_id), "delivered": m.status not in UNDELIVERED,
                    "created_at": m.created_at.isoformat() if m.created_at else None} for m in cmsgs]
         items = sorted(items, key=lambda i: i["created_at"] or "", reverse=True)[:200]
     return {"items": items}

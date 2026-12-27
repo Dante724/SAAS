@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.db.database import get_db
 from backend.models import Checkin, CheckinPoint, Device, Employee, Lead, Location, WorkOrderType
 from backend.services import checkin as svc
-from backend.services.auth import check_location_access, get_current_employee, require_perm
+from backend.services.auth import assert_perm, check_location_access, get_current_employee, has_perm, require_perm
 
 router = APIRouter(prefix="/api/checkins", tags=["checkins"])
 
@@ -23,6 +23,18 @@ router = APIRouter(prefix="/api/checkins", tags=["checkins"])
 def _public_base() -> str:
     from backend.config import settings
     return (getattr(settings, "PUBLIC_BASE_URL", "") or "").rstrip("/")
+
+
+async def _may_see_queue(db: AsyncSession, current: Employee) -> bool:
+    """A walk-in is an inquiry (name, phone, problem): the queue is for those who see inquiries or
+    work the queue (call and convert need "Create work orders"). Re-check 24 Dec 2026: a role with
+    neither, such as payroll only, saw it."""
+    return await has_perm(db, current, "can_view_leads") or await has_perm(db, current, "can_create_tickets")
+
+
+async def _assert_queue(db: AsyncSession, current: Employee) -> None:
+    if not await _may_see_queue(db, current):
+        await assert_perm(db, current, "can_view_leads")   # the usual 403, naming the right
 
 
 async def _allowed_locs(db: AsyncSession, current: Employee) -> Optional[list]:
@@ -84,6 +96,7 @@ async def list_checkins(location_id: Optional[str] = None, db: AsyncSession = De
                         current: Employee = Depends(get_current_employee)):
     """Today's check-ins at a location (the user's own by default): waiting in queue order, the
     ones being served, and key drops not yet started."""
+    await _assert_queue(db, current)
     await svc.ensure_points(db, current.org_id)
     loc = await _location_for(db, current, location_id)
     q = select(Checkin, Lead).join(Lead, Lead.id == Checkin.lead_id).where(Checkin.org_id == current.org_id)
@@ -113,7 +126,10 @@ async def list_checkins(location_id: Optional[str] = None, db: AsyncSession = De
 @router.get("/count")
 async def waiting_count(location_id: Optional[str] = None, db: AsyncSession = Depends(get_db),
                         current: Employee = Depends(get_current_employee)):
-    """The sidebar badge: walk-ins waiting plus key drops not yet started."""
+    """The sidebar badge: walk-ins waiting plus key drops not yet started. Someone who may not see
+    inquiries has no queue to count (0, not an error: the menu asks on every page)."""
+    if not await _may_see_queue(db, current):
+        return {"waiting": 0}
     loc = await _location_for(db, current, location_id)
     q = select(func.count()).select_from(Checkin).where(
         Checkin.org_id == current.org_id, Checkin.state == "waiting")
@@ -134,6 +150,7 @@ async def by_code(code: str, db: AsyncSession = Depends(get_db),
         Checkin.status_token == code, Checkin.org_id == current.org_id))).scalar_one_or_none()
     if not c:
         raise HTTPException(404, "No check-in with that code")
+    await _assert_queue(db, current)
     await check_location_access(db, current, c.location_id)
     lead = (await db.execute(select(Lead).where(Lead.id == c.lead_id))).scalar_one()
     p = (await db.execute(select(CheckinPoint).where(CheckinPoint.id == c.point_id))).scalar_one()

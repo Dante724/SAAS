@@ -46,7 +46,7 @@ describe("My earnings", () => {
   it("shows the period total, the split and the accrual status", async () => {
     renderPage();
     expect(await screen.findByTestId("earnings-total")).toHaveTextContent("1,060");
-    expect(screen.getByText("Not accrued yet")).toBeInTheDocument();
+    expect(screen.getByText("Not confirmed yet")).toBeInTheDocument();
     expect(screen.getByText("Base salary")).toBeInTheDocument();
     expect(screen.getByText("Great month")).toBeInTheDocument();
     expect(screen.getByText("Late")).toBeInTheDocument();
@@ -100,7 +100,7 @@ describe("My earnings", () => {
     renderPage();
     expect(await screen.findByText("No commissions in this period yet.")).toBeInTheDocument();
     expect(screen.getByText("None in this period.")).toBeInTheDocument();
-    expect(screen.getByText("Nothing accrued for this period yet.")).toBeInTheDocument();
+    expect(screen.getByText("Nothing confirmed for this period yet.")).toBeInTheDocument();
   });
 
   it("explains a missing permission and can retry after an error", async () => {
@@ -148,8 +148,8 @@ describe("My earnings", () => {
     ] });
     renderPage();
     const bars = await screen.findAllByRole("progressbar");
-    expect(bars.map((b) => b.getAttribute("aria-valuetext"))).toEqual(["Paid", "Accrued"]);
+    expect(bars.map((b) => b.getAttribute("aria-valuetext"))).toEqual(["Paid", "Confirmed"]);
     expect(screen.getByText(/Paid Oct 1, 2026/)).toBeInTheDocument();
-    expect(screen.getByText("Accrued, waiting to be paid")).toBeInTheDocument();
+    expect(screen.getByText("Confirmed, waiting to be paid")).toBeInTheDocument();
   });
 });

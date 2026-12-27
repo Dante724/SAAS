@@ -30,7 +30,7 @@ export function VisibilityToggle({ value, onChange, disabled, compact }: { value
     <button type="button" disabled={disabled} onClick={() => onChange(pub ? "private" : "client")}
       aria-label={pub ? "Shown to customer. Make private" : "Private. Show to customer"}
       title={pub ? "The customer sees this on their tracking page" : "Only your team sees this"}
-      className={`inline-flex items-center gap-1 rounded-lg border font-semibold transition-colors disabled:opacity-50 ${compact ? "px-1.5 py-0.5 text-2xs" : "px-2.5 py-1.5 text-xs"} ${pub ? "bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100" : "bg-white border-slate-200 text-ink-secondary hover:bg-slate-50"}`}>
+      className={`inline-flex items-center gap-1 rounded-lg border font-semibold transition-colors disabled:opacity-50 ${compact ? "px-1.5 py-0.5 text-xs" : "px-2.5 py-1.5 text-xs"} ${pub ? "bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100" : "bg-white border-slate-200 text-ink-secondary hover:bg-slate-50"}`}>
       <M n={pub ? "visibility" : "lock"} c={compact ? "text-xs" : "text-xs"} />{pub ? "Customer sees" : "Private"}
     </button>
   );
@@ -104,7 +104,7 @@ export default function NotesPanel({ orderId, onFlash }: { orderId: string; onFl
         {(items || []).map((it) => (
           <div key={it.id} className="px-4 py-2.5 flex items-start gap-3">
             <div className="min-w-0 flex-1">
-              <div className="text-[11px] text-ink-tertiary">{it.author_name || "Staff"} · <span className="tabular-nums">{when(it.created_at)}</span></div>
+              <div className="text-xs text-ink-tertiary">{it.author_name || "Staff"} · <span className="tabular-nums">{when(it.created_at)}</span></div>
               {it.body && <div className="text-xs text-ink-primary whitespace-pre-wrap break-words mt-0.5">{it.body}</div>}
               {(it.media_url || it.media_data) && (isImage(it)
                 ? (it.media_url
@@ -115,7 +115,12 @@ export default function NotesPanel({ orderId, onFlash }: { orderId: string; onFl
                   ? <button type="button" onClick={() => openAuthedDoc(it.media_url!.replace(/^\/api/, "")).catch(() => { /* the row stays */ })} className="mt-1 inline-flex items-center gap-1 text-xs text-primary font-semibold hover:underline break-all text-left"><M n="attach_file" c="text-sm" />{it.media_name || "File"}</button>
                   : <a href={it.media_data || undefined} download={it.media_name || "file"} className="mt-1 inline-flex items-center gap-1 text-xs text-primary font-semibold hover:underline break-all"><M n="attach_file" c="text-[14px]" />{it.media_name || "File"}</a>)}
             </div>
-            <VisibilityToggle compact value={it.visibility} disabled={!mayEdit(it)} onChange={(v) => flip(it, v)} />
+            {mayEdit(it)
+              ? <VisibilityToggle compact value={it.visibility} onChange={(v) => flip(it, v)} />
+              : /* someone else's note, no right to change it: a plain label, not a greyed switch */
+                <span data-testid={`note-vis-${it.id}`} className="inline-flex items-center gap-1 px-1.5 py-0.5 text-xs font-semibold text-ink-tertiary">
+                  <M n={it.visibility === "client" ? "visibility" : "lock"} c="text-xs" />{it.visibility === "client" ? "Customer sees" : "Private"}
+                </span>}
           </div>
         ))}
       </div>

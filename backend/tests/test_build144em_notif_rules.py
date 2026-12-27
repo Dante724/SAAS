@@ -86,7 +86,7 @@ async def test_variable_catalog_is_rich_and_grouped(client, tenant):
     """The picker catalog must be Orderry-grade: many groups, many resolvable vars."""
     groups = (await client.get("/api/notifications/variables", headers=tenant)).json()["groups"]
     # Orderry-style section coverage
-    for section in ["Company", "Client", "Order", "Asset", "Employees", "Finance", "Date", "Links"]:
+    for section in ["Company", "Customer", "Order", "Asset", "Employees", "Finance", "Date", "Links"]:
         assert section in groups, f"missing variable group: {section}"
     flat = [v for items in groups.values() for v in items]
     assert len(flat) >= 40, f"expected a rich catalog, got only {len(flat)} variables"

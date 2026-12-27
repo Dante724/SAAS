@@ -17,6 +17,7 @@ from backend.db.tenancy import set_tenant
 from backend.models import Employee, PaymentIntent
 from backend.services import payments as pay
 from backend.services.auth import assert_perm, get_current_employee, require_perm
+from backend.services.currency import group_amount
 from backend.services.dates import now_utc
 
 router = APIRouter(prefix="/api/payments", tags=["payments"])
@@ -98,7 +99,7 @@ async def create_checkout(
         order = await require_order(db, current, data.order_id, label="Order")   # PR E (isolation M2)
         owed = await balance_due(db, order)
         if data.amount > owed + 0.005:
-            raise HTTPException(422, f"Amount is more than the {owed:.2f} still owed on this order.")
+            raise HTTPException(422, f"Amount is more than the {group_amount(owed)} still owed on this order.")
     try:
         intent = await pay.create_intent(
             db, org_id=current.org_id, order_id=data.order_id,

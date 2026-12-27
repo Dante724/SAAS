@@ -77,8 +77,9 @@ async def test_line_qty_change_needs_the_add_right(client, tenant, db):
         assert r.status_code == 403, r.text
     line = (await client.get(f"/api/orders/{oid}", headers=tenant)).json()["lines"][0]
     assert float(line["qty"]) == 1.0
-    # resending the same qty isn't a change; the owner can change it
-    assert (await client.patch(f"/api/orders/{oid}/lines/{lid}", json={"qty": 1}, headers=viewer)).status_code == 200
+    # 24 Dec 2026: a viewer has no "Edit work orders" right, so even resending the same qty is
+    # refused; the owner can change it
+    assert (await client.patch(f"/api/orders/{oid}/lines/{lid}", json={"qty": 1}, headers=viewer)).status_code == 403
     assert (await client.patch(f"/api/orders/{oid}/lines/{lid}", json={"qty": 2}, headers=tenant)).status_code == 200
 
 

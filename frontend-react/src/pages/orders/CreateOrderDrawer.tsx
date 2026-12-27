@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
+import Drawer from "../../components/Drawer";
 import { sectionCard } from "../../components/Section";
-import HexTile from "../../components/HexTile";
 import { Avatar } from "./look";
 import { M } from "../../components/Shell";
 import DateField from "../../components/DateField";
@@ -131,9 +131,29 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   const results = useClientSearch<ClientLite>(q, cOpen && !client);
 
   const subtotal = lines.reduce((s, l) => s + (l.price || 0), 0);
-  // Taxes/discounts are applied server-side from the org's tax rules when the order is created;
-  // don't fabricate a flat tax here (this is a pre-tax items estimate).
-  const total = subtotal;
+  // QA 12-18 M8: the customer's standing discount (parts vs labour, percent or price level) is
+  // applied by the server when the job is saved. The server prices the lines the same way here
+  // (/orders/price-preview) so the form's total is the saved job's; the discount gets its own
+  // line. Kits are priced when they are added to the job, so they count at their list price.
+  // A price level above list makes the server's discount negative: the customer pays more, and
+  // the form shows that as "Customer price level" so its total is still the saved job's.
+  // Taxes are still added on save: this stays a before-tax total.
+  const [custDiscount, setCustDiscount] = useState(0);
+  const previewSeq = useRef(0);
+  const clientId = client?.id || null;
+  const priced = lines.filter((l) => l.kind !== "bundle");
+  const pricedKey = JSON.stringify(priced.map((l) => [l.kind, l.ref_id || null, l.price || 0]));
+  useEffect(() => {
+    const seq = ++previewSeq.current;
+    if (!clientId || !priced.length) { setCustDiscount(0); return; }
+    const t = setTimeout(() => {
+      api.post<{ discount: number }>("/orders/price-preview", { client_id: clientId, lines: priced.map(lineBody) })
+        .then((r) => { if (seq === previewSeq.current) setCustDiscount(Number(r.discount) || 0); })
+        .catch(() => { if (seq === previewSeq.current) setCustDiscount(0); });
+    }, 250);
+    return () => clearTimeout(t);
+  }, [clientId, pricedKey]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const total = subtotal - custDiscount;
 
   // Document display currency (optional override; blank = client preference / base).
   const { base, items: curItems, opts: curOpts, multi: multiCurrency } = useCurrencies();
@@ -213,7 +233,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   const reqKeys = new Set((layout || []).filter((i) => i.kind === "system" && i.visible && i.required).map((i) => i.key));
   const closeKeys = new Set((layout || []).filter((i) => i.kind === "system" && i.visible && i.require === "close").map((i) => i.key));
   const star = (k: string) => (reqKeys.has(k) ? <span className="text-rose-500"> *</span>
-    : closeKeys.has(k) ? <span className="ml-1.5 px-1.5 py-px rounded bg-amber-50 text-[11px] font-semibold normal-case tracking-normal text-amber-700">Needed to close</span> : null);
+    : closeKeys.has(k) ? <span className="ml-1.5 px-1.5 py-px rounded bg-amber-50 text-xs font-semibold normal-case tracking-normal text-amber-700">Needed to close</span> : null);
   function missingRequired(): string | null {
     const filled: Record<string, boolean> = {
       client: !!client, complaint: !!complaint.trim(), manager: !!managerId, assignee: !!assigneeId,
@@ -243,12 +263,12 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
                     <div className="relative flex-1">
                       <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-ink-tertiary"><M n="search" c="text-base" /></div>
                       <input value={q} onChange={(e) => { setQ(e.target.value); setCOpen(true); }} onFocus={() => setCOpen(true)} onClick={() => setCOpen(true)}
-                        onKeyDown={(e) => { if (e.key === "Escape") setCOpen(false); }} role="combobox" aria-expanded={cOpen} autoComplete="off"
+                        onKeyDown={(e) => { if (e.key === "Escape" && cOpen) { e.stopPropagation(); setCOpen(false); } }} role="combobox" aria-expanded={cOpen} autoComplete="off"
                         className="glass-input block w-full h-10 pl-10 pr-4 rounded-xl text-sm font-medium text-ink-primary" placeholder="Search by name, phone or email (leave empty for a walk-in)" />
                       {cOpen && (<>
                         <div className="fixed inset-0 z-[9]" aria-hidden="true" onClick={() => setCOpen(false)} />
                         <div className="absolute z-10 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-clay-drawer p-1.5 max-h-72 overflow-y-auto">
-                          {!q.trim() && results.length > 0 && <div className="px-2.5 pt-1 pb-0.5 text-[11px] text-ink-tertiary">Recent customers</div>}
+                          {!q.trim() && results.length > 0 && <div className="px-2.5 pt-1 pb-0.5 text-xs text-ink-tertiary">Recent customers</div>}
                           {q.trim() && results.length === 0 && <div className="px-2.5 py-2 text-xs text-ink-tertiary">No customer matches "{q.trim()}"</div>}
                           {results.map((r) => <button key={r.id} onClick={() => { setClient(r); setCOpen(false); }} className="flex items-center gap-2 w-full text-left px-2.5 py-2 rounded-lg hover:bg-blue-50/60 text-sm"><span className="font-semibold text-ink-primary">{r.name}</span><span className="text-ink-tertiary font-mono text-xs">{r.phone}</span></button>)}
                           <button onClick={() => { setNewClient(true); setCOpen(false); }} className="flex items-center gap-2 w-full text-left px-2.5 py-2 rounded-lg hover:bg-blue-50/60 text-sm text-primary font-semibold border-t border-slate-100 mt-1"><M n="person_add" c="text-base" />New customer{q.trim() ? ` "${q.trim()}"` : ""}</button>
@@ -297,15 +317,15 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
                       <input type="file" accept="image/*" multiple className="hidden" onChange={(e) => { addIntakePhotos(e.target.files); e.currentTarget.value = ""; }} />
                       <div className="w-10 h-10 rounded-full bg-white text-ink-secondary ring-1 ring-slate-200 shadow-sm flex items-center justify-center mb-2 group-hover:text-primary transition-colors"><M n="photo_camera" c="text-lg" /></div>
                       <p className="text-xs font-semibold text-ink-primary">{upBusy ? "Uploading…" : "Condition photos"}</p>
-                      <p className="text-[11px] text-ink-tertiary mt-0.5">How it arrived · drop or <span className="text-primary">browse</span></p>
+                      <p className="text-xs text-ink-tertiary mt-0.5">How it arrived · drop or <span className="text-primary">browse</span></p>
                     </label>
                     {intakePhotos.length > 0 && (
                       <div className="flex flex-wrap gap-1.5">
                         {intakePhotos.map((p) => (
                           <span key={p.id} className="relative group">
                             <AuthedImage src={p.url} alt="intake" onClick={() => setAnnoPhoto(p)} className="w-12 h-12 rounded-lg object-cover border border-slate-200 bg-slate-100 cursor-pointer" />
-                            <button type="button" onClick={() => setAnnoPhoto(p)} className="absolute bottom-0.5 left-0.5 w-4 h-4 rounded bg-ink-primary/85 text-white flex items-center justify-center opacity-0 group-hover:opacity-100" title="Mark up"><M n="edit" c="text-[11px]" /></button>
-                            <button type="button" onClick={() => setIntakePhotos((cur) => cur.filter((x) => x.id !== p.id))} className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-ink-primary text-white text-[11px] leading-none opacity-0 group-hover:opacity-100" title="Remove">×</button>
+                            <button type="button" onClick={() => setAnnoPhoto(p)} className="absolute bottom-0.5 left-0.5 w-4 h-4 rounded bg-slate-800/85 text-white flex items-center justify-center opacity-0 group-hover:opacity-100" title="Mark up"><M n="edit" c="text-xs" /></button>
+                            <button type="button" onClick={() => setIntakePhotos((cur) => cur.filter((x) => x.id !== p.id))} className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-ink-primary text-white text-xs leading-none opacity-0 group-hover:opacity-100" title="Remove">×</button>
                           </span>
                         ))}
                       </div>
@@ -326,14 +346,14 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
                     <IdentifyHint value={idState[primaryId.kind][0]} kind={primaryId.kind} clientId={client?.id} usingId={deviceId}
                       onUse={pickExisting} onUndo={() => setDeviceId(null)} />
                     <div className="space-y-1">
-                      <label htmlFor="intake-passcode" className="block text-[11px] font-bold text-ink-tertiary">Device passcode <span className="font-normal">(optional)</span></label>
+                      <label htmlFor="intake-passcode" className="block text-xs font-semibold text-ink-tertiary">Device passcode <span className="font-normal">(optional)</span></label>
                       <div className="flex items-center space-x-1.5">
                         <input id="intake-passcode" type={showPass ? "text" : "password"} autoComplete="off" value={passcode} onChange={(e) => setPasscode(e.target.value)}
                           className="glass-input font-mono block w-full py-2 px-3 text-xs font-semibold text-ink-primary rounded-lg" placeholder="So the technician can test it" />
                         <button type="button" onClick={() => setShowPass((v) => !v)} aria-label={showPass ? "Hide passcode" : "Show passcode"} title={showPass ? "Hide" : "Show"}
                           className="shrink-0 w-8 h-8 rounded-lg border border-slate-200 text-ink-tertiary hover:text-ink-primary hover:bg-slate-50 grid place-items-center"><M n={showPass ? "visibility_off" : "visibility"} c="text-sm" /></button>
                       </div>
-                      <p className="text-[11px] text-ink-tertiary">Kept locked on the {term.asset.toLowerCase()}. Only staff who are allowed can see it.</p>
+                      <p className="text-xs text-ink-tertiary">Kept locked on the {term.asset.toLowerCase()}. Only staff who are allowed can see it.</p>
                     </div>
                   </div>
                 </div>
@@ -345,8 +365,8 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
                 ) : (
                   <div className="rounded-xl bg-slate-50/70 border border-slate-200/80 p-4 space-y-3">
                     <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-bold text-ink-tertiary">More {term.asset.toLowerCase()} details</span>
-                      <button type="button" onClick={() => setMoreOpen(false)} className="text-[11px] font-semibold text-ink-tertiary hover:text-ink-primary">Hide</button>
+                      <span className="text-xs font-semibold text-ink-tertiary">More {term.asset.toLowerCase()} details</span>
+                      <button type="button" onClick={() => setMoreOpen(false)} className="text-xs font-semibold text-ink-tertiary hover:text-ink-primary">Hide</button>
                     </div>
                     <div className="grid grid-cols-2 gap-3">
                       <div className="space-y-1"><label className="block text-xs font-medium text-ink-secondary">Condition</label>
@@ -371,27 +391,27 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   const closeIds = (layout || []).filter((i) => i.require === "close" && i.kind === "custom").map((i) => i.ref.slice(3));
   // Each built-in block belongs to a section; neighbours of the same section share one card, and the
   // shop's custom fields join the card they sit in. The shop's order is kept exactly (Customize form).
-  const SECTION: Record<string, { title: string; icon: string }> = {
-    client: { title: "Customer", icon: "person" },
-    asset: { title: term.asset, icon: "smartphone" },
-    complaint: { title: "What's wrong", icon: "build" },
-    priority: { title: "Team and schedule", icon: "groups" },
-    manager: { title: "Team and schedule", icon: "groups" },
-    assignee: { title: "Team and schedule", icon: "groups" },
-    scheduled_for: { title: "Team and schedule", icon: "groups" },
+  const SECTION: Record<string, { title: string }> = {
+    client: { title: "Customer" },
+    asset: { title: term.asset },
+    complaint: { title: "What's wrong" },
+    priority: { title: "Team and schedule" },
+    manager: { title: "Team and schedule" },
+    assignee: { title: "Team and schedule" },
+    scheduled_for: { title: "Team and schedule" },
   };
   const DEFAULT_ORDER = ["client", "priority", "manager", "assignee", "scheduled_for", "complaint", "asset"];
   function renderLayout() {
     type Part = { key: string; el: ReactElement; wide?: boolean };
-    const cards: { title: string; icon: string; parts: Part[] }[] = [];
-    const put = (sec: { title: string; icon: string } | null, part: Part) => {
+    const cards: { title: string; parts: Part[] }[] = [];
+    const put = (sec: { title: string } | null, part: Part) => {
       const last = cards[cards.length - 1];
       if (sec && (!last || last.title !== sec.title)) cards.push({ ...sec, parts: [part] });
       else if (last) last.parts.push(part);
-      else cards.push({ title: "Details", icon: "tune", parts: [part] });
+      else cards.push({ title: "Details", parts: [part] });
     };
     if (!layout) {
-      if (typeId) put({ title: "Details", icon: "tune" }, { key: "cf", el: <CustomFields typeId={typeId} value={woCustom} onChange={setWoCustom} creating inputSize="sm" />, wide: true });
+      if (typeId) put({ title: "Details" }, { key: "cf", el: <CustomFields typeId={typeId} value={woCustom} onChange={setWoCustom} creating inputSize="sm" />, wide: true });
       for (const k of DEFAULT_ORDER) put(SECTION[k], { key: k, el: sysBlocks[k], wide: k === "scheduled_for" || k === "client" || k === "complaint" || k === "asset" });
     } else {
       let run: string[] = [];
@@ -408,9 +428,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
     }
     return <>{cards.map((c, i) => (
       <section key={i + c.title} className={`${sectionCard} p-5`}>
-        <h3 className="mb-4 flex items-center gap-2 text-sm font-semibold text-ink-primary">
-          <HexTile icon={c.icon} />{c.title}
-        </h3>
+        <h3 className="mb-4 text-sm font-semibold text-ink-primary">{c.title}</h3>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           {c.parts.map((pt) => <div key={pt.key} className={pt.wide ? "sm:col-span-2" : ""}>{pt.el}</div>)}
         </div>
@@ -419,11 +437,9 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   }
 
   return (
-    <div className="fixed inset-0 flex justify-end" style={{ zIndex: 45 }}>
-      <div className="absolute inset-0 bg-ink-primary/30" aria-hidden="true" onClick={onClose} />
-      <div className="intake relative h-full w-full max-w-[780px] bg-slate-50 shadow-clay-drawer flex flex-col border-l border-slate-200/80 animate-[slideIn_.3s_cubic-bezier(.16,1,.3,1)]">
-        <style>{`@keyframes slideIn{from{transform:translateX(100%)}to{transform:translateX(0)}}`}</style>
-
+    <>
+    <Drawer label={`New ${estimate ? "estimate" : "work order"}`} onClose={onClose} size="lg" z={45} flush
+      header={<>
         {/* Header */}
         <header className="px-7 pt-5 pb-4 flex items-center justify-between bg-white">
           <div className="flex items-center gap-3">
@@ -443,23 +459,47 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
         <nav className="px-7 pb-4 bg-white border-b border-slate-200/80 flex items-center justify-between text-xs">
           <div className="flex items-center space-x-3 w-full">
             <button type="button" onClick={() => setStep(1)} className="flex items-center space-x-2 cursor-pointer">
-              <span className={`w-6 h-6 rounded-full font-semibold flex items-center justify-center text-[11px] transition-all ${step === 1 ? "bg-primary text-white" : "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200"}`}>{step === 1 ? "1" : <M n="check" c="text-[13px]" />}</span>
+              <span className={`w-6 h-6 rounded-full font-semibold flex items-center justify-center text-xs transition-all ${step === 1 ? "bg-primary text-white" : "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200"}`}>{step === 1 ? "1" : <M n="check" c="text-sm" />}</span>
               <span className={`font-semibold transition-colors ${step === 1 ? "text-ink-primary" : "text-ink-secondary"}`}>General info</span>
             </button>
             <div className={`flex-1 h-px mx-3 transition-colors ${step === 2 ? "bg-primary/40" : "bg-slate-200"}`} />
             <button type="button" onClick={next} className="flex items-center space-x-2 cursor-pointer">
-              <span className={`w-6 h-6 rounded-full font-semibold flex items-center justify-center text-[11px] transition-all ${step === 2 ? "bg-primary text-white" : "bg-white text-ink-tertiary ring-1 ring-slate-200"}`}>2</span>
+              <span className={`w-6 h-6 rounded-full font-semibold flex items-center justify-center text-xs transition-all ${step === 2 ? "bg-primary text-white" : "bg-white text-ink-tertiary ring-1 ring-slate-200"}`}>2</span>
               <span className={`transition-colors ${step === 2 ? "font-semibold text-ink-primary" : "font-medium text-ink-tertiary hover:text-ink-primary"}`}>Services and products</span>
             </button>
           </div>
         </nav>
-
+      </>}
+      footer={<>
+        {/* Errors sit just above the buttons, where the user is looking, not at the end of a long form. */}
+        {err && (
+          <div role="alert" className="w-full flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-status-overdue-ink">
+            <M n="error" c="text-sm" /><span className="min-w-0 flex-1">{err}</span>
+            <button type="button" aria-label="Dismiss" onClick={() => setErr(null)} className="text-ink-tertiary hover:text-ink-primary"><M n="close" c="text-sm" /></button>
+          </div>
+        )}
+          {step === 1 ? (
+            <div className="w-full flex items-center justify-between">
+              <button type="button" onClick={next} className={buttonClass("primary", "lg")}><span>Next: services and products</span><M n="arrow_forward" c="text-sm" /></button>
+              <button type="button" onClick={onClose} className={buttonClass("secondary", "lg")}>Cancel</button>
+            </div>
+          ) : (
+            <div className="w-full flex items-center justify-between">
+              <div className="flex items-center space-x-2">
+                <button type="button" disabled={busy} onClick={() => submit(false)} className={buttonClass("primary", "lg")}>{busy ? "Creating…" : `Create ${estimate ? "estimate" : "work order"}`}</button>
+                {!estimate && <AutoPrintPicker event="create" />}
+                <button type="button" disabled={busy} onClick={() => submit(true)} className={buttonClass("secondary", "lg", "hidden sm:inline-flex")}>Save and create another</button>
+              </div>
+              <button type="button" onClick={() => setStep(1)} className={buttonClass("secondary", "lg")}><M n="arrow_back" c="text-sm" /><span>Back</span></button>
+            </div>
+          )}
+      </>}>
         {/* Body */}
-        <div className="flex-1 overflow-y-auto overflow-x-hidden px-7 py-6 space-y-4">
+        <div className={`min-h-full overflow-x-hidden px-7 py-6 space-y-4 ${step === 1 ? "bg-white" : "bg-slate-50"}`}>
           {step === 1 && (
-            <section className="space-y-4">
+            <section className="flat-sheet">
               <div className={`${sectionCard} p-5`}>
-                <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold text-ink-primary"><HexTile icon="label" />{estimate ? "Estimate" : "Work order"} type</h3>
+                <h3 className="mb-3 text-sm font-semibold text-ink-primary">{estimate ? "Estimate" : "Work order"} type</h3>
                 <div className="flex flex-wrap items-center gap-2">
                   {(woTypes.length ? woTypes.map((t) => ({ t: t.name, dot: "", color: t.color })) : TYPES.map((x) => ({ ...x, color: null }))).map((tp) => (
                     <button key={tp.t} type="button" onClick={() => setType(tp.t)}
@@ -476,8 +516,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
 
           {step === 2 && (
             <section className={`${sectionCard} p-5 space-y-4`}>
-              <div className="flex items-start gap-2">
-                <HexTile icon="inventory_2" />
+              <div>
                 <div><h3 className="text-sm font-semibold text-ink-primary">Services and products</h3>
                   <p className="text-xs text-ink-tertiary">Add them now, or create the {estimate ? "estimate" : "job"} and add them later at the bench.</p></div>
               </div>
@@ -497,7 +536,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
                     if (add.length) setLines((ls) => [...ls, ...add]);
                     if (r.note) await alertDialog(r.note);   // lines not in the shop's catalog come unpriced
                   } catch (e: any) { await alertDialog(e.message || "Couldn't draft lines from the complaint. Add them from the search instead."); }
-                }} className="h-8 rounded-lg px-2.5 text-xs font-semibold text-primary hover:bg-primary/5 flex items-center gap-1"><M n="auto_awesome" c="text-sm" />Draft from the complaint</button>}
+                }} className="h-8 rounded-lg px-2.5 text-xs font-semibold text-primary hover:bg-primary/5 flex items-center gap-1"><M n="edit_note" c="text-sm" />Draft from the complaint</button>}
               </div>
               <JobSuggestions complaint={issueText()} deviceId={deviceId}
                 onAdd={(i) => setLines((ls) => [...ls, { id: Math.random().toString(36).slice(2), description: i.description, kind: i.kind, price: i.price }])} />
@@ -509,7 +548,6 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
                 {lines.map((l) => (
                   <div key={l.id} className="flex items-center justify-between gap-3 px-3.5 py-3 rounded-xl bg-white border border-slate-200 hover:border-slate-300 transition-all">
                     <div className="flex min-w-0 flex-1 items-center gap-3">
-                      <div className="w-8 h-8 shrink-0 rounded-lg bg-slate-100 text-ink-secondary flex items-center justify-center"><M n={l.kind === "product" ? "inventory_2" : l.kind === "bundle" ? "package_2" : "build"} c="text-base" /></div>
                       <div className="min-w-0 flex-1"><input value={l.description} onChange={(e) => setLines((ls) => ls.map((x) => x.id === l.id ? { ...x, description: e.target.value } : x))} className="text-sm font-medium text-ink-primary bg-transparent focus:outline-none w-full" />
                         <span className="block text-xs text-ink-tertiary">{l.kind === "product" ? "Product" : l.kind === "bundle" ? "Kit" : "Service"}</span></div>
                     </div>
@@ -524,7 +562,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
                 </button>}
               </div>
 
-              <div className="rounded-xl bg-slate-50 p-4 ring-1 ring-slate-200/70 space-y-2">
+              <div role="group" aria-label="Totals" className="rounded-xl bg-slate-50 p-4 ring-1 ring-slate-200/70 space-y-2">
                 {multiCurrency && (
                   <div className="flex items-center justify-between pb-2 mb-1 border-b border-slate-200">
                     <span className="text-xs font-medium text-ink-secondary">Document currency</span>
@@ -534,46 +572,20 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
                   </div>
                 )}
                 <div className="flex justify-between text-xs text-ink-secondary"><span>Subtotal</span><span className="tabular-nums font-semibold text-ink-primary">{money(subtotal)}</span></div>
+                {custDiscount !== 0 && <div className="flex justify-between text-xs text-ink-secondary"><span>{custDiscount > 0 ? "Customer discount" : "Customer price level"}</span><span className="tabular-nums font-semibold text-ink-primary">{custDiscount > 0 ? "−" : "+"}{money(Math.abs(custDiscount))}</span></div>}
                 <div className="pt-2 border-t border-slate-200 flex justify-between items-baseline"><span className="text-sm font-semibold text-ink-primary">Total <span className="text-xs font-normal text-ink-tertiary">before tax</span></span><span className="text-xl font-semibold tabular-nums tracking-tight text-ink-primary">{money(total)}</span></div>
                 {showConv && docCur && (
                   <div className="pt-2 border-t border-dashed border-slate-200 flex justify-between items-baseline">
-                    <span className="text-[11px] text-ink-tertiary">≈ in {docCur.code} <span className="font-mono">(1 {docCur.code} = {docCur.rate} {base?.code})</span></span>
-                    <span className="text-sm font-bold tabular-nums text-ink-secondary">{docCur.symbol}{conv(total).toFixed(2)}</span>
+                    <span className="text-xs text-ink-tertiary">≈ in {docCur.code} <span className="font-mono">(1 {docCur.code} = {docCur.rate} {base?.code})</span></span>
+                    <span className="text-sm font-semibold tabular-nums text-ink-secondary">{money(conv(total), docCur.symbol)}</span>
                   </div>
                 )}
               </div>
             </section>
           )}
         </div>
-
-        {/* Errors sit just above the buttons, where the user is looking, not at the end of a long form. */}
-        {err && (
-          <div role="alert" className="mx-7 mb-0 mt-2 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-status-overdue-ink">
-            <M n="error" c="text-sm" /><span className="min-w-0 flex-1">{err}</span>
-            <button type="button" aria-label="Dismiss" onClick={() => setErr(null)} className="text-ink-tertiary hover:text-ink-primary"><M n="close" c="text-sm" /></button>
-          </div>
-        )}
-
-        {/* Footer */}
-        <footer className="px-7 py-3.5 border-t border-slate-200/80 bg-white flex items-center justify-between">
-          {step === 1 ? (
-            <div className="w-full flex items-center justify-between">
-              <button type="button" onClick={next} className={buttonClass("primary", "lg")}><span>Next: services and products</span><M n="arrow_forward" c="text-sm" /></button>
-              <button type="button" onClick={onClose} className={buttonClass("secondary", "lg")}>Cancel</button>
-            </div>
-          ) : (
-            <div className="w-full flex items-center justify-between">
-              <div className="flex items-center space-x-2">
-                <button type="button" disabled={busy} onClick={() => submit(false)} className={buttonClass("primary", "lg")}>{busy ? "Creating…" : `Create ${estimate ? "estimate" : "work order"}`}</button>
-                {!estimate && <AutoPrintPicker event="create" />}
-                <button type="button" disabled={busy} onClick={() => submit(true)} className={buttonClass("secondary", "lg", "hidden sm:inline-flex")}>Save and create another</button>
-              </div>
-              <button type="button" onClick={() => setStep(1)} className={buttonClass("secondary", "lg")}><M n="arrow_back" c="text-sm" /><span>Back</span></button>
-            </div>
-          )}
-        </footer>
-      </div>
+    </Drawer>
       {newClient && <NewClientDrawer prefillName={q.trim()} onClose={() => setNewClient(false)} onCreated={(c) => { setClient(c); setNewClient(false); setQ(""); }} />}
-    </div>
+    </>
   );
 }

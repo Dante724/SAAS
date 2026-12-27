@@ -13,6 +13,7 @@ from sqlalchemy.orm import selectinload
 
 from backend.core import paging as _paging
 from backend.db.database import get_db
+from backend.services.currency import group_amount
 from backend.services.dates import parse_dt, parse_wall_dt
 from backend.models import (
     Client,
@@ -216,13 +217,18 @@ async def job_number(db, org_id: str, is_estimate: bool) -> str:
 def _order_number(org_id: str, seq: int, is_estimate: bool = False) -> str:
     return f"{'E' if is_estimate else 'WO-'}{seq:05d}"
 
-async def _apply_client_discount(db, org_id: str, client_id, li):
+_NOT_LOADED = object()
+
+
+async def _apply_client_discount(db, org_id: str, client_id, li, client=_NOT_LOADED):
     """Orderry contact discounts: before pricing a line, apply the client's
     discount matrix — services vs materials, each a fixed percent OR a price
-    type (personal price level). Manual discounts always win (never stomped)."""
+    type (personal price level). Manual discounts always win (never stomped).
+    `client`: the customer already loaded (or None), so pricing many lines reads it once."""
     if not client_id or (getattr(li, "discount", 0) or 0) > 0:
         return
-    client = (await db.execute(select(Client).where(Client.id == client_id))).scalar_one_or_none()
+    if client is _NOT_LOADED:
+        client = (await db.execute(select(Client).where(Client.id == client_id))).scalar_one_or_none()
     if not client:
         return
     if li.kind == "product":
@@ -345,6 +351,8 @@ def _serialize_order_scalars(o: Order, now_wall: Optional[datetime] = None) -> d
         "status": o.status,
         "updated_at": order_version(o),   # WO-03: echo it back in If-Match on header edits
         "cancel_reason": getattr(o, "cancel_reason", None),
+        # P3-06: where the customer came from (copied in, never overwritten automatically)
+        "marketing": {"source": o.source or None, "campaign": o.campaign, "medium": o.medium},
         "written_off": float(getattr(o, "written_off", 0) or 0),
         "continued_from_order_id": getattr(o, "continued_from_order_id", None),
         "priority": o.priority,
@@ -574,6 +582,15 @@ def _serialize_order_row(o: Order, has_image: bool, now_wall: Optional[datetime]
     return row
 
 
+def _hide_client_contact(row: dict) -> dict:
+    """Without "View the contact info" a job names its customer but not how to reach them or what
+    they owe (the contact screen's rule, clients.HIDDEN_WITHOUT_INFO)."""
+    if row.get("client"):
+        row["client"] = {**row["client"], "phone": None, "balance": None}
+        row["client_info_hidden"] = True
+    return row
+
+
 async def _devices_with_images(db, device_ids) -> set:
     """Which of these devices carry a photo — one query, without reading the photo bytes."""
     from backend.models import Device
@@ -664,12 +681,13 @@ async def list_orders(
             pending_cl.add(oid)
     with_img = await _devices_with_images(db, [o.device_id for o in orders])
     wall_now = await wall_now_for(db, current.org_id)
+    show_info = await has_perm(db, current, "can_view_client_info")
     items = []
     for o in orders:
         row = _serialize_order_row(o, o.device_id in with_img, wall_now(o.location_id))
         row["invoice_status"] = inv_status.get(o.id)  # None = not invoiced
         row["checklists_pending"] = o.id in pending_cl
-        items.append(row)
+        items.append(row if show_info else _hide_client_contact(row))
     out = {"total": total, "items": items, "skip": skip, "limit": limit}
     if facets:
         out.update(await _order_facets(db, current, role, status, flt))
@@ -1354,7 +1372,7 @@ async def assert_asset_free(db, org_id: str, device_id: Optional[str], *,
     if exclude_order_id:
         q = q.where(Order.id != exclude_order_id)
     if (await db.execute(q.limit(1))).first():
-        raise HTTPException(409, "This asset is already used in an open ticket")
+        raise HTTPException(409, "This asset is already used in an open work order")
 
 
 async def active_employee_id(db, org_id: str, employee_id: Optional[str]) -> Optional[str]:
@@ -1441,6 +1459,42 @@ async def _queue_created_messages(db, current, order) -> list:
                                     actor_id=current.id, legacy_trigger="order_created",
                                     push_later=pushes)
     return pushes
+
+
+class PricePreviewIn(BaseModel):
+    client_id: Optional[str] = None
+    lines: list[LineIn] = Field(default_factory=list, max_length=200)
+
+
+@router.post("/price-preview")
+async def price_preview(
+    data: PricePreviewIn,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    """QA 12-18 M8: the new-job form's lines priced as creating the job will price them, before
+    tax: the customer's standing discount (services vs materials, percent or price level) through
+    the same helper, then the same line maths. Nothing is saved. The form shows `discount` as its
+    own line so its total is the one the saved job will have. A price level above list makes
+    `discount` negative (the customer pays more). Open to whoever may create a job or an estimate."""
+    if not (await has_perm(db, current, "can_create_tickets") or await has_perm(db, current, "can_create_estimates")):
+        await assert_perm(db, current, "can_create_tickets")      # the usual "needs the … permission" 403
+    cust = None
+    if data.client_id:
+        cust = (await db.execute(select(Client).where(
+            Client.id == data.client_id, Client.org_id == current.org_id))).scalar_one_or_none()
+        if not cust:
+            raise HTTPException(404, "Customer not found")
+    out, subtotal, total = [], 0.0, 0.0
+    for li in data.lines:
+        before = q2((li.qty or 0) * (li.unit_price or 0))
+        await _apply_client_discount(db, current.org_id, data.client_id, li, client=cust)
+        after = _calc_line(li.model_copy(update={"tax_rate": 0.0, "tax_mode": "imposed"}))
+        out.append({"subtotal": before, "total": after})
+        subtotal += before
+        total += after
+    subtotal, total = q2(subtotal), q2(total)
+    return {"subtotal": subtotal, "discount": q2(subtotal - total), "total": total, "lines": out}
 
 
 @router.post("", status_code=201)
@@ -1901,6 +1955,8 @@ async def get_order(
         for ln in data["lines"]:
             for k in LINE_PRICE_KEYS:
                 ln.pop(k, None)
+    if not await has_perm(db, current, "can_view_client_info"):
+        _hide_client_contact(data)
     # P2-13: the closed job's profit line, for people who may see profit and what it's made of
     # (parts cost is a purchase price). Anyone else never receives it.
     if (order.closed_at is not None and await has_perm(db, current, "can_see_profit")
@@ -1923,6 +1979,20 @@ async def get_order(
         _Inv.order_id == order.id,
         _Inv.status.notin_(["draft", "cancelled", "canceled"])))).scalar() or 0
     data["payment_due"] = q2(float(_due)) > 0
+    # QA L6: a reopened, paid job read "Credit ₹7,328" on its client card. Closing bills the job;
+    # reopening reverses the bill and keeps the payments, so that money is this job's prepayment,
+    # not credit. Split the client's credit: what this job holds (its own ledger rows: the money
+    # taken for it less what it was charged; 0 for a job paid from credit or billed at close),
+    # and what is really free (not held for any open job, the figure "Pay from balance" spends).
+    if order.client_id and float(getattr(order.client, "balance", 0) or 0) < 0:
+        from backend.models import ClientLedgerEntry as _CLE, Payment as _Pay
+        from backend.services.ledger import available_credit as _free
+        own = float((await db.execute(select(func.coalesce(func.sum(_CLE.amount), 0)).where(
+            _CLE.client_id == order.client_id,
+            ((_CLE.ref_type == "payment") & _CLE.ref_id.in_(select(_Pay.id).where(_Pay.order_id == order.id)))
+            | ((_CLE.ref_type == "order") & (_CLE.ref_id == order.id))))).scalar() or 0)
+        data["client_held_here"] = q2(max(0.0, -own))
+        data["client_credit_free"] = await _free(db, current.org_id, order.client_id)
     if data["payment_due"] and float(order.written_off or 0) > 0:
         # A dropped job's unpaid balance is written off: the job isn't owed, even while an issued
         # invoice keeps its balance until the shop credits it.
@@ -2033,7 +2103,7 @@ async def change_status(
     order_id: str,
     data: StatusChange,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_edit_tickets")),
     request: Request = None,
 ):
     """Move a job to another status. A replay with the same Idempotency-Key (the tech app's
@@ -2264,7 +2334,7 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
         # QA F1: any text (or an invoice / PO / estimate key such as inv_paid) used to be saved and
         # could lock the job closed. Only the record's own, switched-on pipeline is accepted.
         kind = "an estimate" if order.is_estimate else "a job"
-        raise HTTPException(422, f"'{data.status}' isn't a status for {kind}. "
+        raise HTTPException(422, f"'{data.status.replace('_', ' ')}' isn't a status for {kind}. "
                                  "Pick one from the list (Settings > Statuses).")
     # Q27: an estimate that becomes a job on entering this status brings its asset onto a job, so
     # the one-open-ticket rule is a gate here, before anything is saved.
@@ -2305,7 +2375,9 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
     # Phase B.7: enforce status transfer rules (allowed from->to for this role)
     from backend.routers.statuses import is_transition_allowed
     if not await is_transition_allowed(db, current.org_id, current.role_id, order.status, data.status):
-        raise HTTPException(403, f"You can't move this order from '{order.status}' to '{data.status}'.")
+        from backend.services.wording import order_status_name as _sname
+        raise HTTPException(403, f"You can't move this order from '{await _sname(db, current.org_id, order.status, _rt)}' "
+                                 f"to '{await _sname(db, current.org_id, data.status, _rt)}'.")
     if is_dropping and data.status != order.status and not ((data.reason or "").strip() or order.cancel_reason):
         raise HTTPException(422, "Choose a reason for dropping this job.")
 
@@ -2354,10 +2426,10 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
                 if not data.allow_unpaid:
                     _who = ("Take the payment first, or move it on unpaid if the customer will pay later."
                             if _mgr else "Take the payment first, or ask a manager to move it on unpaid.")
-                    raise _gate("unpaid", f"This job still has {_owed_now:,.2f} to pay before '{target.name}'. {_who}",
+                    raise _gate("unpaid", f"This job still has {group_amount(_owed_now)} to pay before '{target.name}'. {_who}",
                                 owed=_owed_now, can_override=_mgr)
                 if not _mgr:
-                    raise _gate("unpaid", f"This job still has {_owed_now:,.2f} to pay. Only a manager can move it "
+                    raise _gate("unpaid", f"This job still has {group_amount(_owed_now)} to pay. Only a manager can move it "
                                           f"to '{target.name}' unpaid.", status_code=403, owed=_owed_now, can_override=False)
 
     # Completion gate: when closing, enforce required checklist items + (optional)
@@ -2465,6 +2537,12 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
             await log_system_event(db, current.org_id, "order", order.id,
                                    "Plan no longer covers: " + ", ".join(_l.description for _l in _dropped))
         await _mb.record_usage(db, order)
+    if not is_closing:
+        # Reopened: the job is open again, so Reports' open count, the overdue flag and the
+        # closed-jobs report stop treating it as closed. The next close stamps a fresh date.
+        # Revenue follows the same rule on purpose: an unbilled job that is open again is unfinished
+        # work, so it earns on its next close (re-closing always moved it there), not its first.
+        order.closed_at = None
     if is_closing:
         order.closed_at = now_utc()
         # Build 144dr — auto-draft an invoice on close (org opt-in). Never blocks
@@ -2844,7 +2922,7 @@ async def set_intake_photos(
     order_id: str,
     data: IntakePhotosIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_edit_tickets")),
 ):
     """Replace a work order's intake (condition) photos with the given media blob ids. Used to add
     or remove photos after the order was created; the blobs are uploaded first via POST /api/media."""
@@ -2870,7 +2948,7 @@ async def add_intake_photos(
     order_id: str,
     data: IntakePhotosIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_edit_tickets")),
 ):
     """Append photos to a work order (the phone app's camera button). Unlike the PATCH, which
     replaces the whole list, this adds to whatever is there now under a row lock, so two people
@@ -2904,7 +2982,7 @@ async def set_intake_photo_label(
     blob_id: str,
     data: PhotoLabelIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_edit_tickets")),
 ):
     """gc144g3 — mark what a job photo shows (check-in, before, after, damage), or clear it."""
     order = (await db.execute(select(Order).where(
@@ -2934,7 +3012,7 @@ async def set_intake_markup(
     order_id: str,
     data: MarkupIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_edit_tickets")),
 ):
     """144dg — attach a marked-up copy to an intake photo, keeping the untouched original on file."""
     order = (await db.execute(select(Order).where(
@@ -2967,6 +3045,8 @@ async def set_deposit(
     order = await _order_for_header_edit(db, current, order_id, if_match)
     await _guard_order_access(db, current, order)
     await _guard_editable(db, order, current)   # a closed job changes only with "Edit the closed ticket"
+    # QA 18 Dec 2026: what the customer is asked to pay is money on the job, like taking it.
+    await assert_perm(db, current, "can_take_payments")
     if data.percent is not None:
         if data.percent < 0 or data.percent > 100:
             raise HTTPException(400, "percent must be 0–100")
@@ -3266,7 +3346,7 @@ async def capture_signature(
     order_id: str,
     data: SignatureIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_edit_tickets")),
     request: Request = None,
 ):
     """Capture a customer signature in-shop (e.g. on device pickup/handover).
@@ -3460,6 +3540,10 @@ async def invoice_preview(
               "line_type": l.line_type,
               "total": q2(l.total if l.total is not None else (l.qty or 0) * (l.unit_price or 0))}
              for l in order.lines]
+    if not await has_perm(db, current, "can_view_item_prices"):   # as the job's own lines
+        for ln in lines:
+            for k in LINE_PRICE_KEYS:
+                ln.pop(k, None)
     from backend.services.order_money import balance_due
     balance = await balance_due(db, order)
     return {
@@ -3668,11 +3752,11 @@ async def _finish_order(order_id: str, data: FinishIn, db: AsyncSession, current
         if not p.amount or p.amount <= 0:
             raise HTTPException(400, "Payment amount must be positive")
         if q2(p.amount) > remaining:
-            raise HTTPException(400, f"That's more than is owed. The balance due is {max(remaining, 0):.2f}.")
+            raise HTTPException(400, f"That's more than is owed. The balance due is {group_amount(max(remaining, 0))}.")
         acc = (await db.execute(select(Account).where(
             Account.id == p.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
         if not acc:
-            raise HTTPException(404, "Account not found")
+            raise HTTPException(404, "Cashbox not found")
         _pay, fee = await post_order_payment(db, current.org_id, order, q2(p.amount), acc, p.method,
                                              actor_id=current.id)
         from backend.routers.feed import log_system_event
@@ -3744,7 +3828,8 @@ async def _notify_order_customer(order_id: str, data: NotifyIn, db: AsyncSession
     if client:
         recipient = client.email if data.channel == "email" else client.phone
     if not recipient:
-        raise HTTPException(422, f"No {data.channel} on file for this customer")
+        from backend.services.wording import channel_contact
+        raise HTTPException(422, f"No {channel_contact(data.channel)} on file for this customer")
     body = await _nr.with_opt_out(db, current.org_id, o.client_id, data.channel, data.body)
     log = NotificationLog(org_id=current.org_id, scope="client", channel=data.channel, trigger_event="manual",
                           order_id=o.id, client_id=o.client_id, recipient=recipient,
@@ -3752,7 +3837,7 @@ async def _notify_order_customer(order_id: str, data: NotifyIn, db: AsyncSession
     if channel_consented(client, data.channel):
         log.status = "scheduled"
     else:
-        log.status, log.error = "skipped", f"No client consent for {data.channel}"
+        log.status, log.error = "skipped", f"No customer consent for {data.channel}"
     db.add(log)
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "order", o.id, f"{data.channel.upper()} message to customer")
@@ -3829,7 +3914,8 @@ async def send_estimate(
         Client.id == o.client_id, Client.org_id == current.org_id))).scalar_one_or_none() if o.client_id else None
     org = (await db.execute(select(Organisation).where(Organisation.id == current.org_id))).scalar_one_or_none()
     shop = org.name if org else "Your repair shop"
-    body = (f"{shop}: your estimate {o.order_number} for {float(o.total or 0):.2f} is ready. "
+    from backend.services.currency import org_formatter
+    body = (f"{shop}: your estimate {o.order_number} for {org_formatter(org)(o.total)} is ready. "
             f"Review and approve it here: {track_link(o)}")
     from backend.services.customer_messages import pick_channel
     attachment = None
@@ -3975,7 +4061,7 @@ async def _duplicate_order(order_id: str, data: DuplicateOrderIn, db: AsyncSessi
 async def ensure_public_link(
     order_id: str,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_edit_tickets")),
 ):
     """Return the public tracking link for an order, minting a cryptographically
     secure token the first time it's requested. Older or seeded orders may not
@@ -4008,7 +4094,7 @@ async def _link_note(db, current: Employee, order: Order, action: str, was_revok
 async def rotate_public_link(
     order_id: str,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_edit_tickets")),
 ):
     """C: mint a fresh public token, invalidating every previously-shared link for
     this order (improves on Orderry, whose copied links can't be revoked)."""
@@ -4028,7 +4114,7 @@ async def rotate_public_link(
 async def revoke_public_link(
     order_id: str,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_edit_tickets")),
 ):
     """C: kill the public link entirely — the track page 404s until staff mint a new link. The
     revocation is remembered (PR F), so the public lookup and automatic sends never bring it back."""
@@ -4364,9 +4450,9 @@ async def _archive_order(db, current, order_id, reason, do_refund):
                 Transaction.ref_type == "order", Transaction.ref_id == order_id,
                 Transaction.txn_type == "invoice_payment", Transaction.status != "deleted"))).scalar() or 0
             if q2(float(took)) > 0:
-                raise HTTPException(409, f"{amt:.2f} has to go back to the customer from the “{acct.name}” drawer, "
-                                         f"but it holds only {float(acct.balance or 0):.2f}. Put the cash back in "
-                                         "the drawer (or move it there), then delete the job.")
+                raise HTTPException(409, f"{group_amount(amt)} has to go back to the customer from the “{acct.name}” cashbox, "
+                                         f"but it holds only {group_amount(float(acct.balance or 0))}. Put the cash back in "
+                                         "the cashbox (or move it there), then delete the job.")
         from backend.routers.cash import system_posting
         from backend.routers.returns import book_refund
         for acc_id, amt in plan.items():
@@ -5150,7 +5236,7 @@ async def _log_amount_change(db, org_id, order, prev_total):
         return
     from backend.routers.feed import log_system_event
     await log_system_event(db, org_id, "order", order.id,
-                           f"Amount changed: {prev_total:.2f} → {new_total:.2f}")
+                           f"Amount changed: {group_amount(prev_total)} → {group_amount(new_total)}")
 
 
 async def _stop_job_timers(db, order, bill: bool = True) -> None:
@@ -5271,6 +5357,7 @@ async def _guard_discount_approval(db, org_id, perms, discount, discount_type, i
 async def _guard_editable(db, order, current):
     """Block edits if the order's current status locks edits (e.g. closed). A closed order
     that doesn't lock edits can still only be changed by roles with "Edit the closed ticket"."""
+    await assert_perm(db, current, "can_edit_tickets")   # owner 24 Dec 2026: reading a job isn't changing it
     st = (await db.execute(select(OrderStatus).where(
         OrderStatus.org_id == current.org_id, OrderStatus.key == order.status,
         OrderStatus.record_type == ("estimate" if order.is_estimate else "work_order")))).scalars().first()

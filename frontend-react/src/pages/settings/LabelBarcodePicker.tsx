@@ -27,7 +27,7 @@ export default function LabelBarcodePicker({ value, onChange }: { value: Barcode
   return (
     <div className="space-y-2 pt-1 border-t border-slate-100">
       <div>
-        <label htmlFor="lbl-bc-field" className="block text-[11px] font-semibold text-ink-tertiary mb-1">{"{Barcode}"} encodes</label>
+        <label htmlFor="lbl-bc-field" className="block text-xs font-semibold text-ink-tertiary mb-1">{"{Barcode}"} encodes</label>
         <TeklySelect id="lbl-bc-field" value={field} className={sel}
           onChange={(e) => onChange({ ...value, barcode_field: e.target.value || null })}>
           <option value="">First filled: barcode, SKU, code</option>
@@ -36,12 +36,12 @@ export default function LabelBarcodePicker({ value, onChange }: { value: Barcode
       </div>
       {field && (
         <div>
-          <label htmlFor="lbl-bc-type" className="block text-[11px] font-semibold text-ink-tertiary mb-1">Barcode type for {BARCODE_FIELDS.find((f) => f.key === field)?.label}</label>
+          <label htmlFor="lbl-bc-type" className="block text-xs font-semibold text-ink-tertiary mb-1">Barcode type for {BARCODE_FIELDS.find((f) => f.key === field)?.label}</label>
           <TeklySelect id="lbl-bc-type" value={kind} className={sel}
             onChange={(e) => onChange({ ...value, barcode_types: { ...(value.barcode_types || {}), [field]: e.target.value } })}>
             {BARCODE_TYPES.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}
           </TeklySelect>
-          {hint && <p className="mt-1 text-[11px] text-ink-tertiary">{hint}</p>}
+          {hint && <p className="mt-1 text-xs text-ink-tertiary">{hint}</p>}
         </div>
       )}
     </div>

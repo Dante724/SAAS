@@ -402,7 +402,7 @@ async def memberships_for(client_id: Optional[str] = None, device_id: Optional[s
                           db: AsyncSession = Depends(get_db), current: Employee = Depends(get_current_employee)):
     """What a client (profile card) or an asset (asset page) has: live plans and former ones."""
     if not client_id and not device_id:
-        raise HTTPException(422, "Pass a client or an asset")
+        raise HTTPException(422, "Pass a customer or an asset")
     if client_id:   # PR E: the client's plans follow contact scope, like the client card
         from backend.services import scoping
         c = (await db.execute(select(Client).where(
@@ -644,9 +644,9 @@ async def transfer_membership(mid: str, data: TransferIn, db: AsyncSession = Dep
     new_client = data.client_id or m.client_id
     if not (await db.execute(select(Client.id).where(
             Client.id == new_client, Client.org_id == current.org_id))).scalar_one_or_none():
-        raise HTTPException(404, "Client not found")
+        raise HTTPException(404, "Contact not found")
     if device.client_id and device.client_id != new_client:
-        raise HTTPException(409, "That asset belongs to another client")
+        raise HTTPException(409, "That asset belongs to another customer")
     plan = await _plan(db, current.org_id, m.plan_id)
     if not svc.eligible(plan, device):
         raise HTTPException(409, f"{plan.name} isn't for this kind of asset")

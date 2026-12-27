@@ -13,7 +13,7 @@ Orderry models each as a **document**:
 from decimal import Decimal
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -205,9 +205,18 @@ async def list_returns(
 @router.post("/returns", status_code=201)
 async def create_return(
     data: ReturnIn,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_manage_inventory")),
 ):
+    """A retry with the same Idempotency-Key gets the first answer back instead of moving the
+    stock again."""
+    from backend.services.idempotency import run_once
+    return await run_once(db, current.org_id, request, "stock_docs.return", data,
+                          lambda: _create_return(data, db, current))
+
+
+async def _create_return(data: ReturnIn, db: AsyncSession, current: Employee):
     if not data.lines:
         raise HTTPException(400, "A return needs at least one line")
     if data.settlement not in ("balance", "cash"):
@@ -410,9 +419,18 @@ async def list_write_offs(
 @router.post("/write-offs", status_code=201)
 async def create_write_off(
     data: WriteOffIn,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_manage_inventory")),
 ):
+    """A retry with the same Idempotency-Key gets the first answer back instead of moving the
+    stock again."""
+    from backend.services.idempotency import run_once
+    return await run_once(db, current.org_id, request, "stock_docs.write_off", data,
+                          lambda: _create_write_off(data, db, current))
+
+
+async def _create_write_off(data: WriteOffIn, db: AsyncSession, current: Employee):
     if not data.lines:
         raise HTTPException(400, "A write-off needs at least one line")
     w = await wh.guard_action(db, current, "writeoff",

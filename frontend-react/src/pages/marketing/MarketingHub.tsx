@@ -13,16 +13,23 @@ import { Link } from "react-router-dom";
 import { Avatar } from "../orders/look";
 import { PhoneIncoming, PhoneOutgoing } from "lucide-react";
 import { buttonClass } from "../../components/Button";
+import Dialog from "../../components/Dialog";
+import { Field } from "../../components/Field";
 import { Badge, type BadgeTone } from "../../components/Card";
 import { theadRowClass } from "../../components/Table";
+import { useMe } from "../../context/Me";
 
 // Marketing: campaigns (SMS/email blasts by segment) + call log — legacy /comms surface.
 const CHANNEL: Record<string, string> = { sms: "SMS", email: "Email" };
-const SEGMENT: Record<string, string> = { all: "All clients", loyalty: "Loyalty members", lapsed: "Lapsed clients" };
+const SEGMENT: Record<string, string> = { all: "All customers", loyalty: "Loyalty members", lapsed: "Lapsed customers" };
 const MISSED = ["missed", "no-answer", "no_answer", "failed", "busy", "canceled"];
 const d = (iso?: string) => fmtServerTime(iso) || "—";
 
 export default function MarketingHub() {
+  // Campaigns are written and sent with "Manage company settings" (the server's rule): without it the
+  // list shows, the buttons don't (re-check 24 Dec 2026).
+  const { can } = useMe();
+  const manage = can("can_manage_settings");
   const [tab, setTab] = useState<"campaigns" | "calls">("campaigns");
   const [camps, setCamps] = useState<any[] | null>(null);
   const [calls, setCalls] = useState<any[] | null>(null);
@@ -65,22 +72,22 @@ export default function MarketingHub() {
       <div className="flex-1 overflow-y-auto px-4 md:px-6 py-5">
         {tab === "campaigns" && (
           <div className="space-y-3">
-            <div className="flex"><button onClick={() => setDraft({ channel: "sms", segment: "all" })} className="px-4 py-2 rounded-xl bg-primary text-white text-xs font-semibold hover:bg-primary-container flex items-center gap-1.5"><M n="add" c="text-sm" />New campaign</button></div>
+            {manage && <div className="flex"><button onClick={() => setDraft({ channel: "sms", segment: "all" })} className={buttonClass("primary", "md")}><M n="add" c="text-sm" />New campaign</button></div>}
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
               <div className="overflow-x-auto">
               <table className="w-full min-w-[640px] text-left text-xs">
-                <thead><tr className={theadRowClass}><th className="py-3 px-4">Name</th><th className="py-3 px-4">Channel</th><th className="py-3 px-4">Segment</th><th className="py-3 px-4">Status</th><th className="py-3 px-4 text-right">Recipients</th><th className="py-3 px-4 text-right">Action</th></tr></thead>
+                <thead><tr className={theadRowClass}><th className="py-3 px-4">Name</th><th className="py-3 px-4">Channel</th><th className="py-3 px-4">Segment</th><th className="py-3 px-4">Status</th><th className="py-3 px-4 text-right">Recipients</th>{manage && <th className="py-3 px-4 text-right">Action</th>}</tr></thead>
                 <tbody className="divide-y divide-slate-100">
-                  {!camps && <SkeletonRows cols={6} />}
-                  {camps?.length === 0 && <tr><td colSpan={6} className="py-10 px-4 text-center text-xs text-ink-secondary">No campaigns yet. Write one SMS or email and send it to a group of clients.</td></tr>}
+                  {!camps && <SkeletonRows cols={manage ? 6 : 5} />}
+                  {camps?.length === 0 && <tr><td colSpan={manage ? 6 : 5} className="py-10 px-4 text-center text-xs text-ink-secondary">{manage ? "No campaigns yet. Write one SMS or email and send it to a group of customers." : "No campaigns yet."}</td></tr>}
                   {pageCamps.map((c) => (
                     <tr key={c.id} className="hover:bg-slate-50 text-ink-secondary">
                       <td className="py-2.5 px-4 font-semibold text-ink-primary">{c.name}</td>
                       <td className="py-2.5 px-4">{CHANNEL[c.channel] || humanize(c.channel)}</td>
                       <td className="py-2.5 px-4">{SEGMENT[c.segment] || humanize(c.segment)}</td>
-                      <td className="py-2.5 px-4"><Badge tone={pill(c.status)} size="sm">{humanize(c.status)}</Badge>{c.sent_at ? <span className="block text-[11px] text-ink-tertiary">{d(c.sent_at)}</span> : null}</td>
+                      <td className="py-2.5 px-4"><Badge tone={pill(c.status)} size="sm">{humanize(c.status)}</Badge>{c.sent_at ? <span className="block text-xs text-ink-tertiary">{d(c.sent_at)}</span> : null}</td>
                       <td className="py-2.5 px-4 text-right tabular-nums">{c.recipients ?? "—"}</td>
-                      <td className="py-2.5 px-4 text-right">{c.status !== "sent" && <button onClick={() => send(c)} disabled={busy} className="px-3 py-1.5 rounded-lg bg-primary text-white text-xs font-semibold hover:bg-primary-container disabled:opacity-50">Send</button>}</td>
+                      {manage && <td className="py-2.5 px-4 text-right">{c.status !== "sent" && <button onClick={() => send(c)} disabled={busy} className="px-3 py-1.5 rounded-lg bg-primary text-white text-xs font-semibold hover:bg-primary-container disabled:opacity-50">Send</button>}</td>}
                     </tr>
                   ))}
                 </tbody>
@@ -120,7 +127,7 @@ export default function MarketingHub() {
                         <div className="flex items-center gap-2.5">
                           <Avatar name={name} size={28} />
                           <div className="min-w-0">
-                            <div className="text-[13px] font-medium text-ink-primary truncate">{name || theirs || "Unknown number"}</div>
+                            <div className="text-sm font-medium text-ink-primary truncate">{name || theirs || "Unknown number"}</div>
                             {sub && <div className="text-xs text-ink-tertiary tabular-nums whitespace-nowrap">{sub}</div>}
                           </div>
                         </div>
@@ -140,22 +147,16 @@ export default function MarketingHub() {
       </div>
 
       {draft && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={() => setDraft(null)} />
-          <div className="relative w-full max-w-md bg-white rounded-2xl shadow-menu border border-slate-200/90">
-            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between"><h3 className="text-sm font-semibold text-ink-primary">New campaign</h3><button aria-label="Close" onClick={() => setDraft(null)} className="w-7 h-7 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button></div>
-            <div className="p-5 space-y-3">
-              <input value={draft.name || ""} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="Campaign name" className={inp} />
+        <Dialog title="New campaign" onClose={() => setDraft(null)}
+          footer={<><button onClick={saveCampaign} disabled={busy || !draft.name?.trim()} className={buttonClass("primary", "md")}>Save draft</button><button onClick={() => setDraft(null)} className="px-4 py-2 rounded-lg border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50">Cancel</button></>}>
+              <Field label="Campaign name" htmlFor="camp-name"><input id="camp-name" value={draft.name || ""} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="Spring screen repair offer" className={inp} /></Field>
               <div className="grid grid-cols-2 gap-2">
-                <TeklySelect value={draft.channel} onChange={(e) => setDraft({ ...draft, channel: e.target.value })} className={inp}><option value="sms">SMS</option><option value="email">Email</option></TeklySelect>
-                <TeklySelect value={draft.segment} onChange={(e) => setDraft({ ...draft, segment: e.target.value })} className={inp}><option value="all">All clients</option><option value="loyalty">Loyalty members</option><option value="lapsed">Lapsed clients</option></TeklySelect>
+                <Field label="Channel" htmlFor="camp-channel"><TeklySelect id="camp-channel" value={draft.channel} onChange={(e) => setDraft({ ...draft, channel: e.target.value })} className={inp}><option value="sms">SMS</option><option value="email">Email</option></TeklySelect></Field>
+                <Field label="Send to" htmlFor="camp-segment"><TeklySelect id="camp-segment" value={draft.segment} onChange={(e) => setDraft({ ...draft, segment: e.target.value })} className={inp}><option value="all">All customers</option><option value="loyalty">Loyalty members</option><option value="lapsed">Lapsed customers</option></TeklySelect></Field>
               </div>
-              {draft.channel === "email" && <input value={draft.subject || ""} onChange={(e) => setDraft({ ...draft, subject: e.target.value })} placeholder="Email subject" className={inp} />}
-              <textarea value={draft.body || ""} onChange={(e) => setDraft({ ...draft, body: e.target.value })} placeholder="Message…" className={`${inp} h-24 resize-none`} />
-              <div className="flex justify-start gap-2"><button onClick={saveCampaign} disabled={busy || !draft.name?.trim()} className={buttonClass("primary", "md")}>Save draft</button><button onClick={() => setDraft(null)} className="px-4 py-2 rounded-lg border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50">Cancel</button></div>
-            </div>
-          </div>
-        </div>
+              {draft.channel === "email" && <Field label="Email subject" htmlFor="camp-subject"><input id="camp-subject" value={draft.subject || ""} onChange={(e) => setDraft({ ...draft, subject: e.target.value })} className={inp} /></Field>}
+              <Field label="Message" htmlFor="camp-body"><textarea id="camp-body" value={draft.body || ""} onChange={(e) => setDraft({ ...draft, body: e.target.value })} className={`${inp} h-24 resize-none`} /></Field>
+        </Dialog>
       )}
       {toast && <div className="fixed bottom-6 left-1/2 -translate-x-1/2 bg-ink-primary text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-menu z-[70]">{toast}</div>}
     </Shell>

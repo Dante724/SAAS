@@ -40,7 +40,7 @@ export default function AddressFields({ value, onChange, legacy, idPrefix = "add
   return (
     <fieldset className="space-y-2.5">
       <legend className={`${lbl} text-xs`}>Address{required && <span className="text-rose-500"> *</span>}</legend>
-      {legacy && !hasParts(value) && <p className="text-[11px] text-ink-tertiary">Saved as one line: <span className="text-ink-secondary">{legacy}</span>. Fill in the fields below to split it.</p>}
+      {legacy && !hasParts(value) && <p className="text-xs text-ink-tertiary">Saved as one line: <span className="text-ink-secondary">{legacy}</span>. Fill in the fields below to split it.</p>}
       <div><label htmlFor={id("street")} className="sr-only">Street</label>
         <input id={id("street")} value={value.addr_street || ""} onChange={(e) => set("addr_street", e.target.value)} placeholder="Street and number" className={field} /></div>
       <div className="grid grid-cols-2 gap-2.5">

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
 import { M } from "../../components/Shell";
+import Drawer from "../../components/Drawer";
 import Switch from "../../components/Switch";
 import { api } from "../../api/client";
 import { confirmDialog, selectDialog } from "../../lib/dialog";
@@ -25,7 +26,7 @@ const STAGES: Record<string, { label: string; icon: string; plain: string }> = {
   ready: { label: "Ready for pickup", icon: "notifications", plain: "Ready" },
   finished: { label: "Finished", icon: "check_circle", plain: "Closed" },
 };
-const STAGE_COLOR: Record<string, string> = { arrived: "#378ADD", working: "#7F77DD", ready: "#1D9E75", finished: "#639922" };
+const STAGE_COLOR: Record<string, string> = { arrived: "#378ADD", working: "#0E7490", ready: "#1D9E75", finished: "#639922" };
 
 export const GROUP_OPTIONS: [string, string][] = [["new", "Just arrived"], ["in_progress", "Being worked on"], ["pending", "Waiting (parts, approval…)"],
   ["ready", "Ready for pickup"], ["closed", "Finished"], ["dropped", "Not collected / cancelled"]];
@@ -103,7 +104,7 @@ export function StatusList({ statuses, recordType, onRecordType, onOpen, onAdd, 
   const inMore = more.some(([rt]) => rt === recordType);
 
   return (
-    <div className="max-w-3xl space-y-4">
+    <div className="space-y-4">
       <div className="flex items-center gap-2 flex-wrap">
         <button onClick={onAdd} className={buttonClass("primary", "md")}><M n="add" c="text-sm" />Add status</button>
         <div className="inline-flex items-center bg-slate-100 rounded-xl p-1">
@@ -127,7 +128,7 @@ export function StatusList({ statuses, recordType, onRecordType, onOpen, onAdd, 
                 <div key={k} className="rounded-full transition-all" style={{ flex: totalJobs ? Math.max(stageTotals[k], totalJobs * 0.04) : 1, background: STAGE_COLOR[k], opacity: stageTotals[k] ? 1 : 0.25 }} />
               ))}
             </div>
-            <div className="flex justify-between mt-1.5 text-[11px] text-ink-tertiary">
+            <div className="flex justify-between mt-1.5 text-xs text-ink-tertiary">
               <span>{stageTotals.arrived} just arrived</span><span>{stageTotals.working} in the shop</span><span>{stageTotals.ready} ready</span><span>{stageTotals.finished} finished in 30 days</span>
             </div>
           </div>
@@ -141,7 +142,7 @@ export function StatusList({ statuses, recordType, onRecordType, onOpen, onAdd, 
           return (
             <div key={s.id}>
               {head && (
-                <div className="flex items-center gap-1.5 px-3 pt-4 pb-1 text-[11px] font-semibold text-ink-tertiary">
+                <div className="flex items-center gap-1.5 px-3 pt-4 pb-1 text-xs font-semibold text-ink-tertiary">
                   <M n={STAGES[stage].icon} c="text-sm" />{plainStages ? STAGES[stage].label : STAGES[stage].plain}
                 </div>
               )}
@@ -159,11 +160,11 @@ export function StatusList({ statuses, recordType, onRecordType, onOpen, onAdd, 
                 </div>
                 <span className="w-3 h-3 rounded-full flex-shrink-0" style={{ background: s.color || "#94a3b8", boxShadow: `0 0 0 3px rgb(var(--c-card)), 0 0 0 4px ${(s.color || "#94a3b8")}55` }} />
                 <span className="text-sm font-medium text-ink-primary truncate">{s.name}</span>
-                {s.is_default && <span className="text-[11px] text-ink-tertiary">starts every job</span>}
+                {s.is_default && <span className="text-xs text-ink-tertiary">starts every job</span>}
                 <span className="ml-auto flex items-center gap-1.5">
-                  {counts && <span className="text-[11px] text-ink-tertiary mr-1 whitespace-nowrap">{terminal ? `${s.job_count || 0} in 30 days` : `${s.job_count || 0} ${s.job_count === 1 ? "job" : "jobs"}`}</span>}
+                  {counts && <span className="text-xs text-ink-tertiary mr-1 whitespace-nowrap">{terminal ? `${s.job_count || 0} in 30 days` : `${s.job_count || 0} ${s.job_count === 1 ? "job" : "jobs"}`}</span>}
                   {badges(s, ownMessages(s)).map((b) => (
-                    <span key={b.icon} title={b.title} aria-label={b.title} className="w-6 h-6 rounded-md bg-slate-100 text-ink-secondary grid place-items-center"><M n={b.icon} c="text-[14px]" /></span>
+                    <span key={b.icon} title={b.title} aria-label={b.title} className="inline-flex"><M n={b.icon} c="text-[16px] text-ink-tertiary" /></span>
                   ))}
                   <button aria-label={`More actions for ${s.name}`} onClick={(e) => { e.stopPropagation(); setMenu(menu === s.id ? null : s.id); }}
                     className="w-7 h-7 rounded-lg grid place-items-center text-ink-tertiary hover:bg-slate-100 hover:text-ink-primary opacity-0 group-hover:opacity-100 focus:opacity-100"><M n="more_horiz" c="text-base" /></button>
@@ -219,7 +220,6 @@ function MovesPanel({ statuses, onFlash }: { statuses: any[]; onFlash: (m: strin
   return (
     <div className="mt-2 border-t border-slate-100">
       <button onClick={() => { setOpen((v) => !v); setEditing(null); }} aria-expanded={open} className="w-full flex items-center gap-3 px-3 py-3 text-left">
-        <span className="w-8 h-8 rounded-lg bg-slate-100 text-ink-secondary grid place-items-center flex-shrink-0"><M n="swap_horiz" c="text-base" /></span>
         <span className="min-w-0">
           <span className="block text-sm text-ink-primary">Which status can follow which</span>
           <span className="block text-xs text-ink-tertiary">{limited ? `${limited} ${limited === 1 ? "status has" : "statuses have"} limits. The rest can move anywhere.` : "Jobs can move to any status"}</span>
@@ -244,14 +244,14 @@ function MovesPanel({ statuses, onFlash }: { statuses: any[]; onFlash: (m: strin
                     {!isEdit && (mine.length === 0
                       ? <span className="text-xs text-ink-tertiary">Any status</span>
                       : <span className="flex items-center gap-1.5 flex-wrap">
-                          <span className="text-[11px] text-ink-tertiary">Only</span>
+                          <span className="text-xs text-ink-tertiary">Only</span>
                           {mine.map((tid) => { const t = statuses.find((x) => x.id === tid); return t && (
                             <span key={tid} className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-white border border-slate-200 text-xs text-ink-primary"><Dot c={t.color} />{t.name}</span>
                           ); })}
                         </span>)}
-                    {isEdit && <span className="text-[11px] text-ink-tertiary">{mine.length ? "Only the ones you pick" : "Pick where a job can go next"}</span>}
+                    {isEdit && <span className="text-xs text-ink-tertiary">{mine.length ? "Only the ones you pick" : "Pick where a job can go next"}</span>}
                     <span className="ml-auto flex items-center gap-2">
-                      {isEdit && mine.length > 0 && <button onClick={() => reset(fr.id)} disabled={busy} className="text-[11px] text-ink-secondary hover:text-ink-primary">Allow any</button>}
+                      {isEdit && mine.length > 0 && <button onClick={() => reset(fr.id)} disabled={busy} className="text-xs text-ink-secondary hover:text-ink-primary">Allow any</button>}
                       <button onClick={() => setEditing(isEdit ? null : fr.id)} className="text-xs font-semibold text-primary">{isEdit ? "Done" : mine.length ? "Change" : "Limit"}</button>
                     </span>
                   </div>
@@ -301,10 +301,6 @@ export function StatusEditor({ status, recordType = "work_order", statuses, onCl
   const [msgBusy, setMsgBusy] = useState<string | null>(null);
   const loadRules = () => api.get<any>("/notifications/rules").then((r) => setRules(r.items || [])).catch(() => setRules([]));
   useEffect(() => { loadRules(); api.get<any>("/notifications/providers").then((r) => setProviders(r.channels || {})).catch(() => setProviders({})); }, []);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKey); return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
   const set = (k: string, v: any) => setF((s: any) => ({ ...s, [k]: v }));
   const terminal = f.status_group === "closed" || f.status_group === "dropped";
   const jobs = hasCounts(rt);
@@ -364,9 +360,8 @@ export function StatusEditor({ status, recordType = "work_order", statuses, onCl
   const order = [...statuses.filter((s) => s.id !== status?.id)];
   const lbl = "block text-sm font-medium text-ink-primary mb-1.5";
   // A plain function (not a component), so the rows aren't remounted on every keystroke.
-  const switchRow = (k: string, icon: string, label: string, hint?: string) => (
+  const switchRow = (k: string, label: string, hint?: string) => (
     <div key={k} className="flex items-center gap-3 py-2.5 border-t border-slate-100 first:border-0">
-      <span className="w-8 h-8 rounded-lg bg-slate-100 text-ink-secondary grid place-items-center flex-shrink-0"><M n={icon} c="text-base" /></span>
       <span className="min-w-0"><span className="block text-sm text-ink-primary">{label}</span>{hint && <span className="block text-xs text-ink-tertiary">{hint}</span>}</span>
       <span className="ml-auto"><Switch label={label} on={!!f[k]} onChange={(v) => set(k, v)} /></span>
     </div>
@@ -377,25 +372,27 @@ export function StatusEditor({ status, recordType = "work_order", statuses, onCl
   );
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 bg-ink-primary/30" aria-hidden="true" onClick={onClose} />
-      <div role="dialog" aria-label={isNew ? "New status" : `Edit ${f.name}`} className="relative w-[460px] max-w-full bg-white h-full shadow-clay-drawer flex flex-col border-l border-slate-200/90 animate-[slideIn_.28s_cubic-bezier(.16,1,.3,1)]">
-        <style>{`@keyframes slideIn{from{transform:translateX(100%)}to{transform:translateX(0)}}`}</style>
+    <Drawer size="sm" flush label={isNew ? "New status" : `Edit ${f.name}`} onClose={onClose}
+      header={
         <div className="flex items-center gap-3 px-5 pt-5 pb-3">
           <span className="w-4 h-4 rounded-full flex-shrink-0" style={{ background: f.color, boxShadow: `0 0 0 3px #fff, 0 0 0 5px ${f.color}55` }} />
           <input value={f.name || ""} onChange={(e) => set("name", e.target.value)} placeholder="Status name, like Ready for pickup" autoFocus={isNew}
             aria-label="Status name" className="flex-1 min-w-0 text-lg font-semibold text-ink-primary bg-transparent outline-none placeholder:text-ink-tertiary placeholder:font-normal border-b border-transparent focus:border-slate-200 py-0.5" />
           <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-100 grid place-items-center text-ink-tertiary flex-shrink-0"><M n="close" c="text-base" /></button>
         </div>
-
-        <div className="flex-1 overflow-y-auto px-5 pb-5 space-y-5">
+      }
+      footer={<>
+          <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : isNew ? "Add status" : "Save"}</button>
+          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
+      </>}>
+        <div className="px-5 pb-5 space-y-5">
           {err && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
 
           <div className="flex items-center gap-2 flex-wrap">
             {SWATCHES.map((c) => (
               <button key={c} type="button" onClick={() => set("color", c)} aria-label={`Colour ${c}`}
                 className={`w-6 h-6 rounded-full flex-shrink-0 grid place-items-center transition-transform hover:scale-110 ${f.color === c ? "ring-2 ring-offset-2 ring-slate-400" : ""}`} style={{ background: c }}>
-                {f.color === c && <M n="check" c="text-[11px] text-white" />}
+                {f.color === c && <M n="check" c="text-xs text-white" />}
               </button>
             ))}
             <label className="w-6 h-6 rounded-full border border-dashed border-slate-300 grid place-items-center cursor-pointer text-ink-tertiary hover:border-primary hover:text-primary" title="Custom colour">
@@ -424,8 +421,8 @@ export function StatusEditor({ status, recordType = "work_order", statuses, onCl
             <div className="flex items-start gap-2.5">
               <span className="w-8 h-8 rounded-full bg-slate-100 grid place-items-center flex-shrink-0 text-ink-secondary"><M n="smartphone" c="text-sm" /></span>
               <div>
-                <div className="bg-primary/10 text-ink-primary rounded-2xl rounded-bl-md px-3.5 py-2.5 text-[13px] leading-snug">Hi Sam, your iPhone 14 is now: <span className="font-semibold">{f.name?.trim() || "…"}</span>. Track it here: shop.link/t/8F2K</div>
-                <div className="text-[11px] text-ink-tertiary mt-1">Example. The exact wording is set in Notifications.</div>
+                <div className="bg-primary/10 text-ink-primary rounded-2xl rounded-bl-md px-3.5 py-2.5 text-sm leading-snug">Hi Sam, your iPhone 14 is now: <span className="font-semibold">{f.name?.trim() || "…"}</span>. Track it here: shop.link/t/8F2K</div>
+                <div className="text-xs text-ink-tertiary mt-1">Example. The exact wording is set in Notifications.</div>
               </div>
             </div>
           )}
@@ -435,7 +432,6 @@ export function StatusEditor({ status, recordType = "work_order", statuses, onCl
             {jobs && (
               <div className="py-2.5" data-testid="status-messages">
                 <div className="flex items-start gap-3">
-                  <span className="w-8 h-8 rounded-lg bg-slate-100 text-ink-secondary grid place-items-center flex-shrink-0"><M n="chat" c="text-base" /></span>
                   <span className="min-w-0">
                     <span className="block text-sm text-ink-primary">Message the customer</span>
                     <span className="block text-xs text-ink-tertiary">
@@ -461,10 +457,9 @@ export function StatusEditor({ status, recordType = "work_order", statuses, onCl
                 <p className="text-xs text-ink-tertiary mt-1.5 pl-11">{key ? "Switches save right away." : "Save the status first to give it its own message."}</p>
               </div>
             )}
-            {switchRow("triggers_invoice", "receipt_long", "Create an invoice")}
-            {switchRow("triggers_payment", "payments", "Ask for payment")}
+            {switchRow("triggers_invoice", "Create an invoice")}
+            {switchRow("triggers_payment", "Ask for payment")}
             <div className="flex items-center gap-3 py-2.5 border-t border-slate-100">
-              <span className="w-8 h-8 rounded-lg bg-slate-100 text-ink-secondary grid place-items-center flex-shrink-0"><M n="timer" c="text-base" /></span>
               <span className="text-sm text-ink-primary">Alert if a job is stuck here</span>
               {customLimit ? (
                 <span className="ml-auto flex items-center gap-1.5">
@@ -481,8 +476,8 @@ export function StatusEditor({ status, recordType = "work_order", statuses, onCl
               )}
             </div>
             {rt === "estimate" && <>
-              {switchRow("shows_accept", "verified", "Let the customer accept or decline", "Shows Accept / Decline on their estimate page")}
-              {switchRow("converts_to_order", "autorenew", "Turn into a work order")}
+              {switchRow("shows_accept", "Let the customer accept or decline", "Shows Accept / Decline on their estimate page")}
+              {switchRow("converts_to_order", "Turn into a work order")}
             </>}
           </div>
 
@@ -507,16 +502,15 @@ export function StatusEditor({ status, recordType = "work_order", statuses, onCl
           <div className="rounded-xl border border-slate-200">
             <button type="button" onClick={() => setAdv((v) => !v)} aria-expanded={adv} className="w-full flex items-center gap-2 px-4 py-3 text-sm text-ink-secondary hover:text-ink-primary">
               <M n="tune" c="text-base" />Advanced
-              {advCount > 0 && <span className="text-[11px] px-1.5 py-0.5 rounded-md bg-primary/10 text-primary font-semibold">{advCount} on</span>}
+              {advCount > 0 && <span className="text-xs px-1.5 py-0.5 rounded-md bg-primary/10 text-primary font-semibold">{advCount} on</span>}
               <M n={adv ? "expand_less" : "expand_more"} c="ml-auto text-base" />
             </button>
             {adv && (
               <div className="px-4 pb-4 space-y-4">
                 <div>
-                  {switchRow("is_default", "flag", "Start every new job here")}
-                  {switchRow("locks_edits", "lock", "Lock the job", "No edits once a job is here")}
+                  {switchRow("is_default", "Start every new job here")}
+                  {switchRow("locks_edits", "Lock the job", "No edits once a job is here")}
                   <div className="flex items-center gap-3 py-2.5 border-t border-slate-100">
-                    <span className="w-8 h-8 rounded-lg bg-slate-100 text-ink-secondary grid place-items-center flex-shrink-0"><M n="inventory_2" c="text-base" /></span>
                     <span className="text-sm text-ink-primary">Move the item to</span>
                     <TeklySelect value={f.moves_asset_to || ""} onChange={(e) => set("moves_asset_to", e.target.value)} className="ml-auto glass-input py-1.5 px-2 text-xs rounded-lg w-40">
                       <option value="">Don't move</option>
@@ -529,17 +523,11 @@ export function StatusEditor({ status, recordType = "work_order", statuses, onCl
                   <div className={lbl}>Needs before a job can move here</div>
                   <div className="flex gap-2 flex-wrap"><Pill k="require_comment" label="A comment" /><Pill k="require_payment" label="Full payment" /><Pill k="require_checklist" label="Checklist done" /></div>
                 </div>
-                {!isNew && <div className="text-[11px] text-ink-tertiary">Code used in reports and integrations: <span className="font-mono text-ink-secondary">{status.key}</span></div>}
+                {!isNew && <div className="text-xs text-ink-tertiary">Code used in reports and integrations: <span className="font-mono text-ink-secondary">{status.key}</span></div>}
               </div>
             )}
           </div>
         </div>
-
-        <div className="px-5 py-4 border-t border-slate-100 flex items-center gap-2">
-          <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : isNew ? "Add status" : "Save"}</button>
-          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
-        </div>
-      </div>
-    </div>
+    </Drawer>
   );
 }

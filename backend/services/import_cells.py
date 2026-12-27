@@ -3,7 +3,8 @@
 Everything Excel does to a shop's data on the way in lives here, so every list importer gets the
 same rules:
 
-- ``read_sheet``: XLSX (openpyxl read-only, size + zip-bomb caps from core/spreadsheet) or CSV
+- ``read_sheet``: XLSX (openpyxl read-only, size + zip-bomb caps from core/spreadsheet) or CSV,
+  walking a bounded number of rows and keeping only filled ones (core/spreadsheet.data_rows)
   (BOM stripped; UTF-8, else the best-scoring of cp1252 / Mac Roman / latin-1; comma /
   semicolon / tab sniffed). Cells come back
   as text; a number Excel stored for a barcode keeps every digit ("4006381333931", never
@@ -26,9 +27,11 @@ from fastapi import HTTPException
 from backend.core.spreadsheet import (
     MAX_IMPORT_ROWS,
     MAX_XLSX_BYTES,
+    data_rows,
     open_xlsx,
     too_many_rows,
     unguard_cell,
+    xlsx_data_rows,
 )
 
 MAX_IMPORT_COLS = 200      # a real sheet has a few dozen; a row of 2M commas would pad into gigabytes
@@ -114,9 +117,9 @@ def encoding_note(enc: str | None) -> str | None:
     return f"Read as {ENCODING_LABELS.get(enc, enc)} (not UTF-8) — check accents"
 
 
-def _csv_rows(raw: bytes) -> tuple[list[list[str]], str]:
+def _csv_rows(raw: bytes) -> tuple[list[tuple[int, list[str]]], str]:
     text, enc = decode_text(raw)
-    text = text.lstrip("﻿")
+    text = text.lstrip("\ufeff")
     if "\x00" in text:
         raise HTTPException(422, "That doesn't look like a CSV file")
     sample = text[:20000]
@@ -124,34 +127,27 @@ def _csv_rows(raw: bytes) -> tuple[list[list[str]], str]:
         dialect = csv.Sniffer().sniff(sample, delimiters=",;\t|")
     except csv.Error:
         dialect = csv.excel
-    out, filled = [], 0
-    for row in csv.reader(io.StringIO(text), dialect):
+    out = []
+    for n, row in data_rows(csv.reader(io.StringIO(text), dialect)):
         while row and not row[-1].strip():
             row.pop()                   # trailing empty cells don't count as columns
         if len(row) > MAX_IMPORT_COLS:
             raise _too_wide()
-        out.append([_cell_text(c) for c in row])
-        filled += bool(row)
-        if filled > MAX_IMPORT_ROWS + 1:
-            raise HTTPException(413, too_many_rows(filled - 1))
+        out.append((n, [_cell_text(c) for c in row]))
     return out, enc
 
 
-def _xlsx_rows(raw: bytes) -> list[list[str]]:
+def _xlsx_rows(raw: bytes) -> list[tuple[int, list[str]]]:
     wb = open_xlsx(raw)
     try:
-        ws = wb.worksheets[0]
-        out, filled = [], 0
-        for row in ws.iter_rows(values_only=True, max_col=MAX_IMPORT_COLS + 1):
+        out = []
+        for n, row in xlsx_data_rows(wb.worksheets[0], MAX_IMPORT_COLS + 1):
             cells = [_cell_text(v) for v in row]
             while cells and not cells[-1]:
                 cells.pop()
             if len(cells) > MAX_IMPORT_COLS:
                 raise _too_wide()
-            out.append(cells)
-            filled += bool(cells)
-            if filled > MAX_IMPORT_ROWS + 1:
-                raise HTTPException(413, too_many_rows(filled - 1))
+            out.append((n, cells))
         return out
     finally:
         wb.close()
@@ -177,7 +173,8 @@ def read_sheet_ex(raw: bytes, file_name: str) -> tuple[list[str], list[list[str]
         grid = _xlsx_rows(raw)
     else:
         grid, enc = _csv_rows(raw)
-    numbered = [(i + 1, r) for i, r in enumerate(grid) if any(c.strip() for c in r)]
+    # (sheet row number, cells) of the non-blank rows only (core/spreadsheet.data_rows)
+    numbered = [(n, r) for n, r in grid if any(c.strip() for c in r)]
     if not numbered:
         raise HTTPException(422, "The file is empty")
     if len(numbered) - 1 > MAX_IMPORT_ROWS:

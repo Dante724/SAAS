@@ -230,7 +230,9 @@ async def test_linked_credit_note_reduces_invoice_and_cancel_reverses(client):
     inv = await _inv(client, H, iid)
     assert inv["credited"] == 20 and inv["balance_due"] == 30 and inv["status"] == "partial"
     assert [c["number"] for c in inv["credit_notes"]] == ["CN-00001"]
-    assert await _balance(client, H, cid) == before - 20
+    # a job-less invoice that still owes more than the note: the note lowers what it owes, and is
+    # not client credit as well (that credited the 20 twice)
+    assert await _balance(client, H, cid) == before
     # issued = locked
     r = await client.put(f"/api/finance/credit-notes/{cn['id']}", headers=H,
                          json={"invoice_id": iid, "lines": [{"description": "x", "qty": 1, "unit_price": 1}]})

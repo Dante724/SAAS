@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.db.database import get_db
 from backend.models import ChatMessage, ChatThread, Employee, Lead
 from backend.services import chat_status as cs
+from backend.services import marketing_source as mk
 from backend.services.auth import get_current_employee, require_perm
 from backend.services.dates import now_utc
 
@@ -309,14 +310,33 @@ async def create_thread(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_reply_customer")),
 ):
-    client = await cs.link_client(db, current.org_id, data.contact_phone)
-    t = ChatThread(org_id=current.org_id, channel=data.channel,
-                   contact_phone=data.contact_phone,
-                   contact_name=data.contact_name or (client.name if client else None),
-                   client_id=client.id if client else None, status="new", is_spam=False,
-                   last_message_at=now_utc())
-    db.add(t)
-    await db.flush()
+    """Open a conversation, or return the one this shop already has with that number on that
+    channel. Phone numbers are stored in E.164 (the shop's country for local numbers), the form
+    provider webhooks post, so the customer's reply lands in this thread and not a second one."""
+    handle = (data.contact_phone or "").strip()
+    if data.channel in cs.PHONE_CHANNELS:
+        from backend.models import Organisation
+        from backend.services.phones import to_e164
+        country = (await db.execute(select(Organisation.country).where(
+            Organisation.id == current.org_id))).scalar()
+        handle = to_e164(handle, country) or handle
+    handle = handle[:160]
+    t = (await db.execute(select(ChatThread).where(
+        ChatThread.org_id == current.org_id, ChatThread.channel == data.channel,
+        ChatThread.contact_phone == handle).order_by(ChatThread.created_at.desc()))).scalars().first()
+    client = None
+    if t is None:
+        client = await cs.link_client(db, current.org_id, handle)
+        t = ChatThread(org_id=current.org_id, channel=data.channel,
+                       contact_phone=handle,
+                       contact_name=data.contact_name or (client.name if client else None),
+                       client_id=client.id if client else None, status="new", is_spam=False,
+                       last_message_at=now_utc())
+        db.add(t)
+        await db.flush()
+    elif t.client_id:
+        from backend.models import Client
+        client = await db.get(Client, t.client_id)
     if data.first_message:
         db.add(ChatMessage(thread_id=t.id, direction="in", body=data.first_message,
                            status="received"))
@@ -346,20 +366,33 @@ async def _transport(db: AsyncSession, org_id: str, t: ChatThread, body: str) ->
 
 @router.post("/threads/{tid}/send", status_code=201)
 async def send_message(
-    tid: str, data: SendIn,
+    tid: str, data: SendIn, request: Request,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_reply_customer")),
 ):
+    """QA 12-13 bug 18: the composer sends one Idempotency-Key per message, so a double-click or a
+    retried request gets the first answer back instead of texting the customer twice."""
+    from backend.services.idempotency import run_once
+    return await run_once(db, current.org_id, request, f"chats.send:{tid}", data.model_dump(),
+                          lambda: _send_message(tid, data, db, current))
+
+
+async def _send_message(tid: str, data: SendIn, db: AsyncSession, current: Employee):
     t = await _load(db, current, tid)
     if not data.body.strip():
         raise HTTPException(400, "Message is empty")
     result, simulated = await _transport(db, current.org_id, t, data.body)
     if result.get("capped"):   # daily cap on the operator's shared Twilio account: refuse, record nothing
         raise HTTPException(429, result.get("error"))
+    status = result.get("status") or "sent"
+    if simulated and status == "sent":
+        # QA 12-13 bug 18: no provider is set up for this channel, so nothing left the shop.
+        # Say so on the message instead of "sent".
+        status = "not_delivered"
     m = ChatMessage(thread_id=tid, direction="out", body=data.body,
-                    author_id=current.id, status=result.get("status") or "sent")
+                    author_id=current.id, status=status)
     db.add(m)
-    if m.status == "failed":           # nothing reached the customer: not a reply
+    if m.status in cs.UNDELIVERED:   # nothing reached the customer: not a reply
         t.last_message_at = now_utc()
     else:
         cs.mark_outbound(t)
@@ -661,7 +694,8 @@ async def _thread_to_order(tid: str, is_estimate: bool, db: AsyncSession, curren
         else:
             c = Client(org_id=current.org_id,
                        name=t.contact_name or t.contact_phone or "Chat contact",
-                       phone=t.contact_phone, source=t.channel)
+                       phone=t.contact_phone, created_from=t.channel,
+                       source=mk.for_channel(t.channel))   # P3-06: Instagram / Facebook say where from
             db.add(c)
             await db.flush()
             client_id = c.id

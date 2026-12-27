@@ -135,7 +135,8 @@ async def test_a_permanent_error_goes_straight_to_dead(client, tenant, db, provi
 def test_error_classification():
     assert nr.is_permanent_error("Twilio 400: {\"code\": 21610, \"message\": \"unsubscribed\"}")
     assert nr.is_permanent_error("No phone number on file")
-    assert nr.is_permanent_error("No client consent for sms")
+    assert nr.is_permanent_error("No customer consent for sms")
+    assert nr.is_permanent_error("No client consent for sms")   # rows logged before the rename
     assert nr.is_permanent_error("SMTP: {'nobody@x.test': (550, b'5.1.1 User unknown')}")
     assert not nr.is_permanent_error("Twilio 503: Service Unavailable")
     assert not nr.is_permanent_error("Twilio 429: Too Many Requests")

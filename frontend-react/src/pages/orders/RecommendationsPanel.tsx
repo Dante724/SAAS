@@ -1,3 +1,4 @@
+import { parseMoneyInput } from "../../lib/moneyInput";
 import { useEffect, useState } from "react";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
@@ -45,7 +46,7 @@ function Segmented({ label, value, onChange, options }: {
 }) {
   return (
     <div role="radiogroup" aria-label={label}>
-      <span className="mb-1 block text-[11px] font-medium text-ink-tertiary">{label}</span>
+      <span className="mb-1 block text-xs font-medium text-ink-tertiary">{label}</span>
       <span className="inline-flex h-9 items-center gap-0.5 rounded-xl bg-slate-100 p-0.5">
         {options.map((o) => (
           <button key={o.v} type="button" role="radio" aria-checked={value === o.v} onClick={() => onChange(o.v)}
@@ -80,12 +81,14 @@ export default function RecommendationsPanel({ orderId, items, onFlash, onChange
     finally { setBusy(false); }
   }
 
+  // The price as typed ("12,50" is 12.5); null when it can't be read, so nothing different is saved.
+  const priceOf = (raw: string) => (raw.trim() ? parseMoneyInput(raw) : 0);
   async function save() {
-    if (!form || !form.title.trim()) return;
+    if (!form || !form.title.trim() || priceOf(form.price) === null) return;
     await call(async () => {
       await api.post(`/orders/${orderId}/recommendations`, {
         title: form.title.trim(), note: form.note.trim() || null, kind: form.kind,
-        unit_price: Number(form.price) || 0, qty: Number(form.qty) || 1,
+        unit_price: priceOf(form.price) ?? 0, qty: Number(form.qty) || 1,
         urgency: form.urgency || null, media_data: form.photo, order_item_id: form.item || null,
       });
       setForm(null);
@@ -121,7 +124,8 @@ export default function RecommendationsPanel({ orderId, items, onFlash, onChange
       )}
 
       {form && (() => {
-        const total = (Number(form.price) || 0) * (Math.max(1, Number(form.qty) || 1));
+        const price = priceOf(form.price);
+        const total = (price ?? 0) * (Math.max(1, Number(form.qty) || 1));
         const photoInput = <input type="file" accept="image/*" capture="environment" className="hidden" onChange={async (e) => { const f = e.target.files?.[0]; if (f) { const photo = await shrinkPhoto(f); setForm((cur) => cur && { ...cur, photo }); } }} />;
         return (
           <div className="mx-4 mt-4 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(15,23,42,0.12)] focus-within:border-primary/40">
@@ -140,21 +144,22 @@ export default function RecommendationsPanel({ orderId, items, onFlash, onChange
                       className="absolute -right-1.5 -top-1.5 grid h-6 w-6 place-items-center rounded-full bg-white text-ink-secondary shadow ring-1 ring-slate-200 hover:text-rose-600"><M n="close" c="text-sm" /></button>
                   </div>
                 : <label className="grid h-20 w-20 shrink-0 cursor-pointer place-content-center justify-items-center gap-1 rounded-xl border border-dashed border-slate-300 text-ink-tertiary transition hover:border-primary/40 hover:bg-slate-50 hover:text-primary">
-                    <M n="photo_camera" c="text-lg" /><span className="text-[11px] font-medium">Add photo</span>{photoInput}
+                    <M n="photo_camera" c="text-lg" /><span className="text-xs font-medium">Add photo</span>{photoInput}
                   </label>}
             </div>
 
             <div className="mt-4 flex flex-wrap items-end gap-x-2.5 gap-y-3 border-t border-slate-100 px-5 py-4">
                 <label className="block">
-                  <span className="mb-1 block text-[11px] font-medium text-ink-tertiary">Price</span>
+                  <span className="mb-1 block text-xs font-medium text-ink-tertiary">Price</span>
                   <span className="flex h-9 w-28 items-center rounded-xl border border-slate-200 bg-white px-3 focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/15">
                     <span className="text-sm text-ink-tertiary">{currencySymbol()}</span>
-                    <input inputMode="decimal" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value.replace(/[^\d.]/g, "") })} placeholder="0" aria-label="Price"
+                    <input inputMode="decimal" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value.replace(/[^\d.,\s]/g, "") })} placeholder="0" aria-label="Price"
+                      aria-invalid={price === null} aria-describedby={price === null ? "rec-price-why" : undefined}
                       className="ml-1 w-full min-w-0 bg-transparent text-sm font-medium tabular-nums text-ink-primary outline-none" />
                   </span>
                 </label>
                 <div>
-                  <span className="mb-1 block text-[11px] font-medium text-ink-tertiary">Qty</span>
+                  <span className="mb-1 block text-xs font-medium text-ink-tertiary">Qty</span>
                   <span className="flex h-9 items-center rounded-xl border border-slate-200 bg-white">
                     <button type="button" aria-label="Decrease quantity" onClick={() => setForm({ ...form, qty: String(Math.max(1, (Number(form.qty) || 1) - 1)) })} className="grid h-9 w-8 place-items-center text-ink-tertiary hover:text-ink-primary"><M n="remove" c="text-sm" /></button>
                     <input inputMode="numeric" value={form.qty} onChange={(e) => setForm({ ...form, qty: e.target.value.replace(/\D/g, "") })} aria-label="Qty"
@@ -167,7 +172,7 @@ export default function RecommendationsPanel({ orderId, items, onFlash, onChange
               <div className="sm:ml-auto"><Segmented label="How urgent" value={form.urgency} onChange={(urgency) => setForm({ ...form, urgency })}
                 options={[{ v: "", t: "Not urgent" }, { v: "soon", t: "Soon", dot: "bg-amber-400" }, { v: "now", t: "Needs it now", dot: "bg-rose-500" }]} /></div>
               {items.length > 1 && (
-                <label className="flex basis-full items-center gap-2 text-[11px] font-medium text-ink-tertiary">For
+                <label className="flex basis-full items-center gap-2 text-xs font-medium text-ink-tertiary">For
                   <TeklySelect value={form.item} onChange={(e) => setForm({ ...form, item: e.target.value })} aria-label="Which item"
                     className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs font-medium text-ink-primary outline-none focus:border-primary/50">
                     <option value="">The whole job</option>{items.map((it) => <option key={it.id} value={it.id}>{it.name}</option>)}
@@ -179,11 +184,12 @@ export default function RecommendationsPanel({ orderId, items, onFlash, onChange
             <div className="flex items-center gap-2 border-t border-slate-100 bg-slate-50/70 px-5 py-3">
               <div className="min-w-0 text-xs text-ink-tertiary">
                 Customer sees <span className="ml-0.5 text-sm font-semibold tabular-nums text-ink-primary">{money(total)}</span>
-                {(Number(form.qty) || 1) > 1 && <span className="ml-1 tabular-nums">({form.qty} × {money(Number(form.price) || 0)})</span>}
+                {(Number(form.qty) || 1) > 1 && <span className="ml-1 tabular-nums">({form.qty} × {money(price ?? 0)})</span>}
               </div>
               <div className="ml-auto flex gap-2">
                 <button type="button" onClick={() => setForm(null)} className="h-9 px-3.5 rounded-xl text-xs font-semibold text-ink-secondary hover:bg-slate-100">Cancel</button>
-                <button type="button" disabled={busy || !form.title.trim()} onClick={save} className={buttonClass("primary", "md")}>Save draft</button>
+                {price === null && <span id="rec-price-why" role="status" className="self-center text-xs text-rose-600">Type the price like 12.50</span>}
+                <button type="button" disabled={busy || !form.title.trim() || price === null} onClick={save} className={buttonClass("primary", "md")}>Save draft</button>
               </div>
             </div>
           </div>
@@ -200,8 +206,7 @@ export default function RecommendationsPanel({ orderId, items, onFlash, onChange
             const itemName = r.order_item_id ? items.find((it) => it.id === r.order_item_id)?.name : null;
             return (
               <li key={r.id} className="flex gap-3 py-3">
-                {r.media_url ? <AuthedImage src={r.media_url} alt="" className="h-12 w-12 shrink-0 rounded-lg object-cover border border-slate-200" />
-                  : <span className="grid h-12 w-12 shrink-0 place-items-center rounded-lg bg-slate-100 text-ink-tertiary"><M n={r.kind === "product" ? "inventory_2" : "build"} c="text-base" /></span>}
+                {r.media_url && <AuthedImage src={r.media_url} alt="" className="h-12 w-12 shrink-0 rounded-lg object-cover border border-slate-200" />}
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="text-sm font-semibold text-ink-primary">{r.title}</span>
@@ -210,7 +215,7 @@ export default function RecommendationsPanel({ orderId, items, onFlash, onChange
                     {r.source === "checklist" && <Badge size="sm">From checklist</Badge>}
                   </div>
                   {r.note && <p className="mt-0.5 text-xs text-ink-secondary">{r.note}</p>}
-                  <p className="mt-0.5 text-[11px] text-ink-tertiary">
+                  <p className="mt-0.5 text-xs text-ink-tertiary">
                     {[itemName ? `For ${itemName}` : null,
                       r.status === "approved" && r.decided_by_name ? `Confirmed by ${r.decided_by_name}${r.decided_at ? `, ${fmtDay(r.decided_at)}` : ""}` : null,
                       r.status === "declined" && r.remind_after ? `Raise again after ${fmtDay(r.remind_after)}` : null].filter(Boolean).join(" · ")}
@@ -218,7 +223,7 @@ export default function RecommendationsPanel({ orderId, items, onFlash, onChange
                   <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                     {(r.status === "draft" || r.status === "sent") && can("can_recommend") && (
                       <TeklySelect value={r.urgency || ""} disabled={busy} onChange={(e) => call(() => api.patch(`/orders/${orderId}/recommendations/${r.id}`, { urgency: e.target.value || null }))}
-                        aria-label={`How urgent ${r.title} is`} className="rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] text-ink-secondary">
+                        aria-label={`How urgent ${r.title} is`} className="rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-xs text-ink-secondary">
                         <option value="">Not urgent</option><option value="soon">Soon</option><option value="now">Needs it now</option>
                       </TeklySelect>
                     )}
@@ -247,7 +252,7 @@ export default function RecommendationsPanel({ orderId, items, onFlash, onChange
                 </div>
                 <div className="text-right">
                   <div className="text-sm font-semibold tabular-nums text-ink-primary">{money(total)}</div>
-                  {(r.qty || 1) > 1 && <div className="text-[11px] tabular-nums text-ink-tertiary">{r.qty} × {money(r.unit_price || 0)}</div>}
+                  {(r.qty || 1) > 1 && <div className="text-xs tabular-nums text-ink-tertiary">{r.qty} × {money(r.unit_price || 0)}</div>}
                 </div>
               </li>
             );

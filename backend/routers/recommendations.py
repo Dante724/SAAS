@@ -9,7 +9,7 @@ The customer-facing approve/decline endpoints live in ``public.py`` (no auth).
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 from sqlalchemy import inspect, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
@@ -53,6 +53,14 @@ class RecPatch(BaseModel):
     media_data: Optional[str] = None
     order_item_id: Optional[str] = None     # "" / null = whole job
     urgency: Optional[str] = None           # now | soon | "" / None = no label
+
+    @field_validator("qty", "unit_price")
+    @classmethod
+    def _not_null(cls, v):
+        # left out = unchanged; an explicit null would store an empty amount (or fail as a 500)
+        if v is None:
+            raise ValueError("can't be empty: leave it out to keep the current value")
+        return v
 
 
 async def _check_item(db: AsyncSession, org_id: str, order_id: str, item_id: Optional[str]) -> Optional[str]:

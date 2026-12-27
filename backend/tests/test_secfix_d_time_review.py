@@ -312,7 +312,7 @@ async def test_an_edit_into_accrued_payroll_is_refused(client, db):
     r = await client.patch(f"/api/timeclock/entries/{eid}", json={
         "ended_at": _iso(start + timedelta(hours=9)), "reason": "late"}, headers=s["MH"])
     assert r.status_code == 409, r.text
-    assert "already accrued" in r.text and "bonus or penalty" in r.text
+    assert "already confirmed" in r.text and "bonus or penalty" in r.text
     e = await _fresh(db, eid)
     assert e.state == "approved" and e.duration_sec == 8 * 3600
     assert await _wages(db, s["org"], s["tech"]) == 160

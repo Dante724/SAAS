@@ -105,7 +105,7 @@ export default function TaskResults({ q, whose, meId, tz, onOpen, onClear, flash
         {items === null ? <ListSkeleton />
           : failed && !items.length ? <ErrorState title="Couldn't load the tasks" onRetry={load} />
           : shown.length === 0 ? (q
-            ? <EmptyState icon={<M n="search" c="text-lg" />} title={`No tasks match "${q}"`} body="Try a work order number, a client's name or another word from the task." action={onClear ? <Button onClick={onClear}>Clear search</Button> : undefined} />
+            ? <EmptyState icon={<M n="search" c="text-lg" />} title={`No tasks match "${q}"`} body="Try a work order number, a customer's name or another word from the task." action={onClear ? <Button onClick={onClear}>Clear search</Button> : undefined} />
             : <EmptyState icon={<M n="task_alt" c="text-lg" />} title="No tasks here yet" body="Add one above when something comes up." />)
           : <ul className="divide-y divide-slate-100">{shown.map((t) => <ResultRow key={t.id} t={t} tz={tz} done={closed(t)} onOpen={() => onOpen(t)} onToggle={() => toggle(t)} />)}</ul>}
         {items !== null && count > PAGE && <Pager total={count} page={page} pageSize={PAGE} onPage={setPage} noun="tasks" />}
@@ -136,11 +136,11 @@ function ResultRow({ t, tz, done, onOpen, onToggle }: { t: Task; tz: string | nu
           className={`block max-w-full line-clamp-2 break-words text-left text-sm font-medium rounded after:absolute after:inset-0 after:content-[''] focus:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-primary/40 ${done || cancelled ? "text-ink-tertiary line-through decoration-slate-300" : "text-ink-primary"}`}>
           {t.title}
         </button>
-        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-2xs text-ink-tertiary">
+        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-ink-tertiary">
           {t.order_id ? (
             <Link to={`/orders?open=${encodeURIComponent(t.order_id)}`}
               className="relative z-10 inline-flex items-center gap-1 h-5 px-1.5 rounded-md bg-slate-100 text-ink-secondary font-semibold hover:bg-blue-50 hover:text-primary max-w-[240px]">
-              <M n="handyman" c="text-2xs flex-shrink-0" /><span className="sr-only">Open work order </span><span className="tabular-nums whitespace-nowrap">{t.order_number || "Work order"}</span>
+              <M n="handyman" c="text-xs flex-shrink-0" /><span className="sr-only">Open work order </span><span className="tabular-nums whitespace-nowrap">{t.order_number || "Work order"}</span>
               {t.client_name && <span className="font-medium truncate">· {t.client_name}</span>}
             </Link>
           ) : t.client_name ? <span className="truncate">{t.client_name}</span> : null}
@@ -148,13 +148,13 @@ function ResultRow({ t, tz, done, onOpen, onToggle }: { t: Task; tz: string | nu
             : cancelled ? <Badge tone="neutral" size="sm">Cancelled</Badge>
             : status === "in_progress" ? <Badge tone="info" size="sm">In progress</Badge> : null}
           {prio > 0 && !done && !cancelled && <Badge tone={prio === 2 ? "danger" : "warning"} size="sm">{PRIORITY_LABEL[prio]}</Badge>}
-          {isAuto(t) && <span title={AUTO_HINT}><Badge tone="neutral" size="sm" className="gap-0.5"><M n="bolt" c="text-2xs" />{AUTO_LABEL}<span className="sr-only">: {AUTO_HINT}</span></Badge></span>}
+          {isAuto(t) && <span title={AUTO_HINT}><Badge tone="neutral" size="sm" className="gap-0.5"><M n="bolt" c="text-xs" />{AUTO_LABEL}<span className="sr-only">: {AUTO_HINT}</span></Badge></span>}
         </div>
       </div>
       {names.length > 0 ? (
         <span className="hidden sm:flex gap-1 flex-shrink-0" title={names.join(", ")} aria-label={`Assigned to ${names.join(", ")}`} role="img">
           {names.slice(0, 3).map((n, i) => <Avatar key={i} name={n} size={24} />)}
-          {names.length > 3 && <span className="rounded-full w-6 h-6 bg-slate-100 text-2xs font-semibold text-ink-secondary grid place-items-center">+{names.length - 3}</span>}
+          {names.length > 3 && <span className="rounded-full w-6 h-6 bg-slate-100 text-xs font-semibold text-ink-secondary grid place-items-center">+{names.length - 3}</span>}
         </span>
       ) : !done && !cancelled ? <Badge tone="warning" size="sm" className="flex-shrink-0">Up for grabs</Badge> : null}
       {!done && !cancelled && due && <span className={`min-w-[72px] text-right text-xs tabular-nums whitespace-nowrap flex-shrink-0 ${t.overdue ? "text-amber-700 font-medium" : "text-ink-tertiary"}`}>

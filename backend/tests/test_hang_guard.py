@@ -100,3 +100,46 @@ def test_every_test_is_bounded_by_default(monkeypatch):
     assert 0 < hang_guard.hang_timeout_s() <= 900
     monkeypatch.setenv("TEST_HANG_TIMEOUT_S", "0")
     assert hang_guard.hang_timeout_s() == 0
+
+
+def test_watchdog_starts_no_thread_per_test(tmp_path):
+    """CI froze inside threading.Thread.start (weakref removal) when the guard started a fresh
+    timer thread for each of ~1,500 tests in a shard, before the test body ran. One watcher thread
+    per process now serves every test: starting and stopping a test's bound creates no thread."""
+    import threading
+    exited = []
+    dog = hang_guard.Watchdog(30, str(tmp_path / "hang.txt"), exit_process=exited.append)
+    dog.start("warm-up")      # the one watcher thread may start here
+    dog.cancel()
+    before = threading.active_count()
+    started = []
+    real_start = threading.Thread.start
+
+    def counting_start(self, *a, **k):
+        started.append(self.name)
+        return real_start(self, *a, **k)
+    threading.Thread.start = counting_start
+    try:
+        for i in range(200):
+            dog.start(f"t{i}")
+            dog.cancel()
+    finally:
+        threading.Thread.start = real_start
+    assert started == [] and threading.active_count() == before and exited == []
+
+
+def test_watchdog_bounds_the_next_test_after_one_that_finished(tmp_path):
+    import threading
+    exited, fired = [], threading.Event()
+
+    def stop(code):
+        exited.append(code)
+        fired.set()
+    report = tmp_path / "hang.txt"
+    dog = hang_guard.Watchdog(0.3, str(report), exit_process=stop, stream=__import__("io").StringIO())
+    dog.start("fast")
+    dog.cancel()
+    dog.start("backend/tests/test_y.py::test_stuck_second")
+    assert fired.wait(10)
+    assert exited == [hang_guard.HANG_EXIT]
+    assert "test_stuck_second" in report.read_text() and "fast" not in report.read_text().split("===")[1]

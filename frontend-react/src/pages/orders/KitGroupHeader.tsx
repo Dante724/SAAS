@@ -51,28 +51,25 @@ export default function KitGroupHeader({ orderId, groupId, name, qty, mode, lock
   const canDrop = !!onRemove && !closed;
   const hasMenu = canPrint || canPrice || canAdd || canDrop;
   const menuSel = `[data-kit-menu="${groupId}"]`;
-  const item = "w-full flex items-center gap-2.5 px-2.5 h-9 rounded-lg text-left text-[13px] hover:bg-slate-50 focus-visible:bg-slate-100 outline-none";
+  const item = "w-full flex items-center gap-2.5 px-2.5 h-9 rounded-lg text-left text-sm hover:bg-slate-50 focus-visible:bg-slate-100 outline-none";
   const pick = (fn: () => void) => () => { setMenuOpen(false); fn(); };
   const sub = ["Kit", locked != null ? "Fixed price" : "", `${count} ${count === 1 ? "item" : "items"}`, `Customer sees ${kitPrintLabel(mode).toLowerCase()}`].filter(Boolean).join(" · ");
 
   return (
     <div className="bg-slate-50/40 border-y border-slate-200/70 first:border-t-0 last:border-b-0" data-testid="kit-group">
       {/* Same columns as the line rows, so the kit total sits in the amount column and ⋯ in the
-          remove slot: chevron | tile + name | — | total | actions. */}
+          remove slot: chevron | name | — | total | actions. */}
       <div className="grid grid-cols-[28px_minmax(0,1fr)_auto_88px_40px] items-center gap-x-3 px-4 py-3 min-h-[56px] bg-slate-50/70">
         <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-label={`${open ? "Hide" : "Show"} what's in ${name}`}
           className="w-7 h-7 grid place-items-center rounded-md text-ink-tertiary hover:text-ink-primary hover:bg-white">
           <M n={open ? "expand_more" : "chevron_right"} c="text-base" />
         </button>
-        <div className="min-w-0 flex items-center gap-3">
-          <div className="w-7 h-7 rounded-lg grid place-items-center flex-none bg-slate-100 text-ink-secondary"><M n="package_2" c="" /></div>
-          <div className="min-w-0">
-            <h5 className="text-[13px] font-semibold text-ink-primary truncate">{name}{qty > 1 ? ` × ${qty}` : ""}</h5>
-            <p className="text-xs text-ink-secondary" title={locked != null ? "The customer's price for this kit stays the same when its parts change." : undefined}>{sub}</p>
-          </div>
+        <div className="min-w-0">
+          <h5 className="text-sm font-semibold text-ink-primary truncate">{name}{qty > 1 ? ` × ${qty}` : ""}</h5>
+          <p className="text-xs text-ink-secondary" title={locked != null ? "The customer's price for this kit stays the same when its parts change." : undefined}>{sub}</p>
         </div>
         <div />
-        <div className="text-right">{seePrices && <span className="tabular-nums text-[13px] font-semibold text-ink-primary">{money(total)}</span>}</div>
+        <div className="text-right">{seePrices && <span className="tabular-nums text-sm font-semibold text-ink-primary">{money(total)}</span>}</div>
         <div className="w-10 h-10">
           {hasMenu && (
             <button type="button" data-kit-menu={groupId} onClick={() => setMenuOpen((v) => !v)} aria-label={`Kit actions for ${name}`} aria-haspopup="menu" aria-expanded={menuOpen}
@@ -80,9 +77,9 @@ export default function KitGroupHeader({ orderId, groupId, name, qty, mode, lock
           )}
           {menuOpen && (
             <FloatingMenu anchorSel={menuSel} onClose={() => setMenuOpen(false)} width={256}>
-              <div className="text-[13px]">
+              <div className="text-sm">
                 {canPrint && <>
-                  <div className="px-2.5 pt-1 pb-1.5 text-[11px] font-semibold text-ink-tertiary">Customer sees</div>
+                  <div className="px-2.5 pt-1 pb-1.5 text-xs font-semibold text-ink-tertiary">Customer sees</div>
                   {KIT_PRINT_LABELS.map((o) => (
                     <button type="button" key={o.value} role="menuitemradio" aria-checked={mode === o.value} title={o.hint}
                       onClick={pick(() => { if (o.value !== mode) save({ print_mode: o.value }, "Kit print setting saved"); })}
@@ -108,9 +105,9 @@ export default function KitGroupHeader({ orderId, groupId, name, qty, mode, lock
         </div>
       </div>
       {canPrint && warning && mode !== "itemized" && (
-        <p role="note" className="px-4 py-1.5 text-[11px] text-amber-800 bg-amber-50 border-t border-amber-100 flex items-start gap-1.5"><M n="info" c="text-[13px] mt-px" />{warning}</p>
+        <p role="note" className="px-4 py-1.5 text-xs text-amber-800 bg-amber-50 border-t border-amber-100 flex items-start gap-1.5"><M n="info" c="text-sm mt-px" />{warning}</p>
       )}
-      {/* Children indent so their icon sits under the kit's tile. */}
+      {/* Children indent so their names line up with the kit's name. */}
       {open && <div className="pl-10 divide-y divide-slate-100 border-t border-slate-100">{children}</div>}
     </div>
   );

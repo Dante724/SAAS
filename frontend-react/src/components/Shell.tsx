@@ -8,7 +8,7 @@ import { NavLink, useNavigate } from "react-router-dom";
 import { api, getLocationScope, setLocationScope } from "../api/client";
 import { alertDialog } from "../lib/dialog";
 import { t, getLang, setLang, applyDir } from "../i18n";
-import { useMe, NAV_PERM, NAV_FEATURE, hasFeature, type Billing, type Me } from "../context/Me";
+import { useMe, NAV_PERM, NAV_FEATURE, navAllowed, hasFeature, type Billing, type Me } from "../context/Me";
 import { clearCurrencySymbol } from "../pages/orders/types";
 import {
   Wrench, Mail, MessageSquare, MessageCircle, Calendar, CalendarRange, Users, User,
@@ -16,7 +16,7 @@ import {
   MoreVertical, MoreHorizontal, Search, Rows3, Columns3, KanbanSquare, Pause, Play, Bell,
   ClipboardList, ClipboardCheck, Banknote, IndianRupee, AlertTriangle, AlertCircle, Plus, Minus,
   Filter, SlidersHorizontal, Bookmark, BookmarkCheck, ChevronRight, ChevronDown, Camera,
-  Image as ImageIcon, Undo2, ArrowLeft, ArrowRight, ArrowLeftRight, Sparkles, Barcode, QrCode,
+  Image as ImageIcon, Undo2, ArrowLeft, ArrowRight, ArrowLeftRight, Barcode, QrCode,
   ScanLine, Zap, Check, CheckCircle2, X, LifeBuoy, CreditCard, Trash2, FileText, HardHat, Flag,
   Link as LinkIcon, ExternalLink, Printer, Receipt, ReceiptText, Save, PiggyBank, Clock, Send,
   Smartphone, RefreshCw, Timer, TrendingDown, TrendingUp, Warehouse, Contact, Circle,
@@ -38,6 +38,8 @@ import {
 import { loadFailed } from "../lib/notice";
 import { supportContact } from "../lib/support";
 import { fmtServerTime } from "../lib/serverTime";
+import { useTeamPhoto } from "../lib/teamPhotos";
+import ProfilePhotoDialog from "./ProfilePhotoDialog";
 
 // Map the old Material-Symbols ligature names to bundled Lucide icons (no web font,
 // works under the app's Content-Security-Policy, and needs no server restart).
@@ -62,7 +64,7 @@ const ICONS: Record<string, any> = {
   settings: SettingsIcon, tune: SlidersHorizontal,
   pending_actions: ClipboardList, fact_check: ClipboardCheck,
   attach_money: Banknote, currency_rupee: IndianRupee,
-  priority_high: AlertCircle, warning: AlertTriangle, flag: Flag, bolt: Zap, auto_awesome: Sparkles,
+  priority_high: AlertCircle, warning: AlertTriangle, flag: Flag, bolt: Zap,
   add: Plus, remove: Minus, close: X, menu: MenuIcon, check: Check, check_circle: CheckCircle2,
   delete: Trash2, delete_sweep: Trash2, undo: Undo2, assignment_return: Undo2,
   swap_horiz: ArrowLeftRight, sync_alt: RefreshCw,
@@ -197,7 +199,7 @@ export function BillingBanner({ me }: { me?: Me | null }) {
   const n = lapseNotice(me) || billingNotice(me?.billing);
   if (!n) return null;
   const cls = { bad: "bg-rose-50 border-rose-200 text-rose-800 hover:bg-rose-100", warn: "bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100",
-    info: "bg-indigo-50 border-indigo-200 text-indigo-800 hover:bg-indigo-100" }[n.tone];
+    info: "bg-blue-50 border-blue-200 text-blue-800 hover:bg-blue-100" }[n.tone];
   return (
     <a href="/settings?section=billing" className={`w-full text-left border-b text-xs font-semibold px-6 py-2 flex items-center gap-2 ${cls}`}>
       <M n={n.tone === "bad" ? "lock" : "credit_card"} c="text-sm" />{n.text} <span className="underline">{n.cta}</span>
@@ -213,6 +215,8 @@ export default function Shell({ title, children }: { title: string; children: Re
   const [palette, setPalette] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [secOpen, setSecOpen] = useState(false);
+  const [photoOpen, setPhotoOpen] = useState(false);
+  const myPhoto = useTeamPhoto(me?.id);
   // Org requires 2FA and this user hasn't enrolled: the API refuses everything except enrollment,
   // so show a setup screen that can't be dismissed. Sticky until the page reloads, so the
   // recovery codes stay on screen after `me` refreshes to enabled.
@@ -272,12 +276,12 @@ export default function Shell({ title, children }: { title: string; children: Re
   const renderNav = (collapsed: boolean, onNavigate?: () => void) => (
     <>
       {NAV_GROUPS.map((group) => {
-        const visible = group.items.filter((it) => can(NAV_PERM[it.to]) && (!NAV_FEATURE[it.to] || hasFeature(me, NAV_FEATURE[it.to])));
+        const visible = group.items.filter((it) => navAllowed(can, it.to) && (!NAV_FEATURE[it.to] || hasFeature(me, NAV_FEATURE[it.to])));
         if (visible.length === 0) return null;
         return (
           <div key={group.name || "home"} className="pb-1">
             {group.name && !collapsed && (
-              <div className="px-2.5 pt-2.5 pb-1 text-2xs font-bold text-ink-tertiary">{t(group.name)}</div>
+              <div className="px-2.5 pt-2.5 pb-1 text-xs font-semibold text-ink-tertiary">{t(group.name)}</div>
             )}
             {group.name && collapsed && <div className="my-1.5 mx-2 border-t border-slate-200/70" />}
             {visible.map((it) => (
@@ -288,7 +292,7 @@ export default function Shell({ title, children }: { title: string; children: Re
                 onClick={onNavigate}
                 title={collapsed ? t(it.l) : undefined}
                 className={({ isActive }) =>
-                  `flex items-center gap-2 px-2.5 rounded-lg text-xs transition-colors ${onNavigate ? "py-2.5 text-[13px]" : "py-1.5"} ${collapsed ? "justify-center" : ""} ${
+                  `flex items-center gap-2 px-2.5 rounded-lg text-xs transition-colors ${onNavigate ? "py-2.5 text-sm" : "py-1.5"} ${collapsed ? "justify-center" : ""} ${
                     isActive
                       ? "font-medium text-primary bg-blue-50/80"
                       : "font-medium text-ink-secondary hover:bg-slate-100 hover:text-ink-primary"
@@ -300,7 +304,7 @@ export default function Shell({ title, children }: { title: string; children: Re
                     <M n={it.i} c={`text-[17px] ${isActive ? "text-primary" : "text-ink-tertiary"}`} />
                     {!collapsed && <span>{t(it.l)}</span>}
                     {it.to === "/inquiries" && walkins > 0 && (
-                      <span aria-label={`${walkins} waiting`} title={`${walkins} waiting`} className={`${collapsed ? "absolute ml-5 -mt-4" : "ml-auto"} min-w-[18px] h-[18px] px-1 rounded-full bg-primary text-white text-[11px] font-bold leading-[18px] text-center`}>{walkins}</span>
+                      <span aria-label={`${walkins} waiting`} title={`${walkins} waiting`} className={`${collapsed ? "absolute ml-5 -mt-4" : "ml-auto"} min-w-[18px] h-[18px] px-1 rounded-full bg-primary text-white text-xs font-semibold leading-[18px] text-center`}>{walkins}</span>
                     )}
                   </>
                 )}
@@ -316,8 +320,8 @@ export default function Shell({ title, children }: { title: string; children: Re
       <TeklyMark size={32} />
       {!collapsed && (
         <div>
-          <div className="font-bold text-[17px] leading-none tracking-[-0.05em] text-ink-primary flex items-center gap-1.5" aria-label="Tekly">tekly {planBadge(me?.billing) && <span className="text-2xs tracking-normal px-1.5 py-px rounded-md bg-blue-50 text-primary font-semibold">{planBadge(me?.billing)}</span>}</div>
-          {me?.org_name && <p className="max-w-[140px] truncate text-[11px] text-ink-tertiary font-medium" title={me.org_name}>{me.org_name}</p>}
+          <div className="font-semibold text-[17px] leading-none tracking-[-0.05em] text-ink-primary flex items-center gap-1.5" aria-label="Tekly">tekly {planBadge(me?.billing) && <span className="text-xs tracking-normal px-1.5 py-px rounded-md bg-blue-50 text-primary font-semibold">{planBadge(me?.billing)}</span>}</div>
+          {me?.org_name && <p className="max-w-[140px] truncate text-xs text-ink-tertiary font-medium" title={me.org_name}>{me.org_name}</p>}
         </div>
       )}
     </div>
@@ -360,11 +364,11 @@ export default function Shell({ title, children }: { title: string; children: Re
             <div className="flex items-center gap-1.5 sm:gap-4 min-w-0">
               <button onClick={() => setNavOpen(true)} aria-label={t("Open menu")} aria-expanded={navOpen} aria-controls="nav-drawer"
                 className="min-[900px]:hidden w-10 h-10 shrink-0 rounded-lg flex items-center justify-center text-ink-secondary hover:bg-slate-100 hover:text-ink-primary"><M n="menu" c="text-xl" /></button>
-              <h1 className="text-base font-bold text-ink-primary tracking-tight whitespace-nowrap truncate">{t(title)}</h1>
+              <h1 className="text-base font-semibold text-ink-primary tracking-tight whitespace-nowrap truncate">{t(title)}</h1>
               <button onClick={() => setPalette(true)} aria-label={t("Search")} className="relative shrink-0 text-left group w-8 h-8 sm:h-auto sm:w-44 min-[1100px]:w-64">
                 <M n="search" c="absolute left-2.5 top-2 text-ink-tertiary text-sm" />
                 <div className="w-full h-8 sm:h-auto bg-slate-100/80 group-hover:bg-white text-xs pl-8 sm:pr-12 py-1.5 rounded-lg border border-slate-200/70 font-medium text-ink-tertiary whitespace-nowrap overflow-hidden text-ellipsis"><span className="hidden sm:inline">{t("Search jobs, customers…")}</span></div>
-                <span className="hidden sm:inline absolute right-2 top-1.5 text-[11px] bg-white border border-slate-200 text-ink-tertiary font-mono px-1 rounded shadow-2xs">⌘K</span>
+                <span className="hidden sm:inline absolute right-2 top-1.5 text-xs bg-white border border-slate-200 text-ink-tertiary font-mono px-1 rounded shadow-2xs">⌘K</span>
               </button>
             </div>
             <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
@@ -372,16 +376,16 @@ export default function Shell({ title, children }: { title: string; children: Re
               {hasFeature(me, "labels") && <ScanBox />}
               {(me?.clock_attendance_enabled || me?.clock_wo_enabled) && hasFeature(me, "time_clock") && <TimeClockChip me={me} />}
               <a href={support.href} {...supportLinkProps} aria-label={t("Help & support")} title={t("Help & support")} className="hidden sm:flex w-8 h-8 rounded-full border border-slate-200 bg-white items-center justify-center text-ink-secondary hover:text-ink-primary shadow-xs"><M n="help" c="text-sm" /></a>
-              <button onClick={() => setNotifOpen((o) => !o)} aria-label="Notifications" className="w-8 h-8 rounded-full border border-slate-200 bg-white flex items-center justify-center text-ink-secondary hover:text-ink-primary shadow-xs relative"><M n="notifications" c="text-sm" />{unread > 0 && <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-primary text-white text-[11px] font-bold flex items-center justify-center border-2 border-white">{unread > 9 ? "9+" : unread}</span>}</button>
+              <button onClick={() => setNotifOpen((o) => !o)} aria-label="Notifications" className="w-8 h-8 rounded-full border border-slate-200 bg-white flex items-center justify-center text-ink-secondary hover:text-ink-primary shadow-xs relative"><M n="notifications" c="text-sm" />{unread > 0 && <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-primary text-white text-xs font-semibold flex items-center justify-center border-2 border-white">{unread > 9 ? "9+" : unread}</span>}</button>
               <div className="relative">
-                <button onClick={() => setAvatarOpen((o) => !o)} aria-label={t("Account menu")} className="w-8 h-8 rounded-full bg-primary text-white font-semibold text-xs flex items-center justify-center shadow-xs hover:brightness-110 relative">{initials}{me?.mfa_required && !me?.mfa_enabled && <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-amber-400 border-2 border-white" />}</button>
+                <button onClick={() => setAvatarOpen((o) => !o)} aria-label={t("Account menu")} className="w-8 h-8 rounded-full bg-primary text-white font-semibold text-xs flex items-center justify-center shadow-xs hover:brightness-110 relative">{myPhoto ? <img src={myPhoto} alt="" className="w-8 h-8 rounded-full object-cover" /> : initials}{me?.mfa_required && !me?.mfa_enabled && <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-amber-400 border-2 border-white" />}</button>
                 {avatarOpen && (
                   <>
                     <div className="fixed inset-0 z-40" aria-hidden="true" onClick={() => setAvatarOpen(false)} />
                     <div className="absolute right-0 mt-2 w-56 bg-white rounded-xl border border-slate-200 shadow-drawer z-50 p-1.5 text-sm">
                       <div className="px-2.5 py-2 border-b border-slate-100 mb-1">
-                        <p className="font-bold text-ink-primary truncate">{me?.name || "—"}</p>
-                        <p className="text-[11px] text-ink-tertiary truncate">{me?.email || me?.role || ""}</p>
+                        <p className="font-semibold text-ink-primary truncate">{me?.name || "—"}</p>
+                        <p className="text-xs text-ink-tertiary truncate">{me?.email || me?.role || ""}</p>
                       </div>
                       {can("can_view_own_payroll") && can("can_view_own_compensation") && (
                         <NavLink to="/my-earnings" onClick={() => setAvatarOpen(false)} className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-ink-secondary hover:bg-slate-100 hover:text-ink-primary">
@@ -393,7 +397,10 @@ export default function Shell({ title, children }: { title: string; children: Re
                       </button>
                       <button onClick={() => setLang(lang === "en" ? "es" : lang === "es" ? "ar" : "en")} className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-ink-secondary hover:bg-slate-100 hover:text-ink-primary">
                         <span className="flex items-center gap-2.5"><M n="language" c="text-base" />{t("Language")}</span>
-                        <span className="text-[11px] font-bold bg-slate-100 text-ink-tertiary rounded px-1 ">{lang}</span>
+                        <span className="text-xs font-semibold bg-slate-100 text-ink-tertiary rounded px-1 ">{lang}</span>
+                      </button>
+                      <button onClick={() => { setAvatarOpen(false); setPhotoOpen(true); }} className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-ink-secondary hover:bg-slate-100 hover:text-ink-primary">
+                        <M n="account_circle" c="text-base" />{t("Your photo")}
                       </button>
                       <button onClick={() => { setAvatarOpen(false); setSecOpen(true); }} className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-ink-secondary hover:bg-slate-100 hover:text-ink-primary">
                         <span className="flex items-center gap-2.5"><M n="lock" c="text-base" />{t("Security & sign-in")}</span>
@@ -401,7 +408,7 @@ export default function Shell({ title, children }: { title: string; children: Re
                       </button>
                       <a href={support.href} {...supportLinkProps} onClick={() => setAvatarOpen(false)} className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-ink-secondary hover:bg-slate-100 hover:text-ink-primary">
                         <M n="contact_support" c="text-base" />
-                        <span className="min-w-0">{t("Help & support")}{!support.external && <span className="block text-[11px] text-ink-tertiary truncate">{support.email}</span>}</span>
+                        <span className="min-w-0">{t("Help & support")}{!support.external && <span className="block text-xs text-ink-tertiary truncate">{support.email}</span>}</span>
                       </a>
                       <div className="my-1 border-t border-slate-100" />
                       <button onClick={() => { setAvatarOpen(false); signOut(); }} className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-ink-secondary hover:bg-slate-100 hover:text-ink-primary">
@@ -424,6 +431,7 @@ export default function Shell({ title, children }: { title: string; children: Re
       </div>
       {palette && <CommandPalette onClose={() => setPalette(false)} />}
       {notifOpen && <NotificationsPanel onClose={() => setNotifOpen(false)} onChanged={setUnread} />}
+      {photoOpen && me?.id && <ProfilePhotoDialog me={{ id: me.id, name: me.name, has_photo: me.has_photo }} onClose={() => setPhotoOpen(false)} onChanged={refresh} />}
       {(secOpen || mfaGate) && <SecurityModal me={me} forced={mfaGate} onChanged={refresh}
         onClose={() => (mfaGate ? window.location.reload() : setSecOpen(false))} />}
     </div>
@@ -485,9 +493,9 @@ function SecurityModal({ me, onClose, onChanged, forced = false }: { me: any; on
       <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={forced ? undefined : onClose} />
       <div className="relative w-full max-w-lg max-h-[90vh] flex flex-col bg-white rounded-2xl shadow-clay-drawer border border-slate-200/90 overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
-          <h3 className="text-sm font-bold text-ink-primary flex items-center gap-2"><M n="lock" c="text-base" />Security</h3>
+          <h3 className="text-sm font-semibold text-ink-primary flex items-center gap-2"><M n="lock" c="text-base" />Security</h3>
           {forced
-            ? <button onClick={signOut} className="text-[11px] font-semibold text-ink-tertiary hover:text-ink-primary">Sign out</button>
+            ? <button onClick={signOut} className="text-xs font-semibold text-ink-tertiary hover:text-ink-primary">Sign out</button>
             : <button aria-label="Close" onClick={onClose} className="w-7 h-7 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button>}
         </div>
         <div className="p-5 space-y-4 text-sm overflow-y-auto">
@@ -500,9 +508,9 @@ function SecurityModal({ me, onClose, onChanged, forced = false }: { me: any; on
               {me?.mfa_required
                 ? <div className="text-xs text-ink-tertiary">Your organization requires 2FA, so it can't be turned off.</div>
                 : <div className="space-y-2">
-                    <label className="block text-[11px] font-bold text-ink-tertiary">Disable (confirm password)</label>
+                    <label className="block text-xs font-semibold text-ink-tertiary">Disable (confirm password)</label>
                     <input type="password" value={pw} onChange={(e) => setPw(e.target.value)} placeholder="Account password" className={inp} />
-                    <button onClick={disable} disabled={busy || !pw} className="px-3 py-2 rounded-lg bg-rose-600 text-white text-xs font-bold disabled:opacity-50">Turn off 2FA</button>
+                    <button onClick={disable} disabled={busy || !pw} className="px-3 py-2 rounded-lg bg-rose-600 text-white text-xs font-semibold disabled:opacity-50">Turn off 2FA</button>
                   </div>}
             </>
           )}
@@ -511,7 +519,7 @@ function SecurityModal({ me, onClose, onChanged, forced = false }: { me: any; on
             <>
               {forced && <div className="rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs px-3 py-2">Your organization requires two-factor authentication. Set it up to continue.</div>}
               <p className="text-ink-secondary text-xs">Protect your account with an authenticator app (Google Authenticator, Authy, 1Password…). You'll enter a 6-digit code at sign-in.</p>
-              <button onClick={startEnroll} disabled={busy} className="px-4 py-2 rounded-lg bg-primary text-white text-xs font-bold shadow-clay-sm disabled:opacity-50">{busy ? "…" : "Enable two-factor"}</button>
+              <button onClick={startEnroll} disabled={busy} className="px-4 py-2 rounded-lg bg-primary text-white text-xs font-semibold shadow-clay-sm disabled:opacity-50">{busy ? "…" : "Enable two-factor"}</button>
             </>
           )}
 
@@ -520,11 +528,11 @@ function SecurityModal({ me, onClose, onChanged, forced = false }: { me: any; on
               <p className="text-ink-secondary text-xs">1. Scan this QR in your authenticator app, or enter the key manually.</p>
               <div className="flex flex-col items-center gap-2">
                 <QrSvg data={enroll.otpauth_uri} />
-                <code className="text-[11px] font-mono bg-slate-100 rounded px-2 py-1 break-all text-ink-secondary">{enroll.secret}</code>
+                <code className="text-xs font-mono bg-slate-100 rounded px-2 py-1 break-all text-ink-secondary">{enroll.secret}</code>
               </div>
               <p className="text-ink-secondary text-xs">2. Enter the 6-digit code it shows:</p>
               <input value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} inputMode="numeric" placeholder="123456" className={`${inp} font-mono  text-center`} />
-              <button onClick={activate} disabled={busy || code.length < 6} className="w-full px-4 py-2 rounded-lg bg-primary text-white text-xs font-bold shadow-clay-sm disabled:opacity-50">{busy ? "Verifying…" : "Verify & turn on"}</button>
+              <button onClick={activate} disabled={busy || code.length < 6} className="w-full px-4 py-2 rounded-lg bg-primary text-white text-xs font-semibold shadow-clay-sm disabled:opacity-50">{busy ? "Verifying…" : "Verify & turn on"}</button>
             </>
           )}
 
@@ -539,7 +547,7 @@ function SecurityModal({ me, onClose, onChanged, forced = false }: { me: any; on
                   </div>
                 </div>
               )}
-              <button onClick={onClose} className="w-full px-4 py-2 rounded-lg bg-primary text-white hover:bg-primary-container text-xs font-bold">Done</button>
+              <button onClick={onClose} className="w-full px-4 py-2 rounded-lg bg-primary text-white hover:bg-primary-container text-xs font-semibold">Done</button>
             </>
           )}
           {!forced && (
@@ -565,7 +573,7 @@ function CommandPalette({ onClose }: { onClose: () => void }) {
   useEffect(() => { inputRef.current?.focus(); }, []);
 
   // Respect permissions like the sidebar — don't offer jumps to modules the user can't see.
-  const commands = NAV.filter((n) => can(NAV_PERM[n.to]) && (!NAV_FEATURE[n.to] || hasFeature(me, NAV_FEATURE[n.to]))).map((n) => ({ label: n.l, sub: "Go to " + n.l, to: n.to, icon: n.i }));
+  const commands = NAV.filter((n) => navAllowed(can, n.to) && (!NAV_FEATURE[n.to] || hasFeature(me, NAV_FEATURE[n.to]))).map((n) => ({ label: n.l, sub: "Go to " + n.l, to: n.to, icon: n.i }));
   const filteredCmds = commands.filter((c) => !q || c.label.toLowerCase().includes(q.toLowerCase()));
 
   useEffect(() => {
@@ -575,11 +583,17 @@ function CommandPalette({ onClose }: { onClose: () => void }) {
       const out: typeof hits = [];
       try {
         const o = await api.get<{ items: any[] }>(`/orders?q=${encodeURIComponent(q)}&limit=5`);
-        (o.items || []).forEach((r: any) => out.push({ label: `${r.order_number || r.code || "WO"} · ${r.client_name || r.client?.name || "—"}`, sub: r.device_summary || r.status || "Work order", to: "/orders", icon: "handyman" }));
+        // the shop's own status name, never the raw key ("waiting_parts")
+        const names = (o.items || []).some((r: any) => !r.device_summary && r.status)
+          ? new Map(((await api.get<{ items: any[] }>("/statuses").catch(() => ({ items: [] }))).items || []).map((s: any) => [s.key, s.name]))
+          : new Map();
+        const nice = (k: string) => names.get(k) || k.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
+        (o.items || []).forEach((r: any) => out.push({ label: `${r.order_number || r.code || "WO"} · ${r.client_name || r.client?.name || "—"}`, sub: r.device_summary || (r.status ? nice(r.status) : "Work order"), to: "/orders", icon: "handyman" }));
       } catch { /* ignore */ }
-      try {
+      // Contacts only for someone who may open them (re-check 24 Dec 2026: the menu hid Contacts, search didn't)
+      if (navAllowed(can, "/clients")) try {
         const c = await api.get<{ items: any[] }>(`/clients?q=${encodeURIComponent(q)}&limit=5`);
-        (c.items || []).forEach((r: any) => out.push({ label: r.name || "Contact", sub: r.phone || r.email || "Client", to: "/clients", icon: "group" }));
+        (c.items || []).forEach((r: any) => out.push({ label: r.name || "Contact", sub: r.phone || r.email || "Contact", to: "/clients", icon: "group" }));
       } catch { /* ignore */ }
       if (live) setHits(out);
     }, 220);
@@ -595,20 +609,20 @@ function CommandPalette({ onClose }: { onClose: () => void }) {
         <div className="flex items-center gap-2 px-4 py-3 border-b border-slate-100">
           <M n="search" c="text-ink-tertiary text-base" />
           <input ref={inputRef} value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("Search or jump to…")} className="flex-1 text-sm outline-none bg-transparent placeholder-ink-placeholder" />
-          <span className="text-[11px] text-ink-tertiary tabular-nums border border-slate-200 rounded px-1">Esc</span>
+          <span className="text-xs text-ink-tertiary tabular-nums border border-slate-200 rounded px-1">Esc</span>
         </div>
         <div className="max-h-[52vh] overflow-y-auto p-2">
           {hits.length > 0 && (
             <div className="mb-2">
-              <div className="px-2 py-1 text-[11px] font-bold text-ink-tertiary ">{t("Results")}</div>
+              <div className="px-2 py-1 text-xs font-semibold text-ink-tertiary ">{t("Results")}</div>
               {hits.map((h, i) => (
                 <button key={i} onClick={() => go(h.to)} className="w-full flex items-center gap-3 px-2.5 py-2 rounded-lg hover:bg-blue-50/60 text-left">
-                  <M n={h.icon} c="text-sm text-primary" /><div className="min-w-0"><div className="text-sm font-semibold text-ink-primary truncate">{h.label}</div><div className="text-[11px] text-ink-tertiary truncate">{h.sub}</div></div>
+                  <M n={h.icon} c="text-sm text-primary" /><div className="min-w-0"><div className="text-sm font-semibold text-ink-primary truncate">{h.label}</div><div className="text-xs text-ink-tertiary truncate">{h.sub}</div></div>
                 </button>
               ))}
             </div>
           )}
-          <div className="px-2 py-1 text-[11px] font-bold text-ink-tertiary ">{t("Navigate")}</div>
+          {filteredCmds.length > 0 && <div className="px-2 py-1 text-xs font-semibold text-ink-tertiary ">{t("Navigate")}</div>}
           {filteredCmds.map((c) => (
             <button key={c.to} onClick={() => go(c.to)} className="w-full flex items-center gap-3 px-2.5 py-2 rounded-lg hover:bg-slate-100 text-left">
               <M n={c.icon} c="text-sm text-ink-tertiary" /><span className="text-sm font-medium text-ink-primary">{c.label}</span>
@@ -664,11 +678,11 @@ function NotificationsPanel({ onClose, onChanged }: { onClose: () => void; onCha
     <div className="fixed inset-0 z-[80]" role="presentation" onClick={onClose}>
       <div className="absolute right-2 sm:right-5 top-[54px] w-[360px] max-w-[92vw] bg-white rounded-2xl shadow-drawer border border-slate-200 overflow-hidden" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100">
-          <h3 className="text-sm font-bold text-ink-primary">{t("Notifications")}</h3>
+          <h3 className="text-sm font-semibold text-ink-primary">{t("Notifications")}</h3>
           <div className="flex items-center gap-2">
-            <button onClick={enablePush} title="Enable browser push on this device" className="text-[11px] font-semibold text-ink-secondary hover:text-primary flex items-center gap-0.5"><M n="notifications" c="text-xs" />Push</button>
-            {unreadCount > 0 && <button onClick={markAll} className="text-[11px] font-semibold text-primary hover:underline">{t("Mark all read")}</button>}
-            {(items?.length || 0) > 0 && <button onClick={clearAll} className="text-[11px] font-semibold text-ink-tertiary hover:text-rose-600 hover:underline">{t("Clear all")}</button>}
+            <button onClick={enablePush} title="Enable browser push on this device" className="text-xs font-semibold text-ink-secondary hover:text-primary flex items-center gap-0.5"><M n="notifications" c="text-xs" />Push</button>
+            {unreadCount > 0 && <button onClick={markAll} className="text-xs font-semibold text-primary hover:underline">{t("Mark all read")}</button>}
+            {(items?.length || 0) > 0 && <button onClick={clearAll} className="text-xs font-semibold text-ink-tertiary hover:text-rose-600 hover:underline">{t("Clear all")}</button>}
           </div>
         </div>
         <div className="max-h-[60vh] overflow-y-auto divide-y divide-slate-100">
@@ -678,7 +692,7 @@ function NotificationsPanel({ onClose, onChanged }: { onClose: () => void; onCha
             <div key={n.id} className={`group relative w-full hover:bg-blue-50/50 ${n.read ? "" : "bg-blue-50/30"}`}>
               <button onClick={() => open(n)} className="w-full text-left px-4 py-3 pr-9 flex gap-3">
                 <span className={`mt-1 w-1.5 h-1.5 rounded-full flex-shrink-0 ${n.read ? "bg-transparent" : "bg-primary"}`} />
-                <div className="min-w-0"><div className="text-xs font-bold text-ink-primary">{n.title || n.kind || "Update"}</div>{n.body && <div className="text-[11px] text-ink-secondary mt-0.5 line-clamp-2">{n.body}</div>}<div className="text-[11px] text-ink-tertiary mt-1">{fmtServerTime(n.created_at)}</div></div>
+                <div className="min-w-0"><div className="text-xs font-semibold text-ink-primary">{n.title || n.kind || "Update"}</div>{n.body && <div className="text-xs text-ink-secondary mt-0.5 line-clamp-2">{n.body}</div>}<div className="text-xs text-ink-tertiary mt-1">{fmtServerTime(n.created_at)}</div></div>
               </button>
               <button onClick={(e) => dismiss(n, e)} title={t("Dismiss")} aria-label={t("Dismiss")}
                 className="absolute top-2 right-2 w-6 h-6 rounded-md flex items-center justify-center text-ink-placeholder hover:text-rose-600 hover:bg-rose-50 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity">
@@ -727,12 +741,12 @@ function ScanBox() {
         className="w-8 h-8 rounded-full border border-slate-200 bg-white flex items-center justify-center text-ink-secondary hover:text-ink-primary shadow-xs"><M n="qr_code_scanner" c="text-sm" /></button>
       {open && (
         <div className="absolute right-0 mt-2 w-64 bg-raised rounded-xl border border-slate-200/80 shadow-clay-card z-50 p-2.5">
-          <div className="text-[11px] font-bold text-ink-tertiary mb-1.5">Scan or type a code</div>
+          <div className="text-xs font-semibold text-ink-tertiary mb-1.5">Scan or type a code</div>
           <input ref={ref} value={val} onChange={(e) => { setVal(e.target.value); setMsg(null); }}
             onKeyDown={(e) => { if (e.key === "Enter") submit(); if (e.key === "Escape") setOpen(false); }}
             placeholder="WO-00042, IMEI, SKU…" className="glass-input rounded-lg px-3 py-2 text-sm w-full font-mono" />
-          {msg && <div className="text-[11px] text-rose-600 mt-1.5">{msg} — try the ⌘K search.</div>}
-          <div className="text-[11px] text-ink-tertiary mt-1.5">Jumps to the work order, product, or asset.</div>
+          {msg && <div className="text-xs text-rose-600 mt-1.5">{msg} — try the ⌘K search.</div>}
+          <div className="text-xs text-ink-tertiary mt-1.5">Jumps to the work order, product, or asset.</div>
         </div>
       )}
     </div>
@@ -771,7 +785,7 @@ function TimeClockChip({ me }: { me: any }) {
   return (
     <div className="relative">
       <button onClick={() => setOpen((o) => !o)} title={jobName ? `Timing: ${jobName}` : t("Time clock")} aria-label={running ? (jobName ? `Timing: ${jobName}` : t("Time clock")) : t("Clock in")}
-        className={`flex items-center gap-1.5 h-8 px-2.5 rounded-full border text-xs font-semibold shadow-xs max-w-[220px] ${running ? "bg-emerald-50 border-emerald-200 text-emerald-700" : "bg-white border-slate-200 text-ink-secondary hover:text-ink-primary"}`}>
+        className={`flex items-center gap-1.5 h-8 px-2.5 rounded-lg border text-xs font-semibold shadow-xs max-w-[220px] ${running ? "bg-emerald-50 border-emerald-200 text-emerald-700" : "bg-white border-slate-200 text-ink-secondary hover:text-ink-primary"}`}>
         {running
           ? <>
               <span className="w-1.5 h-1.5 rounded-full shrink-0 bg-emerald-500" />
@@ -786,27 +800,27 @@ function TimeClockChip({ me }: { me: any }) {
           <div className="absolute right-0 mt-2 w-64 bg-white rounded-xl border border-slate-200 shadow-drawer z-50 p-3 space-y-3">
             {woClock && (
               <div className="rounded-lg bg-slate-50 border border-slate-200 p-2.5">
-                <div className="text-[11px] font-bold text-ink-tertiary mb-1">Job timer</div>
+                <div className="text-xs font-semibold text-ink-tertiary mb-1">Job timer</div>
                 {job ? (
                   <div className="flex items-center justify-between">
                     <span className="text-sm font-semibold text-emerald-700 truncate mr-2">{jobName} · <span className="tabular-nums">{fmtHMS(jobSec)}</span></span>
-                    <button onClick={stopJob} disabled={busy} className="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-semibold disabled:opacity-60">Stop</button>
+                    <button onClick={stopJob} disabled={busy} className="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-xs font-semibold disabled:opacity-60">Stop</button>
                   </div>
                 ) : (
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] text-ink-tertiary">Not running</span>
-                    <button onClick={startJob} disabled={busy} className="px-2.5 py-1 rounded-lg bg-primary text-white text-[11px] font-semibold disabled:opacity-60">Start</button>
+                    <span className="text-xs text-ink-tertiary">Not running</span>
+                    <button onClick={startJob} disabled={busy} className="px-2.5 py-1 rounded-lg bg-primary text-white text-xs font-semibold disabled:opacity-60">Start</button>
                   </div>
                 )}
               </div>
             )}
             {attendance && (
               <div className="rounded-lg bg-slate-50 border border-slate-200 p-2.5">
-                <div className="text-[11px] font-bold text-ink-tertiary mb-1">Shop attendance</div>
+                <div className="text-xs font-semibold text-ink-tertiary mb-1">Shop attendance</div>
                 {onShift ? (
                   <div className="flex items-center justify-between">
                     <span className="text-sm font-semibold text-emerald-700 tabular-nums">{fmtHMS(shiftSec)}</span>
-                    <button onClick={clockOut} disabled={busy} className="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-semibold disabled:opacity-60">Clock out</button>
+                    <button onClick={clockOut} disabled={busy} className="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-xs font-semibold disabled:opacity-60">Clock out</button>
                   </div>
                 ) : (
                   <button onClick={clockIn} disabled={busy} className="w-full px-2.5 py-1.5 rounded-lg bg-primary text-white text-xs font-semibold disabled:opacity-60">Clock in</button>
@@ -839,7 +853,7 @@ function LocationSwitcher({ block = false }: { block?: boolean }) {
   if (locs.length < 2) return null; // single branch: no switcher needed
   return (
     <TeklySelect value={sel} onChange={(e) => { setSel(e.target.value); setLocationScope(e.target.value); window.location.reload(); }}
-      title="Location" aria-label={t("Location")} className={`rounded-full border border-slate-200 bg-white text-xs font-semibold text-ink-secondary px-2 shadow-xs ${block ? "h-10 w-full" : "h-8 max-w-[140px]"}`}>
+      title="Location" aria-label={t("Location")} className={`rounded-lg border border-slate-200 bg-white text-xs font-semibold text-ink-secondary px-2 shadow-xs ${block ? "h-10 w-full" : "h-8 max-w-[140px]"}`}>
       <option value="">All locations</option>
       {locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
     </TeklySelect>

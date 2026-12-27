@@ -30,6 +30,7 @@ from backend.models import (
     Payment,
 )
 from backend.services.auth import assert_perm, get_current_employee, has_perm, record_scope, require_perm
+from backend.services.currency import group_amount
 from backend.services.dates import now_utc
 from backend.services.money import (
     Points,  # NUMERIC input bounds (N3)
@@ -53,7 +54,7 @@ def _tier(points: float) -> str:
 
 async def _editable_order(db, current, order_id) -> Order:
     """The job a discount goes on, locked, and only while it can still be edited: a closed job
-    takes no new discount lines without "Edit the closed ticket", a locked status none at all
+    takes no new discount lines without "Edit closed work orders", a locked status none at all
     (audit Q20 — these three paths skipped the guard every line edit has)."""
     from backend.routers.orders import _guard_editable, _guard_order_access
     order = await _order_or_404(db, current.org_id, order_id, lock=True)
@@ -252,7 +253,7 @@ async def respend_kept_redemptions(db, org_id: str, order: Order, kept: list[dic
                 GiftCard.id == k["card_id"], GiftCard.org_id == org_id, GiftCard.balance >= amt)
                 .values(balance=GiftCard.balance - amt).execution_options(synchronize_session=False))
             if not res.rowcount:
-                raise HTTPException(409, f"This job's gift card no longer has {amt:.2f} on it, so the job's "
+                raise HTTPException(409, f"This job's gift card no longer has {group_amount(amt)} on it, so the job's "
                                          "gift-card discount can't be restored. Ask the customer to pay that "
                                          "part another way: credit the invoice, then restore.")
             db.add(GiftCardLedger(org_id=org_id, gift_card_id=k["card_id"], amount=-amt, ref_type="order",
@@ -374,7 +375,7 @@ async def issue_giftcard(
     data: GiftCardIn,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_view_finance")),
+    current: Employee = Depends(get_current_employee),
 ):
     """Sell a gift card into a cashbox (account_id) or issue a promotional one (no account).
 
@@ -411,7 +412,7 @@ async def _issue_giftcard(data: GiftCardIn, db: AsyncSession, current: Employee)
     client = (await db.execute(select(Client).where(
         Client.id == data.client_id, Client.org_id == current.org_id))).scalar_one_or_none()
     if not client:
-        raise HTTPException(404, "Client not found")
+        raise HTTPException(404, "Contact not found")
     # Always generate a fresh, guaranteed-unique code (retry on the rare collision). PR C1: 80 bits,
     # stored only as its hash, last 4 and an encrypted copy (services/giftcards).
     from backend.services import giftcards
@@ -626,10 +627,13 @@ async def redeem_giftcard(
     data: RedeemGiftIn,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_discount_no_approval")),
+    current: Employee = Depends(get_current_employee),
 ):
     """Spend a gift card on a job. BE-6: a retry with the same Idempotency-Key gets the first
-    answer back instead of redeeming again."""
+    answer back instead of redeeming again. QA 18 Dec 2026: a gift card is a way to pay (as at
+    the till), so "Take payments" is enough; discount rights still work (nobody loses it)."""
+    if not (await has_perm(db, current, "can_take_payments") or await has_perm(db, current, "can_discount_no_approval")):
+        raise HTTPException(403, "Your role can't take gift cards on a job. Ask someone who takes payments.")
     from backend.services.idempotency import run_once
     return await run_once(db, current.org_id, request, "giftcards.redeem",
                           {"order_id": order_id, "body": data},
@@ -656,9 +660,9 @@ async def _redeem_giftcard(order_id: str, data: RedeemGiftIn, db: AsyncSession, 
     if amount > dec(order_balance) + Decimal("0.005"):
         # an uncapped redemption overpaid the job, and refund_overpayment then paid the excess out in
         # cash — turning gift-card balance into money
-        raise HTTPException(400, f"Amount exceeds the order balance ({order_balance:.2f})")
+        raise HTTPException(400, f"Amount exceeds the order balance ({group_amount(order_balance)})")
     if amount > g.balance:
-        raise HTTPException(400, f"Amount exceeds card balance ({g.balance:.2f})")
+        raise HTTPException(400, f"Amount exceeds card balance ({group_amount(g.balance)})")
     # 144bc — guarded atomic decrement: a concurrent redemption can't drive the balance negative.
     new_balance = q2(g.balance - amount)
     res = await db.execute(sa_update(GiftCard)
@@ -724,10 +728,10 @@ async def _refund_giftcard(order_id: str, data: GiftRefundIn, db: AsyncSession, 
     if amount <= 0:
         raise HTTPException(422, "Amount must be positive")
     if amount > room + Decimal("0.005"):
-        raise HTTPException(400, f"This job took only {room:.2f} from this card, so at most that goes back to it")
+        raise HTTPException(400, f"This job took only {group_amount(room)} from this card, so at most that goes back to it")
     back = await return_to_gift_card(db, current.org_id, order, g.id, amount, current.id, "given back")
     from backend.routers.feed import log_system_event
-    await log_system_event(db, current.org_id, "order", order.id, f"Gift card {giftcards.masked(g)}: {back:.2f} given back")
+    await log_system_event(db, current.org_id, "order", order.id, f"Gift card {giftcards.masked(g)}: {group_amount(back)} given back")
     await db.commit()
     return {"ok": True, "returned": float(back), "card_balance": float(d2(dec(g.balance) + back))}
 
@@ -803,7 +807,7 @@ async def generate_client_coupon(
     cl = (await db.execute(select(_Client).where(
         _Client.id == client_id, _Client.org_id == current.org_id))).scalar_one_or_none()
     if not cl:
-        raise HTTPException(404, "Client not found")
+        raise HTTPException(404, "Contact not found")
     from backend.services.coupons import check_coupon_value
     check_coupon_value(data.kind, data.value)
     if not 1 <= data.max_uses <= 100:
@@ -876,7 +880,7 @@ async def apply_coupon(
     if c.max_uses and c.uses >= c.max_uses:
         raise HTTPException(400, "Coupon usage limit reached")
     if (order.total or 0) < c.min_total:
-        raise HTTPException(400, f"Order total below coupon minimum ({c.min_total:.2f})")
+        raise HTTPException(400, f"Order total below coupon minimum ({group_amount(c.min_total)})")
     already = (await db.execute(select(OrderLine).where(
         OrderLine.order_id == order.id, OrderLine.line_role == "coupon",
         OrderLine.description == f"Coupon {c.code}"))).scalars().first()
@@ -933,7 +937,7 @@ async def client_loyalty(
     cl = (await db.execute(select(Client).where(
         Client.id == client_id, Client.org_id == current.org_id))).scalar_one_or_none()
     if not cl:
-        raise HTTPException(404, "Client not found")
+        raise HTTPException(404, "Contact not found")
     org = (await db.execute(select(Organisation).where(Organisation.id == current.org_id))).scalar_one()
     bal = await loyalty_balance(db, current.org_id, client_id)
     earned = (await db.execute(select(func.coalesce(func.sum(LoyaltyLedger.points), 0.0)).where(
@@ -957,7 +961,7 @@ async def redeem_loyalty(
 ):
     order = await _editable_order(db, current, order_id)
     if not order.client_id:
-        raise HTTPException(400, "Order has no client to redeem points for")
+        raise HTTPException(400, "Order has no customer to redeem points for")
     org = (await db.execute(select(Organisation).where(Organisation.id == current.org_id))).scalar_one()
     if org.loyalty_point_value <= 0:
         raise HTTPException(400, "Loyalty redemption is not configured (loyalty_point_value)")
@@ -969,7 +973,7 @@ async def redeem_loyalty(
     await db.execute(select(_Client.id).where(_Client.id == order.client_id).with_for_update())
     bal = await loyalty_balance(db, current.org_id, order.client_id)
     if data.points > bal:
-        raise HTTPException(400, f"Client has only {bal:.0f} points")
+        raise HTTPException(400, f"Customer has only {bal:.0f} points")
     # 144bc — cap redeemed value at the order balance so points past what's owed aren't burned.
     from backend.services.order_money import balance_due
     order_balance = await balance_due(db, order)

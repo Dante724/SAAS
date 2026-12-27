@@ -1504,6 +1504,7 @@ from backend.services.booking_slots import (  # noqa: E402
     slot_is_free as _slot_is_free,  # noqa: F401
     slots_for_day as _slots_for_day,
 )
+from backend.services import booking_slots as _bs  # noqa: E402
 from backend.services.dates import location_tz as _location_tz  # noqa: E402
 
 
@@ -1603,6 +1604,12 @@ def _booking_id_note(org, raw: Optional[str]) -> Optional[str]:
     return f"{_BOOKING_ID[kind][0].split(' (')[0]}: {v}" if v else None
 
 
+async def _require_bookable_person(db, org, employee_id: Optional[str]) -> None:
+    """A chosen person must be one of this shop's active staff (the ones the booking page lists)."""
+    if employee_id and employee_id not in await _bs.bookable_staff(db, org):
+        raise HTTPException(422, "That staff member can't take bookings here. Please pick another")
+
+
 @router.get("/appointment/{slug}/slots")
 async def appointment_slots(slug: str, date: str, response: Response, employee_id: Optional[str] = None,
                         location_id: Optional[str] = None, service_id: Optional[str] = None,
@@ -1622,9 +1629,10 @@ async def appointment_slots(slug: str, date: str, response: Response, employee_i
         day = datetime.fromisoformat(date).date()
     except ValueError:
         raise HTTPException(400, "Bad date")
+    await _require_bookable_person(db, org, employee_id)
 
     ans = await _slots_for_day(db, org, day, location_id=location_id, employee_id=employee_id,
-                               service_id=service_id)
+                               service_id=service_id, pick_staff=True)
     if ans["reason"]:
         return {"date": date, "step": ans["step"], "slots": [], "reason": ans["reason"]}
     location = ans["location"]
@@ -1645,6 +1653,7 @@ async def appointment_days(slug: str, response: Response, start: Optional[str] =
     # Same rationale as /slots: the calendar reflects the whole shop's live
     # appointments, so it is never cached/shared. Indexed reads keep it cheap.
     response.headers["Cache-Control"] = "no-store"
+    await _require_bookable_person(db, org, employee_id)
     location = await _resolve_location(db, org, location_id)
     now = _local_now(_location_tz(location, org))
     try:
@@ -1656,14 +1665,16 @@ async def appointment_days(slug: str, response: Response, start: Optional[str] =
     days = max(1, min(days, 62))
     dur = await _service_duration(db, org, service_id)
 
+    pool = await _bs.bookable_staff(db, org, service_id)   # once, not per day
     out = []
     for i in range(days):
         d = first + timedelta(days=i)
         if d < now.date() or d > horizon:
             out.append({"date": d.isoformat(), "open": False, "free": 0})
             continue
-        busy = await _busy_windows(db, org, location, d, employee_id)
-        s = _day_slots(org, location, d, busy, dur, now)
+        busy = await _busy_windows(db, org, location, d, None)
+        staff_busy = await _bs.auto_pick_busy(db, org, d, employee_id, service_id, pool)
+        s = _day_slots(org, location, d, busy, dur, now, staff_busy)
         out.append({"date": d.isoformat(), "open": bool(s), "free": len(s or [])})
     return {"days": out, "window_days": window_days,
             "location_id": location.id if location else None}
@@ -1680,6 +1691,11 @@ class PublicAppointmentIn(BaseModel):
     time: str = Field(max_length=16)          # HH:MM
     note: Optional[str] = Field(None, max_length=2000)
     identifier: Optional[str] = Field(None, max_length=100)   # VIN / HIN / serial, per the shop's industry
+    # P3-07: campaign tags on the booking link (?utm_source=google&utm_campaign=...), captured so
+    # nobody has to type where the customer came from
+    utm_source: Optional[str] = Field(None, max_length=100)
+    utm_medium: Optional[str] = Field(None, max_length=60)
+    utm_campaign: Optional[str] = Field(None, max_length=120)
 
 
 @router.post("/appointment/{slug}", status_code=201)
@@ -1692,6 +1708,7 @@ async def create_public_appointment(slug: str, data: PublicAppointmentIn, reques
         raise HTTPException(404, "Online appointment is disabled")
     if not data.name.strip():
         raise HTTPException(400, "Name is required")
+    await _require_bookable_person(db, org, data.employee_id)
     try:
         start = datetime.fromisoformat(f"{data.date}T{data.time}")
     except ValueError:
@@ -1718,16 +1735,28 @@ async def create_public_appointment(slug: str, data: PublicAppointmentIn, reques
     if start_min < open_min or (start_min + dur) > close_min:
         raise HTTPException(409, "That time is outside opening hours — please pick another")
 
+    # One online booking per shop at a time from here to the commit, so two visitors booking the same
+    # time at once can't both pass the free-staff and double-book checks for the same person.
+    if db.bind.dialect.name == "postgresql":
+        from sqlalchemy import text as _text
+        await db.execute(_text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"public-booking:{org.id}"})
+
     # pick an employee: the requested one, else the first active staff.
     # 144dr — when the org hides the employee step, leave the appointment UNASSIGNED
     # (a request to distribute later) instead of forcing a default assignee.
+    # Tester bug 10: the first staff member who is free for the whole time, not simply the first
+    # one (who may already hold it while a colleague is free).
     emp_id = data.employee_id
     if not emp_id and getattr(org, "book_show_employee_step", True):
-        emp = (await db.execute(select(Employee).where(
-            Employee.org_id == org.id, Employee.active == True))).scalars().first()  # noqa: E712
-        emp_id = emp.id if emp else None
-        if not emp_id:
+        pool = await _bs.bookable_staff(db, org, data.service_id)
+        if not pool:
             raise HTTPException(409, "No staff available to take the appointment")
+        for cand in pool:
+            if not await _bs.employee_clash(db, org.id, cand, start, end):
+                emp_id = cand
+                break
+        if not emp_id:
+            raise HTTPException(409, "That time slot was just taken — please pick another")
 
     # 144ek — only staff allowed to perform this service may take its appointment.
     if emp_id and data.service_id:
@@ -1739,14 +1768,9 @@ async def create_public_appointment(slug: str, data: PublicAppointmentIn, reques
     # an employee is never double-booked, even when the org allows multiple
     # concurrent appointments across different staff/resources. (Unassigned
     # appointments are only bounded by location capacity, checked below.)
-    if emp_id:
-        others = (await db.execute(select(Appointment).where(
-            Appointment.org_id == org.id, Appointment.employee_id == emp_id,
-            Appointment.status == "booked"))).scalars().all()
-        for o in others:
-            o_end = o.scheduled_for + timedelta(minutes=o.duration_min or 60)
-            if start < o_end and o.scheduled_for < end:
-                raise HTTPException(409, "That time slot was just taken — please pick another")
+    # Same rule as the slot list (booking_slots.employee_busy): any location, booked or confirmed.
+    if emp_id and await _bs.employee_clash(db, org.id, emp_id, start, end):
+        raise HTTPException(409, "That time slot was just taken — please pick another")
 
     # location-level capacity: when double-appointment is off, the location itself
     # can only hold one appointment per overlapping window
@@ -1764,7 +1788,12 @@ async def create_public_appointment(slug: str, data: PublicAppointmentIn, reques
         if existing:
             client_id = existing.id
 
+    from backend.services import marketing_source as mk
+    # Kept on the booking only: a public form never writes to a client matched by phone. Staff
+    # converting the booking to a job carry it to the client (appointments._appointment_to_order).
+    tags = await mk.from_utm(db, org.id, data.utm_source, data.utm_campaign, data.utm_medium)
     b = Appointment(org_id=org.id, location_id=loc.id if loc else None,
+                source=tags["source"], campaign=tags["campaign"], medium=tags["medium"],
                 client_id=client_id, client_name=data.name.strip(),
                 service_id=data.service_id, employee_id=emp_id,
                 scheduled_for=start, duration_min=dur,
@@ -1802,6 +1831,11 @@ class AppointmentRequestIn(BaseModel):
     issue: Optional[str] = Field(None, max_length=2000)
     service_name: Optional[str] = Field(None, max_length=200)
     identifier: Optional[str] = Field(None, max_length=100)
+    # P3-07: campaign tags on the booking link (?utm_source=google&utm_campaign=...), captured so
+    # nobody has to type where the customer came from
+    utm_source: Optional[str] = Field(None, max_length=100)
+    utm_medium: Optional[str] = Field(None, max_length=60)
+    utm_campaign: Optional[str] = Field(None, max_length=120)
 
 
 @router.post("/appointment/{slug}/request", status_code=201)
@@ -1821,9 +1855,14 @@ async def appointment_request(slug: str, data: AppointmentRequestIn, request: Re
     inquiry = " · ".join(p for p in [
         (f"Service: {data.service_name.strip()}" if data.service_name else None),
         (data.issue or "").strip() or None, _booking_id_note(org, data.identifier)] if p) or "Online appointment request"
+    from backend.services import marketing_source as mk
+    tags = await mk.from_utm(db, org.id, data.utm_source, data.utm_campaign, data.utm_medium)
+    if not tags["source"]:
+        tags = mk.clean({"source": mk.for_channel("web")})
     lead = Lead(org_id=org.id, name=data.name.strip()[:200],
                 phone=(data.phone or "")[:40] or None, email=(data.email or "")[:200] or None,
-                source="web", inquiry=inquiry[:2000],
+                source="web", inquiry=inquiry[:2000], marketing_source=tags["source"],
+                campaign=tags["campaign"], medium=tags["medium"],
                 sla_due_at=now_utc() + _td(minutes=60))
     db.add(lead)
     await db.flush()

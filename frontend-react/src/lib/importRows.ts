@@ -7,7 +7,7 @@ export type Parsed = { file_name: string; headers: string[]; rows: string[][]; r
 export type RowVerdict = { row: number; action: "create" | "update" | "skip" | "error"; label: string; matched_on: string | null; errors: string[]; warnings: string[] };
 
 export const KIND_NOUN: Record<ImportKind, [string, string]> = {
-  products: ["product", "products"], services: ["service", "services"], clients: ["client", "clients"],
+  products: ["product", "products"], services: ["service", "services"], clients: ["contact", "contacts"],
   assets: ["asset", "assets"], suppliers: ["supplier", "suppliers"],
 };
 

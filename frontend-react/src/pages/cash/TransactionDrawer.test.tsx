@@ -4,7 +4,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import TransactionDrawer, { changeLines, lockText } from "./TransactionDrawer";
+import TransactionDrawer, { changeLines, lockText, lockedByRight } from "./TransactionDrawer";
 
 vi.mock("../../components/Shell", () => ({ M: ({ n }: { n: string }) => <i data-icon={n} />, default: ({ children }: any) => <div>{children}</div> }));
 
@@ -78,6 +78,34 @@ describe("TransactionDrawer", { timeout: 15000 }, () => {
     expect(await screen.findByTestId("txn-lock", {}, { timeout: 5000 })).toHaveTextContent("Already sent to QuickBooks");
     expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
   });
+
+  it("leaves Save out, with no note, when the role can't correct transactions", async () => {
+    detail = { ...BASE, editable: false, locked_reason: 'Needs the "Correct account transactions" right' };
+    render(<TransactionDrawer txnId="t1" onClose={() => {}} />);
+    expect(await screen.findByLabelText("Fixed details", undefined, { timeout: 5000 })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
+    expect(screen.queryByTestId("txn-lock")).toBeNull();
+  });
+
+  it("shows category, comment and tags as plain text, with no greyed boxes, without the right (like Orderry)", async () => {
+    detail = { ...BASE, editable: false, locked_reason: 'Needs the "Correct account transactions" right' };
+    render(<TransactionDrawer txnId="t1" onClose={() => {}} />);
+    const details = await screen.findByLabelText("Details", undefined, { timeout: 5000 });
+    expect(details).toHaveTextContent("Repairs");
+    expect(details).toHaveTextContent("Walk-in");
+    expect(screen.queryByLabelText("Category")).toBeNull();
+    expect(screen.queryByLabelText("Comment")).toBeNull();
+  });
+
+  it("leaves Remove off a file, with no note, when the role can't correct transactions", async () => {
+    detail = { ...BASE, editable: false, locked_reason: 'Needs the "Correct account transactions" right',
+      remove_blocked_reason: 'Needs the "Correct account transactions" right',
+      attachments: [{ id: "f1", url: "/api/media/b1", name: "slip.pdf", mime: "application/pdf", size_bytes: 2048 }] };
+    render(<TransactionDrawer txnId="t1" onClose={() => {}} />);
+    await screen.findByText("slip.pdf", undefined, { timeout: 5000 });
+    expect(screen.queryByRole("button", { name: "Remove slip.pdf" })).toBeNull();
+    expect(screen.queryByTestId("attachments-remove-lock")).toBeNull();
+  });
 });
 
 describe("history and lock wording", () => {
@@ -87,7 +115,10 @@ describe("history and lock wording", () => {
   });
   it("says why it can't be edited", () => {
     expect(lockText("Already sent to Xero")).toMatch(/^Already sent to Xero\. Change it there/);
-    expect(lockText('Needs the "Correct account transactions" right')).toContain("“Correct account transactions”");
+    // a missing right gives no note: Save is left out instead (like Orderry)
+    expect(lockText('Needs the "Correct account transactions" right')).toBeNull();
+    expect(lockedByRight('Needs the "Correct account transactions" right')).toBe(true);
+    expect(lockedByRight("Already sent to Xero")).toBe(false);
     expect(lockText(null)).toBeNull();
   });
 });

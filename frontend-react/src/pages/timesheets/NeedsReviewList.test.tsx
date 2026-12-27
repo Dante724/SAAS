@@ -44,7 +44,7 @@ const patches = () => calls.filter((c) => c.method === "PATCH");
 describe("flaggedFrom", () => {
   it("reads the flagged items from a 409, and nothing from other errors", () => {
     expect(flaggedFrom(new ApiError(409, JSON.stringify(BLOCKED)))).toEqual([ENTRY, SHIFT]);
-    expect(flaggedFrom(new ApiError(409, JSON.stringify({ detail: "An accrual already covers part of this period" })))).toBeNull();
+    expect(flaggedFrom(new ApiError(409, JSON.stringify({ detail: "Pay is already confirmed for part of this period" })))).toBeNull();
     expect(flaggedFrom(new ApiError(500, "boom"))).toBeNull();
     expect(flaggedFrom(new Error("x"))).toBeNull();
   });

@@ -7,7 +7,7 @@
 // the deposit and the signature follow once the job exists and never block it.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { CalendarClock, Camera, Check, ChevronLeft, Loader2, PenLine, Plus, Search, Smartphone, User, UserPlus, X } from "lucide-react";
+import { CalendarClock, Camera, Check, ChevronLeft, Loader2, PenLine, Plus, Search, Smartphone, UserPlus, X } from "lucide-react";
 import { api } from "../../api/client";
 import { useMe } from "../../context/Me";
 import { Card, GoButton, IconButton, Page, PrimaryButton, goArea, goField } from "../components/ui";
@@ -17,7 +17,7 @@ import QuoteSheet from "../components/QuoteSheet";
 import SignatureSheet from "../components/SignatureSheet";
 import JobCreated from "../components/JobCreated";
 import { addPhotosToJob, newKey, shrinkPhoto, uploadPhoto } from "../lib/photos";
-import { addProblem, duePresets, missingFields, orderBody, quoteTotal, splitNamePhone, type IntakeField, type NewDevice, type QuoteLine } from "../lib/newJob";
+import { addProblem, duePresets, missingFields, orderBody, quoteTotal, readDeposit, splitNamePhone, type IntakeField, type NewDevice, type QuoteLine } from "../lib/newJob";
 import { PRIORITY_LABEL } from "../lib/queue";
 import { money } from "../lib/pay";
 import { inferRole, savedRole } from "../lib/role";
@@ -80,6 +80,7 @@ export default function NewJob() {
   const [who, setWho] = useState<string>("");
   useEffect(() => { if (me?.id && role === "tech") setWho(me.id); }, [me?.id, role]);
   const mayAssign = can("can_assign_staff");
+  const mayDeposit = can("can_take_payments");   // QA 18 Dec 2026: the server wants it for a deposit
   // drop-off signature (on by default on a tablet at the counter)
   const [wantSign, setWantSign] = useState(wide);
   const [terms, setTerms] = useState<{ terms: string; shop: string } | null>(null);
@@ -149,7 +150,7 @@ export default function NewJob() {
     if (fileRef.current) fileRef.current.value = "";
   }
 
-  const depositAmount = Number(deposit.replace(",", "."));
+  const { amount: depositAmount, ok: depositOk } = readDeposit(deposit);
   const total = quoteTotal(lines);
 
   async function create() {
@@ -158,6 +159,7 @@ export default function NewJob() {
     const gaps = missingFields(fields, values);
     setMissing(new Set(gaps));
     if (gaps.length) { toast({ title: "A few check-in questions are needed", body: gaps.join(", "), tone: "warn" }); return; }
+    if (!depositOk) { toast({ title: "Check the deposit amount", body: `"${deposit.trim()}" isn't an amount we can read exactly. Use digits, e.g. 1500 or 12.50.`, tone: "warn" }); return; }
     setBusy("Creating…");
     try {
       const body = orderBody({
@@ -175,7 +177,7 @@ export default function NewJob() {
         if (ids.length) await addPhotosToJob(o.id, ids, "intake").catch(() => { /* silent: the job is already created; the photo count warning below covers the rest */ });
         if (ids.length < photos.length) toast({ title: `${photos.length - ids.length} photo(s) didn't upload`, body: "Add them again from the job.", tone: "warn" });
       }
-      if (depositAmount > 0) {
+      if (mayDeposit && depositAmount > 0) {
         await api.patch(`/orders/${encodeURIComponent(o.id)}/deposit`, { amount: depositAmount })
           .catch((e: any) => toast({ title: "The deposit wasn't saved", body: e?.message, tone: "warn" }));
       }
@@ -252,8 +254,7 @@ export default function NewJob() {
         <Label>Customer</Label>
         {client ? (
           <Card className="p-3 flex items-center gap-3">
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-primary"><User size={20} /></span>
-            <div className="min-w-0 flex-1"><p className="font-semibold text-ink-primary truncate">{client.name}</p>{client.phone && <p className="text-go-sub text-ink-secondary">{client.phone}</p>}</div>
+            <div className="min-w-0 flex-1 pl-1"><p className="font-semibold text-ink-primary truncate">{client.name}</p>{client.phone && <p className="text-go-sub text-ink-secondary">{client.phone}</p>}</div>
             <IconButton label="Change customer" tone="tertiary" onClick={() => { setClient(null); setDeviceId(null); setNewDevice(null); }} icon={<X size={20} />} />
           </Card>
         ) : adding ? (
@@ -386,10 +387,13 @@ export default function NewJob() {
             <Plus size={18} />{lines.length ? "Add another" : mayQuote ? "Add services, parts or a price" : "Add a price"}
           </GoButton>
         </Card>
-        <div className="mt-3 flex items-center gap-3">
-          <label htmlFor="deposit" className="flex-1 px-1 text-go-body text-ink-secondary">Ask for a deposit</label>
-          <input id="deposit" value={deposit} onChange={(e) => setDeposit(e.target.value)} placeholder="0" inputMode="decimal" className={goField("!w-36 text-right tabular-nums")} />
-        </div>
+        {mayDeposit && (
+          <div className="mt-3 flex items-center gap-3">
+            <label htmlFor="deposit" className="flex-1 px-1 text-go-body text-ink-secondary">Ask for a deposit</label>
+            <input id="deposit" value={deposit} onChange={(e) => setDeposit(e.target.value)} placeholder="0" inputMode="decimal"
+              className={goField("!w-36 text-right tabular-nums")} />
+          </div>
+        )}
       </section>
 
       <section className="mb-5">

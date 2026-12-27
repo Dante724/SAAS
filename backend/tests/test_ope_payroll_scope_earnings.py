@@ -185,7 +185,7 @@ async def test_my_earnings_permission_and_pay_history_limit(client, db):
     no = await _role(client, H, "No pay view", template="Specialist", permissions={"can_view_own_payroll": False})
     _, N = await _person(client, H, "Nia", no["id"])
     r = await client.get("/api/payroll/me", headers=N)
-    assert r.status_code == 403 and "can_view_own_payroll" in r.text
+    assert r.status_code == 403 and r.headers.get("x-missing-permission") == "can_view_own_payroll"
 
     lim = await _role(client, H, "Short history", template="Specialist", payroll_visibility_days=10)
     _, L = await _person(client, H, "Lu", lim["id"])
