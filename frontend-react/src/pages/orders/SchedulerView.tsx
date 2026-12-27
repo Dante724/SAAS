@@ -196,27 +196,89 @@ export default function SchedulerView({ allOrders, PILL, norm, stOf, onRefetch, 
         <span className="ml-auto text-[11px] font-semibold text-ink-tertiary">{list.length} scheduled</span>
       </div>
 
-      {/* DAY */}
-      {schedMode === "day" && (
-        <div className="max-w-2xl space-y-1.5">
-          {dayItems(anchor).length === 0 && (
-            <button onClick={() => handleEmptyClick(anchor)} className="w-full text-xs text-ink-tertiary py-8 text-center rounded-xl border-2 border-dashed border-slate-200 hover:border-primary/40 hover:text-primary hover:bg-primary/5 transition-colors">
-              <M n="add" c="text-sm" /> Click to schedule a new order
-            </button>
-          )}
-          {dayItems(anchor).map((o) => (
-            <div key={o.id} className="flex items-stretch gap-2">
-              <div className="w-16 flex-shrink-0 text-right text-[11px] tabular-nums font-semibold text-ink-tertiary pt-2">{hhmm(o.scheduled_for)}</div>
-              <div className="flex-1"><DragCard o={o} showTime={false} /></div>
+      {/* DAY — time-grid with tech columns */}
+      {schedMode === "day" && (() => {
+        const items = dayItems(anchor);
+        const START_HOUR = 9, END_HOUR = 18, SLOT_MIN = 30;
+        const slots = Array.from({ length: (END_HOUR - START_HOUR) * 60 / SLOT_MIN }, (_, i) => {
+          const totalMin = START_HOUR * 60 + i * SLOT_MIN;
+          const h = Math.floor(totalMin / 60), m = totalMin % 60;
+          return { h, m, label: `${String(h % 12 || 12).padStart(2, "0")}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`, totalMin };
+        });
+        const SLOT_H = 42;
+        const totalGridH = slots.length * SLOT_H;
+        const techMap = new Map<string, string>();
+        techMap.set("__un", "Not assigned");
+        items.forEach((o) => { const id = o.assigned_to_id || "__un"; if (!techMap.has(id)) techMap.set(id, o.assigned_to_name || "Unassigned"); });
+        const techs = [...techMap.entries()];
+        const topOf = (iso: string) => { const d = new Date(iso); const min = d.getHours() * 60 + d.getMinutes(); return ((min - START_HOUR * 60) / SLOT_MIN) * SLOT_H; };
+        const heightOf = (dur: number) => Math.max((dur / SLOT_MIN) * SLOT_H, SLOT_H * 0.6);
+        return (
+          <div className="overflow-x-auto">
+            <div className="min-w-[600px]">
+              <div className="grid sticky top-0 z-10 bg-white border-b border-slate-200/70" style={{ gridTemplateColumns: `64px repeat(${techs.length}, 1fr)` }}>
+                <div className="px-1 py-2 text-[11px] font-bold text-ink-tertiary" />
+                {techs.map(([tid, tname]) => (
+                  <div key={tid} className="px-2 py-2 text-center border-l border-slate-200/60">
+                    <div className="flex items-center justify-center gap-1.5">
+                      {tid !== "__un" && <span className="w-6 h-6 rounded-full bg-primary grid place-items-center text-white text-[10px] font-bold flex-shrink-0">{(tname || "?").slice(0, 2).toUpperCase()}</span>}
+                      {tid === "__un" && <M n="person_off" c="text-base text-ink-tertiary" />}
+                      <span className="text-xs font-bold text-ink-primary truncate">{tname}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="grid" style={{ gridTemplateColumns: `64px repeat(${techs.length}, 1fr)` }}>
+                <div className="relative" style={{ height: totalGridH }}>
+                  {slots.map((s, i) => (
+                    <div key={i} className="absolute right-0 left-0 flex items-start justify-end pr-2" style={{ top: i * SLOT_H }}>
+                      <span className="text-[11px] tabular-nums font-semibold text-ink-tertiary -mt-1.5">{s.label}</span>
+                    </div>
+                  ))}
+                </div>
+                {techs.map(([tid]) => {
+                  const techItems = items.filter((o) => (o.assigned_to_id || "__un") === tid);
+                  return (
+                    <div key={tid} className="relative border-l border-slate-200/60" style={{ height: totalGridH }}>
+                      {slots.map((_, i) => (
+                        <div key={i}
+                          onClick={() => { const scheduledFor = `${isoD(anchor)}T${String(START_HOUR + Math.floor((i * SLOT_MIN) / 60)).padStart(2, "0")}:${String((i * SLOT_MIN) % 60).padStart(2, "0")}:00`; onCreate({ assigneeId: tid === "__un" ? undefined : tid, scheduledFor }); }}
+                          className="absolute left-0 right-0 border-t border-slate-100 hover:bg-primary/5 cursor-pointer transition-colors"
+                          style={{ top: i * SLOT_H, height: SLOT_H }}
+                        />
+                      ))}
+                      {techItems.map((o) => {
+                        const dur = o.duration_min || 60;
+                        const top = topOf(o.scheduled_for);
+                        const h = heightOf(dur);
+                        const key = norm(o.status); const [cls, dot] = PILL[key] || ["bg-slate-100 text-slate-700", "bg-slate-500"];
+                        return (
+                          <div key={o.id} className="absolute left-1 right-1 z-[5]" style={{ top, height: h }}>
+                            <button onClick={() => openCard(o)} className={`w-full h-full text-left rounded-lg border shadow-clay-sm overflow-hidden px-1.5 py-1 ${cls} border-current/10 hover:ring-1 hover:ring-primary/30`}>
+                              <div className="flex items-center gap-1">
+                                <span className="font-mono font-bold text-[10px] truncate">{o.order_number || o.id?.slice(0, 6)}</span>
+                                <span className="text-[10px] font-semibold flex-shrink-0">{hhmm(o.scheduled_for)}</span>
+                              </div>
+                              {h > SLOT_H * 0.8 && <div className="text-[10px] font-bold truncate">{o.client_name || "Walk-in"}</div>}
+                              {h > SLOT_H * 1.2 && (
+                                <div className="flex items-center gap-1 mt-0.5">
+                                  <span className={`w-1.5 h-1.5 rounded-full ${dot} flex-shrink-0`} />
+                                  <span className="text-[10px] font-semibold truncate">{stOf(o)?.name || o.status}</span>
+                                </div>
+                              )}
+                              {h > SLOT_H * 1.5 && <div className="text-[10px] mt-0.5 opacity-70">{durLabel(dur)}</div>}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-          ))}
-          {dayItems(anchor).length > 0 && (
-            <button onClick={() => handleEmptyClick(anchor)} className="w-full text-xs text-ink-tertiary py-3 text-center rounded-xl border-2 border-dashed border-slate-200 hover:border-primary/40 hover:text-primary hover:bg-primary/5 transition-colors flex items-center justify-center gap-1">
-              <M n="add" c="text-sm" /> Add order
-            </button>
-          )}
-        </div>
-      )}
+          </div>
+        );
+      })()}
 
       {/* WEEK */}
       {schedMode === "week" && (
