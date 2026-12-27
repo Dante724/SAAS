@@ -315,4 +315,4 @@ def test_brief_email_shows_amounts_in_the_shops_currency():
     text = sense.brief_text({"date": "2026-10-20", "shop": "Fix-It", "currency": "$",
                              "yesterday": {"jobs_closed": 2, "paid": 1250.5}, "today": {"due": 1},
                              "attention": [{"key": "overdue_invoices", "title": "1 overdue invoice", "count": 1, "amount": 80}]})
-    assert "$1,250.50 taken" in text and "1 overdue invoice ($80.00)" in text and "2 jobs closed" in text
+    assert "$1,250.50 taken" in text and "1 overdue invoice ($80)" in text and "2 jobs closed" in text

@@ -448,6 +448,7 @@ class Employee(OrgScoped, Base):
     tax_id: Mapped[Optional[str]] = mapped_column(String(60))       # Employee ITN / tax number
     public_name: Mapped[Optional[str]] = mapped_column(String(200))  # name shown on public documents
     note: Mapped[Optional[str]] = mapped_column(Text)              # internal note
+    skills: Mapped[Optional[list]] = mapped_column(JSON, default=list, server_default=text("'[]'"))
     # ph01: the person's own photo (Orderry's personal avatar), a media blob; null = initials.
     avatar_blob_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("media_blobs.id", ondelete="SET NULL"), index=True)  # the file guard looks photos up by it
     token_version: Mapped[int] = mapped_column(Integer, default=0)
@@ -751,6 +752,7 @@ class OrderStatus(Base):
     # Can the customer message the shop while an order is in this status? None = automatic:
     # open statuses yes, closed ones for Organisation.oe_msg_days_after_close days (services/messaging_rule).
     allow_messages: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+    wip_limit: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     location: Mapped["Location"] = relationship(back_populates="order_statuses")
 
@@ -2182,6 +2184,7 @@ class WorkOrderType(OrgScoped, Base):
     sched_required: Mapped[bool] = mapped_column(Boolean, default=False)  # Phase G: "Scheduled for" mandatory
     requires_signature: Mapped[bool] = mapped_column(Boolean, default=False)  # gate completion on signature
     requires_checklist: Mapped[bool] = mapped_column(Boolean, default=False)  # gate completion on required checklist items
+    required_skills: Mapped[Optional[list]] = mapped_column(JSON, default=list, server_default=text("'[]'"))
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
     is_default: Mapped[bool] = mapped_column(Boolean, default=False)
     active: Mapped[bool] = mapped_column(Boolean, default=True)

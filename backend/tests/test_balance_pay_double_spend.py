@@ -134,7 +134,7 @@ async def _move(client, h, oid, status):
 
 def _no_credit_left(r):
     assert r.status_code == 400, f"the same credit paid a second job: {r.text}"
-    assert "only 0.00 of credit" in r.json()["detail"], r.text      # available credit is 0
+    assert "only 0 of credit" in r.json()["detail"], r.text      # available credit is 0
 
 
 @pytest.mark.asyncio

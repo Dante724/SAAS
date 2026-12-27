@@ -9,6 +9,7 @@ import { api } from "../../api/client";
 import { useMe } from "../../context/Me";
 import { SenseSettingsSection } from "../../components/sense/Sense";
 import { laborText } from "../../lib/labor";
+import { money } from "../orders/types";
 import Button from "../../components/Button";
 import { MEDIA_MAX_BYTES, TOO_LARGE_MESSAGE } from "../../lib/media";
 import { alertDialog } from "../../lib/dialog";
@@ -321,14 +322,14 @@ export default function GeneralSettings({ co, setCo, saved, onSave, rebuilding, 
                   <div className="text-sm font-semibold text-ink-primary truncate">{first}</div>
                   {co.company_address && <div className="text-xs text-ink-tertiary leading-snug">{co.company_address}</div>}
                 </div>
-                <span className="ml-auto text-xs font-semibold text-ink-tertiary ">INVOICE</span>
+                <span className="ml-auto text-xs font-semibold text-ink-tertiary">Invoice</span>
               </div>
               {contact.length > 0 && <div className="mt-2 text-xs text-ink-secondary leading-relaxed break-words">{contact.join(" · ")}</div>}
               {co.company_details && <div className="text-xs text-ink-tertiary">{co.company_details}</div>}
               <div className="mt-3 border-t border-dashed border-slate-200 pt-3 space-y-1.5 text-xs">
-                <div className="flex justify-between text-ink-secondary"><span>Screen replacement</span><span>{co.currency || "$"}189.00</span></div>
-                <div className="flex justify-between text-ink-secondary"><span>{laborText("Labour")}</span><span>{co.currency || "$"}40.00</span></div>
-                <div className="flex justify-between font-semibold text-ink-primary pt-1"><span>Total</span><span>{co.currency || "$"}229.00</span></div>
+                <div className="flex justify-between text-ink-secondary"><span>Screen replacement</span><span>{money(189, co.currency || undefined)}</span></div>
+                <div className="flex justify-between text-ink-secondary"><span>{laborText("Labour")}</span><span>{money(40, co.currency || undefined)}</span></div>
+                <div className="flex justify-between font-semibold text-ink-primary pt-1"><span>Total</span><span>{money(229, co.currency || undefined)}</span></div>
               </div>
               {co.company_note && <div className="mt-3 text-xs text-ink-tertiary italic leading-snug">{co.company_note}</div>}
             </div>
@@ -336,7 +337,7 @@ export default function GeneralSettings({ co, setCo, saved, onSave, rebuilding, 
           <div className="flex items-end gap-2">
             <span className="w-7 h-7 rounded-full bg-slate-100 grid place-items-center flex-shrink-0 text-ink-secondary"><M n="smartphone" c="text-sm" /></span>
             <div className="bg-white border border-slate-200/90 rounded-2xl rounded-bl-md px-3 py-2 text-[12px] text-ink-primary leading-snug shadow-clay-card">
-              {first}: Hi Sam, your repair is ready for pickup. Total {co.currency || "$"}229.00.
+              {first}: Hi Sam, your repair is ready for pickup. Total {money(229, co.currency || undefined)}.
             </div>
           </div>
           <div className="flex flex-wrap gap-1.5 px-1">

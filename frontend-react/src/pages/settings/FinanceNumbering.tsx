@@ -121,7 +121,7 @@ export default function FinanceNumbering({ currency, shop }: { currency: string;
                   {ent?.tax_id && <div className="text-ink-tertiary">Tax ID {ent.tax_id}</div>}
                 </div>
                 <div className="text-right flex-shrink-0">
-                  <div className="text-xs font-semibold text-ink-tertiary">INVOICE</div>
+                  <div className="text-xs font-semibold text-ink-tertiary">Invoice</div>
                   <div className="tabular-nums text-xs font-semibold text-ink-primary">{invNo}</div>
                 </div>
               </div>

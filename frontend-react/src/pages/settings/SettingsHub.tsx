@@ -31,6 +31,7 @@ import { clickable, clickableRow } from "../../lib/clickable";
 import { Badge, type BadgeTone } from "../../components/Card";
 import { useCardReaders } from "../../lib/cardReaders";
 import { serverDate } from "../../lib/serverTime";
+import { channelName } from "../../lib/notifRules";
 
 // Each settings page is its own chunk, fetched when its section opens (the hub was one ~470 kB file).
 const TemplateEditorDrawer = lazy(() => import("./TemplateEditorDrawer"));
@@ -386,7 +387,7 @@ export default function SettingsHub() {
           <button onClick={() => { setSec("overview"); setQ(""); }} className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2.5 mb-2 ${sec === "overview" && !q ? "bg-blue-50/80 text-primary" : "text-ink-secondary hover:bg-slate-100"}`}><M n="grid_view" c="text-base" />Overview</button>
           {q.trim() ? (() => {
             const hits = searchSections(q).filter((n) => NAV.includes(n));
-            if (!hits.length) return <div className="text-xs text-ink-tertiary px-2.5 py-3">No settings match “{q}”.</div>;
+            if (!hits.length) return <div className="text-xs text-ink-tertiary px-2.5 py-3">No settings match "{q}".</div>;
             return hits.map((n) => (
               <button key={n.id} onClick={() => { setSec(n.id); setQ(""); }} className="w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2.5 mb-0.5 text-ink-secondary hover:bg-slate-100"><M n={n.icon} c="text-base" />{n.label}<span className="ml-auto text-xs text-ink-tertiary font-medium">{CATS.find((c) => c.id === SEC_CAT[n.id])?.label}</span></button>
             ));
@@ -629,7 +630,7 @@ function DeliveryStatusBanner() {
         {order.map((k) => (
           <span key={k} className={"inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-semibold " + (ch[k] === "live" ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-ink-secondary")}>
             <span className={"h-1.5 w-1.5 rounded-full " + (ch[k] === "live" ? "bg-emerald-500" : "bg-slate-400")} />
-            {k === "whatsapp" ? "WhatsApp" : k === "push" ? "Push" : k.toUpperCase()} · {ch[k] === "simulated" ? "practice mode" : ch[k]}
+            {k === "push" ? "Push" : channelName(k)} · {ch[k] === "simulated" ? "practice mode" : ch[k]}
           </span>
         ))}
       </div>
@@ -699,7 +700,7 @@ function NotificationsSettings({ fixedView, rules, templates, automations, reloa
 
   const ruleCols: [string, (r: any) => string][] = [
     ["Event", (r) => EVENT_LABEL(isInternal, r.module || "order", r.event) + (r.trigger_status_key ? ` → ${humanize(r.trigger_status_key)}` : "")],
-    ["Send via", (r) => (r.channel === "push" ? "In-app / push" : String(r.channel || "—").toUpperCase())],
+    ["Send via", (r) => channelName(r.channel)],
     ["Template", (r) => (isInternal ? "—" : tplName(r.template_id))],
     ["Location", (r) => (r.location_id ? "Selected" : "All")],
     ["Status", (r) => (r?.active ? "Active" : "Off")],
@@ -764,14 +765,14 @@ function NotificationsSettings({ fixedView, rules, templates, automations, reloa
             <SectionCard title="Reminders" count={reminderRules.length} onAdd={() => setRuleEdit({ __reminder: true })}>
               <p className="px-3.5 pt-3 text-xs text-ink-tertiary">Remind customers ahead of a scheduled appointment.</p>
               <SecTable rows={reminderRules} onRowClick={(r) => setRuleEdit(r)} onDelete={delRule}
-                cols={[["Before", (r) => `${r.reminder_offset_min || 0} min`], ["Send via", (r) => String(r.channel || "—").toUpperCase()], ["Template", (r) => tplName(r.template_id)], ["Location", (r) => (r.location_id ? "Selected" : "All")], ["Status", (r) => (r?.active ? "Active" : "Off")]]} />
+                cols={[["Before", (r) => `${r.reminder_offset_min || 0} min`], ["Send via", (r) => channelName(r.channel)], ["Template", (r) => tplName(r.template_id)], ["Location", (r) => (r.location_id ? "Selected" : "All")], ["Status", (r) => (r?.active ? "Active" : "Off")]]} />
             </SectionCard>
           )}
 
           <SectionCard title="Message templates" count={templates?.length ?? undefined} onAdd={() => setTplEdit("new")}>
             <SecTable rows={templates} onRowClick={(r) => setTplEdit(r)}
               onDelete={async (r) => { if (await confirmDialog("Delete this template?", { danger: true, confirmLabel: "Delete" })) { try { await api.del(`/notifications/templates/${r.id}`); flash("Deleted"); reloadTemplates(); } catch (e: any) { flash(`Failed: ${e.message}`); } } }}
-              cols={[["Title", (t) => t.name || (t.trigger_event ? optLabel(t.trigger_event) : "—")], ["Type", (t) => (t.channel === "email" ? "Email" : t.channel === "sms" ? "SMS" : String(t.channel || "—").toUpperCase())], ["Status", (t) => (t?.active ? "Active" : "Off")]]} />
+              cols={[["Title", (t) => t.name || (t.trigger_event ? optLabel(t.trigger_event) : "—")], ["Type", (t) => channelName(t.channel)], ["Status", (t) => (t?.active ? "Active" : "Off")]]} />
           </SectionCard>
         </>
       )}
@@ -883,7 +884,7 @@ function NotifRuleDrawer({ module, internal, recordType, forceReminder, rule, te
           )}
           <div><label className={lbl}>Send via</label>
             <TeklySelect value={f.channel} onChange={(e) => set("channel", e.target.value)} className={field}>
-              {channels.map((c) => <option key={c} value={c}>{c === "push" ? "In-app / push" : c.toUpperCase()}</option>)}
+              {channels.map((c) => <option key={c} value={c}>{channelName(c)}</option>)}
             </TeklySelect></div>
           {!internal && (
             <div><label className={lbl}>Template</label>
@@ -1438,6 +1439,7 @@ function EmployeeEditorDrawer({ emp, roles, onClose, onSaved }: { emp: any | nul
       wage_type: f.wage_type || "fixed", wage_value: Number(f.wage_value) || 0,
       hourly_basis: f.hourly_basis === "attendance" ? "attendance" : "labour",
       track_job_hours: f.track_job_hours !== false, track_attendance: f.track_attendance !== false,
+      skills: f.skills || [],
     };
     const reactivating = !isNew && emp?.active === false && f.active !== false;
     const seat = (isNew || reactivating) ? extraSeatPrompt(me) : null;
@@ -1505,6 +1507,20 @@ function EmployeeEditorDrawer({ emp, roles, onClose, onSaved }: { emp: any | nul
               <div><span className={lblc}>Hired date</span><DateField label="Hired date" mode="date" value={(f.hired_at || "").slice(0, 10)} onChange={(v) => set("hired_at", v)} /></div>
             </div>
             <div><label htmlFor="st-note" className={lblc}>Note</label><textarea id="st-note" value={f.note || ""} onChange={(e) => set("note", e.target.value)} rows={2} className={fld} /></div>
+            <div>
+              <label className={lblc}>Skills</label>
+              <div className="flex flex-wrap gap-1.5 mb-1.5">
+                {(f.skills || []).map((s: string) => (
+                  <span key={s} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 border border-slate-200 text-xs font-medium text-ink-secondary">
+                    {s}
+                    <button type="button" onClick={() => set("skills", (f.skills || []).filter((x: string) => x !== s))} className="text-ink-tertiary hover:text-ink-primary"><M n="close" c="text-[14px]" /></button>
+                  </span>
+                ))}
+              </div>
+              <input placeholder="Type a skill and press Enter" className={fld}
+                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); const v = (e.target as HTMLInputElement).value.trim().toLowerCase(); if (v && !(f.skills || []).includes(v)) { set("skills", [...(f.skills || []), v]); (e.target as HTMLInputElement).value = ""; } } }} />
+              <div className="text-[10px] text-ink-tertiary mt-1">Used for smart assignment matching</div>
+            </div>
           </div>
           )}
 
@@ -2527,6 +2543,40 @@ function CloseRules({ type, onChanged, inline }: { type: any; onChanged?: () => 
   );
 }
 
+function RequiredSkillsInline({ type, onChanged }: { type: any; onChanged?: () => void }) {
+  const [skills, setSkills] = useState<string[]>(type.required_skills || []);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { setSkills(type.required_skills || []); }, [type.id, type.required_skills]);
+  async function save(next: string[]) {
+    const prev = skills;
+    setSkills(next); setBusy(true);
+    try {
+      await api.put(`/forms/types/${type.id}`, {
+        name: type.name, color: type.color || "#4f8ef7", initial_status: type.initial_status || "new",
+        default_asset_type: type.default_asset_type || "Device", is_default: !!type.is_default,
+        sched_default_duration: type.sched_default_duration ?? 60, sched_required: !!type.sched_required,
+        requires_signature: !!type.requires_signature, requires_checklist: !!type.requires_checklist,
+        required_skills: next,
+      });
+      onChanged?.();
+    } catch { setSkills(prev); }
+    finally { setBusy(false); }
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 mt-1">
+      <span className="text-[11px] font-semibold text-ink-tertiary mr-1">Required skills</span>
+      {skills.map((s) => (
+        <span key={s} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 border border-slate-200 text-[11px] font-medium text-ink-secondary">
+          {s}
+          <button type="button" disabled={busy} onClick={() => save(skills.filter((x) => x !== s))} className="text-ink-tertiary hover:text-ink-primary"><M n="close" c="text-[12px]" /></button>
+        </span>
+      ))}
+      <input placeholder="+ add skill" disabled={busy} className="w-24 text-[11px] bg-transparent outline-none text-ink-secondary placeholder:text-ink-tertiary"
+        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); const v = (e.target as HTMLInputElement).value.trim().toLowerCase(); if (v && !skills.includes(v)) { save([...skills, v]); (e.target as HTMLInputElement).value = ""; } } }} />
+    </div>
+  );
+}
+
 // Forms & fields (owner's pick "A"): five fixed tabs, one per thing a shop fills in. Work orders and
 // estimates share one form (an estimate is a work order that isn't approved yet). Under that tab, one
 // "Job type" box picks the custom job type (Repair, Warranty claim …) with its start status, closing
@@ -2561,8 +2611,8 @@ function FormsDesigner({ types, onAddType, onEditType, onDeleteType, onAdvanced,
       <Tabs label="Forms" value={group} onChange={(id) => { setGroup(id); setOpen(""); }}
         tabs={FORM_GROUPS.map((x) => ({ id: x.id, label: x.label, icon: <M n={x.icon} c="text-sm" /> }))} />
 
-      {/* The box: same place and height on every tab. */}
-      <div className="relative rounded-2xl border border-slate-200/90 bg-white shadow-clay-sm px-4 py-3.5 h-[104px] max-md:h-auto max-md:min-h-[104px]">
+      {/* The box: same place on every tab, grows with content. */}
+      <div className="relative rounded-2xl border border-slate-200/90 bg-white shadow-clay-sm px-4 py-3.5 min-h-[104px]">
         {open && <div className="fixed inset-0 z-30" aria-hidden="true" onClick={() => setOpen("")} />}
         {isOrder && type ? (<div className="space-y-3">
           <div className="flex flex-wrap items-center gap-3">
@@ -2611,6 +2661,7 @@ function FormsDesigner({ types, onAddType, onEditType, onDeleteType, onAdvanced,
             </div>
           </div>
           <CloseRules inline type={type} onChanged={onChanged} />
+          <RequiredSkillsInline type={type} onChanged={onChanged} />
         </div>) : (
           <div className="flex items-center gap-3 h-full">
             <div>

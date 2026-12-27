@@ -184,7 +184,10 @@ def sender_footer(org) -> Optional[str]:
 
 
 def _money(org, v) -> str:
-    return f"{getattr(org, 'currency', '') or ''}{float(v or 0):,.2f}"
+    """The shop's money format: `$1,200`, `$1,250.50` (no .00 on whole amounts)."""
+    from backend.services.currency import format_money, symbol_for
+    code = getattr(org, "currency_code", None) or ""
+    return format_money(v, getattr(org, "currency", None) or symbol_for(code, ""), code)
 
 
 async def _candidates(db: AsyncSession, org: Organisation, agent: str, cfg: dict, now: datetime) -> list[tuple]:

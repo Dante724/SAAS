@@ -24,6 +24,7 @@ from backend.models import (
 )
 from backend.services.auth import assert_perm, get_current_employee, require_perm
 from backend.services import product_codes, stock_rows
+from backend.services.currency import group_amount
 from backend.services.numbering import next_number
 from backend.services.money import MAX_MONEY, add_to_column, d2, dec, q2, q4
 from backend.core.spreadsheet import MAX_IMPORT_ROWS, safe_row
@@ -124,7 +125,7 @@ async def _check_coupon(db, org_id, code, client_id, spend):
     if c.max_uses and c.uses >= c.max_uses:
         return None, (400, "Coupon usage limit reached")
     if spend < c.min_total:
-        return None, (400, f"Order total below coupon minimum ({c.min_total:.2f})")
+        return None, (400, f"Order total below coupon minimum ({group_amount(c.min_total)})")
     return c, None
 
 
@@ -365,13 +366,13 @@ async def _check_payments(db, current, payments: list, due: float) -> tuple[list
             if refunds.tender_of(acc) != "cash":
                 raise HTTPException(400, f"Cash received can only be entered on a cash payment, not on “{acc.name}”.")
             if p.cash_tendered + 0.005 < amount:
-                raise HTTPException(400, f"Cash received ({p.cash_tendered:.2f}) is less than the "
-                                         f"{amount:.2f} paid in cash.")
+                raise HTTPException(400, f"Cash received ({group_amount(p.cash_tendered)}) is less than the "
+                                         f"{group_amount(amount)} paid in cash.")
             change += p.cash_tendered - amount
         parts.append((acc, amount))
     total = q2(sum(a for _, a in parts))
     if abs(total - due) > 0.005:
-        raise HTTPException(400, f"The payments add up to {total:.2f}, but {due:.2f} is due. Make them match.")
+        raise HTTPException(400, f"The payments add up to {group_amount(total)}, but {group_amount(due)} is due. Make them match.")
     return parts, q2(change)
 
 
@@ -388,7 +389,7 @@ async def _post_payments(db, current, sale: Sale, parts: list) -> None:
 
 
 def _paid_by_words(pays: list) -> str:
-    return ", ".join(f"{p['account_name']} {p['amount']:.2f}" for p in pays)
+    return ", ".join(f"{p['account_name']} {group_amount(p['amount'])}" for p in pays)
 
 
 async def _sale_location(db, current) -> str:
@@ -689,7 +690,7 @@ async def _create_sale(data: SaleIn, db: AsyncSession, current: Employee):
         field = next(iter(pre["problems"]))
         raise HTTPException(pre["_status"][field], pre["problems"][field])
     if data.expected_due is not None and abs(pre["due"] - data.expected_due) > 0.005:
-        raise HTTPException(409, f"The total changed to {pre['due']:.2f}. Check the sale and charge again.")
+        raise HTTPException(409, f"The total changed to {group_amount(pre['due'])}. Check the sale and charge again.")
     if data.account_id or data.payments:
         # QA 17 Dec 2026 (H2): putting money into a cashbox is "Take payments", not "create sales":
         # a role that only rings sales up could post a paid sale into any till through the API.
@@ -702,8 +703,8 @@ async def _create_sale(data: SaleIn, db: AsyncSession, current: Employee):
     if data.account_id and data.cash_tendered is not None:
         await _cash_tender_only(db, current.org_id, data.account_id)
     if data.account_id and data.cash_tendered is not None and data.cash_tendered + 0.005 < pre["due"]:
-        raise HTTPException(400, f"Cash received ({data.cash_tendered:.2f}) is less than the "
-                                 f"{pre['due']:.2f} due.")
+        raise HTTPException(400, f"Cash received ({group_amount(data.cash_tendered)}) is less than the "
+                                 f"{group_amount(pre['due'])} due.")
     sale = Sale(org_id=current.org_id, location_id=loc_id,
                 sale_number=await next_number(db, current.org_id, "sale"), client_id=data.client_id,
                 seller_id=current.id, account_id=data.account_id, discount=data.discount)
@@ -827,7 +828,7 @@ async def _create_sale(data: SaleIn, db: AsyncSession, current: Employee):
     # a split payment.
     if parts:
         if abs(sum(a for _, a in parts) - priced["due"]) > 0.005:   # priced the same as above; never posts a different sum
-            raise HTTPException(409, f"The total changed to {priced['due']:.2f}. Check the sale and charge again.")
+            raise HTTPException(409, f"The total changed to {group_amount(priced['due'])}. Check the sale and charge again.")
         await _post_payments(db, current, sale, parts)
     elif data.account_id and priced["due"] > 0:
         from backend.models import Account
@@ -843,7 +844,7 @@ async def _create_sale(data: SaleIn, db: AsyncSession, current: Employee):
 
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "sale", sale.id,
-                           f"Sale {sale.sale_number}: {len(data.lines)} line(s), total {sale.total:g}")
+                           f"Sale {sale.sale_number}: {len(data.lines)} line(s), total {group_amount(sale.total)}")
     await db.commit()
     redeemed = {k: priced[k] for k in ("coupon", "gift_card", "loyalty") if priced[k]}
     return {"id": sale.id, "sale_number": sale.sale_number, "total": sale.total, "tax": sale.tax,
@@ -960,8 +961,8 @@ async def _pay_sale(sale_id: str, data: SalePayIn, db: AsyncSession, current: Em
         await _post_payments(db, current, sale, parts)
         sale.paid = True
         from backend.routers.feed import log_system_event
-        await log_system_event(db, current.org_id, "sale", sale.id, f"Sale {sale.sale_number} paid {due:g}: "
-                               + ", ".join(f"{a:.2f} into {acc.name}" for acc, a in parts))
+        await log_system_event(db, current.org_id, "sale", sale.id, f"Sale {sale.sale_number} paid {group_amount(due)}: "
+                               + ", ".join(f"{group_amount(a)} into {acc.name}" for acc, a in parts))
         await db.commit()
         return {"id": sale.id, "paid": True, "due": due, "change_due": change}
     if not data.account_id:
@@ -974,7 +975,7 @@ async def _pay_sale(sale_id: str, data: SalePayIn, db: AsyncSession, current: Em
         await _cash_tender_only(db, current.org_id, acc.id)
     due = await sale_amount_due(db, sale)
     if data.cash_tendered is not None and data.cash_tendered + 0.005 < due:
-        raise HTTPException(400, f"Cash received ({data.cash_tendered:.2f}) is less than the {due:.2f} due.")
+        raise HTTPException(400, f"Cash received ({group_amount(data.cash_tendered)}) is less than the {group_amount(due)} due.")
     if due > 0:
         from backend.routers.cash import post_processing_fee, post_transaction
         await post_transaction(db, current.org_id, acc.id, "income", due, comment=f"Sale {sale.sale_number}",
@@ -984,7 +985,7 @@ async def _pay_sale(sale_id: str, data: SalePayIn, db: AsyncSession, current: Em
     sale.paid = True
     sale.account_id = acc.id
     from backend.routers.feed import log_system_event
-    await log_system_event(db, current.org_id, "sale", sale.id, f"Sale {sale.sale_number} paid {due:g} into {acc.name}")
+    await log_system_event(db, current.org_id, "sale", sale.id, f"Sale {sale.sale_number} paid {group_amount(due)} into {acc.name}")
     await db.commit()
     change = q2(max(data.cash_tendered - due, 0)) if data.cash_tendered is not None else None
     return {"id": sale.id, "paid": True, "due": due, "change_due": change}
@@ -1204,8 +1205,8 @@ async def _return_sale_items(sale_id: str, data: SaleReturnIn, db: AsyncSession,
                               ref_type="sale_return", ref_id=sale.id, note=f"Items returned from {sale.sale_number}"))
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "sale", sale.id,
-                           f"Items returned from sale {sale.sale_number}: refunded {money_back:g}"
-                           + (f", {gift_back:g} back on the gift card" if gift_back else "")
+                           f"Items returned from sale {sale.sale_number}: refunded {group_amount(money_back)}"
+                           + (f", {group_amount(gift_back)} back on the gift card" if gift_back else "")
                            + (" (the rest was already refunded to the card)" if capped else ""))
     await db.commit()
     return {"return_id": ret.id, "refund_id": refund.id if refund else None,
@@ -1233,7 +1234,7 @@ async def _refund_parts(db, current, pays: list, money_back: float, data: "SaleR
         want = [(p["account_id"], a) for p, a in zip(pays, amts) if a > 0]
     got = q2(sum(a for _, a in want))
     if abs(got - money_back) > 0.005:
-        raise HTTPException(400, f"The refund parts add up to {got:.2f}, but {money_back:.2f} goes back. "
+        raise HTTPException(400, f"The refund parts add up to {group_amount(got)}, but {group_amount(money_back)} goes back. "
                                  "Make them match.")
     per: dict[str, float] = {}
     for aid, a in want:
@@ -1244,7 +1245,7 @@ async def _refund_parts(db, current, pays: list, money_back: float, data: "SaleR
             raise HTTPException(400, "This sale was paid " + _paid_by_words(pays) + ". Refund each part "
                                      "to where it was paid.")
         if a > p["room"] + 0.005:
-            raise HTTPException(400, f"Only {p['room']:.2f} can go back to {p['account_name']}: that's what it "
+            raise HTTPException(400, f"Only {group_amount(p['room'])} can go back to {p['account_name']}: that's what it "
                                      f"took and hasn't given back yet. Put the rest on the other payment.")
     accs = {a.id: a for a in (await db.execute(select(Account).where(
         Account.id.in_(list(per)), Account.org_id == current.org_id))).scalars().all()}

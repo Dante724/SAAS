@@ -530,8 +530,12 @@ export function Bundles({ onOpen, refresh }: { onOpen: (b?: Bundle) => void; ref
   const canCats = can("can_manage_inventory");
   const [items, setItems] = useState<Bundle[] | null>(null);
   const [cat, setCat] = useState(false);
+  const [page, setPage] = useState(1);
   const load = () => api.get<{ items: Bundle[] }>("/bundles").then((r) => setItems(r.items || [])).catch(() => setItems([]));
   useEffect(() => { load(); }, [refresh]); // eslint-disable-line
+  const rows = items ?? [];
+  const pages = Math.max(1, Math.ceil(rows.length / CO_PAGE));
+  const pageRows = rows.slice((Math.min(page, pages) - 1) * CO_PAGE, Math.min(page, pages) * CO_PAGE);
   return (
     <div className="space-y-4">
       {cat && <CategoryManager entity="bundle" onClose={() => setCat(false)} onChanged={load} />}
@@ -550,15 +554,16 @@ export function Bundles({ onOpen, refresh }: { onOpen: (b?: Bundle) => void; ref
             {canEdit && <button onClick={() => onOpen()} className={primaryBtn}><M n="add" c="text-sm" />Create your first job kit</button>}
           </div>
         )}
-        {items?.map((bd) => (
-          <div key={bd.id} {...clickable(() => onOpen(bd))} className="border border-slate-200/80 rounded-xl p-4 bg-white flex items-center justify-between shadow-clay-sm hover:border-primary/40 cursor-pointer transition-all">
-            <div><div className="font-semibold text-ink-primary text-sm flex items-center gap-1.5">{bd.name}{bd.broken && <span className="text-xs font-semibold bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded">Needs fixing</span>}</div><div className="text-xs text-ink-tertiary">{(bd.components || []).length} components{bd.broken ? " · an item no longer exists" : ""}</div></div>
-            <div className="text-right">
-              <span className="tabular-nums font-semibold text-ink-primary text-sm">{money(bd.price)}</span>
-              {bd.total_std && bd.total_std > (bd.price || 0) && <span className="text-xs text-emerald-600 block font-semibold">Save {money(bd.total_std - (bd.price || 0))}</span>}
+          {pageRows.map((bd) => (
+            <div key={bd.id} {...clickable(() => onOpen(bd))} className="border border-slate-200/80 rounded-xl p-4 bg-white flex items-center justify-between shadow-clay-sm hover:border-primary/40 cursor-pointer transition-all">
+              <div><div className="font-bold text-ink-primary text-sm flex items-center gap-1.5">{bd.name}{bd.broken && <span className="text-[11px] font-bold bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded">Needs fixing</span>}</div><div className="text-[11px] text-ink-tertiary">{(bd.components || []).length} components{bd.broken ? " · an item no longer exists" : ""}</div></div>
+              <div className="text-right">
+                <span className="tabular-nums font-bold text-ink-primary text-sm">{money(bd.price)}</span>
+                {bd.total_std && bd.total_std > (bd.price || 0) && <span className="text-[11px] text-emerald-600 block font-semibold">Save {money(bd.total_std - (bd.price || 0))}</span>}
+              </div>
             </div>
-          </div>
-        ))}
+          ))}
+        {items && rows.length > 0 && <Pager total={rows.length} page={Math.min(page, pages)} pageSize={CO_PAGE} onPage={setPage} noun="job kits" />}
       </div>
     </div>
   );

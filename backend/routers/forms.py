@@ -78,6 +78,7 @@ class TypeIn(BaseModel):
     is_default: bool = False
     sched_default_duration: int = 60
     sched_required: bool = False
+    required_skills: Optional[list[str]] = None
     # Closing gates (J1). Omitted on an update = keep what's set.
     requires_signature: Optional[bool] = None
     requires_checklist: Optional[bool] = None
@@ -160,6 +161,7 @@ def _ser_type(t: WorkOrderType, *, start: Optional[str] = None) -> dict:
         "default_asset_type": t.default_asset_type, "sort_order": t.sort_order,
         "is_default": t.is_default, "active": t.active,
         "sched_default_duration": t.sched_default_duration, "sched_required": t.sched_required,
+        "required_skills": t.required_skills or [],
         "requires_signature": bool(t.requires_signature), "requires_checklist": bool(t.requires_checklist),
     }
 
@@ -413,6 +415,14 @@ async def list_types(
     return {"items": out}
 
 
+def _validated_skills(raw: Optional[list]) -> list:
+    if not raw:
+        return []
+    if not isinstance(raw, list) or len(raw) > 50:
+        raise HTTPException(400, "required_skills must be a list of up to 50 strings")
+    return list(dict.fromkeys(s.strip().lower()[:60] for s in raw if isinstance(s, str) and s.strip()))
+
+
 async def _valid_initial_status(db, org_id: str, key: Optional[str]) -> str:
     """WO-06 / Q25: a job type starts its jobs in one of the shop's active work-order statuses.
     The form's untouched default ("new") becomes the shop's default if "new" isn't one of them."""
@@ -444,11 +454,13 @@ async def create_type(
         )).scalars().all()
         for e in existing:
             e.is_default = False
+    req_skills = _validated_skills(data.required_skills) if data.required_skills else []
     t = WorkOrderType(
         org_id=current.org_id, name=data.name, color=data.color,
         initial_status=initial_status, default_asset_type=data.default_asset_type,
         is_default=data.is_default, sort_order=count,
         sched_default_duration=data.sched_default_duration, sched_required=data.sched_required,
+        required_skills=req_skills,
         requires_signature=bool(data.requires_signature), requires_checklist=bool(data.requires_checklist),
     )
     db.add(t)
@@ -481,6 +493,8 @@ async def update_type(
     t.is_default = data.is_default
     t.sched_default_duration = data.sched_default_duration
     t.sched_required = data.sched_required
+    if data.required_skills is not None:
+        t.required_skills = _validated_skills(data.required_skills)
     if data.requires_signature is not None:
         t.requires_signature = data.requires_signature
     if data.requires_checklist is not None:

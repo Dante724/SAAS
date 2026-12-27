@@ -3,7 +3,7 @@
 * A location runs on the shop's clock: a new location copies the company timezone instead of
   starting on UTC, so reminders, bookings and "today" are measured on the right clock.
 * A location can take money: it gets a Cash drawer and a Card account, so the first payment
-  doesn't stop at "Select a cashbox/account".
+  doesn't stop at "Select a cashbox".
 * Sign-up picks a country, and the country decides currency, timezone and the default tax, which
   is attached to the sales tax stack so it is actually charged.
 """

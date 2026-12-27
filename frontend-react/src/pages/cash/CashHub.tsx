@@ -5,7 +5,7 @@ import CashPanel from "./CashPanel";
 
 export default function CashHub() {
   return (
-    <Shell title="Cash & drawer">
+    <Shell title="Cashboxes">
       <CashPanel />
     </Shell>
   );

@@ -1,34 +1,29 @@
 import { useEffect, useRef, useState } from "react";
-import TeklySelect from "../../components/TeklySelect";
 import Shell, { M } from "../../components/Shell";
-import Tabs from "../../components/Tabs";
-import EmptyState from "../../components/EmptyState";
 import SkeletonRows from "../../components/SkeletonRows";
 import DateField from "../../components/DateField";
 import CatalogPicker from "../../components/CatalogPicker";
 import BulkPrintDialog from "../../components/BulkPrintDialog";
 import Pager from "../../components/Pager";
+import DataTable, { useColumnPrefs, type ColumnDef } from "../../components/DataTable";
+import { useClientSort, TableCount } from "../../components/Table";
 import { useServerPage } from "../../hooks/useServerPage";
 import { api, openAuthedDoc } from "../../api/client";
 import { humanize } from "../../lib/humanize";
 import { alertDialog, confirmDialog } from "../../lib/dialog";
 import { useMe } from "../../context/Me";
+import { money } from "../orders/types";
 import InvoiceDrawer from "./InvoiceDrawer";
 import CreditNotesList from "./CreditNotesList";
 import { Avatar } from "../orders/look";
-import { DISPLAY_MODES, Drawer, cash, ErrorNote, MoreMenu, StatusPill, btnGhost, btnPrimary, daysLate, fmtDate, inputCls, isVoid, labelCls, lateText, sendInvoice, type MenuItem } from "./billing";
+import { DISPLAY_MODES, Drawer, ErrorNote, MoreMenu, StatusPill, btnGhost, btnPrimary, daysLate, fmtDate, inputCls, isVoid, labelCls, lateText, sendInvoice, type MenuItem } from "./billing";
 import { loadFailed } from "../../lib/notice";
-import { clickableRow } from "../../lib/clickable";
-import { laborText } from "../../lib/labor";
-import { Badge } from "../../components/Card";
-import { theadRowClass } from "../../components/Table";
 
 // Invoices are day-to-day front-desk work (issue, take payment, resend), so they get their own
 // page next to Sales instead of a tab inside Finance — which also kept staff who only need
 // invoices out of P&L and payroll. Finance links here from its Outstanding figure.
 type Invoice = { id: string; invoice_number?: string; status?: string; total?: number; amount_paid?: number; credited?: number; balance_due?: number; order_number?: string; issued_at?: string; created_at?: string; due_at?: string | null; client_name?: string | null; einvoice_status?: string; einvoice_number?: string };
 const INV_PAGE_SIZE = 50;
-
 
 export default function InvoicesHub() {
   // One server page at a time (the API serves at most 200 rows per request).
@@ -82,9 +77,24 @@ export default function InvoicesHub() {
     { label: "Delete invoice", icon: "delete", danger: true, onClick: () => { deleteInvoice(i); },
       hidden: !can("can_delete_invoices") || ["cancelled", "canceled"].includes(i.status || "") || !!(i.amount_paid || 0) || !!(i.credited || 0) },
   ];
-  const cols = einv ? 11 : 10;
-  const mayCreate = can("can_create_invoices");   // without it the create buttons are left out (like Orderry)
   const pageInv = invoices || [];
+  const invColDefs: ColumnDef<Invoice>[] = [
+    { key: "sel", label: <input type="checkbox" aria-label="Select all" checked={!!invoices?.length && invoices.every((i) => invSel.has(i.id))} onChange={(e) => setInvSel((s) => { const n = new Set(s); (invoices || []).forEach((i) => (e.target.checked ? n.add(i.id) : n.delete(i.id))); return n; })} />, width: 40, resizable: false, draggable: false, render: (i) => <span onClick={(e: React.MouseEvent) => e.stopPropagation()}><input type="checkbox" aria-label="Select row" checked={invSel.has(i.id)} onChange={() => setInvSel((s) => { const n = new Set(s); n.has(i.id) ? n.delete(i.id) : n.add(i.id); return n; })} /></span> },
+    { key: "invoice", label: "Invoice", sortField: "invoice_number", width: 110, render: (i) => <button onClick={(e: React.MouseEvent) => { e.stopPropagation(); setOpenInv(i.id); }} className="font-mono font-semibold text-primary whitespace-nowrap hover:underline">{i.invoice_number}</button> },
+    { key: "customer", label: "Customer", width: 180, render: (i) => i.client_name ? <span className="flex items-center gap-2 min-w-0"><Avatar name={i.client_name} size={24} /><span className="font-semibold text-ink-primary truncate">{i.client_name}</span></span> : <span className="flex items-center gap-2 text-ink-tertiary"><Avatar name={null} size={24} />Walk-in</span> },
+    { key: "date", label: "Date", sortField: "issued_at", width: 100, render: (i) => <span className="whitespace-nowrap tabular-nums">{fmtDate(i.issued_at || i.created_at)}</span> },
+    { key: "job", label: "Job", width: 100, render: (i) => <span className="font-mono text-ink-tertiary">{i.order_number || "\u2014"}</span> },
+    { key: "status", label: "Status", width: 100, render: (i) => <StatusPill status={i.status} label={humanize(i.status)} /> },
+    { key: "total", label: "Total", sortField: "total", num: true, width: 100, render: (i) => <span className="tabular-nums font-semibold text-ink-primary">{money(i.total)}</span> },
+    { key: "paid", label: "Paid", num: true, width: 90, render: (i) => <span className="tabular-nums text-ink-secondary">{money(i.amount_paid)}</span> },
+    { key: "balance", label: "Balance", sortField: "balance_due", num: true, width: 110, render: (i) => { const late = daysLate(i); const owed = (i.balance_due || 0) > 0; return <><span data-testid="row-balance" className={"block tabular-nums " + (late ? "font-semibold text-rose-600" : owed ? "font-semibold text-ink-primary" : "text-ink-tertiary")}>{money(i.balance_due)}</span>{late > 0 && <span className="block text-xs text-rose-600">{lateText(late)}</span>}</>; } },
+    ...(einv ? [{ key: "einvoice", label: "E-invoice", width: 140, resizable: false, render: (i: Invoice) => <span onClick={(e: React.MouseEvent) => e.stopPropagation()}>{(!i.einvoice_status || i.einvoice_status === "none") ? <button onClick={() => issueEinvoice(i.id)} disabled={!!issuingId} className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-ink-secondary text-xs font-semibold hover:bg-slate-50 disabled:opacity-50">{issuingId === i.id ? "Issuing\u2026" : "Issue e-invoice"}</button> : <div className="flex items-center gap-1.5"><span className={"px-2 py-0.5 rounded-full text-[11px] font-semibold " + (i.einvoice_status === "cleared" ? "bg-emerald-50 text-emerald-700" : i.einvoice_status === "rejected" ? "bg-rose-50 text-rose-700" : "bg-slate-100 text-ink-secondary")}>{humanize(i.einvoice_status)}</span><button aria-label="Download XML" onClick={() => openAuthedDoc("/finance/invoices/" + i.id + "/einvoice.xml").catch(() => alertDialog("Could not open e-invoice"))} title="Download XML" className="p-1 rounded-lg text-ink-tertiary hover:text-primary hover:bg-slate-100"><M n="download" c="text-sm" /></button>{i.einvoice_status === "issued" && <button aria-label="Mark cleared" onClick={() => markEinvoiceCleared(i.id)} title="Mark cleared" className="p-1 rounded-lg text-ink-tertiary hover:text-emerald-600 hover:bg-slate-100"><M n="check" c="text-sm" /></button>}</div>}</span> } as ColumnDef<Invoice>] : []),
+    { key: "actions", label: "", width: 48, resizable: false, draggable: false, render: (i) => <span onClick={(e: React.MouseEvent) => e.stopPropagation()}><MoreMenu className="inline-block" label={"More actions for " + i.invoice_number} items={rowActions(i)} /></span> },
+  ];
+  const invSort = useClientSort<Invoice>();
+  const invColPrefs = useColumnPrefs("invoices-list", invColDefs);
+  const sortedPageInv = invSort.sorted(pageInv, (row: any, field: string) => row[field]);
+
   const [openInv, setOpenInv] = useState<string | null>(null);
   const [view, setView] = useState<"invoices" | "credit_notes">("invoices");
 
@@ -92,21 +102,26 @@ export default function InvoicesHub() {
     <Shell title="Invoices">
       <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 space-y-4">
           {can("can_view_credit_notes") && (
-            <Tabs label="Billing documents" value={view} onChange={setView}
-              tabs={[{ id: "invoices", label: "Invoices" }, { id: "credit_notes", label: "Credit notes" }]} />
+            <div className="flex gap-5 border-b border-slate-200 text-sm font-semibold" role="tablist" aria-label="Billing documents">
+              {([["invoices", "Invoices"], ["credit_notes", "Credit notes"]] as const).map(([k, l]) => (
+                <button key={k} role="tab" aria-selected={view === k} onClick={() => setView(k)}
+                  className={`py-2 -mb-px border-b-2 ${view === k ? "text-primary border-primary" : "text-ink-tertiary border-transparent hover:text-ink-primary"}`}>{l}</button>
+              ))}
+            </div>
           )}
           {view === "credit_notes" ? <CreditNotesList /> : <>
-          {(mayCreate || invSel.size > 0) && <div className="flex items-center gap-2">
-            {mayCreate && <button onClick={() => setNewInv(true)} className={btnPrimary}><M n="add" c="text-sm" />New invoice</button>}
+          <div className="flex justify-end items-center gap-2">
             {invSel.size > 0 && (
-              <button onClick={() => setInvPrint(true)} className={btnGhost}><M n="print" c="text-sm" />Print {invSel.size} selected</button>
+              <button onClick={() => setInvPrint(true)} className={btnGhost + " bg-white"}><M n="print" c="text-sm" />Print {invSel.size} selected</button>
             )}
-          </div>}
+            <button onClick={() => setNewInv(true)} className={btnPrimary}><M n="add" c="text-sm" />New invoice</button>
+          </div>
           {invoices?.length === 0 && !ip.err ? (
-            <div className="bg-white rounded-2xl border border-slate-200/90">
-              <EmptyState size="section" icon={<M n="receipt_long" c="text-lg" />} title="No invoices yet"
-                body="Invoices you send show here, with what each customer has paid and what they still owe."
-                action={mayCreate ? <button onClick={() => setNewInv(true)} className={btnPrimary}><M n="add" c="text-sm" />Create your first invoice</button> : undefined} />
+            <div className="bg-white rounded-2xl border border-slate-200/90 px-6 py-12 text-center">
+              <span className="mx-auto mb-3 w-10 h-10 rounded-full bg-slate-100 text-ink-tertiary grid place-items-center"><M n="receipt_long" c="text-xl" /></span>
+              <p className="text-sm font-semibold text-ink-primary">No invoices yet</p>
+              <p className="mt-1 text-xs text-ink-tertiary max-w-sm mx-auto">Invoices you send show here, with what each customer has paid and what they still owe.</p>
+              <button onClick={() => setNewInv(true)} className={`${btnPrimary} mt-4`}><M n="add" c="text-sm" />Create your first invoice</button>
             </div>
           ) : (
           <div className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden">
@@ -120,18 +135,18 @@ export default function InvoicesHub() {
                   <li key={i.id} className="flex items-start">
                     <button onClick={() => setOpenInv(i.id)} className="flex-1 min-w-0 text-left pl-4 pr-1 py-3 flex flex-col gap-1 hover:bg-slate-50/80">
                       <span className="flex items-center gap-2">
-                        <span className="tabular-nums font-semibold text-primary text-xs whitespace-nowrap">{i.invoice_number}</span>
+                        <span className="font-mono font-semibold text-primary text-xs whitespace-nowrap">{i.invoice_number}</span>
                         <StatusPill status={i.status} label={humanize(i.status)} />
                         <span className="ml-auto text-xs text-ink-tertiary whitespace-nowrap">{fmtDate(i.issued_at || i.created_at)}</span>
                       </span>
                       <span className="flex items-baseline gap-2">
-                        <span className="text-sm font-semibold text-ink-primary truncate">{i.client_name || "Walk-in"}</span>
-                        <span className="ml-auto tabular-nums font-semibold text-ink-primary text-sm">{cash(i.total)}</span>
+                        <span className="text-[13px] font-semibold text-ink-primary truncate">{i.client_name || "Walk-in"}</span>
+                        <span className="ml-auto tabular-nums font-semibold text-ink-primary text-sm">{money(i.total)}</span>
                       </span>
                       <span className="flex items-baseline gap-2 text-xs">
-                        <span className="text-ink-tertiary truncate">{i.order_number ? <span className="tabular-nums">{i.order_number}</span> : "No job"}</span>
+                        <span className="text-ink-tertiary truncate">{i.order_number ? <span className="font-mono">{i.order_number}</span> : "No job"}</span>
                         <span className={`ml-auto tabular-nums whitespace-nowrap ${late ? "text-rose-600 font-semibold" : "text-ink-tertiary"}`}>
-                          {(i.balance_due || 0) > 0 ? <>{cash(i.balance_due)} owed{late ? ` · ${lateText(late)}` : ""}</> : "Nothing owed"}
+                          {(i.balance_due || 0) > 0 ? <>{money(i.balance_due)} owed{late ? ` · ${lateText(late)}` : ""}</> : "Nothing owed"}
                         </span>
                       </span>
                     </button>
@@ -140,52 +155,30 @@ export default function InvoicesHub() {
                 );
               })}
             </ul>
-            <div className="hidden sm:block overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs min-w-[820px]">
-              <thead><tr className={theadRowClass}>
-                <th className="py-3 pl-4 pr-2 w-10"><input type="checkbox" aria-label="Select all" checked={!!invoices?.length && invoices.every((i) => invSel.has(i.id))} onChange={(e) => setInvSel((s) => { const n = new Set(s); (invoices || []).forEach((i) => (e.target.checked ? n.add(i.id) : n.delete(i.id))); return n; })} className="w-4 h-4 rounded border-slate-300 text-primary cursor-pointer accent-primary" /></th>
-                <th className="py-3 px-4">Invoice</th><th className="py-3 px-4">Customer</th><th className="py-3 px-4">Date</th><th className="py-3 px-4">Job</th><th className="py-3 px-4">Status</th><th className="py-3 px-4 text-right">Total</th><th className="py-3 px-4 text-right">Paid</th><th className="py-3 px-4 text-right">Balance</th>{einv && <th className="py-3 px-4">E-invoice</th>}<th className="py-3 px-2 w-12"><span className="sr-only">Actions</span></th>
-              </tr></thead>
-              <tbody className="divide-y divide-slate-100 text-ink-secondary">
-                {!invoices && !ip.err && <SkeletonRows cols={cols} />}
-                {ip.err && <tr><td colSpan={cols} className="py-6 px-4 text-rose-600">{ip.err}</td></tr>}
-                {pageInv.map((i) => {
-                  const late = daysLate(i);
-                  const owed = (i.balance_due || 0) > 0;
-                  return (
-                    <tr key={i.id} {...clickableRow(() => setOpenInv(i.id))} className={`hover:bg-slate-50/80 cursor-pointer ${invSel.has(i.id) ? "bg-primary/5" : ""}`}>
-                      <td className="py-2.5 pl-4 pr-2" onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label="Select row" checked={invSel.has(i.id)} onChange={() => setInvSel((s) => { const n = new Set(s); n.has(i.id) ? n.delete(i.id) : n.add(i.id); return n; })} className="w-4 h-4 rounded border-slate-300 text-primary cursor-pointer accent-primary" /></td>
-                      <td className="py-2.5 px-4 tabular-nums font-semibold text-primary whitespace-nowrap"><button onClick={(e) => { e.stopPropagation(); setOpenInv(i.id); }} className="hover:underline">{i.invoice_number}</button></td>
-                      <td className="py-2.5 px-4">{i.client_name
-                        ? <span className="flex items-center gap-2 min-w-0"><Avatar name={i.client_name} size={24} /><span className="font-semibold text-ink-primary truncate">{i.client_name}</span></span>
-                        : <span className="flex items-center gap-2 text-ink-tertiary"><Avatar name={null} size={24} />Walk-in</span>}</td>
-                      <td className="py-2.5 px-4 whitespace-nowrap tabular-nums">{fmtDate(i.issued_at || i.created_at)}</td>
-                      <td className="py-2.5 px-4 tabular-nums text-ink-tertiary">{i.order_number || "—"}</td>
-                      <td className="py-2.5 px-4"><StatusPill status={i.status} label={humanize(i.status)} /></td>
-                      <td className="py-2.5 px-4 text-right tabular-nums font-semibold text-ink-primary">{cash(i.total)}</td>
-                      <td className="py-2.5 px-4 text-right tabular-nums text-ink-secondary">{cash(i.amount_paid)}</td>
-                      <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                        <span data-testid="row-balance" className={`block tabular-nums ${late ? "font-semibold text-rose-600" : owed ? "font-semibold text-ink-primary" : "text-ink-tertiary"}`}>{cash(i.balance_due)}</span>
-                        {late > 0 && <span className="block text-xs text-rose-600">{lateText(late)}</span>}
-                      </td>
-                      {einv && <td className="py-2.5 px-4" onClick={(e) => e.stopPropagation()}>
-                        {(!i.einvoice_status || i.einvoice_status === "none") ? (
-                          <button onClick={() => issueEinvoice(i.id)} disabled={!!issuingId} className="h-8 px-3 rounded-xl border border-slate-200 bg-white text-ink-secondary text-xs font-semibold hover:bg-slate-50 disabled:opacity-50">{issuingId === i.id ? "Issuing…" : "Issue e-invoice"}</button>
-                        ) : (
-                          <div className="flex items-center gap-1.5">
-                            <Badge tone={i.einvoice_status === "cleared" ? "success" : i.einvoice_status === "rejected" ? "danger" : "neutral"} size="sm">{humanize(i.einvoice_status)}</Badge>
-                            <button aria-label="Download XML" onClick={() => openAuthedDoc(`/finance/invoices/${i.id}/einvoice.xml`).catch(() => alertDialog("Could not open e-invoice"))} title="Download XML" className="p-1 rounded-lg text-ink-tertiary hover:text-primary hover:bg-slate-100"><M n="download" c="text-sm" /></button>
-                            {i.einvoice_status === "issued" && <button aria-label="Mark cleared" onClick={() => markEinvoiceCleared(i.id)} title="Mark cleared" className="p-1 rounded-lg text-ink-tertiary hover:text-emerald-600 hover:bg-slate-100"><M n="check" c="text-sm" /></button>}
-                          </div>
-                        )}
-                      </td>}
-                      <td className="py-1.5 px-2 text-right" onClick={(e) => e.stopPropagation()}><MoreMenu className="inline-block" label={`More actions for ${i.invoice_number}`} items={rowActions(i)} /></td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+            <div className="hidden sm:block">
+              {!invoices && !ip.err ? (
+                <SkeletonRows cols={10} />
+              ) : ip.err ? (
+                <div className="py-6 px-4 text-rose-600 text-xs">{ip.err}</div>
+              ) : (
+                <DataTable<Invoice>
+                  columns={invColPrefs.columns}
+                  columnWidths={invColPrefs.columnWidths}
+                  onResize={invColPrefs.onResize}
+                  onReorder={invColPrefs.onReorder}
+                allColumns={invColPrefs.allColumns}
+                hidden={invColPrefs.hidden}
+                onToggleColumn={invColPrefs.toggleColumn}
+                  rows={sortedPageInv}
+                  rowKey={(i) => i.id}
+                  sort={invSort.sort}
+                  onSort={invSort.onSort}
+                  onRowClick={(i) => setOpenInv(i.id)}
+                  rowClassName={(i) => invSel.has(i.id) ? "bg-primary/5" : ""}
+                />
+              )}
             </div>
+            <TableCount total={ip.total} noun="invoices" />
             {invoices && invoices.length > 0 && <Pager total={ip.total} page={ip.page} pageSize={ip.pageSize} onPage={ip.setPage} noun="invoices" />}
           </div>
           )}
@@ -210,11 +203,8 @@ function NewInvoiceDrawer({ onClose, onCreated }: { onClose: () => void; onCreat
   const [discount, setDiscount] = useState(0); const [tax, setTax] = useState(0); // percentages; the invoice stores the amounts
   const [mode, setMode] = useState("detailed");   // starts at the shop's default (Settings › Finance)
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
-  useEffect(() => { api.get<{ items: any[] }>("/clients?limit=200").then((r) => setClients(r.items || [])).catch(loadFailed("contacts")); }, []);
+  useEffect(() => { api.get<{ items: any[] }>("/clients?limit=200").then((r) => setClients(r.items || [])).catch(loadFailed("clients")); }, []);
   useEffect(() => { api.get<any>("/staff/company").then((c) => { if (c?.default_invoice_display) setMode(c.default_invoice_display); }).catch(() => { /* silent: defaults to the standard layout */ }); }, []);
-  // B4: start at the shop's default tax when it is added on top (sales tax). A VAT-inclusive default
-  // stays at 0%: these prices already contain it.
-  useEffect(() => { api.get<{ items: { is_default?: boolean; rate?: number; mode?: string }[] }>("/catalog/taxes").then((r) => { const t = (r.items || []).find((x) => x.is_default); if (t && t.mode !== "included" && t.rate) setTax((cur) => cur || Number(t.rate)); }).catch(() => { /* silent: tax starts at 0% */ }); }, []);
   const setLine = (i: number, k: string, v: any) => setLines(lines.map((l, j) => j === i ? { ...l, [k]: v } : l));
   const subtotal = lines.reduce((s, l) => s + (Number(l.qty) || 0) * (Number(l.unit_price) || 0), 0);
   const discountAmt = +(subtotal * (Number(discount) || 0) / 100).toFixed(2);
@@ -233,11 +223,11 @@ function NewInvoiceDrawer({ onClose, onCreated }: { onClose: () => void; onCreat
   }
   return (
     <Drawer label="New invoice" title="New invoice" width={520} onClose={onClose}
-      footer={<><button onClick={save} disabled={busy} className={btnPrimary}>{busy ? "Saving…" : "Create invoice"}</button><button onClick={onClose} className={btnGhost}>Cancel</button></>}>
+      footer={<><button onClick={onClose} className={btnGhost}>Cancel</button><button onClick={save} disabled={busy} className={btnPrimary}>{busy ? "Saving…" : "Create invoice"}</button></>}>
       <ErrorNote msg={err} />
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div><label htmlFor="ni-client" className={labelCls}>Customer</label>
-          <TeklySelect id="ni-client" value={clientId} onChange={(e) => setClientId(e.target.value)} className={inputCls}><option value="">Walk-in / none</option>{clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</TeklySelect></div>
+        <div><label htmlFor="ni-client" className={labelCls}>Client</label>
+          <select id="ni-client" value={clientId} onChange={(e) => setClientId(e.target.value)} className={inputCls}><option value="">Walk-in / none</option>{clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
         <div><span className={labelCls}>Due date</span>
           <DateField mode="date" value={due} onChange={setDue} /></div>
       </div>
@@ -247,7 +237,7 @@ function NewInvoiceDrawer({ onClose, onCreated }: { onClose: () => void; onCreat
         <div className="space-y-2">
           {lines.map((l, i) => (
             <div key={i} className="grid grid-cols-[auto_4rem_1fr_auto] sm:flex items-center gap-2 pb-2 border-b border-slate-100 last:border-0 sm:pb-0 sm:border-0">
-              <TeklySelect value={l.kind} onChange={(e) => setLine(i, "kind", e.target.value)} title="Line type" aria-label={`Line ${i + 1} type`} className={`${inputCls} !w-auto !px-2`}><option value="custom">Custom</option><option value="service">Service</option><option value="product">Product</option><option value="labor">{laborText("Labor")}</option></TeklySelect>
+              <select value={l.kind} onChange={(e) => setLine(i, "kind", e.target.value)} title="Line type" aria-label={`Line ${i + 1} type`} className={`${inputCls} !w-auto !px-2`}><option value="custom">Custom</option><option value="service">Service</option><option value="product">Product</option><option value="labor">Labor</option></select>
               <input value={l.description} onChange={(e) => setLine(i, "description", e.target.value)} placeholder="Description" aria-label={`Line ${i + 1} description`} className={`${inputCls} col-span-4 order-first sm:order-none sm:!w-auto sm:flex-1 sm:min-w-[140px]`} />
               <input type="number" min={0} value={l.qty} onChange={(e) => setLine(i, "qty", Number(e.target.value))} title="Qty" aria-label={`Line ${i + 1} quantity`} className={`${inputCls} sm:!w-16 text-right tabular-nums`} />
               <input type="number" min={0} value={l.unit_price} onChange={(e) => setLine(i, "unit_price", Number(e.target.value))} placeholder="Price" aria-label={`Line ${i + 1} price`} className={`${inputCls} sm:!w-24 text-right tabular-nums`} />
@@ -260,10 +250,10 @@ function NewInvoiceDrawer({ onClose, onCreated }: { onClose: () => void; onCreat
           <div><label htmlFor="ni-tax" className={labelCls}>Tax %</label><input id="ni-tax" type="number" min={0} value={tax} onChange={(e) => setTax(Number(e.target.value))} className={`${inputCls} text-right tabular-nums`} /></div>
         </div>
         <dl className="mt-3 rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-1.5 text-sm">
-          <div className="flex justify-between text-ink-secondary"><dt>Subtotal</dt><dd className="tabular-nums text-ink-primary">{cash(subtotal)}</dd></div>
-          {discountAmt > 0 && <div className="flex justify-between text-ink-secondary"><dt>Discount ({discount}%)</dt><dd className="tabular-nums text-ink-primary">−{cash(discountAmt)}</dd></div>}
-          {taxAmt > 0 && <div className="flex justify-between text-ink-secondary"><dt>Tax ({tax}%)</dt><dd className="tabular-nums text-ink-primary">{cash(taxAmt)}</dd></div>}
-          <div className="pt-1.5 border-t border-slate-200 flex justify-between items-baseline"><dt className="font-semibold text-ink-primary">Total</dt><dd className="tabular-nums text-base font-semibold text-ink-primary">{cash(total)}</dd></div>
+          <div className="flex justify-between text-ink-secondary"><dt>Subtotal</dt><dd className="tabular-nums text-ink-primary">{money(subtotal)}</dd></div>
+          {discountAmt > 0 && <div className="flex justify-between text-ink-secondary"><dt>Discount ({discount}%)</dt><dd className="tabular-nums text-ink-primary">−{money(discountAmt)}</dd></div>}
+          {taxAmt > 0 && <div className="flex justify-between text-ink-secondary"><dt>Tax ({tax}%)</dt><dd className="tabular-nums text-ink-primary">{money(taxAmt)}</dd></div>}
+          <div className="pt-1.5 border-t border-slate-200 flex justify-between items-baseline"><dt className="font-semibold text-ink-primary">Total</dt><dd className="tabular-nums text-base font-semibold text-ink-primary">{money(total)}</dd></div>
         </dl>
       </div>
       <div>

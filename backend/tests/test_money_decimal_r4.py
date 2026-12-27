@@ -114,7 +114,7 @@ async def test_gift_card_redeem_to_the_cent(client, tenant, db):
     assert r.json()["card_balance"] == 0.0
     # More than the card holds is refused, to the cent.
     r = await client.post(f"/api/orders/{oid}/redeem-giftcard", json={"code": code, "amount": 0.01}, headers=tenant)
-    assert r.status_code == 400 and "0.00" in r.text
+    assert r.status_code == 400 and "card balance (0)" in r.text
 
 
 async def test_expenses_and_payouts_stay_numbers(client, tenant):

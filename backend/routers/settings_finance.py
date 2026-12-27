@@ -76,12 +76,15 @@ async def set_numbering(
     current: Employee = Depends(require_perm("can_manage_settings")),
 ):
     if data.doc_type not in DEFAULT_TEMPLATES:
-        raise HTTPException(422, f"Unknown doc_type. Valid: {sorted(DEFAULT_TEMPLATES)}")
+        from backend.services.wording import doc_name
+        raise HTTPException(422, "Unknown document type. Pick one of: "
+                                 + ", ".join(doc_name(k) for k in DEFAULT_TEMPLATES) + ".")
     _check_template(data.template, data.begins_from)
     # Never rewind onto numbers that are already out: the next number must be past the last issued.
     issued, issued_number = await last_issued(db, current.org_id, data.doc_type, data.scope_key, data.template)
     if data.begins_from is not None and data.begins_from <= issued:
-        raise HTTPException(422, f"{issued_number} has already been issued. Start {data.doc_type} numbering "
+        from backend.services.wording import doc_name
+        raise HTTPException(422, f"{issued_number} has already been issued. Start {doc_name(data.doc_type)} numbering "
                                  f"from {issued + 1} or higher.")
     seq = (await db.execute(select(NumberSequence).where(
         NumberSequence.org_id == current.org_id, NumberSequence.doc_type == data.doc_type,

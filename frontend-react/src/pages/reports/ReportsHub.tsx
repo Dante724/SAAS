@@ -28,6 +28,7 @@ import ExportMenu from "../../components/ExportMenu";
 import { theadRowClass } from "../../components/Table";
 import { serverDate } from "../../lib/serverTime";
 import { shopTodayDate, useShopClock } from "../../lib/shopTime";
+import { laborText } from "../../lib/labor";
 
 const REPORT_PAGE = 50;
 
@@ -468,7 +469,7 @@ function ReportsPage() {
     { label: "Still owed to you", value: money(dash?.outstanding), onClick: () => nav("/invoices") },
   ];
 
-  const colLabel = (c: any) => typeof c === "string" ? c : (c.label || c.key);
+  const colLabel = (c: any) => laborText(typeof c === "string" ? c : (c.label || c.key));
   const colKey = (c: any, i: number) => typeof c === "string" ? c : (c.key ?? i);
   // Raw keys from the server ("technician", "in_repair") read as words; names and emails are left alone.
   const cell = (v: any, c?: any) => (typeof v === "number" ? <span className={`tabular-nums ${v < 0 ? "text-rose-600 font-semibold" : ""}`}>{c != null && isMoneyColumn(colLabel(c)) ? money(v) : v.toLocaleString(getLocale())}</span>
@@ -643,9 +644,9 @@ function ReportsPage() {
             {!cat && <div className="p-3 text-xs text-ink-tertiary">Loading…</div>}
             {cat?.tabs.map((t) => (
               <div key={t.name} className="mb-2">
-                <div className="text-xs font-semibold text-ink-tertiary px-2 py-1.5">{t.name === "Work Orders" ? "Work orders" : t.name}</div>
+                <div className="text-xs font-semibold text-ink-tertiary px-2 py-1.5">{t.name === "Work Orders" ? "Work orders" : laborText(t.name)}</div>
                 {t.reports.map((r) => (
-                  <button key={r.key} onClick={() => run(r.key)} className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-2 transition-colors ${active === r.key ? "bg-blue-50/80 text-primary font-semibold" : "text-ink-secondary hover:bg-slate-100"}`} title={r.title}><span className="line-clamp-2">{r.title}</span></button>
+                  <button key={r.key} onClick={() => run(r.key)} className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-2 transition-colors ${active === r.key ? "bg-blue-50/80 text-primary font-semibold" : "text-ink-secondary hover:bg-slate-100"}`} title={laborText(r.title)}><span className="line-clamp-2">{laborText(r.title)}</span></button>
                 ))}
               </div>
             ))}
@@ -655,7 +656,7 @@ function ReportsPage() {
           <div className="flex-1 min-w-0 space-y-3">
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm p-3.5 space-y-2.5">
               <div className="flex items-center gap-3 flex-wrap">
-                <h3 className="text-sm font-semibold text-ink-primary">{result?.title || "Select a report"}</h3>
+                <h3 className="text-sm font-semibold text-ink-primary">{result?.title ? laborText(result.title) : "Select a report"}</h3>
                 <div className="ml-auto flex items-center gap-2 flex-wrap text-xs">
                   {locs.length > 1 && (
                     <TeklySelect value={locId} onChange={(e) => { setLocId(e.target.value); remember(active, filters, e.target.value); }} className="glass-input h-9 px-2.5 py-0 rounded-lg">

@@ -211,6 +211,9 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   useEffect(() => { api.get<any>("/staff/employees").then((r) => setEmps(r.items || r || [])).catch(loadFailed("the staff list")); }, []);
   const [woTypes, setWoTypes] = useState<WOTypeRef[] | null>(null);
   useEffect(() => { api.get<any>("/forms/types").then((r) => setWoTypes(r.items || [])).catch((e) => { setWoTypes([]); loadFailed("job types")(e); }); }, []);
+  type Suggestion = { employee_id: string; name: string; score: number; reasons: string[] };
+  const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
+  useEffect(() => { api.get<any>(`/orders/${order.id}/assignment-suggestions`).then((r) => setSuggestions((r.suggestions || []).slice(0, 3))).catch(() => setSuggestions([])); }, [order.id]);
 
   // B11: a status that needs something first (a comment, or payment) asks for it right here,
   // under the header, instead of failing with a message the drawer gave no way to fix.
@@ -804,6 +807,22 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                   </>) : (<>
                   <Ro label="Manager"><SelEmp label="Manager" value={d.manager?.id || ""} emps={emps.filter((e) => e.in_managers !== false || e.id === d.manager?.id)} onChange={(id) => reassign("manager_id", id)} /></Ro>
                   <Ro label="Technician"><SelEmp label="Technician" value={d.assigned_to?.id || ""} emps={emps.filter((e) => e.in_assignees !== false || e.id === d.assigned_to?.id)} onChange={(id) => reassign("assigned_to_id", id)} /></Ro>
+                  {suggestions.length > 0 && !d.assigned_to?.id && (
+                    <div className="col-span-full -mt-2">
+                      <div className="text-[10px] font-semibold text-ink-tertiary mb-1 flex items-center gap-1"><M n="auto_awesome" c="text-xs text-amber-500" />Suggested</div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {suggestions.map((s) => (
+                          <button key={s.employee_id} type="button" onClick={() => reassign("assigned_to_id", s.employee_id)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-primary/20 bg-primary/5 text-xs font-semibold text-primary hover:bg-primary/10 hover:border-primary/40 transition-colors"
+                            title={s.reasons.join(", ")}>
+                            <span className="w-5 h-5 rounded-full bg-primary grid place-items-center text-white text-[9px] font-bold flex-shrink-0">{s.name.slice(0, 2).toUpperCase()}</span>
+                            {s.name.split(" ")[0]}
+                            <span className="text-[10px] text-primary/60">{s.score}%</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   <SourceField entity="order" id={d.id} value={(d as any).marketing} onSaved={(m) => setD({ ...d, marketing: m } as Detail)} />
                   </>)}
                   <Ro label="Time on this job">
@@ -1695,7 +1714,7 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
                             <span className="truncate">{e.name}</span>{l.technician_id === e.id && co.length < 2 && check}
                           </button>
                         ))}
-                        {q && list.length === 0 && <p className="px-2.5 py-2 text-ink-tertiary">No technician called “{techQuery}”.</p>}
+                        {q && list.length === 0 && <p className="px-2.5 py-2 text-ink-tertiary">No technician called "{techQuery}".</p>}
                         {/* #3/#8 split with a second tech at a chosen ratio — folded away until asked for */}
                         {l.technician_id && !q && (emps || []).length > 1 && (
                           <div className="mt-1 pt-1 border-t border-slate-100">
@@ -2306,7 +2325,7 @@ export function InvoicesTab({ orderId, total, writtenOff = 0, nothingDone = fals
             <div className="grid grid-cols-2 gap-3 items-start">
               <div><label className="block text-xs font-medium text-ink-secondary mb-1">Method</label>
                 <TeklySelect value={method} onChange={(e) => { setMethod(e.target.value); setAccount(pickDefaultAccount(accountsFor(allAccts, e.target.value as PaymentOption), ctx.location_id)); }} className="glass-input w-full py-2 px-3 text-xs font-semibold rounded-xl"><option value="cash">Cash</option><option value="cashless">Cashless / UPI</option><option value="card">Card</option></TeklySelect></div>
-              {accountsFor(allAccts, method as PaymentOption).length > 0 && <div><label htmlFor="wo-pay-account" className="block text-xs font-medium text-ink-secondary mb-1">Account</label>
+              {accountsFor(allAccts, method as PaymentOption).length > 0 && <div><label htmlFor="wo-pay-account" className="block text-xs font-medium text-ink-secondary mb-1">Cashbox</label>
                 <AccountPicker id="wo-pay-account" accounts={allAccts} paymentOption={method as PaymentOption} locationId={ctx.location_id} value={account} onChange={setAccount} onCreated={addAccount} /></div>}
             </div>
             {accountsFor(allAccts, method as PaymentOption).length === 0 && (

@@ -71,18 +71,18 @@ export default function AccountPicker({ accounts, paymentOption, locationId, val
 
   if (variant === "pills") {
     return (
-      <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Account">
+      <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Cashbox">
         {fitting.map((a) => (
           <button key={a.id} type="button" role="radio" aria-checked={value === a.id} onClick={() => onChange(a.id)}
-            className={`min-h-[2.75rem] px-4 rounded-lg border font-medium ${value === a.id ? "border-primary bg-blue-50 text-primary" : "border-slate-200 bg-white text-ink-primary"}`}>{a.name || "Account"}</button>
+            className={`min-h-[2.75rem] px-4 rounded-lg border font-medium ${value === a.id ? "border-primary bg-blue-50 text-primary" : "border-slate-200 bg-white text-ink-primary"}`}>{a.name || "Cashbox"}</button>
         ))}
       </div>
     );
   }
   return (
-    <TeklySelect id={id} aria-label={id ? undefined : "Account"} value={value} onChange={(e) => onChange(e.target.value)}
+    <TeklySelect id={id} aria-label={id ? undefined : "Cashbox"} value={value} onChange={(e) => onChange(e.target.value)}
       className={selectClassName || "glass-input w-full py-2 px-3 text-xs font-semibold rounded-xl"}>
-      {fitting.map((a) => <option key={a.id} value={a.id}>{a.name || "Account"}</option>)}
+      {fitting.map((a) => <option key={a.id} value={a.id}>{a.name || "Cashbox"}</option>)}
     </TeklySelect>
   );
 }

@@ -6,6 +6,7 @@ import Switch from "../../components/Switch";
 import { SettingRow, NumField } from "../../components/SettingRow";
 import { loadFailed } from "../../lib/notice";
 import { laborText } from "../../lib/labor";
+import { money } from "../orders/types";
 
 /* Settings › Public pages — the three pages customers see (booking, job tracking, estimate
    approval), one brand colour for all of them, and a live phone preview. Same
@@ -280,9 +281,9 @@ export default function PublicPagesSettings({ shopName, logo, StatusPicker }: { 
                 <div className="p-3 space-y-3 flex-1">
                   <div className="text-sm font-semibold text-ink-primary">Estimate EST-208</div>
                   <div className="space-y-1 text-ink-secondary">
-                    <div className="flex justify-between"><span>Screen replacement</span><span>$189.00</span></div>
-                    <div className="flex justify-between"><span>{laborText("Labour")}</span><span>$40.00</span></div>
-                    <div className="flex justify-between font-semibold text-ink-primary pt-1 border-t border-dashed border-slate-200"><span>Total</span><span>$229.00</span></div>
+                    <div className="flex justify-between"><span>Screen replacement</span><span>{money(189)}</span></div>
+                    <div className="flex justify-between"><span>{laborText("Labour")}</span><span>{money(40)}</span></div>
+                    <div className="flex justify-between font-semibold text-ink-primary pt-1 border-t border-dashed border-slate-200"><span>Total</span><span>{money(229)}</span></div>
                   </div>
                   {cfg.oe_allow_approval ? (<>
                     {cfg.oe_estimate_require_signature && <div className="h-12 rounded-xl border border-dashed border-slate-300 grid place-items-center text-ink-tertiary">Sign here</div>}

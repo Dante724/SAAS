@@ -95,9 +95,9 @@ export default function NewAccountDrawer({ edit, onClose, onSaved }: Props) {
             </div>
           </>) : (
             <div className="space-y-4">
-              <h4 className="text-sm font-semibold text-ink-primary">Allowed account actions</h4>
+              <h4 className="text-sm font-semibold text-ink-primary">Allowed cashbox actions</h4>
               <p className="text-xs text-ink-secondary">Unticked money actions are refused for everyone. Unticked viewing is hidden from staff who can't set up cashboxes.</p>
-              <div className="space-y-2.5"><Check v={acts.has("balance")} set={tick("balance")} label="View the account balance" /><Check v={acts.has("transactions")} set={tick("transactions")} label="View account transactions" /></div>
+              <div className="space-y-2.5"><Check v={acts.has("balance")} set={tick("balance")} label="View the cashbox balance" /><Check v={acts.has("transactions")} set={tick("transactions")} label="View cashbox transactions" /></div>
               <div className="grid grid-cols-2 gap-6 pt-2">
                 <div className="space-y-2.5"><div className="text-xs font-semibold text-ink-tertiary">Incoming operations</div><Check v={acts.has("income")} set={tick("income")} label="Income" /><Check v={acts.has("transfer_in")} set={tick("transfer_in")} label="Transfer in" /></div>
                 <div className="space-y-2.5"><div className="text-xs font-semibold text-ink-tertiary">Outgoing operations</div><Check v={acts.has("expense")} set={tick("expense")} label="Expense" /><Check v={acts.has("transfer_out")} set={tick("transfer_out")} label="Transfer out" /></div>

@@ -201,7 +201,7 @@ async def test_n2_continue_honours_one_open_ticket_per_asset(client, tenant, db)
     await _one_open_ticket(db, me["org_id"])
     r = await client.post(f"/api/orders/{o['id']}/continue", json={}, headers=tenant)
     assert r.status_code == 409, r.text
-    assert "open ticket" in r.json()["detail"]
+    assert "open work order" in r.json()["detail"]
 
 
 async def test_n2_continue_respects_the_job_limit(client, tenant, monkeypatch):

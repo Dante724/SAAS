@@ -612,7 +612,7 @@ export default function SalesPOS() {
                           onChange={(e) => setPayRows((rs) => rs.map((x) => x.key === r.key ? { ...x, amount: e.target.value } : x))} className={`${inputCls} text-right tabular-nums`} /></div>
                         <button aria-label="Remove this payment" onClick={() => setPayRows((rs) => rs.filter((x) => x.key !== r.key))} className="w-9 h-9 rounded-lg grid place-items-center text-ink-tertiary hover:text-ink-primary hover:bg-slate-100"><M n="close" c="text-base" /></button>
                       </div>))}
-                    {payCovered && <p role="alert" className="text-xs text-rose-700">The other payments already cover the total. Lower one or remove it, so {payAccount?.name || "this account"} takes the rest.</p>}
+                    {payCovered && <p role="alert" className="text-xs text-rose-700">The other payments already cover the total. Lower one or remove it, so {payAccount?.name || "this cashbox"} takes the rest.</p>}
                     {payDup && <p role="alert" className="text-xs text-rose-700">{accountName(payDup)} is chosen twice. Put that amount on one line, or pick another cashbox.</p>}
                   </div>)}
                 {mayTake && payAccount && accounts.length > payRows.length + 1 && !payAuto && pending.due > 0 && (
@@ -685,7 +685,7 @@ export default function SalesPOS() {
                       onChange={(e) => setSplitRows((rs) => rs.map((x) => x.key === r.key ? { ...x, amount: e.target.value } : x))} className={`${inputCls} text-right tabular-nums`} /></div>
                     <button aria-label="Remove this payment" onClick={() => setSplitRows((rs) => rs.filter((x) => x.key !== r.key))} className="w-9 h-9 rounded-lg grid place-items-center text-ink-tertiary hover:text-ink-primary hover:bg-slate-100"><M n="close" c="text-base" /></button>
                   </div>))}
-                {splitCovered && <p role="alert" className="text-xs text-rose-700">The other payments already cover the total. Lower one or remove it, so {account?.name || "this account"} takes the rest.</p>}
+                {splitCovered && <p role="alert" className="text-xs text-rose-700">The other payments already cover the total. Lower one or remove it, so {account?.name || "this cashbox"} takes the rest.</p>}
                 {splitDup && <p role="alert" className="text-xs text-rose-700">{accountName(splitDup)} is chosen twice. Put that amount on one line, or pick another cashbox.</p>}
               </div>)}
             {accountId && accounts.length > splitRows.length + 1 && !autoSplit && cart.length > 0 && (!quote || quote.due > 0) && (

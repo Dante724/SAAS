@@ -35,7 +35,7 @@ from backend.core import paging as _paging
 from backend.services.money import MAX_MONEY, add_to_column, check_money, claim_status, q2
 from backend.services import scoping
 from backend.services.money import Pct, Rate  # NUMERIC input bounds (N3)
-from backend.services.currency import rate_at_scale
+from backend.services.currency import group_amount, rate_at_scale
 
 
 async def _check_backdating(db, org_id, issued_at: Optional[datetime] = None):
@@ -113,7 +113,7 @@ async def post_transaction(db, org_id, account_id, txn_type, amount, *,
     acc = (await db.execute(select(Account).where(
         Account.id == account_id, Account.org_id == org_id))).scalar_one_or_none() if account_id else None
     if acc is None:
-        raise HTTPException(404, "Account not found")
+        raise HTTPException(404, "Cashbox not found")
     # Audit SEC-02 / FIN-05: a role limited to some cashboxes can't move money in any other.
     scoping.assert_account_allowed(db, acc.id)
     txn = Transaction(
@@ -323,7 +323,7 @@ async def update_account(
 ):
     a = (await db.execute(select(Account).where(Account.id == account_id, Account.org_id == current.org_id))).scalar_one_or_none()
     if not a:
-        raise HTTPException(404, "Account not found")
+        raise HTTPException(404, "Cashbox not found")
     scoping.assert_account_allowed(db, a.id)
     if not data.name.strip():
         raise HTTPException(400, "Name is required")
@@ -345,12 +345,12 @@ async def delete_account(
     a = (await db.execute(select(Account).where(Account.id == account_id, Account.org_id == current.org_id)
                           .with_for_update())).scalar_one_or_none()
     if not a:
-        raise HTTPException(404, "Account not found")
+        raise HTTPException(404, "Cashbox not found")
     scoping.assert_account_allowed(db, a.id)
     # Audit FIN-10: a deactivated account drops out of Total money and every cashbox list, so
     # money still in it vanished from the reports. Move it out first (a transfer), then close it.
     if q2(a.balance or 0) != 0:
-        raise HTTPException(409, f"“{a.name}” still holds {q2(a.balance or 0):.2f}. Transfer the money to "
+        raise HTTPException(409, f"“{a.name}” still holds {group_amount(q2(a.balance or 0))}. Transfer the money to "
                                  "another account first, then deactivate it.")
     a.active = False
     await db.commit()
@@ -896,7 +896,7 @@ async def _transfer(data: TransferIn, db: AsyncSession, current: Employee):
     to = (await db.execute(select(Account).where(
         Account.id == data.to_account_id, Account.org_id == current.org_id))).scalar_one_or_none()
     if not frm or not to:
-        raise HTTPException(404, "Account not found")
+        raise HTTPException(404, "Cashbox not found")
     assert_account_action(frm, "transfer_out")
     assert_account_action(to, "transfer_in")
 
@@ -1110,7 +1110,7 @@ async def _refuse_double_click(db, org_id, order_id, account_id, amount) -> None
         Transaction.ref_id == order_id, Transaction.txn_type == "invoice_payment", Transaction.status != "deleted",
         Transaction.amount == q2(abs(amount)), Transaction.created_at >= since).limit(1))).scalar_one_or_none()
     if hit:
-        raise HTTPException(409, f"{q2(abs(amount)):.2f} was just taken for this job into this account. "
+        raise HTTPException(409, f"{group_amount(q2(abs(amount)))} was just taken for this job into this account. "
                                  "If the customer is paying again, take it again in a moment.")
 
 
@@ -1170,7 +1170,7 @@ async def _pay_order(order_id: str, data: OrderPaymentIn, db: AsyncSession, curr
     # Never more than the balance due (credit notes included): money for later goes in as a
     # prepayment, an invoice overpayment through Invoices › Record payment.
     if q2(amount) > q2(remaining):
-        raise HTTPException(400, f"That's more than is owed. The balance due is {q2(max(remaining, 0)):.2f}.")
+        raise HTTPException(400, f"That's more than is owed. The balance due is {group_amount(q2(max(remaining, 0)))}.")
 
     from backend.routers.feed import log_system_event
 
@@ -1183,7 +1183,7 @@ async def _pay_order(order_id: str, data: OrderPaymentIn, db: AsyncSession, curr
         from backend.services.ledger import available_credit, spend_credit
         credit = await available_credit(db, current.org_id, o.client_id, order_id)
         if q2(amount) > credit:
-            raise HTTPException(400, f"This customer has only {credit:.2f} of credit to pay from. "
+            raise HTTPException(400, f"This customer has only {group_amount(credit)} of credit to pay from. "
                                      "Take the rest in cash or by card.")
         await _before_new_invoice(db, current.org_id, o, True)
         await apply_order_payment(db, o, amount, method="balance", received_by_id=current.id,
@@ -1204,10 +1204,10 @@ async def _pay_order(order_id: str, data: OrderPaymentIn, db: AsyncSession, curr
 
     # cash/cashless/card -> must hit an account
     if not data.account_id:
-        raise HTTPException(400, "Select a cashbox/account")
+        raise HTTPException(400, "Select a cashbox")
     acc = (await db.execute(select(Account).where(Account.id == data.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
     if not acc:
-        raise HTTPException(404, "Account not found")
+        raise HTTPException(404, "Cashbox not found")
     scoping.assert_account_allowed(db, acc.id)
     if not keyed:
         from backend.services.invoice_money import lock_order
@@ -1284,7 +1284,7 @@ async def _prepay_order(order_id: str, data: PrepayIn, db: AsyncSession, current
         raise HTTPException(400, "Amount must be positive")
     acc = (await db.execute(select(Account).where(Account.id == data.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
     if not acc:
-        raise HTTPException(404, "Account not found")
+        raise HTTPException(404, "Cashbox not found")
     scoping.assert_account_allowed(db, acc.id)
     if not keyed:
         await _refuse_double_click(db, current.org_id, o.id, acc.id, data.amount)
@@ -1360,7 +1360,7 @@ async def _refund_overpayment(order_id: str, data: PrepayIn, db: AsyncSession, c
     await db.refresh(o)
     acc = (await db.execute(select(Account).where(Account.id == data.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
     if not acc:
-        raise HTTPException(404, "Account not found")
+        raise HTTPException(404, "Cashbox not found")
     scoping.assert_account_allowed(db, acc.id)
     # Only money actually received beyond the total, or a deposit still held on an open job, can go
     # back out here — this endpoint used to pay any amount (or a negative one) out of the till.
@@ -1373,8 +1373,8 @@ async def _refund_overpayment(order_id: str, data: PrepayIn, db: AsyncSession, c
     if data.amount is None or data.amount <= 0:
         raise HTTPException(400, "Refund amount must be positive")
     if data.amount > room + 0.005:
-        raise HTTPException(400, f"Only the overpayment can be refunded here ({excess:g})" if room <= excess + 0.005
-                                 else f"Only the deposit still held can be refunded here ({room:g})")
+        raise HTTPException(400, f"Only the overpayment can be refunded here ({group_amount(excess)})" if room <= excess + 0.005
+                                 else f"Only the deposit still held can be refunded here ({group_amount(room)})")
     too_much = await refunds.refund_cap_error(db, o, data.amount)   # PR C1 (H4): less credit notes
     if too_much:
         raise HTTPException(400, too_much)
@@ -1391,7 +1391,7 @@ async def _refund_overpayment(order_id: str, data: PrepayIn, db: AsyncSession, c
                                action="refund.other_tender_approved",
                                after={"amount": data.amount, "order_number": o.order_number})
     from backend.routers.feed import log_system_event
-    await log_system_event(db, current.org_id, "order", order_id, f"{what} {data.amount:g} from {acc.name}")
+    await log_system_event(db, current.org_id, "order", order_id, f"{what} {group_amount(data.amount)} from {acc.name}")
     await db.commit()
     return {"ok": True, "refunded": data.amount, "id": refund.id}
 

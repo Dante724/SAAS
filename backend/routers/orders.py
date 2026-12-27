@@ -13,6 +13,7 @@ from sqlalchemy.orm import selectinload
 
 from backend.core import paging as _paging
 from backend.db.database import get_db
+from backend.services.currency import group_amount
 from backend.services.dates import parse_dt, parse_wall_dt
 from backend.models import (
     Client,
@@ -1377,7 +1378,7 @@ async def assert_asset_free(db, org_id: str, device_id: Optional[str], *,
     if exclude_order_id:
         q = q.where(Order.id != exclude_order_id)
     if (await db.execute(q.limit(1))).first():
-        raise HTTPException(409, "This asset is already used in an open ticket")
+        raise HTTPException(409, "This asset is already used in an open work order")
 
 
 async def active_employee_id(db, org_id: str, employee_id: Optional[str]) -> Optional[str]:
@@ -1947,19 +1948,52 @@ async def board(
                 "overdue": bool(o.due_at and o.due_at < wall_now(o.location_id)),
                 "client_msg_unread": getattr(o, "client_msg_unread", 0) or 0,
                 "rec_unread": getattr(o, "rec_unread", 0) or 0,
+                "status_age_hours": round((now - o.status_entered_at).total_seconds() / 3600) if o.status_entered_at else None,
+                "type_id": o.type_id,
             })
+
+    all_card_ids = [c["id"] for cards in cards_by_group.values() for c in cards]
+    parts_blocked_ids: set = set()
+    if all_card_ids:
+        from backend.models import OrderLine, StockLevel
+        pb = await db.execute(
+            select(OrderLine.order_id).where(
+                OrderLine.order_id.in_(all_card_ids),
+                OrderLine.line_type == "part",
+                OrderLine.ref_id != None,  # noqa: E711
+            ).join(StockLevel, StockLevel.part_id == OrderLine.ref_id, isouter=True)
+            .group_by(OrderLine.order_id)
+            .having(func.coalesce(func.sum(StockLevel.qty_available), 0) < func.sum(OrderLine.qty))
+        )
+        parts_blocked_ids = {r[0] for r in pb.all()}
+    for cards in cards_by_group.values():
+        for c in cards:
+            c["parts_blocked"] = c["id"] in parts_blocked_ids
+
+    wip_limits = {s.key: s.wip_limit for s in statuses if s.wip_limit}
+    group_wip = {}
+    for key, limit in wip_limits.items():
+        g = grp_of.get(key)
+        if g:
+            group_wip.setdefault(g, {"limit": 0, "keys": {}})
+            group_wip[g]["keys"][key] = limit
+            group_wip[g]["limit"] += limit
 
     columns = []
     for g in group_order:
-        if g in statuses_by_group:  # only show groups that have statuses
+        if g in statuses_by_group:
             cards = cards_by_group.get(g, [])
-            columns.append({
+            col = {
                 "group": g, "label": group_label.get(g, g),
                 "statuses": statuses_by_group[g],
                 "cards": cards,
                 "count": group_counts.get(g, 0),
                 "truncated": group_counts.get(g, 0) > len(cards),
-            })
+            }
+            if g in group_wip:
+                col["wip_limit"] = group_wip[g]["limit"]
+                col["wip_over"] = group_counts.get(g, 0) > group_wip[g]["limit"]
+            columns.append(col)
     return {"columns": columns, "status_counts": status_counts, "per_column": per_column}
 
 
@@ -2410,7 +2444,7 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
         # QA F1: any text (or an invoice / PO / estimate key such as inv_paid) used to be saved and
         # could lock the job closed. Only the record's own, switched-on pipeline is accepted.
         kind = "an estimate" if order.is_estimate else "a job"
-        raise HTTPException(422, f"'{data.status}' isn't a status for {kind}. "
+        raise HTTPException(422, f"'{data.status.replace('_', ' ')}' isn't a status for {kind}. "
                                  "Pick one from the list (Settings > Statuses).")
     # Q27: an estimate that becomes a job on entering this status brings its asset onto a job, so
     # the one-open-ticket rule is a gate here, before anything is saved.
@@ -2451,7 +2485,9 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
     # Phase B.7: enforce status transfer rules (allowed from->to for this role)
     from backend.routers.statuses import is_transition_allowed
     if not await is_transition_allowed(db, current.org_id, current.role_id, order.status, data.status):
-        raise HTTPException(403, f"You can't move this order from '{order.status}' to '{data.status}'.")
+        from backend.services.wording import order_status_name as _sname
+        raise HTTPException(403, f"You can't move this order from '{await _sname(db, current.org_id, order.status, _rt)}' "
+                                 f"to '{await _sname(db, current.org_id, data.status, _rt)}'.")
     if is_dropping and data.status != order.status and not ((data.reason or "").strip() or order.cancel_reason):
         raise HTTPException(422, "Choose a reason for dropping this job.")
 
@@ -2500,10 +2536,10 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
                 if not data.allow_unpaid:
                     _who = ("Take the payment first, or move it on unpaid if the customer will pay later."
                             if _mgr else "Take the payment first, or ask a manager to move it on unpaid.")
-                    raise _gate("unpaid", f"This job still has {_owed_now:,.2f} to pay before '{target.name}'. {_who}",
+                    raise _gate("unpaid", f"This job still has {group_amount(_owed_now)} to pay before '{target.name}'. {_who}",
                                 owed=_owed_now, can_override=_mgr)
                 if not _mgr:
-                    raise _gate("unpaid", f"This job still has {_owed_now:,.2f} to pay. Only a manager can move it "
+                    raise _gate("unpaid", f"This job still has {group_amount(_owed_now)} to pay. Only a manager can move it "
                                           f"to '{target.name}' unpaid.", status_code=403, owed=_owed_now, can_override=False)
 
     # Completion gate: when closing, enforce required checklist items + (optional)
@@ -3826,11 +3862,11 @@ async def _finish_order(order_id: str, data: FinishIn, db: AsyncSession, current
         if not p.amount or p.amount <= 0:
             raise HTTPException(400, "Payment amount must be positive")
         if q2(p.amount) > remaining:
-            raise HTTPException(400, f"That's more than is owed. The balance due is {max(remaining, 0):.2f}.")
+            raise HTTPException(400, f"That's more than is owed. The balance due is {group_amount(max(remaining, 0))}.")
         acc = (await db.execute(select(Account).where(
             Account.id == p.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
         if not acc:
-            raise HTTPException(404, "Account not found")
+            raise HTTPException(404, "Cashbox not found")
         _pay, fee = await post_order_payment(db, current.org_id, order, q2(p.amount), acc, p.method,
                                              actor_id=current.id)
         from backend.routers.feed import log_system_event
@@ -3902,7 +3938,8 @@ async def _notify_order_customer(order_id: str, data: NotifyIn, db: AsyncSession
     if client:
         recipient = client.email if data.channel == "email" else client.phone
     if not recipient:
-        raise HTTPException(422, f"No {data.channel} on file for this customer")
+        from backend.services.wording import channel_contact
+        raise HTTPException(422, f"No {channel_contact(data.channel)} on file for this customer")
     body = await _nr.with_opt_out(db, current.org_id, o.client_id, data.channel, data.body)
     log = NotificationLog(org_id=current.org_id, scope="client", channel=data.channel, trigger_event="manual",
                           order_id=o.id, client_id=o.client_id, recipient=recipient,
@@ -3987,7 +4024,8 @@ async def send_estimate(
         Client.id == o.client_id, Client.org_id == current.org_id))).scalar_one_or_none() if o.client_id else None
     org = (await db.execute(select(Organisation).where(Organisation.id == current.org_id))).scalar_one_or_none()
     shop = org.name if org else "Your repair shop"
-    body = (f"{shop}: your estimate {o.order_number} for {float(o.total or 0):.2f} is ready. "
+    from backend.services.currency import org_formatter
+    body = (f"{shop}: your estimate {o.order_number} for {org_formatter(org)(o.total)} is ready. "
             f"Review and approve it here: {track_link(o)}")
     from backend.services.customer_messages import pick_channel
     attachment = None
@@ -4522,9 +4560,9 @@ async def _archive_order(db, current, order_id, reason, do_refund):
                 Transaction.ref_type == "order", Transaction.ref_id == order_id,
                 Transaction.txn_type == "invoice_payment", Transaction.status != "deleted"))).scalar() or 0
             if q2(float(took)) > 0:
-                raise HTTPException(409, f"{amt:.2f} has to go back to the customer from the “{acct.name}” drawer, "
-                                         f"but it holds only {float(acct.balance or 0):.2f}. Put the cash back in "
-                                         "the drawer (or move it there), then delete the job.")
+                raise HTTPException(409, f"{group_amount(amt)} has to go back to the customer from the “{acct.name}” cashbox, "
+                                         f"but it holds only {group_amount(float(acct.balance or 0))}. Put the cash back in "
+                                         "the cashbox (or move it there), then delete the job.")
         from backend.routers.cash import system_posting
         from backend.routers.returns import book_refund
         for acc_id, amt in plan.items():
@@ -4908,15 +4946,19 @@ async def scheduler_day(
     start = datetime(day.year, day.month, day.day, 0, 0, 0)
     end = datetime(day.year, day.month, day.day, 23, 59, 59)
 
-    result = await db.execute(
-        select(Order)
-        .where(
+    from backend.services import scoping
+    _role = await scoping.role_for(db, current)
+    q = scoping.scope_orders(
+        select(Order).where(
             Order.org_id == current.org_id,
             Order.scheduled_for != None,  # noqa: E711
             Order.scheduled_for >= start,
             Order.scheduled_for <= end,
-        )
-        .options(selectinload(Order.client), selectinload(Order.assigned_to))
+        ),
+        _role, current,
+    )
+    result = await db.execute(
+        q.options(selectinload(Order.client), selectinload(Order.assigned_to))
         .order_by(Order.scheduled_for)
     )
     orders = result.scalars().all()
@@ -4936,6 +4978,7 @@ async def scheduler_day(
             "client_name": o.client.name if o.client else None,
             "assigned_to_id": o.assigned_to_id,
             "assigned_to_name": o.assigned_to.name if o.assigned_to else None,
+            "type_id": o.type_id,
             "kind": "order",
         })
 
@@ -4990,15 +5033,19 @@ async def scheduler_range(
     start = datetime(d_from.year, d_from.month, d_from.day, 0, 0, 0)
     end = datetime(d_to.year, d_to.month, d_to.day, 23, 59, 59)
 
-    result = await db.execute(
-        select(Order)
-        .where(
+    from backend.services import scoping
+    _role = await scoping.role_for(db, current)
+    q = scoping.scope_orders(
+        select(Order).where(
             Order.org_id == current.org_id,
             Order.scheduled_for != None,  # noqa: E711
             Order.scheduled_for >= start,
             Order.scheduled_for <= end,
-        )
-        .options(selectinload(Order.client), selectinload(Order.assigned_to))
+        ),
+        _role, current,
+    )
+    result = await db.execute(
+        q.options(selectinload(Order.client), selectinload(Order.assigned_to))
         .order_by(Order.scheduled_for)
     )
     orders = result.scalars().all()
@@ -5012,10 +5059,170 @@ async def scheduler_range(
         "client_name": o.client.name if o.client else None,
         "assigned_to_id": o.assigned_to_id,
         "assigned_to_name": o.assigned_to.name if o.assigned_to else None,
+        "type_id": o.type_id,
     } for o in orders]
     return {"from": from_str, "to": to_str, "items": items}
 
 
+
+
+@router.get("/scheduler/duration-estimate")
+async def duration_estimate(
+    type_id: str,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    """Median duration for completed orders of this WO type, excluding outliers."""
+    from backend.models import WorkOrderType
+    wot = (await db.execute(select(WorkOrderType).where(
+        WorkOrderType.id == type_id, WorkOrderType.org_id == current.org_id))).scalar_one_or_none()
+    if not wot:
+        raise HTTPException(404, "Work order type not found")
+
+    rows = (await db.execute(
+        select(Order.duration_min).where(
+            Order.org_id == current.org_id,
+            Order.type_id == type_id,
+            Order.duration_min > 5,
+            Order.duration_min < 480,
+            Order.status.in_(["completed", "done", "closed", "picked_up"]),
+        ).limit(200)
+    )).scalars().all()
+
+    if len(rows) < 3:
+        return {"estimate_min": wot.sched_default_duration, "sample_size": len(rows), "source": "default"}
+
+    sorted_vals = sorted(rows)
+    mid = len(sorted_vals) // 2
+    median = sorted_vals[mid] if len(sorted_vals) % 2 else (sorted_vals[mid - 1] + sorted_vals[mid]) // 2
+    return {"estimate_min": median, "sample_size": len(rows), "source": "historical"}
+
+
+@router.get("/scheduler/workload")
+async def scheduler_workload(
+    date_str: str,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    """Per-technician workload for a given day: scheduled minutes vs daily capacity."""
+    try:
+        day = datetime.fromisoformat(date_str).date()
+    except Exception:
+        raise HTTPException(400, "Invalid date")
+    start = datetime(day.year, day.month, day.day, 0, 0, 0)
+    end = datetime(day.year, day.month, day.day, 23, 59, 59)
+
+    from backend.services import scoping
+    _role = await scoping.role_for(db, current)
+    allowed_locs = scoping.allowed_locations(_role)
+
+    techs_q = select(Employee).where(
+        Employee.org_id == current.org_id, Employee.active == True)  # noqa: E712
+    if allowed_locs is not None:
+        techs_q = techs_q.where(Employee.location_id.in_(allowed_locs))
+    techs = (await db.execute(techs_q)).scalars().all()
+
+    q = scoping.scope_orders(
+        select(Order.assigned_to_id, func.count(Order.id), func.coalesce(func.sum(Order.duration_min), 0))
+        .where(
+            Order.org_id == current.org_id,
+            Order.scheduled_for >= start, Order.scheduled_for <= end,
+            Order.assigned_to_id != None,  # noqa: E711
+        ),
+        _role, current,
+    ).group_by(Order.assigned_to_id)
+    rows = (await db.execute(q)).all()
+    sched = {r[0]: {"count": r[1], "minutes": r[2]} for r in rows}
+
+    items = []
+    for t in techs:
+        daily_cap = (t.weekly_hours or 40) / 5 * 60
+        s = sched.get(t.id, {"count": 0, "minutes": 0})
+        utilization = round(s["minutes"] / daily_cap * 100) if daily_cap else 0
+        items.append({
+            "employee_id": t.id,
+            "name": t.name,
+            "scheduled_count": s["count"],
+            "scheduled_minutes": s["minutes"],
+            "daily_capacity_minutes": round(daily_cap),
+            "utilization_pct": min(utilization, 999),
+            "skills": t.skills or [],
+        })
+    items.sort(key=lambda x: x["utilization_pct"], reverse=True)
+    return {"date": date_str, "technicians": items}
+
+
+@router.get("/{order_id}/assignment-suggestions")
+async def assignment_suggestions(
+    order_id: str,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    """Smart-match technicians to this order based on skills, workload, and availability."""
+    order = (await db.execute(select(Order).where(
+        Order.id == order_id, Order.org_id == current.org_id))).scalar_one_or_none()
+    if not order:
+        raise HTTPException(404, "Order not found")
+
+    from backend.services import scoping
+    _role = await scoping.role_for(db, current)
+    allowed_locs = scoping.allowed_locations(_role)
+
+    techs_q = select(Employee).where(
+        Employee.org_id == current.org_id, Employee.active == True)  # noqa: E712
+    if allowed_locs is not None:
+        techs_q = techs_q.where(Employee.location_id.in_(allowed_locs))
+    techs = (await db.execute(techs_q)).scalars().all()
+
+    required: list = []
+    if order.type_id:
+        from backend.models import WorkOrderType
+        wot = (await db.execute(select(WorkOrderType).where(
+            WorkOrderType.id == order.type_id))).scalar_one_or_none()
+        if wot:
+            required = wot.required_skills or []
+
+    today = now_utc().date()
+    day_start = datetime(today.year, today.month, today.day)
+    day_end = datetime(today.year, today.month, today.day, 23, 59, 59)
+    workload_q = (
+        select(Order.assigned_to_id, func.count(Order.id), func.coalesce(func.sum(Order.duration_min), 0))
+        .where(
+            Order.org_id == current.org_id,
+            Order.scheduled_for >= day_start, Order.scheduled_for <= day_end,
+            Order.assigned_to_id != None,  # noqa: E711
+        ).group_by(Order.assigned_to_id)
+    )
+    workload_rows = (await db.execute(workload_q)).all()
+    workload = {r[0]: {"count": r[1], "minutes": r[2]} for r in workload_rows}
+
+    suggestions = []
+    for t in techs:
+        tech_skills = set(t.skills or [])
+        matched = set(required) & tech_skills if required else set()
+        missing = set(required) - tech_skills if required else set()
+        wl = workload.get(t.id, {"count": 0, "minutes": 0})
+        weekly_cap = (t.weekly_hours or 40) / 5 * 60
+
+        score = 50
+        if required:
+            match_pct = len(matched) / len(required) * 100 if required else 0
+            score += match_pct * 0.3
+        score -= min(wl["minutes"] / max(weekly_cap, 1) * 30, 30)
+        if order.priority == 2:
+            score += 10
+        suggestions.append({
+            "employee_id": t.id,
+            "name": t.name,
+            "skills_matched": sorted(matched),
+            "skills_missing": sorted(missing),
+            "today_orders": wl["count"],
+            "today_minutes": wl["minutes"],
+            "score": round(score),
+        })
+
+    suggestions.sort(key=lambda x: x["score"], reverse=True)
+    return {"suggestions": suggestions[:10], "required_skills": required}
 
 
 class OrderCodeIn(BaseModel):
@@ -5313,7 +5520,7 @@ async def _log_amount_change(db, org_id, order, prev_total):
         return
     from backend.routers.feed import log_system_event
     await log_system_event(db, org_id, "order", order.id,
-                           f"Amount changed: {prev_total:.2f} → {new_total:.2f}")
+                           f"Amount changed: {group_amount(prev_total)} → {group_amount(new_total)}")
 
 
 async def _stop_job_timers(db, order, bill: bool = True) -> None:
