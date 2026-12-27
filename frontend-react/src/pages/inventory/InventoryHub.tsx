@@ -48,6 +48,7 @@ import { loadFailed } from "../../lib/notice";
 import { clickableRow } from "../../lib/clickable";
 import { TableCount, theadRowClass, useClientSort } from "../../components/Table";
 import DataTable, { useColumnPrefs, type ColumnDef } from "../../components/DataTable";
+import SelectionMenu, { useSelectionMenu } from "../../components/SelectionMenu";
 import LockNote from "../../components/LockNote";
 import { type ReorderRow, blockedReason, draftCount, orderable, jobsReason, lowReason, makeDraftLabel, onOrderNote, rowSupplier } from "./reorderList";
 
@@ -336,6 +337,7 @@ export default function InventoryHub() {
   // shownProducts (below); these handlers read it at call-time so order is fine.
   function pToggle(id: string) { const n = new Set(psel); n.has(id) ? n.delete(id) : n.add(id); setPsel(n); }
   function pToggleAll() { const ids = shownProducts.map((p) => p.id); setPsel(ids.every((id) => psel.has(id)) ? new Set() : new Set(ids)); }
+  const pMenu = useSelectionMenu(), aMenu = useSelectionMenu();
   function pClear() { setPsel(new Set()); }
   // P2-06: merge the picked draft POs into the oldest one (one transaction on the server)
   async function mergePOs(chosen: PO[]) {
@@ -629,6 +631,14 @@ export default function InventoryHub() {
               <button aria-label="Close" onClick={() => setMergedMsg(null)} className="px-2 py-1.5 rounded-lg hover:bg-emerald-100 text-emerald-700"><M n="close" c="text-sm" /></button>
             </div>
           )}
+          <SelectionMenu menu={pMenu} count={psel.size} onClear={pClear} items={[
+            { label: "Print labels", icon: "print", onClick: () => openLabelDlg("product") },
+            ...(canManageInventory ? [{ label: "Adjust qty", icon: "tune", onClick: () => setBulkAdj(true) }, { label: "Adjust price", icon: "percent", onClick: pMarkup }] : []),
+            ...(canMergeProducts && psel.size > 1 && psel.size <= 10 ? [{ label: "Merge", icon: "merge", onClick: () => setMergeOpen(true) }] : []),
+            ...(canExportProducts ? [{ label: "Export", icon: "download", onClick: pExport }] : []),
+            ...(canManageInventory ? [{ label: "Add barcodes", icon: "barcode", onClick: () => pAddBarcodes(true) }, { label: "Write off", icon: "delete_sweep", onClick: () => setAction({ kind: "write-off" }) }] : []),
+            ...(canArchiveProducts && canManageInventory ? [{ label: "Archive", icon: "archive", onClick: pDelete, danger: true }] : []),
+          ]} />
           {psel.size > 0 && (
             <div className="bg-primary/5 rounded-xl border border-primary/30 px-4 py-2.5 mb-4 flex flex-wrap items-center gap-2 text-xs font-semibold">
               <span className="text-primary mr-1">{psel.size} selected</span>
@@ -640,7 +650,7 @@ export default function InventoryHub() {
                 className={bulkBtn}><M n="merge" c="text-sm" />Merge</button>}
               {(canExportProducts || canManageInventory) && <MoreMenu align="start" label="More bulk actions" items={[
                 ...(canExportProducts ? [{ label: "Export", icon: "download", onClick: pExport, disabled: pBusy }] : []),
-                ...(canManageInventory ? [{ label: "Add barcodes", icon: "barcode", onClick: () => pAddBarcodes(true), disabled: pBusy }] : []),
+                ...(canManageInventory ? [{ label: "Add barcodes", icon: "barcode", onClick: () => pAddBarcodes(true), disabled: pBusy }, { label: "Write off", icon: "delete_sweep", onClick: () => setAction({ kind: "write-off" }), disabled: pBusy }] : []),
               ]} />}
               {canArchiveProducts && canManageInventory && <button onClick={pDelete} disabled={pBusy} className={bulkDanger}><M n="archive" c="text-sm" />Archive</button>}
               <div className="flex-1" />
@@ -663,6 +673,7 @@ export default function InventoryHub() {
               loading={!products}
               error={productsFailed ? <div className="py-14 px-5"><StockLoadError onRetry={loadProducts} /></div> : undefined}
               onRowClick={(p) => setDrawer({ kind: "product", id: p.id })}
+              onRowContextMenu={(p, e) => { if (psel.has(p.id) && !pBusy) pMenu.openAt(e); }}
               rowClassName={(p) => psel.has(p.id) ? "bg-primary/5" : ""}
               tableAttrs={{ "data-density": density }}
               emptyState={products?.length === 0 ? (
@@ -709,6 +720,7 @@ export default function InventoryHub() {
             </TeklySelect>
             {searchBar("Search serial, VIN, IMEI, plate, customer…", aq, setAq)}
           </div>
+          <SelectionMenu menu={aMenu} count={asel.size} onClear={() => setAsel(new Set())} items={[{ label: "Print labels", icon: "print", onClick: () => openLabelDlg("asset") }]} />
           {asel.size > 0 && (
             <div className="bg-primary/5 rounded-xl border border-primary/30 px-4 py-2.5 mb-4 flex flex-wrap items-center gap-2 text-xs font-semibold">
               <span className="text-primary mr-1">{asel.size} selected</span>
@@ -732,6 +744,7 @@ export default function InventoryHub() {
               onSort={aSort.onSort}
               loading={!assets}
               onRowClick={(a) => setAssetOpen(a.id)}
+              onRowContextMenu={(a, e) => { if (asel.has(a.id)) aMenu.openAt(e); }}
               rowClassName={(a) => asel.has(a.id) ? "bg-primary/5" : ""}
               emptyState={<div className="py-6 px-5 text-ink-tertiary">{daq ? `Nothing matches “${daq}”.` : aState === "written_off" ? `No written-off ${term.assets.toLowerCase()}.` : `No ${term.assets.toLowerCase()} registered.`}</div>}
             />

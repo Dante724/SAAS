@@ -8,6 +8,7 @@ import CatalogPicker from "../../components/CatalogPicker";
 import BulkPrintDialog from "../../components/BulkPrintDialog";
 import Pager from "../../components/Pager";
 import DataTable, { useColumnPrefs, type ColumnDef } from "../../components/DataTable";
+import SelectionMenu, { useSelectionMenu } from "../../components/SelectionMenu";
 import { useServerPage } from "../../hooks/useServerPage";
 import { api, openAuthedDoc } from "../../api/client";
 import { humanize } from "../../lib/humanize";
@@ -36,6 +37,7 @@ export default function InvoicesHub() {
   const [newInv, setNewInv] = useState(false);
   const [invSel, setInvSel] = useState<Set<string>>(new Set());
   const [invPrint, setInvPrint] = useState(false);
+  const rowMenu = useSelectionMenu();
   // E-invoicing (Peppol, ZATCA, …) only where the shop's region has a standard; US/CA have none.
   const [einv, setEinv] = useState(false);
   const reloadInvoices = () => ip.reload();
@@ -175,6 +177,7 @@ export default function InvoicesHub() {
                 );
               })}
             </ul>
+            <SelectionMenu menu={rowMenu} count={invSel.size} onClear={() => setInvSel(new Set())} items={[{ label: "Print", icon: "print", onClick: () => setInvPrint(true) }]} />
             <div className="hidden sm:block">
               <DataTable<Invoice>
                 columns={invColPrefs.columns}
@@ -191,6 +194,7 @@ export default function InvoicesHub() {
                 loading={!invoices}
                 error={ip.err ? <div className="py-6 px-4 text-rose-600">{ip.err}</div> : undefined}
                 onRowClick={(i) => setOpenInv(i.id)}
+                onRowContextMenu={(i, e) => { if (invSel.has(i.id)) rowMenu.openAt(e); }}
                 rowClassName={(i) => invSel.has(i.id) ? "bg-primary/5" : ""}
               />
             </div>

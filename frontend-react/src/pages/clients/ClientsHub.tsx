@@ -15,6 +15,7 @@ import SupplierDrawer from "./SupplierDrawer";
 import { useTerminology } from "../../lib/useTerminology";
 import Pager from "../../components/Pager";
 import DataTable, { useColumnPrefs, type ColumnDef } from "../../components/DataTable";
+import SelectionMenu, { useSelectionMenu } from "../../components/SelectionMenu";
 import { useDebounced, useServerPage } from "../../hooks/useServerPage";
 import { alertDialog, confirmDialog } from "../../lib/dialog";
 import TagFilterChip from "./TagFilterChip";
@@ -146,6 +147,7 @@ export default function ClientsHub() {
   const allSel = cRows.length > 0 && cRows.every((c) => sel.has(c.id));
   function toggle(id: string) { const n = new Set(sel); n.has(id) ? n.delete(id) : n.add(id); setSel(n); }
   function toggleAll() { const n = new Set(sel); cRows.forEach((c) => (allSel ? n.delete(c.id) : n.add(c.id))); setSel(n); }
+  const rowMenu = useSelectionMenu();
   function clearSel() { setSel(new Set()); }
 
   // F18: one server action. It deletes what it can and says what it kept and why (a contact
@@ -318,6 +320,12 @@ export default function ClientsHub() {
             </div>
           )}
 
+          {tab === "clients" && <SelectionMenu menu={rowMenu} count={sel.size} onClear={clearSel} items={[
+            { label: "Print", icon: "print", onClick: () => { setPrintIds(null); setPrintDlg(true); } },
+            ...(canExport ? [{ label: "Export", icon: "download", onClick: bulkExport }] : []),
+            ...(canDelete && sel.size > 1 ? [{ label: "Merge", icon: "merge", onClick: bulkMerge }] : []),
+            ...(canDelete ? [{ label: "Delete", icon: "delete", onClick: bulkDelete, danger: true }] : []),
+          ]} />}
           {tab === "clients" && sel.size > 0 && (
             <div className="bg-primary/5 rounded-2xl border border-primary/30 shadow-clay-sm px-4 py-2.5 flex flex-wrap items-center gap-2 text-xs font-semibold">
               <span className="text-primary mr-1">{sel.size} selected</span>
@@ -347,6 +355,7 @@ export default function ClientsHub() {
                 loading={!rows}
                 error={err && !rows ? <div className="px-4 py-3">{errNote}</div> : undefined}
                 onRowClick={(c) => setOpenClient(c.id)}
+                onRowContextMenu={(c, e) => { if (sel.has(c.id) && !bulkBusy) rowMenu.openAt(e); }}
                 rowClassName={(c) => sel.has(c.id) ? "bg-primary/5" : ""}
                 emptyState={err ? undefined : <div className="py-10 px-4 text-center">
                   {tagId || dq ? <p className="text-ink-tertiary">{tagId ? "No contacts with this tag." : "No contacts found."}</p> : (
