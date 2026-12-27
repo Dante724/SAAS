@@ -1871,19 +1871,52 @@ async def board(
                 "overdue": bool(o.due_at and o.due_at < wall_now(o.location_id)),
                 "client_msg_unread": getattr(o, "client_msg_unread", 0) or 0,
                 "rec_unread": getattr(o, "rec_unread", 0) or 0,
+                "status_age_hours": round((now - o.status_entered_at).total_seconds() / 3600) if o.status_entered_at else None,
+                "type_id": o.type_id,
             })
+
+    all_card_ids = [c["id"] for cards in cards_by_group.values() for c in cards]
+    parts_blocked_ids: set = set()
+    if all_card_ids:
+        from backend.models import OrderLine, StockLevel
+        pb = await db.execute(
+            select(OrderLine.order_id).where(
+                OrderLine.order_id.in_(all_card_ids),
+                OrderLine.line_type == "part",
+                OrderLine.ref_id != None,  # noqa: E711
+            ).join(StockLevel, StockLevel.part_id == OrderLine.ref_id, isouter=True)
+            .group_by(OrderLine.order_id)
+            .having(func.coalesce(func.sum(StockLevel.qty_available), 0) < func.sum(OrderLine.qty))
+        )
+        parts_blocked_ids = {r[0] for r in pb.all()}
+    for cards in cards_by_group.values():
+        for c in cards:
+            c["parts_blocked"] = c["id"] in parts_blocked_ids
+
+    wip_limits = {s.key: s.wip_limit for s in statuses if s.wip_limit}
+    group_wip = {}
+    for key, limit in wip_limits.items():
+        g = grp_of.get(key)
+        if g:
+            group_wip.setdefault(g, {"limit": 0, "keys": {}})
+            group_wip[g]["keys"][key] = limit
+            group_wip[g]["limit"] += limit
 
     columns = []
     for g in group_order:
-        if g in statuses_by_group:  # only show groups that have statuses
+        if g in statuses_by_group:
             cards = cards_by_group.get(g, [])
-            columns.append({
+            col = {
                 "group": g, "label": group_label.get(g, g),
                 "statuses": statuses_by_group[g],
                 "cards": cards,
                 "count": group_counts.get(g, 0),
                 "truncated": group_counts.get(g, 0) > len(cards),
-            })
+            }
+            if g in group_wip:
+                col["wip_limit"] = group_wip[g]["limit"]
+                col["wip_over"] = group_counts.get(g, 0) > group_wip[g]["limit"]
+            columns.append(col)
     return {"columns": columns, "status_counts": status_counts, "per_column": per_column}
 
 
@@ -4836,15 +4869,19 @@ async def scheduler_day(
     start = datetime(day.year, day.month, day.day, 0, 0, 0)
     end = datetime(day.year, day.month, day.day, 23, 59, 59)
 
-    result = await db.execute(
-        select(Order)
-        .where(
+    from backend.services import scoping
+    _role = await scoping.role_for(db, current)
+    q = scoping.scope_orders(
+        select(Order).where(
             Order.org_id == current.org_id,
             Order.scheduled_for != None,  # noqa: E711
             Order.scheduled_for >= start,
             Order.scheduled_for <= end,
-        )
-        .options(selectinload(Order.client), selectinload(Order.assigned_to))
+        ),
+        _role, current,
+    )
+    result = await db.execute(
+        q.options(selectinload(Order.client), selectinload(Order.assigned_to))
         .order_by(Order.scheduled_for)
     )
     orders = result.scalars().all()
@@ -4864,6 +4901,7 @@ async def scheduler_day(
             "client_name": o.client.name if o.client else None,
             "assigned_to_id": o.assigned_to_id,
             "assigned_to_name": o.assigned_to.name if o.assigned_to else None,
+            "type_id": o.type_id,
             "kind": "order",
         })
 
@@ -4918,15 +4956,19 @@ async def scheduler_range(
     start = datetime(d_from.year, d_from.month, d_from.day, 0, 0, 0)
     end = datetime(d_to.year, d_to.month, d_to.day, 23, 59, 59)
 
-    result = await db.execute(
-        select(Order)
-        .where(
+    from backend.services import scoping
+    _role = await scoping.role_for(db, current)
+    q = scoping.scope_orders(
+        select(Order).where(
             Order.org_id == current.org_id,
             Order.scheduled_for != None,  # noqa: E711
             Order.scheduled_for >= start,
             Order.scheduled_for <= end,
-        )
-        .options(selectinload(Order.client), selectinload(Order.assigned_to))
+        ),
+        _role, current,
+    )
+    result = await db.execute(
+        q.options(selectinload(Order.client), selectinload(Order.assigned_to))
         .order_by(Order.scheduled_for)
     )
     orders = result.scalars().all()
@@ -4940,10 +4982,170 @@ async def scheduler_range(
         "client_name": o.client.name if o.client else None,
         "assigned_to_id": o.assigned_to_id,
         "assigned_to_name": o.assigned_to.name if o.assigned_to else None,
+        "type_id": o.type_id,
     } for o in orders]
     return {"from": from_str, "to": to_str, "items": items}
 
 
+
+
+@router.get("/scheduler/duration-estimate")
+async def duration_estimate(
+    type_id: str,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    """Median duration for completed orders of this WO type, excluding outliers."""
+    from backend.models import WorkOrderType
+    wot = (await db.execute(select(WorkOrderType).where(
+        WorkOrderType.id == type_id, WorkOrderType.org_id == current.org_id))).scalar_one_or_none()
+    if not wot:
+        raise HTTPException(404, "Work order type not found")
+
+    rows = (await db.execute(
+        select(Order.duration_min).where(
+            Order.org_id == current.org_id,
+            Order.type_id == type_id,
+            Order.duration_min > 5,
+            Order.duration_min < 480,
+            Order.status.in_(["completed", "done", "closed", "picked_up"]),
+        ).limit(200)
+    )).scalars().all()
+
+    if len(rows) < 3:
+        return {"estimate_min": wot.sched_default_duration, "sample_size": len(rows), "source": "default"}
+
+    sorted_vals = sorted(rows)
+    mid = len(sorted_vals) // 2
+    median = sorted_vals[mid] if len(sorted_vals) % 2 else (sorted_vals[mid - 1] + sorted_vals[mid]) // 2
+    return {"estimate_min": median, "sample_size": len(rows), "source": "historical"}
+
+
+@router.get("/scheduler/workload")
+async def scheduler_workload(
+    date_str: str,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    """Per-technician workload for a given day: scheduled minutes vs daily capacity."""
+    try:
+        day = datetime.fromisoformat(date_str).date()
+    except Exception:
+        raise HTTPException(400, "Invalid date")
+    start = datetime(day.year, day.month, day.day, 0, 0, 0)
+    end = datetime(day.year, day.month, day.day, 23, 59, 59)
+
+    from backend.services import scoping
+    _role = await scoping.role_for(db, current)
+    allowed_locs = scoping.allowed_locations(_role)
+
+    techs_q = select(Employee).where(
+        Employee.org_id == current.org_id, Employee.active == True)  # noqa: E712
+    if allowed_locs is not None:
+        techs_q = techs_q.where(Employee.location_id.in_(allowed_locs))
+    techs = (await db.execute(techs_q)).scalars().all()
+
+    q = scoping.scope_orders(
+        select(Order.assigned_to_id, func.count(Order.id), func.coalesce(func.sum(Order.duration_min), 0))
+        .where(
+            Order.org_id == current.org_id,
+            Order.scheduled_for >= start, Order.scheduled_for <= end,
+            Order.assigned_to_id != None,  # noqa: E711
+        ),
+        _role, current,
+    ).group_by(Order.assigned_to_id)
+    rows = (await db.execute(q)).all()
+    sched = {r[0]: {"count": r[1], "minutes": r[2]} for r in rows}
+
+    items = []
+    for t in techs:
+        daily_cap = (t.weekly_hours or 40) / 5 * 60
+        s = sched.get(t.id, {"count": 0, "minutes": 0})
+        utilization = round(s["minutes"] / daily_cap * 100) if daily_cap else 0
+        items.append({
+            "employee_id": t.id,
+            "name": t.name,
+            "scheduled_count": s["count"],
+            "scheduled_minutes": s["minutes"],
+            "daily_capacity_minutes": round(daily_cap),
+            "utilization_pct": min(utilization, 999),
+            "skills": t.skills or [],
+        })
+    items.sort(key=lambda x: x["utilization_pct"], reverse=True)
+    return {"date": date_str, "technicians": items}
+
+
+@router.get("/{order_id}/assignment-suggestions")
+async def assignment_suggestions(
+    order_id: str,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    """Smart-match technicians to this order based on skills, workload, and availability."""
+    order = (await db.execute(select(Order).where(
+        Order.id == order_id, Order.org_id == current.org_id))).scalar_one_or_none()
+    if not order:
+        raise HTTPException(404, "Order not found")
+
+    from backend.services import scoping
+    _role = await scoping.role_for(db, current)
+    allowed_locs = scoping.allowed_locations(_role)
+
+    techs_q = select(Employee).where(
+        Employee.org_id == current.org_id, Employee.active == True)  # noqa: E712
+    if allowed_locs is not None:
+        techs_q = techs_q.where(Employee.location_id.in_(allowed_locs))
+    techs = (await db.execute(techs_q)).scalars().all()
+
+    required: list = []
+    if order.type_id:
+        from backend.models import WorkOrderType
+        wot = (await db.execute(select(WorkOrderType).where(
+            WorkOrderType.id == order.type_id))).scalar_one_or_none()
+        if wot:
+            required = wot.required_skills or []
+
+    today = now_utc().date()
+    day_start = datetime(today.year, today.month, today.day)
+    day_end = datetime(today.year, today.month, today.day, 23, 59, 59)
+    workload_q = (
+        select(Order.assigned_to_id, func.count(Order.id), func.coalesce(func.sum(Order.duration_min), 0))
+        .where(
+            Order.org_id == current.org_id,
+            Order.scheduled_for >= day_start, Order.scheduled_for <= day_end,
+            Order.assigned_to_id != None,  # noqa: E711
+        ).group_by(Order.assigned_to_id)
+    )
+    workload_rows = (await db.execute(workload_q)).all()
+    workload = {r[0]: {"count": r[1], "minutes": r[2]} for r in workload_rows}
+
+    suggestions = []
+    for t in techs:
+        tech_skills = set(t.skills or [])
+        matched = set(required) & tech_skills if required else set()
+        missing = set(required) - tech_skills if required else set()
+        wl = workload.get(t.id, {"count": 0, "minutes": 0})
+        weekly_cap = (t.weekly_hours or 40) / 5 * 60
+
+        score = 50
+        if required:
+            match_pct = len(matched) / len(required) * 100 if required else 0
+            score += match_pct * 0.3
+        score -= min(wl["minutes"] / max(weekly_cap, 1) * 30, 30)
+        if order.priority == 2:
+            score += 10
+        suggestions.append({
+            "employee_id": t.id,
+            "name": t.name,
+            "skills_matched": sorted(matched),
+            "skills_missing": sorted(missing),
+            "today_orders": wl["count"],
+            "today_minutes": wl["minutes"],
+            "score": round(score),
+        })
+
+    suggestions.sort(key=lambda x: x["score"], reverse=True)
+    return {"suggestions": suggestions[:10], "required_skills": required}
 
 
 class OrderCodeIn(BaseModel):
