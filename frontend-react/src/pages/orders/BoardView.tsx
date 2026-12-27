@@ -1,0 +1,152 @@
+import { useState, useEffect } from "react";
+import { M } from "../../components/Shell";
+import { Order, deviceName, money } from "./types";
+import { clickable } from "../../lib/clickable";
+import WODrawer from "./WODrawer";
+
+type Status = { id: string; name?: string; key?: string; status_group?: string; color?: string };
+type BoardViewProps = {
+  statuses: Status[];
+  rows: Order[];
+  boardCounts: Record<string, number>;
+  pill: (status?: string, st?: Status) => React.ReactNode;
+  PILL: Record<string, [string, string]>;
+  norm: (s?: string) => string;
+  onStatusChange: (id: string, key: string) => void;
+  onRefetch: () => void;
+};
+
+const GROUP_KEY = "ros_board_group";
+
+export default function BoardView({ statuses, rows, boardCounts, pill, PILL, norm, onStatusChange, onRefetch }: BoardViewProps) {
+  const [drag, setDrag] = useState<string | null>(null);
+  const [groupBy, setGroupBy] = useState<"status" | "tech">(() => {
+    try { const v = localStorage.getItem(GROUP_KEY); if (v === "tech") return "tech"; } catch {}
+    return "status";
+  });
+  const [gearOpen, setGearOpen] = useState(false);
+  const [slideOrder, setSlideOrder] = useState<Order | null>(null);
+
+  useEffect(() => {
+    try { localStorage.setItem(GROUP_KEY, groupBy); } catch {}
+  }, [groupBy]);
+
+  const countFor = (key: string) => Object.entries(boardCounts).reduce((n, [k, v]) => n + (norm(k) === key ? v : 0), 0);
+
+  const GearMenu = () => (
+    <div className="flex items-center gap-2 mb-3">
+      <div className="relative">
+        <button onClick={() => setGearOpen((o) => !o)} className="w-8 h-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 flex items-center justify-center text-ink-secondary" aria-label="Board settings"><M n="settings" c="text-base" /></button>
+        {gearOpen && (
+          <div className="absolute left-0 top-10 z-30 w-48 bg-white border border-slate-200 rounded-xl shadow-drawer p-2" onMouseLeave={() => setGearOpen(false)}>
+            <div className="text-[11px] font-bold text-ink-tertiary px-2 py-1">Group by</div>
+            <label className="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 cursor-pointer text-xs font-medium text-ink-primary">
+              <input type="radio" name="board-group" checked={groupBy === "status"} onChange={() => { setGroupBy("status"); setGearOpen(false); }} className="accent-primary" />Status
+            </label>
+            <label className="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 cursor-pointer text-xs font-medium text-ink-primary">
+              <input type="radio" name="board-group" checked={groupBy === "tech"} onChange={() => { setGroupBy("tech"); setGearOpen(false); }} className="accent-primary" />Technician
+            </label>
+          </div>
+        )}
+      </div>
+      <span className="text-xs font-semibold text-ink-secondary">Grouped by {groupBy === "tech" ? "technician" : "status"}</span>
+    </div>
+  );
+
+  if (groupBy === "tech") {
+    const techMap = new Map<string, { id: string; name: string; cards: Order[] }>();
+    rows.forEach((o) => {
+      const tname = o.assigned_to?.name || "Unassigned";
+      const key = o.assigned_to?.name ? tname : "__unassigned";
+      if (!techMap.has(key)) techMap.set(key, { id: key, name: tname, cards: [] });
+      techMap.get(key)!.cards.push(o);
+    });
+    const unassigned = techMap.get("__unassigned");
+    const techs = [...techMap.entries()].filter(([k]) => k !== "__unassigned").sort((a, b) => a[1].name.localeCompare(b[1].name));
+    if (unassigned) techs.push(["__unassigned", unassigned]);
+
+    return (
+      <>
+        <GearMenu />
+        <div className="flex gap-3 overflow-x-auto pb-2">
+          {techs.map(([key, { name, cards }]) => (
+            <div key={key} className="w-64 flex-shrink-0 bg-slate-50/70 rounded-2xl border border-slate-200/70 flex flex-col max-h-[calc(100vh-320px)]">
+              <div className="px-3 py-2.5 flex items-center justify-between border-b border-slate-200/70">
+                <span className="flex items-center gap-1.5 text-xs font-bold text-ink-primary">
+                  <span className="w-6 h-6 rounded-full bg-primary/10 text-primary text-[11px] font-bold flex items-center justify-center flex-shrink-0">{(name || "?")[0].toUpperCase()}</span>
+                  {name}
+                </span>
+                <span className="text-[11px] font-bold text-ink-tertiary">{cards.length}</span>
+              </div>
+              <div className="p-2 space-y-2 overflow-y-auto">
+                {cards.length === 0 && <div className="text-[11px] text-ink-tertiary px-2 py-4 text-center">No orders</div>}
+                {cards.map((o) => (
+                  <div key={o.id} {...clickable(() => setSlideOrder(o))}
+                    className="bg-white rounded-xl border border-slate-200/80 shadow-clay-sm p-3 cursor-pointer hover:border-primary/40 transition-colors">
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="font-mono font-bold text-primary text-xs">{o.order_number || o.id}</span>
+                      {pill(o.status, statuses.find((s) => norm(s.key || s.name) === norm(o.status)))}
+                    </div>
+                    <div className="text-xs font-bold text-ink-primary truncate">{o.client?.name || "Walk-in"}</div>
+                    <div className="text-[11px] text-ink-secondary truncate">{deviceName(o.device)}</div>
+                    <div className="mt-1.5 flex items-center justify-between">
+                      <span className="text-[11px] text-ink-tertiary">{o.scheduled_for ? new Date(o.scheduled_for).toLocaleDateString() : ""}</span>
+                      <span className="tabular-nums font-bold text-ink-primary text-xs">{money(o.total)}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+        {slideOrder && <WODrawer order={slideOrder} onClose={() => setSlideOrder(null)} onChanged={onRefetch} />}
+      </>
+    );
+  }
+
+  // Status grouping (default)
+  return (
+    <>
+      <GearMenu />
+      <div className="flex gap-3 overflow-x-auto pb-2">
+        {statuses.map((s) => {
+          const key = s.key || norm(s.name);
+          const cards = rows.filter((o) => norm(o.status) === key);
+          const n = countFor(key);
+          const [cls, dot] = PILL[key] || ["bg-slate-100 text-slate-700", "bg-slate-500"];
+          return (
+            <div key={s.id}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={() => { if (drag) { onStatusChange(drag, key); setDrag(null); } }}
+              className="w-64 flex-shrink-0 bg-slate-50/70 rounded-2xl border border-slate-200/70 flex flex-col max-h-[calc(100vh-320px)]">
+              <div className="px-3 py-2.5 flex items-center justify-between border-b border-slate-200/70">
+                <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 ${cls}`}><span className={`w-1.5 h-1.5 rounded-full ${dot}`} />{s.name}</span>
+                <span className="text-[11px] font-bold text-ink-tertiary">{n}</span>
+              </div>
+              <div className="p-2 space-y-2 overflow-y-auto">
+                {cards.length === 0 && <div className="text-[11px] text-ink-tertiary px-2 py-4 text-center">Drop here</div>}
+                {cards.map((o) => (
+                  <div key={o.id} draggable onDragStart={() => setDrag(o.id)} onDragEnd={() => setDrag(null)} {...clickable(() => setSlideOrder(o))}
+                    className={`bg-white rounded-xl border border-slate-200/80 shadow-clay-sm p-3 cursor-grab active:cursor-grabbing hover:border-primary/40 transition-colors ${drag === o.id ? "opacity-50" : ""}`}>
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="font-mono font-bold text-primary text-xs">{o.order_number || o.id}</span>
+                      <span className="text-[11px] text-ink-tertiary">{o.scheduled_for ? new Date(o.scheduled_for).toLocaleDateString() : ""}</span>
+                    </div>
+                    <div className="text-xs font-bold text-ink-primary truncate">{o.client?.name || "Walk-in"}</div>
+                    <div className="text-[11px] text-ink-secondary truncate">{deviceName(o.device)}</div>
+                    <div className="mt-1.5 flex items-center justify-between">
+                      <span className="text-[11px] text-ink-tertiary">{o.assigned_to?.name || "Unassigned"}</span>
+                      <span className="tabular-nums font-bold text-ink-primary text-xs">{money(o.total)}</span>
+                    </div>
+                  </div>
+                ))}
+                {cards.length > 0 && cards.length < n && <div className="text-[11px] text-ink-tertiary px-2 py-1 text-center">Newest {cards.length} of {n}. The table shows them all.</div>}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      {slideOrder && <WODrawer order={slideOrder} onClose={() => setSlideOrder(null)} onChanged={onRefetch} />}
+    </>
+  );
+}

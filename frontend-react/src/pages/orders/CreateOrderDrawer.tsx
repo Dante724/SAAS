@@ -42,7 +42,7 @@ const TYPES: { t: string; dot: string }[] = [
   { t: "Maintenance", dot: "bg-slate-400" },
 ];
 
-export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillClient, onClose, onCreated }: { isEstimate?: boolean; prefillClient?: ClientLite | null; onClose: () => void; onCreated: () => void }) {
+export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillClient, prefillAssignee, prefillScheduledFor, onClose, onCreated }: { isEstimate?: boolean; prefillClient?: ClientLite | null; prefillAssignee?: string; prefillScheduledFor?: string; onClose: () => void; onCreated: () => void }) {
   const term = useTerminology();
   const { can, me } = useMe();
   const aiDraft = hasFeature(me, "ai_estimates");   // Pro plan
@@ -65,8 +65,8 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   const [cOpen, setCOpen] = useState(false);   // client dropdown open (opens on tap, lists newest first)
   const [client, setClient] = useState<ClientLite | null>(prefillClient || null);
   const [priority, setPriority] = useState(0);
-  const [managerId, setManagerId] = useState(""); const [assigneeId, setAssigneeId] = useState("");
-  const [scheduled, setScheduled] = useState(""); const [duration, setDuration] = useState(60);
+  const [managerId, setManagerId] = useState(""); const [assigneeId, setAssigneeId] = useState(prefillAssignee || "");
+  const [scheduled, setScheduled] = useState(prefillScheduledFor || ""); const [duration, setDuration] = useState(60);
   const [pickType, setPickType] = useState<"all" | "service" | "product">("all");   // step 2 search filter
   const [complaint, setComplaint] = useState("");
   const [group, setGroup] = useState("Device"); const [brand, setBrand] = useState(""); const [model, setModel] = useState(""); const [serial, setSerial] = useState("");
