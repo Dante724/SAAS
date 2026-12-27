@@ -143,7 +143,7 @@ function Menu({ opts, value, disabled, className, id, title, style, autoFocus, a
                 </div>
               );
             })}
-            {shown.length === 0 && <p className="px-3 py-3 text-xs text-ink-tertiary">Nothing matches "{q}".</p>}
+            {shown.length === 0 && <p className="px-3 py-3 text-xs text-ink-tertiary">Nothing matches “{q}”.</p>}
           </div>
         </div>, document.body)}
     </>

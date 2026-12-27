@@ -1,7 +1,7 @@
 // Re-check 24 Dec 2026: a payroll-only role saw New product, Scan to stock, New purchase order and the
 // other "New …" buttons on Inventory, and the server refused every one ("Manage inventory"). Opening a
 // product or job kit offered Save too. Hidden, like every right a role lacks; the drawer reads as values.
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -65,6 +65,27 @@ describe("Inventory → Stock without Manage inventory", () => {
     expect(screen.getByRole("button", { name: /New stock posting/ })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Purchase orders" }));
     expect(await screen.findByRole("button", { name: /New purchase order/ })).toBeInTheDocument();
+  });
+});
+
+describe("Right-click on selected products", () => {
+  const labels = async (me: any) => {
+    state.me = me;
+    const base = fetch as any;
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => (/catalog\/products(\?|$)|inventory\/parts/.test(url) ? reply({ items: [PROD] }) : base(url))));
+    hub();
+    const row = (await screen.findByText("Screen")).closest("tr")!;
+    fireEvent.click(within(row).getByRole("checkbox"));
+    fireEvent.contextMenu(row);
+    return within(await screen.findByRole("menu")).getAllByRole("button").map((b) => b.textContent);
+  };
+  it("leaves out stock and price changes without Manage inventory", async () => {
+    const l = await labels(PAYROLL_ONLY);
+    expect(l).toContain("Print labels");
+    for (const no of ["Adjust qty", "Adjust price", "Add barcodes", "Write off", "Archive"]) expect(l).not.toContain(no);
+  });
+  it("offers them with it", async () => {
+    expect(await labels(STOCK_KEEPER)).toEqual(expect.arrayContaining(["Adjust qty", "Adjust price", "Add barcodes", "Write off"]));
   });
 });
 

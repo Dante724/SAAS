@@ -66,7 +66,9 @@ test('bulk change on work orders shows a preview, applies, and can be undone', a
   await expect(page.getByText('2 selected')).toBeVisible();
 
   // Pick a priority that at least one of the two doesn't have yet, so something changes.
-  await page.getByRole('button', { name: 'Priority', exact: true }).click();
+  // The bar's own button: the sortable Priority column heading is a button too.
+  const priority = page.getByRole('region', { name: 'Selected work orders' }).getByRole('button', { name: 'Priority', exact: true });
+  await priority.click();
   const menu = page.getByRole('menu');
   let applied = false;
   for (const level of ['High', 'Normal', 'Urgent, same day']) {
@@ -81,7 +83,7 @@ test('bulk change on work orders shows a preview, applies, and can be undone', a
       break;
     }
     await page.getByRole('button', { name: 'Cancel' }).click();
-    await page.getByRole('button', { name: 'Priority', exact: true }).click();
+    await priority.click();
   }
   expect(applied, 'one of the priorities should change something').toBeTruthy();
 
