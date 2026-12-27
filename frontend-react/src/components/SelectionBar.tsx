@@ -16,8 +16,9 @@ export default function SelectionBar({ count, onClear, label, hint, children }: 
 }
 
 /** For a table that sizes its columns from its headings: the headings stay in place, unseen, and the bar lies
-    over them, so the columns keep their widths. Put it in the tick box heading of a row with pickingRowClass. */
+    over them, so the columns keep their widths. Put it in a heading of a row with pickingRowClass, but not in a
+    first heading without a tick box: narrow screens pin that one, and the bar would be pinned with it. */
 export function SelectionBarOverlay({ children }: { children: ReactNode }) {
-  return <div className="absolute inset-y-0 left-12 right-3 grid content-center">{children}</div>;
+  return <div className="visible absolute inset-y-0 left-12 right-3 grid content-center">{children}</div>;
 }
 export const pickingRowClass = "relative [&>th+th]:invisible";

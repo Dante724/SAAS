@@ -754,13 +754,13 @@ export default function InventoryHub() {
             <div className="overflow-x-auto">
             <table className="w-full min-w-[720px] text-left border-collapse">
               <thead><tr className={`${theadRowClass} ${posel.size ? pickingRowClass : ""}`}>
-                {canCreatePOs && <th className="py-3.5 pl-5 pr-1 w-8"><span className="sr-only">Select draft POs to merge</span>
+                {canCreatePOs && <th className="py-3.5 pl-5 pr-1 w-8"><span className="sr-only">Select draft POs to merge</span></th>}
+                <th className={`py-3.5 ${canCreatePOs ? "pl-2" : "pl-5"} px-3`}>PO number
                   {posel.size > 0 && <SelectionBarOverlay><SelectionBar count={posel.size} onClear={() => setPosel(new Set())} label="Selected purchase orders">
                       <button onClick={() => mergePOs(poChosen)} disabled={poBusy || !!poWhy} title={poWhy || undefined} className={bulkBtn}><M n="merge" c="text-sm" />{poBusy ? "Merging…" : "Merge POs"}</button>
                       {poWhy && <span data-testid="po-merge-why" className="min-w-0 truncate font-normal text-ink-tertiary pl-1">{poWhy}</span>}
                     </SelectionBar></SelectionBarOverlay>}
-                </th>}
-                <th className={`py-3.5 ${canCreatePOs ? "pl-2" : "pl-5"} px-3`}>PO number</th><th className="py-3.5 px-3">Supplier</th><th className="py-3.5 px-3">Expected</th><th className="py-3.5 px-3 text-right">Total ({currencySymbol()})</th><th className="py-3.5 px-3 text-center">Status</th><th className="py-3.5 pr-5 pl-2 w-12"><span className="sr-only">Print</span></th>
+                </th><th className="py-3.5 px-3">Supplier</th><th className="py-3.5 px-3">Expected</th><th className="py-3.5 px-3 text-right">Total ({currencySymbol()})</th><th className="py-3.5 px-3 text-center">Status</th><th className="py-3.5 pr-5 pl-2 w-12"><span className="sr-only">Print</span></th>
               </tr></thead>
               <tbody className="divide-y divide-slate-100 text-xs">
                 {!pos && <SkeletonRows cols={canCreatePOs ? 7 : 6} />}
