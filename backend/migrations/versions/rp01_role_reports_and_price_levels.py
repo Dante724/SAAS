@@ -6,13 +6,13 @@ use. Both nullable JSON, and NULL means all of them, so every existing role keep
 access it has today. Additive; the same on SQLite and Postgres.
 
 Revision ID: rp01
-Revises: ph01, zz01 (also joins the two heads left on parity)
+Revises: zz02
 """
 import sqlalchemy as sa
 from alembic import op
 
 revision = "rp01"
-down_revision = ("ph01", "zz01")
+down_revision = "zz02"
 branch_labels = None
 depends_on = None
 
