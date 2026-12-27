@@ -320,6 +320,7 @@ export function StatusEditor({ status, recordType = "work_order", statuses, onCl
       require_comment: !!f.require_comment, require_payment: !!f.require_payment, require_checklist: !!f.require_checklist,
       shows_accept: !!f.shows_accept, converts_to_order: !!f.converts_to_order,
       record_type: rt, allow_messages: f.allow_messages ?? null,
+      wip_limit: f.wip_limit ? Number(f.wip_limit) : null,
     };
     try {
       if (isNew) await api.post("/statuses", body); else await api.put(`/statuses/${status.id}`, body);
@@ -479,6 +480,12 @@ export function StatusEditor({ status, recordType = "work_order", statuses, onCl
                   <option value="custom">Custom…</option>
                 </TeklySelect>
               )}
+            </div>
+            <div className="flex items-center gap-3 py-2.5 border-t border-slate-100">
+              <span className="w-8 h-8 rounded-lg bg-slate-100 text-ink-secondary grid place-items-center flex-shrink-0"><M n="speed" c="text-base" /></span>
+              <span className="text-sm text-ink-primary">WIP limit on board</span>
+              <input type="number" min={0} value={f.wip_limit ?? ""} onChange={(e) => set("wip_limit", e.target.value ? Number(e.target.value) : null)} placeholder="No limit" aria-label="WIP limit"
+                className="ml-auto glass-input w-20 py-1.5 px-2 text-xs text-right rounded-lg" />
             </div>
             {rt === "estimate" && <>
               {switchRow("shows_accept", "verified", "Let the customer accept or decline", "Shows Accept / Decline on their estimate page")}

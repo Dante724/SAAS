@@ -386,7 +386,7 @@ export default function SettingsHub() {
           <button onClick={() => { setSec("overview"); setQ(""); }} className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2.5 mb-2 ${sec === "overview" && !q ? "bg-blue-50/80 text-primary" : "text-ink-secondary hover:bg-slate-100"}`}><M n="grid_view" c="text-base" />Overview</button>
           {q.trim() ? (() => {
             const hits = searchSections(q).filter((n) => NAV.includes(n));
-            if (!hits.length) return <div className="text-xs text-ink-tertiary px-2.5 py-3">No settings match “{q}”.</div>;
+            if (!hits.length) return <div className="text-xs text-ink-tertiary px-2.5 py-3">No settings match "{q}".</div>;
             return hits.map((n) => (
               <button key={n.id} onClick={() => { setSec(n.id); setQ(""); }} disabled={!!lockOf(n.id)} title={lockOf(n.id) || undefined} className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2.5 mb-0.5 text-ink-secondary hover:bg-slate-100 ${lockCls}`}><M n={n.icon} c="text-base" />{n.label}<span className="ml-auto text-[11px] text-ink-tertiary font-medium">{CATS.find((c) => c.id === SEC_CAT[n.id])?.label}</span>{lockOf(n.id) && <M n="lock" c="text-sm text-ink-tertiary" />}</button>
             ));
@@ -1470,6 +1470,7 @@ function EmployeeEditorDrawer({ emp, roles, onClose, onSaved }: { emp: any | nul
       wage_type: f.wage_type || "fixed", wage_value: Number(f.wage_value) || 0,
       hourly_basis: f.hourly_basis === "attendance" ? "attendance" : "labour",
       track_job_hours: f.track_job_hours !== false, track_attendance: f.track_attendance !== false,
+      skills: f.skills || [],
     };
     const reactivating = !isNew && emp?.active === false && f.active !== false;
     const seat = (isNew || reactivating) ? extraSeatPrompt(me) : null;
@@ -1535,6 +1536,20 @@ function EmployeeEditorDrawer({ emp, roles, onClose, onSaved }: { emp: any | nul
               <div><label className={lblc}>Hired date</label><DateField mode="date" value={(f.hired_at || "").slice(0, 10)} onChange={(v) => set("hired_at", v)} /></div>
             </div>
             <div><label className={lblc}>Note</label><textarea value={f.note || ""} onChange={(e) => set("note", e.target.value)} rows={2} className={fld} /></div>
+            <div>
+              <label className={lblc}>Skills</label>
+              <div className="flex flex-wrap gap-1.5 mb-1.5">
+                {(f.skills || []).map((s: string) => (
+                  <span key={s} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 border border-slate-200 text-xs font-medium text-ink-secondary">
+                    {s}
+                    <button type="button" onClick={() => set("skills", (f.skills || []).filter((x: string) => x !== s))} className="text-ink-tertiary hover:text-ink-primary"><M n="close" c="text-[14px]" /></button>
+                  </span>
+                ))}
+              </div>
+              <input placeholder="Type a skill and press Enter" className={fld}
+                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); const v = (e.target as HTMLInputElement).value.trim().toLowerCase(); if (v && !(f.skills || []).includes(v)) { set("skills", [...(f.skills || []), v]); (e.target as HTMLInputElement).value = ""; } } }} />
+              <div className="text-[10px] text-ink-tertiary mt-1">Used for smart assignment matching</div>
+            </div>
           </div>
           )}
 
@@ -2593,6 +2608,39 @@ function CloseRules({ type, onChanged, inline }: { type: any; onChanged?: () => 
   );
 }
 
+function RequiredSkillsInline({ type, onChanged }: { type: any; onChanged?: () => void }) {
+  const [skills, setSkills] = useState<string[]>(type.required_skills || []);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { setSkills(type.required_skills || []); }, [type.id, type.required_skills]);
+  async function save(next: string[]) {
+    setSkills(next); setBusy(true);
+    try {
+      await api.put(`/forms/types/${type.id}`, {
+        name: type.name, color: type.color || "#4f8ef7", initial_status: type.initial_status || "new",
+        default_asset_type: type.default_asset_type || "Device", is_default: !!type.is_default,
+        sched_default_duration: type.sched_default_duration ?? 60, sched_required: !!type.sched_required,
+        requires_signature: !!type.requires_signature, requires_checklist: !!type.requires_checklist,
+        required_skills: next,
+      });
+      onChanged?.();
+    } catch { setSkills(skills); }
+    finally { setBusy(false); }
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 mt-1">
+      <span className="text-[11px] font-semibold text-ink-tertiary mr-1">Required skills</span>
+      {skills.map((s) => (
+        <span key={s} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 border border-slate-200 text-[11px] font-medium text-ink-secondary">
+          {s}
+          <button type="button" disabled={busy} onClick={() => save(skills.filter((x) => x !== s))} className="text-ink-tertiary hover:text-ink-primary"><M n="close" c="text-[12px]" /></button>
+        </span>
+      ))}
+      <input placeholder="+ add skill" disabled={busy} className="w-24 text-[11px] bg-transparent outline-none text-ink-secondary placeholder:text-ink-tertiary"
+        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); const v = (e.target as HTMLInputElement).value.trim().toLowerCase(); if (v && !skills.includes(v)) { save([...skills, v]); (e.target as HTMLInputElement).value = ""; } } }} />
+    </div>
+  );
+}
+
 // Forms & fields (owner's pick "A"): five fixed tabs, one per thing a shop fills in. Work orders and
 // estimates share one form (an estimate is a work order that isn't approved yet). Under that tab, one
 // "Job type" box picks the custom job type (Repair, Warranty claim …) with its start status, closing
@@ -2677,6 +2725,7 @@ function FormsDesigner({ types, onAddType, onEditType, onDeleteType, onAdvanced,
             </div>
           </div>
           <CloseRules inline type={type} onChanged={onChanged} />
+          <RequiredSkillsInline type={type} onChanged={onChanged} />
         </div>) : (
           <div className="flex items-center gap-3 h-full">
             <span className="w-9 h-9 rounded-xl grid place-items-center bg-slate-50 border border-slate-200/80 text-ink-tertiary"><M n={g.icon} c="text-base" /></span>
