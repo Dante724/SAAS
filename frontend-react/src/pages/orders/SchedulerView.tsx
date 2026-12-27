@@ -91,7 +91,7 @@ export default function SchedulerView({ allOrders, PILL, norm, stOf, onRefetch, 
         <button aria-label="Next" onClick={() => step(1)} className="w-8 h-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 flex items-center justify-center text-ink-secondary"><M n="chevron_right" c="text-base" /></button>
         <span className="text-sm font-bold text-ink-primary ml-1">{label}</span>
         {sched === null && <span className="text-xs text-ink-tertiary ml-2">Loading...</span>}
-        <span className="ml-auto text-[11px] text-ink-tertiary">{list.length} scheduled</span>
+        <span className="ml-auto text-[11px] font-semibold text-ink-tertiary">{list.length} scheduled</span>
       </div>
 
       {/* DAY */}
@@ -121,11 +121,13 @@ export default function SchedulerView({ allOrders, PILL, norm, stOf, onRefetch, 
         <div className="grid grid-cols-7 gap-2">
           {weekDays.map((d) => {
             const items = dayItems(d); const isToday = d.getTime() === today.getTime();
+            const isPast = d.getTime() < today.getTime();
             return (
-              <div key={d.toISOString()} className={`rounded-2xl border flex flex-col min-h-[200px] max-h-[calc(100vh-340px)] ${isToday ? "border-primary/40 bg-primary/5" : "border-slate-200/70 bg-slate-50/60"}`}>
+              <div key={d.toISOString()} className={`rounded-2xl border flex flex-col min-h-[200px] max-h-[calc(100vh-340px)] ${isToday ? "border-primary/40 bg-primary/5 ring-1 ring-primary/20" : isPast ? "border-slate-200/50 bg-slate-50/40" : "border-slate-200/70 bg-slate-50/60"}`}>
                 <div className={`px-2.5 py-2 border-b text-center ${isToday ? "border-primary/30" : "border-slate-200/70"}`}>
-                  <div className="text-[11px] font-bold text-ink-tertiary">{d.toLocaleDateString([], { weekday: "short" })}</div>
-                  <div className={`text-sm font-bold ${isToday ? "text-primary" : "text-ink-primary"}`}>{d.getDate()}</div>
+                  <div className={`text-[11px] font-bold ${isPast && !isToday ? "text-ink-tertiary/60" : "text-ink-tertiary"}`}>{d.toLocaleDateString([], { weekday: "short" })}</div>
+                  <div className={`text-sm font-bold ${isToday ? "text-primary" : isPast ? "text-ink-tertiary" : "text-ink-primary"}`}>{d.getDate()}</div>
+                  {items.length > 0 && <div className={`text-[10px] font-semibold mt-0.5 ${isToday ? "text-primary/70" : "text-ink-tertiary"}`}>{items.length} job{items.length !== 1 ? "s" : ""}</div>}
                 </div>
                 <div className="p-1.5 space-y-1.5 overflow-y-auto flex-1">
                   {items.length === 0 && (
@@ -134,6 +136,11 @@ export default function SchedulerView({ allOrders, PILL, norm, stOf, onRefetch, 
                     </button>
                   )}
                   {items.map((o) => Card(o))}
+                  {items.length > 0 && (
+                    <button onClick={() => handleEmptyClick(d)} className="w-full text-[11px] text-ink-tertiary py-1.5 text-center rounded-lg border border-dashed border-transparent hover:border-primary/30 hover:text-primary transition-colors flex items-center justify-center gap-0.5 opacity-0 hover:opacity-100">
+                      <M n="add" c="text-xs" />
+                    </button>
+                  )}
                 </div>
               </div>
             );

@@ -26,12 +26,40 @@ export default function BoardView({ statuses, rows, boardCounts, pill, PILL, nor
   });
   const [gearOpen, setGearOpen] = useState(false);
   const [slideOrder, setSlideOrder] = useState<Order | null>(null);
+  const [statusMenu, setStatusMenu] = useState<{ orderId: string; rect: DOMRect } | null>(null);
 
   useEffect(() => {
     try { localStorage.setItem(GROUP_KEY, groupBy); } catch {}
   }, [groupBy]);
 
   const countFor = (key: string) => Object.entries(boardCounts).reduce((n, [k, v]) => n + (norm(k) === key ? v : 0), 0);
+
+  const StatusDropdown = ({ orderId, currentStatus }: { orderId: string; currentStatus?: string }) => {
+    const current = norm(currentStatus);
+    return (
+      <div className="fixed inset-0 z-50" onClick={() => setStatusMenu(null)}>
+        <div className="absolute bg-white border border-slate-200 rounded-xl shadow-drawer py-1 w-44"
+          style={statusMenu ? { top: Math.min(statusMenu.rect.bottom + 4, window.innerHeight - 260), left: statusMenu.rect.left } : undefined}
+          onClick={(e) => e.stopPropagation()}>
+          <div className="text-[11px] font-bold text-ink-tertiary px-3 py-1.5">Change status</div>
+          {statuses.map((s) => {
+            const key = s.key || norm(s.name);
+            const isActive = key === current;
+            const [, dot] = PILL[key] || ["bg-slate-100 text-slate-700", "bg-slate-500"];
+            return (
+              <button key={s.id} disabled={isActive}
+                onClick={() => { onStatusChange(orderId, key); setStatusMenu(null); }}
+                className={`w-full text-left px-3 py-1.5 text-xs font-medium flex items-center gap-2 ${isActive ? "bg-slate-50 text-ink-tertiary cursor-default" : "hover:bg-slate-50 text-ink-primary"}`}>
+                <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${dot}`} />
+                {s.name}
+                {isActive && <M n="check" c="text-sm text-primary ml-auto" />}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
 
   const GearMenu = () => (
     <div className="flex items-center gap-2 mb-3">
@@ -85,7 +113,10 @@ export default function BoardView({ statuses, rows, boardCounts, pill, PILL, nor
                     className="bg-white rounded-xl border border-slate-200/80 shadow-clay-sm p-3 cursor-pointer hover:border-primary/40 transition-colors">
                     <div className="flex items-center justify-between mb-1">
                       <span className="font-mono font-bold text-primary text-xs">{o.order_number || o.id}</span>
-                      {pill(o.status, statuses.find((s) => norm(s.key || s.name) === norm(o.status)))}
+                      <button onClick={(e) => { e.stopPropagation(); setStatusMenu({ orderId: o.id, rect: (e.currentTarget as HTMLElement).getBoundingClientRect() }); }}
+                        className="hover:ring-2 hover:ring-primary/20 rounded-full transition-shadow">
+                        {pill(o.status, statuses.find((s) => norm(s.key || s.name) === norm(o.status)))}
+                      </button>
                     </div>
                     <div className="text-xs font-bold text-ink-primary truncate">{o.client?.name || "Walk-in"}</div>
                     <div className="text-[11px] text-ink-secondary truncate">{deviceName(o.device)}</div>
@@ -99,6 +130,7 @@ export default function BoardView({ statuses, rows, boardCounts, pill, PILL, nor
             </div>
           ))}
         </div>
+        {statusMenu && <StatusDropdown orderId={statusMenu.orderId} currentStatus={rows.find((o) => o.id === statusMenu.orderId)?.status} />}
         {slideOrder && <WODrawer order={slideOrder} onClose={() => setSlideOrder(null)} onChanged={onRefetch} />}
       </>
     );
@@ -130,7 +162,10 @@ export default function BoardView({ statuses, rows, boardCounts, pill, PILL, nor
                     className={`bg-white rounded-xl border border-slate-200/80 shadow-clay-sm p-3 cursor-grab active:cursor-grabbing hover:border-primary/40 transition-colors ${drag === o.id ? "opacity-50" : ""}`}>
                     <div className="flex items-center justify-between mb-1">
                       <span className="font-mono font-bold text-primary text-xs">{o.order_number || o.id}</span>
-                      <span className="text-[11px] text-ink-tertiary">{o.scheduled_for ? new Date(o.scheduled_for).toLocaleDateString() : ""}</span>
+                      <button onClick={(e) => { e.stopPropagation(); e.preventDefault(); setStatusMenu({ orderId: o.id, rect: (e.currentTarget as HTMLElement).getBoundingClientRect() }); }}
+                        className="hover:ring-2 hover:ring-primary/20 rounded-full transition-shadow">
+                        {pill(o.status, statuses.find((st) => norm(st.key || st.name) === norm(o.status)))}
+                      </button>
                     </div>
                     <div className="text-xs font-bold text-ink-primary truncate">{o.client?.name || "Walk-in"}</div>
                     <div className="text-[11px] text-ink-secondary truncate">{deviceName(o.device)}</div>
@@ -146,6 +181,7 @@ export default function BoardView({ statuses, rows, boardCounts, pill, PILL, nor
           );
         })}
       </div>
+      {statusMenu && <StatusDropdown orderId={statusMenu.orderId} currentStatus={rows.find((o) => o.id === statusMenu.orderId)?.status} />}
       {slideOrder && <WODrawer order={slideOrder} onClose={() => setSlideOrder(null)} onChanged={onRefetch} />}
     </>
   );
