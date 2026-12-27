@@ -10,12 +10,14 @@ export type ColumnDef<T> = {
   minWidth?: number;
   resizable?: boolean;
   draggable?: boolean;
+  cellClassName?: string;
   render: (row: T) => React.ReactNode;
 };
 
 type StoredPrefs = {
   widths?: Record<string, number>;
   order?: string[];
+  hidden?: string[];
 };
 
 const DEFAULT_WIDTH = 150;
@@ -39,32 +41,41 @@ export function useColumnPrefs<T>(tableId: string, defaultColumns: ColumnDef<T>[
     return { ...defaultWidths, ...cached.widths };
   });
 
+  const draggableKeys = useMemo(
+    () => new Set(defaultColumns.filter((c) => c.draggable !== false).map((c) => c.key)),
+    [defaultColumns],
+  );
+
   const [order, setOrder] = useState<string[]>(() => {
     const cached = cachedPref<StoredPrefs>(prefKey, {});
     if (cached.order?.length) {
-      const known = new Set(defaultColumns.map((c) => c.key));
-      const saved = cached.order.filter((k) => known.has(k));
-      const missing = defaultOrder.filter((k) => !saved.includes(k));
+      const saved = cached.order.filter((k) => draggableKeys.has(k));
+      const missing = defaultOrder.filter((k) => draggableKeys.has(k) && !saved.includes(k));
       return [...saved, ...missing];
     }
-    return defaultOrder;
+    return defaultOrder.filter((k) => draggableKeys.has(k));
+  });
+
+  const [hidden, setHidden] = useState<Set<string>>(() => {
+    const cached = cachedPref<StoredPrefs>(prefKey, {});
+    return new Set(cached.hidden ?? []);
   });
 
   useEffect(() => {
     loadPref<StoredPrefs>(prefKey, {}).then((server) => {
       if (server.widths) setWidths((prev) => ({ ...defaultWidths, ...server.widths, ...prev }));
       if (server.order?.length) {
-        const known = new Set(defaultColumns.map((c) => c.key));
-        const saved = server.order.filter((k) => known.has(k));
-        const missing = defaultOrder.filter((k) => !saved.includes(k));
+        const saved = server.order.filter((k) => draggableKeys.has(k));
+        const missing = defaultOrder.filter((k) => draggableKeys.has(k) && !saved.includes(k));
         setOrder([...saved, ...missing]);
       }
+      if (server.hidden?.length) setHidden(new Set(server.hidden));
     });
   }, [prefKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const saveTimer = useRef<ReturnType<typeof setTimeout>>();
-  const latestPrefs = useRef<StoredPrefs>({ widths, order });
-  latestPrefs.current = { widths, order };
+  const latestPrefs = useRef<StoredPrefs>({ widths, order, hidden: [...hidden] });
+  latestPrefs.current = { widths, order, hidden: [...hidden] };
 
   const persist = useCallback(() => {
     clearTimeout(saveTimer.current);
@@ -82,6 +93,9 @@ export function useColumnPrefs<T>(tableId: string, defaultColumns: ColumnDef<T>[
   }, [defaultColumns, persist]);
 
   const onReorder = useCallback((fromKey: string, toKey: string) => {
+    const fromCol = defaultColumns.find((c) => c.key === fromKey);
+    const toCol = defaultColumns.find((c) => c.key === toKey);
+    if (fromCol?.draggable === false || toCol?.draggable === false) return;
     setOrder((prev) => {
       const next = prev.filter((k) => k !== fromKey);
       const toIdx = next.indexOf(toKey);
@@ -90,20 +104,47 @@ export function useColumnPrefs<T>(tableId: string, defaultColumns: ColumnDef<T>[
       return next;
     });
     persist();
+  }, [defaultColumns, persist]);
+
+  const toggleColumn = useCallback((key: string) => {
+    setHidden((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+    persist();
   }, [persist]);
 
   const resetToDefaults = useCallback(() => {
     setWidths(defaultWidths);
-    setOrder(defaultOrder);
-    savePref(prefKey, { widths: defaultWidths, order: defaultOrder });
-  }, [defaultWidths, defaultOrder, prefKey]);
+    const draggableOrder = defaultOrder.filter((k) => draggableKeys.has(k));
+    setOrder(draggableOrder);
+    setHidden(new Set());
+    savePref(prefKey, { widths: defaultWidths, order: draggableOrder, hidden: [] });
+  }, [defaultWidths, defaultOrder, draggableKeys, prefKey]);
 
-  const columns = useMemo(() => {
+  const allColumns = useMemo(() => {
     const colMap = new Map(defaultColumns.map((c) => [c.key, c]));
-    return order.map((k) => colMap.get(k)).filter(Boolean) as ColumnDef<T>[];
+    const draggable = order.map((k) => colMap.get(k)).filter(Boolean) as ColumnDef<T>[];
+    const result: ColumnDef<T>[] = [];
+    let di = 0;
+    for (const c of defaultColumns) {
+      if (c.draggable === false) {
+        result.push(c);
+      } else if (di < draggable.length) {
+        result.push(draggable[di++]);
+      }
+    }
+    return result;
   }, [order, defaultColumns]);
+
+  const columns = useMemo(
+    () => allColumns.filter((c) => !hidden.has(c.key)),
+    [allColumns, hidden],
+  );
 
   const columnWidths = widths;
 
-  return { columns, columnWidths, onResize, onReorder, resetToDefaults };
+  return { columns, allColumns, columnWidths, hidden, onResize, onReorder, toggleColumn, resetToDefaults };
 }
