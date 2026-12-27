@@ -3,7 +3,7 @@
 // was built in the browser, skipping the export right and the owner alert). Without the right the
 // button is greyed with the reason (owner rule: grey, don't hide).
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import type { ReactNode } from "react";
@@ -51,6 +51,15 @@ async function selectAll() {
 }
 
 describe("Contacts › bulk actions", () => {
+  it("right-click on a selected row offers the same actions, without what the role can't do", async () => {
+    perms.deny = new Set(["can_delete_clients"]);
+    await selectAll();
+    fireEvent.contextMenu(screen.getAllByText("Ada").at(-1)!.closest("tr")!);
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).getAllByRole("button").map((b) => b.textContent)).toEqual(["Print", "Export", "Clear selection"]);
+    await userEvent.click(within(menu).getByRole("button", { name: "Clear selection" }));
+    expect(screen.queryByText("3 selected")).toBeNull();
+  });
   it("bulk delete is a single request", async () => {
     const bar = await selectAll();
     await userEvent.click(within(bar).getByRole("button", { name: /Delete/ }));

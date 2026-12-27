@@ -475,28 +475,6 @@ async def update_employee(
     return {"ok": True}
 
 
-class SkillsIn(BaseModel):
-    skills: list[str] = []
-
-
-@router.patch("/staff/me/skills")
-async def update_own_skills(
-    data: SkillsIn,
-    db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
-):
-    if not isinstance(data.skills, list) or len(data.skills) > 50:
-        raise HTTPException(400, "skills must be a list of up to 50 strings")
-    current.skills = list(dict.fromkeys(
-        s.strip().lower()[:60] for s in data.skills if isinstance(s, str) and s.strip()
-    ))
-    await audit.record(db, org_id=current.org_id, actor_id=current.id, action="employee.skills_self_update",
-                       entity_type="employee", entity_id=current.id,
-                       diff={"skills": current.skills})
-    await db.commit()
-    return {"skills": current.skills}
-
-
 @router.post("/employees/{emp_id}/password")
 async def reset_password(
     emp_id: str, data: PasswordReset,

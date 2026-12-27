@@ -36,9 +36,10 @@ export function useColumnPrefs<T>(tableId: string, defaultColumns: ColumnDef<T>[
 
   const defaultOrder = useMemo(() => defaultColumns.map((c) => c.key), [defaultColumns]);
 
+  // Only the widths the person changed; every other column follows its default.
   const [widths, setWidths] = useState<Record<string, number>>(() => {
     const cached = cachedPref<StoredPrefs>(prefKey, {});
-    return { ...defaultWidths, ...cached.widths };
+    return { ...cached.widths };
   });
 
   const draggableKeys = useMemo(
@@ -63,7 +64,7 @@ export function useColumnPrefs<T>(tableId: string, defaultColumns: ColumnDef<T>[
 
   useEffect(() => {
     loadPref<StoredPrefs>(prefKey, {}).then((server) => {
-      if (server.widths) setWidths((prev) => ({ ...defaultWidths, ...server.widths, ...prev }));
+      if (server.widths) setWidths(server.widths);
       if (server.order?.length) {
         const saved = server.order.filter((k) => draggableKeys.has(k));
         const missing = defaultOrder.filter((k) => draggableKeys.has(k) && !saved.includes(k));
@@ -116,17 +117,25 @@ export function useColumnPrefs<T>(tableId: string, defaultColumns: ColumnDef<T>[
     persist();
   }, [persist]);
 
+  // A saved view brings its own set of hidden columns.
+  const setHiddenColumns = useCallback((keys: string[]) => { setHidden(new Set(keys)); persist(); }, [persist]);
+
   const resetToDefaults = useCallback(() => {
-    setWidths(defaultWidths);
+    setWidths({});
     const draggableOrder = defaultOrder.filter((k) => draggableKeys.has(k));
     setOrder(draggableOrder);
     setHidden(new Set());
-    savePref(prefKey, { widths: defaultWidths, order: draggableOrder, hidden: [] });
-  }, [defaultWidths, defaultOrder, draggableKeys, prefKey]);
+    savePref(prefKey, { widths: {}, order: draggableOrder, hidden: [] });
+  }, [defaultOrder, draggableKeys, prefKey]);
 
   const allColumns = useMemo(() => {
     const colMap = new Map(defaultColumns.map((c) => [c.key, c]));
-    const draggable = order.map((k) => colMap.get(k)).filter(Boolean) as ColumnDef<T>[];
+    // A column can appear after the order was read (E-invoice waits for the shop's region):
+    // put it after the column it follows by default.
+    const keys = [...order];
+    const movable = defaultColumns.filter((c) => c.draggable !== false).map((c) => c.key);
+    movable.forEach((k, i) => { if (!keys.includes(k)) keys.splice(i ? keys.indexOf(movable[i - 1]) + 1 : 0, 0, k); });
+    const draggable = keys.map((k) => colMap.get(k)).filter(Boolean) as ColumnDef<T>[];
     const result: ColumnDef<T>[] = [];
     let di = 0;
     for (const c of defaultColumns) {
@@ -144,7 +153,7 @@ export function useColumnPrefs<T>(tableId: string, defaultColumns: ColumnDef<T>[
     [allColumns, hidden],
   );
 
-  const columnWidths = widths;
+  const columnWidths = useMemo(() => ({ ...defaultWidths, ...widths }), [defaultWidths, widths]);
 
-  return { columns, allColumns, columnWidths, hidden, onResize, onReorder, toggleColumn, resetToDefaults };
+  return { columns, allColumns, columnWidths, hidden, onResize, onReorder, toggleColumn, setHiddenColumns, resetToDefaults };
 }

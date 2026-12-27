@@ -26,6 +26,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     if (url.includes("/orders?")) return reply({ items: rows, total: 2, status_counts: { new: 2 }, assignees: [], open_jobs: 2 });
     if (url.includes("/statuses")) return reply({ items: [{ id: "s1", key: "new", name: "New" }] });
+    if (url.includes("/bulk/preview")) return reply({ will_change: 0, total: 2, skipped: [], skipped_by_reason: [], summary: "", messages: { customers: 0, by_channel: {}, text: "" }, undoable: true, needs_confirm_count: false });
     if (url.includes("/filters/saved")) return reply({ items: [] });
     return reply({ items: {} });
   }));
@@ -75,5 +76,31 @@ describe("WorkOrdersHub bulk bar rights", () => {
     render(<MemoryRouter><WorkOrdersHub /></MemoryRouter>);
     await u.click(await screen.findByRole("checkbox", { name: "Select WO-00001" }));
     for (const name of [/Assign/, /Priority/, /^Invoice$/, /Archive/]) expect(within(bar()).getByRole("button", { name })).toBeEnabled();
+  });
+});
+
+// Changing many jobs always goes through the preview, wherever it starts (P2-04): it shows what will
+// change and which customers get a message, and leaves an Undo.
+describe("WorkOrdersHub bulk shortcuts in the table", () => {
+  it("asks first when a selected row's status is clicked", async () => {
+    const u = userEvent.setup();
+    render(<MemoryRouter><WorkOrdersHub /></MemoryRouter>);
+    await u.click(await screen.findByRole("checkbox", { name: "Select all work orders" }));
+    await u.click(screen.getAllByTitle("Set all 2 selected to New")[0]);
+    expect(await screen.findByRole("dialog", { name: /Set status to New/ })).toBeTruthy();
+    expect((fetch as any).mock.calls.some(([url]: [string]) => url.endsWith("/orders/bulk"))).toBe(false);
+  });
+
+  it("leaves out of the right-click menu what the role can't do", async () => {
+    perms.deny = new Set(["can_assign_staff", "can_delete_orders"]);
+    const u = userEvent.setup();
+    render(<MemoryRouter><WorkOrdersHub /></MemoryRouter>);
+    await u.click(await screen.findByRole("checkbox", { name: "Select WO-00001" }));
+    await u.pointer({ keys: "[MouseRight]", target: screen.getByRole("checkbox", { name: "Select WO-00001" }) });
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).getByRole("button", { name: "Change status" })).toBeTruthy();
+    expect(within(menu).getByRole("button", { name: "Print receipts" })).toBeTruthy();
+    expect(within(menu).queryByRole("button", { name: "Assign" })).toBeNull();
+    expect(within(menu).queryByRole("button", { name: "Archive" })).toBeNull();
   });
 });

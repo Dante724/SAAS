@@ -300,21 +300,14 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
                 <div className="space-y-1.5"><label className={lbl}>Scheduled for{star("scheduled_for")}</label>
                   <DateField mode="datetime" value={scheduled} onChange={setScheduled} />
                 </div>
-                <div className="space-y-1.5"><label className={lbl}>Duration</label>
+                <div className="space-y-1.5" role="group" aria-label="Duration"><span className={lbl}>Duration</span>
                   <div className="flex items-center gap-2">
-                    <div className="flex items-center gap-1">
-                      <input type="number" min={0} max={8} value={Math.floor(duration / 60)} onChange={(e) => setDuration(Math.max(15, Number(e.target.value) * 60 + (duration % 60)))} className={`${inp} w-16 text-center`} />
-                      <span className="text-xs text-ink-tertiary font-medium">h</span>
-                    </div>
-                    <div className="flex items-center gap-1">
-                      <select value={duration % 60} onChange={(e) => setDuration(Math.max(15, Math.floor(duration / 60) * 60 + Number(e.target.value)))} className={`${inp} w-20 text-center appearance-none`}>
-                        <option value={0}>00</option>
-                        <option value={15}>15</option>
-                        <option value={30}>30</option>
-                        <option value={45}>45</option>
-                      </select>
-                      <span className="text-xs text-ink-tertiary font-medium">min</span>
-                    </div>
+                    <div className="w-16"><input type="number" min={0} max={8} aria-label="Hours" value={Math.floor(duration / 60)} onChange={(e) => setDuration(Math.max(15, Number(e.target.value) * 60 + (duration % 60)))} className={inp} /></div>
+                    <span className="text-xs text-ink-tertiary font-medium">h</span>
+                    <div className="w-20"><TeklySelect aria-label="Minutes" value={duration % 60} onChange={(e) => setDuration(Math.max(15, Math.floor(duration / 60) * 60 + Number(e.target.value)))} className={inp}>
+                      <option value={0}>00</option><option value={15}>15</option><option value={30}>30</option><option value={45}>45</option>
+                    </TeklySelect></div>
+                    <span className="text-xs text-ink-tertiary font-medium">min</span>
                   </div>
                 </div>
               </div>
