@@ -2,7 +2,7 @@
 // slide-in nav drawer. jsdom has no layout, so the width itself is checked by
 // e2e/responsive.spec.ts; this covers the drawer's behaviour and the class contract.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router-dom";
 
@@ -93,7 +93,7 @@ describe("Shell — scan box", () => {
   }
   it("opens a scanned bin on the Bins tab", async () => {
     await scan({ matched: true, type: "bin", id: "b1", route: "/inventory?tab=bins", label: "A" });
-    expect((await screen.findByTestId("where")).textContent).toBe("/inventory?tab=bins&open=b1");
+    await waitFor(() => expect(screen.getByTestId("where").textContent).toBe("/inventory?tab=bins&open=b1"));
   });
   it("says why a job can't be opened", async () => {
     await scan({ matched: false, message: "This job is outside your access" });
