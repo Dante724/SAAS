@@ -2,6 +2,7 @@ import { Fragment, useEffect, useState } from "react";
 import TeklySelect from "../../components/TeklySelect";
 import { loadFailed } from "../../lib/notice";
 import { M } from "../../components/Shell";
+import SelectionBar, { SelectionBarOverlay, pickingRowClass } from "../../components/SelectionBar";
 import SkeletonRows from "../../components/SkeletonRows";
 import BinScanField from "../../components/BinScanField";
 import LabelPrintDialog from "../../components/LabelPrintDialog";
@@ -83,7 +84,6 @@ export default function BinsPanel() {
       </div>
 
       <div className="flex items-center gap-2 flex-wrap">
-        <button onClick={() => setLabels(true)} disabled={sel.size === 0} className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-ink-secondary text-xs font-semibold hover:bg-slate-50 disabled:opacity-50 flex items-center gap-1"><M n="print" c="text-sm" />Print labels{sel.size ? ` (${sel.size})` : ""}</button>
         <div className="flex-1" />
         <div className="w-64"><BinScanField onBin={(b) => { setQ(""); setOpen(b.id); loadContents(b.id); document.getElementById(`bin-${b.id}`)?.scrollIntoView({ block: "center" }); }} /></div>
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search bins…" aria-label="Search bins" className="bg-white border border-slate-200 rounded-lg text-xs px-2.5 py-1.5 w-44" />
@@ -91,8 +91,11 @@ export default function BinsPanel() {
 
       <div className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden">
         <table className="w-full text-xs">
-          <thead><tr className={theadRowClass}>
-            <th className="py-2.5 pl-4 w-8"><input type="checkbox" aria-label="Select all bins" checked={allSel} onChange={() => setSel(allSel ? new Set() : new Set(shown.map((b) => b.id)))} /></th>
+          <thead><tr className={`${theadRowClass} ${sel.size ? pickingRowClass : ""}`}>
+            <th className="py-2.5 pl-4 w-8"><input type="checkbox" aria-label="Select all bins" checked={allSel} onChange={() => setSel(allSel ? new Set() : new Set(shown.map((b) => b.id)))} />
+              {sel.size > 0 && <SelectionBarOverlay><SelectionBar count={sel.size} onClear={() => setSel(new Set())} label="Selected bins">
+                <button onClick={() => setLabels(true)} className={buttonClass("secondary", "sm")}><M n="print" c="text-sm" />Print labels</button>
+              </SelectionBar></SelectionBarOverlay>}</th>
             <th className="text-left py-2.5 px-3">Bin</th><th className="text-left py-2.5 px-3">Label code</th><th className="text-left py-2.5 px-3">Location</th>
             <th className="text-left py-2.5 px-3">Zone / shelf</th><th className="text-right py-2.5 px-3">Holds</th><th className="py-2.5 px-3"></th></tr></thead>
           <tbody className="divide-y divide-slate-100">

@@ -10,7 +10,14 @@ export default function SelectionBar({ count, onClear, label, hint, children }: 
       <span className="text-ink-primary tabular-nums pr-1">{count} selected</span>
       {children}
       {hint && <span className="hidden xl:inline font-normal text-ink-tertiary pl-1">{hint}</span>}
-      <IconButton label="Clear selection" size="sm" onClick={onClear} className="ml-auto" icon={<M n="close" c="text-sm" />} />
+      <IconButton label="Clear selection" size="sm" onClick={onClear} className="xl:ml-auto" icon={<M n="close" c="text-sm" />} />
     </div>
   );
 }
+
+/** For a table that sizes its columns from its headings: the headings stay in place, unseen, and the bar lies
+    over them, so the columns keep their widths. Put it in the tick box heading of a row with pickingRowClass. */
+export function SelectionBarOverlay({ children }: { children: ReactNode }) {
+  return <div className="absolute inset-y-0 left-12 right-3 grid content-center">{children}</div>;
+}
+export const pickingRowClass = "relative [&>th+th]:invisible";
