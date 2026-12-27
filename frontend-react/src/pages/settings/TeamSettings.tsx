@@ -68,7 +68,7 @@ export function TeamPage({ team, roles, invites, rules, catalog, payLabel, onEdi
   const tabs: [Tab, string, number | undefined][] = [["people", "People", people.length], ["roles", "Roles", roles?.length],
     ...(showPay ? [["pay", "Commissions", rules?.length] as [Tab, string, number | undefined]] : []), ["signin", "Sign-in", undefined]];
   const primary = tab === "people" ? { label: "Invite someone", icon: "person_add", on: onInvite }
-    : tab === "roles" ? { label: "New role", icon: "add", on: onNewRole } : { label: "New rule", icon: "add", on: onNewRule };
+    : tab === "roles" ? { label: "Role", icon: "add", on: onNewRole } : { label: "Commission rule", icon: "add", on: onNewRule };
 
   return (
     <div className="space-y-4">

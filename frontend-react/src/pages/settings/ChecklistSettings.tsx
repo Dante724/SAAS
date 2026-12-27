@@ -123,7 +123,7 @@ export function ChecklistList({ templates, onOpen, onNew, onChanged, onFlash }: 
       <div>
         <h2 className="text-base font-semibold text-ink-primary">Checklists</h2>
         <p className="text-xs text-ink-tertiary">Steps your team works through on a job. Customers see the checks you choose on their tracking page.</p>
-        <button onClick={() => onNew()} className="mt-3 inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:opacity-90"><M n="add" c="text-sm" />New checklist</button>
+        <button aria-label="New checklist" onClick={() => onNew()} className="mt-3 inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:opacity-90"><M n="add" c="text-sm" />Checklist</button>
       </div>
 
       {templates == null && <div className="bg-white rounded-2xl border border-slate-200/90 p-5 text-xs text-ink-tertiary">Loading checklists…</div>}

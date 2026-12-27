@@ -39,7 +39,7 @@ export default function CreditNotesList() {
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
-        {can("can_create_credit_notes") && <button onClick={() => setCreating(true)} className={btnPrimary}><M n="add" c="text-sm" />New credit note</button>}
+        {can("can_create_credit_notes") && <button aria-label="New credit note" onClick={() => setCreating(true)} className={btnPrimary}><M n="add" c="text-sm" />Credit note</button>}
         <div className="flex gap-1 rounded-xl bg-slate-100 p-1" role="tablist" aria-label="Credit note status">
           {FILTERS.map((f) => <button key={f.key} role="tab" aria-selected={status === f.key} onClick={() => setStatus(f.key)}
             className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${status === f.key ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>{f.label}</button>)}

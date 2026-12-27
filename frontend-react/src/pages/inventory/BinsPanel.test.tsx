@@ -29,7 +29,7 @@ describe("Bins", () => {
   it("adds bins from a dialog, one after another", async () => {
     render(<BinsPanel />);
     await screen.findByText("A1");
-    await userEvent.click(screen.getByRole("button", { name: "Bin" }));
+    await userEvent.click(screen.getByRole("button", { name: "New bin" }));
     const dlg = screen.getByRole("dialog");
     await userEvent.type(within(dlg).getByRole("textbox", { name: "Bin name" }), "C1");
     await userEvent.type(within(dlg).getByRole("textbox", { name: "Zone" }), "C");
@@ -56,7 +56,7 @@ describe("Bins", () => {
     may.manage = false;
     render(<BinsPanel />);
     await screen.findByText("A1");
-    expect(screen.queryByRole("button", { name: "Bin" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "New bin" })).toBeNull();
     expect(screen.queryByRole("button", { name: /Actions for bin/ })).toBeNull();
   });
 

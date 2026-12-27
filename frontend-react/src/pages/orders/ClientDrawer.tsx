@@ -240,7 +240,7 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
                 {!infoHidden && <div><span className={LABEL}>Account balance</span>
                   <div className="text-xl font-semibold tabular-nums text-ink-primary">{money(balanceView(bal).amount)} <span className={`text-xs font-semibold ${balanceView(bal).className}`}>({balanceView(bal).label})</span></div></div>}
                 <div className="flex flex-wrap items-center gap-2">
-                  {can("can_create_tickets") && <button onClick={() => setNewWO("order")} className={GHOST}><M n="add" c="text-sm" />New work order</button>}
+                  {can("can_create_tickets") && <button aria-label="New work order" onClick={() => setNewWO("order")} className={GHOST}><M n="add" c="text-sm" />Work order</button>}
                   {can("can_create_estimates") && <button onClick={() => setNewWO("estimate")} className={GHOST}><M n="request_quote" c="text-sm" />New estimate</button>}
                   {can("can_view_client_info") && <button onClick={copyPortalLink} disabled={busy} title="The customer sees their jobs, estimates and invoices without signing in"
                     className={GHOST}><M n="link" c="text-sm" />Copy portal link</button>}

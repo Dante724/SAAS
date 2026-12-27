@@ -275,11 +275,11 @@ export default function ClientsHub() {
           <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm p-3.5 flex flex-wrap items-center justify-between gap-3">
             {tab === "clients"
               ? <div className="flex items-center gap-2">
-                  {can("can_create_clients") && <button onClick={() => setNewClient(true)} className={`${btnPrimary} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />New contact</button>}
+                  {can("can_create_clients") && <button aria-label="New contact" onClick={() => setNewClient(true)} className={`${btnPrimary} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />Contact</button>}
                   {can("can_create_clients") && <button onClick={() => setImporting("clients")} className={`${btnGhost} bg-white`}><M n="upload" c="text-sm" />Import</button>}
                 </div>
               : tab === "suppliers" ? <div className="flex items-center gap-2">
-                  <button onClick={() => setNewSupplier(true)} className={`${btnPrimary} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />New supplier</button>
+                  <button aria-label="New supplier" onClick={() => setNewSupplier(true)} className={`${btnPrimary} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />Supplier</button>
                   {can("can_manage_inventory") && <button onClick={() => setImporting("suppliers")} className={`${btnGhost} bg-white`}><M n="upload" c="text-sm" />Import</button>}
                 </div>
               : <a href="/catalog?tab=plans" className={`${btnGhost} bg-white`}><M n="workspace_premium" c="text-sm" />Manage plans</a>}
@@ -357,7 +357,7 @@ export default function ClientsHub() {
                   {tagId || dq ? <p className="text-ink-tertiary">{tagId ? "No contacts with this tag." : "No contacts found."}</p> : (
                     <div className="space-y-3">
                       <p className="text-ink-secondary">No contacts yet. Add one or import a CSV to start.</p>
-                      {can("can_create_clients") && <button onClick={() => setNewClient(true)} className={`${btnPrimary} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />New contact</button>}
+                      {can("can_create_clients") && <button aria-label="New contact" onClick={() => setNewClient(true)} className={`${btnPrimary} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />Contact</button>}
                     </div>
                   )}
                 </div>}
@@ -384,7 +384,7 @@ export default function ClientsHub() {
                 loading={!suppliers}
                 onRowClick={(s) => s.client_id ? setOpenClient(s.client_id) : setOpenSupplier(s)}
                 emptyState={<EmptyState icon={<M n="local_shipping" c="text-lg" />} title={q ? "No suppliers found." : "No suppliers yet."}
-                  action={q ? undefined : <button onClick={() => setNewSupplier(true)} className={`${btnPrimary} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />New supplier</button>} />}
+                  action={q ? undefined : <button aria-label="New supplier" onClick={() => setNewSupplier(true)} className={`${btnPrimary} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />Supplier</button>} />}
               />
               {suppliers && <TableCount total={sRows.length} noun="suppliers" />}
               {suppliers && sRows.length > 0 && <Pager total={sRows.length} page={Math.min(listPage, sPages)} pageSize={PAGE_SIZE} onPage={setListPage} noun="suppliers" />}

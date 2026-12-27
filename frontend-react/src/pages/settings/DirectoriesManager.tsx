@@ -52,7 +52,7 @@ export default function DirectoriesManager() {
       <div className="mb-5">
         <h2 className="text-base font-semibold text-ink-primary">Directories</h2>
         <p className="text-xs text-ink-tertiary">The lists your team picks from: where customers came from, why a job was cancelled, and any list a form field uses.</p>
-        <button onClick={newList} className={buttonClass("primary", "md", "mt-3")}><M n="add" c="text-sm" />New list</button>
+        <button aria-label="New list" onClick={newList} className={buttonClass("primary", "md", "mt-3")}><M n="add" c="text-sm" />List</button>
       </div>
       <div className="grid grid-cols-1 md:grid-cols-[240px_minmax(0,1fr)] gap-4 items-start">
         <nav aria-label="Lists" className="space-y-1.5">

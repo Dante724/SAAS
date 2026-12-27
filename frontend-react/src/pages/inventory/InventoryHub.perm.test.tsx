@@ -43,7 +43,7 @@ describe("Inventory → Stock without Manage inventory", () => {
     expect(await screen.findByText("No stock yet")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /New product/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Scan to stock/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /New stock posting/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Stock posting$/ })).not.toBeInTheDocument();
     expect(screen.queryByText(/Add your first product/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Actions/ }));
     expect(screen.getByRole("button", { name: /Products to order for jobs/ })).toBeInTheDocument();
@@ -62,7 +62,7 @@ describe("Inventory → Stock without Manage inventory", () => {
     expect(await screen.findByText("No stock yet")).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: /New product/ })).toHaveLength(2);
     expect(screen.getByRole("button", { name: /Scan to stock/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /New stock posting/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Stock posting$/ })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Purchase orders" }));
     expect(await screen.findByRole("button", { name: /New purchase order/ })).toBeInTheDocument();
   });

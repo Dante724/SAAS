@@ -84,7 +84,7 @@ export default function BinsPanel() {
       {err && !edit && <div role="alert" className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
 
       <div className="flex items-center gap-3 flex-wrap">
-        {canManage && <button onClick={() => openEdit(newBin())} className={buttonClass("primary", "md")}><M n="add" c="text-sm" />Bin</button>}
+        {canManage && <button aria-label="New bin" onClick={() => openEdit(newBin())} className={buttonClass("primary", "md")}><M n="add" c="text-sm" />Bin</button>}
         <div className="flex items-center gap-2 w-full sm:w-auto sm:ml-auto">
           <div className="relative flex-1 sm:flex-none sm:w-72"><M n="search" c="absolute left-3 top-1/2 -translate-y-1/2 text-ink-tertiary text-sm pointer-events-none" />
             <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && q.trim() && shown.length === 0) openScanned(q.trim()); }}
@@ -122,7 +122,7 @@ export default function BinsPanel() {
                   <td className="py-1.5 px-4 text-right whitespace-nowrap">
                     {canManage && <MoreMenu className="inline-block" label={`Actions for bin ${b.name}`} items={[
                       { label: "Edit", icon: "edit", onClick: () => openEdit({ ...b }) },
-                      { label: b.is_default ? "Remove as default" : "Make default", icon: "star", onClick: () => makeDefault(b) },
+                      { label: b.is_default ? "Remove as default" : "Make default", icon: "check_circle", onClick: () => makeDefault(b) },
                       { label: "Delete", icon: "delete", onClick: () => del(b), danger: true },
                     ]} />}
                   </td>

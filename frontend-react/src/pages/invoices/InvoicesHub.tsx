@@ -135,7 +135,7 @@ export default function InvoicesHub() {
           )}
           {view === "credit_notes" ? <CreditNotesList /> : <>
           {mayCreate && <div className="flex items-center gap-2">
-            {mayCreate && <button onClick={() => setNewInv(true)} className={btnPrimary}><M n="add" c="text-sm" />New invoice</button>}
+            {mayCreate && <button aria-label="New invoice" onClick={() => setNewInv(true)} className={btnPrimary}><M n="add" c="text-sm" />Invoice</button>}
           </div>}
           {invoices?.length === 0 && !ip.err ? (
             <div className="bg-white rounded-2xl border border-slate-200/90">
