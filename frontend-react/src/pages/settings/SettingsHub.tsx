@@ -2675,8 +2675,8 @@ function FormsDesigner({ types, onAddType, onEditType, onDeleteType, onAdvanced,
       <Tabs label="Forms" value={group} onChange={(id) => { setGroup(id); setOpen(""); }}
         tabs={FORM_GROUPS.map((x) => ({ id: x.id, label: x.label, icon: <M n={x.icon} c="text-sm" /> }))} />
 
-      {/* The box: same place and height on every tab. */}
-      <div className="relative rounded-2xl border border-slate-200/90 bg-white shadow-clay-sm px-4 py-3.5 h-[104px] max-md:h-auto max-md:min-h-[104px]">
+      {/* The box: same place on every tab, grows with content. */}
+      <div className="relative rounded-2xl border border-slate-200/90 bg-white shadow-clay-sm px-4 py-3.5 min-h-[104px]">
         {open && <div className="fixed inset-0 z-30" aria-hidden="true" onClick={() => setOpen("")} />}
         {isOrder && type ? (<div className="space-y-3">
           <div className="flex flex-wrap items-center gap-3">
