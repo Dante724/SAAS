@@ -327,7 +327,7 @@ export default function WorkOrdersHub() {
         <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card p-4 space-y-3.5">
           <div className="flex flex-wrap items-center gap-2">
             <Gate perm="can_create_tickets"><button onClick={() => setCreate("order")} className="h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold shadow-clay-sm hover:brightness-110 flex items-center gap-1.5 whitespace-nowrap transition-all"><M n="add" c="text-sm" />Order</button></Gate>
-            <Gate perm="can_create_estimates"><button onClick={() => setCreate("estimate")} className={toolBtn}><M n="request_quote" c="text-sm" />New estimate</button></Gate>
+            <Gate perm="can_create_estimates"><button onClick={() => setCreate("estimate")} className={toolBtn}><M n="add" c="text-sm" />Estimate</button></Gate>
             <button data-wo-menu="views" aria-expanded={menu === "views"} aria-label="Saved views" title="Saved views" onClick={() => toggleMenu("views")} className={toolBtn}><M n="bookmark" c="text-sm" /><span className="hidden 2xl:inline">Saved views</span></button>
             <button onClick={openArchived} aria-label="Archived" title="Archived" className={toolBtn}><M n="inventory" c="text-sm" /><span className="hidden 2xl:inline">Archived</span></button>
             <div className="h-9 flex items-center bg-slate-100 p-0.5 rounded-xl border border-slate-200/70 text-xs flex-shrink-0" role="group" aria-label="View">
