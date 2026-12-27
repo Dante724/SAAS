@@ -29,6 +29,7 @@ import FloatingMenu from "../../components/FloatingMenu";
 import PrintMenu from "./PrintMenu";
 import { autoPrintIfClosed } from "../../lib/autoPrint";
 import { Order, deviceName, money } from "./types";
+import SuggestedTechs from "./SuggestedTechs";
 import { Avatar, dueText, friendlyDate } from "./look";
 import { api, idempotencyKey, openAuthedDoc } from "../../api/client";
 import { dataUrlMime, fileForUpload } from "../../lib/media";
@@ -211,11 +212,6 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   useEffect(() => { api.get<any>("/staff/employees").then((r) => setEmps(r.items || r || [])).catch(loadFailed("the staff list")); }, []);
   const [woTypes, setWoTypes] = useState<WOTypeRef[] | null>(null);
   useEffect(() => { api.get<any>("/forms/types").then((r) => setWoTypes(r.items || [])).catch((e) => { setWoTypes([]); loadFailed("job types")(e); }); }, []);
-  type Suggestion = { employee_id: string; name: string; score: number; reasons: string[] };
-  const [ranked, setSuggestions] = useState<Suggestion[]>([]);
-  // Only people the shop lists as technicians can be picked.
-  const suggestions = ranked.filter((s) => emps.some((e) => e.id === s.employee_id && e.in_assignees !== false)).slice(0, 3);
-  useEffect(() => { api.get<any>(`/orders/${order.id}/assignment-suggestions`).then((r) => setSuggestions(r.suggestions || [])).catch(() => setSuggestions([])); }, [order.id]);
 
   // B11: a status that needs something first (a comment, or payment) asks for it right here,
   // under the header, instead of failing with a message the drawer gave no way to fix.
@@ -809,19 +805,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                   </>) : (<>
                   <Ro label="Manager"><SelEmp label="Manager" value={d.manager?.id || ""} emps={emps.filter((e) => e.in_managers !== false || e.id === d.manager?.id)} onChange={(id) => reassign("manager_id", id)} /></Ro>
                   <Ro label="Technician"><SelEmp label="Technician" value={d.assigned_to?.id || ""} emps={emps.filter((e) => e.in_assignees !== false || e.id === d.assigned_to?.id)} onChange={(id) => reassign("assigned_to_id", id)} /></Ro>
-                  {can("can_assign_staff") && !d.assigned_to?.id && suggestions.length > 0 && (
-                    <div className="col-span-full -mt-2">
-                      <div className="text-xs font-semibold text-ink-tertiary mb-1">Suggested technicians</div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {suggestions.map((s) => (
-                          <button key={s.employee_id} type="button" onClick={() => reassign("assigned_to_id", s.employee_id)} title={s.reasons.join(", ")}
-                            className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-ink-secondary hover:border-primary/40 hover:text-primary transition-colors">
-                            <Avatar personId={s.employee_id} name={s.name} size={20} />{s.name}<span className="font-medium text-ink-tertiary tabular-nums">{s.score}% match</span>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
+                  {can("can_assign_staff") && !d.assigned_to?.id && <SuggestedTechs orderId={d.id} emps={emps} onPick={(id) => reassign("assigned_to_id", id)} />}
                   <SourceField entity="order" id={d.id} value={(d as any).marketing} onSaved={(m) => setD({ ...d, marketing: m } as Detail)} />
                   </>)}
                   <Ro label="Time on this job">

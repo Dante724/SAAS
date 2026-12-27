@@ -270,18 +270,18 @@ export default function WorkOrdersHub() {
   const colDefs: ColumnDef<Order>[] = [
     { key: "sel", label: <input type="checkbox" aria-label="Select all work orders" checked={rows.length > 0 && sel.size === rows.length} onChange={toggleAll} />, width: 48, resizable: false, draggable: false,
       render: (o) => <span onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label={`Select ${o.order_number || o.id}`} checked={sel.has(o.id)} onChange={() => toggle(o.id)} /></span> },
-    { key: "priority", label: "Priority", sortField: "priority", width: 100, render: (o) => (o.priority || 0) >= 1 ? (
+    { key: "priority", label: "Priority", sortField: "priority", width: 84, render: (o) => (o.priority || 0) >= 1 ? (
       <span className={`inline-flex items-center gap-1 text-xs font-semibold ${(o.priority || 0) >= 2 ? "text-rose-600" : "text-amber-700"}`}><M n={(o.priority || 0) >= 2 ? "priority_high" : "flag"} c="text-sm" />{(o.priority || 0) >= 2 ? "Urgent" : "High"}</span>
     ) : null },
-    { key: "order_id", label: "Work order", sortField: "order_number", width: 150, render: (o) => (
+    { key: "order_id", label: "Work order", sortField: "order_number", width: 114, render: (o) => (
       <span className="inline-flex items-center gap-1.5 font-medium tabular-nums text-primary whitespace-nowrap">{o.order_number || o.id}
         {!!(o.client_msg_unread && o.client_msg_unread > 0) && <span role="img" aria-label={`${o.client_msg_unread} unread customer message${o.client_msg_unread === 1 ? "" : "s"}`} title={`${o.client_msg_unread} unread customer message${o.client_msg_unread === 1 ? "" : "s"}`} className="inline-flex items-center gap-0.5 text-xs font-semibold text-primary"><M n="forum" c="text-xs" />{o.client_msg_unread}</span>}
         {o.checklists_pending && <span role="img" aria-label="Checklist incomplete" title="Checklist incomplete" className="w-2 h-2 rounded-full bg-amber-500" />}
       </span>
     ) },
-    { key: "client", label: "Customer", sortField: "client", width: 200, render: (o) => <span className="flex items-center gap-2.5"><Avatar name={o.client?.name} size={30} /><span className="min-w-0"><span className="block font-semibold text-sm text-ink-primary truncate">{o.client?.name || "Walk-in"}</span>{o.client?.phone && <span className="text-xs font-normal text-ink-tertiary block">{o.client.phone}</span>}</span></span> },
-    { key: "device", label: "Device / Asset", sortField: "device", width: 170, render: (o) => <span className="text-ink-primary font-semibold">{deviceName(o.device) === "—" ? "" : deviceName(o.device)}</span> },
-    { key: "status", label: "Status", sortField: "status", width: 160, render: (o) => {
+    { key: "client", label: "Customer", sortField: "client", width: 176, render: (o) => <span className="flex items-center gap-2.5"><Avatar name={o.client?.name} size={30} /><span className="min-w-0"><span className="block font-semibold text-sm text-ink-primary truncate">{o.client?.name || "Walk-in"}</span>{o.client?.phone && <span className="text-xs font-normal text-ink-tertiary block truncate">{o.client.phone}</span>}</span></span> },
+    { key: "device", label: "Device / Asset", sortField: "device", width: 134, render: (o) => <span className="text-ink-primary font-semibold">{deviceName(o.device) === "—" ? "" : deviceName(o.device)}</span> },
+    { key: "status", label: "Status", sortField: "status", width: 140, render: (o) => {
       const st = stOf(o), look = pill(o.status, st);
       return (
         <div className="flex flex-wrap items-center gap-1.5">
@@ -292,14 +292,14 @@ export default function WorkOrdersHub() {
         </div>
       );
     } },
-    { key: "assignee", label: "Technician", sortField: "assignee", width: 150, render: (o) => o.assigned_to?.name ? <span className="flex items-center gap-2"><Avatar personId={o.assigned_to.id} name={o.assigned_to.name} size={22} />{o.assigned_to.name}</span> : null },
-    { key: "scheduled", label: "Scheduled", sortField: "scheduled_for", width: 130, render: (o) => o.scheduled_for ? fmtDay(o.scheduled_for) : null },
-    { key: "due", label: "Due", sortField: "due_at", width: 140, render: (o) => {
+    { key: "assignee", label: "Technician", sortField: "assignee", width: 130, render: (o) => o.assigned_to?.name ? <span className="flex items-center gap-2"><Avatar personId={o.assigned_to.id} name={o.assigned_to.name} size={22} />{o.assigned_to.name}</span> : null },
+    { key: "scheduled", label: "Scheduled", sortField: "scheduled_for", width: 108, render: (o) => o.scheduled_for ? fmtDay(o.scheduled_for) : null },
+    { key: "due", label: "Due", sortField: "due_at", width: 118, render: (o) => {
       const urg = urgency(o);
       if (!urg) return o.due_at ? fmtDay(o.due_at) : null;
       return <span className={`inline-flex items-center gap-1 text-xs font-semibold ${urg === "overdue" ? "text-rose-600" : "text-amber-700"}`}><M n="schedule" c="text-sm" />{dueText(o.due_at, true)?.[0]}</span>;
     } },
-    { key: "estimate", label: "Total", sortField: "total", num: true, width: 110, render: (o) => <span className="tabular-nums font-semibold text-ink-primary">{money(o.total)}</span> },
+    { key: "estimate", label: "Total", sortField: "total", num: true, width: 92, render: (o) => <span className="tabular-nums font-semibold text-ink-primary">{money(o.total)}</span> },
   ];
   const colPrefs = useColumnPrefs("work-orders", colDefs);
   // The server sends the newest first; a header click sorts the rows on this page.

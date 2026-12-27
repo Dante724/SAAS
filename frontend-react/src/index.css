@@ -20,6 +20,7 @@ input[type="checkbox"] {
   appearance: none;
   -webkit-appearance: none;
   background-color: rgb(var(--c-card));
+  vertical-align: middle;
   flex-shrink: 0;
   transition: background-color 0.1s, border-color 0.1s;
 }

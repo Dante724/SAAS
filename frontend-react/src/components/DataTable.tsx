@@ -100,7 +100,7 @@ export default function DataTable<T>({
               />
             ))}
             {showChooser && (
-              <th className="w-10 p-0 align-middle text-center sticky right-0 bg-white">
+              <th className="w-10 p-0 align-middle text-center sticky right-0 bg-slate-50">
                 <ColumnChooser allColumns={allColumns} hidden={hidden} onToggle={onToggleColumn} />
               </th>
             )}

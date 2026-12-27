@@ -234,7 +234,7 @@ export default function SchedulerView({ allOrders, filters, stOf, onOpen, onRefe
             {showTime && <span className="text-xs font-semibold text-ink-tertiary flex-shrink-0">{hhmm(o.scheduled_for)}</span>}
           </div>
           {!compact && <div className="text-xs font-semibold text-ink-primary truncate">{o.client_name || "Walk-in"}</div>}
-          <div className={`flex items-center justify-between gap-1 ${compact ? "" : "mt-1"}`}>
+          <div className={`flex flex-wrap items-center justify-between gap-1 ${compact ? "" : "mt-1"}`}>
             {statusPill(o.status, stOf(o), true)}
             {!compact && o.assigned_to_name && <span className="text-xs text-ink-tertiary truncate">{o.assigned_to_name}</span>}
           </div>
@@ -336,7 +336,7 @@ export default function SchedulerView({ allOrders, filters, stOf, onOpen, onRefe
                 <div className="relative" style={{ height: totalGridH }}>
                   {slots.map((s, i) => (
                     <div key={i} className="absolute right-0 left-0 flex items-start justify-end pr-2" style={{ top: i * SLOT_H }}>
-                      <span className="text-xs tabular-nums font-semibold text-ink-tertiary -mt-1.5">{s.label}</span>
+                      <span className={`text-xs tabular-nums font-semibold text-ink-tertiary ${i ? "-mt-1.5" : ""}`}>{s.label}</span>
                     </div>
                   ))}
                 </div>
@@ -364,7 +364,7 @@ export default function SchedulerView({ allOrders, filters, stOf, onOpen, onRefe
                         const t = statusTone(o.status, stOf(o));
                         return (
                           <div key={o.id} className="absolute z-[5] px-0.5 bg-white rounded-lg" style={{ top, height: h, left: `${(lane.at.get(o.id) || 0) / lane.n * 100}%`, width: `${100 / lane.n}%` }}>
-                            <button onClick={() => openCard(o)} className={`w-full h-full text-left rounded-lg border shadow-clay-sm overflow-hidden px-1.5 py-1 ${t.cls} hover:ring-1 hover:ring-primary/30`} style={t.style}>
+                            <button onClick={() => openCard(o)} className={`w-full h-full flex flex-col items-stretch justify-start text-left rounded-lg border shadow-clay-sm overflow-hidden px-1.5 py-1 ${t.cls} hover:ring-1 hover:ring-primary/30`} style={t.style}>
                               <div className="flex items-center gap-1">
                                 <span className="font-medium tabular-nums text-xs truncate">{o.order_number || o.id?.slice(0, 6)}</span>
                                 <span className="text-xs font-semibold flex-shrink-0">{hhmm(o.scheduled_for)}</span>
