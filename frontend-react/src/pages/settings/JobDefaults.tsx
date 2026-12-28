@@ -5,7 +5,7 @@ import { Section, useCompanySections, type CompanyProps } from "./companySection
 export default function JobDefaults(props: CompanyProps) {
   const { saveOf, sw, visibility } = useCompanySections(props);
   return (
-    <div className="max-w-3xl">
+    <div>
       <h2 className="mb-5 text-base font-semibold text-ink-primary">Job defaults</h2>
       <div className="space-y-5">
         <Section title="Job timer" save={saveOf("time")}>

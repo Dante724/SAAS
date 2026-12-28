@@ -67,6 +67,7 @@ describe("Team & roles shows each part to the roles that can use it", () => {
     team({ showPeople: false, signIn: <p>clock and sign-in</p> });
     expect(screen.getByText("clock and sign-in")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^People/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Sign-in/ })).toBeNull();   // one tab needs no tab bar
     expect(screen.queryByRole("button", { name: /Invite someone/ })).toBeNull();
   });
   it("a role that manages people but not company settings has no sign-in tab", () => {

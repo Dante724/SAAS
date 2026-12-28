@@ -72,7 +72,7 @@ export function TeamPage({ team, roles, invites, rules, catalog, payLabel, onEdi
   const tabs: [Tab, string, number | undefined][] = [
     ...(showPeople ? [["people", "People", people.length], ["roles", "Roles", roles?.length]] as [Tab, string, number | undefined][] : []),
     ...(showPeople && showPay ? [["pay", "Commissions", rules?.length] as [Tab, string, number | undefined]] : []),
-    ...(signIn ? [["signin", "Sign-in & time clock", undefined] as [Tab, string, number | undefined]] : [])];
+    ...(signIn ? [["signin", "Sign-in & clock", undefined] as [Tab, string, number | undefined]] : [])];
   const primary = tab === "people" ? { label: "Invite someone", icon: "person_add", on: onInvite }
     : tab === "roles" ? { label: "Role", icon: "add", on: onNewRole } : { label: "Commission rule", icon: "add", on: onNewRule };
 
@@ -80,17 +80,19 @@ export function TeamPage({ team, roles, invites, rules, catalog, payLabel, onEdi
     <div className="space-y-4">
       <div>
         <h2 className="text-base font-semibold text-ink-primary">Your team</h2>
-        <p className="text-xs text-ink-tertiary">Who works here, what they can do, and how commission is paid.</p>
+        {showPeople && <p className="text-xs text-ink-tertiary">Who works here, what they can do, and how commission is paid.</p>}
       </div>
 
-      <div className="inline-flex flex-wrap max-w-full rounded-xl bg-slate-100 p-1">
-        {tabs.map(([id, label, n]) => (
-          <button key={id} onClick={() => setTab(id)} aria-pressed={tab === id}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${tab === id ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>
-            {label}{n != null && <span className="ml-1.5 text-ink-tertiary font-normal">{n}</span>}
-          </button>
-        ))}
-      </div>
+      {tabs.length > 1 && (
+        <div className="inline-flex flex-wrap max-w-full rounded-xl bg-slate-100 p-1">
+          {tabs.map(([id, label, n]) => (
+            <button key={id} onClick={() => setTab(id)} aria-pressed={tab === id}
+              className={`px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${tab === id ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>
+              {label}{n != null && <span className="hidden sm:inline ml-1.5 text-ink-tertiary font-normal">{n}</span>}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Actions sit under the tabs, so the tab bar stays put on Sign-in (which has none). */}
       {tab !== "signin" && (
