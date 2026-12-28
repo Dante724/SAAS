@@ -102,7 +102,7 @@ def note_reserve(db, part_id: str, location_id: str, delta: float) -> None:
         _key(db, part_id, location_id).res.append((current_tx(db), float(delta)))
 
 
-# ── the shop's switch (Settings > General) ─────────────────────────────────────
+# ── the shop's switch (Settings > Job defaults) ─────────────────────────────────────
 async def enabled(db, org_id: str) -> bool:
     """Does this shop want "Part arrived" alerts? On unless the shop turned them off."""
     from backend.models import Organisation

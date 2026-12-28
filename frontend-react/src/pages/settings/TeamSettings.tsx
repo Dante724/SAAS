@@ -40,14 +40,18 @@ export { Avatar };
 
 type Tab = "people" | "roles" | "pay" | "signin";
 
-export function TeamPage({ team, roles, invites, rules, catalog, payLabel, onEditPerson, onNewPerson, onInvite, onEditRole, onNewRole, onEditRule, onNewRule, onChanged, onFlash, showPay = true, follows }: {
+export function TeamPage({ team, roles, invites, rules, catalog, payLabel, onEditPerson, onNewPerson, onInvite, onEditRole, onNewRole, onEditRule, onNewRule, onChanged, onFlash, showPay = true, follows, showPeople = true, signIn }: {
   team: any[] | null | undefined; roles: any[] | null; invites: any[] | null; rules: any[] | null | undefined; catalog: Record<string, any[]> | null;
   payLabel: (r: any) => { event: string; amount: string };
   onEditPerson: (e: any) => void; onNewPerson: () => void; onInvite: () => void;
   onEditRole: (r: any) => void; onNewRole: () => void; onEditRule: (r: any) => void; onNewRule: () => void;
   onChanged: () => void; onFlash: (m: string) => void; showPay?: boolean; follows?: RoleFollows;
+  /** Off for a role that only runs company settings: it gets the sign-in tab alone. */
+  showPeople?: boolean;
+  /** The company settings on the sign-in tab. Left out for a role that can't change them, and the tab with it. */
+  signIn?: React.ReactNode;
 }) {
-  const [tab, setTab] = useState<Tab>("people");
+  const [tab, setTab] = useState<Tab>(showPeople ? "people" : "signin");
   const [q, setQ] = useState("");
   const [showBlocked, setShowBlocked] = useState(false);
   const people = team || [];
@@ -65,8 +69,10 @@ export function TeamPage({ team, roles, invites, rules, catalog, payLabel, onEdi
   }
 
   // Commissions are part of payroll, a Pro feature.
-  const tabs: [Tab, string, number | undefined][] = [["people", "People", people.length], ["roles", "Roles", roles?.length],
-    ...(showPay ? [["pay", "Commissions", rules?.length] as [Tab, string, number | undefined]] : []), ["signin", "Sign-in", undefined]];
+  const tabs: [Tab, string, number | undefined][] = [
+    ...(showPeople ? [["people", "People", people.length], ["roles", "Roles", roles?.length]] as [Tab, string, number | undefined][] : []),
+    ...(showPeople && showPay ? [["pay", "Commissions", rules?.length] as [Tab, string, number | undefined]] : []),
+    ...(signIn ? [["signin", "Sign-in & time clock", undefined] as [Tab, string, number | undefined]] : [])];
   const primary = tab === "people" ? { label: "Invite someone", icon: "person_add", on: onInvite }
     : tab === "roles" ? { label: "Role", icon: "add", on: onNewRole } : { label: "Commission rule", icon: "add", on: onNewRule };
 
@@ -77,7 +83,7 @@ export function TeamPage({ team, roles, invites, rules, catalog, payLabel, onEdi
         <p className="text-xs text-ink-tertiary">Who works here, what they can do, and how commission is paid.</p>
       </div>
 
-      <div className="inline-flex rounded-xl bg-slate-100 p-1">
+      <div className="inline-flex flex-wrap max-w-full rounded-xl bg-slate-100 p-1">
         {tabs.map(([id, label, n]) => (
           <button key={id} onClick={() => setTab(id)} aria-pressed={tab === id}
             className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${tab === id ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>
@@ -180,7 +186,7 @@ export function TeamPage({ team, roles, invites, rules, catalog, payLabel, onEdi
         </div>
       )}
 
-      {tab === "signin" && <DeviceLimitCard onFlash={onFlash} />}
+      {tab === "signin" && signIn && <>{signIn}<DeviceLimitCard onFlash={onFlash} /></>}
 
       {tab === "pay" && (
         <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card p-2">
