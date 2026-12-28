@@ -1506,7 +1506,7 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
                   <input value={r.mpn} onChange={(e) => setRow(i, "mpn", e.target.value)} placeholder="MPN" aria-label="MPN" className={`${fld} w-24 min-w-0`} />
                   <input value={r.name} onChange={(e) => setRow(i, "name", e.target.value)} placeholder="Product name (if new)" className={`${fld} flex-1`} />
                   <input type="number" min={0} value={r.qty} onChange={(e) => setRow(i, "qty", Number(e.target.value))} className={`${fld} w-12 text-right`} />
-                  <input type="number" min={0} value={r.purchase_price} placeholder="last" title="Leave blank to use the product's last known cost; type 0 for free stock" onChange={(e) => setRow(i, "purchase_price", e.target.value === "" ? "" : Number(e.target.value))} className={`${fld} w-16 text-right`} />
+                  <input type="number" min={0} value={r.purchase_price} placeholder="avg" title="Leave blank to use the product's average cost; type 0 for free stock" onChange={(e) => setRow(i, "purchase_price", e.target.value === "" ? "" : Number(e.target.value))} className={`${fld} w-16 text-right`} />
                   <input type="number" min={0} value={r.markup_pct} onChange={(e) => setRow(i, "markup_pct", Number(e.target.value))} className={`${fld} w-12 text-right`} />
                   <button aria-label="Remove line" onClick={() => { setRows(rows.filter((_, j) => j !== i)); clearMap(); }} className="w-8 h-8 rounded-lg hover:bg-rose-50 text-ink-tertiary hover:text-rose-600 flex items-center justify-center"><M n="delete" c="text-sm" /></button>
                   {r.serials !== undefined && <input value={r.serials} onChange={(e) => setRow(i, "serials", e.target.value)} placeholder="Serials, comma-separated" aria-label="Serial numbers" className={`${fld} basis-full text-xs font-mono`} />}
@@ -1553,8 +1553,8 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
                       if (unchosen) return <span className="text-xs text-ink-tertiary w-24 text-right" title="Choose a product first.">—</span>;
                       const src = costSource(r), booked = bookedCost(r);
                       if (src === "needed") return <span className="text-xs font-semibold text-rose-700 w-24 text-right" title="A new product with no earlier cost. Enter one, or 0 for free stock.">Enter a cost</span>;
-                      if (src === "last_cost") return <span className="text-xs tabular-nums w-24 text-right text-amber-700" title="No cost entered, so the product's last known cost will be used.">
-                        {booked != null ? <>{money(booked)}<span className="font-semibold"> · last</span></> : "Last cost"}</span>;
+                      if (src === "last_cost") return <span className="text-xs tabular-nums w-24 text-right text-amber-700" title="No cost entered, so the product's average cost will be used.">
+                        {booked != null ? <>{money(booked)}<span className="font-semibold"> · avg</span></> : "Average cost"}</span>;
                       return <span className="text-xs tabular-nums w-24 text-right text-ink-secondary">{booked != null ? money(booked) : "—"}</span>;
                     })()}
                   </div>

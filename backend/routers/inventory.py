@@ -480,7 +480,7 @@ async def _do_posting(db, org_id, created_by_id, location_id, supplier_id, lines
             cost = float(last)
             db.info.setdefault(serial_intake.WARNINGS_KEY, []).append(
                 {"reason": "cost_defaulted", "product": part.name,
-                 "message": f"No cost entered for “{part.name}”, so its last known cost {cost:g} was used."})
+                 "message": f"No cost entered for “{part.name}”, so its average cost {cost:g} was used."})
         else:
             cost = float(raw)
         serials = await serial_intake.validate_intake(db, org_id, part, qty, _g(ln, "serials"), seen_serials)
