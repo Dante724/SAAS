@@ -13,6 +13,7 @@ from sqlalchemy.orm import selectinload
 
 from backend.core import paging as _paging
 from backend.db.database import get_db
+from backend.services import bin_picks
 from backend.services.currency import group_amount
 from backend.services.dates import parse_dt, parse_wall_dt
 from backend.models import (
@@ -104,7 +105,8 @@ class LineIn(BaseModel):
     bundle_group_id: Optional[str] = None  # add this line INSIDE a kit already on the job
     catalog_sku: Optional[str] = Field(None, max_length=100)      # 3: product saved to the catalog
     catalog_barcode: Optional[str] = Field(None, max_length=100)
-    bin_id: Optional[str] = None           # ii144c: take this product from this bin first
+    bin_id: Optional[str] = None           # ii144c: take this product from this bin
+    bins: Optional[list[bin_picks.BinPick]] = Field(None, max_length=200)   # or from several, a quantity each
     serial_number: Optional[str] = Field(None, max_length=120)   # ii144c: use this exact unit
 
     # Security phase 3: negative quantities/prices/discounts and >100% discounts used to
@@ -1639,7 +1641,7 @@ async def _create_order(data: OrderIn, db: AsyncSession, current: Employee):
             parts_total += total
             # Estimates never deduct stock (Orderry: estimate = order w/o stock impact)
             if li.kind == "product" and li.ref_id and not data.is_estimate:
-                stock_writeoffs.append((li.ref_id, li.qty, ol, li.bin_id))
+                stock_writeoffs.append((li.ref_id, li.qty, ol, bin_picks.merged(li.bins, li.bin_id, li.qty)))
         else:  # fee and any other line types count toward labour-side total
             labour_total += total
 
@@ -1775,9 +1777,10 @@ async def _create_order(data: OrderIn, db: AsyncSession, current: Employee):
     # record the shortfall as pending_stock (Orderry's "add without deduction"). Same deduction as
     # adding a line later: reservation-aware, row-locked, cost layers + serials drawn, and
     # (ii144c) taken from the bin the line names first.
-    for part_id, qty, line_obj, line_bin in stock_writeoffs:
+    # Lines whose bins somebody chose go first, so a prefilled line can't use those bins up.
+    for part_id, qty, line_obj, line_picks in sorted(stock_writeoffs, key=lambda w: not bin_picks.is_chosen(w[3])):
         before = line_obj.pending_stock or 0
-        deducted = await _maybe_deduct(db, order, line_obj, qty, perms, current, bin_id=line_bin)
+        deducted = await _maybe_deduct(db, order, line_obj, qty, perms, current, picks=line_picks)
         shortfall = (line_obj.pending_stock or 0) - before
         if deducted > 0:
             await log_system_event(db, current.org_id, "order", order.id,
@@ -2022,6 +2025,11 @@ async def get_order(
     if not await scoping.can_view_order(db, current, order):
         raise HTTPException(403, "You can only open work orders assigned to you")
     data = _serialize_order(order, (await wall_now_for(db, current.org_id))(order.location_id))
+    if any(ln["ref_id"] and ln["kind"] == "product" for ln in data["lines"]) \
+            and await bin_picks.enabled(db, current.org_id):
+        taken_from = await bin_picks.taken_for_order(db, order.id)
+        for ln in data["lines"]:
+            ln["bins"] = taken_from.get(ln["ref_id"], []) if ln["kind"] == "product" else []
     if order.type_id:      # J6: the job type's name for the "Job type" picker
         from backend.models import WorkOrderType as _WOT
         data["type_name"] = (await db.execute(select(_WOT.name).where(
@@ -5978,7 +5986,8 @@ async def _add_line(order_id: str, data: LineIn, db: AsyncSession, current: Empl
             existing.total = _calc_line(tmp)
             if not order.is_estimate:      # estimates never deduct
                 await _maybe_deduct(db, order, existing, data.qty, perms, current,
-                                    bin_id=data.bin_id, serial_number=data.serial_number)
+                                    picks=bin_picks.merged(data.bins, data.bin_id, data.qty),
+                                    serial_number=data.serial_number)
             await _audit_line(db, current, order_id, existing, "order.line_update", before=_before)
             await _recalc_order(db, order)
             await db.commit()
@@ -6023,7 +6032,8 @@ async def _add_line(order_id: str, data: LineIn, db: AsyncSession, current: Empl
     # deduct stock for products (estimates never deduct)
     if data.kind == "product" and data.ref_id and not order.is_estimate:
         await _maybe_deduct(db, order, line, data.qty, perms, current,
-                            bin_id=data.bin_id, serial_number=data.serial_number)
+                            picks=bin_picks.merged(data.bins, data.bin_id, data.qty),
+                            serial_number=data.serial_number)
     # Memberships: a line the asset's plan includes goes to $0 (or gets the plan discount)
     # straight away, for staff allowed to apply plan benefits (docs/SPEC_memberships.md §7.4).
     if not order.is_estimate and not (data.discount or 0) \
@@ -6053,14 +6063,14 @@ async def _add_line(order_id: str, data: LineIn, db: AsyncSession, current: Empl
 
 
 async def _reverse_fulfillment(db, order, part_id, qty, *, ref_type="order", ref_id=None, units=None,
-                               capped=True):
+                               capped=True, to_bin=None):
     """Unwind a fulfillment: return qty to warehouse stock, release serialized
     units allocated to this order, and restore FIFO cost layers (newest first,
     capped at each layer's received qty). Mirrors _maybe_deduct.
     W3-C: never more than the job still holds — units the customer already brought back on a goods
     return (services/job_returns) aren't restocked a second time. A goods return calls this with its
-    own movement ref, the units it named, and capped=False (it checked the cap itself). Returns the
-    qty put back."""
+    own movement ref, the units it named, capped=False (it checked the cap itself) and `to_bin`, the
+    bin the person chose to put it in. Returns the qty put back."""
     if not part_id or qty <= 0:
         return 0.0
     if capped:
@@ -6093,6 +6103,10 @@ async def _reverse_fulfillment(db, order, part_id, qty, *, ref_type="order", ref
     plan = []         # (location, the bin it left, the bin it goes back to, qty)
     for (m_loc, m_bin), q in parts:
         loc_id = m_loc or order.location_id
+        if to_bin:
+            await stock_rows.check_bin(db, order.org_id, loc_id, to_bin)
+            plan.append((loc_id, m_bin, to_bin, q))
+            continue
         plan.append((loc_id, m_bin, await stock_rows.landing_bin(db, order.org_id, loc_id, m_bin)
                      if m_bin else None, q))
     for loc_id, _from, back_bin, q in plan:
@@ -6185,7 +6199,7 @@ async def _resolve_variant_part(db, org_id, configured, device):
     return (with_stock or fits)[0]
 
 
-async def _maybe_deduct(db, order, line, qty, perms, current, *, bin_id=None, serial_number=None,
+async def _maybe_deduct(db, order, line, qty, perms, current, *, picks=None, serial_number=None,
                         lenient: bool = False):
     """Deduct qty of a product line from stock; mark true shortfall as pending. Returns the units
     actually drawn. The one way a job takes stock (create, add, merge, qty up, convert, receive
@@ -6195,13 +6209,26 @@ async def _maybe_deduct(db, order, line, qty, perms, current, *, bin_id=None, se
     they're drawn from those holds FIFO and audited.
     `lenient` (convert, receive pending — nobody picked these units by hand): never override another
     job's hold and never refuse; whatever can't be taken freely stays pending.
-    ii144c — `bin_id` is the bin to take from first (the job's choice when a product sits in several
-    bins); `serial_number` is the exact unit used. Each bin drawn gets its own "use" movement."""
+    ii144c — `picks` ([(bin, qty), …], services/bin_picks) are the bins the person chose: exactly those,
+    or 409. Only what the location doesn't hold at all may stay pending. `serial_number` is the exact
+    unit used, from its own bin. Each bin drawn gets its own "use" movement."""
     if order.is_estimate or not line.ref_id or qty <= 0:
         return 0.0
     from backend.services import stock_rows
-    if bin_id:
-        await stock_rows.check_bin(db, order.org_id, order.location_id, bin_id)
+    bin_id = None
+    if picks:
+        from backend.models import Part
+        part = (await db.execute(select(Part).where(Part.id == line.ref_id))).scalar_one()
+        picks = await bin_picks.settle(db, order.org_id, part, picks, order.location_id, qty, exact=False)
+    prefilled = isinstance(picks, bin_picks.Prefilled)
+    if serial_number and prefilled:
+        picks = None
+    if picks:
+        for b, _q in picks:
+            if b:
+                await stock_rows.check_bin(db, order.org_id, order.location_id, b)
+        if bin_picks.total(picks) > qty + 1e-6:
+            bin_picks.check_total(picks, qty, line.description)
     if serial_number:     # the named unit must be in stock here before anything moves
         from backend.models import SerializedItem
         from backend.services.serial_intake import matches as _sn_matches
@@ -6211,13 +6238,15 @@ async def _maybe_deduct(db, order, line, qty, perms, current, *, bin_id=None, se
                 _sn_matches(SerializedItem.serial_number, serial_number)))).scalars().first()
         if not named:
             raise HTTPException(409, f"Serial {serial_number} isn't in stock here for this product")
-        if bin_id and named.bin_id != bin_id:
+        if picks and named.bin_id not in [b for b, _q in picks]:
             raise HTTPException(409, f"Serial {serial_number} isn't in that bin")
         bin_id = named.bin_id      # the unit's own bin is where its stock comes from
     from backend.services import reservations as _rsv
     from backend.services import stock_consume
     # Lock the stock rows first so the availability we plan on is the availability we draw from.
     await stock_consume.lock_rows(db, line.ref_id, order.location_id)
+    if picks:
+        picks = await _picks_on_hand(db, order, line, qty, picks)
     want = qty
     if lenient:
         allow_override = False
@@ -6238,14 +6267,33 @@ async def _maybe_deduct(db, order, line, qty, perms, current, *, bin_id=None, se
     shortfall = g["pending"] + (qty - want)
     if shortfall > 0 and not lenient and perms.get("can_add_without_stock") is False:
         raise HTTPException(403, "Not enough free stock and you can't add without deduction.")
+    if prefilled and picks and abs(bin_picks.total(picks) - g["take"]) > 1e-6:
+        picks = None
+    if picks and bin_picks.total(picks) > g["take"] + 1e-6:
+        raise HTTPException(409, f"Stock of “{line.description}” just changed. Check the bins and add it again.")
     taken = await _consume_from_bins(db, order, line, g["take"], current,
-                                     bin_id=bin_id, serial_number=serial_number)
+                                     bin_id=bin_id, serial_number=serial_number, picks=picks)
     shortfall += g["take"] - taken          # lost the last unit to a concurrent job → pending
     line.pending_stock = (line.pending_stock or 0) + shortfall
     return taken
 
 
-async def _consume_from_bins(db, order, line, qty, current, *, bin_id=None, serial_number=None) -> float:
+async def _picks_on_hand(db, order, line, qty: float, picks: list) -> list:
+    """The chosen bins, cut to what can leave the shelf now. One bin chosen for more than the whole
+    location holds gives what is there (the rest is pending, as without a choice); a choice that leaves
+    out stock the location does have is refused, so nothing is taken from a bin nobody picked."""
+    from backend.services import stock_rows
+    have, _held = await stock_rows.totals(db, line.ref_id, order.location_id)
+    can = min(float(qty), max(have, 0.0))
+    if len(picks) == 1 and picks[0][1] > can:
+        picks = [(picks[0][0], can)] if can > 1e-9 else []
+    if bin_picks.total(picks) + 1e-6 < can:
+        bin_picks.check_total(picks, can, line.description)
+    return picks
+
+
+async def _consume_from_bins(db, order, line, qty, current, *, bin_id=None, serial_number=None,
+                             picks=None) -> float:
     """stock_consume.consume_for_line, bin-aware (ii144c): draws only what is on the shelf (never
     below zero, so two jobs racing for the last unit can't both take it), the chosen bin first;
     one "use" movement per bin it came from; FIFO cost layers folded into the line's unit cost;
@@ -6255,7 +6303,12 @@ async def _consume_from_bins(db, order, line, qty, current, *, bin_id=None, seri
     part_id = line.ref_id
     if not part_id or qty <= 1e-9:
         return 0.0
-    drawn = await stock_consume._draw_what_is_there(db, part_id, order.location_id, qty, bin_id)
+    if picks:
+        from backend.models import Part
+        part = (await db.execute(select(Part).where(Part.id == part_id))).scalar_one()
+        drawn = await bin_picks.draw(db, order.org_id, part, order.location_id, picks)
+    else:
+        drawn = await stock_consume._draw_what_is_there(db, part_id, order.location_id, qty, bin_id)
     taken = sum(t_qty for _b, t_qty in drawn)
     if taken <= 1e-9:
         return 0.0

@@ -562,6 +562,10 @@ async def list_templates(
     rows = (await db.execute(select(DocumentTemplate).where(
         DocumentTemplate.org_id == current.org_id, DocumentTemplate.active == True))).scalars().all()  # noqa: E712
     items = [_ser_tpl(t) for t in rows]
+    from backend.services import bin_picks
+    bins_on = await bin_picks.enabled(db, current.org_id)
+    if not bins_on:      # the shop's bin labels stay saved, just not listed
+        items = [i for i in items if not (i["doc_type"] == "label" and "{Bin " in (i["body_html"] or ""))]
     if order_id:
         order = (await db.execute(select(Order).where(
             Order.id == order_id, Order.org_id == current.org_id))).scalar_one_or_none()
@@ -571,8 +575,9 @@ async def list_templates(
         items = [i for i in items if i["doc_type"] not in LABEL_DOC_TYPES
                  and i["doc_type"] not in ("component", "credit_note")   # 144id blocks; opb credit notes print from finance
                  and (not i["print_statuses"] or (status in i["print_statuses"]))]
-    groups = [{"group": g, "items": items_} for g, items_ in VARIABLE_GROUPS]
-    flat = list(AVAILABLE_VARIABLES)
+    hidden = set() if bins_on else {"{Product Bin Location}"}
+    groups = [{"group": g, "items": [v for v in items_ if v not in hidden]} for g, items_ in VARIABLE_GROUPS]
+    flat = [v for v in AVAILABLE_VARIABLES if v not in hidden]
     # 144ho — surface the org's own custom fields as pickable {…} variables.
     cf_names = sorted({_cf_varname(f) for f in await _custom_field_defs(db, current.org_id)})
     if cf_names:
@@ -1017,6 +1022,9 @@ async def _order_units_and_bins(db, org_id: str, order_id: str, part_ids: list) 
                 StorageBin.org_id == org_id).order_by(StockMovement.created_at))).all():
         d = net.setdefault(pid, {})
         d[bin_name] = d.get(bin_name, 0) - (qty or 0)
+    from backend.services import bin_picks
+    if not await bin_picks.enabled(db, org_id):
+        net = {}
     bins = {pid: ", ".join(b for b, q in d.items() if q > 1e-9) for pid, d in net.items()}
     return {pid: ", ".join(v) for pid, v in serials.items()}, bins
 

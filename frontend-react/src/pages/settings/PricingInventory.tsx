@@ -334,15 +334,15 @@ export function InventoryPage({ warehouses, currency, onAdd, onEdit, onDelete }:
               <button type="button" onClick={() => setPatterns((v) => !v)} aria-expanded={patterns} className="inline-flex items-center gap-1 text-xs font-semibold text-primary">
                 <M n={patterns ? "expand_less" : "expand_more"} c="text-sm" />Custom patterns for new codes
               </button>
-              {!patterns && <p className="text-xs text-ink-tertiary mt-1">{[c.sku_template, c.product_serial_template, c.bin_template].some(Boolean) ? "Your own patterns are in use for new SKUs, serials or bin codes." : "New SKUs, serials and bin codes use the standard format."}</p>}
+              {!patterns && <p className="text-xs text-ink-tertiary mt-1">{[c.sku_template, c.product_serial_template, c.enable_bins && c.bin_template].some(Boolean) ? `Your own patterns are in use for new SKUs${c.enable_bins ? ", serials or bin codes" : " or serials"}.` : `New SKUs${c.enable_bins ? ", serials and bin codes" : " and serials"} use the standard format.`}</p>}
               {patterns && (
                 <div className="grid sm:grid-cols-2 gap-3 mt-3">
                   <Field label="SKU pattern" hint="Fills the SKU of new products left blank. {CAT} = first letters of the category. Empty = off.">
                     <input value={c.sku_template || ""} onChange={(e) => set("sku_template", e.target.value)} placeholder="{CAT}-{C:5}" maxLength={40} className={`${inp} font-mono`} /></Field>
                   <Field label="Serial number pattern" hint="For units that arrive without a serial. {C:6} = a 6-digit counter.">
                     <input value={c.product_serial_template || ""} onChange={(e) => set("product_serial_template", e.target.value)} placeholder="SN{C:6}" maxLength={40} className={`${inp} font-mono`} /></Field>
-                  <Field label="Bin code pattern" hint="The code printed on a new shelf or bin label.">
-                    <input value={c.bin_template || ""} onChange={(e) => set("bin_template", e.target.value)} placeholder="BIN-{C:4}" maxLength={40} className={`${inp} font-mono`} /></Field>
+                  {c.enable_bins && <Field label="Bin code pattern" hint="The code printed on a new shelf or bin label.">
+                    <input value={c.bin_template || ""} onChange={(e) => set("bin_template", e.target.value)} placeholder="BIN-{C:4}" maxLength={40} className={`${inp} font-mono`} /></Field>}
                 </div>
               )}
             </div>

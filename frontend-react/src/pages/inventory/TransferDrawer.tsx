@@ -7,6 +7,9 @@ import { api } from "../../api/client";
 import { useMe } from "../../context/Me";
 import { confirmDialog } from "../../lib/dialog";
 import { fmtServerTime } from "../../lib/serverTime";
+import { BinSelect, LineBins, binsProblem, chosenBefore, type PickedLine } from "../../components/BinPicker";
+import { useBinsEnabled, useLocationBins } from "../../hooks/useBins";
+import { picksLabel, type BinPick } from "../../lib/stockBins";
 import { money } from "./types";
 
 // One stock transfer: what's in the box, where it is, and the next step. The server's steps are
@@ -15,9 +18,11 @@ import { money } from "./types";
 //   Send     draft → ready → in transit (one click; a transfer left "ready" just sends on)
 //   Receive  count what arrived (POST /receive), then complete it so the stock lands.
 type Line = { id: string; part_id: string; part_name?: string; sku?: string | null; qty: number;
-  qty_received?: number | null; serials?: string[]; unit_cost?: number; line_value?: number };
-export type TransferDetail = { id: string; transfer_number?: string; status: string; from_location?: string | null;
-  to_location?: string | null; note?: string | null; created_at?: string | null; lines: Line[];
+  qty_received?: number | null; serials?: string[]; unit_cost?: number; line_value?: number;
+  bins?: (BinPick & { bin?: string | null })[];   // the bins it is packed from
+  to_bin_id?: string | null; to_bin?: string | null };                    // the bin it goes into, when one is set
+export type TransferDetail = { id: string; transfer_number?: string; status: string; from_location_id?: string; from_location?: string | null;
+  to_location?: string | null; to_location_id?: string; note?: string | null; created_at?: string | null; lines: Line[];
   events?: { body: string; author?: string | null; at?: string | null }[]; total_qty?: number; total_value?: number };
 
 export const TRANSFER_STATUS: Record<string, string> = {
@@ -43,10 +48,16 @@ export default function TransferDrawer({ id, onClose, onChanged }: { id: string;
   // Receive: how many of each line arrived (typed), and which serials of a serialized line.
   const [arrived, setArrived] = useState<Record<string, string>>({});
   const [gotSerials, setGotSerials] = useState<Record<string, string[]>>({});
+  const [into, setInto] = useState<Record<string, string>>({});   // line → the bin it is put in
+
+  // Send refused because of its bins: the draft's lines get the picker, filled from the shelves as they are now.
+  const [repick, setRepick] = useState<Record<string, PickedLine | undefined> | null>(null);
+  const [reload, setReload] = useState(0);
 
   const load = () => api.get<TransferDetail>(`/transfers/${id}`).then((r) => {
     setT(r);
     setArrived(Object.fromEntries(r.lines.map((l) => [l.id, String(l.qty_received ?? l.qty)])));
+    setInto(Object.fromEntries(r.lines.map((l) => [l.id, l.to_bin_id || ""])));
     setGotSerials(Object.fromEntries(r.lines.filter((l) => l.serials?.length).map((l) => [l.id, [...(l.serials || [])]])));
   }).catch((e: any) => setLoadErr(e?.message || "Couldn't load this transfer"));
   useEffect(() => { load(); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -54,17 +65,30 @@ export default function TransferDrawer({ id, onClose, onChanged }: { id: string;
   // Send and Receive need "Manage inventory": without it the transfer is read-only and the step
   // isn't offered at all (owner rule, like Orderry: hide what the role can't do).
   const step = t && mayManage ? nextTransferAction(t.status) : null;
-  const move = (status: string) => api.patch<{ status: string }>(`/transfers/${id}/status`, { status });
+  const binsOn = useBinsEnabled();
+  const bins = useLocationBins(t?.to_location_id, binsOn && step === "receive");
+  const move = (status: string, more = {}) => api.patch<{ status: string }>(`/transfers/${id}/status`, { status, ...more });
+  const unnamed = (t?.lines || []).filter((l) => !l.serials?.length);      // a named unit leaves its own bin
+  const picking = binsOn && t?.status === "draft" && !!t.from_location_id ? repick : null;
 
   async function send() {
     if (!t) return;
+    const wrong = picking && binsProblem(unnamed.map((l) => ({ name: l.part_name || "this product", bins: picking[l.id] })));
+    if (wrong) { setErr(wrong); return; }
     setBusy(true); setErr("");
     try {
-      if (t.status === "draft") await move("ready");      // set aside at the source
+      if (t.status === "draft") await move("ready", picking ? {      // set aside at the source
+        lines: unnamed.filter((l) => picking[l.id]?.picks.length).map((l) => ({ line_id: l.id, bins: picking[l.id]!.picks })) } : {});
       await move("in_transit");
       setDone("Sent. It's now in transit.");
       onChanged();
-    } catch (e: any) { setErr(e?.message || "Couldn't send this transfer"); }
+    } catch (e: any) {
+      setErr(e?.message || "Couldn't send this transfer");
+      if (e?.status === 409 && binsOn && t.status === "draft" && t.from_location_id) {
+        setRepick((r) => r || Object.fromEntries(unnamed.map((l) => [l.id, chosenBefore(l.part_id, t.from_location_id!, l.bins || [])])));
+        setReload((n) => n + 1);
+      }
+    }
     finally { setBusy(false); load(); }
   }
 
@@ -79,9 +103,10 @@ export default function TransferDrawer({ id, onClose, onChanged }: { id: string;
       { title: "Receive with a shortfall?", confirmLabel: "Receive" }))) return;
     setBusy(true); setErr("");
     try {
-      await api.post(`/transfers/${id}/receive`, { lines: t.lines.map((l) => (l.serials?.length
-        ? { line_id: l.id, qty_received: arrivedQty(l), serials: gotSerials[l.id] || [] }
-        : { line_id: l.id, qty_received: arrivedQty(l) })) });
+      await api.post(`/transfers/${id}/receive`, { lines: t.lines.map((l) => ({
+        line_id: l.id, qty_received: arrivedQty(l),
+        ...(l.serials?.length ? { serials: gotSerials[l.id] || [] } : {}),
+        ...(bins.length ? { to_bin_id: into[l.id] || "" } : {}) })) });
       await move("completed");                             // the stock lands at the destination
       setDone(`Received at ${t.to_location || "the destination"}. The stock is on its shelf.`);
       onChanged();
@@ -124,6 +149,17 @@ export default function TransferDrawer({ id, onClose, onChanged }: { id: string;
                     <td className="py-2.5 px-3">
                       <div className="font-medium text-ink-primary">{l.part_name || "Product"}</div>
                       {l.sku && <div className="text-xs text-ink-tertiary">{l.sku}</div>}
+                      {picking && !l.serials?.length && <LineBins partId={l.part_id} locationId={t.from_location_id!} qty={l.qty} label={l.part_name || "this product"} reload={reload}
+                        value={picking[l.id]} onPicked={(v) => setRepick((r) => ({ ...r, [l.id]: v }))} />}
+                      {binsOn && !(picking && !l.serials?.length) && !!l.bins?.length && <div className="mt-0.5 text-ink-secondary">From {picksLabel(l.bins.map((b) => ({ ...b, available: b.qty })), l.bins)}</div>}
+                      {binsOn && !receiving && l.to_bin && <div className="mt-0.5 text-ink-secondary">Into {l.to_bin}</div>}
+                      {receiving && bins.length > 0 && arrivedQty(l) > 0 && (
+                        <div className="mt-1.5 flex items-center gap-2">
+                          <label htmlFor={`tr-bin-${l.id}`} className="shrink-0 text-ink-secondary">Into bin</label>
+                          <div className="min-w-0 max-w-[190px] flex-1"><BinSelect id={`tr-bin-${l.id}`} aria-label={`Bin for ${l.part_name || "this product"}`} bins={bins} value={into[l.id] || ""}
+                            onChange={(v) => setInto((m) => ({ ...m, [l.id]: v }))} /></div>
+                        </div>
+                      )}
                       {!!l.serials?.length && (receiving ? (
                         <fieldset className="mt-1.5 space-y-1">
                           <legend className="sr-only">Units of {l.part_name} that arrived</legend>

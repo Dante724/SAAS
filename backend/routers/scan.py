@@ -90,11 +90,13 @@ async def _resolve(db: AsyncSession, current: Employee, code: str, serial: str |
     # 2) ii144c: a bin label — screens that count, move or receive stock use it to set which bin the
     #    next scans mean; elsewhere it opens the bin. A typed bin name is tried after products.
     from backend.routers.bins import find_by_code
+    from backend.services import bin_picks
+    bins_on = await bin_picks.enabled(db, org)      # setting off: a bin label means nothing here
 
     def _bin_hit(b):
         return {"matched": True, "type": "bin", "id": b.id, "route": "/inventory?tab=bins", "label": b.name,
                 "location_id": b.location_id, "warehouse_id": b.warehouse_id, "barcode": b.barcode}, "bin"
-    b = await find_by_code(db, org, code, names=False)
+    b = await find_by_code(db, org, code, names=False) if bins_on else None
     if b:
         return _bin_hit(b)
 
@@ -105,7 +107,7 @@ async def _resolve(db: AsyncSession, current: Employee, code: str, serial: str |
     if p:
         return {"matched": True, "type": "product", "id": p.id, "route": "/inventory", "label": p.name}, "part"
 
-    b = await find_by_code(db, org, code)
+    b = await find_by_code(db, org, code) if bins_on else None
     if b:
         return _bin_hit(b)
 
