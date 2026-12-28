@@ -99,6 +99,25 @@ async def test_blank_cost_with_no_known_cost_is_refused(client, db):
     assert not (await db.execute(select(StockItemBatch).where(StockItemBatch.part_id == pid))).scalars().all()
 
 
+async def test_preview_reports_the_last_cost_a_blank_row_would_use(client, db):
+    """The posting review shows the cost that will really be booked: preview hands back the matched
+    product's last known cost so a blank row can display it (and warn), and None for a new product
+    that has nothing to fall back on."""
+    H, loc, acc = await _setup(client)
+    known = (await client.post("/api/catalog/products", json={
+        "name": "Known", "sku": "KN-1", "sell_price": 30, "cost_price": 12}, headers=H)).json()["id"]
+    assert (await client.post("/api/inventory/postings", json={
+        "location_id": loc, "lines": [{"part_id": known, "qty": 2, "purchase_price": 18}]}, headers=H)).status_code == 201
+
+    r = await client.post("/api/inventory/postings/preview", json={"rows": [
+        {"code": "KN-1", "qty": 1},                 # blank cost on an existing product
+        {"name": "Brand New Thing", "qty": 1}]}, headers=H)   # new product, nothing to fall back on
+    assert r.status_code == 200, r.text
+    rows = {row["match_status"]: row for row in r.json()["rows"]}
+    assert rows["matched"]["last_cost"] == 18.0     # the receipt moved the average to 18
+    assert rows["new"]["last_cost"] is None
+
+
 async def test_explicit_zero_cost_is_still_allowed(client, db):
     """Free stock entered on purpose (cost 0) is kept — the rule is against silent zeros, not zeros."""
     H, loc, acc = await _setup(client)

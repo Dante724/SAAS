@@ -5,7 +5,32 @@
 export type PasteField = "code" | "mpn" | "name" | "qty" | "cost" | "markup" | "type" | "serials" | "ignore";
 // product_type (16a): the sheet's "Type" cell — serialized / expiry-tracked; only shapes new products.
 // serials: one cell per line, comma / semicolon / newline separated (only set when a column maps to it)
-export type PostRow = { code: string; mpn: string; name: string; qty: number; purchase_price: number; markup_pct: number; product_type?: string; serials?: string };
+// purchase_price is "" when nobody has typed a cost (blank) — kept apart from a typed 0 (free stock
+// entered on purpose), so an untouched row defaults to the product's last known cost on the server
+// instead of silently booking free stock (blocker B-01 follow-up).
+export type PostRow = { code: string; mpn: string; name: string; qty: number; purchase_price: number | ""; markup_pct: number; product_type?: string; serials?: string };
+
+// ── Blocker B-01 follow-up: a blank cost is not a free one ───────────────────
+// A blank cost ("") is sent as null so the server falls back to the product's last known cost (or
+// refuses a brand-new product); a typed 0 is sent as 0 (free stock on purpose). Never `Number(x) ||
+// null`, which turns a deliberate 0 into a blank and silently books free stock. These live here, in
+// the pure module, so the posting screen and its test share them with no UI/network dependencies.
+export const postingCost = (v: number | "" | null | undefined): number | null =>
+  v === "" || v === null || v === undefined ? null : Number(v);
+
+type CostRow = { purchase_price: number | "" | null | undefined; last_cost?: number | null; chosen?: string; part_id?: string | null };
+// The cost the review shows will really be booked: the typed cost, else the matched product's last cost.
+export const bookedCost = (r: CostRow): number | null => {
+  const typed = postingCost(r.purchase_price);
+  return typed !== null ? typed : (r.last_cost ?? null);
+};
+// Why that cost: "typed" (entered, incl. 0), "last_cost" (blank → product's last known cost, warn),
+// or "needed" (a new product with nothing to fall back on — the commit refuses it until a cost is set).
+export const costSource = (r: CostRow): "typed" | "last_cost" | "needed" => {
+  if (postingCost(r.purchase_price) !== null) return "typed";
+  const isNewRow = !r.chosen || r.chosen === "__new__";
+  return (!isNewRow && r.last_cost != null) ? "last_cost" : "needed";
+};
 
 export const FIELD_LABELS: Record<PasteField, string> = {
   code: "Code / SKU", mpn: "MPN", name: "Name", qty: "Qty", cost: "Cost", markup: "Markup %", type: "Product type", serials: "Serials", ignore: "Ignore",
@@ -118,7 +143,7 @@ export function heuristicMap(grid: string[][]): PasteField[] {
 
 export function gridToRows(grid: string[][], map: PasteField[]): PostRow[] {
   return grid.map((cells) => {
-    const row: PostRow = { code: "", mpn: "", name: "", qty: 1, purchase_price: 0, markup_pct: 0 };
+    const row: PostRow = { code: "", mpn: "", name: "", qty: 1, purchase_price: "", markup_pct: 0 };
     map.forEach((f, c) => {
       const v = (cells[c] ?? "").trim(); if (f === "ignore" || !v) return;
       if (f === "code") row.code = v;

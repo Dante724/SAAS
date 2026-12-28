@@ -18,7 +18,8 @@ describe("pasteMap MPN", () => {
   });
 
   it("keeps a row that only has an MPN", () => {
-    expect(gridToRows([["661-1", "2"]], ["mpn", "qty"])).toEqual([{ code: "", mpn: "661-1", name: "", qty: 2, purchase_price: 0, markup_pct: 0 }]);
+    // no cost column → purchase_price stays blank ("") so the server uses the last known cost (B-01)
+    expect(gridToRows([["661-1", "2"]], ["mpn", "qty"])).toEqual([{ code: "", mpn: "661-1", name: "", qty: 2, purchase_price: "", markup_pct: 0 }]);
   });
 
   it("remapping a column to MPN keeps hand edits elsewhere", () => {

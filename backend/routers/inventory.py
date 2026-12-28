@@ -648,6 +648,10 @@ async def preview_posting(
             "candidates": cands,
             "code": code or None, "mpn": mpn or None, "name": nm or None,
             "qty": row.qty, "purchase_price": row.purchase_price, "markup_pct": row.markup_pct,
+            # B-01 follow-up: the cost a blank line would fall back to (the matched product's last
+            # known cost), so the review can show what will really be booked and warn — never a
+            # silent 0. None when there's nothing to fall back on (the commit refuses a blank then).
+            "last_cost": (float(part.avg_cost or part.cost_price) or None) if part else None,
         })
     return {"rows": out}
 

@@ -17,7 +17,7 @@ type Review = PostRow & { match_status: "matched" | "unsure" | "new"; part_id: s
 // A supplier's code is theirs, not our SKU: a new product never takes it as its SKU. A GTIN-looking
 // code (8/12/13/14 digits) is the barcode on the box; anything else is kept as the part number.
 const GTIN = /^\d{8}$|^\d{12,14}$/;
-export function newProductBody(x: { name?: string; code?: string; mpn?: string; product_type?: string; purchase_price?: number }) {
+export function newProductBody(x: { name?: string; code?: string; mpn?: string; product_type?: string; purchase_price?: number | "" }) {
   const code = (x.code || "").trim(), mpn = (x.mpn || "").trim();
   return {
     new_name: (x.name || code || mpn).trim(), new_sku: null,
