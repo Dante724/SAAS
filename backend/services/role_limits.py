@@ -79,6 +79,20 @@ def report_allowed(key: str):
     return dep
 
 
+def refuse_scope_limited():
+    """FastAPI dependency: 403 a role that sees only its own work when it asks for a whole-shop
+    money/customer aggregate (B-06), for a route or a whole router."""
+    from fastapi import Depends
+
+    from backend.db.database import get_db
+    from backend.services.auth import get_current_employee
+
+    async def dep(db=Depends(get_db), current: Employee = Depends(get_current_employee)) -> None:
+        from backend.services.scoping import assert_not_scope_limited
+        await assert_not_scope_limited(db, current)
+    return dep
+
+
 PRICE_LEVEL_LOCKED = "You can't change a price level you can't use."
 
 
