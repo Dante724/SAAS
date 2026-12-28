@@ -3309,7 +3309,7 @@ async def merge_parts(
                 StockLevel.part_id.in_(all_ids)).distinct())).all():
             if not _whs.reachable(_r, _loc, _wid):
                 raise await _whs.deny(db, _loc, _wid)
-    await stock_posting.lock_parts(db, all_ids)
+    await stock_posting.lock_parts(db, all_ids, alone=True)
     for p in [target, *sources]:
         await db.refresh(p)
     await db.execute(select(StockLevel.id).where(StockLevel.part_id.in_(all_ids))

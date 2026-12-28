@@ -924,3 +924,56 @@ async def test_a_job_line_says_when_some_of_it_came_from_outside_a_bin(client):
     oid = await _order(client, H, loc)
     await _add_product_line(client, H, oid, pid, 2, bins=[{"bin_id": a, "qty": 1}, {"bin_id": None, "qty": 1}])
     assert (await client.get(f"/api/orders/{oid}", headers=H)).json()["lines"][0]["bins"] == ["A1", "outside a bin"]
+
+
+@pg
+@pytest.mark.parametrize("flow", ("till", "write_off", "job"))
+@pytest.mark.parametrize("shape", ("other_bin_on", "other_bin_off", "no_bins"))
+async def test_pg_stock_leaves_while_more_of_it_arrives(client, monkeypatch, shape, flow):
+    """1 piece leaves the fullest bin while 2 arrive in another one (or in no bin): neither may answer
+    500. A pause after each stock write and row lock makes the two overlap."""
+    from sqlalchemy.ext.asyncio import AsyncSession
+    real = AsyncSession.execute
+
+    async def execute(self, q, *x, **k):
+        res = await real(self, q, *x, **k)
+        t = str(q)
+        if t.startswith("UPDATE stock_levels") or "FOR UPDATE" in t[-60:] or "FOR NO KEY UPDATE" in t[-60:]:
+            await asyncio.sleep(.02)
+        return res
+    H, loc, a, b = await _shop(client)
+    till, codes = await _till(client, H), []
+    monkeypatch.setattr(AsyncSession, "execute", execute)
+    for i in range(6):
+        pid = (await _product(client, H))["id"]
+        await _bins(client, H, True)
+        if shape == "no_bins":
+            await _receive(client, H, loc, pid, 25)
+        else:
+            await _receive(client, H, loc, pid, 5, bin_id=a)
+            await _receive(client, H, loc, pid, 20, bin_id=b)
+        await _bins(client, H, shape == "other_bin_on")
+        out = _take(client, H, loc, pid, 1, flow, **({"till": till} if flow == "till" else {}))
+        come = client.post("/api/inventory/postings", headers=H, json={"location_id": loc, "lines": [
+            {"part_id": pid, "qty": 2, "purchase_price": 7, **({} if shape == "no_bins" else {"bin_id": a})}]})
+        rs = await asyncio.wait_for(asyncio.gather(*((out, come) if i % 2 else (come, out))), 60)
+        codes += [r.status_code for r in rs]
+        left = (await client.get(f"/api/inventory/parts/{pid}/stock", headers=H)).json()["items"]
+        assert sum(x["available"] for x in left) == 26, codes
+    assert max(codes) < 300, codes
+
+
+@pg
+async def test_pg_merging_products_waits_for_a_line_being_saved(client, db):
+    """A movement for the old product that isn't committed yet still ends up on the kept one."""
+    H, loc, a, b = await _shop(client)
+    keep, old = (await _product(client, H))["id"], (await _product(client, H))["id"]
+    db.add(StockMovement(part_id=old, location_id=loc, movement_type="adjust", qty=0, ref_type="late"))
+    await db.flush()
+    merge = asyncio.create_task(client.post("/api/inventory/parts/merge", headers=H, json={"target_id": keep, "source_ids": [old]}))
+    done, _wait = await asyncio.wait({merge}, timeout=1)
+    assert not done
+    await db.commit()
+    r = await asyncio.wait_for(merge, 30)
+    assert r.status_code == 200, r.text
+    assert (await db.execute(select(StockMovement.part_id).where(StockMovement.ref_type == "late"))).scalar_one() == keep

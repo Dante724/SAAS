@@ -17,17 +17,22 @@ from backend.services.money import q2, q4
 async def _lock_part(db, part: Part) -> None:
     """Row-lock `part` and reload it, so a moving-average update reads the average and on-hand
     another receipt just committed (two concurrent receipts otherwise each weight against the old
-    average and the later write wins). Lock order: the part, then its stock rows."""
+    average and the later write wins). Lock order: the part, then its stock rows.
+    FOR NO KEY UPDATE, not FOR UPDATE: a draw holds the stock rows when it writes its movement, which
+    references the part (FOR KEY SHARE), so a plain FOR UPDATE here deadlocked with it."""
     await db.execute(select(Part).where(Part.id == part.id)
-                     .with_for_update().execution_options(populate_existing=True))
+                     .with_for_update(key_share=True).execution_options(populate_existing=True))
 
 
-async def lock_parts(db, part_ids) -> None:
+async def lock_parts(db, part_ids, *, alone: bool = False) -> None:
     """Row-lock several parts in id order before a multi-line receipt or recost, so two documents
-    holding the same products in a different line order can't deadlock on `_lock_part`."""
+    holding the same products in a different line order can't deadlock on `_lock_part`.
+    `alone` (a merge) also waits for everything being written that points at them, such as a job line
+    not saved yet."""
     ids = sorted({p for p in part_ids if p})
     if ids:
-        await db.execute(select(Part.id).where(Part.id.in_(ids)).order_by(Part.id).with_for_update())
+        await db.execute(select(Part.id).where(Part.id.in_(ids)).order_by(Part.id)
+                         .with_for_update(key_share=not alone))
 
 
 async def apply_receipt_line(
