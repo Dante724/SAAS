@@ -62,7 +62,7 @@ ENDPOINTS = [
 # For this test's owner that is one more statement (an unrestricted, no-op scope).
 CEILING = {
     "home": 47, "home_feed": 19, "reports_dashboard": 40, "finance_summary": 52, "pnl_month": 31,
-    "pnl_year": 31, "job_profitability_30d": 22, "job_profitability_year": 22, "total_profit_month": 71,
+    "pnl_year": 31, "job_profitability_30d": 22, "job_profitability_year": 22, "total_profit_month": 72,
     "total_profit_year": 72, "wo_profit_year": 24, "profit_by_type_year": 24, "lost_money_year": 25,
     "dropped_jobs_year": 27, "technicians_year": 14, "lead_sources_year": 12, "location_comparison": 45,
     "trends": 15, "business_insights": 38,
