@@ -1528,16 +1528,39 @@ function BulkAdjustModal({ items, onClose, onDone }: { items: Product[]; onClose
   const [mode, setMode] = useState<"set" | "delta">("set");
   const [vals, setVals] = useState<Record<string, number>>({});
   const [note, setNote] = useState("");
+  // On-hand AT the chosen location (not p.qty_available, which totals every location). Without this a
+  // "Set to" sent an unchanged product's grand total to one location and invented stock there.
+  const [onHand, setOnHand] = useState<Record<string, number>>({});
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
+  // One Idempotency-Key per attempt: kept while the same unchanged batch is retried (a lost reply),
+  // and remade whenever the person changes the location, mode, a quantity or the note.
+  const idem = useRef(idempotencyKey());
   useEffect(() => { api.get<any>("/staff/locations").then((r) => { const it = r.items || r || []; setLocations(it); if (it[0]) setLocId(it[0].id); }).catch(loadFailed("locations")); }, []);
+  // Load — and refresh on every location change — the on-hand at that location for these products.
+  useEffect(() => {
+    if (!locId) { setOnHand({}); return; }
+    let live = true;
+    api.get<any>(`/inventory/stock-at?location_id=${encodeURIComponent(locId)}&part_ids=${items.map((p) => p.id).join(",")}`)
+      .then((r) => { if (live) { setOnHand(r.levels || {}); idem.current = idempotencyKey(); } })
+      .catch(() => { if (live) setOnHand({}); });
+    return () => { live = false; };
+  }, [locId]);
   const fld = "glass-input rounded-xl px-3 py-2 text-xs";
   const lbl2 = "block text-xs font-semibold text-ink-tertiary  mb-1";
+  const here = (id: string) => onHand[id] ?? 0;         // on-hand at the chosen location
+  const touch = () => { idem.current = idempotencyKey(); };   // a change starts a new idempotent attempt
   async function save() {
-    const rows = items.map((p) => ({ part_id: p.id, ...(mode === "set" ? { set_qty: vals[p.id] ?? (p.qty_available ?? 0) } : { delta: vals[p.id] || 0 }), note: note || null }))
-      .filter((r) => mode === "set" ? true : (r as any).delta !== 0);
-    if (!rows.length) { setErr("Nothing to adjust."); return; }
+    // Send ONLY the rows the person actually changed — a set to its current on-hand, or a zero delta,
+    // is a no-op and must not be sent (sending unchanged rows is what let "Set to" rewrite other
+    // locations' stock). set_qty is the quantity at THIS location, never the all-locations total.
+    const rows = items
+      .map((p) => mode === "set"
+        ? (vals[p.id] !== undefined && vals[p.id] !== here(p.id) ? { part_id: p.id, set_qty: vals[p.id], note: note || null } : null)
+        : (vals[p.id] ? { part_id: p.id, delta: vals[p.id], note: note || null } : null))
+      .filter((r): r is { part_id: string; set_qty?: number; delta?: number; note: string | null } => r !== null);
+    if (!rows.length) { setErr("Nothing to adjust — no quantities changed."); return; }
     setBusy(true); setErr(null);
-    try { await api.post("/inventory/parts/bulk-adjust", { location_id: locId, rows }); onDone(); }
+    try { await api.postOnce("/inventory/parts/bulk-adjust", { location_id: locId, rows }, idem.current); onDone(); }
     catch (e: any) { setErr(e.message || "Could not adjust"); setBusy(false); }
   }
   return (
@@ -1550,8 +1573,8 @@ function BulkAdjustModal({ items, onClose, onDone }: { items: Product[]; onClose
             <div><label className={lbl2}>Location</label><TeklySelect value={locId} onChange={(e) => setLocId(e.target.value)} className={`${fld} w-full`}>{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>
             <div><label className={lbl2}>Mode</label>
               <div className="flex gap-1.5">
-                <button onClick={() => setMode("set")} className={`flex-1 rounded-lg border px-2 py-2 text-xs font-semibold ${mode === "set" ? "border-primary bg-primary/5 text-primary" : "border-slate-200 text-ink-secondary"}`}>Set to</button>
-                <button onClick={() => setMode("delta")} className={`flex-1 rounded-lg border px-2 py-2 text-xs font-semibold ${mode === "delta" ? "border-primary bg-primary/5 text-primary" : "border-slate-200 text-ink-secondary"}`}>Add / subtract</button>
+                <button onClick={() => { setMode("set"); setVals({}); touch(); }} className={`flex-1 rounded-lg border px-2 py-2 text-xs font-semibold ${mode === "set" ? "border-primary bg-primary/5 text-primary" : "border-slate-200 text-ink-secondary"}`}>Set to</button>
+                <button onClick={() => { setMode("delta"); setVals({}); touch(); }} className={`flex-1 rounded-lg border px-2 py-2 text-xs font-semibold ${mode === "delta" ? "border-primary bg-primary/5 text-primary" : "border-slate-200 text-ink-secondary"}`}>Add / subtract</button>
               </div>
             </div>
           </div>
@@ -1560,12 +1583,12 @@ function BulkAdjustModal({ items, onClose, onDone }: { items: Product[]; onClose
             {items.map((p) => (
               <div key={p.id} className="flex items-center gap-2">
                 <span className="flex-1 text-xs font-semibold text-ink-primary truncate">{p.name}{p.sku ? <span className="text-ink-tertiary font-normal"> · {p.sku}</span> : null}</span>
-                <span className="w-16 text-right text-xs tabular-nums text-ink-tertiary">{p.qty_available ?? 0}</span>
-                <input type="number" value={vals[p.id] ?? (mode === "set" ? (p.qty_available ?? 0) : 0)} onChange={(e) => setVals({ ...vals, [p.id]: Number(e.target.value) })} className={`${fld} w-20 text-right`} />
+                <span className="w-16 text-right text-xs tabular-nums text-ink-tertiary">{here(p.id)}</span>
+                <input type="number" value={vals[p.id] ?? (mode === "set" ? here(p.id) : 0)} onChange={(e) => { setVals({ ...vals, [p.id]: Number(e.target.value) }); touch(); }} className={`${fld} w-20 text-right`} />
               </div>
             ))}
           </div>
-          <div><label className={lbl2}>Reason / note</label><input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Recount, correction…" className={`${fld} w-full`} /></div>
+          <div><label className={lbl2}>Reason / note</label><input value={note} onChange={(e) => { setNote(e.target.value); touch(); }} placeholder="Recount, correction…" className={`${fld} w-full`} /></div>
     </Drawer>
   );
 }

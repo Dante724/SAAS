@@ -1036,7 +1036,8 @@ async def extract_posting(
 class BulkAdjustRow(BaseModel):
     part_id: str
     set_qty: Optional[Qty] = None      # set absolute on-hand at the location
-    delta: Optional[float] = None        # or add/subtract this much
+    delta: Optional[Qty] = None        # or add/subtract this much (bounded like set_qty: a barcode
+                                       # typed as an amount is refused with a hint, not a 500)
     note: Optional[str] = None
 
 
@@ -1048,58 +1049,118 @@ class BulkAdjustIn(BaseModel):
 @router.post("/parts/bulk-adjust")
 async def bulk_adjust(
     data: BulkAdjustIn,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_manage_inventory")),
 ):
     """ShopMonkey-style bulk quantity adjustment across selected parts. Each row either
-    sets an absolute on-hand (`set_qty`) or applies a `delta`; one `adjust` movement each."""
+    sets an absolute on-hand (`set_qty`) or applies a `delta`; one `adjust` movement per product."""
     if not data.location_id:
         raise HTTPException(422, "Warehouse is required")
     if not data.rows:
         raise HTTPException(422, "No rows to adjust")
-    # All or nothing. Resolve every row to a delta read-only first and collect anything that can't be
-    # saved, so the whole batch is refused before a single write. Previously each row committed on its
-    # own, so a refused row (e.g. a never-priced product counted up) left the earlier rows saved while
-    # the person saw only an error — and pressing Apply again re-applied those rows, doubling them.
-    plan: list[tuple] = []           # (part, delta, note) for every non-zero row
-    need_cost: list[str] = []        # products counted up with no cost to fall back on
-    for r in data.rows:
-        if r.set_qty is None and r.delta is None:
-            raise HTTPException(422, "Each row needs set_qty or delta")
-        part = (await db.execute(select(Part).where(
-            Part.id == r.part_id, Part.org_id == current.org_id))).scalar_one_or_none()
-        if not part:
-            raise HTTPException(404, f"Part {r.part_id} not found")
-        if r.delta is not None:
-            delta = float(r.delta)
-        else:
-            cur = (await db.execute(select(func.coalesce(func.sum(StockLevel.qty_available), 0))
-                                    .where(StockLevel.part_id == r.part_id,
-                                           StockLevel.location_id == data.location_id))).scalar() or 0
-            delta = float(r.set_qty) - float(cur)
-        if delta == 0:
-            continue
-        # A count up books stock in and must have a cost; a never-priced product can't be priced here
-        # (no cost box), so refuse the batch and name it rather than booking it in at 0 (B-01/B6).
-        if delta > 0 and not (part.avg_cost or part.cost_price):
-            need_cost.append(part.name)
-        plan.append((part, delta, r.note))
-    if need_cost:
-        names = ", ".join(f"“{n}”" for n in need_cost)
-        raise HTTPException(422, "These products have no cost yet, so a bulk count-up can't price them: "
-                                 f"{names}. Receive or adjust each one on its own, where you can enter a "
-                                 "unit cost, then run the bulk adjust again.")
-    # Apply every row in ONE transaction (commit=False per row, one commit at the end). Any failure
-    # here raises and the session rolls back, so nothing is saved — never a partial batch.
-    for part, delta, note in plan:
-        # A count down is a write-off of the difference (never below zero, logged negative); a
-        # count up is an adjustment in. The single adjust path only takes positive quantities.
-        await _do_adjust(part.id, StockAdjust(
-            location_id=data.location_id, qty=abs(delta),
-            movement_type="adjust" if delta > 0 else "writeoff",
-            note=note or "Bulk adjust"), db, current, commit=False)
-    await db.commit()
-    return {"ok": True, "adjusted": len(plan)}
+    from backend.services.idempotency import run_once
+
+    async def _apply():
+        # Lock the products, then their stock rows, both in id order, BEFORE reading any quantity.
+        # Two bulk adjusts (or a bulk adjust running beside a till sale or a write-off) that touch the
+        # same products in a different row order would otherwise take the row locks in opposite orders
+        # and deadlock (Postgres aborts one with a 500); and two people setting the same products to an
+        # absolute on-hand would each read the old count and overwrite instead of serialising. Locking
+        # up front in a fixed order removes both — every writer waits its turn on each product in turn.
+        part_ids = sorted({r.part_id for r in data.rows if r.part_id})
+        await stock_posting.lock_parts(db, part_ids)
+        if part_ids:
+            await db.execute(select(StockLevel.id).where(
+                StockLevel.part_id.in_(part_ids),
+                StockLevel.location_id == data.location_id).order_by(StockLevel.id).with_for_update())
+
+        # Read the on-hand at this location AFTER locking, and keep a running count per product so a
+        # "Set to" resolves against what it will actually be, not a stale read: the same product listed
+        # twice (set 9, then set 9) ends at 9, not 13, and a set-then-delta on one product composes.
+        parts: dict[str, Part] = {}
+        running: dict[str, float] = {}
+        start: dict[str, float] = {}
+        for pid in part_ids:
+            part = (await db.execute(select(Part).where(
+                Part.id == pid, Part.org_id == current.org_id))).scalar_one_or_none()
+            if not part:
+                raise HTTPException(404, f"Part {pid} not found")
+            parts[pid] = part
+            cur = float((await db.execute(select(func.coalesce(func.sum(StockLevel.qty_available), 0))
+                         .where(StockLevel.part_id == pid,
+                                StockLevel.location_id == data.location_id))).scalar() or 0)
+            running[pid] = start[pid] = cur
+
+        # Resolve every row against the running count, in the order sent, collecting a per-product note.
+        notes: dict[str, Optional[str]] = {}
+        for r in data.rows:
+            if r.set_qty is None and r.delta is None:
+                raise HTTPException(422, "Each row needs set_qty or delta")
+            if r.delta is not None:
+                running[r.part_id] = running[r.part_id] + float(r.delta)
+            else:
+                running[r.part_id] = float(r.set_qty)
+            if r.note:
+                notes[r.part_id] = r.note
+
+        # All or nothing. Net each product to one change, collect anything that can't be saved, and
+        # refuse the whole batch before a single write — so a refused row never leaves earlier rows
+        # saved, and a re-press can't double-count (that path is also guarded by the Idempotency-Key).
+        plan: list[tuple] = []           # (part, net_delta, note) per changed product
+        need_cost: list[str] = []        # products counted up with no cost to fall back on
+        for pid in part_ids:             # id order = lock order, so the writes keep it too
+            delta = running[pid] - start[pid]
+            if delta == 0:
+                continue
+            part = parts[pid]
+            # A count up books stock in and must have a cost; a never-priced product can't be priced
+            # here (no cost box), so refuse the batch and name it rather than booking it in at 0 (B6).
+            if delta > 0 and not (part.avg_cost or part.cost_price):
+                need_cost.append(part.name)
+            plan.append((part, delta, notes.get(pid)))
+        if need_cost:
+            names = ", ".join(f"“{n}”" for n in need_cost)
+            raise HTTPException(422, "These products have no cost yet, so a bulk count-up can't price them: "
+                                     f"{names}. Receive or adjust each one on its own, where you can enter a "
+                                     "unit cost, then run the bulk adjust again.")
+        # Apply in ONE transaction (commit=False per product, one commit at the end). Any failure here
+        # raises and the session rolls back, so nothing is saved — never a partial batch.
+        for part, delta, note in plan:
+            # A count down is a write-off of the difference (never below zero, logged negative); a
+            # count up is an adjustment in. The single adjust path only takes positive quantities.
+            await _do_adjust(part.id, StockAdjust(
+                location_id=data.location_id, qty=abs(delta),
+                movement_type="adjust" if delta > 0 else "writeoff",
+                note=note or "Bulk adjust"), db, current, commit=False)
+        await db.commit()
+        return {"ok": True, "adjusted": len(plan)}
+
+    # Idempotency-Key (when the client sends one): a lost reply that the person retries replays the
+    # first answer instead of applying the batch twice. Without the header this just runs _apply once.
+    return await run_once(db, current.org_id, request, "inventory.bulk_adjust", data.model_dump(), _apply)
+
+
+@router.get("/stock-at")
+async def stock_at_location(
+    location_id: str,
+    part_ids: str = Query(""),
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_manage_inventory")),
+):
+    """On-hand AT one location for the given products (comma-separated ids). The bulk-adjust screen
+    reads this so it shows and sets the quantity at the chosen location — not the all-locations total,
+    which made "Set to" send an unchanged product's grand total to one location and invent stock."""
+    ids = [p for p in (part_ids or "").split(",") if p]
+    if not location_id or not ids:
+        return {"levels": {}}
+    rows = (await db.execute(
+        select(StockLevel.part_id, func.coalesce(func.sum(StockLevel.qty_available), 0))
+        .where(StockLevel.org_id == current.org_id,
+               StockLevel.part_id.in_(ids),
+               StockLevel.location_id == location_id)
+        .group_by(StockLevel.part_id))).all()
+    return {"levels": {pid: float(q) for pid, q in rows}}
 
 
 @router.get("/to-order")
