@@ -121,9 +121,8 @@ async def guard_and_draw(db, *, org_id, part_id, location_id, order_id, qty, act
     p = await plan_consumption(db, part_id=part_id, location_id=location_id, order_id=order_id, qty=qty)
     phys_take = min(qty, max(p["avail"], 0))
     pending = qty - phys_take
-    over_free = max(phys_take - p["free"], 0)
-    own_consume = min(over_free, p["own"])
-    others_block = q4(over_free - own_consume)
+    own_consume = min(phys_take, p["own"])      # what is held for this job goes first, so no hold is left behind
+    others_block = q4(max(phys_take - own_consume - p["free"], 0))
     if others_block > 1e-9 and not allow_override:
         return {"take": 0, "pending": 0, "blocked": others_block, "overrides": []}
     res = await draw(db, org_id=org_id, part_id=part_id, location_id=location_id, order_id=order_id,

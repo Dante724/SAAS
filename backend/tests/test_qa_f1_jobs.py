@@ -106,7 +106,7 @@ async def test_recommendation_refuses_another_shops_product(client, tenant):
     assert p.status_code == 404, p.text
 
 
-# ── 4. dropping a job moves no stock; an unused part goes back when its line is removed ───────────────────────────────────
+# ── 4. parts a dropped job took stay used (Orderry); unused ones come off the job by hand ───────
 async def _job_with_part(client, h, qty=2, stock=10):
     loc = await K.loc(client, h)
     pid = await K.part(client, h, loc, "Screen", 50, 10, qty=stock)
@@ -116,48 +116,29 @@ async def _job_with_part(client, h, qty=2, stock=10):
 
 
 @pytest.mark.asyncio
-async def test_dropping_a_job_keeps_its_parts_until_a_line_is_removed(client, tenant, db):
-    from sqlalchemy import select
-
-    from backend.models import StockMovement
+@pytest.mark.parametrize("before", ["in_repair", "ready"])
+async def test_dropping_a_job_keeps_its_parts_used(client, tenant, before):
     oid, pid, _ = await _job_with_part(client, tenant)
     assert await K.stock(client, tenant, pid) == 8
-    r = await client.patch(f"/api/orders/{oid}/status", json={"status": "dropped", "reason": "Customer declined"},
-                           headers=tenant)
-    assert r.status_code == 200, r.text
-    assert await K.stock(client, tenant, pid) == 8          # it may be inside the device (as Orderry)
-    # dropped again: still nothing. The unused line removed: back once
-    await client.patch(f"/api/orders/{oid}/status", json={"status": "dropped", "reason": "Customer declined"}, headers=tenant)
+    for body in ({"status": before}, {"status": "dropped", "reason": "Never collected"}):
+        r = await client.patch(f"/api/orders/{oid}/status", json=body, headers=tenant)
+        assert r.status_code == 200, r.text
+    assert await K.stock(client, tenant, pid) == 8                        # the part is in the phone
+    # taken up again: nothing is taken twice. A part that wasn't used comes off the job, back to stock
+    await client.patch(f"/api/orders/{oid}/status", json={"status": "in_repair"}, headers=tenant)
     assert await K.stock(client, tenant, pid) == 8
     line = (await K.lines(client, tenant, oid))[0]
-    for _ in range(2):
-        await client.delete(f"/api/orders/{oid}/lines/{line['id']}", headers=tenant)
+    assert (await client.delete(f"/api/orders/{oid}/lines/{line['id']}", headers=tenant)).status_code == 200
     assert await K.stock(client, tenant, pid) == 10
-    moves = (await db.execute(select(StockMovement.movement_type, StockMovement.qty).where(
-        StockMovement.ref_id == oid, StockMovement.part_id == pid))).all()
-    assert sorted(moves) == [("return", 2), ("use", -2)]
 
 
 @pytest.mark.asyncio
-async def test_dropping_waits_for_nothing_and_reopening_takes_the_parts_again(client, tenant):
+async def test_dropping_waits_for_nothing(client, tenant):
     oid, pid, _ = await _job_with_part(client, tenant, qty=3, stock=2)     # 1 unit still on order
     r = await client.patch(f"/api/orders/{oid}/status", json={"status": "dropped", "reason": "Customer declined"}, headers=tenant)
     assert r.status_code == 200, r.text                                   # pending stock doesn't block a drop
-    assert await K.stock(client, tenant, pid) == 0                        # the 2 it used stay used
-    r = await client.patch(f"/api/orders/{oid}/status", json={"status": "in_repair"}, headers=tenant)
-    assert r.status_code == 200, r.text
-    assert await K.stock(client, tenant, pid) == 0                        # back on the job
+    assert await K.stock(client, tenant, pid) == 0
     assert (await K.lines(client, tenant, oid))[0]["pending_stock"] == 1
-
-
-@pytest.mark.asyncio
-async def test_two_drops_at_once_move_no_stock(client, tenant):
-    import asyncio
-    oid, pid, _ = await _job_with_part(client, tenant)
-    rs = await asyncio.gather(*[client.patch(f"/api/orders/{oid}/status", json={"status": "dropped", "reason": "Customer declined"},
-                                             headers=tenant) for _ in range(2)])
-    assert all(r.status_code == 200 for r in rs), [r.text for r in rs]
-    assert await K.stock(client, tenant, pid) == 8
 
 
 # ── 5. money given back lowers what the customer is charged ────────────────────────────────────

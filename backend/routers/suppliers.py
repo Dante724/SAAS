@@ -31,7 +31,6 @@ from backend.models import (
 from backend.services.auth import get_current_employee, require_perm
 from backend.services.currency import group_amount
 from backend.services.money import q2
-from backend.services.redact import can_see_costs
 from backend.services.dates import shop_today
 from backend.core.spreadsheet import MAX_IMPORT_ROWS
 
@@ -62,8 +61,7 @@ async def list_suppliers(
         q = q.where(sm.contact_match([Supplier.name, Supplier.contact_name], Supplier.phone,
                                      Supplier.email, search))
     rows = (await db.execute(q.order_by(Supplier.name))).scalars().all()
-    show = await can_see_costs(db, current)
-    return {"items": [{**_ser(s), **({} if show else {"balance": None})} for s in rows]}
+    return {"items": [_ser(s) for s in rows]}
 
 
 @router.get("/{supplier_id}/ledger")
@@ -337,7 +335,7 @@ async def supplier_performance(
     return {"total_pos": total, "received_pos": len(received), "open_pos": len(open_pos),
             "total_spend": spend, "on_time_pct": on_time_pct, "on_time_n": len(dated),
             "last_order_at": last_order.isoformat() if last_order else None,
-            "balance": float(s.balance or 0) if await can_see_costs(db, current) else None, "price_trend": trend[:6]}
+            "balance": float(s.balance or 0), "price_trend": trend[:6]}
 
 
 class SupplierIn(BaseModel):

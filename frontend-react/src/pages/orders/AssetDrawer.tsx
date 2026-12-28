@@ -27,7 +27,7 @@ import { Badge } from "../../components/Card";
 const TABS = ["General", "Work orders", "History"];
 
 type HistOrder = { id: string; order_number?: string; status?: string; total?: number; created_at?: string };
-type Asset = { id?: string; owner_type?: string; owner_name?: string; client_id?: string; client_balance?: number; client_supplier_net?: number;
+type Asset = { id?: string; owner_type?: string; owner_name?: string; client_id?: string; client_balance?: number;
   asset_type?: string; asset_label?: string; template_key?: string; brand?: string; model?: string; serial?: string; imei?: string; vin?: string; hin?: string; color?: string; condition?: string; asset_status?: string; custom_data?: Record<string, any>; history?: HistOrder[] };
 /* Older moves were logged with the owner as "Client"; the app says "Customer". */
 const zoneLabel = (z?: string) => (!z ? "Unknown" : z === "Client" ? "Customer" : z);
@@ -159,7 +159,7 @@ export default function AssetDrawer({ woNum, assetId, onClose, onSaved }: { woNu
                 </div>
               )}
               <div className="grid grid-cols-2 gap-3">
-                {isClient && a.client_id && (() => { const bv = balanceView(a.client_balance, a.client_supplier_net); return (
+                {isClient && a.client_id && (() => { const bv = balanceView(a.client_balance); return (
                   <F l="Customer balance">{a.client_balance != null
                     ? <>{money(bv.amount)} <span className={`text-xs font-semibold ${bv.className}`}>({bv.label})</span></>
                     : <span className="text-ink-tertiary font-normal">Not available</span>}</F>

@@ -110,7 +110,6 @@ from backend.models import (
     Supplier,
     Transaction,
 )
-from backend.services.ledger import SUPPLIER_LEDGER_REFS
 
 log = logging.getLogger("tekly.reconcile")
 
@@ -272,6 +271,12 @@ async def _gift_cards(db: AsyncSession, org_id: str | None) -> list[Mismatch]:
                *_org_filter(GiftCard.org_id, org_id))
         .execution_options(skip_tenant_filter=True))).all()   # cross-shop by design: a platform sweep
     return [Mismatch("giftcard", o, i, float(s), float(d)) for o, i, s, d in rows]
+
+
+# The contact-ledger rows that are the supplier debt (services/ledger.adjust_supplier_ap callers,
+# routers/suppliers.pay_supplier, the posting/return backfill). A contact that is also a customer
+# has its customer money (payments, refunds, advances) in the same ledger: that isn't AP.
+SUPPLIER_LEDGER_REFS = ("po", "purchase_return", "posting", "supplier", "supplier_payment")
 
 
 async def _suppliers(db: AsyncSession, org_id: str | None) -> list[Mismatch]:

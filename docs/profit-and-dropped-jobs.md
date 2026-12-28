@@ -108,5 +108,4 @@ contacts/Go/public API (C).
 ## Not doing (noted for later)
 - Sales tax and sales commissions don't exist in the data model; the report shows them as 0 and
   says so.
-- Dropping a job moves no stock: parts it used stay used and count in its `cogs`, parts it was still
-  waiting for don't. Staff remove the lines they didn't use, before or after, and those go back on the shelf.
+- Pending stock on a dropped job is left as it is (inventory is workstream A).

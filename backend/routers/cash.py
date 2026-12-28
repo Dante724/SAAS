@@ -501,9 +501,6 @@ _CONTACT_LEGS = {
     SUPPLIER_PAYMENT_REVERSAL: "This transaction reversed a supplier payment, which also put what you owe "
                                "that supplier back. It can't be undone from Cash on its own; pay the "
                                "supplier again instead.",
-    # The shop bought a customer's item (services/conversion.py): it is in stock at this price.
-    "buyback": "This transaction paid a customer for an item the shop bought, which is now in stock. It can't be "
-               "undone from Cash on its own. If they give the money back, record it as income.",
     # Audit FIN-09: the money a gift card was sold for. Voiding it alone leaves the card spendable.
     "gift_card": "This transaction is the money a gift card was sold for. It can't be undone from Cash on "
                  "its own, or the card would stay spendable with no money behind it.",
@@ -888,6 +885,23 @@ async def transfer(
                           lambda: _transfer(data, db, current))
 
 
+async def _transfer_drawers(db, org_id: str, frm: Account, to: Account) -> tuple:
+    """The open drawers a transfer takes cash out of and puts it into, so a drop into the safe or
+    change brought from it is in the drawer's count. A safe can look like the same drawer (a cash
+    account at the same place, or company-wide): the drawer is then the one at the location, else
+    the one that takes the customers' money, else the one the cash left."""
+    a, b = await open_drawer_shift(db, org_id, frm), await open_drawer_shift(db, org_id, to)
+    if not a or a != b:
+        return a, b
+    if bool(frm.location_id) != bool(to.location_id):
+        return (a, None) if frm.location_id else (None, b)
+    took = dict((await db.execute(select(Transaction.account_id, func.count()).where(
+        Transaction.org_id == org_id, Transaction.account_id.in_((frm.id, to.id)),
+        Transaction.ref_type.in_(("order", "invoice", "sale")), Transaction.amount > 0)
+        .group_by(Transaction.account_id))).all())
+    return (a, None) if took.get(frm.id, 0) >= took.get(to.id, 0) else (None, b)
+
+
 async def _transfer(data: TransferIn, db: AsyncSession, current: Employee):
     if data.from_account_id == data.to_account_id:
         raise HTTPException(400, "Choose two different accounts")
@@ -945,15 +959,16 @@ async def _transfer(data: TransferIn, db: AsyncSession, current: Employee):
             credit = q2(debit / rate)
         fx = rate
 
-    await post_transaction(db, current.org_id, frm.id, "transfer", -debit,
-                           comment=data.comment or "Transfer out", ref_type="manual",
-                           employee_id=current.id, transfer_pair_id=pair, fx_rate=fx)
+    out = await post_transaction(db, current.org_id, frm.id, "transfer", -debit,
+                                 comment=data.comment or "Transfer out", ref_type="manual",
+                                 employee_id=current.id, transfer_pair_id=pair, fx_rate=fx)
     # The money must come out of a cashbox this role may use (checked above); it may go into any
     # (a cash drop from the till into the safe). The role still can't see the safe's balance.
     with system_posting(db):
-        await post_transaction(db, current.org_id, to.id, "transfer", credit,
-                               comment=data.comment or "Transfer in", ref_type="manual",
-                               employee_id=current.id, transfer_pair_id=pair, fx_rate=fx)
+        into = await post_transaction(db, current.org_id, to.id, "transfer", credit,
+                                      comment=data.comment or "Transfer in", ref_type="manual",
+                                      employee_id=current.id, transfer_pair_id=pair, fx_rate=fx)
+    out.shift_id, into.shift_id = await _transfer_drawers(db, current.org_id, frm, to)
     await db.commit()
     return {"ok": True, "debited": debit, "credited": credit, "rate": fx,
             "from_currency": from_ccy, "to_currency": to_ccy}
@@ -1003,6 +1018,7 @@ async def order_payment_context(
             by_method.setdefault(a.payment_option, []).append(_ser_account(a))
     # Paid net of refunds, and what's still owed net of credit notes: the shared definitions the
     # pay endpoint enforces, so the pre-filled amount is never more than the balance due.
+    from backend.services.ledger import overpayment_spent
     from backend.services.order_money import balance_due, credited, net_paid, overpaid
     prepaid = (await db.execute(
         select(func.coalesce(func.sum(Payment.amount), 0)).select_from(Payment)
@@ -1016,7 +1032,8 @@ async def order_payment_context(
         "credited": await credited(db, order_id),
         "prepaid": prepaid,
         "remaining": await balance_due(db, o),
-        "overpaid": await overpaid(db, o),   # refund due if prepayments exceed total
+        # refund due if prepayments exceed total, less what already paid for something else
+        "overpaid": q2(max(0.0, await overpaid(db, o) - await overpayment_spent(db, o))),
         "written_off": float(o.written_off or 0),   # unpaid balance of a dropped job
         "accounts_by_method": by_method,
     }
@@ -1183,11 +1200,11 @@ async def _pay_order(order_id: str, data: OrderPaymentIn, db: AsyncSession, curr
         # No money moves: posting "income" here erased real debt when the client had no credit at
         # all (B3). The credit is spent by charging the job up front (spend_credit), so the same
         # credit can't pay a second job before this one closes.
-        from backend.services.ledger import available_credit, owed_as_supplier, spend_credit
+        from backend.services.ledger import available_credit, spend_credit
         credit = await available_credit(db, current.org_id, o.client_id, order_id)
         if q2(amount) > credit:
             raise HTTPException(400, f"This customer has only {group_amount(credit)} of credit to pay from. "
-                                     "Take the rest in cash or by card." + await owed_as_supplier(db, o.client_id))
+                                     "Take the rest in cash or by card.")
         await _before_new_invoice(db, current.org_id, o, True)
         await apply_order_payment(db, o, amount, method="balance", received_by_id=current.id,
                                   reference="Paid from customer credit")
@@ -1371,7 +1388,8 @@ async def _refund_overpayment(order_id: str, data: PrepayIn, db: AsyncSession, c
     from backend.services import refunds
     from backend.services.order_money import overpaid
     await refunds.assert_refund_right(db, current, acc)     # PR C1 (owner call C6)
-    excess = await overpaid(db, o)
+    from backend.services.ledger import overpayment_spent
+    excess = q2(max(0.0, await overpaid(db, o) - await overpayment_spent(db, o)))
     room = max(excess, await refundable_without_discount(db, o))
     if data.amount is None or data.amount <= 0:
         raise HTTPException(400, "Refund amount must be positive")
@@ -1625,15 +1643,7 @@ async def client_balances(
         select(Client).where(Client.org_id == current.org_id, Client.balance != 0)
         .order_by(Client.balance)
     )).scalars().all()
-    # the part of each balance that is supplier business (- = the shop owes them for goods)
-    from backend.models import ClientLedgerEntry
-    from backend.services.ledger import SUPPLIER_LEDGER_REFS
-    sup = dict((await db.execute(
-        select(ClientLedgerEntry.client_id, func.sum(ClientLedgerEntry.amount)).where(
-            ClientLedgerEntry.org_id == current.org_id, ClientLedgerEntry.ref_type.in_(SUPPLIER_LEDGER_REFS))
-        .group_by(ClientLedgerEntry.client_id))).all())
-    return {"items": [{"id": c.id, "name": c.name, "phone": c.phone, "balance": c.balance,
-                       "supplier_net": round(float(sup.get(c.id) or 0), 2)} for c in rows]}
+    return {"items": [{"id": c.id, "name": c.name, "phone": c.phone, "balance": c.balance} for c in rows]}
 
 
 @router.get("/summary")

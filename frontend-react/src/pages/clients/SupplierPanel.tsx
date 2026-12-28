@@ -13,8 +13,7 @@ import { buttonClass } from "../../components/Button";
  * Supplier row's id, so everything it writes stays connected to POs, the ledger,
  * cashboxes and reports. */
 type Entry = { id: string; entry_type: string; amount: number; note?: string; created_at: string };
-type Ledger = { supplier_balance: number | null;   // null: hidden from this role
-  entries: Entry[] };
+type Ledger = { supplier_balance: number; entries: Entry[] };
 type Field = "" | "sku" | "barcode" | "name" | "cost_price" | "sell_price";
 type ImportResult = { dry_run: boolean; updated: number; created: number; skipped: number; errors: { row: number; error: string }[] };
 
@@ -46,7 +45,7 @@ export default function SupplierPanel({ supplierId, onSaved }: { supplierId: str
 
   function reloadBalance() {
     api.get<{ items: Supplier[] }>("/suppliers").then((r) => setF((r.items || []).find((s) => s.id === supplierId) || null)).catch(loadFailed("suppliers"));
-    api.get<Ledger>(`/suppliers/${supplierId}/ledger`).then(setLed).catch(() => setLed({ supplier_balance: null, entries: [] }));
+    api.get<Ledger>(`/suppliers/${supplierId}/ledger`).then(setLed).catch(() => setLed({ supplier_balance: 0, entries: [] }));
   }
   useEffect(() => {
     reloadBalance();
@@ -129,7 +128,7 @@ export default function SupplierPanel({ supplierId, onSaved }: { supplierId: str
             <div className="flex items-baseline justify-between mb-3">
               <span className="text-xs font-semibold text-ink-tertiary ">Statement: what we owe</span>
               <div className="flex items-center gap-2">
-                <span className="text-lg font-semibold text-ink-primary">{(led?.supplier_balance ?? f.balance) == null ? "—" : money((led?.supplier_balance ?? f.balance) as number)}</span>
+                <span className="text-lg font-semibold text-ink-primary">{money(led?.supplier_balance ?? f.balance ?? 0)}</span>
                 <button onClick={() => setPaying((v) => !v)} className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold text-primary border border-primary/30 hover:bg-primary/10"><M n="payments" c="text-sm" />Record payment</button>
               </div>
             </div>

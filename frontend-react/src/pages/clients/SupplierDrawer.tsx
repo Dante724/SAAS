@@ -12,8 +12,7 @@ import { buttonClass } from "../../components/Button";
  * returns as a running statement), and a price-list import that reuses the backend's
  * column-mapping engine with a dry-run preview before it rewrites any cost basis. */
 type Entry = { id: string; entry_type: string; amount: number; note?: string; created_at: string };
-type Ledger = { supplier_balance: number | null;   // null: hidden from this role
-  entries: Entry[] };
+type Ledger = { supplier_balance: number; entries: Entry[] };
 type Field = "" | "sku" | "barcode" | "name" | "cost_price" | "sell_price";
 type ImportResult = { dry_run: boolean; updated: number; created: number; skipped: number; errors: { row: number; error: string }[] };
 
@@ -39,7 +38,7 @@ export default function SupplierDrawer({ supplier, onClose, onSaved }: { supplie
 
   const [perf, setPerf] = useState<any>(null);
   useEffect(() => {
-    api.get<Ledger>(`/suppliers/${supplier.id}/ledger`).then(setLed).catch(() => setLed({ supplier_balance: supplier.balance ?? null, entries: [] }));
+    api.get<Ledger>(`/suppliers/${supplier.id}/ledger`).then(setLed).catch(() => setLed({ supplier_balance: supplier.balance ?? 0, entries: [] }));
     api.get<any>(`/suppliers/${supplier.id}/performance`).then(setPerf).catch(loadFailed("supplier details"));
   }, [supplier.id]);
   const flash = (m: string) => { setToast(m); setTimeout(() => setToast(null), 1800); };
@@ -56,9 +55,8 @@ export default function SupplierDrawer({ supplier, onClose, onSaved }: { supplie
   const fld = "glass-input rounded-xl px-3 py-2 text-sm w-full";
   const lbl = "block text-xs font-semibold  text-ink-tertiary mb-1";
 
-  const owed = led?.supplier_balance ?? f.balance;
   return (
-    <Drawer title={f.name || "Supplier"} sub={<>Supplier · balance {owed == null ? "—" : money(owed)}</>} label="Supplier" onClose={onClose}
+    <Drawer title={f.name || "Supplier"} sub={<>Supplier · balance {money(led?.supplier_balance ?? f.balance ?? 0)}</>} label="Supplier" onClose={onClose}
       tabs={<Tabs look="underline" label="Supplier sections" value={tab} onChange={setTab}
         tabs={[{ id: "ledger", label: "Balance & details" }, { id: "price", label: "Price list" }]} />}>
           {tab === "ledger" && (
@@ -99,7 +97,7 @@ export default function SupplierDrawer({ supplier, onClose, onSaved }: { supplie
               <div className="rounded-2xl bg-slate-50/70 border border-slate-200/80 p-4">
                 <div className="flex items-baseline justify-between mb-3">
                   <span className="text-xs font-semibold text-ink-tertiary ">Statement</span>
-                  <span className="text-lg font-semibold text-ink-primary">{owed == null ? "—" : money(owed)}</span>
+                  <span className="text-lg font-semibold text-ink-primary">{money(led?.supplier_balance ?? 0)}</span>
                 </div>
                 {!led ? <div className="text-xs text-ink-tertiary py-4">Loading…</div>
                   : led.entries.length === 0 ? <div className="text-xs text-ink-tertiary py-4">Nothing here yet. Bills and returns from this supplier show up here.</div>

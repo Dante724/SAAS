@@ -767,11 +767,11 @@ async def _record_payment(invoice_id: str, data: "PaymentIn", db: AsyncSession, 
     if data.method == "balance":
         # Paid out of credit the client already holds: no money moves (without credit it used to
         # erase debt, B3). The credit is spent below (spend_credit) so it can't pay twice.
-        from backend.services.ledger import available_credit, owed_as_supplier
+        from backend.services.ledger import available_credit
         credit = await available_credit(db, current.org_id, inv.client_id, inv.order_id)
         if float(applied) > credit + 0.005:
             raise HTTPException(400, f"This customer has only {group_amount(credit)} of credit to pay from. "
-                                     "Take the rest in cash or by card." + await owed_as_supplier(db, inv.client_id))
+                                     "Take the rest in cash or by card.")
     # When the money came in: today by default; an earlier day is a retroactive cash entry.
     paid_at, retro = now_utc(), False
     if data.paid_at:
@@ -940,11 +940,12 @@ async def _expected_cash(db, shift: CashShift) -> dict:
         CashDrawerMovement.shift_id == shift.id, CashDrawerMovement.direction == "in"))).scalar() or 0.0
     pay_out = (await db.execute(select(func.coalesce(func.sum(CashDrawerMovement.amount), 0.0)).where(
         CashDrawerMovement.shift_id == shift.id, CashDrawerMovement.direction == "out"))).scalar() or 0.0
+    # Cash moved to or from another cashbox (a drop into the safe) is linked the same way.
     # 144bh: manual cash income/expense booked on this location's till during the shift (signed:
     # income +, expense −). Linked at post time via Transaction.shift_id.
     manual_cash = (await db.execute(select(func.coalesce(func.sum(Transaction.amount), 0.0)).where(
         Transaction.shift_id == shift.id, Transaction.status != "deleted",
-        Transaction.txn_type.in_(("income", "expense"))))).scalar() or 0.0
+        Transaction.txn_type.in_(("income", "expense", "transfer"))))).scalar() or 0.0
     # M9 / B3 recheck: a counter-sale return's cash leg is a "refund" Transaction on the till (sales
     # have no Payment row), linked to the shift when the return is made (sales._return_sale_items);
     # job refunds carry the shift on their Payment above, so only ref_type "refund" counts here.

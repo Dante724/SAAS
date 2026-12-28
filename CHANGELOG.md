@@ -1,29 +1,5 @@
 # Changelog
 
-## Five stock and money fixes (28 Dec 2026)
-
-- **Purchase orders are on credit unless you say otherwise.** Orders made from the reorder list, the
-  forecast or a job were "Paid / cash", so the supplier's bill never showed up. Now receiving them
-  adds to what you owe. Orders on credit and paid / cash ones can't be merged or grouped together.
-- **What you owe a supplier isn't customer credit.** A contact who is both could pay a job from the
-  money you owed them for goods, or be paid it out, and the supplier bill was still there to pay again.
-- **"Recalculate balances" is gone** (Settings > General, and `POST /api/staff/ledger/rebuild`). It
-  charged refunded and dropped jobs a second time.
-- **Dropping a job ("Not collected") no longer puts its parts back on the shelf.** They may be inside the
-  device. Remove the lines you didn't use, before or after, and those go back. The parts used now count
-  as the job's cost in the dropped jobs report.
-- **Turning a customer's item into a product now buys it from them.** The price is required (0 if they
-  gave it away). It is paid from a cashbox or added to their balance, the item becomes the shop's, and it
-  goes into stock at that price. `POST /api/conversions/asset-to-product` takes `pay_account_id`.
-- **One balance per contact, said plainly.** Money you owe someone for goods reads "You owe", not "In
-  credit", with how much of it is for goods. A balance correction that lowers what you owe them takes it
-  off the supplier bill first, so it can't be paid again; undoing the correction puts the bill back. It needs
-  the right to pay suppliers.
-- What you owe a supplier is hidden from staff who can't see purchase prices.
-- An item that was written off can't become a product, and two people converting one item at once make one.
-- An item on an open job can't be written off until that job is closed.
-- Archiving a job says its parts go back in stock.
-
 ## bl144s1 — Subscription billing: one global price list, plans enforced (launch audit C13)
 
 - **Plans (USD, yearly = 10 × monthly; same numbers as the website, `website/site.config.js`):**

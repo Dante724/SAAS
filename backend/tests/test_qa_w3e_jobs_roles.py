@@ -413,15 +413,17 @@ async def test_bulk_set_active_takes_the_value_as_text(client, tenant, db, value
 @pytest.mark.asyncio
 async def test_dropped_job_with_nothing_done_isnt_a_write_off(client, tenant):
     loc = await K.loc(client, tenant)
-    pid = await K.part(client, tenant, loc, "Screen", 150, 50, qty=0)       # the part never arrived
+    pid = await K.part(client, tenant, loc, "Screen", 150, 50, qty=3)
     oid, _ = await K.job(client, tenant, loc)
     await K.add_line(client, tenant, oid, **{**PART, "ref_id": pid, "unit_price": 150})
+    line = (await K.lines(client, tenant, oid))[0]                       # not used: taken off the job first
+    await client.delete(f"/api/orders/{oid}/lines/{line['id']}", headers=tenant)
     r = await client.patch(f"/api/orders/{oid}/status", json={"status": "dropped", "reason": "Changed mind"},
                            headers=tenant)
     assert r.status_code == 200, r.text
     o = await K.order(client, tenant, oid)
     assert o["nothing_done"] is True                                    # the job says so, not "written off"
-    assert await K.stock(client, tenant, pid) == 0
+    assert await K.stock(client, tenant, pid) == 3
 
 
 @pytest.mark.asyncio

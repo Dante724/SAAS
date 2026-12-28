@@ -302,11 +302,16 @@ async def orders_by_status(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
+    from backend.services import scoping
     allow = await _allowed_for(db, current)
     _require_some(allow)
+    # B-06: a role that sees only its own work orders (or not every status) counts only those,
+    # exactly as its work-order list and the dashboard's by-status tile do.
+    scope = await scoping.scope_for(db, current)
     result = await db.execute(
         select(Order.status, func.count())
-        .where(Order.org_id == current.org_id, *_in_allowed(Order.location_id, allow))
+        .where(Order.org_id == current.org_id, *_in_allowed(Order.location_id, allow),
+               *scoping.order_conds(scope))
         .group_by(Order.status)
     )
     return {row[0]: row[1] for row in result.all()}
@@ -410,8 +415,10 @@ def _order_scope_conds(kw) -> list:
 def _scope_limited(scope) -> bool:
     """B-06: a role that can see only its own work orders or its own contacts. The order-based
     reports and the dashboard are narrowed to that person's own jobs; the shop-wide money /
-    customer reports (lead sources, total profit, job profitability) aren't theirs to run."""
-    return bool(scope) and (scope.own_orders or scope.own_contacts)
+    customer reports (lead sources, total profit, job profitability) aren't theirs to run.
+    Single source of truth in services/scoping so the analytics/insights routers agree."""
+    from backend.services.scoping import scope_limited
+    return scope_limited(scope)
 
 
 # Shop-wide money / customer reports a scoped role may not run: there is no per-person version of
@@ -1886,7 +1893,11 @@ async def company_dashboard(
     # (can_view_invoices), In your accounts opens Finance (can_view_finance).
     may = await _perm_set(db, current, ("can_view_finance", "can_view_balance", "can_view_reports",
                                         "can_view_invoices"))
-    see_fin = may["can_view_finance"]
+    # B-06: shop-wide money (sales today, to-collect, account balances, monthly revenue) can't be
+    # attributed to one person, so a role that sees only its own work gets none of it even when it
+    # holds finance perms — its job counts above are already its own. (The dedicated Finance/P&L
+    # pages are a separate surface, governed by finance perms, and are left alone.)
+    see_fin = may["can_view_finance"] and not _scope_limited(jobs_scope)
     see_bal = see_fin and may["can_view_balance"]
     see_sales = see_fin and may["can_view_reports"]
     see_owed = see_fin and may["can_view_invoices"]

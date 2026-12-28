@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -122,18 +122,12 @@ class AssetToProductIn(BaseModel):
     name: Optional[str] = None
     sku: Optional[str] = None             # never auto-filled from the serial
     category: Optional[str] = None
-    cost_price: Optional[float] = None    # a customer's item: what the shop pays them (required, 0 = free)
-    sell_price: float = 0
-    create_stock_unit: bool = False
+    cost_price: Optional[float] = Field(None, ge=0)     # what was paid; required for a customer's item
+    sell_price: float = Field(0, ge=0)
     location_id: Optional[str] = None
+    account_id: Optional[str] = None      # the cashbox the customer was paid from
+    to_credit: bool = False               # or: owed to them as credit
     notes: Optional[str] = None
-    pay_account_id: Optional[str] = None  # a customer's item: the cashbox that pays; none = their balance
-
-    @field_validator("cost_price")
-    @classmethod
-    def _cost(cls, v):
-        from backend.services.money import check_money, q2
-        return None if v is None else q2(check_money(v))
 
 
 @router.post("/asset-to-product", status_code=201)
@@ -146,8 +140,8 @@ async def convert_asset_to_product(
         db, current,
         device_id=data.device_id, part_id=data.part_id, name=data.name, sku=data.sku,
         category=data.category, cost_price=data.cost_price, sell_price=data.sell_price,
-        create_stock_unit=data.create_stock_unit, location_id=data.location_id,
-        notes=data.notes, pay_account_id=data.pay_account_id)
+        location_id=data.location_id, account_id=data.account_id, to_credit=data.to_credit,
+        notes=data.notes)
     return {"ok": True, "part_id": part.id, "conversion": conv_svc.serialize(conv)}
 
 

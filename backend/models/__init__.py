@@ -1637,7 +1637,7 @@ class PurchaseOrder(OrgScoped, Base):
     # partial delivery), tracked separately from PO-level charge recost above.
     shipment_freight: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
     total: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
-    on_credit: Mapped[bool] = mapped_column(Boolean, default=True)  # buy on credit → adds to supplier balance; off = settled outside Tekly
+    on_credit: Mapped[bool] = mapped_column(Boolean, default=False)  # buy on credit → adds to supplier balance
     received_cost: Mapped[float] = mapped_column(Money(12, 2), default=0.0)  # cost of goods actually received
     expected_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     ordered_at: Mapped[Optional[datetime]] = mapped_column(DateTime)

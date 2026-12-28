@@ -124,7 +124,7 @@ async def _asset(client, tenant, db, brand="Sony", model="A7", serial="AS-1"):
 async def test_asset_to_product_creates_product_with_metadata(client, tenant, db):
     d = await _asset(client, tenant, db)
     r = await client.post("/api/conversions/asset-to-product", json={
-        "device_id": d.id, "name": "Sony A7 (used)", "cost_price": 300, "sell_price": 500},
+        "device_id": d.id, "name": "Sony A7 (used)", "cost_price": 300, "to_credit": True, "sell_price": 500},
         headers=tenant)
     assert r.status_code == 201, r.text
     pid = r.json()["part_id"]
@@ -168,7 +168,7 @@ async def test_asset_to_product_preserves_history(client, tenant, db):
     from backend.models import AssetProductConversion
     d = await _asset(client, tenant, db, serial="HIST-1")
     r = await client.post("/api/conversions/asset-to-product", json={
-        "device_id": d.id, "name": "Used unit", "cost_price": 100, "sell_price": 200},
+        "device_id": d.id, "name": "Used unit", "cost_price": 100, "to_credit": True, "sell_price": 200},
         headers=tenant)
     assert r.status_code == 201, r.text
     conv_id = r.json()["conversion"]["id"]
@@ -197,18 +197,18 @@ async def test_asset_to_product_can_link_existing_product(client, tenant, db):
     assert any(m["id"] == existing.id for m in pre["possible_duplicates"])   # surfaced first
 
     r = await client.post("/api/conversions/asset-to-product", json={
-        "device_id": d.id, "part_id": existing.id, "cost_price": 300}, headers=tenant)
+        "device_id": d.id, "part_id": existing.id, "cost_price": 0}, headers=tenant)
     assert r.status_code == 201, r.text
     assert r.json()["part_id"] == existing.id
     assert r.json()["conversion"]["metadata"]["linked_existing"] is True
 
 
 @pytest.mark.asyncio
-async def test_asset_to_product_optional_stock_unit(client, tenant, db):
+async def test_asset_to_product_goes_into_stock(client, tenant, db):
     d = await _asset(client, tenant, db, serial="AS-3")
     loc = await _loc(client, tenant)
     r = await client.post("/api/conversions/asset-to-product", json={
-        "device_id": d.id, "create_stock_unit": True, "location_id": loc, "cost_price": 250},
+        "device_id": d.id, "location_id": loc, "cost_price": 250, "to_credit": True},
         headers=tenant)
     assert r.status_code == 201, r.text
     pid = r.json()["part_id"]

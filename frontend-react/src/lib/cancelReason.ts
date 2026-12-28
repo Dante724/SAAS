@@ -8,8 +8,8 @@ import { selectDialog } from "./dialog";
 export async function askCancelReason(statusName?: string, count = 1): Promise<string | null> {
   const r = await api.get<{ items: { value: string }[] }>("/directories/by-key/cancel_reason/items").catch(() => ({ items: [] }));
   const as = statusName ? `marked “${statusName}”` : "dropped";
-  const parts = " Parts already on the job stay used. Remove any you didn't use to put them back in stock.";
-  return selectDialog((count > 1 ? `Why are these ${count} jobs being ${as}?` : `Why is this job being ${as}?`) + parts,
+  const parts = "Parts already taken from stock stay used. Remove any you didn't use from the job first.";
+  return selectDialog(`${count > 1 ? `Why are these ${count} jobs being ${as}?` : `Why is this job being ${as}?`} ${parts}`,
     (r.items || []).map((i) => i.value), { title: "Reason", confirmLabel: "Save reason", allowOther: true, danger: true, required: true });
 }
 
