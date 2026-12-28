@@ -2,15 +2,19 @@
 // optional cost box and send unit_cost; staff who can't see prices get no box and a message they can
 // act on instead of the raw "enter a cost" refusal they can't satisfy.
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 
 const perms = vi.hoisted(() => ({ denied: new Set<string>() }));
+// Capture the latest onScan the component hands the camera button, so a test can fire a camera scan
+// the way ScanButton would: ScanStockPanel's onScan does setCode(c) + post(c) in the same step.
+const camera = vi.hoisted(() => ({ onScan: null as null | ((c: string) => void) }));
 vi.mock("../context/Me", () => ({
   useMe: () => ({ me: { id: "e1", name: "Pat" }, can: (c?: string) => !c || !perms.denied.has(c) }),
 }));
 vi.mock("./Shell", () => ({ M: ({ n }: { n: string }) => <i data-icon={n} /> }));
 vi.mock("./Dialog", () => ({ default: ({ children }: any) => <div data-dialog>{children}</div> }));
-vi.mock("./ScanButton", () => ({ default: () => <button type="button">camera</button> }));
+vi.mock("./ScanButton", () => ({ default: ({ onScan }: any) => { camera.onScan = onScan; return <button type="button">camera</button>; } }));
+const fireCamera = (c: string) => act(async () => { camera.onScan!(c); });
 vi.mock("./TeklySelect", () => ({
   default: ({ value, onChange, children }: any) => <select value={value} onChange={onChange}>{children}</select>,
 }));
@@ -36,7 +40,7 @@ function stub(onScan: (body: any) => Response) {
   }));
 }
 
-beforeEach(() => { perms.denied = new Set(); });
+beforeEach(() => { perms.denied = new Set(); camera.onScan = null; });
 afterEach(() => { vi.unstubAllGlobals(); });
 
 async function open() {
@@ -131,5 +135,88 @@ describe("Scan to stock — cost for never-costed items", () => {
     expect(posts).toHaveLength(2);
     expect(posts[1].body.code).toBe("ABC");
     expect(posts[1].body.unit_cost).toBe(9);
+  });
+});
+
+// PR 390 retest: a refused scan keeps its code/cost/serial ONLY for the SAME code re-scanned. A
+// different code (the common case: the person moves on to the next item) must not inherit them.
+describe("Scan to stock — a refused scan belongs to its own code", () => {
+  const REFUSE = { detail: "Enter a cost for \u201cWidget\u201d: it has no earlier cost to fall back on. For free stock, enter 0 on purpose." };
+
+  async function typeAndEnter(code: string) {
+    const box = screen.getByPlaceholderText("SKU / barcode");
+    fireEvent.change(box, { target: { value: code } });   // a USB scan replaces the (selected) box text
+    fireEvent.keyDown(box, { key: "Enter" });
+  }
+
+  it("USB: refuse, type a cost, re-scan the SAME code → booked at that cost", async () => {
+    let n = 0;
+    stub(() => (++n === 1) ? reply(REFUSE, 422) : reply({ part_name: "Widget", qty_available: 2 }));
+    await open();
+    await typeAndEnter("ABC");                              // refused, no cost yet
+    await screen.findByText(/type a unit cost above/i);
+    fireEvent.change(screen.getByPlaceholderText("avg"), { target: { value: "15" } });
+    fireEvent.keyDown(screen.getByPlaceholderText("SKU / barcode"), { key: "Enter" });   // same code ABC
+    await screen.findByText(/Widget → 2 on hand/);
+    expect(posts).toHaveLength(2);
+    expect(posts[1].body.code).toBe("ABC");
+    expect(posts[1].body.unit_cost).toBe(15);
+  });
+
+  it("USB: refuse with a cost+serial, then scan a DIFFERENT code → its own average, no serial", async () => {
+    let n = 0;
+    stub(() => (++n === 1) ? reply(REFUSE, 422) : reply({ part_name: "Gadget", qty_available: 7 }));
+    await open();
+    fireEvent.change(screen.getByPlaceholderText("avg"), { target: { value: "77" } });
+    fireEvent.change(screen.getByPlaceholderText(/Fill in before scanning/i), { target: { value: "IMEI-1" } });
+    await typeAndEnter("ABC");                              // refused — keeps cost 77 and serial IMEI-1
+    await screen.findByText(/type a unit cost above/i);
+    await typeAndEnter("DEF");                              // a different product
+    await screen.findByText(/Gadget → 7 on hand/);
+    expect(posts).toHaveLength(2);
+    expect(posts[1].body.code).toBe("DEF");
+    expect(posts[1].body).not.toHaveProperty("unit_cost");  // 77 did not ride onto the next product
+    expect(posts[1].body).not.toHaveProperty("serials");    // nor did the IMEI
+    expect((screen.getByPlaceholderText("avg") as HTMLInputElement).value).toBe("");   // boxes cleared
+  });
+
+  it("camera: refuse, type a cost, re-scan the SAME code → booked at that cost", async () => {
+    let n = 0;
+    stub(() => (++n === 1) ? reply(REFUSE, 422) : reply({ part_name: "Widget", qty_available: 2 }));
+    await open();
+    await fireCamera("ABC");                                // refused
+    await screen.findByText(/type a unit cost above/i);
+    fireEvent.change(screen.getByPlaceholderText("avg"), { target: { value: "15" } });
+    await fireCamera("ABC");                                // same code via camera
+    await screen.findByText(/Widget → 2 on hand/);
+    expect(posts[1].body.code).toBe("ABC");
+    expect(posts[1].body.unit_cost).toBe(15);
+  });
+
+  it("camera: refuse with a cost+serial, then scan a DIFFERENT code → its own average, no serial", async () => {
+    let n = 0;
+    stub(() => (++n === 1) ? reply(REFUSE, 422) : reply({ part_name: "Gadget", qty_available: 7 }));
+    await open();
+    fireEvent.change(screen.getByPlaceholderText("avg"), { target: { value: "77" } });
+    fireEvent.change(screen.getByPlaceholderText(/Fill in before scanning/i), { target: { value: "IMEI-1" } });
+    await fireCamera("ABC");                                // refused — camera set code + posted in one step
+    await screen.findByText(/type a unit cost above/i);
+    await fireCamera("DEF");                                // different product via camera
+    await screen.findByText(/Gadget → 7 on hand/);
+    expect(posts[1].body.code).toBe("DEF");
+    expect(posts[1].body).not.toHaveProperty("unit_cost");  // the camera path no longer carries 77 over
+    expect(posts[1].body).not.toHaveProperty("serials");    // nor the refused product's IMEI
+  });
+
+  it("changing the mode clears the serial, so Write off sends no hidden serial", async () => {
+    stub(() => reply({ part_name: "Battery", qty_available: 4 }));
+    await open();
+    fireEvent.change(screen.getByPlaceholderText(/Fill in before scanning/i), { target: { value: "IMEI-9" } });
+    const action = screen.getAllByRole("combobox")[1];     // [0] Location, [1] Action
+    fireEvent.change(action, { target: { value: "writeoff" } });
+    await typeAndEnter("ABC");
+    await screen.findByText(/Battery → 4 on hand/);
+    expect(posts[0].body).not.toHaveProperty("serials");    // the stale serial was cleared on mode change
+    expect(posts[0].body.qty).toBe(1);
   });
 });

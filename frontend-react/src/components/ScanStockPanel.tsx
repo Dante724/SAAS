@@ -24,6 +24,10 @@ export default function ScanStockPanel({ onClose, onPosted }: { onClose: () => v
   const [serial, setSerial] = useState("");    // QA F2: a serialized item coming in names its IMEI / serial
   const [log, setLog] = useState<Row[]>([]);
   const ref = useRef<HTMLInputElement | null>(null);
+  // The exact code of the last refused scan, if any. Kept in a ref — not state — because the camera
+  // path calls setCode and post in the same step, so post() must decide synchronously what a refused
+  // scan leaves behind; reading state here would still see the value from before this scan.
+  const refusedRef = useRef<string>("");
   const { can } = useMe();
   // B-01 hole: an item with no saved cost can't be received without a cost. Staff who may see prices
   // get an optional box (blank = average, 0 = free); staff who can't see prices get no box, and a
@@ -42,22 +46,37 @@ export default function ScanStockPanel({ onClose, onPosted }: { onClose: () => v
   async function post(scanned?: string) {
     const c = (scanned ?? code).trim();
     if (!c || !loc) return;
+    // A refused scan keeps its code, cost and serial on screen so they can be fixed and re-tried —
+    // but those kept values belong ONLY to that exact code. Decide here, before building the request:
+    // the SAME code re-scanned reuses them; a DIFFERENT code must not inherit them, so drop them and
+    // clear the boxes. This runs synchronously (the camera calls setCode + post together, so a later
+    // setState would be too late) — a cost of 77 from a refused item must never ride onto the next.
+    const pendingRefusal = refusedRef.current !== "";
+    const sameAsRefused = pendingRefusal && c === refusedRef.current;
+    let useCost: number | "" = cost;
+    let useSerial = serial.trim();
+    if (pendingRefusal && !sameAsRefused) {
+      useCost = ""; useSerial = "";
+      setCost(""); setSerial("");
+    }
     try {
-      const sn = serial.trim();
       const r = await api.post<any>("/inventory/scan-adjust", { code: c, location_id: loc, movement_type: mode,
-        ...(canCost && cost !== "" ? { unit_cost: Number(cost) } : {}),
-        ...(sn ? { qty: 1, serials: [sn] } : { qty }) });
+        ...(canCost && useCost !== "" ? { unit_cost: Number(useCost) } : {}),
+        ...(useSerial ? { qty: 1, serials: [useSerial] } : { qty }) });
       setLog((l) => [{ code: c, ok: true, msg: `${r.part_name} → ${r.qty_available} on hand` }, ...l].slice(0, 40));
       onPosted?.();
-      // Success: clear the scan line AND the cost, so the next item doesn't inherit this one's cost
-      // (it would otherwise book the next product at this price, or free after a typed 0).
-      setCode(""); setSerial(""); setCost("");
+      // Success: clear the scan line, cost, serial AND the remembered refusal, so the next item
+      // starts clean and can't inherit this one's cost or serial.
+      setCode(""); setSerial(""); setCost(""); refusedRef.current = "";
     } catch (e: any) {
       setLog((l) => [{ code: c, ok: false, msg: friendly(e.message) || "No match" }, ...l].slice(0, 40));
-      // Refusal: keep the code, serial and cost so the person can set a cost and scan again without
-      // re-typing — e.g. a never-costed item refused until a unit cost is entered.
+      // Refusal: remember this code and keep its code, serial and cost so a cost can be set and the
+      // SAME code scanned again without re-typing (e.g. a never-costed item). The code box is
+      // text-selected below so a USB scanner's next scan REPLACES it instead of appending ("N5-…N5-…").
+      refusedRef.current = c;
     }
     ref.current?.focus();
+    if (refusedRef.current) ref.current?.select();
   }
 
   // Turn the backend's "no earlier cost to fall back on" refusal into words each role can act on.
@@ -79,7 +98,7 @@ export default function ScanStockPanel({ onClose, onPosted }: { onClose: () => v
             <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Location</label>
               <TeklySelect value={loc} onChange={(e) => setLoc(e.target.value)} className="glass-input rounded-xl px-3 py-2 text-xs w-full">{locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>
             <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Action</label>
-              <TeklySelect value={mode} onChange={(e) => { setMode(e.target.value as any); setCost(""); }} className="glass-input rounded-xl px-3 py-2 text-xs w-full">
+              <TeklySelect value={mode} onChange={(e) => { setMode(e.target.value as any); setCost(""); setSerial(""); setCode(""); refusedRef.current = ""; }} className="glass-input rounded-xl px-3 py-2 text-xs w-full">
                 <option value="receive">Receive</option><option value="writeoff">Write off</option><option value="adjust">Count / adjust</option></TeklySelect></div>
           </div>
           <div className="flex items-end gap-2">
