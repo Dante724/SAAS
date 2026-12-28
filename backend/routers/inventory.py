@@ -428,7 +428,9 @@ async def scan_adjust(
 class PostingLine(BaseModel):
     part_id: str
     qty: Qty
-    purchase_price: float = 0.0
+    # Left out → the product's last known cost, never a silent 0 (which made COGS 0 and stock value
+    # drift from the batch ledger). A deliberate 0 (free stock) is still allowed — send it explicitly.
+    purchase_price: Optional[float] = Field(None, ge=0)
     markup_pct: Optional[Pct] = None   # if set, new sell price = purchase * (1 + markup/100)
     serials: Optional[list[SerialStr]] = Field(None, max_length=500)  # serial-tracked: one serial / IMEI per unit
     bin_id: Optional[str] = None         # ii144a: put away straight into a bin at the posting's location
@@ -468,7 +470,22 @@ async def _do_posting(db, org_id, created_by_id, location_id, supplier_id, lines
         if not part:
             raise HTTPException(404, f"Part {pid} not found")
         stock_rows.check_whole(part, qty)
-        cost = float(_g(ln, "purchase_price") or 0.0)
+        # Blocker B-01: a blank cost must never book stock as free. Fall back to the product's last
+        # known cost (with a warning); refuse the line when there's nothing to fall back on. A real
+        # 0 entered on purpose (free stock) still posts at 0. `cost_known` tells the inflow path the
+        # cost is deliberate, so it weights the moving average even when that cost is 0.
+        raw = _g(ln, "purchase_price")
+        if raw is None:
+            last = part.avg_cost or part.cost_price or 0
+            if not last:
+                raise HTTPException(422, f"Enter a cost for “{part.name}”: it has no earlier cost to "
+                                         "fall back on. For free stock, enter 0 on purpose.")
+            cost = float(last)
+            db.info.setdefault(serial_intake.WARNINGS_KEY, []).append(
+                {"reason": "cost_defaulted", "product": part.name,
+                 "message": f"No cost entered for “{part.name}” — used its last known cost {cost:g}."})
+        else:
+            cost = float(raw)
         serials = await serial_intake.validate_intake(db, org_id, part, qty, _g(ln, "serials"), seen_serials)
         from backend.services import inventory_alerts as _alerts
         before_oh = await _alerts.global_on_hand(db, part.id)
@@ -477,7 +494,7 @@ async def _do_posting(db, org_id, created_by_id, location_id, supplier_id, lines
             qty=qty, unit_cost=cost, created_by_id=created_by_id,
             ref_type="supplier" if supplier_id else "posting", ref_id=supplier_id,
             serials=serials, create_batch=True, set_last_cost=True, bin_id=_g(ln, "bin_id"), lot=_g(ln, "lot"),
-            supplier_id=supplier_id,
+            supplier_id=supplier_id, cost_known=raw is not None,
             expiry_date=_g(ln, "expiry_date") if part.expiry_tracking else None)
         # 144bo: fresh stock arrived — reset low-stock dedupe + ping any job that was waiting.
         after_oh = await _alerts.global_on_hand(db, part.id)
@@ -777,7 +794,9 @@ async def _commit_posting(data: PostingCommitIn, db: AsyncSession, current: Empl
         db, current.org_id, current.id, data.location_id, data.supplier_id, lines)
     from backend.routers.catalog_products import commit_mpn_safe
     await commit_mpn_safe(db)
-    return {"ok": True, "lines_posted": posted, "created_parts": created, "total_cost": total_cost}
+    from backend.services import serial_intake
+    return {"ok": True, "lines_posted": posted, "created_parts": created, "total_cost": total_cost,
+            "warnings": serial_intake.take_warnings(db)}
 
 
 class SerialCheckIn(BaseModel):

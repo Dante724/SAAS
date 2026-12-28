@@ -266,18 +266,42 @@ async def test_product_turnover_counts_only_what_stayed_used(client, db):
 
 @pytest.mark.asyncio
 async def test_stock_value_reports_use_one_cost_basis(client, db):
+    """Blocker B-01: Stock levels, Stock valuation and Assortment value on-hand stock at the
+    batch-ledger cost (what the live FIFO layers hold, the cost sales and write-offs draw), so they
+    agree with each other and reconcile with the ledger — even once a second receipt at a different
+    price and a write-off have pulled the moving average away from the real layer mix."""
+    from backend.models import StockItemBatch, StockLevel
     H, acc, ids = await _fixture_day(client, db)
-    part = (await db.execute(select(Part).where(Part.id == ids["charger"]))).scalar_one()
-    part.avg_cost = 12.5                           # bought at different prices since the list cost was set
-    await db.commit()
+    charger_id = ids["charger"]
+    loc = (await db.execute(select(StockLevel.location_id).where(
+        StockLevel.part_id == charger_id))).scalars().first()
+    # a second layer at a different price, then a write-off (FIFO draws the cheaper layer): the
+    # moving average no longer matches qty_remaining × unit_cost across the two layers.
+    r = await client.post("/api/inventory/postings", json={
+        "location_id": loc, "lines": [{"part_id": charger_id, "qty": 10, "purchase_price": 20}]}, headers=H)
+    assert r.status_code == 201, r.text
+    r = await client.post(f"/api/inventory/parts/{charger_id}/adjust", json={
+        "location_id": loc, "qty": 5, "movement_type": "writeoff"}, headers=H)
+    assert r.status_code == 200, r.text
+
+    ledger = round(sum(
+        float(b.qty_remaining or 0) * float(b.unit_cost or 0)
+        for b in (await db.execute(select(StockItemBatch))).scalars().all()), 2)
+
     levels = await _run(client, H, "stock_levels")
     valuation = await _run(client, H, "stock_valuation")
     assortment = await _run(client, H, "assortment")
     total = next(r for r in valuation if r[0] == "TOTAL")[3]
+    assert total == pytest.approx(ledger), (valuation, ledger)
     assert round(sum(r[5] for r in levels), 2) == pytest.approx(total), (levels, valuation)
     assert round(sum(r[7] for r in assortment), 2) == pytest.approx(total), (assortment, valuation)
+    charger_ledger = round(sum(
+        float(b.qty_remaining or 0) * float(b.unit_cost or 0)
+        for b in (await db.execute(select(StockItemBatch).where(
+            StockItemBatch.part_id == charger_id))).scalars().all()), 2)
     charger = next(r for r in levels if r[0] == "Charger")
-    assert charger[5] == pytest.approx(charger[2] * 12.5), charger
+    assert charger[5] == pytest.approx(charger_ledger), (charger, charger_ledger)
+    assert charger_ledger not in (0, charger[2] * 15), charger_ledger   # not zero, not the moving avg
 
 
 @pytest.mark.asyncio
