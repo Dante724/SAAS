@@ -1541,7 +1541,9 @@ export function BulkAdjustModal({ items, onClose, onDone }: { items: Product[]; 
   // and remade whenever the person changes the location, mode or a quantity. NOT on a note edit —
   // the note is not a stock change, so renewing the key there would let a lost-reply retry double-count.
   const idem = useRef(idempotencyKey());
-  useEffect(() => { api.get<any>("/staff/locations").then((r) => { const it = r.items || r || []; setLocations(it); if (it[0]) setLocId(it[0].id); }).catch(loadFailed("locations")); }, []);
+  // Only the locations this person can actually use — a location they can't reach would just read 0
+  // here and refuse the save, so it is left out of the list entirely.
+  useEffect(() => { api.get<any>("/staff/locations?reachable=1").then((r) => { const it = r.items || r || []; setLocations(it); if (it[0]) setLocId(it[0].id); }).catch(loadFailed("locations")); }, []);
   // Load — and refresh on every location change — the on-hand at that location for these products.
   // Clear the old location's numbers and typed quantities at once, so a slow or failed read can never
   // leave the previous location's figures (or real-looking zeros) on screen while a new one loads.
@@ -1567,6 +1569,8 @@ export function BulkAdjustModal({ items, onClose, onDone }: { items: Product[]; 
     for (const p of items) {
       const v = vals[p.id];
       if (v === undefined || v === "") continue;        // empty = leave this product alone
+      // "Set to" a negative number is not a write-off of more than on-hand — it's simply invalid.
+      if (mode === "set" && (v as number) < 0) { setErr("The quantity can't be below 0."); return; }
       if (mode === "set") { if (v !== here(p.id)) rows.push({ part_id: p.id, set_qty: v, note: note || null }); }
       else if (v !== 0) { rows.push({ part_id: p.id, delta: v, note: note || null }); }
     }
@@ -1577,9 +1581,15 @@ export function BulkAdjustModal({ items, onClose, onDone }: { items: Product[]; 
       const m = e.message || "";
       // A note-only edit keeps the key, so a lost-reply retry can come back as "same key, different
       // request". That means the first try may already have saved — tell them to check, not re-apply.
-      setErr(/idempotency|different request/i.test(m)
-        ? "This may already have gone through. Check the stock at this location, then start again if it still needs changing."
-        : (m || "Could not adjust"));
+      if (/idempotency|different request/i.test(m)) {
+        setErr("This may already have gone through. Check the stock at this location, then start again if it still needs changing.");
+        // Refresh On hand to the server's truth, keeping what they typed and this message — the old
+        // count on screen would otherwise invite retyping the same number, which counts as a new change.
+        api.get<any>(`/inventory/stock-at?location_id=${encodeURIComponent(locId)}&part_ids=${items.map((p) => p.id).join(",")}`)
+          .then((r) => setOnHand(r.levels || {})).catch(() => { /* leave the shown count as it was */ });
+      } else {
+        setErr(m || "Could not adjust");
+      }
       setBusy(false);
     }
   }

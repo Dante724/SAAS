@@ -435,6 +435,9 @@ async def delete_return(
     w = await wh.resolve(db, current.org_id, warehouse_id=doc.warehouse_id)
     lines = (await db.execute(select(PurchaseReturnLine).where(
         PurchaseReturnLine.return_id == doc.id))).scalars().all()
+    # Lock in the same order the create paths and a bulk adjust use, BEFORE putting stock back —
+    # otherwise undoing a return beside a bulk adjust on the same products can deadlock (500).
+    await _lock_for_doc(db, (ln.part_id for ln in lines), w.location_id)
     for ln in lines:
         unit = None
         if ln.serialized_item_id:
@@ -694,6 +697,9 @@ async def delete_write_off(
     w = await wh.resolve(db, current.org_id, warehouse_id=doc.warehouse_id)
     lines = (await db.execute(select(WriteOffLine).where(
         WriteOffLine.write_off_id == doc.id))).scalars().all()
+    # Lock in the same order the create paths and a bulk adjust use, BEFORE putting stock back —
+    # otherwise undoing a write-off beside a bulk adjust on the same products can deadlock (500).
+    await _lock_for_doc(db, (ln.part_id for ln in lines), w.location_id)
     for ln in lines:
         unit = None
         if ln.serialized_item_id:

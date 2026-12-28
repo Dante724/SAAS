@@ -1172,7 +1172,12 @@ async def stock_at_location(
     if not location_id or not ids:
         return {"levels": {}}
     from backend.services import warehouses as _wh
-    rc = _wh.reach_clause(await _wh.reach(db, current))     # only the rows this person can reach, so
+    r = await _wh.reach(db, current)
+    # A location this person can't use at all is a 403, not a silent empty list — the drawer leaves
+    # such locations out, so a direct ask for one is a mistake it should hear about.
+    if r is not None and not r.touches(location_id):
+        raise HTTPException(403, "You can't use this location.")
+    rc = _wh.reach_clause(r)                                # only the rows this person can reach, so
     q = (select(StockLevel.part_id, func.coalesce(func.sum(StockLevel.qty_available), 0))   # the count
          .where(StockLevel.org_id == current.org_id,        # shown here matches the product stock view
                 StockLevel.part_id.in_(ids),                # and what a "Set to" will actually change.

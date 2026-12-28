@@ -154,6 +154,28 @@ async def test_stock_at_and_bulk_adjust_see_only_the_reachable_warehouse(client,
     assert total == 5.0                              # the cage's 3 is untouched
 
 
+async def test_stock_at_403_for_a_location_the_person_cannot_use(client, tenant, db):
+    # Asking for a location the person can't reach is a 403, not a silent empty list (QA 391 #2).
+    from backend.tests.test_e1_inventory_reach import _two_warehouses
+    loc, w1, w2, pid, H = await _two_warehouses(client, tenant, db)
+    far = (await client.post("/api/staff/locations", json={"name": "Far at"}, headers=tenant)).json()["id"]
+    r = await client.get(f"/api/inventory/stock-at?location_id={far}&part_ids={pid}", headers=H)
+    assert r.status_code == 403, r.text
+    assert (await client.get(f"/api/inventory/stock-at?location_id={far}&part_ids={pid}", headers=tenant)).status_code == 200
+
+
+async def test_reachable_locations_list_leaves_out_an_unusable_one(client, tenant, db):
+    # The bulk-adjust drawer asks /staff/locations?reachable=1: a location the person can't use is left
+    # out for them, while an unrestricted role still sees every location (QA 391 #2).
+    from backend.tests.test_e1_inventory_reach import _two_warehouses
+    loc, w1, w2, pid, H = await _two_warehouses(client, tenant, db)
+    far = (await client.post("/api/staff/locations", json={"name": "Far list"}, headers=tenant)).json()["id"]
+    mine = {l["id"] for l in (await client.get("/api/staff/locations?reachable=1", headers=H)).json()["items"]}
+    assert loc in mine and far not in mine
+    owner = {l["id"] for l in (await client.get("/api/staff/locations?reachable=1", headers=tenant)).json()["items"]}
+    assert far in owner
+
+
 @pg_only
 async def test_opposite_order_batches_do_not_deadlock(client, tenant, db):
     loc = await _loc(client, tenant)
@@ -170,6 +192,40 @@ async def test_opposite_order_batches_do_not_deadlock(client, tenant, db):
     assert r1.status_code == 200 and r2.status_code == 200, (r1.text, r2.text)
     for p in ids:
         assert await _qty(db, p) == 2.0        # each batch added 1, both landed
+
+
+@pg_only
+async def test_undo_a_write_off_beside_a_bulk_adjust_does_not_deadlock(client, tenant, db):
+    # Undoing a write-off puts stock back, taking the same row locks a bulk adjust takes. The create
+    # path already locked products first; the delete path did not, so the two could grab the rows in
+    # opposite orders and deadlock (500). Now both lock products in id order first (QA 391 #1).
+    loc = await _loc(client, tenant)
+    ids = [await _part(client, tenant, f"WoUndo {i}", f"WOU-{i}") for i in range(8)]
+    await client.post(URL, json={"location_id": loc, "rows": [{"part_id": p, "delta": 50} for p in ids]}, headers=tenant)
+    for _ in range(8):
+        doc = (await client.post("/api/stock-docs/write-offs", headers=tenant,
+               json={"location_id": loc, "reason": "x", "lines": [{"part_id": p, "qty": 1} for p in ids]})).json()["id"]
+        undo = client.delete(f"/api/stock-docs/write-offs/{doc}", headers=tenant)
+        adj = client.post(URL, json={"location_id": loc, "rows": [{"part_id": p, "delta": 1} for p in reversed(ids)]}, headers=tenant)
+        r1, r2 = await asyncio.gather(undo, adj)
+        assert max(r1.status_code, r2.status_code) < 500, (r1.status_code, r1.text, r2.status_code, r2.text)
+
+
+@pg_only
+async def test_undo_a_return_beside_a_bulk_adjust_does_not_deadlock(client, tenant, db):
+    # Same as the write-off undo, for a supplier return's delete path (QA 391 #1).
+    loc = await _loc(client, tenant)
+    sup = (await client.post("/api/suppliers", json={"name": "Sup"}, headers=tenant)).json()["id"]
+    ids = [await _part(client, tenant, f"RetUndo {i}", f"RTU-{i}") for i in range(8)]
+    await client.post(URL, json={"location_id": loc, "rows": [{"part_id": p, "delta": 50} for p in ids]}, headers=tenant)
+    for _ in range(8):
+        doc = (await client.post("/api/stock-docs/returns", headers=tenant,
+               json={"location_id": loc, "supplier_id": sup, "settlement": "balance",
+                     "lines": [{"part_id": p, "qty": 1} for p in ids]})).json()["id"]
+        undo = client.delete(f"/api/stock-docs/returns/{doc}", headers=tenant)
+        adj = client.post(URL, json={"location_id": loc, "rows": [{"part_id": p, "delta": 1} for p in reversed(ids)]}, headers=tenant)
+        r1, r2 = await asyncio.gather(undo, adj)
+        assert max(r1.status_code, r2.status_code) < 500, (r1.status_code, r1.text, r2.status_code, r2.text)
 
 
 @pg_only

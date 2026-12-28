@@ -87,6 +87,31 @@ describe("BulkAdjustModal", () => {
     expect(box().value).toBe("4");                            // Andheri's on-hand, not the 9 from Main
   });
 
+  it("#2 asks only for the locations this person can reach", async () => {
+    await open();
+    expect(api.get.mock.calls.some((c) => String(c[0]).includes("/staff/locations") && String(c[0]).includes("reachable=1"))).toBe(true);
+  });
+
+  it("#3 'Set to' a negative number is refused with a clear message, nothing sent", async () => {
+    const { screen, act, fireEvent } = await open();
+    await settle(act, pending[0], { p1: 5, p2: 2 });          // mode defaults to "Set to"
+    fireEvent.change(screen.getAllByRole("spinbutton")[0], { target: { value: "-3" } });
+    fireEvent.click(screen.getByRole("button", { name: /apply adjustments/i }));
+    expect(screen.getByText(/can't be below 0/i)).toBeTruthy();
+    expect(api.postOnce).not.toHaveBeenCalled();
+  });
+
+  it("#4 a lost reply keeps what was typed, warns to check, and reloads On hand", async () => {
+    const { screen, act, fireEvent, waitFor } = await open();
+    await settle(act, pending[0], { p1: 5, p2: 2 });
+    fireEvent.change(screen.getAllByRole("spinbutton")[0], { target: { value: "9" } });
+    api.postOnce.mockImplementationOnce(() => Promise.reject(new Error("Idempotency-Key was used with a different request")));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /apply adjustments/i })); });
+    await waitFor(() => expect(screen.getByText(/may already have gone through/i)).toBeTruthy());
+    expect((screen.getAllByRole("spinbutton")[0] as HTMLInputElement).value).toBe("9");   // kept
+    await waitFor(() => expect(pending.length).toBe(2));        // On hand refetched to the server truth
+  });
+
   it("#4 an empty box is left out; a typed 0 is sent as a real zero", async () => {
     const { screen, act, fireEvent, waitFor } = await open();
     await settle(act, pending[0], { p1: 5, p2: 2 });

@@ -516,6 +516,7 @@ async def change_status(
         packed = await _packed_from(db, t)
         if prev == "ready":
             # the units were set aside (taken off the shelf) at "ready": put them back
+            await stock_posting.lock_parts(db, sorted({l.part_id for l in lines if l.part_id}))
             await _lock_rows(db, lines, t.from_location_id)
             for l in lines:
                 units = await _box_units(db, current.org_id, l.serial_ids, lock=True)
@@ -539,6 +540,7 @@ async def change_status(
                     _point_units(units, landed)
         elif prev in ("in_transit", "received"):
             back = data.return_location_id
+            await stock_posting.lock_parts(db, sorted({l.part_id for l in lines if l.part_id}))
             await _lock_rows(db, lines, t.from_location_id, back)
             for l in lines:
                 units = await _box_units(db, current.org_id, l.serial_ids, lock=True)
@@ -646,6 +648,7 @@ async def change_status(
         # Build 93: credit the destination with what *actually arrived*, not what was
         # shipped. If nobody verified the lines, the shipped quantity stands — but a
         # confirmed shortage must not silently reappear as stock at the far end.
+        await stock_posting.lock_parts(db, sorted({l.part_id for l in lines if l.part_id}))
         await _lock_rows(db, lines, t.from_location_id, t.to_location_id)
         parts = await _parts(db, current.org_id, lines)
         for l in lines:
