@@ -306,6 +306,15 @@ async def adjust_stock(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_manage_inventory")),
 ):
+    return await _do_adjust(part_id, data, db, current)
+
+
+async def _do_adjust(part_id: str, data: StockAdjust, db: AsyncSession, current: Employee,
+                     *, commit: bool = True):
+    """Core of one stock adjustment, shared by the /adjust route and bulk-adjust. With commit=False
+    the caller owns the transaction: bulk-adjust applies every row and commits once, so a refused
+    row rolls the whole batch back instead of leaving earlier rows saved (and a re-press can't
+    double-count)."""
     _guard_qty(data.qty)
     # Receive and write-off are a positive count of units moving in the named direction (a negative
     # "receive" used to take stock out, and a negative write-off put it back in). A correction
@@ -362,7 +371,8 @@ async def adjust_stock(
             movement_type=data.movement_type, warehouse_id=_w.id if _w else None,
             cost_known=data.unit_cost is not None, serials=serials or None, bin_id=into, loose=loose)
         warnings = serial_intake.take_warnings(db)
-        await db.commit()
+        if commit:
+            await db.commit()
         return {"ok": True, "qty_available": (await stock_rows.totals(db, part_id, data.location_id))[0],
                 "warnings": warnings}
     if data.movement_type == "writeoff" or (data.movement_type in ("receive", "adjust") and data.qty < 0):
@@ -386,7 +396,8 @@ async def adjust_stock(
                 movement_type=data.movement_type, ref_type=data.movement_type,
                 warehouse_id=_w.id if _w else None,
                 picks=bin_picks.merged(data.bins, data.bin_id, abs(data.qty)))
-        await db.commit()
+        if commit:
+            await db.commit()
         return {"ok": True, "qty_available": out["qty_available"]}
 
     movement = StockMovement(
@@ -396,7 +407,8 @@ async def adjust_stock(
         warehouse_id=_w.id if _w else None,
     )
     db.add(movement)
-    await db.commit()
+    if commit:
+        await db.commit()
     return {"ok": True, "qty_available": (await stock_rows.totals(db, part_id, data.location_id))[0]}
 
 
@@ -1045,7 +1057,12 @@ async def bulk_adjust(
         raise HTTPException(422, "Warehouse is required")
     if not data.rows:
         raise HTTPException(422, "No rows to adjust")
-    adjusted = 0
+    # All or nothing. Resolve every row to a delta read-only first and collect anything that can't be
+    # saved, so the whole batch is refused before a single write. Previously each row committed on its
+    # own, so a refused row (e.g. a never-priced product counted up) left the earlier rows saved while
+    # the person saw only an error — and pressing Apply again re-applied those rows, doubling them.
+    plan: list[tuple] = []           # (part, delta, note) for every non-zero row
+    need_cost: list[str] = []        # products counted up with no cost to fall back on
     for r in data.rows:
         if r.set_qty is None and r.delta is None:
             raise HTTPException(422, "Each row needs set_qty or delta")
@@ -1062,15 +1079,27 @@ async def bulk_adjust(
             delta = float(r.set_qty) - float(cur)
         if delta == 0:
             continue
+        # A count up books stock in and must have a cost; a never-priced product can't be priced here
+        # (no cost box), so refuse the batch and name it rather than booking it in at 0 (B-01/B6).
+        if delta > 0 and not (part.avg_cost or part.cost_price):
+            need_cost.append(part.name)
+        plan.append((part, delta, r.note))
+    if need_cost:
+        names = ", ".join(f"“{n}”" for n in need_cost)
+        raise HTTPException(422, "These products have no cost yet, so a bulk count-up can't price them: "
+                                 f"{names}. Receive or adjust each one on its own, where you can enter a "
+                                 "unit cost, then run the bulk adjust again.")
+    # Apply every row in ONE transaction (commit=False per row, one commit at the end). Any failure
+    # here raises and the session rolls back, so nothing is saved — never a partial batch.
+    for part, delta, note in plan:
         # A count down is a write-off of the difference (never below zero, logged negative); a
-        # count up is an adjustment in. The single adjust endpoint only takes positive quantities.
-        await adjust_stock(r.part_id, StockAdjust(
+        # count up is an adjustment in. The single adjust path only takes positive quantities.
+        await _do_adjust(part.id, StockAdjust(
             location_id=data.location_id, qty=abs(delta),
             movement_type="adjust" if delta > 0 else "writeoff",
-            note=r.note or "Bulk adjust"), db, current)
-        adjusted += 1
+            note=note or "Bulk adjust"), db, current, commit=False)
     await db.commit()
-    return {"ok": True, "adjusted": adjusted}
+    return {"ok": True, "adjusted": len(plan)}
 
 
 @router.get("/to-order")
