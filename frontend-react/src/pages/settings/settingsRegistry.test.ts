@@ -45,6 +45,15 @@ describe("searchSections", () => {
     ["vin", "industry"],
     ["warehouse", "warehouses"],
     ["sso", "sso"],
+    ["what you repair", "industry"],
+    ["currencies", "finance"],
+    ["rounding", "finance"],
+    ["clock in", "team"],
+    ["two-step", "team"],
+    ["timer", "jobs"],
+    ["comments", "jobs"],
+    ["part arrived", "jobs"],
+    ["duplicate", "general"],
   ])("search %j surfaces the %s section", (q, expectedId) => {
     const hits = searchSections(q).map((h) => h.id);
     expect(hits).toContain(expectedId);
@@ -78,14 +87,16 @@ describe("settings section permissions", () => {
   it("Team opens for employees, roles or payroll; its reason names them", () => {
     expect(sectionLock("team", only("can_manage_roles"))).toBeNull();
     expect(sectionLock("team", only("can_manage_employees"))).toBeNull();
-    expect(sectionLock("team", only("can_manage_settings"))).toBe("Needs the \u201cManage employees\u201d, \u201cManage roles and permissions\u201d or \u201cManage payroll runs and schedules\u201d permission. Ask the owner to add it to your role.");
+    // its sign-in and time clock tab holds company settings, so that right opens it too
+    expect(sectionLock("team", only("can_manage_settings"))).toBeNull();
+    expect(sectionLock("team", only("can_manage_terminals"))).toBe("Needs the \u201cManage employees\u201d, \u201cManage roles and permissions\u201d, \u201cManage payroll runs and schedules\u201d or \u201cManage company settings\u201d permission. Ask the owner to add it to your role.");
   });
   it("card readers alone opens Integrations", () => {
     expect(sectionLock("integrations", only("can_manage_terminals"))).toBeNull();
   });
   it("company settings still opens every other section", () => {
     const can = only("can_manage_settings");
-    for (const n of NAV) if (!["team", "checklists", "memberships"].includes(n.id)) expect(sectionLock(n.id, can), n.id).toBeNull();
+    for (const n of NAV) if (!["checklists", "memberships"].includes(n.id)) expect(sectionLock(n.id, can), n.id).toBeNull();
   });
   it("the area list has every code a section uses", () => {
     for (const code of ["can_manage_settings", "can_manage_checklist_templates", "can_manage_employees", "can_manage_roles", "can_manage_terminals", "can_manage_membership_plans"])

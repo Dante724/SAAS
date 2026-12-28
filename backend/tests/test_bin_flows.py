@@ -755,7 +755,7 @@ async def test_adjust_up_into_no_bin(client, db):
     """A person says "in no bin" while the warehouse has a default bin."""
     H, loc, a, b = await _shop(client, default="A1")
     pid = (await _product(client, H))["id"]
-    assert (await _up(client, H, loc, pid, 2, bins=[{"bin_id": None, "qty": 2}])).status_code == 200
+    assert (await _up(client, H, loc, pid, 2, unit_cost=0, bins=[{"bin_id": None, "qty": 2}])).status_code == 200
     await _in_step(client, db, H, pid, {None: 2})
 
 

@@ -51,7 +51,7 @@ async def test_stock_adjust_with_warehouse_id_names_the_location(client, tenant)
         "location_id": "nope", "qty": 2}, headers=tenant)
     assert r.status_code == 404, r.text
     ok = await client.post(f"/api/inventory/parts/{part_id}/adjust", json={
-        "location_id": loc_id, "qty": 2}, headers=tenant)
+        "location_id": loc_id, "qty": 2, "unit_cost": 0}, headers=tenant)
     assert ok.status_code == 200, ok.text
 
 

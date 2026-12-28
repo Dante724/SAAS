@@ -543,6 +543,33 @@ async def _refunded_by_sale(db, sale_ids: list) -> dict:
     return {k: q2(v) for k, v in out.items() if v}
 
 
+async def _sale_takings(db, current, sale) -> list:
+    """Deleting a paid sale hands its money back, so it takes what a refund takes: the right for each
+    cashbox it was paid into, and an open drawer for cash. Returns [(open drawer, amount)] for cash
+    an earlier drawer took: that drawer is counted and closed, so the cash comes out of today's
+    (or its count would read short). A drawer that took it itself just loses the sale's row."""
+    from backend.models import Account, Transaction
+    from backend.routers.cash import open_drawer_shift
+    from backend.services import refunds
+    per: dict = {}
+    for t in (await db.execute(select(Transaction).where(
+            Transaction.org_id == current.org_id, Transaction.ref_type == "sale", Transaction.ref_id == sale.id,
+            func.coalesce(Transaction.status, "active") != "deleted"))).scalars().all():
+        per.setdefault(t.account_id, []).append((t.shift_id, float(t.amount or 0)))
+    out = []
+    for acc in (await db.execute(select(Account).where(
+            Account.org_id == current.org_id, Account.id.in_(list(per))).order_by(Account.id))).scalars().all():
+        if q2(sum(a for _, a in per[acc.id])) <= 0:
+            continue
+        await refunds.assert_refund_right(db, current, acc)
+        await refunds.require_drawer(db, current.org_id, acc, sale.location_id)
+        shift = await open_drawer_shift(db, current.org_id, acc)
+        earlier = q2(sum(a for s, a in per[acc.id] if s != shift))
+        if shift and earlier > 0:
+            out.append((shift, earlier))
+    return out
+
+
 @router.delete("/{sale_id}")
 async def delete_sale(
     sale_id: str,
@@ -554,7 +581,7 @@ async def delete_sale(
     put back: products return to the shelf and to the FIFO cost layers they came from, holds
     taken from other jobs are restored, the coupon use / gift-card spend / loyalty points come
     back, and the takings leave the cashbox."""
-    from backend.models import Coupon, GiftCard, GiftCardLedger, LoyaltyLedger, StockReservation
+    from backend.models import CashDrawerMovement, Coupon, GiftCard, GiftCardLedger, LoyaltyLedger, StockReservation
     sale = (await db.execute(select(Sale).where(
         Sale.id == sale_id, Sale.org_id == current.org_id).with_for_update())).scalar_one_or_none()
     if not sale:
@@ -571,6 +598,7 @@ async def delete_sale(
         raise HTTPException(409, "This sale was paid on a card reader. Refund the card payment first "
                                  "(Recent sales › Card reader payments), then delete the sale.")
     reason = (reason or "Deleted").strip()[:300]
+    takings = await _sale_takings(db, current, sale)
     # QA F2: claim the void before anything moves. A double click read the sale as not voided in
     # both requests (FOR UPDATE is a no-op on SQLite; the session's copy can be stale on Postgres)
     # and put the stock and the takings back twice.
@@ -630,6 +658,9 @@ async def delete_sale(
 
     from backend.routers.cash import void_document_legs
     await void_document_legs(db, current.org_id, "sale", sale.id, reason, current.id)
+    for shift_id, amount in takings:
+        db.add(CashDrawerMovement(org_id=current.org_id, shift_id=shift_id, direction="out", amount=amount,
+                                  note=f"Sale {sale.sale_number or ''} deleted".replace("  ", " "), created_by_id=current.id))
     sale.voided_at = now_utc()
     sale.voided_by_id = current.id
     sale.void_reason = reason

@@ -1203,19 +1203,6 @@ async def update_inventory_settings(
     return {"ok": True}
 
 
-@router.post("/ledger/rebuild")
-async def rebuild_ledger(
-    db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_view_finance")),
-):
-    """Build 125 — reconstruct the unified contact ledger from existing orders, payments,
-    postings and returns so historical balances aren't blank. Idempotent; run once when
-    adopting the ledger. Returns a summary of what was (re)built."""
-    from backend.services.ledger import rebuild_org_ledger
-    summary = await rebuild_org_ledger(db, current.org_id, created_by_id=current.id)
-    return {"ok": True, **summary}
-
-
 @router.get("/public-pages")
 async def get_public_pages(
     db: AsyncSession = Depends(get_db),

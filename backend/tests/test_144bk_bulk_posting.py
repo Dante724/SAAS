@@ -12,8 +12,11 @@ async def _loc(client, h):
     return (await client.get("/api/staff/locations", headers=h)).json()["items"][0]["id"]
 
 
-async def _part(client, h, name, sku):
-    return (await client.post("/api/inventory/parts", json={"name": name, "sku": sku, "barcode": sku}, headers=h)).json()
+async def _part(client, h, name, sku, cost_price=None):
+    body = {"name": name, "sku": sku, "barcode": sku}
+    if cost_price is not None:
+        body["cost_price"] = cost_price
+    return (await client.post("/api/inventory/parts", json=body, headers=h)).json()
 
 
 @pytest.mark.asyncio
@@ -76,7 +79,7 @@ async def test_bulk_adjust_set_and_delta(client, tenant, db):
     from backend.models import StockLevel
     loc = await _loc(client, tenant)
     p1 = await _part(client, tenant, "Adj Part A", "ADJ-A")
-    p2 = await _part(client, tenant, "Adj Part B", "ADJ-B")
+    p2 = await _part(client, tenant, "Adj Part B", "ADJ-B", cost_price=1)   # B-01: a count-up needs a cost basis
     # seed p1 to 10 via posting
     await client.post("/api/inventory/postings", json={"location_id": loc, "lines": [{"part_id": p1["id"], "qty": 10, "purchase_price": 1}]}, headers=tenant)
     r = await client.post("/api/inventory/parts/bulk-adjust", json={"location_id": loc, "rows": [

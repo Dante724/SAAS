@@ -192,7 +192,7 @@ async def test_gap_warranty_from_catalog_starts_at_pickup(client):
     H, loc, cid, acc = await _shop(client)
     part = (await client.post("/api/catalog/products", json={"name": "Screen", "sell_price": 100, "warranty_days": 90},
                               headers=H)).json()
-    await client.post(f"/api/inventory/parts/{part['id']}/adjust", json={"location_id": loc, "qty": 1,
+    await client.post(f"/api/inventory/parts/{part['id']}/adjust", json={"location_id": loc, "qty": 1, "unit_cost": 0,
                                                                         "movement_type": "adjust"}, headers=H)
     o = (await client.post("/api/orders", json={"client_id": cid, "location_id": loc, "complaint": "x"}, headers=H)).json()
     await client.post(f"/api/orders/{o['id']}/lines", json={"kind": "product", "line_type": "part", "ref_id": part["id"],

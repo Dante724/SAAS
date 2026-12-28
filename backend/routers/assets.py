@@ -912,58 +912,16 @@ async def convert_to_product(
     current: Employee = Depends(require_perm("can_convert_asset_to_product")),
 ):
     """Orderry: turn a non-sellable company asset into a sellable product (stock)."""
-    from backend.models import Location, Part
     d = (await db.execute(select(Device).where(
         Device.id == asset_id, Device.org_id == current.org_id))).scalar_one_or_none()
     if not d:
         raise HTTPException(404, "Asset not found")
     if d.owner_type != "company":
         raise HTTPException(400, "Only company-owned assets can be converted to products")
-    if d.converted_to_part_id:
-        raise HTTPException(409, "This asset was already converted")
-    part = Part(
-        org_id=current.org_id,
-        name=f"{d.brand or ''} {d.model or ''}".strip() or (d.asset_type or "Product"),
-        sku=data.sku or (d.serial or None),
-        sell_price=data.sale_price or d.sale_price or 0.0,
-        cost_price=d.purchase_price or 0.0,
-    )
-    from backend.services import product_codes
-    await product_codes.ensure_sku_free(db, current.org_id, part.sku)
-    db.add(part)
-    await db.flush()
-    loc_id = data.location_id or d.location_id
-    if not loc_id:
-        # Fall back to the org's default location so the converted product always lands
-        # in stock (qty 1). Without this, an asset with no location produced 0 available.
-        default_loc = (await db.execute(select(Location).where(
-            Location.org_id == current.org_id).order_by(Location.id))).scalars().first()
-        loc_id = default_loc.id if default_loc else None
-    if loc_id:
-        # Audit INV-07: received through the one stock-inflow engine — the movement (so the product's
-        # History shows where the unit came from) and a cost layer at what the asset cost.
-        from backend.services import stock_posting
-        await stock_posting.apply_receipt_line(
-            db, org_id=current.org_id, part=part, location_id=loc_id, qty=1,
-            unit_cost=float(d.purchase_price or 0), created_by_id=current.id,
-            ref_type="conversion", ref_id=asset_id, cost_known=True)
-    d.converted_to_part_id = part.id
-    d.asset_status = "sold"
-    # build 144aa: record the conversion document so it appears on the Conversions page
-    # (previously this endpoint converted the asset but never wrote a conversion row,
-    # so the history was always empty).
-    from backend.models import AssetProductConversion
-    db.add(AssetProductConversion(
-        org_id=current.org_id, direction="asset_to_product",
-        part_id=part.id, device_id=d.id,
-        owner_before=d.owner_type or "company", owner_after="company",
-        template_key=getattr(d, "template_key", None),
-        serial_identifier=d.serial, status="completed",
-        created_by_id=current.id,
-        metadata_json={"product_name": part.name}))
-    from backend.routers.feed import log_system_event
-    await log_system_event(db, current.org_id, "asset", d.id, f"Converted asset to product: {part.name}")
-    await db.commit()
+    from backend.services import conversion, product_codes
+    await product_codes.ensure_sku_free(db, current.org_id, data.sku)
+    part, _conv = await conversion.asset_to_product(
+        db, current, device_id=d.id, sku=data.sku, sell_price=data.sale_price, location_id=data.location_id)
     return {"ok": True, "part_id": part.id, "name": part.name}
 
 

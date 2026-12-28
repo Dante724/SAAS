@@ -469,7 +469,8 @@ async def refundable_without_discount(db, order, *, deposits: bool = True) -> fl
     from backend.services.order_money import net_paid as _net_paid
     from backend.services.money import q2
     net = await _net_paid(db, order.id) - await _credited(db, order.id)   # PR C1: a credit note gave that back
-    keep = max(0.0, net - float(order.total or 0))
+    from backend.services.ledger import overpayment_spent
+    keep = max(0.0, net - float(order.total or 0) - await overpayment_spent(db, order))
     if deposits:
         from backend.routers.orders import _is_closed
         if not order.is_estimate and not await _is_closed(db, order.org_id, order):
