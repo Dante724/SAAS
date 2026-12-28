@@ -1,3 +1,4 @@
+import { ErrorState } from "../../components/EmptyState";
 import { useEffect, useState, type ReactNode } from "react";
 import TeklySelect from "../../components/TeklySelect";
 import { M } from "../../components/Shell";
@@ -46,12 +47,15 @@ export default function PublicPagesSettings({ shopName, logo, StatusPicker }: { 
   const [est, setEst] = useState<Status[]>([]);
   const [wo, setWo] = useState<Status[]>([]);
   const flash = (m: string) => { setToast(m); setTimeout(() => setToast(null), 1800); };
-  const load = () => api.get<any>("/staff/public-pages").then((c) => { setCfg(c); setSlug(c.slug || ""); }).catch(() => setCfg({}));
+  // `failed` only matters before the first load: a later reload that fails keeps what's on screen.
+  const [failed, setFailed] = useState(false);
+  const load = () => { setFailed(false); return api.get<any>("/staff/public-pages").then((c) => { setCfg(c); setSlug(c.slug || ""); }).catch(() => setFailed(true)); };
   useEffect(() => {
     load();
     api.get<any>("/statuses?record_type=estimate").then((r) => setEst(r.items || [])).catch(loadFailed("statuses"));
     api.get<any>("/statuses?record_type=work_order").then((r) => setWo(r.items || [])).catch(loadFailed("statuses"));
   }, []);
+  if (!cfg && failed) return <ErrorState title="Your public pages settings didn't load" onRetry={load} />;
   if (!cfg) return <div className="text-xs text-ink-tertiary">Loading…</div>;
 
   const url = `${location.origin}/book/${cfg.slug}`;

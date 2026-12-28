@@ -3,7 +3,7 @@ import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
 import { M } from "../../components/Shell";
 import Drawer from "../../components/Drawer";
-import EmptyState from "../../components/EmptyState";
+import EmptyState, { ErrorState } from "../../components/EmptyState";
 import Switch from "../../components/Switch";
 import { api } from "../../api/client";
 import { confirmDialog } from "../../lib/dialog";
@@ -753,9 +753,12 @@ const LIMITS: [string, string][] = [["", "No limit"], ["2", "2 devices"], ["3", 
 export function DeviceLimitCard({ onFlash }: { onFlash: (m: string) => void }) {
   const [value, setValue] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    api.get<any>("/staff/company").then((c) => setValue(c?.max_sessions_per_login ? String(c.max_sessions_per_login) : "")).catch(() => setValue(""));
-  }, []);
+  const [failed, setFailed] = useState(false);   // never shown as "No limit"
+  const load = () => {
+    setFailed(false);
+    api.get<any>("/staff/company").then((c) => setValue(c?.max_sessions_per_login ? String(c.max_sessions_per_login) : "")).catch(() => setFailed(true));
+  };
+  useEffect(() => { load(); }, []);
   async function save(v: string) {
     const before = value;
     setValue(v); setBusy(true);
@@ -765,6 +768,7 @@ export function DeviceLimitCard({ onFlash }: { onFlash: (m: string) => void }) {
     } catch (e: any) { setValue(before); onFlash(e?.message || "Couldn't save"); }
     finally { setBusy(false); }
   }
+  if (failed) return <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card"><ErrorState title="The device limit didn't load" onRetry={load} /></div>;
   return (
     <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card p-5">
       <div className="flex flex-wrap items-start gap-4">
