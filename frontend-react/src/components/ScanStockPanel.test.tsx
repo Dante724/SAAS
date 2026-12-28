@@ -258,6 +258,45 @@ describe("Scan to stock — a refused scan belongs to its own code", () => {
     expect(posts[1].body.unit_cost).toBe(9);               // the 9 belongs to B — not dropped as A's
   });
 
+  it("USB: refuse S1 with an IMEI, hand-type S2 and a cost → S2 at the cost, S1's IMEI dropped (gap 2)", async () => {
+    let n = 0;
+    stub(() => (++n === 1) ? reply(REFUSE, 422) : reply({ part_name: "Phone2", qty_available: 1 }));
+    await open();
+    fireEvent.change(screen.getByPlaceholderText(/Fill in before scanning/i), { target: { value: "IMEI-S1" } });
+    const code = screen.getByPlaceholderText("SKU / barcode");
+    fireEvent.change(code, { target: { value: "S1" } });
+    fireEvent.keyDown(code, { key: "Enter" });             // refuse S1 — keeps IMEI-S1, owned by S1
+    await screen.findByText(/type a unit cost above/i);
+    fireEvent.change(code, { target: { value: "S2" } });   // a DIFFERENT phone, typed by hand
+    // the kept S1 IMEI leaves the screen, so nobody thinks it will be sent
+    expect((screen.getByPlaceholderText(/Fill in before scanning/i) as HTMLInputElement).value).toBe("");
+    fireEvent.change(screen.getByPlaceholderText("avg"), { target: { value: "100" } });   // a cost for S2
+    fireEvent.keyDown(code, { key: "Enter" });
+    await screen.findByText(/Phone2 → 1 on hand/);
+    expect(posts[1].body.code).toBe("S2");
+    expect(posts[1].body.unit_cost).toBe(100);
+    expect(posts[1].body).not.toHaveProperty("serials");   // the cost did not carry S1's IMEI across
+  });
+
+  it("USB: refuse P1 with a cost, hand-type P2 and a serial → P2 with the serial, P1's cost dropped (gap 2)", async () => {
+    let n = 0;
+    stub(() => (++n === 1) ? reply(REFUSE, 422) : reply({ part_name: "Phone2", qty_available: 1 }));
+    await open();
+    fireEvent.change(screen.getByPlaceholderText("avg"), { target: { value: "50" } });    // a cost before scanning
+    const code = screen.getByPlaceholderText("SKU / barcode");
+    fireEvent.change(code, { target: { value: "P1" } });
+    fireEvent.keyDown(code, { key: "Enter" });             // refuse P1 — keeps cost 50, owned by P1
+    await screen.findByText(/type a unit cost above/i);
+    fireEvent.change(code, { target: { value: "P2" } });   // a different phone
+    fireEvent.change(screen.getByPlaceholderText(/Fill in before scanning/i), { target: { value: "IMEI-P2" } });  // its serial
+    fireEvent.keyDown(code, { key: "Enter" });
+    await screen.findByText(/Phone2 → 1 on hand/);
+    expect(posts[1].body.code).toBe("P2");
+    expect(posts[1].body.serials).toEqual(["IMEI-P2"]);
+    expect(posts[1].body).not.toHaveProperty("unit_cost"); // the serial did not carry P1's cost across
+    expect((screen.getByPlaceholderText("avg") as HTMLInputElement).value).toBe("");   // P1's cost left the box
+  });
+
   it("changing the mode clears the serial, so Write off sends no hidden serial", async () => {
     stub(() => reply({ part_name: "Battery", qty_available: 4 }));
     await open();

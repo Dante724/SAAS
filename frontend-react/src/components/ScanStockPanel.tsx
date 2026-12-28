@@ -28,10 +28,13 @@ export default function ScanStockPanel({ onClose, onPosted }: { onClose: () => v
   // path calls setCode and post in the same step, so post() must decide synchronously what a refused
   // scan leaves behind; reading state here would still see the value from before this scan.
   const refusedRef = useRef<string>("");
-  // The code the typed cost/serial belong to: set to whatever's in the box when they're typed, and to
-  // the refused code on a refusal. "" means they were typed with an empty box → they go to the next
-  // scan. A scan sends them only when its code matches this; a different code drops and clears them.
+  // The cost and the serial each belong to the code they were entered against — their OWN owner, so an
+  // IMEI can't follow a cost (or the reverse) onto a different phone. Set to whatever's in the box when
+  // that field is typed, and to the refused code on a refusal. "" means it was typed with an empty box
+  // → it goes to the next scan. A scan sends a field only when its code matches that field's owner; a
+  // different code drops and clears that field on its own.
   const costCodeRef = useRef<string>("");
+  const serialCodeRef = useRef<string>("");
   const { can } = useMe();
   // B-01 hole: an item with no saved cost can't be received without a cost. Staff who may see prices
   // get an optional box (blank = average, 0 = free); staff who can't see prices get no box, and a
@@ -50,16 +53,16 @@ export default function ScanStockPanel({ onClose, onPosted }: { onClose: () => v
   async function post(scanned?: string) {
     const c = (scanned ?? code).trim();
     if (!c || !loc) return;
-    // The typed cost and serial belong to the code they were entered against (costCodeRef). Send them
-    // only when the scanned code is that code; a different code drops them and clears the boxes. Decide
-    // here, synchronously — the camera calls setCode + post together, so a later setState would be too
-    // late, and a cost of 77 (or an IMEI) from a refused item must never ride onto the next product.
-    // costCodeRef "" means they were typed with an empty box, so they go to this (the next) scan.
-    const owns = costCodeRef.current;
-    const mine = owns === "" || owns === c;
-    const useCost: number | "" = mine ? cost : "";
-    const useSerial = mine ? serial.trim() : "";
-    if (!mine) { setCost(""); setSerial(""); }
+    // The cost and the serial each belong to the code they were entered against, and are sent only
+    // when this scan's code is that owner ("" = typed with an empty box → this scan). Each is judged
+    // on its own, so a cost for one phone can't carry another phone's IMEI. Decide here, synchronously
+    // — the camera calls setCode + post together, so a later setState would be too late.
+    const costMine = costCodeRef.current === "" || costCodeRef.current === c;
+    const serialMine = serialCodeRef.current === "" || serialCodeRef.current === c;
+    const useCost: number | "" = costMine ? cost : "";
+    const useSerial = serialMine ? serial.trim() : "";
+    if (!costMine) setCost("");
+    if (!serialMine) setSerial("");
     try {
       const r = await api.post<any>("/inventory/scan-adjust", { code: c, location_id: loc, movement_type: mode,
         ...(canCost && useCost !== "" ? { unit_cost: Number(useCost) } : {}),
@@ -68,13 +71,13 @@ export default function ScanStockPanel({ onClose, onPosted }: { onClose: () => v
       onPosted?.();
       // Success: clear the scan line, cost, serial and both remembered codes, so the next item starts
       // clean and can't inherit this one's cost or serial.
-      setCode(""); setSerial(""); setCost(""); refusedRef.current = ""; costCodeRef.current = "";
+      setCode(""); setSerial(""); setCost(""); refusedRef.current = ""; costCodeRef.current = ""; serialCodeRef.current = "";
     } catch (e: any) {
       setLog((l) => [{ code: c, ok: false, msg: friendly(e.message) || "No match" }, ...l].slice(0, 40));
       // Refusal: remember this code and keep its cost/serial, which now belong to it, so a cost can be
       // set and the SAME code scanned again without re-typing. The code box is re-selected (here and on
-      // every focus/click while this stands) so a USB scan REPLACES it instead of appending ("N5-…N5-…").
-      refusedRef.current = c; costCodeRef.current = c;
+      // every focus/mousedown while this stands) so a USB scan REPLACES it instead of appending ("N5-…N5-…").
+      refusedRef.current = c; costCodeRef.current = c; serialCodeRef.current = c;
     }
     ref.current?.focus();
     if (refusedRef.current) ref.current?.select();
@@ -99,19 +102,29 @@ export default function ScanStockPanel({ onClose, onPosted }: { onClose: () => v
             <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Location</label>
               <TeklySelect value={loc} onChange={(e) => setLoc(e.target.value)} className="glass-input rounded-xl px-3 py-2 text-xs w-full">{locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>
             <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Action</label>
-              <TeklySelect value={mode} onChange={(e) => { setMode(e.target.value as any); setCost(""); setSerial(""); setCode(""); refusedRef.current = ""; costCodeRef.current = ""; }} className="glass-input rounded-xl px-3 py-2 text-xs w-full">
+              <TeklySelect value={mode} onChange={(e) => { setMode(e.target.value as any); setCost(""); setSerial(""); setCode(""); refusedRef.current = ""; costCodeRef.current = ""; serialCodeRef.current = ""; }} className="glass-input rounded-xl px-3 py-2 text-xs w-full">
                 <option value="receive">Receive</option><option value="writeoff">Write off</option><option value="adjust">Count / adjust</option></TeklySelect></div>
           </div>
           <div className="flex items-end gap-2">
             <div className="w-20"><label className="block text-xs font-semibold text-ink-tertiary mb-1">Qty</label>
               <input type="number" min={1} value={qty} onChange={(e) => setQty(Math.max(1, Number(e.target.value) || 1))} className="glass-input rounded-xl px-3 py-2 text-xs w-full font-mono" /></div>
             <div className="flex-1"><label className="block text-xs font-semibold text-ink-tertiary mb-1">Scan / type code</label>
-              <input ref={ref} value={code} onChange={(e) => setCode(e.target.value)}
+              <input ref={ref} value={code}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setCode(v);
+                  // Hand-typing a DIFFERENT code: a kept serial that belonged to the old code can't go
+                  // to this one, so drop it from the screen too — nobody should think the old phone's
+                  // IMEI will be sent. (The cost is dropped the same way at post time.)
+                  if (serialCodeRef.current && serialCodeRef.current !== v.trim()) { setSerial(""); }
+                }}
                 onKeyDown={(e) => { if (e.key === "Enter") post(); }}
-                // While a refusal stands, select the box text on focus AND click, so the next scan
-                // replaces the kept code even after the person clicked away to type a cost ("D-N3D-N3").
+                // While a refusal stands, keep the box text selected so the next scan REPLACES it. On
+                // mousedown we preventDefault (Chrome otherwise drops the selection on mouseup, after
+                // onClick has run, leaving the caret mid-text → "PRPROBE-BOBE-A") then focus + select;
+                // onFocus covers tabbing in.
                 onFocus={() => { if (refusedRef.current) ref.current?.select(); }}
-                onClick={() => { if (refusedRef.current) ref.current?.select(); }}
+                onMouseDown={(e) => { if (refusedRef.current) { e.preventDefault(); ref.current?.focus(); ref.current?.select(); } }}
                 placeholder="SKU / barcode" className="glass-input rounded-xl px-3 py-2 text-xs w-full font-mono" /></div>
             <ScanButton title="Scan with camera" onScan={(c) => { setCode(c); post(c); }} />
           </div>
@@ -126,7 +139,7 @@ export default function ScanStockPanel({ onClose, onPosted }: { onClose: () => v
           )}
           {mode !== "writeoff" && (
             <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">IMEI / serial (serial-tracked items)</label>
-              <input value={serial} onChange={(e) => { setSerial(e.target.value); costCodeRef.current = code; }} placeholder="Fill in before scanning a phone's barcode" className="glass-input rounded-lg px-3 py-2 text-sm w-full font-mono" /></div>
+              <input value={serial} onChange={(e) => { setSerial(e.target.value); serialCodeRef.current = code; }} placeholder="Fill in before scanning a phone's barcode" className="glass-input rounded-lg px-3 py-2 text-sm w-full font-mono" /></div>
           )}
           <div className="text-xs text-ink-tertiary">{verb} {qty} to the selected location per scan. Enter posts each one. To write off a phone, scan its IMEI.</div>
           {log.length > 0 && (
