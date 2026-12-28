@@ -161,7 +161,7 @@ async def test_employee_coefficient_multiplies_product_commission(client, tenant
         "name": "Widget", "sku": "W-1", "cost_price": 0, "sell_price": 100}, headers=tenant)).json()
     pid = part["id"]
     adj = await client.post(f"/api/inventory/parts/{pid}/adjust", json={
-        "location_id": loc, "qty": 5, "movement_type": "receive"}, headers=tenant)
+        "location_id": loc, "qty": 5, "movement_type": "receive", "unit_cost": 0}, headers=tenant)
     assert adj.status_code in (200, 201), adj.text
     await _rule(db, me["org_id"], name="Product 10", event="product_sold",
                 calc_type="percent", percent_basis="total", amount=10)

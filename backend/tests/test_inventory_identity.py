@@ -562,7 +562,7 @@ async def test_extra_barcodes_are_found_by_every_scan_path(client):
     r = await client.post("/api/scan/resolve", json={"code": "EXTRA-1"}, headers=H)
     assert r.json()["type"] == "product" and r.json()["id"] == p["id"]
     r = await client.post("/api/inventory/scan-adjust", json={
-        "code": "EXTRA-1", "location_id": loc, "qty": 2, "movement_type": "receive"}, headers=H)
+        "code": "EXTRA-1", "location_id": loc, "qty": 2, "movement_type": "receive", "unit_cost": 0}, headers=H)
     assert r.status_code == 200 and r.json()["part_id"] == p["id"], r.text
     r = await client.get("/api/catalog/products?search=EXTRA-1", headers=H)
     assert [x["id"] for x in r.json()["items"]] == [p["id"]]

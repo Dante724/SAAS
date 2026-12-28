@@ -91,6 +91,20 @@ async def test_scan_adjust_refuses_a_blank_cost_when_there_is_nothing_to_fall_ba
     assert not await _batches(db, pid)
 
 
+async def test_scan_adjust_accepts_a_cost_so_the_refusal_can_be_satisfied(client, db):
+    # scan-adjust refuses a blank cost like every inflow path, so it must be able to carry one
+    # (an explicit cost, or a deliberate 0 for free stock) — otherwise a no-cost part is un-scannable.
+    H, loc = await _setup(client)
+    pid = await _product(client, H, "Scanme2", sku="SC-10")   # no cost_price
+    r = await client.post("/api/inventory/scan-adjust", json={
+        "code": "SC-10", "location_id": loc, "qty": 2, "movement_type": "receive", "unit_cost": 7}, headers=H)
+    assert r.status_code in (200, 201), r.text
+    assert [float(b.unit_cost) for b in await _batches(db, pid)] == [7.0]
+    r = await client.post("/api/inventory/scan-adjust", json={
+        "code": "SC-10", "location_id": loc, "qty": 1, "movement_type": "receive", "unit_cost": 0}, headers=H)
+    assert r.status_code in (200, 201), r.text
+
+
 async def test_explicit_zero_cost_on_adjust_is_still_allowed(client, db):
     H, loc = await _setup(client)
     pid = await _product(client, H, "Freebie", cost=2)

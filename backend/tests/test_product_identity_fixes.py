@@ -152,7 +152,7 @@ async def test_archive_is_blocked_by_stock_jobs_and_pos(client, db):
     free = await _product(client, H, name="Free")
     loc = (await client.get("/api/staff/locations", headers=H)).json()["items"][0]["id"]
     a = await client.post(f"/api/inventory/parts/{stocked['id']}/adjust",
-                          json={"location_id": loc, "qty": 4, "movement_type": "receive"}, headers=H)
+                          json={"location_id": loc, "qty": 4, "movement_type": "receive", "unit_cost": 0}, headers=H)
     assert a.status_code in (200, 201), a.text
     from backend.models import Order, OrderLine, POLine, PurchaseOrder, Supplier
     o = Order(org_id=org, order_number="WO-T1", location_id=loc, status="new")

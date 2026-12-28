@@ -404,6 +404,10 @@ class ScanAdjust(BaseModel):
     qty: Qty
     movement_type: str = "receive"    # receive|writeoff|adjust
     note: Optional[str] = None
+    # B-01: what the scanned stock cost. Blank → the product's last/avg cost, else refused; a
+    # deliberate 0 (free stock) is allowed. Scan-adjust refuses a blank cost just like every other
+    # inflow path, so it must be able to carry one.
+    unit_cost: Optional[float] = Field(None, ge=0)
     serials: Optional[list[SerialStr]] = Field(None, max_length=500)   # QA F2: serialized products
 
 
@@ -433,7 +437,7 @@ async def scan_adjust(
     if not part:
         raise HTTPException(404, "No part matches that code")
     out = await adjust_stock(part.id, StockAdjust(
-        location_id=data.location_id, qty=qty,
+        location_id=data.location_id, qty=qty, unit_cost=data.unit_cost,
         movement_type=data.movement_type, note=data.note, serials=serials), db, current)
     return {**out, "part_id": part.id, "part_name": part.name, "sku": part.sku}
 

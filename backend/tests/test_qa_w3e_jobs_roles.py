@@ -385,7 +385,7 @@ async def test_stock_receipt_warns_on_a_bad_imei_check_digit(client, tenant):
     p = await _product(client, tenant, name="Pixel", serialized=True)
     bad, good = "490154203237519", "490154203237518"                    # last digit off / correct
     r = await client.post(f"/api/inventory/parts/{p['id']}/adjust", headers=tenant, json={
-        "location_id": loc, "qty": 1, "movement_type": "receive", "serials": [bad]})
+        "location_id": loc, "qty": 1, "movement_type": "receive", "unit_cost": 0, "serials": [bad]})
     assert r.status_code == 200, r.text
     assert [w["serial"] for w in r.json()["warnings"]] == [bad]
     r = await client.post("/api/inventory/postings", headers=tenant, json={

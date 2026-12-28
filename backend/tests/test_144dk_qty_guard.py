@@ -25,7 +25,7 @@ async def test_barcode_sized_qty_is_rejected(client, tenant):
 async def test_sane_qty_still_works(client, tenant):
     pid, loc = await _part_and_loc(client, tenant)
     r = await client.post(f"/api/inventory/parts/{pid}/adjust",
-                          json={"location_id": loc, "qty": 12, "movement_type": "adjust"},
+                          json={"location_id": loc, "qty": 12, "movement_type": "adjust", "unit_cost": 0},
                           headers=tenant)
     assert r.status_code == 200, r.text
     assert r.json()["qty_available"] == 12

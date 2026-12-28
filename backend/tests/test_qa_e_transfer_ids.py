@@ -72,7 +72,7 @@ async def test_unknown_or_foreign_part_is_404_and_nothing_is_saved(client, tenan
 @pytest.mark.asyncio
 async def test_cancel_with_unknown_return_location_is_404(client, tenant, db):
     a, b, part = await _setup(client, tenant)
-    await client.post(f"/api/inventory/parts/{part}/adjust", json={"location_id": a, "qty": 5}, headers=tenant)
+    await client.post(f"/api/inventory/parts/{part}/adjust", json={"location_id": a, "qty": 5, "unit_cost": 0}, headers=tenant)
     t = (await client.post("/api/transfers", json={"from_location_id": a, "to_location_id": b,
                                                    "lines": [{"part_id": part, "qty": 2}]}, headers=tenant)).json()
     for st in ("ready", "in_transit"):
