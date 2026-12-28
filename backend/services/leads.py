@@ -118,6 +118,19 @@ async def _default_location(db, org_id: str) -> Optional[str]:
                              .order_by(Location.id).limit(1))).scalar_one_or_none()
 
 
+async def _lock_lead(db: AsyncSession, org_id: str, lead: Lead) -> None:
+    """Serialise converts of one inquiry across transactions, then refresh `lead` to what is
+    committed now. Postgres: a FOR UPDATE row lock. SQLite ignores FOR UPDATE and only serialises
+    writers, so a no-op UPDATE takes the write lock now; the second convert then waits and reads
+    the converted_order_id the first one saved."""
+    if db.get_bind().dialect.name == "sqlite":
+        from sqlalchemy import update
+        await db.execute(update(Lead).where(Lead.id == lead.id, Lead.org_id == org_id)
+                         .values(updated_at=Lead.updated_at).execution_options(synchronize_session=False))
+    await db.execute(select(Lead.id).where(Lead.id == lead.id, Lead.org_id == org_id).with_for_update())
+    await db.refresh(lead, ["converted_order_id", "status", "client_id"])
+
+
 async def create_lead(db: AsyncSession, org_id: str, data: dict, *, actor: Optional[Employee] = None,
                       idempotency_key: Optional[str] = None, via: str = "staff") -> tuple[Lead, bool]:
     """Create an inquiry. Returns (lead, created). With an idempotency key, a retry returns the
@@ -233,20 +246,25 @@ async def convert_lead(db: AsyncSession, org_id: str, lead: Lead, *, actor: Opti
     from backend.routers.orders import (
         SystemActor, _new_job_steps, _queue_created_messages, active_employee_id, assert_asset_free, initial_job_status,
         record_job_created, stamp_new_job)
-    from backend.services.call_contacts import find_client
+    from backend.services.call_contacts import find_or_create_person
     from backend.services.numbering import next_number
+    # Lock the inquiry row first so two converts of the SAME inquiry can't both open a job: the
+    # loser waits here, then re-reads the committed converted_order_id below and is refused.
+    # (Postgres row lock; SQLite ignores FOR UPDATE but serialises writers, so a no-op UPDATE
+    # takes the write lock there — front-desk duplicate-convert race.)
+    await _lock_lead(db, org_id, lead)
     if lead.converted_order_id:
         raise HTTPException(409, "This inquiry is already a job")
     if lead.status == "lost":
         raise HTTPException(409, "Reopen the inquiry before converting it")
     client = await own(db, Client, lead.client_id, org_id, "Contact") if lead.client_id else None
-    if not client and lead.phone:
-        client = await find_client(db, org_id, lead.phone)
     if not client:
-        client = Client(org_id=org_id, name=lead.name, phone=lead.phone, email=lead.email,
-                        client_type="person", manager_id=lead.manager_id, created_from=lead.source)
-        db.add(client)
-        await db.flush()
+        # Serialised find-or-create: two converts of different inquiries with the same phone
+        # collapse to one contact instead of racing to insert two.
+        client = await find_or_create_person(
+            db, org_id, phone=lead.phone,
+            build=lambda: Client(org_id=org_id, name=lead.name, phone=lead.phone, email=lead.email,
+                                 client_type="person", manager_id=lead.manager_id, created_from=lead.source))
     lead.client_id = client.id
     # F23 / P3-06 (D21): where the customer heard of the shop goes with them; a source the contact
     # already has is never overwritten. (The channel - phone, text - is how they reached the shop,
