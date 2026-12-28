@@ -31,7 +31,9 @@ from backend.models import (
     StockMovement,
     StockTransfer,
     StockTransferLine,
+    StorageBin,
 )
+from backend.services import bin_picks
 from backend.services.auth import get_current_employee, require_perm
 from backend.services import serial_log, stock_rows
 from backend.services.batching import names_by_id, rows_by
@@ -340,6 +342,22 @@ async def transfer_detail(
     line_data = []
     total_qty = total_val = 0.0
     sns = await _serials_by_line(db, current.org_id, ls)
+    packed = await _packed_from(db, t)      # what really left, once it is packed
+    n_lines = {}
+    for l in ls:
+        n_lines[l.part_id] = n_lines.get(l.part_id, 0) + 1
+
+    bins_on = await bin_picks.enabled(db, current.org_id)
+
+    def from_bins(l):
+        if not bins_on:
+            return []
+        if l.bins or n_lines[l.part_id] > 1:      # two lines of one product share their movements
+            return l.bins or []
+        return [{"bin_id": b, "qty": q} for b, q in packed.get(l.part_id, {}).items() if q > 1e-9]
+    bin_ids = {b["bin_id"] for l in ls for b in from_bins(l)} | {l.to_bin_id for l in ls}
+    bin_names = dict((await db.execute(select(StorageBin.id, StorageBin.name).where(
+        StorageBin.id.in_(bin_ids - {None}), StorageBin.org_id == current.org_id))).all()) if ls else {}
     for l in ls:
         p = parts.get(l.part_id)
         cost = (p.avg_cost or p.cost_price or 0) if p else 0
@@ -350,6 +368,9 @@ async def transfer_detail(
             "serials": sns.get(l.id, []),
             "part_id": l.part_id, "part_name": p.name if p else l.part_id,
             "sku": p.sku if p else None, "uom": p.uom if p else None,
+            "bins": [{"bin_id": b["bin_id"], "qty": b["qty"], "bin": bin_names.get(b["bin_id"]),
+                      **({"auto": True} if b.get("auto") else {})} for b in from_bins(l)],
+            "to_bin_id": l.to_bin_id if bins_on else None, "to_bin": bin_names.get(l.to_bin_id) if bins_on else None,
             "qty": l.qty, "unit_cost": cost, "line_value": q2(cost * l.qty)})
     base = _ser(t, loc_names, line_data)
 
@@ -370,11 +391,14 @@ class TransferLineIn(BaseModel):
     part_id: str
     qty: Qty = 1
     serials: Optional[list[str]] = Field(None, max_length=500)   # QA F2: a serialized product's units
+    bins: Optional[list[bin_picks.BinPick]] = Field(None, max_length=200)   # the bins it is packed from
+    to_bin_id: Optional[str] = None      # the bin it goes into; None = the transfer's
 
 
 class TransferIn(BaseModel):
     from_location_id: str
     to_location_id: str
+    to_bin_id: Optional[str] = None      # the bin every line lands in; None = the default bin
     note: Optional[str] = None
     lines: list[TransferLineIn] = []
 
@@ -399,6 +423,7 @@ async def create_transfer(
     db.add(t)
     await db.flush()
     seen: set = set()
+    bins_on = await bin_picks.enabled(db, current.org_id)
     for li in data.lines:
         if li.qty <= 0:
             raise HTTPException(400, "Quantities must be positive")
@@ -411,7 +436,19 @@ async def create_transfer(
         if seen & {u.id for u in units}:
             raise HTTPException(409, "The same unit is on two lines")
         seen |= {u.id for u in units}
-        db.add(StockTransferLine(transfer_id=t.id, part_id=li.part_id, qty=li.qty,
+        picks = None if units else bin_picks.merged(li.bins, None, li.qty)
+        picks = await bin_picks.settle(db, current.org_id, part, picks, data.from_location_id, li.qty)
+        prefilled = isinstance(picks, bin_picks.Prefilled)
+        if picks:
+            for b, _q in picks:
+                if b:
+                    await stock_rows.check_bin(db, current.org_id, data.from_location_id, b)
+        to_bin = (li.to_bin_id or data.to_bin_id or None) if bins_on else None
+        if to_bin:
+            await stock_rows.check_bin(db, current.org_id, data.to_location_id, to_bin)
+        db.add(StockTransferLine(transfer_id=t.id, part_id=li.part_id, qty=li.qty, to_bin_id=to_bin,
+                                 bins=[{"bin_id": b, "qty": q, **({"auto": True} if prefilled else {})}
+                                       for b, q in picks] if picks else None,
                                  serial_ids=[u.id for u in units] or None))
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "transfer", t.id,
@@ -420,8 +457,15 @@ async def create_transfer(
     return {"id": t.id, "transfer_number": t.transfer_number, "status": t.status}
 
 
+class PackBins(BaseModel):
+    line_id: str
+    bins: list[bin_picks.BinPick] = Field(max_length=200)
+
+
 class StatusIn(BaseModel):
     status: str
+    # "ready" only: the bins to pack these lines from instead, when the ones on the draft are short
+    lines: Optional[list[PackBins]] = Field(None, max_length=500)
     return_location_id: Optional[str] = None  # for cancel after shipping
 
 
@@ -524,7 +568,19 @@ async def change_status(
         # other jobs have reserved can't be boxed.
         await _lock_rows(db, lines, t.from_location_id)
         parts = await _parts(db, current.org_id, lines)
-        for l in lines:
+        by_id = {l.id: l for l in lines}
+        for pack in (data.lines or []) if await bin_picks.enabled(db, current.org_id) else []:
+            l = by_id.get(pack.line_id)
+            if l is None:
+                raise HTTPException(404, "That line isn't on this transfer")
+            if l.serial_ids or not pack.bins:      # a named unit leaves its own bin
+                continue
+            picks = bin_picks.merged(pack.bins, None, l.qty)
+            bin_picks.check_total(picks, l.qty, parts[l.part_id].name if l.part_id in parts else "this product")
+            auto = {} if bin_picks.is_chosen(picks) else {"auto": True}
+            l.bins = [{"bin_id": b, "qty": q, **auto} for b, q in picks]
+        # lines whose bins somebody chose are packed first, so the others can't use those bins up
+        for l in sorted(lines, key=lambda x: not any(not p.get("auto") for p in x.bins or [])):
             avail, held = await stock_rows.totals(db, l.part_id, t.from_location_id)
             free = avail - max(held, 0)
             if free < l.qty:
@@ -543,8 +599,21 @@ async def change_status(
                     u.status = "in_transit"
                     serial_log.record(db, u, "moved", ref_type="transfer", ref_id=t.id,
                                       label=f"Packed for transfer {t.transfer_number}", actor_id=current.id)
-                if l.qty - len(units) > 1e-9:
-                    drawn += await stock_rows.draw(db, l.part_id, t.from_location_id, l.qty - len(units))
+                picks = None if units else [(p["bin_id"], float(p["qty"])) for p in l.bins or []]
+                if picks:
+                    # Bins the screen filled in give way, and so does a choice whose bin was deleted since.
+                    if all(p.get("auto") for p in l.bins) or \
+                            await bin_picks.any_gone(db, current.org_id, t.from_location_id, picks):
+                        picks = bin_picks.Prefilled(picks)
+                    picks = await bin_picks.settle(db, current.org_id, parts[l.part_id], picks,
+                                                   t.from_location_id, float(l.qty), exact=False)
+                if picks:
+                    drawn += await bin_picks.draw(db, current.org_id, parts[l.part_id], t.from_location_id, picks)
+                rest = l.qty - len(units) - bin_picks.total(picks or [])     # units scanned on later, too
+                if rest > 1e-9:
+                    drawn += await stock_rows.draw(db, l.part_id, t.from_location_id, rest)
+                if l.bins and not units:      # what really left
+                    l.bins = [{"bin_id": b, "qty": q} for b, q in stock_rows.per_bin(drawn)]
             except stock_rows.NotEnoughStock:
                 raise HTTPException(409, "Stock changed while reserving — retry")
             # council M3: one movement per layer drawn, at its cost (what "completed" lands), and per bin
@@ -575,7 +644,8 @@ async def change_status(
         parts = await _parts(db, current.org_id, lines)
         for l in lines:
             qty_in = l.qty_received if l.qty_received is not None else l.qty
-            to_bin = await stock_rows.landing_bin(db, current.org_id, t.to_location_id, warehouse_id=t.to_warehouse_id)
+            to_bin = await stock_rows.landing_bin(db, current.org_id, t.to_location_id, l.to_bin_id,
+                                                  warehouse_id=t.to_warehouse_id)
             if qty_in:
                 await stock_rows.add(db, l.part_id, t.to_location_id, qty_in, bin_id=to_bin)
             # council M3: what arrived lands on layers at the destination, at the costs it shipped at
@@ -630,6 +700,7 @@ class ReceiveLine(BaseModel):
     code: Optional[str] = None        # … by its barcode / SKU
     qty_received: Qty
     serials: Optional[list[str]] = None   # a serialized line: the IMEIs / serials that arrived
+    to_bin_id: Optional[str] = None       # put it in this bin instead of the one planned; "" = the default bin
 
 
 class ReceiveIn(BaseModel):
@@ -660,6 +731,7 @@ async def receive_lines(
         raise HTTPException(409, f"Can't verify a transfer that is {humanize(t.status)}")
 
     discrepancies = 0
+    bins_on = await bin_picks.enabled(db, current.org_id)
     for r in data.lines:
         ln = await _receive_line(db, current.org_id, tid, r)
         if r.qty_received < 0:
@@ -671,6 +743,10 @@ async def receive_lines(
             raise HTTPException(
                 409, f"Received {r.qty_received:g} but only {ln.qty:g} was shipped — "
                      f"check the line before confirming.")
+        if r.to_bin_id is not None and bins_on:      # "" = back to the default bin
+            if r.to_bin_id:
+                await stock_rows.check_bin(db, current.org_id, t.to_location_id, r.to_bin_id)
+            ln.to_bin_id = r.to_bin_id or None
         ln.qty_received = r.qty_received
         if ln.serial_ids:
             ln.received_serial_ids = await _arrived_units(db, current.org_id, ln, r)
