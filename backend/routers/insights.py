@@ -197,6 +197,11 @@ def _bucket_key(ts, period):
 async def data(kind: str = "diagram", subject: str = "closed_orders", metric: str = "amount",
                group: Optional[str] = None, period: str = "30d", location_id: Optional[str] = None,
                db: AsyncSession = Depends(get_db), current: Employee = Depends(require_perm("can_view_reports"))):
+    # B-06: the build-your-own diagrams/trends aggregate every order, sale and payment in the shop
+    # (grouped by seller, location, method…), with no per-person version — a role limited to its own
+    # work can't see the whole shop's money/customers through it.
+    from backend.services.scoping import assert_not_scope_limited
+    await assert_not_scope_limited(db, current)
     if subject not in SUBJECTS:
         raise HTTPException(400, "Unknown subject")
     if metric not in SUBJECTS[subject]["metrics"]:

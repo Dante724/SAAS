@@ -1669,7 +1669,9 @@ class POLine(OrgScoped, Base):
     part_id: Mapped[str] = mapped_column(String, ForeignKey("parts.id"), index=True)
     qty_ordered: Mapped[float] = mapped_column(Money(14, 4), default=1.0)
     qty_received: Mapped[float] = mapped_column(Money(14, 4), default=0.0)
-    unit_cost: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
+    # B-01: nullable with no default — a blank cost stays NULL (never silently 0), so receiving falls
+    # back to the product's last known cost or refuses. A deliberate 0 (free line) is stored as 0.
+    unit_cost: Mapped[Optional[float]] = mapped_column(Money(12, 2), nullable=True)
     po: Mapped["PurchaseOrder"] = relationship(back_populates="lines")
 
 # ─────────────────────────────────────────────

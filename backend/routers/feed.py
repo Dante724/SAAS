@@ -45,7 +45,7 @@ class FeedItemIn(BaseModel):
     media_name: Optional[str] = None
     media_mime: Optional[str] = None
     # private | client. Left out, it follows the shop's default for comments or files
-    # (Settings → General → Comments and files).
+    # (Settings → Job defaults → Comments and files).
     visibility: Optional[str] = None
 
 

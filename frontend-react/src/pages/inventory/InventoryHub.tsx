@@ -24,6 +24,8 @@ import BinsPanel from "./BinsPanel";
 import BinScanField, { ScannedBin } from "../../components/BinScanField";
 import StocktakeDrawer from "./StocktakeDrawer";
 import SupplierReturnModal from "./SupplierReturnModal";
+import ConversionModal from "./ConversionModal";
+import PostingDrawer from "./PostingDrawer";
 import TransferDrawer, { TRANSFER_STATUS } from "./TransferDrawer";
 import AssetDrawer from "../orders/AssetDrawer";
 import { useTerminology, assetNoun } from "../../lib/useTerminology";
@@ -238,6 +240,7 @@ export default function InventoryHub() {
   const [reorderOpen, setReorderOpen] = useState(false);
   const [cockpitOpen, setCockpitOpen] = useState(false);
   const [postingOpen, setPostingOpen] = useState(false);
+  const [postingView, setPostingView] = useState<string | null>(null);
   const [bulkAdj, setBulkAdj] = useState(false);
   const [toOrderOpen, setToOrderOpen] = useState(false);
   // Inventory settings gate which tabs/columns show — the legacy enable_bins / enable_reservations reveal.
@@ -333,7 +336,7 @@ export default function InventoryHub() {
   const dt = (o: any, keys: string[]) => { for (const k of keys) { if (o?.[k]) return dayOf(String(o[k])) || ""; } return ""; };
   const lab = (o: any, keys: string[]) => { const v = av(o, keys); return v ? sentence(v) : ""; };
   const AUDIT_COLS: Record<string, [string, (o: any) => string][]> = {
-    postings: [["Date", (r) => dt(r, ["created_at", "date", "posted_at"])], ["Product", (r) => av(r, ["part_name", "part", "product_name"])], ["Type", (r) => lab(r, ["movement_type", "type", "kind"])], ["Qty", (r) => av(r, ["qty", "quantity", "delta"])], ["Note", (r) => av(r, ["note", "reason", "comment"])]],
+    postings: [["Date", (r) => dt(r, ["at"])], ["Product", (r) => av(r, ["part_name", "part", "product_name"])], ["Type", (r) => lab(r, ["movement_type", "type", "kind"])], ["Qty", (r) => av(r, ["qty", "quantity", "delta"])], ["Number", (r) => av(r, ["posting_number"])]],
     reservations: [["Product", (r) => av(r, ["part_name", "part", "product_name"])], ["Qty", (r) => av(r, ["qty", "quantity"])], ["Order", (r) => av(r, ["order_number", "order_id"])], ["Status", (r) => lab(r, ["status", "state"])]],
     conversions: [["Date", (r) => dt(r, ["created_at", "date"])], ["From", (r) => av(r, ["from_name", "source_name", "source", "from"])], ["To", (r) => av(r, ["to_name", "target_name", "target", "to"])], ["Direction", (r) => lab(r, ["direction", "type", "kind"])]],
     transfers: [["Date", (r) => dt(r, ["created_at", "date"])], ["From", (r) => av(r, ["from_location_name", "from_location", "source"])], ["To", (r) => av(r, ["to_location_name", "to_location", "dest"])], ["Items", (r) => av(r, ["item_count", "lines_count"], String((r?.lines || r?.items || []).length || 0))], ["Status", (r) => TRANSFER_STATUS[r?.status] || lab(r, ["status", "state"])]],
@@ -843,7 +846,7 @@ export default function InventoryHub() {
                   {auditRows[tab] == null && <SkeletonRows cols={8} />}
                   {auditRows[tab]?.length === 0 && <tr><td colSpan={8} className="py-12 px-4"><AuditEmpty tab={tab} title={AUDIT[tab].title} sub={AUDIT[tab].sub} onStart={AUDIT_START[tab]} /></td></tr>}
                   {pageAudit.map((row: any, i: number) => (
-                    <tr key={row?.id || i} {...clickableRow(row?.id && tab === "stock-takes" ? () => setStk({ id: row.id }) : row?.id && tab === "transfers" ? () => setTransferOpen(row.id) : undefined)} className={`hover:bg-blue-50/30 ${tab === "stock-takes" || tab === "transfers" ? "cursor-pointer" : ""}`}>
+                    <tr key={row?.id || i} {...clickableRow(row?.id && tab === "stock-takes" ? () => setStk({ id: row.id }) : row?.id && tab === "transfers" ? () => setTransferOpen(row.id) : tab === "postings" && row?.posting_id && canManageInventory ? () => setPostingView(row.posting_id) : undefined)} className={`hover:bg-blue-50/30 ${tab === "stock-takes" || tab === "transfers" || (tab === "postings" && row?.posting_id && canManageInventory) ? "cursor-pointer" : ""}`}>
                       {(AUDIT_COLS[tab] || []).map(([h, fn], j) => <td key={h} className={`py-2.5 px-4 ${j === 0 ? "font-semibold text-ink-primary" : ""} ${AUDIT_NUM.has(h) ? "text-right tabular-nums" : ""}`}>{fn(row)}</td>)}
                     </tr>
                   ))}
@@ -893,6 +896,8 @@ export default function InventoryHub() {
           if (next === tab && AUDIT_URL[next]) api.get<any>(AUDIT_URL[next]).then((r) => setAuditRows((s) => ({ ...s, [next]: r.items || r || [] }))).catch(() => setAuditRows((s) => ({ ...s, [next]: [] })));
           setTab(next);
         }} />}
+      {postingView && <PostingDrawer id={postingView} onClose={() => setPostingView(null)}
+        onChanged={() => { api.get<any>("/inventory/movements").then((r) => setAuditRows((s) => ({ ...s, postings: r.items || [] }))).catch(() => { /* the list keeps what it had */ }); loadProducts(); }} />}
       {transferOpen && <TransferDrawer id={transferOpen} onClose={() => setTransferOpen(null)}
         onChanged={() => { api.get<any>("/transfers").then((r) => setAuditRows((s) => ({ ...s, transfers: r.items || [] }))).catch(() => { /* the list keeps what it had */ }); loadProducts(); }} />}
       {stk && <StocktakeDrawer id={stk.id} products={products || []}
@@ -1042,63 +1047,6 @@ function ActionModal({ kind, products, preselected, onClose, onDone }:
           </div>
           <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Note</label>
             <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} className="w-full glass-input rounded-xl px-3 py-2 text-xs" /></div>
-    </Drawer>
-  );
-}
-
-/* ── Conversion modal: turn a client/company asset into a sellable product ── */
-function ConversionModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
-  const term = useTerminology();
-  const [assets, setAssets] = useState<{ id: string; brand?: string; model?: string; serial?: string }[]>([]);
-  const [locations, setLocations] = useState<{ id: string; name: string }[]>([]);
-  const [deviceId, setDeviceId] = useState("");
-  const [name, setName] = useState(""); const [sku, setSku] = useState(""); const [category, setCategory] = useState("");
-  const [cost, setCost] = useState(0); const [sell, setSell] = useState(0);
-  const [stockUnit, setStockUnit] = useState(false); const [locId, setLocId] = useState(""); const [note, setNote] = useState("");
-  const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
-  useEffect(() => {
-    api.get<any>("/assets?limit=200").then((r) => setAssets(r.items || [])).catch(() => setAssets([]));
-    api.get<any>("/staff/locations").then((r) => { const it = r.items || r || []; setLocations(it); if (it[0]) setLocId(it[0].id); }).catch(loadFailed("locations"));
-  }, []);
-  // prefill name from the picked asset (never the serial → sku, per backend note)
-  useEffect(() => {
-    if (!deviceId) return;
-    const a = assets.find((x) => x.id === deviceId);
-    if (a && !name) setName([a.brand, a.model].filter(Boolean).join(" "));
-  }, [deviceId]); // eslint-disable-line
-  async function save() {
-    if (!deviceId) { setErr("Pick an asset to convert."); return; }
-    if (!name.trim()) { setErr("Product name is required."); return; }
-    setBusy(true); setErr(null);
-    try {
-      await api.post("/conversions/asset-to-product", { device_id: deviceId, name: name.trim(), sku: sku.trim() || null,
-        category: category.trim() || null, cost_price: Number(cost) || 0, sell_price: Number(sell) || 0,
-        create_stock_unit: stockUnit, location_id: stockUnit ? (locId || null) : null, notes: note || null });
-      onDone();
-    } catch (e: any) { setErr(e.message || "Could not convert"); setBusy(false); }
-  }
-  const fld = "w-full glass-input rounded-xl px-3 py-2 text-xs";
-  const lbl = "block text-xs font-semibold text-ink-tertiary mb-1";
-  return (
-    <Drawer title="Convert asset → product" label="Convert asset → product" onClose={onClose}
-      footer={<>
-        <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Converting…" : "Convert"}</button><button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
-      </>}>
-          {err && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
-          <div><label className={lbl}>Asset to convert</label>
-            <TeklySelect value={deviceId} onChange={(e) => setDeviceId(e.target.value)} className={fld}><option value="">Select {term.asset.toLowerCase()}…</option>{assets.map((a) => <option key={a.id} value={a.id}>{[a.brand, a.model].filter(Boolean).join(" ") || term.asset}{a.serial ? ` · ${a.serial}` : ""}</option>)}</TeklySelect></div>
-          <div className="grid grid-cols-2 gap-3">
-            <div><label className={lbl}>Product name</label><input value={name} onChange={(e) => setName(e.target.value)} className={fld} /></div>
-            <div><label className={lbl}>SKU (optional)</label><input value={sku} onChange={(e) => setSku(e.target.value)} className={fld} placeholder="Set your own" /></div>
-          </div>
-          <div className="grid grid-cols-3 gap-3">
-            <div><label className={lbl}>Category</label><input value={category} onChange={(e) => setCategory(e.target.value)} className={fld} /></div>
-            <div><label className={lbl}>Cost</label><input type="number" min={0} value={cost} onChange={(e) => setCost(Number(e.target.value))} className={`${fld} text-right`} /></div>
-            <div><label className={lbl}>Sell price</label><input type="number" min={0} value={sell} onChange={(e) => setSell(Number(e.target.value))} className={`${fld} text-right`} /></div>
-          </div>
-          <label className="flex items-center gap-2 text-xs font-medium text-ink-secondary"><input type="checkbox" checked={stockUnit} onChange={(e) => setStockUnit(e.target.checked)} className="accent-primary" />Also create a stock unit at a location</label>
-          {stockUnit && <div><label className={lbl}>Location</label><TeklySelect value={locId} onChange={(e) => setLocId(e.target.value)} className={fld}>{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>}
-          <div><label className={lbl}>Note</label><textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} className={fld} /></div>
     </Drawer>
   );
 }
@@ -1681,7 +1629,7 @@ function PartsToOrderModal({ onClose, onCreated }: { onClose: () => void; onCrea
     if (!locId) { setErr("Pick a location."); return; }
     setBusy(g.sid); setErr(null);
     try {
-      await api.post("/inventory/po", { supplier_id: g.sid, location_id: locId, draft: true,
+      await api.post("/inventory/po", { supplier_id: g.sid, location_id: locId, draft: true, on_credit: true,
         lines: g.rows.map((r) => ({ part_id: r.part_id, qty_ordered: Math.ceil(r.shortfall), unit_cost: r.unit_cost || 0 })) });
       onCreated();
     } catch (e: any) { setErr(e.message || "Could not create PO"); setBusy(""); }

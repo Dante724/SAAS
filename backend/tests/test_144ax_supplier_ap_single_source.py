@@ -27,7 +27,7 @@ async def _linked_supplier(client, h, db):
 
 async def _part_with_stock(client, h, db, qty=10):
     loc = (await client.get("/api/staff/locations", headers=h)).json()["items"][0]["id"]
-    p = (await client.post("/api/inventory/parts", json={"name": "Board", "sku": "BRD"}, headers=h)).json()
+    p = (await client.post("/api/inventory/parts", json={"name": "Board", "sku": "BRD", "cost_price": 5}, headers=h)).json()
     await client.post(f"/api/inventory/parts/{p['id']}/adjust",
                       json={"location_id": loc, "qty": qty, "movement_type": "receive"}, headers=h)
     w = (await client.get("/api/settings/warehouses?kind=product", headers=h)).json()["items"][0]

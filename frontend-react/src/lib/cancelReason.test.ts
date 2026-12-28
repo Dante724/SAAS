@@ -14,15 +14,15 @@ beforeEach(() => {
 describe("askCancelReason", () => {
   it("says dropped, not cancelled, when no status is named", async () => {
     await askCancelReason();
-    expect(selectDialog.mock.calls[0][0]).toBe("Why is this job being dropped?");
+    expect(selectDialog.mock.calls[0][0]).toMatch(/^Why is this job being dropped\? Parts already taken from stock stay used\./);
     await askCancelReason(undefined, 3);
-    expect(selectDialog.mock.calls[1][0]).toBe("Why are these 3 jobs being dropped?");
+    expect(selectDialog.mock.calls[1][0]).toContain("Why are these 3 jobs being dropped?");
     expect(selectDialog.mock.calls.map((c) => c[0]).join(" ")).not.toMatch(/cancel/i);
   });
 
   it("names the status when there is one", async () => {
     expect(await askCancelReason("No repair")).toBe("Customer changed mind");
-    expect(selectDialog.mock.calls[0][0]).toBe("Why is this job being marked “No repair”?");
+    expect(selectDialog.mock.calls[0][0]).toContain("Why is this job being marked “No repair”?");
     expect(selectDialog.mock.calls[0][1]).toEqual(["Customer changed mind"]);
   });
 

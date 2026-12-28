@@ -385,7 +385,7 @@ async def test_stock_receipt_warns_on_a_bad_imei_check_digit(client, tenant):
     p = await _product(client, tenant, name="Pixel", serialized=True)
     bad, good = "490154203237519", "490154203237518"                    # last digit off / correct
     r = await client.post(f"/api/inventory/parts/{p['id']}/adjust", headers=tenant, json={
-        "location_id": loc, "qty": 1, "movement_type": "receive", "serials": [bad]})
+        "location_id": loc, "qty": 1, "movement_type": "receive", "unit_cost": 0, "serials": [bad]})
     assert r.status_code == 200, r.text
     assert [w["serial"] for w in r.json()["warnings"]] == [bad]
     r = await client.post("/api/inventory/postings", headers=tenant, json={
@@ -416,6 +416,8 @@ async def test_dropped_job_with_nothing_done_isnt_a_write_off(client, tenant):
     pid = await K.part(client, tenant, loc, "Screen", 150, 50, qty=3)
     oid, _ = await K.job(client, tenant, loc)
     await K.add_line(client, tenant, oid, **{**PART, "ref_id": pid, "unit_price": 150})
+    line = (await K.lines(client, tenant, oid))[0]                       # not used: taken off the job first
+    await client.delete(f"/api/orders/{oid}/lines/{line['id']}", headers=tenant)
     r = await client.patch(f"/api/orders/{oid}/status", json={"status": "dropped", "reason": "Changed mind"},
                            headers=tenant)
     assert r.status_code == 200, r.text

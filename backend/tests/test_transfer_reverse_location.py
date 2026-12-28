@@ -17,7 +17,7 @@ async def test_transfer_then_reverse_returns_to_original_location(client, tenant
     locB = (await client.post("/api/staff/locations", headers=tenant, json={"name": "Branch B"})).json()["id"]
     pid = (await client.post("/api/inventory/parts", json={"name": "TP", "sku": "TP-1"}, headers=tenant)).json()["id"]
     await client.post(f"/api/inventory/parts/{pid}/adjust", headers=tenant,
-                      json={"location_id": locA, "qty": 10, "movement_type": "receive"})
+                      json={"location_id": locA, "qty": 10, "movement_type": "receive", "unit_cost": 0})
     cid = (await client.post("/api/clients", json={"name": "C"}, headers=tenant)).json()["id"]
     # real WO at A with a product line qty 3 -> deducts 3 from A
     oid = (await client.post("/api/orders", headers=tenant, json={

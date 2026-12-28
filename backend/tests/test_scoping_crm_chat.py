@@ -262,11 +262,11 @@ async def test_warehouse_scope_blocks_stock_moves(client, tenant, db):
         "name": "Widget", "sku": "WS-1"}, headers=tenant)).json()
 
     denied = await client.post(f"/api/inventory/parts/{part['id']}/adjust", json={
-        "location_id": loc, "qty": 1, "movement_type": "receive"}, headers=H)
+        "location_id": loc, "qty": 1, "movement_type": "receive", "unit_cost": 0}, headers=H)
     assert denied.status_code == 403          # not an allowed warehouse
 
     ok = await client.post(f"/api/inventory/parts/{part['id']}/adjust", json={
-        "location_id": other.id, "qty": 1, "movement_type": "receive"}, headers=H)
+        "location_id": other.id, "qty": 1, "movement_type": "receive", "unit_cost": 0}, headers=H)
     assert ok.status_code in (200, 201)       # allowed warehouse works
 
 

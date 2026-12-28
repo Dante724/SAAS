@@ -15,12 +15,14 @@ import type { FormKey } from "../../components/FormCustomizer";
 import { resetTerminology } from "../../lib/useTerminology";
 import { confirmDialog, alertDialog, promptDialog } from "../../lib/dialog";
 import { useMe, hasFeature, extraSeatPrompt, type Me } from "../../context/Me";
-import { NAV as ALL_NAV, CATS, SEC_CAT, SEC_FEATURE, searchSections, sectionLock, canRunSetup, openSections, type SectionId } from "./settingsRegistry";
+import { NAV as ALL_NAV, CATS, SEC_CAT, SEC_FEATURE, searchSections, sectionLock, canRunSetup, openSections, TEAM_PERMS, type SectionId } from "./settingsRegistry";
 import { FEATURES } from "../../lib/features";
 import { SetupChecklist } from "./SetupChecklist";
 import { Avatar } from "../orders/look";
 import { escapeHtml, sanitizeHtml } from "../../lib/safeHtml";
 import RetentionCard from "./RetentionCard";
+import { RoundingCard, StaffClockAndSignIn, WhatYouRepair } from "./CompanyCards";
+import CurrencyManager from "../../components/CurrencyManager";
 import Switch from "../../components/Switch";
 import Tabs from "../../components/Tabs";
 import SaveFooter from "../../components/SaveFooter";
@@ -41,6 +43,7 @@ const FormCustomizer = lazy(() => import("../../components/FormCustomizer"));
 const StatusList = lazy(() => import("./StatusesSettings").then((m) => ({ default: m.StatusList })));
 const StatusEditor = lazy(() => import("./StatusesSettings").then((m) => ({ default: m.StatusEditor })));
 const GeneralSettings = lazy(() => import("./GeneralSettings"));
+const JobDefaults = lazy(() => import("./JobDefaults"));
 const CustomerMessages = lazy(() => import("./NotificationsPage"));
 const PublicPagesSettings = lazy(() => import("./PublicPagesSettings"));
 const PricingPage = lazy(() => import("./PricingInventory").then((m) => ({ default: m.PricingPage })));
@@ -206,8 +209,8 @@ export default function SettingsHub() {
   const flash = (m: string) => { setToast(m); setTimeout(() => setToast(null), 2200); };
   useEffect(() => { if (movedFrom) flash(MOVED_SECTIONS[movedFrom].note); }, [movedFrom]);  // eslint-disable-line react-hooks/exhaustive-deps
 
-  const coSaved = useRef<any>(null);   // last saved company settings (General's sections compare against it)
-  // Another settings page drops General's unsaved edits, as in Orderry (no question asked).
+  const coSaved = useRef<any>(null);   // last saved company settings (each section compares against it)
+  // Another settings page drops unsaved company edits, as in Orderry (no question asked).
   const setSec = (next: Section) => {
     if (next === secPicked) return;
     if (coSaved.current) setCo(coSaved.current);
@@ -358,8 +361,9 @@ export default function SettingsHub() {
     flash(editing.sec === "invites" ? "Invite emailed" : "Saved");
   }
 
-  // General saves one section at a time: `patch` holds only that section's fields (the server
-  // leaves the rest alone). A refusal throws; General shows the server's sentence by that Save.
+  // Company settings save one section at a time: `patch` holds only that section's fields (the server
+  // leaves the rest alone). A refusal throws; the section shows the server's sentence by its Save.
+  const [tradeRev, setTradeRev] = useState(0);
   async function saveCompany(patch: Record<string, unknown>) {
     await api.put("/staff/company", patch);
     // Switching industry also seeds its starter brands/models and refreshes the app's wording.
@@ -367,16 +371,11 @@ export default function SettingsHub() {
     if (ind && ind !== coSaved.current?.industry_template) {
       await api.put("/settings/industry-template", { template_key: ind });
       resetTerminology();
+      setTradeRev((n) => n + 1);
     }
   }
-  const [rebuilding, setRebuilding] = useState(false);
-  async function rebuildBalances() {
-    setRebuilding(true);
-    try { const r = await api.post<any>("/staff/ledger/rebuild", {}); flash(`Balances rebuilt${r?.clients != null ? ` · ${r.clients} contacts` : ""}`); }
-    catch (e: any) { flash(`Failed: ${e.message}`); } finally { setRebuilding(false); }
-  }
-
-
+  const company = { co, setCo, saved: coSaved, onSave: saveCompany };   // for every page that edits the company record
+  const coError = <ErrorState title="Your shop's settings didn't load" onRetry={loadCo} />;
 
   return (
     <Shell title="Settings">
@@ -459,10 +458,11 @@ export default function SettingsHub() {
               <p className="mt-1.5 text-sm text-ink-secondary">{secLock}</p>
             </div>
           )}
-          {sec === "general" && coFailed && <ErrorState title="Your shop's settings didn't load" onRetry={loadCo} />}
+          {(sec === "general" || sec === "jobs") && coFailed && coError}
+          {sec === "jobs" && co && <JobDefaults {...company} />}
           {sec === "general" && co && (
-            <GeneralSettings co={co} setCo={setCo} saved={coSaved} onSave={saveCompany} rebuilding={rebuilding} onRebuild={rebuildBalances}
-              opts={{ countries: COUNTRY_META, timezones: TIMEZONES, currencies: CURRENCIES, docLangs: DOC_LANGS, industries: INDUSTRIES }} />
+            <GeneralSettings {...company}
+              opts={{ countries: COUNTRY_META, timezones: TIMEZONES, currencies: CURRENCIES, docLangs: DOC_LANGS }} />
           )}
           {sec === "general" && co && <div className="mt-5"><RetentionCard Card={SectionCard} /></div>}
 
@@ -477,7 +477,8 @@ export default function SettingsHub() {
               payLabel={(r) => ({ event: PAYROLL_EVENT_LABELS[r?.event] || r?.event || "", amount: r?.calc_type === "flat" ? `${r?.amount}` : `${r?.amount}%${r?.percent_basis === "margin" ? " of margin" : ""}` })}
               onEditPerson={(e) => setEmpEdit(e)} onNewPerson={() => setEmpEdit("new")} onInvite={() => setEditing({ sec: "invites", row: null })}
               onEditRole={(r) => setRoleEdit(r)} onNewRole={() => setRoleEdit("new")} onEditRule={(r) => setPayrollEdit(r)} onNewRule={() => setPayrollEdit("new")}
-              onChanged={reloadInvites} onFlash={flash} showPay={proOk("payroll")} />
+              onChanged={reloadInvites} onFlash={flash} showPay={proOk("payroll")} showPeople={TEAM_PERMS.some((c) => can(c))}
+              signIn={can("can_manage_settings") ? (co ? <StaffClockAndSignIn {...company} /> : coFailed ? coError : sectionLoading) : undefined} />
           )}
 
           {sec === "locations" && <LocationsPage companyTz={co?.timezone || undefined} />}
@@ -522,7 +523,10 @@ export default function SettingsHub() {
 
           {sec === "finance" && <InvoiceSettings />}
           {sec === "memberships" && <MembershipSettings />}
-          {sec === "finance" && <FinanceNumbering currency={co?.currency || "$"} shop={{ name: co?.name, address: co?.company_address, phone: co?.company_phone, email: co?.company_email, logo: co?.logo_data }} />}
+          {sec === "finance" && <FinanceNumbering currency={co?.currency || "$"} shop={{ name: co?.name, address: co?.company_address, phone: co?.company_phone, email: co?.company_email, logo: co?.logo_data }} roundTotals={!!co?.rounding_enabled}>
+            {co ? <RoundingCard {...company} /> : coFailed && coError}
+            <CurrencyManager />
+          </FinanceNumbering>}
           {sec === "ecommerce" && FEATURES.ecommerce && <EcommerceSettings />}
           {sec === "sso" && proOk("sso") && <SsoSettings />}
           {sec === "billing" && <BillingPage />}
@@ -542,9 +546,11 @@ export default function SettingsHub() {
 
           {sec === "industry" && (
             <div className="space-y-5">
-              <IndustryNote onChange={() => setSec("general")} />
-              <MultiAssetSwitch />
-              <AssetCatalog />
+              {coFailed && coError}
+              {co && <WhatYouRepair {...company} industries={INDUSTRIES} />}
+              {/* Both follow the trade, so a new one loads them again. */}
+              <MultiAssetSwitch key={`items-${tradeRev}`} />
+              <AssetCatalog key={`catalog-${tradeRev}`} />
             </div>
           )}
 
@@ -2389,22 +2395,6 @@ function AssetCatalog() {
         </div>
       </div>
       {toast && <div className="text-xs font-semibold text-primary">{toast}</div>}
-    </div>
-  );
-}
-
-/* Industry is chosen in General › What you repair; this section only says which one is active. */
-function IndustryNote({ onChange }: { onChange: () => void }) {
-  const [d, setD] = useState<any>(null);
-  useEffect(() => { api.get<any>("/settings/industry-template").then(setD).catch(() => setD(null)); }, []);
-  const cur = (d?.templates || []).find((t: any) => t.key === d?.current);
-  return (
-    <div className="flex items-center gap-3 bg-white rounded-2xl border border-slate-200/90 shadow-clay-card px-5 py-4">
-      <div className="min-w-0">
-        <div className="text-sm text-ink-primary">{cur ? <>Your shop repairs: <span className="font-semibold">{cur.label}</span></> : "What your shop repairs"}</div>
-        <div className="text-xs text-ink-tertiary">The brands, models and groups below follow this. Change it in General.</div>
-      </div>
-      <button onClick={onChange} className={buttonClass("secondary", "md", "ml-auto flex-shrink-0")}>Change</button>
     </div>
   );
 }

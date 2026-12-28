@@ -61,7 +61,7 @@ const Field = ({ label, hint, children }: { label: string; hint?: string; childr
 
 const DOC_ICON: Record<string, string> = { order: "build", invoice: "receipt_long", inquiry: "contact_support", sale: "point_of_sale", po: "shopping_cart", transfer: "swap_horiz", estimate: "request_quote", credit_note: "undo" };
 
-export default function FinanceNumbering({ currency, shop }: { currency: string; shop?: { name?: string; address?: string; phone?: string; email?: string; logo?: string | null } }) {
+export default function FinanceNumbering({ currency, shop, roundTotals, children }: { currency: string; roundTotals?: boolean; children?: ReactNode; shop?: { name?: string; address?: string; phone?: string; email?: string; logo?: string | null } }) {
   const [num, setNum] = useState<any[] | null>(null);
   const [taxes, setTaxes] = useState<any[] | null>(null);
   const [ents, setEnts] = useState<any[] | null>(null);
@@ -88,6 +88,7 @@ export default function FinanceNumbering({ currency, shop }: { currency: string;
   const net = lines.reduce((a, [, v]) => a + v, 0);
   const taxLines = jobTaxes.map((t) => { const r = (Number(t.rate) || 0) / 100; return { t, amount: t.mode === "included" ? net - net / (1 + r) : net * r }; });
   const added = taxLines.filter((x) => x.t.mode !== "included").reduce((a, x) => a + x.amount, 0);
+  const total = roundTotals ? Math.round((net + added) * 20) / 20 : net + added;   // the server's step (orders.ROUNDING_STEP)
   const money = (v: number) => fmtMoney(v, cur);
   const bizName = ent?.name || shop?.name || "Your shop";
 
@@ -104,6 +105,7 @@ export default function FinanceNumbering({ currency, shop }: { currency: string;
           <div id="sec-numbers" className="scroll-mt-4"><Numbering rows={num} onSaved={(m) => { flash(m); reload(); }} /></div>
           <div id="sec-tax" className="scroll-mt-4"><Taxes taxes={taxes} stacks={stacks} exc={exc} locations={locations} currency={cur} onChanged={(m) => { if (m) flash(m); reload(); }} /></div>
           <div id="sec-biz" className="scroll-mt-4"><Entities ents={ents} shopName={shop?.name} onChanged={(m) => { if (m) flash(m); reload(); }} /></div>
+          {children}
         </div>
 
         <aside className="xl:sticky xl:top-4" aria-label="Invoice preview">
@@ -134,7 +136,7 @@ export default function FinanceNumbering({ currency, shop }: { currency: string;
                   <div key={t.id} className="flex justify-between text-ink-secondary"><span>{(() => { const n = t.name_for_document || t.name; return n.includes(`${Number(t.rate)}%`) ? n : `${n} ${Number(t.rate)}%`; })()}{t.mode === "included" ? " (included)" : ""}</span><span>{money(amount)}</span></div>
                 ))}
                 {!taxLines.length && <div className="flex justify-between text-amber-700"><span>No tax</span><span>{money(0)}</span></div>}
-                <div className="flex justify-between text-xs font-semibold text-ink-primary pt-1.5"><span>Total</span><span>{money(net + added)}</span></div>
+                <div className="flex justify-between text-xs font-semibold text-ink-primary pt-1.5"><span>Total</span><span>{money(total)}</span></div>
               </div>
               {ent?.bank_name && <div className="mt-3 text-xs text-ink-tertiary">Pay to {ent.bank_name}{ent.bank_account ? ` · ${ent.bank_account}` : ""}</div>}
             </div>
