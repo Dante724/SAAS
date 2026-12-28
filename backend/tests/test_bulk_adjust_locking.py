@@ -170,9 +170,9 @@ async def test_reachable_locations_list_leaves_out_an_unusable_one(client, tenan
     from backend.tests.test_e1_inventory_reach import _two_warehouses
     loc, w1, w2, pid, H = await _two_warehouses(client, tenant, db)
     far = (await client.post("/api/staff/locations", json={"name": "Far list"}, headers=tenant)).json()["id"]
-    mine = {l["id"] for l in (await client.get("/api/staff/locations?reachable=1", headers=H)).json()["items"]}
+    mine = {x["id"] for x in (await client.get("/api/staff/locations?reachable=1", headers=H)).json()["items"]}
     assert loc in mine and far not in mine
-    owner = {l["id"] for l in (await client.get("/api/staff/locations?reachable=1", headers=tenant)).json()["items"]}
+    owner = {x["id"] for x in (await client.get("/api/staff/locations?reachable=1", headers=tenant)).json()["items"]}
     assert far in owner
 
 
