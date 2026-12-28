@@ -433,6 +433,7 @@ export default function InventoryHub() {
   }
   const canExportProducts = can("can_export_products"), canArchiveProducts = can("can_delete_products");
   const canMergeProducts = can("can_merge_products"), canCreatePOs = can("can_create_purchase_orders");
+  const canCost = can("can_view_purchase_price");   // PO totals are prices — a no-price role sees "—"
   // Owner rule (22 Dec 2026, like Orderry): what a role can't do is left out, not greyed.
   // Stock postings, write-offs, the reorder lists and every bulk action but Print labels need
   // "Manage inventory" on the server (/catalog/products/bulk, /inventory/parts/bulk-adjust,
@@ -812,7 +813,7 @@ export default function InventoryHub() {
                       <td className={`py-3.5 ${canCreatePOs ? "pl-2" : "pl-5"} px-3 font-mono font-semibold text-primary`}>{po.po_number || po.id}</td>
                       <td className="py-3.5 px-3 font-semibold text-ink-primary">{supName[po.supplier_id || ""] || <span className="text-ink-tertiary font-normal">—</span>}</td>
                       <td className="py-3.5 px-3 text-ink-secondary">{po.expected_at ? fmtDay(po.expected_at) : <span className="text-ink-tertiary">—</span>}</td>
-                      <td className="py-3.5 px-3 text-right tabular-nums font-semibold text-ink-primary">{money(po.total)}</td>
+                      <td className="py-3.5 px-3 text-right tabular-nums font-semibold text-ink-primary">{canCost ? money(po.total) : <span className="text-ink-tertiary font-normal">—</span>}</td>
                       <td className="py-3.5 px-3 text-center"><span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold border ${cls}`}>{sentence(st)}</span></td>
                       <td className="py-3.5 pr-5 pl-2 text-right" onClick={(e) => e.stopPropagation()}><button aria-label="Print / PDF" onClick={() => openAuthedDoc(`/print/purchase-order/${po.id}`).catch(() => alertDialog("Couldn't open the PO PDF. Try again."))} title="Print / PDF" className="p-1.5 rounded-lg text-ink-tertiary hover:text-primary hover:bg-slate-100 align-middle"><M n="print" c="text-sm" /></button></td>
                     </tr>

@@ -2524,6 +2524,7 @@ async def receive_po(
 
     received_any = False
     received_cost_now = 0.0
+    can_cost = await can_see_costs(db, current)   # a no-price role can't set a cost, so word it for them
     freight_added_now = 0.0   # 144ap — PO-level freight capitalised into units received in this call
     ship_freight_now = 0.0    # 144ar — per-shipment freight capitalised in this call
     for pl, recv, part, rline in plan:
@@ -2537,6 +2538,11 @@ async def receive_po(
         else:
             last = cost_snapshot.get(part.id)
             if not last:
+                if not can_cost:
+                    # They have no cost box (and see "—"), so "enter 0 on purpose" is impossible for
+                    # them — point them at someone who can price it, as Scan to stock does.
+                    raise HTTPException(422, f"No price set for “{part.name}” yet, so it can't be received. "
+                                             "Ask someone who can set prices to add one first.")
                 raise HTTPException(422, f"Enter a cost for “{part.name}” on this purchase order: it "
                                          "has no earlier cost to fall back on. For a free line, enter 0 "
                                          "on purpose.")
