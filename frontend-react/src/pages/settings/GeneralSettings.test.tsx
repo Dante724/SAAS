@@ -6,13 +6,12 @@ import { render, screen, within, cleanup } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("../../context/Me", () => ({ useMe: () => ({ me: null, can: () => true, loading: false }) }));
-vi.mock("../../components/CurrencyManager", () => ({ default: () => null }));
 vi.mock("../../components/sense/Sense", () => ({ SenseSettingsSection: () => null }));
 vi.mock("../../api/client", () => ({ api: { get: vi.fn(async () => ({})), put: vi.fn() } }));
 
 import GeneralSettings from "./GeneralSettings";
 
-const OPTS = { countries: [], timezones: [], currencies: [["INR", "₹"], ["CHF", "CHF"]] as [string, string][], docLangs: [], industries: [] } as any;
+const OPTS = { countries: [], timezones: [], currencies: [["INR", "₹"], ["CHF", "CHF"]] as [string, string][], docLangs: [] } as any;
 const MSG = "Home currency can't change once invoices exist, because past amounts are in USD. Contact support if it was set up wrong.";
 
 /** The hub owns `co` and the last-saved copy; this stands in for it. */
@@ -35,28 +34,28 @@ describe("Settings › General: a Save per section", () => {
   it("editing a field enables only that section's Save", async () => {
     const u = userEvent.setup();
     render(<Host initial={{ name: "Shop", company_note: "" }} onSave={async () => {}} />);
-    for (const s of ["Shop details", "On your paperwork", "Time tracking", "Rules and security"]) expect(saveIn(s)).toBeDisabled();
+    for (const s of ["Shop details", "On your paperwork", "Duplicate contacts"]) expect(saveIn(s)).toBeDisabled();
     await u.type(within(section("On your paperwork")).getByLabelText("Note at the bottom of documents"), "Thanks");
     expect(saveIn("On your paperwork")).toBeEnabled();
-    for (const s of ["Shop details", "Time tracking", "Rules and security"]) expect(saveIn(s)).toBeDisabled();
+    for (const s of ["Shop details", "Duplicate contacts"]) expect(saveIn(s)).toBeDisabled();
   });
 
   it("Save sends only that section's fields, then shows Saved and turns off", async () => {
     const u = userEvent.setup();
     let release: () => void = () => {};
     const onSave = vi.fn((_p: any) => new Promise<void>((r) => { release = r; }));
-    render(<Host initial={{ name: "Shop", company_phone: "1", clock_wo_enabled: false }} onSave={onSave} />);
-    await u.click(screen.getByRole("switch", { name: "Job and task timer" }));
+    render(<Host initial={{ name: "Shop", company_phone: "1", prohibit_dup_phone: false }} onSave={onSave} />);
+    await u.click(screen.getByRole("switch", { name: "No duplicate phone numbers" }));
     await u.clear(within(section("Shop details")).getByLabelText("Shop name"));
     await u.type(within(section("Shop details")).getByLabelText("Shop name"), "New name");
-    await u.click(saveIn("Time tracking"));
+    await u.click(saveIn("Duplicate contacts"));
     expect(onSave).toHaveBeenCalledTimes(1);
     const sent = onSave.mock.calls[0][0];
-    expect(Object.keys(sent).sort()).toEqual(["clock_attendance_enabled", "clock_labour_billing", "clock_wo_enabled"]);
-    expect(sent.clock_wo_enabled).toBe(true);
-    expect(saveIn("Time tracking")).toHaveTextContent("Saving…");
+    expect(Object.keys(sent).sort()).toEqual(["prohibit_dup_email", "prohibit_dup_phone"]);
+    expect(sent.prohibit_dup_phone).toBe(true);
+    expect(saveIn("Duplicate contacts")).toHaveTextContent("Saving…");
     release();
-    expect(await within(section("Time tracking")).findByRole("button", { name: "Saved" })).toBeDisabled();
+    expect(await within(section("Duplicate contacts")).findByRole("button", { name: "Saved" })).toBeDisabled();
     expect(saveIn("Shop details")).toBeEnabled();           // the other section keeps its edit
   });
 
@@ -74,15 +73,11 @@ describe("Settings › General: a Save per section", () => {
     expect(saveIn("Region, money and language")).toBeEnabled();   // still unsaved, can try again
   });
 
-  it("has one switch for part arrived alerts, and changing it can be saved", async () => {
-    const u = userEvent.setup();
-    const onSave = vi.fn(async (_p: any) => {});
-    render(<Host initial={{ name: "Shop", part_arrived_alerts: true }} onSave={onSave} />);
-    const sw = screen.getByRole("switch", { name: "Part arrived alerts" });
-    expect(sw).toHaveAttribute("aria-checked", "true");
-    await u.click(sw);
-    await u.click(saveIn("Waiting for parts"));
-    expect(onSave).toHaveBeenCalledWith({ part_arrived_alerts: false });
+  it("no longer holds the settings about jobs, staff, rounding or the trade", () => {
+    render(<Host initial={{ name: "Shop" }} onSave={async () => {}} />);
+    for (const s of ["Job and task timer", "Clock in and out", "Round invoice totals", "Two-step sign-in for everyone", "Part arrived alerts"])
+      expect(screen.queryByRole("switch", { name: s })).toBeNull();
+    for (const s of ["What you repair", "Comments and files on jobs"]) expect(screen.queryByRole("region", { name: s })).toBeNull();
   });
 
   it("keeps helper text short: no grey line restates its label", () => {

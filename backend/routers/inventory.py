@@ -330,8 +330,23 @@ async def adjust_stock(
     if data.movement_type in ("receive", "adjust") and data.qty > 0:
         # Stock coming in is a receipt like any other: quantity, movement, FIFO layer and moving
         # average through the one inflow path, at a real cost.
-        cost = data.unit_cost if data.unit_cost is not None else (part.avg_cost or part.cost_price or 0)
         from backend.services import serial_intake
+        # Blocker B-01: a blank cost must never book stock in as free. Fall back to the product's last
+        # known cost (with a warning), or refuse when there's nothing to fall back on. A real 0 entered
+        # on purpose (free stock) still posts at 0. (unit_cost is validated >= 0 on the model.)
+        if data.unit_cost is not None:
+            cost = float(data.unit_cost)
+        else:
+            last = part.avg_cost or part.cost_price or 0
+            if not last:
+                raise HTTPException(422, f"Enter a cost for “{part.name}”: it has no earlier cost to "
+                                         "fall back on. For free stock, enter 0 on purpose.")
+            cost = float(last)
+            # B5: the amount goes in a redactable field, never in the free-text message (which the
+            # cost middleware can't scrub), so a role that can't see prices can't read it there.
+            db.info.setdefault(serial_intake.WARNINGS_KEY, []).append(
+                {"reason": "cost_defaulted", "product": part.name, "avg_cost": cost,
+                 "message": f"No cost entered for “{part.name}”, so its last known cost was used."})
         serials = await serial_intake.validate_intake(db, current.org_id, part, data.qty, data.serials)
         into, loose = await bin_picks.put_in(db, current.org_id, data.bin_id), False
         if data.bins and await bin_picks.enabled(db, current.org_id):
@@ -391,6 +406,10 @@ class ScanAdjust(BaseModel):
     qty: Qty
     movement_type: str = "receive"    # receive|writeoff|adjust
     note: Optional[str] = None
+    # B-01: what the scanned stock cost. Blank → the product's last/avg cost, else refused; a
+    # deliberate 0 (free stock) is allowed. Scan-adjust refuses a blank cost just like every other
+    # inflow path, so it must be able to carry one.
+    unit_cost: Optional[float] = Field(None, ge=0)
     serials: Optional[list[SerialStr]] = Field(None, max_length=500)   # QA F2: serialized products
 
 
@@ -420,7 +439,7 @@ async def scan_adjust(
     if not part:
         raise HTTPException(404, "No part matches that code")
     out = await adjust_stock(part.id, StockAdjust(
-        location_id=data.location_id, qty=qty,
+        location_id=data.location_id, qty=qty, unit_cost=data.unit_cost,
         movement_type=data.movement_type, note=data.note, serials=serials), db, current)
     return {**out, "part_id": part.id, "part_name": part.name, "sku": part.sku}
 
@@ -491,9 +510,10 @@ async def _do_posting(db, org_id, created_by_id, location_id, supplier_id, lines
                 raise HTTPException(422, f"Enter a cost for “{part.name}”: it has no earlier cost to "
                                          "fall back on. For free stock, enter 0 on purpose.")
             cost = float(last)
+            # B5: amount in a redactable field, not in the message (see the note on the adjust path).
             db.info.setdefault(serial_intake.WARNINGS_KEY, []).append(
-                {"reason": "cost_defaulted", "product": part.name,
-                 "message": f"No cost entered for “{part.name}” — used its last known cost {cost:g}."})
+                {"reason": "cost_defaulted", "product": part.name, "avg_cost": cost,
+                 "message": f"No cost entered for “{part.name}”, so its average cost was used."})
         else:
             cost = float(raw)
         serials = await serial_intake.validate_intake(db, org_id, part, qty, _g(ln, "serials"), seen_serials)
@@ -740,7 +760,7 @@ class CommitRow(BaseModel):
     new_mpn: Optional[str] = Field(None, max_length=64)
     new_type: Optional[str] = None       # 16a: standard | serialized | expiry (new products only)
     qty: Qty = 1
-    purchase_price: Optional[float] = None
+    purchase_price: Optional[float] = Field(None, ge=0)   # B-01: a cost is never negative (blank → last cost)
     markup_pct: Optional[Pct] = None
     serials: Optional[list[SerialStr]] = Field(None, max_length=1000)  # one per unit for serial-tracked products
     expiry_date: Optional[date] = None   # dates this delivery's batch (expiry-tracked products)
@@ -1424,7 +1444,9 @@ async def list_reservations(
 class POLineIn(BaseModel):
     part_id: str
     qty_ordered: Qty
-    unit_cost: float = 0.0
+    # B-01: a blank cost stays blank (None), kept apart from a deliberate 0 (a free line). On receipt
+    # a blank line takes the product's last known cost or is refused, never silently booked at 0.
+    unit_cost: Optional[float] = Field(None, ge=0)
 
 class POIn(BaseModel):
     supplier_id: str
@@ -1629,7 +1651,7 @@ async def create_po(
         raise problem(404, "That supplier doesn't exist any more. Pick another.",
                       f"No supplier with id {data.supplier_id!r} (GET /api/suppliers lists them)")
     await require_location(db, current.org_id, data.location_id)
-    total = sum(l.qty_ordered * l.unit_cost for l in data.lines)
+    total = sum((l.qty_ordered or 0) * (l.unit_cost or 0) for l in data.lines)   # a blank line cost counts as 0 in the order total
     po = PurchaseOrder(supplier_id=data.supplier_id, location_id=data.location_id,
                        org_id=current.org_id, po_number=await next_number(db, current.org_id, "po"),
                        status="draft" if data.draft else "ordered", total=total, on_credit=data.on_credit,
@@ -2459,9 +2481,23 @@ async def receive_po(
     for pl, recv, part, rline in plan:
         line_bin = (rline.bin_id if rline and rline.bin_id else data.bin_id)
         pl.qty_received = (pl.qty_received or 0) + recv
-        # The PO line's price is what we pay — an explicit 0 (a free line) is 0, not the catalog cost;
-        # only a line with no price at all (older data) falls back to the catalog.
-        unit_cost = pl.unit_cost if pl.unit_cost is not None else (part.cost_price or 0)
+        # The PO line's price is what we pay — an explicit 0 (a free line) is 0, not the catalog cost.
+        # Blocker B-01: a line with no price at all must never book at 0 — fall back to the product's
+        # last known cost (with a warning), or refuse when there's nothing to fall back on.
+        if pl.unit_cost is not None:
+            unit_cost = pl.unit_cost
+        else:
+            last = part.avg_cost or part.cost_price or 0
+            if not last:
+                raise HTTPException(422, f"Enter a cost for “{part.name}” on this purchase order: it "
+                                         "has no earlier cost to fall back on. For a free line, enter 0 "
+                                         "on purpose.")
+            unit_cost = float(last)
+            # B5: amount in a redactable field, not in the message (see the note on the adjust path).
+            db.info.setdefault(serial_intake.WARNINGS_KEY, []).append(
+                {"reason": "cost_defaulted", "product": part.name, "avg_cost": unit_cost,
+                 "message": f"No cost on the purchase order line for “{part.name}”, so its last known "
+                            "cost was used."})
         if allocate_freight:
             fpu = po_freight_pu.get(pl.id, 0.0)
             unit_cost = q4(unit_cost + fpu)

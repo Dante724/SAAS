@@ -16,7 +16,7 @@ async def _seed(client, h, qty):
     loc = await _loc(client, h)
     pid = (await client.post("/api/inventory/parts", json={"name": "Coil", "sku": f"RL-{qty}"}, headers=h)).json()["id"]
     await client.post(f"/api/inventory/parts/{pid}/adjust", headers=h,
-                      json={"location_id": loc, "qty": qty, "movement_type": "receive"})
+                      json={"location_id": loc, "qty": qty, "movement_type": "receive", "unit_cost": 0})
     cid = (await client.post("/api/clients", json={"name": "Owner"}, headers=h)).json()["id"]
     est = (await client.post("/api/orders", json={
         "client_id": cid, "location_id": loc, "is_estimate": True,
@@ -62,7 +62,7 @@ async def test_free_stock_is_consumable_without_override(client, tenant, db):
     loc = await _loc(client, tenant)
     pid = (await client.post("/api/inventory/parts", json={"name": "Belt", "sku": "RL-F"}, headers=tenant)).json()["id"]
     await client.post(f"/api/inventory/parts/{pid}/adjust", headers=tenant,
-                      json={"location_id": loc, "qty": 5, "movement_type": "receive"})
+                      json={"location_id": loc, "qty": 5, "movement_type": "receive", "unit_cost": 0})
     cid = (await client.post("/api/clients", json={"name": "O"}, headers=tenant)).json()["id"]
     est = (await client.post("/api/orders", json={
         "client_id": cid, "location_id": loc, "is_estimate": True,
