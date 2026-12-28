@@ -376,14 +376,6 @@ export default function SettingsHub() {
   }
   const company = { co, setCo, saved: coSaved, onSave: saveCompany };   // for every page that edits the company record
   const coError = <ErrorState title="Your shop's settings didn't load" onRetry={loadCo} />;
-  const [rebuilding, setRebuilding] = useState(false);
-  async function rebuildBalances() {
-    setRebuilding(true);
-    try { const r = await api.post<any>("/staff/ledger/rebuild", {}); flash(`Balances rebuilt${r?.clients != null ? ` · ${r.clients} contacts` : ""}`); }
-    catch (e: any) { flash(`Failed: ${e.message}`); } finally { setRebuilding(false); }
-  }
-
-
 
   return (
     <Shell title="Settings">
@@ -469,7 +461,7 @@ export default function SettingsHub() {
           {(sec === "general" || sec === "jobs") && coFailed && coError}
           {sec === "jobs" && co && <JobDefaults {...company} />}
           {sec === "general" && co && (
-            <GeneralSettings {...company} rebuilding={rebuilding} onRebuild={rebuildBalances}
+            <GeneralSettings {...company}
               opts={{ countries: COUNTRY_META, timezones: TIMEZONES, currencies: CURRENCIES, docLangs: DOC_LANGS }} />
           )}
           {sec === "general" && co && <div className="mt-5"><RetentionCard Card={SectionCard} /></div>}

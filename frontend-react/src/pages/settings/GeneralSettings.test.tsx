@@ -21,7 +21,7 @@ function Host({ initial, onSave, children }: { initial: any; onSave: (patch: any
   return (
     <>
       {children}
-      <GeneralSettings co={co} setCo={setCo} saved={saved} onSave={onSave} rebuilding={false} onRebuild={() => {}} opts={OPTS} />
+      <GeneralSettings co={co} setCo={setCo} saved={saved} onSave={onSave} opts={OPTS} />
     </>
   );
 }

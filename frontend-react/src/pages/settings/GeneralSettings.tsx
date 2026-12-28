@@ -52,8 +52,8 @@ function Field({ label, hint, children, wide }: { label: string; hint?: string; 
   );
 }
 
-export default function GeneralSettings({ co, setCo, saved, onSave, rebuilding, onRebuild, opts }: {
-  rebuilding: boolean; onRebuild: () => void; opts: Opts;
+export default function GeneralSettings({ co, setCo, saved, onSave, opts }: {
+  opts: Opts;
 } & CompanyProps) {
   const { set, saveOf, sw } = useCompanySections({ co, setCo, saved, onSave });
   const { me } = useMe();
@@ -153,14 +153,6 @@ export default function GeneralSettings({ co, setCo, saved, onSave, rebuilding, 
           </Section>
 
           {(me?.is_shop_owner || me?.is_owner) && <SenseSettingsSection />}
-
-          <div className="flex items-start gap-3 rounded-2xl border border-slate-200/90 bg-white px-5 py-4">
-            <div className="min-w-0">
-              <div className="text-sm text-ink-primary">Recalculate balances</div>
-              <div className="text-xs text-ink-tertiary">Rebuilds customer and supplier balances from history.</div>
-              <button onClick={onRebuild} disabled={rebuilding} className={buttonClass("secondary", "md", "mt-3")}>{rebuilding ? "Working…" : "Recalculate"}</button>
-            </div>
-          </div>
         </div>
 
         {/* Live preview */}

@@ -18,6 +18,7 @@ import { fmtDay } from "../../lib/serverTime";
 import { api, openAuthedDoc } from "../../api/client";
 import { alertDialog, confirmDialog } from "../../lib/dialog";
 import { useMe } from "../../context/Me";
+import AddCredit from "./AddCredit";
 import { money } from "./types";
 import AddressFields, { ADDRESS_KEYS, addressPayload, type Address } from "../../components/AddressFields";
 import CustomFields from "../../components/CustomFields";
@@ -123,7 +124,6 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
   const initials = (c.name || "C").trim().split(/\s+/).slice(0, 2).map((w) => w[0] || "").join("").toUpperCase() || "C";
   const bal = c.balance || 0;
   const [creditOpen, setCreditOpen] = useState(false);
-  const [creditVal, setCreditVal] = useState("");
   // QA 12-13 W2: the customer's portal link (POST /clients/{id}/portal-link), to paste into a message.
   // Links they already have keep working; a new one is issued each time.
   async function copyPortalLink() {
@@ -134,16 +134,6 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
       try { await navigator.clipboard.writeText(url); setToast(`Portal link copied. It works for ${r.expires_in_days || 30} days.`); }
       catch { setToast(`Couldn't copy. The link is ${url}`); }
     } catch (e: any) { setToast(e.message || "Couldn't make the portal link. Try again."); }
-    finally { setBusy(false); }
-  }
-  async function addCredit() {
-    const amt = Number(creditVal);
-    if (!creditVal || isNaN(amt) || amt <= 0) { setToast("Enter an amount greater than 0"); return; }
-    setBusy(true);
-    try {
-      await api.post(`/clients/${clientId}/balance`, { kind: "advance", amount: amt, note: "Advance / credit" });
-      await reload(); setToast("Credit added"); setCreditVal(""); setCreditOpen(false);
-    } catch (e: any) { setToast(e.message || "Couldn't add the credit. Check the amount and try again."); }
     finally { setBusy(false); }
   }
   const layout = useFormLayout("client");
@@ -245,11 +235,8 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
                   {can("can_view_client_info") && <button onClick={copyPortalLink} disabled={busy} title="The customer sees their jobs, estimates and invoices without signing in"
                     className={GHOST}><M n="link" c="text-sm" />Copy portal link</button>}
                   {!can("can_make_client_payments") || infoHidden ? null : creditOpen ? (
-                    <div className="flex items-center gap-2">
-                      <input autoFocus aria-label="Credit amount" value={creditVal} onChange={(e) => setCreditVal(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") addCredit(); if (e.key === "Escape") { e.stopPropagation(); setCreditOpen(false); setCreditVal(""); } }} inputMode="decimal" placeholder="Amount" className="w-28 glass-input rounded-xl px-3 py-2 text-sm tabular-nums" />
-                      <button onClick={addCredit} disabled={busy} className={buttonClass("primary", "md")}>Add</button>
-                      <button onClick={() => { setCreditOpen(false); setCreditVal(""); }} className="h-9 px-3 rounded-xl text-xs font-semibold text-ink-tertiary hover:text-ink-primary">Cancel</button>
-                    </div>
+                    <AddCredit clientId={clientId} onCancel={() => setCreditOpen(false)}
+                      onAdded={async () => { await reload(); setToast("Credit added"); setCreditOpen(false); }} />
                   ) : (
                     <button onClick={() => setCreditOpen(true)} className={GHOST}>Add credit</button>
                   )}
@@ -415,7 +402,6 @@ function LoyaltyTab({ clientId }: { clientId: string }) {
   const [bal, setBal] = useState<any>(null);
   const [busy, setBusy] = useState(false);
   const [creditOpen, setCreditOpen] = useState(false);
-  const [creditVal, setCreditVal] = useState("");
   const [couponOpen, setCouponOpen] = useState(false);
   const [couponPct, setCouponPct] = useState("");
   const [err, setErr] = useState<string | null>(null);
@@ -433,13 +419,6 @@ function LoyaltyTab({ clientId }: { clientId: string }) {
     setBusy(true); setErr(null);
     try { await api.post(`/clients/${clientId}/coupons`, { kind: "pct", value: val, name: "Returning customer", max_uses: 1 }); setCouponOpen(false); setCouponPct(""); reload(); }
     catch (e: any) { setErr(e.message || "Couldn't create the coupon. Try again."); } finally { setBusy(false); }
-  }
-  async function addCredit() {
-    const amt = Number(creditVal);
-    if (!creditVal || isNaN(amt) || amt <= 0) { setErr("Enter a credit amount greater than 0."); return; }
-    setBusy(true); setErr(null);
-    try { await api.post(`/clients/${clientId}/balance`, { kind: "advance", amount: amt, note: "Advance / credit" }); setCreditVal(""); setCreditOpen(false); reload(); }
-    catch (e: any) { setErr(e.message || "Couldn't add the credit. Try again."); } finally { setBusy(false); }
   }
   if (!loy || !coupons || !bal) return <Loading />;
   const sym: string | undefined = bal.currency?.symbol || undefined;   // the customer's billing currency, else the shop's
@@ -460,11 +439,7 @@ function LoyaltyTab({ clientId }: { clientId: string }) {
         {!bal.hidden && <div className={`${sectionCard} p-3 flex flex-col`}><div className={LABEL}>Account balance</div>
           <div className="text-lg font-semibold tabular-nums text-ink-primary">{money(bv.amount, sym)} <span className={`text-xs font-semibold ${bv.className}`}>({bv.label})</span></div>
           {canCredit && (creditOpen ? (
-            <div className="mt-2 flex items-center gap-1.5">
-              <input autoFocus value={creditVal} onChange={(e) => setCreditVal(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") addCredit(); if (e.key === "Escape") { e.stopPropagation(); setCreditOpen(false); setCreditVal(""); } }} inputMode="decimal" placeholder="Amount" aria-label="Credit amount" className={`w-24 ${INPUT} tabular-nums`} />
-              <button onClick={addCredit} disabled={busy} className={PRIMARY}>Add</button>
-              <button onClick={() => { setCreditOpen(false); setCreditVal(""); }} className="h-9 px-3 rounded-xl text-xs font-semibold text-ink-tertiary hover:text-ink-primary">Cancel</button>
-            </div>
+            <div className="mt-2"><AddCredit clientId={clientId} onCancel={() => setCreditOpen(false)} onAdded={() => { setCreditOpen(false); reload(); }} /></div>
           ) : (<button onClick={() => setCreditOpen(true)} disabled={busy} className="mt-2 self-start text-xs font-semibold text-primary hover:underline">Add credit</button>))}
         </div>}
       </div>
