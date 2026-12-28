@@ -1,5 +1,5 @@
 // Comments and files on a work order (Activity tab). New ones start private or shown to the
-// customer per the shop default (Settings › General › Comments and files); each one can be
+// customer per the shop default (Settings › Job defaults › Comments and files); each one can be
 // switched on its own. Shown-to-customer items appear on the customer's tracking page.
 // Backend: GET/POST /feed/order/{id}, PATCH /feed/item/{id}.
 import { useEffect, useRef, useState } from "react";
