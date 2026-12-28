@@ -18,7 +18,7 @@ from backend.services.serial_intake import SerialStr
 from backend.services.auth import get_current_employee, require_perm
 from backend.services.batching import names_by_id
 from backend.services.numbering import next_number
-from backend.services.valuation import known_cost
+from backend.services.valuation import cost_or_blank
 from backend.services.redact import can_see_costs, drop_cost_fields
 from backend.services.dates import now_utc
 from backend.services.owned import get_owned_or_404, problem, require_location
@@ -2520,7 +2520,7 @@ async def receive_po(
     cost_snapshot = {}
     for pl, recv, part, rline in plan:
         if part.id not in cost_snapshot:
-            cost_snapshot[part.id] = known_cost(part)
+            cost_snapshot[part.id] = cost_or_blank(part)
 
     received_any = False
     received_cost_now = 0.0
@@ -2894,7 +2894,7 @@ async def _make_reorder_drafts(data: ReorderDraftIn, db, current) -> dict:
         for p, qty in items:
             # B6: a product we price ourselves books at its known cost or, if never priced, BLANK —
             # never 0 — so a reorder-list draft can't be received free (the average is used on receipt).
-            cost = known_cost(p)
+            cost = cost_or_blank(p)
             left = qty
             for j in (waiting.get(p.id, {}).get("jobs") or {}).values():
                 if left <= 0:
@@ -3141,7 +3141,7 @@ async def create_pos_from_forecast(
         for pid, q, c in lines:
             # B6: a product with no known cost (suggested 0) becomes a BLANK line, never a 0 one, so
             # an auto-reorder draft is not received as free — the average is used on receipt instead.
-            db.add(POLine(po_id=po.id, part_id=pid, qty_ordered=q, unit_cost=known_cost(c)))
+            db.add(POLine(po_id=po.id, part_id=pid, qty_ordered=q, unit_cost=cost_or_blank(c)))
         created.append({"po_id": po.id, "po_number": po.po_number,
                         "supplier_id": sup_id, "lines": len(lines), "total": q2(total)})
     await db.commit()

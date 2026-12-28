@@ -1,5 +1,5 @@
 """B6 — fix the blank-cost cause once: every PO line WE price ourselves goes through one helper
-(`services.valuation.known_cost`) that returns the first positive known cost, else None. A
+(`services.valuation.cost_or_blank`) that returns the first positive known cost, else None. A
 never-priced product therefore books in BLANK on every route — never 0 (free) — and receiving a
 blank line with no cost to fall back on is refused.
 
@@ -15,7 +15,7 @@ and the helper's 0→None rule are nailed down by the unit tests below.
 from sqlalchemy import select
 
 from backend.models import POLine, PurchaseOrder
-from backend.services.valuation import known_cost
+from backend.services.valuation import cost_or_blank
 
 # asyncio_mode=auto (pytest.ini) runs the async tests; the sync helper tests below stay sync.
 
@@ -27,19 +27,19 @@ class _Part:
         self.cost_price = cost_price
 
 
-def test_known_cost_picks_first_positive_else_none():
-    assert known_cost(12.0) == 12.0
-    assert known_cost(0) is None                 # a computed 0 is "never priced", not free
-    assert known_cost(None) is None
-    assert known_cost(-5) is None                # a nonsense negative never books stock in
-    assert known_cost(0, 0, 7) == 7              # first strictly-positive wins
-    assert known_cost(None, 0, "") is None
+def test_cost_or_blank_picks_first_positive_else_none():
+    assert cost_or_blank(12.0) == 12.0
+    assert cost_or_blank(0) is None                 # a computed 0 is "never priced", not free
+    assert cost_or_blank(None) is None
+    assert cost_or_blank(-5) is None                # a nonsense negative never books stock in
+    assert cost_or_blank(0, 0, 7) == 7              # first strictly-positive wins
+    assert cost_or_blank(None, 0, "") is None
 
 
-def test_known_cost_reads_a_part_average_then_list_cost():
-    assert known_cost(_Part(avg_cost=150, cost_price=99)) == 150     # moving average preferred
-    assert known_cost(_Part(avg_cost=0, cost_price=99)) == 99        # falls back to list cost
-    assert known_cost(_Part(avg_cost=None, cost_price=None)) is None  # never priced → blank
+def test_cost_or_blank_reads_a_part_average_then_list_cost():
+    assert cost_or_blank(_Part(avg_cost=150, cost_price=99)) == 150     # moving average preferred
+    assert cost_or_blank(_Part(avg_cost=0, cost_price=99)) == 99        # falls back to list cost
+    assert cost_or_blank(_Part(avg_cost=None, cost_price=None)) is None  # never priced → blank
 
 
 # ── shared helpers ───────────────────────────────────────────────────────────────────────────────
@@ -82,12 +82,12 @@ async def test_reorder_list_draft_never_priced_line_is_blank(client, tenant, db)
 
 # ── route: velocity-forecast draft POs ────────────────────────────────────────────────────────────
 # The forecast's only cost input is each suggestion's own `unit_cost`, which the route now hands to
-# `known_cost(...)` at the POLine write (inventory.py). A never-priced product can't be driven to a
+# `cost_or_blank(...)` at the POLine write (inventory.py). A never-priced product can't be driven to a
 # live suggestion end-to-end — it has to be stocked to earn velocity, and stocking without a cost is
 # itself refused — so the 0-suggestion → blank-line mapping is pinned down by the helper unit tests
-# above (known_cost(0) is None); the route simply passes the suggested cost through it.
+# above (cost_or_blank(0) is None); the route simply passes the suggested cost through it.
 def test_forecast_route_maps_a_zero_suggestion_to_blank():
-    assert known_cost(0) is None and known_cost(0.0) is None   # what the forecast POLine write relies on
+    assert cost_or_blank(0) is None and cost_or_blank(0.0) is None   # what the forecast POLine write relies on
 
 
 # ── route: a PO raised from a work order ──────────────────────────────────────────────────────────

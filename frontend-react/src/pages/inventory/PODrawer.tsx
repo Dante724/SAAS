@@ -426,7 +426,10 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
                           )}
                         </td>
                         <td className="py-2 px-2"><input type="number" min={0} value={l.qty_ordered} onChange={(e) => edLine(i, { qty_ordered: Math.max(0, Number(e.target.value) || 0) })} className="glass-input rounded-xl px-3 py-2 w-full text-right font-mono" /></td>
-                        <td className="py-2 px-2">{canCost
+                        <td className="py-2 px-2">{(canCost || !l.id)
+                          /* A role that can't see prices still gets a cost box on a NEW line (added by
+                             hand or brought in by paste) — matching New PO — so it can see and set the
+                             cost it just pasted. An EXISTING line's cost stays hidden ("—"). */
                           ? <input type="number" min={0} value={l.unit_cost ?? ""} placeholder="avg" title="Leave blank to use the product's average cost on receipt; type 0 for a free line" onChange={(e) => { const v = e.target.value; edLine(i, { unit_cost: v === "" ? "" : Math.max(0, Number(v) || 0) }); }} className="glass-input rounded-xl px-3 py-2 w-full text-right font-mono" />
                           : <span className="block text-right text-ink-tertiary" title="You don't have permission to see or set prices">—</span>}</td>
                         <td className="py-2 px-1 text-center">{(l.qty_received || 0) === 0 && <button aria-label="Remove line" onClick={() => edDelLine(i)} className="text-ink-tertiary hover:text-rose-600"><M n="close" c="text-sm" /></button>}</td>
@@ -529,7 +532,12 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
                           )}</td>
                         <td className="py-2.5 px-3 text-right tabular-nums">{l.qty_ordered}</td>
                         <td className="py-2.5 px-3 text-right tabular-nums">{l.qty_received || 0}{remain > 0 && (l.qty_received || 0) > 0 ? <span className="text-xs text-amber-600"> · {remain} left</span> : null}</td>
-                        <td className="py-2.5 px-3 text-right tabular-nums">{l.unit_cost == null ? <span className="text-ink-tertiary" title="No cost set — the average cost is used on receipt">avg</span> : money(l.unit_cost)}</td>
+                        <td className="py-2.5 px-3 text-right tabular-nums">{!canCost
+                          /* No price permission: the cost is redacted server-side (arrives null), which
+                             must read as "—", not "avg". "avg" means a truly blank line to a role that
+                             CAN see prices. */
+                          ? <span className="text-ink-tertiary" title="You don't have permission to see prices">—</span>
+                          : l.unit_cost == null ? <span className="text-ink-tertiary" title="No cost set — the average cost is used on receipt">avg</span> : money(l.unit_cost)}</td>
                         {canReceive && <td className="py-2.5 px-3 text-right">
                           {l.serialized
                             ? <span className="tabular-nums font-semibold text-ink-primary" title="One per scanned serial">{(serials[l.id] || []).length}</span>
@@ -555,12 +563,13 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
 
             {/* charges + totals */}
             <div className="ml-auto w-full max-w-[280px] text-xs space-y-1">
-              <div className="flex justify-between text-ink-secondary"><span>Subtotal</span><span className="tabular-nums">{money(po.subtotal)}</span></div>
-              {(po.charges || []).map((c, i) => (
+              {/* A role that can't see prices sees "—" for every money figure, not a redacted ₹0. */}
+              <div className="flex justify-between text-ink-secondary"><span>Subtotal</span><span className="tabular-nums">{canCost ? money(po.subtotal) : "—"}</span></div>
+              {canCost && (po.charges || []).map((c, i) => (
                 <div key={i} className="flex justify-between text-ink-tertiary"><span>{c.label}</span><span className="tabular-nums">{money(c.amount)}</span></div>
               ))}
-              {po.charges_to_cost && (po.charges_total || 0) > 0 && <div className="text-xs text-ink-tertiary italic">Charges added to the cost of each product</div>}
-              <div className="flex justify-between font-semibold text-ink-primary border-t border-slate-200 pt-1"><span>Total</span><span className="tabular-nums">{money(po.total)}</span></div>
+              {canCost && po.charges_to_cost && (po.charges_total || 0) > 0 && <div className="text-xs text-ink-tertiary italic">Charges added to the cost of each product</div>}
+              <div className="flex justify-between font-semibold text-ink-primary border-t border-slate-200 pt-1"><span>Total</span><span className="tabular-nums">{canCost ? money(po.total) : "—"}</span></div>
             </div>
 
             {/* 144ap — In transit ("on the water") + late-freight recost */}
@@ -575,7 +584,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
                     <div className="flex items-center gap-2 text-xs">
                       <span className="text-ink-secondary font-semibold">On the water:</span>
                       <span className="text-ink-primary font-semibold">{inTransitQty} unit{inTransitQty === 1 ? "" : "s"}</span>
-                      <span className="tabular-nums text-ink-tertiary">· {money(inTransitVal)}</span>
+                      {canCost && <span className="tabular-nums text-ink-tertiary">· {money(inTransitVal)}</span>}
                       {po.expected_at && <span className="text-ink-tertiary ml-auto">ETA {d(po.expected_at)}</span>}
                     </div>
                   )}
@@ -594,8 +603,8 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
               );
             })()}
 
-            {/* three-way match: ordered vs received vs supplier-invoiced */}
-            {po.match && po.match.status !== "pending" && (
+            {/* three-way match: ordered vs received vs supplier-invoiced (all money → price permission) */}
+            {canCost && po.match && po.match.status !== "pending" && (
               <div className="rounded-2xl border border-slate-200/80 p-4 space-y-2.5">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-ink-tertiary ">
                   <M n="rule" c="text-sm text-primary" />Three-way match
@@ -642,7 +651,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
                       <span className="tabular-nums text-ink-tertiary w-[92px] shrink-0">{d(r.at)}</span>
                       <span className="text-ink-secondary flex-1 truncate">{r.part}{r.by ? ` · ${r.by}` : ""}</span>
                       <span className="tabular-nums text-ink-primary">+{r.qty}</span>
-                      <span className="tabular-nums text-ink-tertiary w-16 text-right">{money(r.unit_cost)}</span>
+                      <span className="tabular-nums text-ink-tertiary w-16 text-right">{canCost ? money(r.unit_cost) : "—"}</span>
                     </div>
                   ))}
                 </div>
