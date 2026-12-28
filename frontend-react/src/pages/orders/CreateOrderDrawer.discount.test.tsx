@@ -2,7 +2,7 @@
 // lines are priced by the server's /orders/price-preview (the same discount rules creating the job
 // uses), and the customer's standing discount shows as its own line above the total.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 
@@ -73,5 +73,21 @@ describe("CreateOrderDrawer total with the customer's discount", () => {
     expect(within(totals()).getByText(/\+.*300/)).toBeInTheDocument();
     expect(within(totals()).getByText(/2,500/)).toBeInTheDocument();
     expect(within(totals()).queryByText("Customer discount")).not.toBeInTheDocument();
+  });
+
+  // r3-qa-01: a price box that shows "0" must select its contents on focus, so the first digit
+  // replaces the 0 (typing 45 reads 45, not 450). Then typing "45" leaves the line at 45.
+  it("a price box selects its '0' on focus so a typed 45 reads 45, not 450", async () => {
+    const u = userEvent.setup();
+    render(<MemoryRouter><CreateOrderDrawer prefillClient={null} onClose={() => {}} onCreated={() => {}} /></MemoryRouter>);
+    await u.click(await screen.findByRole("button", { name: /Next: services and products/ }));
+    await u.click(screen.getByRole("button", { name: "Add a line of your own" }));
+    const price = screen.getByRole("spinbutton") as HTMLInputElement;
+    const select = vi.spyOn(price, "select");
+    fireEvent.focus(price);
+    expect(select).toHaveBeenCalled();
+    await u.clear(price);
+    await u.type(price, "45");
+    expect(price.value).toBe("45");   // not "450"
   });
 });

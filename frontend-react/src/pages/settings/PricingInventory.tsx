@@ -8,6 +8,7 @@ import Switch from "../../components/Switch";
 import { SettingRow, NumField } from "../../components/SettingRow";
 import { clickable } from "../../lib/clickable";
 import SaveFooter from "../../components/SaveFooter";
+import { ErrorState } from "../../components/EmptyState";
 
 /* Settings › Pricing and Settings › Inventory & warehouses. Same endpoints as before
    (/pricing/types, /pricing/defaults, /staff/inventory-settings, /settings/warehouses);
@@ -69,7 +70,9 @@ export function PricingPage({ types, currency, onAdd, onEdit, onDelete, tiers }:
   const [msg, setMsg] = useState<string | null>(null);
   const [cost, setCost] = useState("100");
   const [showTiers, setShowTiers] = useState(false);
-  const load = () => api.get<any>("/pricing/defaults").then((r) => { setD(r || {}); setOrig(JSON.stringify(r || {})); }).catch(() => { setD({}); setOrig("{}"); });
+  // A failed load keeps `d` empty: blanks shown as settings were saved over the shop's real ones.
+  const [failed, setFailed] = useState(false);
+  const load = () => { setFailed(false); api.get<any>("/pricing/defaults").then((r) => { setD(r || {}); setOrig(JSON.stringify(r || {})); }).catch(() => setFailed(true)); };
   useEffect(() => { load(); }, []);
   const set = (k: string, v: any) => setD((s: any) => ({ ...s, [k]: v }));
   const dirty = !!d && JSON.stringify(d) !== orig;
@@ -167,6 +170,7 @@ export function PricingPage({ types, currency, onAdd, onEdit, onDelete, tiers }:
         </Card>
       )}
 
+      {failed && <ErrorState title="Your pricing rules didn't load" onRetry={load} />}
       {d && (<>
         <Card title="Which price each document uses" hint="Picked automatically when you add a part. Staff can still change it on the line.">
           <div className="grid sm:grid-cols-3 gap-3">
@@ -209,7 +213,7 @@ export function PricingPage({ types, currency, onAdd, onEdit, onDelete, tiers }:
         </div>
       )}
 
-      <SaveBar dirty={dirty} busy={busy} onSave={save} onDiscard={() => setD(JSON.parse(orig || "{}"))} />
+      {d && <SaveBar dirty={dirty} busy={busy} onSave={save} onDiscard={() => setD(JSON.parse(orig || "{}"))} />}
     </div>
   );
 }
@@ -222,7 +226,9 @@ export function InventoryPage({ warehouses, currency, onAdd, onEdit, onDelete }:
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [patterns, setPatterns] = useState(false);
-  useEffect(() => { api.get<any>("/staff/inventory-settings").then((r) => { setC(r || {}); setOrig(JSON.stringify(r || {})); }).catch(() => { setC({}); setOrig("{}"); }); }, []);
+  const [failed, setFailed] = useState(false);   // same rule as Pricing: no blanks to save
+  const load = () => { setFailed(false); api.get<any>("/staff/inventory-settings").then((r) => { setC(r || {}); setOrig(JSON.stringify(r || {})); }).catch(() => setFailed(true)); };
+  useEffect(() => { load(); }, []);
   const set = (k: string, v: any) => setC((s: any) => ({ ...s, [k]: v }));
   const dirty = !!c && JSON.stringify(c) !== orig;
   async function save() {
@@ -279,6 +285,7 @@ export function InventoryPage({ warehouses, currency, onAdd, onEdit, onDelete }:
         )}
       </Card>
 
+      {failed && <ErrorState title="Your inventory settings didn't load" onRetry={load} />}
       {c && (<>
         <Card title="Tracking stock">
           {sw("enable_bins", "Shelf and bin locations", "Record exactly where each part sits.")}
@@ -358,7 +365,7 @@ export function InventoryPage({ warehouses, currency, onAdd, onEdit, onDelete }:
         </Card>
       </>)}
 
-      <SaveBar dirty={dirty} busy={busy} onSave={save} onDiscard={() => setC(JSON.parse(orig || "{}"))} />
+      {c && <SaveBar dirty={dirty} busy={busy} onSave={save} onDiscard={() => setC(JSON.parse(orig || "{}"))} />}
     </div>
   );
 }

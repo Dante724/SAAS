@@ -23,6 +23,7 @@ import { loadFailed } from "../../lib/notice";
 import { laborText } from "../../lib/labor";
 import { Badge } from "../../components/Card";
 import { TableCount, useClientSort } from "../../components/Table";
+import { selectOnFocus } from "../../lib/numberField";
 
 // Invoices are day-to-day front-desk work (issue, take payment, resend), so they get their own
 // page next to Sales instead of a tab inside Finance — which also kept staff who only need
@@ -263,15 +264,15 @@ function NewInvoiceDrawer({ onClose, onCreated }: { onClose: () => void; onCreat
             <div key={i} className="grid grid-cols-[auto_4rem_1fr_auto] sm:flex items-center gap-2 pb-2 border-b border-slate-100 last:border-0 sm:pb-0 sm:border-0">
               <TeklySelect value={l.kind} onChange={(e) => setLine(i, "kind", e.target.value)} title="Line type" aria-label={`Line ${i + 1} type`} className={`${inputCls} !w-auto !px-2`}><option value="custom">Custom</option><option value="service">Service</option><option value="product">Product</option><option value="labor">{laborText("Labor")}</option></TeklySelect>
               <input value={l.description} onChange={(e) => setLine(i, "description", e.target.value)} placeholder="Description" aria-label={`Line ${i + 1} description`} className={`${inputCls} col-span-4 order-first sm:order-none sm:!w-auto sm:flex-1 sm:min-w-[140px]`} />
-              <input type="number" min={0} value={l.qty} onChange={(e) => setLine(i, "qty", Number(e.target.value))} title="Qty" aria-label={`Line ${i + 1} quantity`} className={`${inputCls} sm:!w-16 text-right tabular-nums`} />
-              <input type="number" min={0} value={l.unit_price} onChange={(e) => setLine(i, "unit_price", Number(e.target.value))} placeholder="Price" aria-label={`Line ${i + 1} price`} className={`${inputCls} sm:!w-24 text-right tabular-nums`} />
+              <input type="number" min={0} value={l.qty} onFocus={selectOnFocus} onChange={(e) => setLine(i, "qty", Number(e.target.value))} title="Qty" aria-label={`Line ${i + 1} quantity`} className={`${inputCls} sm:!w-16 text-right tabular-nums`} />
+              <input type="number" min={0} value={l.unit_price} onFocus={selectOnFocus} onChange={(e) => setLine(i, "unit_price", Number(e.target.value))} placeholder="Price" aria-label={`Line ${i + 1} price`} className={`${inputCls} sm:!w-24 text-right tabular-nums`} />
               <button aria-label="Delete" onClick={() => setLines(lines.filter((_, j) => j !== i))} className="w-9 h-9 rounded-lg hover:bg-rose-50 text-ink-tertiary hover:text-rose-600 flex items-center justify-center"><M n="delete" c="text-sm" /></button>
             </div>
           ))}
         </div>
         <div className="grid grid-cols-2 gap-3 mt-3">
-          <div><label htmlFor="ni-discount" className={labelCls}>Discount %</label><input id="ni-discount" type="number" min={0} max={100} value={discount} onChange={(e) => setDiscount(Number(e.target.value))} className={`${inputCls} text-right tabular-nums`} /></div>
-          <div><label htmlFor="ni-tax" className={labelCls}>Tax %</label><input id="ni-tax" type="number" min={0} value={tax} onChange={(e) => setTax(Number(e.target.value))} className={`${inputCls} text-right tabular-nums`} /></div>
+          <div><label htmlFor="ni-discount" className={labelCls}>Discount %</label><input id="ni-discount" type="number" min={0} max={100} value={discount} onFocus={selectOnFocus} onChange={(e) => setDiscount(Number(e.target.value))} className={`${inputCls} text-right tabular-nums`} /></div>
+          <div><label htmlFor="ni-tax" className={labelCls}>Tax %</label><input id="ni-tax" type="number" min={0} value={tax} onFocus={selectOnFocus} onChange={(e) => setTax(Number(e.target.value))} className={`${inputCls} text-right tabular-nums`} /></div>
         </div>
         <dl className="mt-3 rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-1.5 text-sm">
           <div className="flex justify-between text-ink-secondary"><dt>Subtotal</dt><dd className="tabular-nums text-ink-primary">{cash(subtotal)}</dd></div>
