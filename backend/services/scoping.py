@@ -338,6 +338,21 @@ def invoice_conds(scope: AccessScope, org_id: str) -> list:
     return [or_(Invoice.order_id.in_(vis), linked, jobless)]
 
 
+def payment_conds(scope: AccessScope, org_id: str) -> list:
+    """Payments follow the job they are for (a visible job is enough); a payment with no job
+    follows contact scope. Used by the reporting layer so a scoped role can't dump every
+    payment (with its amounts and the customer behind it) through a report."""
+    if scope.full:
+        return []
+    from backend.models import Payment
+    linked = Payment.order_id.in_(visible_orders_subq(scope, org_id))
+    jobless = Payment.order_id.is_(None)
+    if scope.own_contacts:
+        jobless = and_(jobless, or_(Payment.client_id.is_(None),
+                                    Payment.client_id.in_(_my_clients_subq(scope, org_id))))
+    return [or_(linked, jobless)]
+
+
 def lead_conds(scope: AccessScope) -> list:
     """Inquiries: the role's branches (plus ones with no branch); "own contacts" = mine plus the
     unassigned ones (owner call E4)."""
