@@ -177,8 +177,9 @@ def _check_sale_left(sale, lines, part, qty: float) -> None:
     from backend.services import stock_rows
     if qty > MAX_RETURN_QTY:
         raise HTTPException(422, f"At most {MAX_RETURN_QTY:,} units of “{part.name}” per return line")
-    stock_rows.check_whole(part, qty)
     mine = [ln for ln in lines if ln.kind == "product" and ln.ref_id == part.id]
+    if abs(sum(_sold_left(ln) for ln in mine) - qty) > 1e-6:      # an old sale of 1.5 pieces can come back whole
+        stock_rows.check_whole(part, qty)
     num = sale.sale_number or "this sale"
     if not mine:
         raise HTTPException(409, f"“{part.name}” wasn't sold on sale {num}, so it can't come back on it")

@@ -23,7 +23,7 @@ import LabelPrintDialog from "../../components/LabelPrintDialog";
 import SerialPassport from "../../components/SerialPassport";
 import SerialEntry from "../../components/SerialEntry";
 import UnitSerials from "../../components/UnitSerials";
-import { byLocation, rowLabel } from "../../lib/stockBins";
+import { binsChanged, byLocation, rowLabel } from "../../lib/stockBins";
 import { BinSelect, LineBins, binsProblem, type PickedLine } from "../../components/BinPicker";
 import { useBinsEnabled, useLocationBins } from "../../hooks/useBins";
 import { fmtDay, fmtServerTime } from "../../lib/serverTime";
@@ -271,7 +271,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
       flash("Stock adjusted");
       setAdjOpen(false); setAdjQty(""); setAdjNote(""); setAdjSerials([]); setAdjBin(""); setAdjPicked(undefined);
       setStock(null); setMoves(null); setBatches(null);   // refetch affected tabs
-    } catch (e: any) { flash(e.message || "Couldn't adjust the stock"); if (e?.status === 409) setAdjReload((n) => n + 1); } finally { setAdjBusy(false); }
+    } catch (e: any) { flash(e.message || "Couldn't adjust the stock"); if (binsChanged(e)) setAdjReload((n) => n + 1); } finally { setAdjBusy(false); }
   }
 
   const set = (k: string, v: any) => setP((s: any) => ({ ...s, [k]: v }));
