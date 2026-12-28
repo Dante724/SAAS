@@ -271,6 +271,15 @@ async def _assert_current_password(db: AsyncSession, current: Employee, password
     await recheck_password(db, current, password)
 
 
+async def _assert_not_deactivating_owner(db: AsyncSession, emp: Employee) -> None:
+    """H-43: the shop owner's account is the one guaranteed to hold every permission and to be able
+    to switch teammates back on. Deactivating it (even the owner doing it to themselves, over the
+    API) can lock the whole shop out with no way back, so it is refused — transfer ownership first."""
+    if await _is_owner(db, emp):
+        raise HTTPException(409, "You can't switch off the shop owner's account — the shop would be "
+                                 "locked out. Transfer ownership to someone else first.")
+
+
 async def _assert_can_manage(db: AsyncSession, current: Employee, emp: Employee) -> None:
     if emp.id == current.id:
         return
@@ -411,6 +420,8 @@ async def update_employee(
         raise HTTPException(404, "Employee not found")
     await _assert_can_manage(db, current, emp)
     payload = data.model_dump(exclude_unset=True)
+    if payload.get("active") is False:
+        await _assert_not_deactivating_owner(db, emp)
     from backend.services.auth import has_perm, is_shop_owner
     from backend.services.payroll_views import in_scope, payroll_scope_ids
     own_pay = emp.id == current.id and current.role_id and not await is_shop_owner(db, current)
@@ -757,6 +768,7 @@ async def deactivate_employee(
     if not emp:
         raise HTTPException(404, "Employee not found")
     await _assert_can_manage(db, current, emp)
+    await _assert_not_deactivating_owner(db, emp)
     emp.active = False
     await _end_sessions(db, emp, current)
     from backend.services.apikeys import flag_creator_keys

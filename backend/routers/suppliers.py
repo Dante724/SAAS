@@ -115,7 +115,7 @@ async def pay_supplier(
     data: SupplierPayIn,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_manage_inventory")),
+    current: Employee = Depends(require_perm("can_create_expenses")),
 ):
     """Re-review N9 (FIN-01 pattern): a retry with the same Idempotency-Key gets the first answer
     back; without a key, the same payment again within a few seconds is refused as a double click."""
@@ -145,6 +145,14 @@ async def _pay_supplier(supplier_id: str, data: SupplierPayIn, db: AsyncSession,
         Account.id == data.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
     if not acc:
         raise HTTPException(404, "Cashbox not found")
+    # B-03: a supplier payment may not drive the account below zero. Only a role allowed to manage
+    # accounts (the owner always is) can authorise an overdraft; everyone else is held to the
+    # money actually in the account, so a stock clerk can't empty the bank by "paying" a supplier.
+    from backend.services.auth import has_perm
+    if q2(float(acc.balance or 0) - amount) < 0 and not await has_perm(db, current, "can_manage_accounts"):
+        raise HTTPException(409, f"“{acc.name}” holds only {group_amount(float(acc.balance or 0))}; "
+                                 f"paying {group_amount(amount)} would take it below zero. "
+                                 "Add funds first, or ask someone who manages the accounts.")
 
     # Atomic decrement (guards against a concurrent double-pay losing an update). No >= guard:
     # overpaying is allowed and simply tips the balance negative (supplier now owes us a credit).
@@ -195,7 +203,7 @@ async def reverse_supplier_payment(
     data: ReversePaymentIn,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_manage_inventory")),
+    current: Employee = Depends(require_perm("can_create_expenses")),
 ):
     """Re-review N9: undo a supplier payment made by mistake (wrong supplier, paid twice). Cash refuses
     to void the payment's till row on its own (FIN-02), so this is the one way back, and it undoes all
