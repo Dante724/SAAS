@@ -18,6 +18,7 @@ and catch money/stock totals that have drifted from their ledgers before a custo
   | `client` | `Client.balance` | Σ the client's ledger entries |
   | `invoice` | `Invoice.amount_paid` | Σ payments on it − Σ refunds on it |
   | `stock` | on-hand per (product, location) | Σ stock movements |
+  | `unit_bin` | on-hand per bin of a serialized product | its in-stock serial units in that bin |
 
   It logs each mismatch at ERROR on `tekly.reconcile` (ids and amounts only, no names) and exposes `repairos_integrity_mismatches{check=…}` in `/metrics`. It never changes data.
 

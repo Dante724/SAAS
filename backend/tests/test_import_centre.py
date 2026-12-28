@@ -363,6 +363,7 @@ async def test_dates_from_excel_serials_and_text(client, tenant, db):
 async def test_opening_stock_bin_and_serials(client, tenant, db):
     me = await _me(client, tenant)
     loc = (await client.get("/api/staff/locations", headers=tenant)).json()["items"][0]["id"]
+    await client.put("/api/staff/inventory-settings", json={"enable_bins": True}, headers=tenant)
     b = await client.post("/api/bins", headers=tenant, json={"location_id": loc, "name": "A1"})
     assert b.status_code in (200, 201), b.text
     rows = [["Name", "SKU", "Serialized", "Opening stock", "Bin", "Serial numbers", "Cost price"],
@@ -598,7 +599,7 @@ async def test_posting_commit_takes_serials_and_generates_missing(client, tenant
     me = await _me(client, tenant)
     p = await _seed_part(db, me["org_id"], name="Phone", sku="PH", serialized=True)
     r = await client.post("/api/inventory/postings/commit", headers=tenant, json={
-        "location_id": loc, "rows": [{"part_id": p.id, "qty": 3, "serials": ["A-1", "A-2"]}],
+        "location_id": loc, "rows": [{"part_id": p.id, "qty": 3, "purchase_price": 10, "serials": ["A-1", "A-2"]}],
         "generate_serials": True})
     assert r.status_code == 201, r.text
     sns = list((await db.execute(select(SerializedItem.serial_number).where(SerializedItem.part_id == p.id))).scalars())
@@ -745,13 +746,14 @@ async def test_posting_generated_serials_never_repeat_typed_ones(client, tenant,
     loc = (await client.get("/api/staff/locations", headers=tenant)).json()["items"][0]["id"]
     p = await _seed_part(db, me["org_id"], name="Phone", serialized=True)
     first = await client.post("/api/inventory/postings/commit", headers=tenant, json={
-        "location_id": loc, "rows": [{"part_id": p.id, "qty": 1}], "generate_serials": True})
+        "location_id": loc, "rows": [{"part_id": p.id, "qty": 1, "purchase_price": 10}], "generate_serials": True})
     assert first.status_code == 201
     gen = (await db.execute(select(SerializedItem.serial_number).where(SerializedItem.part_id == p.id))).scalar_one()
     nxt = gen[:-1] + str(int(gen[-1]) + 1)        # what the generator would make next
     r = await client.post("/api/inventory/postings/commit", headers=tenant, json={
         "location_id": loc, "generate_serials": True,
-        "rows": [{"part_id": p.id, "qty": 1}, {"part_id": p.id, "qty": 1, "serials": [nxt]}]})
+        "rows": [{"part_id": p.id, "qty": 1, "purchase_price": 10},
+                 {"part_id": p.id, "qty": 1, "purchase_price": 10, "serials": [nxt]}]})
     assert r.status_code == 201, r.text
     sns = list((await db.execute(select(SerializedItem.serial_number).where(SerializedItem.part_id == p.id))).scalars())
     assert len(sns) == 3 and len(set(sns)) == 3

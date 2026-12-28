@@ -171,7 +171,7 @@ export function CustomView() {
       <div className="flex flex-col md:flex-row gap-4">
         {/* saved reports */}
         <aside className="md:w-52 flex-shrink-0 bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm p-2 h-fit">
-          <button onClick={() => pickSource("")} className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-semibold text-primary hover:bg-blue-50 flex items-center gap-1.5"><M n="add" c="text-sm" />New report</button>
+          <button aria-label="New report" onClick={() => pickSource("")} className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-semibold text-primary hover:bg-blue-50 flex items-center gap-1.5"><M n="add" c="text-sm" />Report</button>
           <div className="text-xs font-semibold text-ink-tertiary px-2 py-1.5 mt-1">Saved</div>
           {saved.length === 0 && <div className="px-2.5 py-1 text-xs text-ink-tertiary">None yet.</div>}
           {saved.map((r) => (

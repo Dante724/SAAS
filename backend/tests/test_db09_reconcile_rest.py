@@ -41,6 +41,7 @@ async def _shop(client, h, db):
     till = (await client.post("/api/cash/accounts", json={"name": "Till", "payment_option": "cash"},
                               headers=h)).json()["id"]
     cid = (await client.post("/api/clients", json={"name": "Rest"}, headers=h)).json()["id"]
+    sup_id = (await client.post("/api/suppliers", json={"name": "Rest Supplier"}, headers=h)).json()["id"]
     pid = (await client.post("/api/inventory/parts", json={"name": "Cell", "sku": "RR-1"}, headers=h)).json()["id"]
     r = await client.post(f"/api/inventory/parts/{pid}/adjust", headers=h,
                           json={"location_id": loc, "qty": 20, "movement_type": "receive", "unit_cost": 3.333})
@@ -69,7 +70,7 @@ async def _shop(client, h, db):
     assert r.status_code == 201, r.text
     wo = r.json()["id"]
     r = await client.post("/api/stock-docs/returns", headers=h, json={
-        "warehouse_id": wh, "settlement": "cash", "account_id": till,
+        "warehouse_id": wh, "supplier_id": sup_id, "settlement": "cash", "account_id": till,
         "lines": [{"part_id": pid, "qty": 3, "unit_cost": 3.333}]})
     assert r.status_code in (200, 201), r.text
     pr = r.json()["id"]

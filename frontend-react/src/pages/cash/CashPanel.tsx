@@ -185,7 +185,7 @@ export default function CashPanel() {
               <M n="point_of_sale" c="text-3xl text-ink-tertiary mb-3" />
               <h3 className="text-base font-semibold text-ink-primary">{mayNewBox ? "Add your first cashbox" : "No cashboxes yet"}</h3>
               <p className="text-xs text-ink-tertiary max-w-sm mt-1">{mayNewBox ? "A cashbox is where money lands — your till, a card account, UPI, petty cash. Create one to start taking payments and tracking the drawer." : "A cashbox is where money lands — your till, a card account, UPI, petty cash. None have been set up for you yet."}</p>
-              {mayNewBox && <button onClick={() => setDrawer({ edit: null })} className={`${btnPrimary} mt-4`}><M n="add" c="text-sm" />New cashbox</button>}
+              {mayNewBox && <button aria-label="New cashbox" onClick={() => setDrawer({ edit: null })} className={`${btnPrimary} mt-4`}><M n="add" c="text-sm" />Cashbox</button>}
             </div>
           ) : (
           <>

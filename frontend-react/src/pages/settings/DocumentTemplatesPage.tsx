@@ -110,7 +110,7 @@ export default function DocumentTemplatesPage({ templates, onOpen, onChanged, on
       <div>
         <h2 className="text-base font-semibold text-ink-primary">Documents you print</h2>
         <p className="text-xs text-ink-tertiary">Receipts, estimates, invoices and labels. Each preview is filled with your latest job so you see exactly what customers get.</p>
-        <button onClick={() => onOpen(null)} className="mt-3 inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:opacity-90"><M n="add" c="text-sm" />New template</button>
+        <button aria-label="New template" onClick={() => onOpen(null)} className="mt-3 inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:opacity-90"><M n="add" c="text-sm" />Template</button>
       </div>
 
       <PrintSetupCard />

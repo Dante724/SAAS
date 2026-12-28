@@ -12,6 +12,9 @@ Invariants (each is one grouped query; nothing is locked or written):
 - ``client``: ``Client.balance`` = Σ ``ClientLedgerEntry.amount``.
 - ``invoice``: ``Invoice.amount_paid`` = Σ payments on the invoice − Σ refunds on it.
 - ``stock``: Σ ``StockLevel.qty_available`` per (product, location) = Σ ``StockMovement.qty``.
+- ``unit_bin``: for a serialized product, ``StockLevel.qty_available`` in each bin (and unbinned) =
+  the in-stock ``SerializedItem`` rows there. Units added before serials were turned on have none, so a
+  location holding more stock than units is reported only where a bin has more units than stock.
 - ``split_leg`` (audit FIN-02): the cash leg of a client balance movement or a supplier payment
   must move with its contact side, which nothing voids or corrects from Cash. A leg voided on its
   own (``deleted``), or a correction delta posted on one, moved the till but not the contact, so
@@ -95,11 +98,13 @@ from backend.models import (
     Order,
     OrderLine,
     Organisation,
+    Part,
     Payment,
     POLine,
     PurchaseOrder,
     Sale,
     SaleLine,
+    SerializedItem,
     StockLevel,
     StockMovement,
     Supplier,
@@ -108,7 +113,7 @@ from backend.models import (
 
 log = logging.getLogger("tekly.reconcile")
 
-CHECKS = ("account", "client", "invoice", "stock", "split_leg",
+CHECKS = ("account", "client", "invoice", "stock", "unit_bin", "split_leg",
           "giftcard", "supplier", "order", "sale", "po",
           "invoice_total", "invoice_credit", "credit_note", "purchase_return", "write_off",
           "posting", "reserved", "payroll_run", "prepayment", "invoice_job")
@@ -120,7 +125,7 @@ _QTY_EPS = 1e-6
 class Mismatch:
     check: str          # one of CHECKS
     org_id: str
-    entity_id: str      # account / client / invoice id, or "part_id@location_id" for stock
+    entity_id: str      # account / client / invoice id, or "part_id@location_id" for stock ("…/bin_id" for unit_bin)
     stored: float       # the running total as stored
     derived: float      # the same total re-derived from its ledger
 
@@ -203,6 +208,33 @@ async def _stock(db: AsyncSession, org_id: str | None) -> list[Mismatch]:
         .where(func.abs(sums.c.lv - sums.c.mv) > _QTY_EPS, *_org_filter(Location.org_id, org_id))
         .execution_options(skip_tenant_filter=True))).all()   # cross-shop by design: a platform sweep
     return [Mismatch("stock", o, f"{part}@{loc}", float(lv), float(mv)) for o, part, loc, lv, mv in rows]
+
+
+async def _unit_bins(db: AsyncSession, org_id: str | None) -> list[Mismatch]:
+    levels = (select(StockLevel.part_id.label("p"), StockLevel.location_id.label("l"), StockLevel.bin_id.label("b"),
+                     StockLevel.qty_available.label("lv"), literal(0.0).label("n"))
+              .join(Part, Part.id == StockLevel.part_id).where(Part.serialized.is_(True)))
+    units = (select(SerializedItem.part_id.label("p"), SerializedItem.location_id.label("l"),
+                    SerializedItem.bin_id.label("b"), literal(0.0).label("lv"), literal(1.0).label("n"))
+             .join(Part, Part.id == SerializedItem.part_id)
+             .where(Part.serialized.is_(True), SerializedItem.status == "in_stock",
+                    SerializedItem.location_id.isnot(None)))
+    if org_id:
+        levels, units = levels.where(Part.org_id == org_id), units.where(Part.org_id == org_id)
+    both = union_all(levels, units).subquery()
+    lv, n = func.sum(func.coalesce(both.c.lv, 0)), func.sum(both.c.n)
+    rows = (await db.execute(
+        select(Location.org_id, both.c.p, both.c.l, both.c.b, lv, n)
+        .join(Location, Location.id == both.c.l)
+        .group_by(Location.org_id, both.c.p, both.c.l, both.c.b)
+        .having(func.abs(lv - n) > _QTY_EPS)
+        .execution_options(skip_tenant_filter=True))).all()   # cross-shop by design: a platform sweep
+    without_unit: dict = {}          # stock less units over the whole location (bins that agree add 0)
+    for _o, part, loc, _b, q, k in rows:
+        without_unit[(part, loc)] = without_unit.get((part, loc), 0.0) + float(q) - float(k)
+    return [Mismatch("unit_bin", o, f"{part}@{loc}/{b or 'unbinned'}", float(q), float(k))
+            for o, part, loc, b, q, k in rows
+            if float(k) > float(q) or without_unit[(part, loc)] <= _QTY_EPS]
 
 
 _CONTACT_LEG_TYPES = ("client", "supplier_payment")   # routers/cash._CONTACT_LEGS
@@ -549,6 +581,7 @@ async def _invoice_jobs(db: AsyncSession, org_id: str | None) -> list[Mismatch]:
 
 
 _RUNNERS = {"account": _accounts, "client": _clients, "invoice": _invoices, "stock": _stock,
+            "unit_bin": _unit_bins,
             "split_leg": _split_legs, "giftcard": _gift_cards, "supplier": _suppliers,
             "order": _orders, "sale": _sales, "po": _purchase_orders,
             "invoice_total": _invoice_totals, "invoice_credit": _invoice_credits,

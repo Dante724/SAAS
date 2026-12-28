@@ -3390,6 +3390,8 @@ class StockTransferLine(OrgScoped, Base):
     # QA F2: the serialized units in the box (SerializedItem ids) — they travel with the transfer
     serial_ids: Mapped[Optional[list]] = mapped_column(JSON)
     received_serial_ids: Mapped[Optional[list]] = mapped_column(JSON)   # the ones that arrived (short delivery)
+    bins: Mapped[Optional[list]] = mapped_column(JSON)             # bp01: [{bin_id, qty}] chosen at the source; None = fixed order
+    to_bin_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("storage_bins.id", ondelete="SET NULL"), index=True)  # bp01: where it lands; None = the default bin
 
 class FeedbackSettings(OrgScoped, Base):
     """Per-org feedback config: which rating system + per-band answer messages.

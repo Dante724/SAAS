@@ -28,6 +28,7 @@ import NameSuggestInput from "../../components/NameSuggestInput";
 import { loadFailed } from "../../lib/notice";
 import { JobSuggestions } from "../../components/sense/Sense";
 import { Badge } from "../../components/Card";
+import { selectOnFocus } from "../../lib/numberField";
 
 type ClientLite = { id: string; name?: string; phone?: string; email?: string };
 type Emp = { id: string; name: string; in_managers?: boolean; in_assignees?: boolean };
@@ -589,7 +590,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
                         <span className="block text-xs text-ink-tertiary">{l.kind === "product" ? "Product" : l.kind === "bundle" ? "Kit" : "Service"}</span></div>
                     </div>
                     <div className="flex items-center space-x-3">
-                      <input type="number" value={l.price} onChange={(e) => setLines((ls) => ls.map((x) => x.id === l.id ? { ...x, price: Number(e.target.value) } : x))} className="glass-input w-28 h-9 px-2.5 text-sm font-medium tabular-nums text-ink-primary rounded-xl text-right" />
+                      <input type="number" value={l.price} onFocus={selectOnFocus} onChange={(e) => setLines((ls) => ls.map((x) => x.id === l.id ? { ...x, price: Number(e.target.value) } : x))} className="glass-input w-28 h-9 px-2.5 text-sm font-medium tabular-nums text-ink-primary rounded-xl text-right" />
                       <button aria-label="Delete" type="button" onClick={() => setLines((ls) => ls.filter((x) => x.id !== l.id))} className="text-ink-tertiary hover:text-rose-600 p-1 transition-colors"><M n="delete" c="text-base" /></button>
                     </div>
                   </div>

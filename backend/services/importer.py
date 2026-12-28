@@ -956,12 +956,21 @@ def fields_for(kind: str) -> list[F]:
     return POSTING_FIELDS if kind in ("posting", "po") else KINDS[kind].fields
 
 
+async def shown_fields(db, org_id: str, kind: str) -> list[F]:
+    """The list's columns for this shop: no Bin column while its bin setting is off."""
+    from backend.services import bin_picks
+    fields = fields_for(kind)
+    if not any(f.key == "bin" for f in fields) or await bin_picks.enabled(db, org_id):
+        return fields
+    return [f for f in fields if f.key != "bin"]
+
+
 def access_for(kind: str) -> tuple:
     return ("can_manage_inventory",) if kind in ("posting", "po") else KINDS[kind].access
 
 
-def suggest_mapping(kind: str, headers: list[str], remembered: Optional[dict]) -> dict:
-    fields = fields_for(kind)
+def suggest_mapping(kind: str, headers: list[str], remembered: Optional[dict], fields: Optional[list] = None) -> dict:
+    fields = fields_for(kind) if fields is None else fields
     keys = {f.key for f in fields}
     out, used = {}, set()
     skipped = {h for h, f in (remembered or {}).items() if f == "ignore"}   # columns the user chose not to import
@@ -1032,6 +1041,8 @@ async def run(db, current, kind_key: str, headers: list, rows: list, mapping: di
         raise HTTPException(422, "Each field can only come from one column")
     if set(mapping) - set(headers):
         raise HTTPException(422, "The mapping names a column that isn't in the file")
+    shown = {f.key for f in await shown_fields(db, current.org_id, kind_key)}
+    mapping = {h: k for h, k in mapping.items() if k in shown}
     perms = await perms_for(db, current)
     perms.update({p: await has_perm(db, current, p) for p in kind.access})
     warnings = []
@@ -1385,7 +1396,7 @@ def _example_text(f: F) -> str:
 
 async def template(db, org_id: str, kind_key: str, fmt: str) -> tuple[bytes, str, str]:
     kind = KINDS[kind_key]
-    cols = [f for f in kind.fields if f.in_template]
+    cols = [f for f in await shown_fields(db, org_id, kind_key) if f.in_template]
     labels = [f.label + (" *" if f.required else "") for f in cols]
     if fmt == "csv":
         import csv as _csv
@@ -1505,7 +1516,7 @@ async def export_columns(db, current, kind_key: str) -> list[F]:
     # (staff roles have the first, not the second).
     show_owner = await has_perm(db, current, CLIENT_INFO_PERM) and await has_perm(db, current, CLIENT_EXPORT_PERM)
     cols = [kind.field("id")]
-    for f in kind.fields:
+    for f in await shown_fields(db, current.org_id, kind_key):
         if not f.in_template or (f.cost and not show_cost):
             continue
         if f.key in ("owner_phone", "owner_email") and not show_owner:

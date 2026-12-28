@@ -213,6 +213,8 @@ async def test_a_products_makers_number_and_a_bin_in_small_letters_scan(client, 
     loc = (await db.execute(select(Location))).scalars().first()
     db.add(StorageBin(org_id=loc.org_id, location_id=loc.id, name="Shelf A", barcode="shelf-a", active=True))
     await db.commit()
+    assert not (await _scan(client, tenant, "SHELF-A"))["matched"]       # bins are off until the shop turns them on
+    await client.put("/api/staff/inventory-settings", json={"enable_bins": True}, headers=tenant)
     hit = await _scan(client, tenant, "SHELF-A")                  # Code 39 has capitals only
     assert (hit["type"], hit["label"]) == ("bin", "Shelf A")
 

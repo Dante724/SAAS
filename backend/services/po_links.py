@@ -50,8 +50,9 @@ async def writes_off_automatically(db: AsyncSession, org_id: str) -> bool:
 
 
 async def apply_receipt_to_orders(db: AsyncSession, org_id: str, po: PurchaseOrder, pl: POLine,
-                                  received: float) -> float:
-    """Write off the job's pending stock for this part from goods just received. Returns the
+                                  received: float, bin_id: str | None = None) -> float:
+    """Write off the job's pending stock for this part from goods just received (into `bin_id`, which
+    is where they are taken from). Returns the
     units used, so the caller only reserves / frees what's left. The line's own job goes first,
     then the job the PO was raised from."""
     if received <= 0 or not await writes_off_automatically(db, org_id):
@@ -80,7 +81,8 @@ async def apply_receipt_to_orders(db: AsyncSession, org_id: str, po: PurchaseOrd
             want = min(line.pending_stock or 0, left)
             take = await stock_consume.consume_for_line(
                 db, org_id=org_id, order_id=oid, line=line, location_id=po.location_id,
-                qty=want, part_id=pl.part_id, alert=False)
+                qty=want, part_id=pl.part_id, alert=False, bin_id=bin_id,
+                label=f"Used on {order.order_number}")
             if take <= 0:
                 break
             line.pending_stock = (line.pending_stock or 0) - take

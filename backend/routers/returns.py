@@ -25,6 +25,7 @@ class ReturnLineIn(BaseModel):
     qty: Qty = 1
     restock: bool = True
     serials: Optional[list[str]] = None   # QA F2: a serialized product — which units came back
+    bin_id: Optional[str] = None          # the bin it goes back into; None = the bin it left
 
 
 class ReturnIn(BaseModel):
@@ -113,7 +114,7 @@ async def _create_return(data: ReturnIn, db: AsyncSession, current: Employee):
                 # back where the job took it from, onto the cost layers the job drew (not at cost 0)
                 from backend.routers.orders import _reverse_fulfillment
                 await _reverse_fulfillment(db, order, part.id, li.qty, ref_type="client_return", ref_id=ret.id,
-                                           units=units, capped=False)
+                                           units=units, capped=False, to_bin=li.bin_id)
                 from backend.services import serial_log
                 for u in units:
                     serial_log.record(db, u, "returned", ref_type="client_return", ref_id=ret.id,
@@ -125,7 +126,7 @@ async def _create_return(data: ReturnIn, db: AsyncSession, current: Employee):
             restocked += 1 if li.restock else 0
             continue
         if li.restock and li.qty > 0:
-            await _restock_free_standing(db, current, ret, part, loc_id, li.qty, units, data.reason)
+            await _restock_free_standing(db, current, ret, part, loc_id, li.qty, units, data.reason, li.bin_id)
             restocked += 1
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "return", ret.id,
@@ -192,9 +193,7 @@ async def _return_against_sale(db, current, ret, sale, lines, part, li, units: l
     """Spread the qty over the sale's lines for this product (each unit on the line that sold it,
     the rest oldest line first): count it as returned there and, when restocked, put it back on
     the shelf with a `return` movement and onto the cost layers that line drew."""
-    from backend.models import StockMovement
-    from backend.routers.sales import _restore_layers, _unsell_serials
-    from backend.services import stock_rows
+    from backend.routers.sales import _restore_layers, _unsell_serials, shelve_returned
     from backend.services.money import q4
     mine = [ln for ln in lines if ln.kind == "product" and ln.ref_id == part.id]
     by_line: dict = {}
@@ -221,16 +220,14 @@ async def _return_against_sale(db, current, ret, sale, lines, part, li, units: l
         if li.restock:
             back_ids = {u.id for u in back}
             draws["serials"] = [u for u in (draws.get("serials") or []) if u not in back_ids]
-            await _unsell_serials(db, current.org_id, list(back_ids), ref_type="client_return", ref_id=ret.id,
+            for u in back:          # back at the sale's shop, like a till return
+                u.location_id, u.warehouse_id, u.order_id = sale.location_id, None, None
+            landed = await shelve_returned(db, current.org_id, sale, ln, draws, q, back,
+                                           return_id=ret.id, actor_id=current.id, to_bin=li.bin_id)
+            await _unsell_serials(db, current.org_id, list(back_ids), landed, ref_type="client_return", ref_id=ret.id,
                                   label=reason or label, actor_id=current.id)
-            for u in back:          # back on the unbinned row at the sale's shop, like a till return
-                u.bin_id, u.location_id, u.warehouse_id, u.order_id = None, sale.location_id, None, None
             draws["layers"] = await _restore_layers(db, current.org_id, draws.get("layers") or [], q,
                                                     first=[u.batch_id for u in back if u.batch_id])
-            await stock_rows.add(db, part.id, sale.location_id, q)
-            db.add(StockMovement(part_id=part.id, location_id=sale.location_id, movement_type="return",
-                                 qty=q, unit_cost=ln.cost_price or 0, ref_type="client_return",
-                                 ref_id=ret.id, created_by_id=current.id))
         ln.stock_draws = draws
 
 
@@ -249,7 +246,8 @@ async def _check_free_standing(db, current, part, qty: float) -> None:
                                      "against the job, or ask a manager")
 
 
-async def _restock_free_standing(db, current, ret, part, loc_id: str, qty: float, units: list, reason) -> None:
+async def _restock_free_standing(db, current, ret, part, loc_id: str, qty: float, units: list, reason,
+                                 bin_id: Optional[str] = None) -> None:
     """INV-06 — the units come in as a receipt of the return document: on a cost layer (a returned
     unit at its own cost, else the product's valuation cost), with a `return` movement naming the
     return, through the one stock-inflow engine. The returned serial units are re-attached to it."""
@@ -262,7 +260,7 @@ async def _restock_free_standing(db, current, ret, part, loc_id: str, qty: float
     await stock_posting.apply_receipt_line(
         db, org_id=current.org_id, part=part, location_id=loc_id, qty=qty, unit_cost=float(cost),
         created_by_id=current.id, ref_type="client_return", ref_id=ret.id, movement_type="return",
-        create_batch=True, out=out)
+        create_batch=True, out=out, bin_id=bin_id)
     batch = out.get("batch")
     for u in units:
         u.status, u.location_id, u.warehouse_id, u.order_id = "in_stock", loc_id, None, None

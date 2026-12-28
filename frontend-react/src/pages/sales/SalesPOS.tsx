@@ -15,6 +15,9 @@ import { autoPrintForSale } from "../../lib/autoPrint";
 import AutoPrintPicker from "../../components/AutoPrintPicker";
 import ScanButton from "../../components/ScanButton";
 import UnitSerials, { unnamedUnits } from "../../components/UnitSerials";
+import BinPicker, { BinSelect } from "../../components/BinPicker";
+import { useBinsEnabled, useLocationBins } from "../../hooks/useBins";
+import { binsBlock, fitPicks, heldAt, pickedQty, type BinPick, type HeldBin } from "../../lib/stockBins";
 import ReaderCharge from "../../components/ReaderCharge";
 import CardPaymentsList from "../../components/CardPaymentsList";
 import { useCardReaders } from "../../lib/cardReaders";
@@ -25,14 +28,15 @@ import { loadFailed } from "../../lib/notice";
 import { approvalNeeded, managerApprovalDialog } from "../../lib/dialog";
 import { SetUpCashbox, type PayAccount } from "../../components/AccountPicker";
 import { fmtServerTime } from "../../lib/serverTime";
+import { selectOnFocus } from "../../lib/numberField";
 
-type Product = { id: string; name?: string; sku?: string; sell_price?: number; qty_available?: number; image_data?: string | null; low_stock?: boolean; serialized?: boolean };
+type Product = { id: string; name?: string; sku?: string; sell_price?: number; qty_available?: number; image_data?: string | null; low_stock?: boolean; serialized?: boolean; bins?: HeldBin[] };
 type Service = { id: string; name?: string; price?: number; duration_min?: number };
 type ClientLite = { id: string; name?: string; phone?: string };
 type Account = { id: string; name?: string; payment_option?: string; currency_code?: string | null };
 // F1: what GET /sales/lookup returns for a scanned code.
 type Match = { id: string; name: string; sku?: string | null; barcode?: string | null; code?: string | null; mpn?: string | null; sell_price: number; qty_available: number; matched_on?: string | null;
-  serialized?: boolean; serial?: string | null };   // QA F2: a scanned IMEI names the unit
+  serialized?: boolean; serial?: string | null; bins?: HeldBin[] };   // QA F2: a scanned IMEI names the unit
 type Receipt = {
   refunded?: number;   // what went back to the customer (QA M6)
   sale_number: string; shop_name: string; total: number; discount?: number; tax?: number; gift_card?: number; paid: boolean; created_at?: string | null;
@@ -73,7 +77,15 @@ export function stockChip(qty?: number | null, low?: boolean) {
 }
 
 type CartLine = { key: string; kind: "product" | "service"; ref_id: string; description: string; unit_price: number; qty: number; discount: number; stock?: number;
-  serialized?: boolean; serials?: string[] };   // QA F2: one IMEI / serial per unit of a serialized product
+  serialized?: boolean; serials?: string[];    // QA F2: one IMEI / serial per unit of a serialized product
+  held?: HeldBin[]; picks?: BinPick[] };       // where the product is at this location, and what the line takes from
+
+/** Where a product is at the selling location, or undefined when that can't be told apart. */
+function tillBins(bins: HeldBin[] | undefined, locationId?: string | null): HeldBin[] | undefined {
+  if (!bins || (!locationId && new Set(bins.map((b) => b.location_id)).size > 1)) return undefined;
+  return heldAt(bins, locationId);
+}
+const withQty = (l: CartLine, qty: number): CartLine => ({ ...l, qty, picks: l.held && fitPicks(l.picks, l.held, qty) });
 
 /** Serialized lines still missing an IMEI / serial (the till won't charge until each unit is named). */
 export const missingSerials = (cart: CartLine[]) => unnamedUnits(cart);
@@ -129,6 +141,7 @@ export default function SalesPOS() {
   // PIN (/auth/me reports can_set_discount false for it, since jobs and coupons need "Yes").
   const mayDiscount = can("can_set_discount") || me?.levels?.sale_discount === "approval";
   const mayTake = can("can_take_payments");
+  const binsOn = useBinsEnabled();
   // Taking money uses the list only with Take payments; a finance role without it still refunds
   // returns from it (review of PR 324). A sale is in the shop's currency, so a till held in another
   // currency is never offered (the server refuses it: it used to be the default "Dollar till").
@@ -177,7 +190,7 @@ export default function SalesPOS() {
   const [miss, setMiss] = useState(false);
   const litTimer = useRef<ReturnType<typeof setTimeout>>();
   const addMatch = useCallback((m: Match) => {
-    add("product", m.id, m.name, m.sell_price || 0, m.qty_available, { serialized: m.serialized, serial: m.serial });
+    add("product", m.id, m.name, m.sell_price || 0, m.qty_available, { serialized: m.serialized, serial: m.serial, held: tillBins(m.bins) });
     scanBeep(true);
     setLit((x) => ({ id: m.id, n: (x?.n || 0) + 1 }));
     clearTimeout(litTimer.current);
@@ -199,7 +212,7 @@ export default function SalesPOS() {
   }, [addMatch]);
 
   function add(kind: "product" | "service", id: string, name: string, price: number, stock?: number,
-               unit?: { serialized?: boolean; serial?: string | null }) {
+               unit?: { serialized?: boolean; serial?: string | null; held?: HeldBin[] }) {
     if (lockedRef.current) { flash("Finish or delete the unpaid sale first"); return; }
     const serial = unit?.serial || null;
     setCart((c) => {
@@ -207,16 +220,24 @@ export default function SalesPOS() {
       if (ex && serial && (ex.serials || []).includes(serial)) return c;      // the same phone scanned twice
       // a scanned IMEI first fills a unit still waiting for one (tile tapped, then the phone scanned)
       const fills = !!serial && (ex?.serials || []).length < (ex?.qty || 0);
-      if (ex) return c.map((l) => l === ex ? { ...l, qty: fills ? l.qty : l.qty + 1, serials: serial ? [...(l.serials || []), serial] : l.serials } : l);
-      return [...c, { key: Math.random().toString(36).slice(2), kind, ref_id: id, description: name, unit_price: price, qty: 1, discount: 0, stock,
-        serialized: !!unit?.serialized, serials: serial ? [serial] : [] }];
+      if (ex) return c.map((l) => l === ex ? { ...withQty(l, fills ? l.qty : l.qty + 1), serials: serial ? [...(l.serials || []), serial] : l.serials } : l);
+      return [...c, withQty({ key: Math.random().toString(36).slice(2), kind, ref_id: id, description: name, unit_price: price, qty: 1, discount: 0, stock,
+        serialized: !!unit?.serialized, serials: serial ? [serial] : [], held: unit?.serialized ? undefined : unit?.held }, 1)];
     });
   }
   const setQty = (key: string, d: number) => setCart((c) => c.map((l) => {
     if (l.key !== key) return l;
     const qty = Math.max(1, l.qty + d);
-    return { ...l, qty, serials: (l.serials || []).slice(0, qty) };
+    return { ...withQty(l, qty), serials: (l.serials || []).slice(0, qty) };
   }));
+  /** Someone took from a chosen bin meanwhile: show what each bin holds now, so another can be picked here. */
+  const refreshBins = () => api.get<{ items: Product[] }>("/catalog/products").then((r) => {
+    setProducts(r.items || []);
+    const now = new Map((r.items || []).map((p) => [p.id, tillBins(p.bins, me?.location_id)]));
+    setCart((c) => c.map((l) => (l.held && now.get(l.ref_id) ? { ...l, held: now.get(l.ref_id) } : l)));
+  }).catch(() => undefined);
+  // The line sells what its bins add up to; clearing the last box keeps the quantity while the seller types.
+  const setPicks = (key: string, picks: BinPick[]) => setCart((c) => c.map((l) => l.key === key ? { ...l, picks, qty: pickedQty(picks) || l.qty } : l));
   // Bug 15 (part): a percent off one line (0–100), priced by the server like every cart change.
   const setLineDiscount = (key: string, v: string) => setCart((c) => c.map((l) => {
     if (l.key !== key) return l;
@@ -321,6 +342,10 @@ export default function SalesPOS() {
     if (!quoteBody || !quote) return;
     const unnamed = missingSerials(cart);
     if (unnamed.length) { flash(`Scan the IMEI / serial of each ${unnamed[0].description}`); return; }
+    for (const l of binsOn ? cart : []) {
+      const wrong = l.held && binsBlock(l.held, l.picks, l.qty);
+      if (wrong) { flash(`${l.description}: ${wrong}`); return; }
+    }
     // PR C2: a role at "No" hears the server's sentence; over the limit, a manager's PIN first.
     // Within the limit there is no `approval` on the quote and nothing here changes.
     const ask = quote.approval;
@@ -336,7 +361,7 @@ export default function SalesPOS() {
         ...extras.map((e) => ({ account_id: e.accountId, amount: e.amount })),
       ] } : {}),
       lines: cart.map((l) => ({ kind: l.kind, ref_id: l.ref_id, description: l.description, qty: l.qty, unit_price: l.unit_price, discount: l.discount,
-        ...(l.serialized ? { serials: l.serials || [] } : {}) })),
+        ...(l.serialized ? { serials: l.serials || [] } : binsOn && l.picks?.length ? { bins: l.picks } : {}) })),
     };
     if (ask?.needed) {
       const id = await managerApprovalDialog({ message: ask.message || "This needs a manager's PIN.", action: ask.action || "sale.discount", body, pct: ask.requested_pct });
@@ -369,7 +394,10 @@ export default function SalesPOS() {
         ? " · " + Object.entries(r.redeemed).map(([k, v]) => `${k === "gift_card" ? "gift card" : k} ${cash(v as number)}`).join(", ") : "";
       // No profit here: the customer is usually looking at this screen.
       paid({ id: r.id, fromCart: true }, r.paid ? `Sale ${r.sale_number} · ${cash(r.total)}${red}` : `Sale ${r.sale_number} saved · ${cash(r.due)} to pay later`, r.change_due, !!r.paid);
-    } catch (e: any) { flash(e.message || "Couldn't make the sale. Try again."); setRequote((n) => n + 1); } finally { setBusy(false); }
+    } catch (e: any) {
+      flash(e.message || "Couldn't make the sale. Try again."); setRequote((n) => n + 1);
+      if (binsOn && e?.status === 409) refreshBins();
+    } finally { setBusy(false); }
   }
 
   // A cashbox set up from the inline form joins the list and takes this payment.
@@ -486,7 +514,7 @@ export default function SalesPOS() {
               {mode === "products" && grid.map((p: any) => {
                 const chip = stockChip(p.qty_available, p.low_stock);
                 return (
-                  <button key={p.id} onClick={() => add("product", p.id, p.name, p.sell_price || 0, p.qty_available, { serialized: p.serialized })} className={tileCls}>
+                  <button key={p.id} onClick={() => add("product", p.id, p.name, p.sell_price || 0, p.qty_available, { serialized: p.serialized, held: tillBins(p.bins, me?.location_id) })} className={tileCls}>
                     <div className="flex items-start gap-2 mb-2.5">
                       {p.image_data && <img src={p.image_data} alt="" className="w-9 h-9 rounded-lg object-cover border border-slate-200" />}
                       <span data-testid="stock-chip" data-warn={chip.warn ? "true" : "false"}
@@ -572,7 +600,8 @@ export default function SalesPOS() {
                   </label>}
                   <span className={`${mayDiscount ? "" : "ml-auto "}text-sm font-semibold tabular-nums text-ink-primary`}>{money(l.unit_price * l.qty * (1 - l.discount / 100))}</span>
                 </div>
-                {l.serialized && <UnitSerials partId={l.ref_id} need={l.qty} value={l.serials || []} label={l.description} onChange={(v) => setSerials(l.key, v)} disabled={locked} />}
+                {l.serialized && <UnitSerials partId={l.ref_id} need={l.qty} value={l.serials || []} label={l.description} onChange={(v) => setSerials(l.key, v)} disabled={locked} showBins={binsOn} />}
+                {binsOn && l.held && <BinPicker folded held={l.held} picks={l.picks || []} qty={l.qty} label={l.description} onChange={(v) => setPicks(l.key, v)} disabled={locked} />}
               </div>
             ))}
           </div>
@@ -628,7 +657,7 @@ export default function SalesPOS() {
               </div>
             ) : (<>
             {row("Subtotal", cash(quote?.subtotal ?? subtotal), true)}
-            {mayDiscount && <div className="flex items-center justify-between gap-3 text-xs"><label htmlFor="pos-discount" className="text-ink-secondary">Discount ({currencySymbol()})</label><div className="w-28"><input id="pos-discount" type="number" min={0} inputMode="decimal" value={discount} onChange={(e) => setDiscount(Math.max(0, Number(e.target.value) || 0))}
+            {mayDiscount && <div className="flex items-center justify-between gap-3 text-xs"><label htmlFor="pos-discount" className="text-ink-secondary">Discount ({currencySymbol()})</label><div className="w-28"><input id="pos-discount" type="number" min={0} inputMode="decimal" value={discount} onFocus={selectOnFocus} onChange={(e) => setDiscount(Math.max(0, Number(e.target.value) || 0))}
               className={`${inputCls} text-right tabular-nums`} /></div></div>}
             {!!quote?.coupon && row("Coupon", `−${cash(quote.coupon)}`)}
             {!!quote?.loyalty && row("Loyalty points", `−${cash(quote.loyalty)}`)}
@@ -804,9 +833,9 @@ function ReceiptSheet({ saleId, change, paid = true, onClose, onFlash }: { saleI
 }
 
 type SaleDetail = {
-  id: string; sale_number: string; total: number; account_id?: string | null; gift_card: number;
+  id: string; sale_number: string; total: number; account_id?: string | null; gift_card: number; location_id?: string | null;
   payments?: { account_id: string; account_name: string; amount: number; room: number }[];   // one per method
-  lines: { id: string; kind: string; description: string; qty: number; total: number; returnable: number; serials_out?: string[] }[];
+  lines: { id: string; kind: string; description: string; qty: number; total: number; returnable: number; serials_out?: string[]; sold_from?: string[]; sold_loose?: boolean }[];
 };
 
 // B5: items coming back. Products go back on the shelf; the customer gets their share of what was
@@ -822,6 +851,8 @@ export function ReturnSheet({ saleId, accounts, onClose, onDone }: { saleId: str
     setQty((q) => ({ ...q, [lineId]: next.length }));
     return { ...m, [lineId]: next };
   });
+  const bins = useLocationBins(sale?.location_id, useBinsEnabled());
+  const [into, setInto] = useState<Record<string, string>>({});   // the bin a line goes back into ("" = where it was sold from)
   const [acct, setAcct] = useState("");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
@@ -847,7 +878,7 @@ export function ReturnSheet({ saleId, accounts, onClose, onDone }: { saleId: str
     if (!sale) return;
     setBusy(true); setErr(null);
     const body: Record<string, unknown> = { account_id: split ? null : (acct || null), reason: reason.trim() || null,
-      lines: Object.entries(qty).filter(([, n]) => n > 0).map(([line_id, n]) => ({ line_id, qty: n, ...(units[line_id]?.length ? { serials: units[line_id] } : {}) })) };
+      lines: Object.entries(qty).filter(([, n]) => n > 0).map(([line_id, n]) => ({ line_id, qty: n, ...(units[line_id]?.length ? { serials: units[line_id] } : {}), ...(into[line_id] ? { bin_id: into[line_id] } : {}) })) };
     try {
       let r: { refunded: number; gift_card: number };
       try { r = await api.postOnce<{ refunded: number; gift_card: number }>(`/sales/${sale.id}/returns`, body, returnKey.current); }
@@ -873,7 +904,7 @@ export function ReturnSheet({ saleId, accounts, onClose, onDone }: { saleId: str
         {sale && (<>
           <div className="space-y-1.5 max-h-64 overflow-y-auto">
             {sale.lines.map((l) => (
-              <div key={l.id} className="flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200">
+              <div key={l.id} className="flex flex-wrap items-center gap-2 px-3 py-2 rounded-xl border border-slate-200">
                 <div className="min-w-0 flex-1"><div className="text-xs font-semibold text-ink-primary truncate">{l.description}</div>
                   <div className="text-xs text-ink-tertiary tabular-nums">{l.returnable > 0 ? `${l.returnable} of ${l.qty} can come back` : "Already returned"}</div></div>
                 {l.serials_out?.length ? (
@@ -890,6 +921,13 @@ export function ReturnSheet({ saleId, accounts, onClose, onDone }: { saleId: str
                   <span className="text-sm font-semibold tabular-nums min-w-[24px] text-center text-ink-primary">{qty[l.id] || 0}</span>
                   <button aria-label={`Return one more ${l.description}`} disabled={(qty[l.id] || 0) >= l.returnable} onClick={() => setQty((m) => ({ ...m, [l.id]: Math.min(l.returnable, (m[l.id] || 0) + 1) }))} className={qtyBtn}><M n="add" c="text-sm" /></button>
                 </div>}
+                {l.kind === "product" && (qty[l.id] || 0) > 0 && bins.length > 0 && (
+                  <div className="basis-full flex items-center gap-2 text-xs">
+                    <label htmlFor={`pos-return-bin-${l.id}`} className="shrink-0 text-ink-secondary">Put back in</label>
+                    <div className="flex-1 min-w-0"><BinSelect id={`pos-return-bin-${l.id}`} aria-label={`Put ${l.description} back in`} bins={bins} value={into[l.id] || ""}
+                      onChange={(v) => setInto((m) => ({ ...m, [l.id]: v }))} auto={l.sold_from?.length ? `${l.sold_from.join(", ")} (sold from here)${l.sold_loose ? `, the rest in ${bins.find((b) => b.is_default)?.name || "no bin"}` : ""}` : undefined} className={inputCls} /></div>
+                  </div>
+                )}
               </div>
             ))}
           </div>

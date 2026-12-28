@@ -5,7 +5,7 @@ holds it here and the others stay as they are; the shop sees them under Assets a
 duplicates and decides (nothing is merged or changed by this migration).
 
 Revision ID: an01
-Revises: rp01
+Revises: bp01
 """
 import re
 import uuid
@@ -15,7 +15,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "an01"
-down_revision = "rp01"
+down_revision = "bp01"
 branch_labels = None
 depends_on = None
 

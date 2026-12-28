@@ -7,7 +7,7 @@ import DeviceList from "../../components/DeviceList";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import Shell, { M } from "../../components/Shell";
-import EmptyState from "../../components/EmptyState";
+import EmptyState, { ErrorState } from "../../components/EmptyState";
 import Drawer from "../../components/Drawer";
 import DateField from "../../components/DateField";
 import { api } from "../../api/client";
@@ -213,7 +213,10 @@ export default function SettingsHub() {
     if (coSaved.current) setCo(coSaved.current);
     setSecNow(next);
   };
-  useEffect(() => { api.get<any>("/staff/company").then((c) => { coSaved.current = c; setCo(c); }).catch(() => setCo({})); }, []);
+  // A failed load leaves `co` empty, so General shows an error and never blank fields to save.
+  const [coFailed, setCoFailed] = useState(false);
+  const loadCo = () => { setCoFailed(false); api.get<any>("/staff/company").then((c) => { coSaved.current = c; setCo(c); }).catch(() => setCoFailed(true)); };
+  useEffect(() => { loadCo(); }, []);
   useEffect(() => {
     if (sec === "statuses" || sec === "team") {
       const rt = sec === "statuses" ? statusRT : "work_order";
@@ -456,6 +459,7 @@ export default function SettingsHub() {
               <p className="mt-1.5 text-sm text-ink-secondary">{secLock}</p>
             </div>
           )}
+          {sec === "general" && coFailed && <ErrorState title="Your shop's settings didn't load" onRetry={loadCo} />}
           {sec === "general" && co && (
             <GeneralSettings co={co} setCo={setCo} saved={coSaved} onSave={saveCompany} rebuilding={rebuilding} onRebuild={rebuildBalances}
               opts={{ countries: COUNTRY_META, timezones: TIMEZONES, currencies: CURRENCIES, docLangs: DOC_LANGS, industries: INDUSTRIES }} />
@@ -1148,10 +1152,15 @@ export function FeedbackSettingsEditor() {
   const [c, setC] = useState<any>(null); const [savedC, setSavedC] = useState<any>(null);
   const [busy, setBusy] = useState(false); const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [statuses, setStatuses] = useState<{ id: string; name: string; is_terminal?: boolean }[]>([]);
-  useEffect(() => {
+  const [failed, setFailed] = useState(false);
+  const load = () => {
+    setFailed(false);
     api.get<any>("/feedback/settings")
       .then((r) => { const v = r.settings || { system: "five_point", heading: "How did we do?", question: "How would you rate your experience?", clarify_question: "Tell us more", active: false }; setC(v); setSavedC(v); })
-      .catch(() => { setC({}); setSavedC({}); });
+      .catch(() => setFailed(true));
+  };
+  useEffect(() => {
+    load();
     api.get<any>("/statuses?record_type=work_order").then((r) => setStatuses(r.items || r || [])).catch(loadFailed("statuses"));
   }, []);
   const set = (k: string, v: any) => { setC((s: any) => ({ ...s, [k]: v })); setMsg(null); };
@@ -1171,7 +1180,7 @@ export function FeedbackSettingsEditor() {
   const inp = "glass-input w-72 max-w-full rounded-xl px-3 py-2 text-sm text-ink-primary";
   return (
     <div><SectionCard title="Customer feedback">
-      {!c ? <div className="p-5 text-xs text-ink-tertiary">Loading…</div> : (
+      {failed ? <ErrorState title="Your feedback settings didn't load" onRetry={load} /> : !c ? <div className="p-5 text-xs text-ink-tertiary">Loading…</div> : (
         <>
           <SettingGroup title="When to ask">
             <SettingRow label="Ask for feedback" help="Send a short rating request after a work order closes.">
@@ -2650,7 +2659,7 @@ function FormsDesigner({ types, onAddType, onEditType, onDeleteType, onAdvanced,
                     );
                   })}
                   <div className="my-1 border-t border-slate-100" />
-                  <button role="menuitem" onClick={() => { setOpen(""); onAddType(); }} className={`${item} text-primary font-semibold hover:bg-blue-50`}><M n="add" c="text-sm" />New job type</button>
+                  <button aria-label="New job type" role="menuitem" onClick={() => { setOpen(""); onAddType(); }} className={`${item} text-primary font-semibold hover:bg-blue-50`}><M n="add" c="text-sm" />Job type</button>
                 </div>
               )}
             </div>

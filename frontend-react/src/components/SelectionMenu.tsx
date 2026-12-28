@@ -12,7 +12,7 @@ export function useSelectionMenu() {
 type Item = { label: string; icon: string; onClick: () => void; danger?: boolean };
 const row = "w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 focus:bg-slate-50 outline-none text-left text-xs font-medium";
 
-/** The bulk actions at the pointer. A shortcut only: the same actions stay as buttons above the table,
+/** The bulk actions at the pointer. A shortcut only: the same actions stay as buttons in the heading row,
     for keyboard and touch. Pass only what the person may do. */
 export default function SelectionMenu({ menu, count, items, onClear }: { menu: ReturnType<typeof useSelectionMenu>; count: number; items: Item[]; onClear: () => void }) {
   if (!menu.at || !count) return null;

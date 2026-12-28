@@ -3,7 +3,7 @@ import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
 import { M } from "../../components/Shell";
 import Drawer from "../../components/Drawer";
-import EmptyState from "../../components/EmptyState";
+import EmptyState, { ErrorState } from "../../components/EmptyState";
 import Switch from "../../components/Switch";
 import { api } from "../../api/client";
 import { confirmDialog } from "../../lib/dialog";
@@ -68,7 +68,7 @@ export function TeamPage({ team, roles, invites, rules, catalog, payLabel, onEdi
   const tabs: [Tab, string, number | undefined][] = [["people", "People", people.length], ["roles", "Roles", roles?.length],
     ...(showPay ? [["pay", "Commissions", rules?.length] as [Tab, string, number | undefined]] : []), ["signin", "Sign-in", undefined]];
   const primary = tab === "people" ? { label: "Invite someone", icon: "person_add", on: onInvite }
-    : tab === "roles" ? { label: "New role", icon: "add", on: onNewRole } : { label: "New rule", icon: "add", on: onNewRule };
+    : tab === "roles" ? { label: "Role", icon: "add", on: onNewRole } : { label: "Commission rule", icon: "add", on: onNewRule };
 
   return (
     <div className="space-y-4">
@@ -753,9 +753,12 @@ const LIMITS: [string, string][] = [["", "No limit"], ["2", "2 devices"], ["3", 
 export function DeviceLimitCard({ onFlash }: { onFlash: (m: string) => void }) {
   const [value, setValue] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    api.get<any>("/staff/company").then((c) => setValue(c?.max_sessions_per_login ? String(c.max_sessions_per_login) : "")).catch(() => setValue(""));
-  }, []);
+  const [failed, setFailed] = useState(false);   // never shown as "No limit"
+  const load = () => {
+    setFailed(false);
+    api.get<any>("/staff/company").then((c) => setValue(c?.max_sessions_per_login ? String(c.max_sessions_per_login) : "")).catch(() => setFailed(true));
+  };
+  useEffect(() => { load(); }, []);
   async function save(v: string) {
     const before = value;
     setValue(v); setBusy(true);
@@ -765,6 +768,7 @@ export function DeviceLimitCard({ onFlash }: { onFlash: (m: string) => void }) {
     } catch (e: any) { setValue(before); onFlash(e?.message || "Couldn't save"); }
     finally { setBusy(false); }
   }
+  if (failed) return <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card"><ErrorState title="The device limit didn't load" onRetry={load} /></div>;
   return (
     <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card p-5">
       <div className="flex flex-wrap items-start gap-4">

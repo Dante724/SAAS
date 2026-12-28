@@ -29,6 +29,7 @@ async def _rows(db, pid):
 async def test_undo_takes_the_stock_back_from_the_bin_it_went_into(client, tenant, db):
     me = await _me(client, tenant)
     loc = await _loc(client, tenant)
+    await client.put("/api/staff/inventory-settings", json={"enable_bins": True}, headers=tenant)
     b1 = await _bin(client, tenant, loc, "B1")
     p = await _seed_part(db, me["org_id"], name="Hinge", sku="H-1")
     pid = p.id

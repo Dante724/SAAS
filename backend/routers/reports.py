@@ -386,10 +386,22 @@ async def _closed_ready_keys(db, org_id):
 
 # ── The report builders. Each returns (columns, rows). ──
 
+def _order_scope_conds(kw) -> list:
+    """B-06: the record-level scope (own jobs only / hidden statuses / branches) the work-order
+    LIST uses, so an order-based report shows a scoped role only its own jobs instead of the whole
+    shop's. `scope` is None (or full) for the owner and API keys, where it adds nothing."""
+    from backend.services.scoping import order_conds
+    scope = kw.get("scope")
+    return order_conds(scope) if scope is not None else []
+
+
 def _loc_filter(q, kw):
-    """Build 141: order-based reports honour ?location_id="""
+    """Build 141: order-based reports honour ?location_id=. B-06: and the caller's own-job scope."""
     lid = kw.get("location_id")
-    return q.where(Order.location_id == lid) if lid else q
+    if lid:
+        q = q.where(Order.location_id == lid)
+    conds = _order_scope_conds(kw)
+    return q.where(*conds) if conds else q
 
 
 async def _rep_work_orders_created(db, org, df, dt, **kw):
@@ -484,6 +496,7 @@ async def _rep_dropped_jobs(db, org, df, dt, **kw):
     if not dropped:
         return cols, []
     q = closed_jobs_query(org, df, dt, location_id=kw.get("location_id")).where(Order.status.in_(dropped))
+    q = q.where(*_order_scope_conds(kw))      # B-06: a scoped role sees only its own jobs here too
     if kw.get("type_id"):
         q = q.where(Order.type_id == kw["type_id"])
     orders = (await db.execute(q.options(selectinload(Order.client), selectinload(Order.assigned_to))
@@ -514,6 +527,7 @@ async def _earned_with_profit(db, org, df, dt, kw):
     # the columns these reports print (whole Order rows cost ~10x as much to load)
     q = await money_rules.earned_jobs_query(db, org, df, dt, kw.get("location_id"), cols=(
         Order.id, Order.order_number, Order.closed_at, Order.client_id, Order.type_id))
+    q = q.where(*_order_scope_conds(kw))      # B-06: a scoped role sees only its own jobs here too
     orders = (await db.execute(q)).all()
     if not orders:
         return [], {}
@@ -852,6 +866,16 @@ def _unit_cost(p) -> float:
     return unit_cost(p)
 
 
+async def _value_costs(db, org, part_ids, kw) -> dict:
+    """{part_id: unit cost} at the batch-ledger basis for the stock-value reports (Stock valuation,
+    Stock levels, Assortment), scoped to the report's branch/warehouses. A part absent here has no
+    live cost layer — value it at `_unit_cost(p)`. Keeps the three reports on one basis and reconciles
+    the Stock valuation total with the batch ledger (blocker B-01)."""
+    from backend.models import StockItemBatch
+    from backend.services.valuation import ledger_unit_costs
+    return await ledger_unit_costs(db, org, part_ids, conds=_kw_stock(StockItemBatch, kw))
+
+
 def _kw_stock(model, kw) -> list:
     """SEC-04: an inventory report covers the report's branch (?location_id=, or the only branch of
     a location-limited role) and the warehouses the caller reaches."""
@@ -912,6 +936,7 @@ async def _rep_stock_levels(db, org, df, dt, **kw):
     parts = (await db.execute(select(Part).where(Part.org_id == org, Part.active == True)  # noqa: E712
         .options(_NO_PHOTO))).scalars().all()
     levels = await _levels(db, org, kw)
+    costs = await _value_costs(db, org, [p.id for p in parts], kw)
     cols = ["Product", "SKU", "Available", "Reserved", "Min", "Value (cost)"]
     data = []
     for p in parts:
@@ -919,7 +944,8 @@ async def _rep_stock_levels(db, org, df, dt, **kw):
         avail = sum(s.qty_available for s in sls)
         res = sum(s.qty_reserved for s in sls)
         # valued like stock_valuation / assortment: what is on hand, at the one cost basis
-        value = sum(max(s.qty_available or 0, 0) for s in sls) * _unit_cost(p)
+        cost = costs[p.id] if p.id in costs else _unit_cost(p)
+        value = sum(max(s.qty_available or 0, 0) for s in sls) * cost
         data.append([p.name, p.sku or "—", q2(avail), q2(res), p.min_stock, q2(value)])
     return cols, data
 
@@ -1124,8 +1150,8 @@ async def _rep_labor_cost(db, org, df, dt, **kw):
 # ── Build 96: warehouse reports ──────────────────────────────────────────────
 async def _rep_assortment(db, org, df, dt, **kw):
     """What we stock, where it sits, and what it's worth — the warehouse-by-warehouse
-    view that "stock levels" flattens away. Valued at moving-average cost, since that's
-    what the goods actually cost us, not what we hoped to pay."""
+    view that "stock levels" flattens away. Valued at batch-ledger cost (what the live FIFO cost
+    layers hold), the same basis as Stock levels and Stock valuation."""
     from backend.models import Warehouse
     whs = {w.id: w for w in (await db.execute(select(Warehouse).where(
         Warehouse.org_id == org, Warehouse.kind == "product",
@@ -1133,6 +1159,7 @@ async def _rep_assortment(db, org, df, dt, **kw):
     rows = (await db.execute(select(StockLevel, Part).options(_NO_PHOTO)
         .join(Part, StockLevel.part_id == Part.id)
         .where(Part.org_id == org, Part.active == True, *_kw_stock(StockLevel, kw)))).all()  # noqa: E712
+    costs = await _value_costs(db, org, [p.id for _sl, p in rows], kw)
 
     cols = ["Warehouse", "Product", "SKU", "Category", "Available", "Reserved",
             "Unit cost", "Value"]
@@ -1142,7 +1169,7 @@ async def _rep_assortment(db, org, df, dt, **kw):
         if not avail and not (sl.qty_reserved or 0):
             continue
         w = whs.get(sl.warehouse_id)
-        cost = _unit_cost(p)
+        cost = costs[p.id] if p.id in costs else _unit_cost(p)
         data.append([w.name if w else "—", p.name, p.sku or "—", p.category or "—",
                      q2(avail), q2(sl.qty_reserved or 0),
                      q2(cost), q2(max(avail, 0) * cost)])
@@ -1281,9 +1308,10 @@ async def _rep_payroll(db, org, df, dt, **kw):
 
 
 async def _rep_stock_valuation(db, org, df, dt, **kw):
-    """The accountant's number: total on-hand stock value at moving-average cost,
-    subtotalled per warehouse with a grand total. `assortment` lists every line;
-    this rolls it up to what the whole inventory is worth right now."""
+    """The accountant's number: total on-hand stock value at batch-ledger cost (what the live FIFO
+    cost layers hold — the same cost sales and write-offs draw), subtotalled per warehouse with a
+    grand total that reconciles with the batch ledger. `assortment` lists every line; this rolls it
+    up to what the whole inventory is worth right now."""
     from backend.models import Warehouse
     whs = {w.id: w.name for w in (await db.execute(select(Warehouse).where(
         Warehouse.org_id == org, Warehouse.kind == "product",
@@ -1291,12 +1319,13 @@ async def _rep_stock_valuation(db, org, df, dt, **kw):
     rows = (await db.execute(select(StockLevel, Part).options(_NO_PHOTO)
         .join(Part, StockLevel.part_id == Part.id)
         .where(Part.org_id == org, Part.active == True, *_kw_stock(StockLevel, kw)))).all()  # noqa: E712
+    costs = await _value_costs(db, org, [p.id for _sl, p in rows], kw)
     agg = {}
     for sl, p in rows:
         avail = sl.qty_available or 0
         if avail <= 0:
             continue
-        cost = _unit_cost(p)
+        cost = costs[p.id] if p.id in costs else _unit_cost(p)
         a = agg.setdefault(sl.warehouse_id, {"skus": set(), "units": 0.0, "value": 0.0})
         a["skus"].add(p.id)
         a["units"] += avail
@@ -1509,9 +1538,11 @@ async def _builder_kw(db, current, report_key: str, location_id, role_id, employ
                       filters: Optional[ReportFilters] = None) -> dict:
     """Extra builder arguments: the branch, plus (payroll reports) the role/employee filters and
     the caller's payroll scope, so the screen, the run and every export show the same rows."""
-    from backend.services import warehouses
-    # SEC-04: inventory reports cover only the warehouses the caller reaches
+    from backend.services import scoping, warehouses
+    # SEC-04: inventory reports cover only the warehouses the caller reaches.
+    # B-06: order-based reports cover only the jobs/contacts the caller's role may see.
     kw = {"location_id": location_id, "reach": await warehouses.reach(db, current),
+          "scope": await scoping.scope_for(db, current),
           **(filters.kw if filters else {})}
     if report_key == "activity_log":
         from backend.services import scoping

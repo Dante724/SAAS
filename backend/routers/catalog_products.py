@@ -274,6 +274,7 @@ async def _stock_for(db, part_id, warehouse_id=None, wh_location_id=None, reach=
 @router.get("/products")
 async def list_products(search: Optional[str] = None, category_id: Optional[str] = None,
                         warehouse_id: Optional[str] = None, include_variants: bool = False,
+                        bin_id: Optional[str] = None,      # only products with stock in this bin ("none" = in no bin)
                         q_: Optional[str] = Query(None, alias="q"),     # QA E6: `q` is the usual name
                         # PERF-12: an optional page (no limit = the whole catalogue, as before)
                         limit: Optional[int] = Query(None, ge=1, le=1000), skip: int = Query(0, ge=0),
@@ -291,6 +292,11 @@ async def list_products(search: Optional[str] = None, category_id: Optional[str]
         from backend.models import Warehouse
         wh_location_id = (await db.execute(select(Warehouse.location_id).where(
             Warehouse.id == warehouse_id, Warehouse.org_id == current.org_id))).scalar_one_or_none()
+    if bin_id:
+        here = [StockLevel.location_id == wh_location_id] if wh_location_id else []
+        q = q.where(Part.id.in_(select(StockLevel.part_id).where(
+            StockLevel.bin_id.is_(None) if bin_id == "none" else StockLevel.bin_id == bin_id,
+            StockLevel.qty_available > 0, *here)))
     paged = bool(limit is not None or skip)
     total = None
     if paged and not warehouse_id:
@@ -326,6 +332,8 @@ async def list_products(search: Optional[str] = None, category_id: Optional[str]
                 ProductBarcode.is_main == False))).all():  # noqa: E712
             extras.setdefault(pid, []).append(code)
     thumbs = await _thumbnails(db, ids)
+    from backend.services import bin_picks
+    in_bins = await bin_picks.bins_of(db, ids) if await bin_picks.enabled(db, current.org_id) else {}
     out = []
     for p in rows:
         # warehouse_id scopes the stock figure to one warehouse; parts with no stock there drop out.
@@ -334,7 +342,8 @@ async def list_products(search: Optional[str] = None, category_id: Optional[str]
             continue
         out.append({**_ser_product(p, qty, res, variants.get(p.id, 0), image=thumbs.get(p.id),
                                    has_image=p.id in thumbs),
-                    "extra_barcodes": extras.get(p.id, [])})   # ii144a: the list's search finds them
+                    "extra_barcodes": extras.get(p.id, []),   # ii144a: the list's search finds them
+                    "bins": in_bins.get(p.id, [])})           # where it sits, in the order it is drawn
     if total is None:
         # one warehouse's view drops the parts with nothing there, so its page is cut after that
         total = len(out)

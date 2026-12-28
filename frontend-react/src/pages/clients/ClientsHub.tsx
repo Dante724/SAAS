@@ -20,7 +20,7 @@ import { useDebounced, useServerPage } from "../../hooks/useServerPage";
 import { alertDialog, confirmDialog } from "../../lib/dialog";
 import TagFilterChip from "./TagFilterChip";
 import { Avatar } from "../orders/look";
-import { MoreMenu, btnDanger, btnGhost, btnPrimary } from "../invoices/billing";
+import { MoreMenu, btnGhost, btnPrimary } from "../invoices/billing";
 import MembershipsView from "../memberships/MembershipsView";
 import { hueText, tint } from "../../lib/tint";
 import ImportDrawer from "../../components/ImportDrawer";
@@ -275,11 +275,11 @@ export default function ClientsHub() {
           <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm p-3.5 flex flex-wrap items-center justify-between gap-3">
             {tab === "clients"
               ? <div className="flex items-center gap-2">
-                  {can("can_create_clients") && <button onClick={() => setNewClient(true)} className={`${btnPrimary} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />New contact</button>}
+                  {can("can_create_clients") && <button aria-label="New contact" onClick={() => setNewClient(true)} className={`${btnPrimary} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />Contact</button>}
                   {can("can_create_clients") && <button onClick={() => setImporting("clients")} className={`${btnGhost} bg-white`}><M n="upload" c="text-sm" />Import</button>}
                 </div>
               : tab === "suppliers" ? <div className="flex items-center gap-2">
-                  <button onClick={() => setNewSupplier(true)} className={`${btnPrimary} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />New supplier</button>
+                  <button aria-label="New supplier" onClick={() => setNewSupplier(true)} className={`${btnPrimary} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />Supplier</button>
                   {can("can_manage_inventory") && <button onClick={() => setImporting("suppliers")} className={`${btnGhost} bg-white`}><M n="upload" c="text-sm" />Import</button>}
                 </div>
               : <a href="/catalog?tab=plans" className={`${btnGhost} bg-white`}><M n="workspace_premium" c="text-sm" />Manage plans</a>}
@@ -326,16 +326,6 @@ export default function ClientsHub() {
             ...(canDelete && sel.size > 1 ? [{ label: "Merge", icon: "merge", onClick: bulkMerge }] : []),
             ...(canDelete ? [{ label: "Delete", icon: "delete", onClick: bulkDelete, danger: true }] : []),
           ]} />}
-          {tab === "clients" && sel.size > 0 && (
-            <div className="bg-primary/5 rounded-2xl border border-primary/30 shadow-clay-sm px-4 py-2.5 flex flex-wrap items-center gap-2 text-xs font-semibold">
-              <span className="text-primary mr-1">{sel.size} selected</span>
-              <button onClick={() => { setPrintIds(null); setPrintDlg(true); }} disabled={bulkBusy} className={btnGhost}><M n="print" c="text-sm" />Print</button>
-              {canExport && <button onClick={bulkExport} disabled={bulkBusy} className={btnGhost}><M n="download" c="text-sm" />Export</button>}
-              {canDelete && <button onClick={bulkMerge} disabled={bulkBusy || sel.size < 2} className={btnGhost}><M n="merge" c="text-sm" />Merge</button>}
-              {canDelete && <button onClick={bulkDelete} disabled={bulkBusy} className={btnDanger}><M n="delete" c="text-sm" />Delete</button>}
-              <button aria-label="Close" onClick={clearSel} className="ml-auto h-9 w-9 grid place-items-center rounded-xl hover:bg-slate-200/60 text-ink-tertiary"><M n="close" c="text-sm" /></button>
-            </div>
-          )}
 
           {tab === "clients" && (
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm overflow-hidden">
@@ -355,13 +345,19 @@ export default function ClientsHub() {
                 loading={!rows}
                 error={err && !rows ? <div className="px-4 py-3">{errNote}</div> : undefined}
                 onRowClick={(c) => setOpenClient(c.id)}
+                selection={{ count: sel.size, onClear: clearSel, label: "Selected contacts", actions: <>
+                  <button onClick={() => { setPrintIds(null); setPrintDlg(true); }} disabled={bulkBusy} className={buttonClass("secondary", "sm")}><M n="print" c="text-sm" />Print</button>
+                  {canExport && <button onClick={bulkExport} disabled={bulkBusy} className={buttonClass("secondary", "sm")}><M n="download" c="text-sm" />Export</button>}
+                  {canDelete && <button onClick={bulkMerge} disabled={bulkBusy || sel.size < 2} className={buttonClass("secondary", "sm")}><M n="merge" c="text-sm" />Merge</button>}
+                  {canDelete && <button onClick={bulkDelete} disabled={bulkBusy} className={buttonClass("danger", "sm")}><M n="delete" c="text-sm" />Delete</button>}
+                </> }}
                 onRowContextMenu={(c, e) => { if (sel.has(c.id) && !bulkBusy) rowMenu.openAt(e); }}
                 rowClassName={(c) => sel.has(c.id) ? "bg-primary/5" : ""}
                 emptyState={err ? undefined : <div className="py-10 px-4 text-center">
                   {tagId || dq ? <p className="text-ink-tertiary">{tagId ? "No contacts with this tag." : "No contacts found."}</p> : (
                     <div className="space-y-3">
                       <p className="text-ink-secondary">No contacts yet. Add one or import a CSV to start.</p>
-                      {can("can_create_clients") && <button onClick={() => setNewClient(true)} className={`${btnPrimary} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />New contact</button>}
+                      {can("can_create_clients") && <button aria-label="New contact" onClick={() => setNewClient(true)} className={`${btnPrimary} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />Contact</button>}
                     </div>
                   )}
                 </div>}
@@ -388,7 +384,7 @@ export default function ClientsHub() {
                 loading={!suppliers}
                 onRowClick={(s) => s.client_id ? setOpenClient(s.client_id) : setOpenSupplier(s)}
                 emptyState={<EmptyState icon={<M n="local_shipping" c="text-lg" />} title={q ? "No suppliers found." : "No suppliers yet."}
-                  action={q ? undefined : <button onClick={() => setNewSupplier(true)} className={`${btnPrimary} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />New supplier</button>} />}
+                  action={q ? undefined : <button aria-label="New supplier" onClick={() => setNewSupplier(true)} className={`${btnPrimary} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />Supplier</button>} />}
               />
               {suppliers && <TableCount total={sRows.length} noun="suppliers" />}
               {suppliers && sRows.length > 0 && <Pager total={sRows.length} page={Math.min(listPage, sPages)} pageSize={PAGE_SIZE} onPage={setListPage} noun="suppliers" />}
