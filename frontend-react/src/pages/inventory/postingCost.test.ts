@@ -5,7 +5,7 @@
 // booked free stock, and never showed that a blank row would be booked at the last cost.
 import { describe, it, expect } from "vitest";
 
-import { postingCost, bookedCost, costSource } from "./pasteMap";
+import { postingCost, bookedCost, costSource, initialChoice, needsChoice, isNewChoice } from "./pasteMap";
 
 describe("posting cost sent to the server", () => {
   it("a blank cost is sent as null (server uses the last known cost, or refuses)", () => {
@@ -68,5 +68,38 @@ describe("a role that can't see purchase prices (costs redacted from the respons
   });
   it("a blank row on a product with no last cost still needs a cost", () => {
     expect(costSource({ purchase_price: "", has_last_cost: false, chosen: "p1", part_id: "p1" })).toBe("needed");
+  });
+});
+
+// B-01 follow-up: a similar ("unsure") name must never be matched for the user. The review used to
+// preselect the first candidate, so a brand-new "QA Free thing" booked onto "QA Wire". These guard
+// both the stock-posting screen and the purchase-order import.
+describe("never guess the product for a similar name", () => {
+  it("a similar name starts with nothing chosen (must be picked)", () => {
+    expect(initialChoice("unsure", null)).toBe("");
+    expect(needsChoice({ match_status: "unsure", chosen: "" })).toBe(true);
+  });
+  it("picking a candidate clears the block and is not treated as new", () => {
+    expect(needsChoice({ match_status: "unsure", chosen: "cand-1" })).toBe(false);
+    expect(isNewChoice("cand-1")).toBe(false);
+  });
+  it("choosing '+ Create new' on an unsure row creates a product and does not block", () => {
+    expect(needsChoice({ match_status: "unsure", chosen: "__new__" })).toBe(false);
+    expect(isNewChoice("__new__")).toBe(true);
+  });
+  it("an exact match still chooses itself and says match (not new, not blocked)", () => {
+    expect(initialChoice("matched", "p7")).toBe("p7");
+    expect(needsChoice({ match_status: "matched", chosen: "p7" })).toBe(false);
+    expect(isNewChoice("p7")).toBe(false);
+  });
+  it("a genuinely new name is new; an unchosen name is NOT new (never auto-creates)", () => {
+    expect(initialChoice("new", null)).toBe("__new__");
+    expect(isNewChoice("__new__")).toBe(true);
+    expect(isNewChoice("")).toBe(false);          // unchosen ≠ new: must not create a product
+  });
+  it("a kept choice (back → edit → review on an unchanged row) survives the round trip", () => {
+    expect(initialChoice("unsure", null, "cand-2")).toBe("cand-2");
+    expect(initialChoice("unsure", null, "")).toBe("");        // kept 'unchosen' stays unchosen
+    expect(initialChoice("matched", "p1", "__new__")).toBe("__new__");   // kept 'create new' wins
   });
 });

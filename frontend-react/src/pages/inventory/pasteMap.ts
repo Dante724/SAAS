@@ -51,6 +51,27 @@ export const costSource = (r: CostRow): "typed" | "last_cost" | "needed" => {
   return chosenLast(r).has ? "last_cost" : "needed";
 };
 
+// ── B-01 follow-up: never guess the product for a similar ("unsure") name ────
+// The review used to preselect an unsure row's first candidate, so stock booked onto the wrong
+// product (a new "QA Free thing" landed on "QA Wire"). Now an unsure name starts with nothing
+// chosen and must be picked; only an exact match chooses itself, and a genuinely new name is new.
+// "" = nothing chosen yet (blocks posting; never creates a product). These are pure so both the
+// stock-posting screen and the purchase-order import share them with their tests.
+export type MatchStatus = "matched" | "unsure" | "new";
+// What a row is set to when the review first opens. A kept choice (an unchanged row re-reviewed
+// after Back → edit) wins, so the user's pick survives the round trip.
+export const initialChoice = (
+  status: MatchStatus, partId: string | null | undefined, keptChosen?: string,
+): string => keptChosen !== undefined ? keptChosen
+  : status === "matched" ? (partId || "")
+  : status === "unsure" ? ""
+  : "__new__";
+// A similar-name row with nothing chosen yet: it blocks the post and must never create a product.
+export const needsChoice = (r: { match_status: MatchStatus; chosen: string }): boolean =>
+  r.match_status === "unsure" && !r.chosen;
+// Only "__new__" creates a product. An unchosen row ("") is neither new nor matched.
+export const isNewChoice = (chosen: string): boolean => chosen === "__new__";
+
 export const FIELD_LABELS: Record<PasteField, string> = {
   code: "Code / SKU", mpn: "MPN", name: "Name", qty: "Qty", cost: "Cost", markup: "Markup %", type: "Product type", serials: "Serials", ignore: "Ignore",
 };
