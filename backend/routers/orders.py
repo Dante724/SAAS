@@ -125,6 +125,23 @@ class LineIn(BaseModel):
             raise ValueError("Prices, costs and discounts can't be negative")
         return v
 
+    # B-09: work share is a fraction of the line (0–1, i.e. 0–100%) and booked hours can't be
+    # negative. Pct only bounded them to ±99,999, so a technician's own token could send a 510×
+    # share and multiply their commission. Guard both the create and the patch paths.
+    @field_validator("work_share")
+    @classmethod
+    def _share_fraction(cls, v):
+        if v is not None and not (0 <= v <= 1):
+            raise ValueError("Work share must be between 0 and 100%")
+        return v
+
+    @field_validator("booked_hours")
+    @classmethod
+    def _hours_non_negative(cls, v):
+        if v is not None and v < 0:
+            raise ValueError("Booked hours can't be negative")
+        return v
+
     @field_validator("discount_type")
     @classmethod
     def _known_discount_type(cls, v):
@@ -136,6 +153,18 @@ class LineIn(BaseModel):
     def _pct_at_most_100(self):
         if (self.discount_type or "pct") == "pct" and (self.discount or 0) > 100:
             raise ValueError("A percentage discount can't exceed 100%")
+        return self
+
+    @model_validator(mode="after")
+    def _co_tech_shares_valid(self):
+        for c in (self.co_technicians or []):
+            if isinstance(c, dict) and c.get("share") is not None:
+                try:
+                    s = float(c["share"])
+                except (TypeError, ValueError):
+                    raise ValueError("Each co-technician share must be a number between 0 and 100%")
+                if not (0 <= s <= 1):
+                    raise ValueError("Each co-technician share must be between 0 and 100%")
         return self
 
     @model_validator(mode="after")
@@ -4448,6 +4477,15 @@ async def _archive_checks(db, current, order, do_refund):
     if _net > 0 and not do_refund:
         raise HTTPException(409, "This order has payments on it. Delete with refund, "
                                  "or void the payments first.")
+    # B-05: deleting a paid job gives the money back, so the actor must be allowed to refund — the
+    # same gate as the refund endpoint (take payments, or see finance). A "delete jobs" role with
+    # neither used to trigger an auto-refund it could never make by hand.
+    if _net > 0 and do_refund and not (
+            await has_perm(db, current, "can_make_client_payments")
+            or await has_perm(db, current, "can_view_finance")):
+        raise HTTPException(403, "This order has payments on it, and your role can't give money "
+                                 "back to customers. Ask someone who takes payments to delete it, "
+                                 "or have the payments voided first.")
     return _pays, _net
 
 
@@ -6491,6 +6529,21 @@ class LineUpdate(BaseModel):
             raise ValueError("Prices, costs and discounts can't be negative")
         return v
 
+    # B-09: same bounds as the create path — a share is a fraction (0–1) and hours can't be negative.
+    @field_validator("work_share")
+    @classmethod
+    def _share_fraction(cls, v):
+        if v is not None and not (0 <= v <= 1):
+            raise ValueError("Work share must be between 0 and 100%")
+        return v
+
+    @field_validator("booked_hours")
+    @classmethod
+    def _hours_non_negative(cls, v):
+        if v is not None and v < 0:
+            raise ValueError("Booked hours can't be negative")
+        return v
+
     @field_validator("discount_type")
     @classmethod
     def _known_discount_type(cls, v):
@@ -6502,6 +6555,18 @@ class LineUpdate(BaseModel):
     def _pct_at_most_100(self):
         if (self.discount_type or "pct") == "pct" and (self.discount or 0) > 100:
             raise ValueError("A percentage discount can't exceed 100%")
+        return self
+
+    @model_validator(mode="after")
+    def _co_tech_shares_valid(self):
+        for c in (self.co_technicians or []):
+            if isinstance(c, dict) and c.get("share") is not None:
+                try:
+                    s = float(c["share"])
+                except (TypeError, ValueError):
+                    raise ValueError("Each co-technician share must be a number between 0 and 100%")
+                if not (0 <= s <= 1):
+                    raise ValueError("Each co-technician share must be between 0 and 100%")
         return self
 
 @router.patch("/{order_id}/lines/{line_id}")

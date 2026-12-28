@@ -34,6 +34,12 @@ async def _hidden(db: AsyncSession, current: Employee) -> set:
     return {sens for sens, perm in cr.SENSITIVE.items() if not await has_perm(db, current, perm)}
 
 
+async def _scope(db: AsyncSession, current: Employee):
+    """The caller's record scope (own jobs/contacts), so a report shows only their own rows (B-06)."""
+    from backend.services.scoping import scope_for
+    return await scope_for(db, current)
+
+
 @router.get("/sources")
 async def sources(db: AsyncSession = Depends(get_db),
                   current: Employee = Depends(require_perm("can_view_reports"))):
@@ -65,7 +71,7 @@ async def run_adhoc(data: RunIn, db: AsyncSession = Depends(get_db),
                     current: Employee = Depends(require_perm("can_view_reports"))):
     try:
         return await cr.build_and_run(db, current.org_id, data.config, data.date_from, data.date_to, data.location_id,
-                                      hidden=await _hidden(db, current))
+                                      hidden=await _hidden(db, current), scope=await _scope(db, current))
     except ValueError as e:
         raise HTTPException(422, str(e))
 
@@ -118,7 +124,7 @@ async def run_saved(rid: str, date_from: Optional[str] = None, date_to: Optional
     r = await _owned(db, current.org_id, rid)
     try:
         out = await cr.build_and_run(db, current.org_id, r.config, date_from, date_to, location_id,
-                                     hidden=await _hidden(db, current))
+                                     hidden=await _hidden(db, current), scope=await _scope(db, current))
     except ValueError as e:
         raise HTTPException(422, str(e))
     out["title"] = r.name

@@ -43,6 +43,10 @@ async def test_client_balance_matches_ledger_under_concurrent_cash_advances(clie
     acc = (await client.post("/api/cash/accounts", json={"name": "Till", "payment_option": "cash"},
                              headers=tenant)).json()["id"]
     cid = await _new_client(client, tenant)
+    # payouts stop at the customer's credit (B-02), so there is some before the race starts
+    r = await client.post(f"/api/clients/{cid}/balance", json={"kind": "advance", "amount": 30, "account_id": acc},
+                          headers=_keyed(tenant))
+    assert r.status_code == 201, r.text
     rs = await asyncio.gather(*[
         client.post(f"/api/clients/{cid}/balance",
                     json={"kind": "advance" if i % 2 else "payout", "amount": 10, "account_id": acc},
@@ -50,8 +54,8 @@ async def test_client_balance_matches_ledger_under_concurrent_cash_advances(clie
         for i in range(6)])
     assert all(r.status_code == 201 for r in rs), [r.text for r in rs]
     b = (await client.get(f"/api/clients/{cid}/balance", headers=tenant)).json()
-    assert sum(e["amount"] for e in b["entries"]) == pytest.approx(0)
-    assert b["balance"] == pytest.approx(0)
+    assert sum(e["amount"] for e in b["entries"]) == pytest.approx(-30)
+    assert b["balance"] == pytest.approx(-30)
     till = next(a for a in (await client.get("/api/cash/accounts", headers=tenant)).json()["items"]
                 if a["id"] == acc)["balance"]
-    assert till == pytest.approx(0)
+    assert till == pytest.approx(30)
