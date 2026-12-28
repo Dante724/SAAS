@@ -92,4 +92,44 @@ describe("Scan to stock — cost for never-costed items", () => {
     fireEvent.keyDown(code, { key: "Enter" });
     await screen.findByText(/type a unit cost above/i);
   });
+
+  it("clears the cost after a successful scan so the next item isn't booked at it (#1)", async () => {
+    stub(() => reply({ part_name: "Widget", qty_available: 5 }));
+    await open();
+    fireEvent.change(screen.getByPlaceholderText("avg"), { target: { value: "12.5" } });
+    const code = screen.getByPlaceholderText("SKU / barcode");
+    fireEvent.change(code, { target: { value: "ABC" } });
+    fireEvent.keyDown(code, { key: "Enter" });
+    await screen.findByText(/Widget → 5 on hand/);
+    // the cost box is cleared back to blank after a success
+    expect((screen.getByPlaceholderText("avg") as HTMLInputElement).value).toBe("");
+    // a second scan with nothing typed must NOT inherit 12.5
+    fireEvent.change(code, { target: { value: "DEF" } });
+    fireEvent.keyDown(code, { key: "Enter" });
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[0].body.unit_cost).toBe(12.5);
+    expect(posts[1].body.code).toBe("DEF");
+    expect(posts[1].body).not.toHaveProperty("unit_cost");
+  });
+
+  it("keeps the code and cost after a refusal, so a second scan retries with them (#3)", async () => {
+    let n = 0;
+    stub(() => (++n === 1)
+      ? reply({ detail: "Enter a cost for \u201cWidget\u201d: it has no earlier cost to fall back on. For free stock, enter 0 on purpose." }, 422)
+      : reply({ part_name: "Widget", qty_available: 2 }));
+    await open();
+    fireEvent.change(screen.getByPlaceholderText("avg"), { target: { value: "9" } });
+    const code = screen.getByPlaceholderText("SKU / barcode");
+    fireEvent.change(code, { target: { value: "ABC" } });
+    fireEvent.keyDown(code, { key: "Enter" });
+    await screen.findByText(/type a unit cost above/i);     // refused
+    // code and cost stay put — no need to re-scan or re-type
+    expect((screen.getByPlaceholderText("SKU / barcode") as HTMLInputElement).value).toBe("ABC");
+    expect((screen.getByPlaceholderText("avg") as HTMLInputElement).value).toBe("9");
+    fireEvent.keyDown(code, { key: "Enter" });
+    await screen.findByText(/Widget → 2 on hand/);
+    expect(posts).toHaveLength(2);
+    expect(posts[1].body.code).toBe("ABC");
+    expect(posts[1].body.unit_cost).toBe(9);
+  });
 });

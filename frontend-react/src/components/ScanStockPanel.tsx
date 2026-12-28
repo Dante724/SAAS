@@ -49,10 +49,15 @@ export default function ScanStockPanel({ onClose, onPosted }: { onClose: () => v
         ...(sn ? { qty: 1, serials: [sn] } : { qty }) });
       setLog((l) => [{ code: c, ok: true, msg: `${r.part_name} → ${r.qty_available} on hand` }, ...l].slice(0, 40));
       onPosted?.();
+      // Success: clear the scan line AND the cost, so the next item doesn't inherit this one's cost
+      // (it would otherwise book the next product at this price, or free after a typed 0).
+      setCode(""); setSerial(""); setCost("");
     } catch (e: any) {
       setLog((l) => [{ code: c, ok: false, msg: friendly(e.message) || "No match" }, ...l].slice(0, 40));
+      // Refusal: keep the code, serial and cost so the person can set a cost and scan again without
+      // re-typing — e.g. a never-costed item refused until a unit cost is entered.
     }
-    setCode(""); setSerial(""); ref.current?.focus();
+    ref.current?.focus();
   }
 
   // Turn the backend's "no earlier cost to fall back on" refusal into words each role can act on.
@@ -74,7 +79,7 @@ export default function ScanStockPanel({ onClose, onPosted }: { onClose: () => v
             <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Location</label>
               <TeklySelect value={loc} onChange={(e) => setLoc(e.target.value)} className="glass-input rounded-xl px-3 py-2 text-xs w-full">{locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>
             <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Action</label>
-              <TeklySelect value={mode} onChange={(e) => setMode(e.target.value as any)} className="glass-input rounded-xl px-3 py-2 text-xs w-full">
+              <TeklySelect value={mode} onChange={(e) => { setMode(e.target.value as any); setCost(""); }} className="glass-input rounded-xl px-3 py-2 text-xs w-full">
                 <option value="receive">Receive</option><option value="writeoff">Write off</option><option value="adjust">Count / adjust</option></TeklySelect></div>
           </div>
           <div className="flex items-end gap-2">

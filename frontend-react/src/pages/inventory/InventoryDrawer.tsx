@@ -269,7 +269,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
     setAdjBusy(true);
     try {
       await api.post(`/inventory/parts/${id}/adjust`, { location_id: adjLoc, qty: Number(adjQty), movement_type: adjType, note: adjNote || null,
-        ...(seeCost && adjType !== "writeoff" && adjCost !== "" ? { unit_cost: Number(adjCost) } : {}),
+        ...(seeCost && !adjOut && adjCost !== "" ? { unit_cost: Number(adjCost) } : {}),
         ...(withSerials ? { serials: adjSerials } : {}), ...(adjTakes && adjPicked ? { bins: adjPicked.picks } : {}),
         ...(!adjOut && adjBin ? { bin_id: adjBin } : {}) });
       flash("Stock adjusted");
@@ -561,7 +561,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
                   <div className="space-y-1"><label className="block text-xs font-semibold text-ink-tertiary">Quantity</label><input type="number" value={adjQty} onChange={(e) => setAdjQty(e.target.value)} className="glass-input font-mono block w-full h-9 px-3 text-sm font-semibold text-ink-primary rounded-xl" placeholder="0" /></div>
                   <div className="space-y-1"><label className="block text-xs font-semibold text-ink-tertiary">Note</label><input value={adjNote} onChange={(e) => setAdjNote(e.target.value)} className="glass-input block w-full h-9 px-3 text-sm font-semibold text-ink-primary rounded-xl" placeholder="Reason (optional)" /></div>
                 </div>
-                {seeCost && adjType !== "writeoff" && (
+                {seeCost && !adjOut && (
                   <div className="grid grid-cols-2 gap-3">
                     <div className="space-y-1"><label className="block text-xs font-semibold text-ink-tertiary">Unit cost (optional)</label>
                       <input type="number" min={0} value={adjCost} onChange={(e) => setAdjCost(e.target.value === "" ? "" : Math.max(0, Number(e.target.value) || 0))} className="glass-input font-mono block w-full h-9 px-3 text-sm font-semibold text-ink-primary rounded-xl" placeholder="avg" title="Blank uses the product's average cost; 0 = free stock. Needed only for an item with no saved cost yet." /></div>
