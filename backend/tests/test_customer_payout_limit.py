@@ -46,10 +46,12 @@ async def test_payout_stops_at_the_customers_credit(client, tenant, db):
     assert (await _move(client, tenant, cid, "payout", 1, till)).status_code == 400
 
 
-async def test_payout_limit_holds_without_a_cashbox(client, tenant):
-    cid = await _client(client, tenant)
-    assert (await _move(client, tenant, cid, "payout", 99999)).status_code == 400
-    assert await _owed(client, tenant, cid) == 0.0
+async def test_a_payout_names_the_cashbox_it_comes_out_of(client, tenant):
+    till = await _acct(client, tenant, "Till")
+    cid = await _credit(client, tenant, till, 50)
+    r = await _move(client, tenant, cid, "payout", 50)
+    assert r.status_code == 400 and "cashbox" in r.json()["detail"], r.text
+    assert await _owed(client, tenant, cid) == -50.0
 
 
 async def test_deposit_held_for_an_open_job_is_not_paid_out(client, tenant, db):
@@ -135,12 +137,11 @@ async def _float(client, h):
 
 
 @pytest.mark.parametrize("kind,amount", [("advance", 50), ("adjustment", -50)])
-@pytest.mark.parametrize("with_till", [True, False])
-async def test_credit_added_by_hand_is_not_paid_out(client, tenant, db, kind, amount, with_till):
+async def test_credit_added_by_hand_is_not_paid_out(client, tenant, db, kind, amount):
     till = await _float(client, tenant)
     cid = await _client(client, tenant)
     assert (await _move(client, tenant, cid, kind, amount)).status_code == 201
-    r = await _move(client, tenant, cid, "payout", 50, till if with_till else None)
+    r = await _move(client, tenant, cid, "payout", 50, till)
     assert r.status_code == 400 and "spent in the shop" in r.json()["detail"], r.text
     assert await _balance(db, till) == 500.0 and await _owed(client, tenant, cid) == -50.0
 
@@ -267,3 +268,147 @@ async def test_payouts_at_once_never_reach_hand_added_credit(client, tenant, db)
     rs = await asyncio.gather(*[_move(client, tenant, cid, "payout", 10, till) for _ in range(6)])
     assert sorted(r.status_code for r in rs) == [201] * 3 + [400] * 3, [r.text for r in rs]
     assert await _balance(db, till) == 500.0 and await _owed(client, tenant, cid) == -30.0
+
+
+# ── Found by the rules check against Orderry, 28 Dec 2026 ────────────────────────────────────────
+async def _pay_cash(client, h, oid, till, amount):
+    r = await client.post(f"/api/cash/orders/{oid}/pay", json={"method": "cash", "account_id": till, "amount": amount},
+                          headers=_key(h))
+    assert r.status_code == 200, r.text
+
+
+async def _set(client, h, oid, status):
+    r = await client.patch(f"/api/orders/{oid}/status", json={"status": status}, headers=h)
+    assert r.status_code == 200, r.text
+
+
+async def test_a_corrected_mistake_gives_the_customers_own_money_back(client, tenant):
+    till = await _float(client, tenant)
+    cid = await _credit(client, tenant, till, 100)
+    await _move(client, tenant, cid, "adjustment", 40)
+    await _move(client, tenant, cid, "adjustment", -40)
+    await _most(client, tenant, cid, till, 100)
+
+
+@pytest.mark.parametrize("close_first", [True, False])
+async def test_paying_and_closing_in_either_order_gives_the_same_answer(client, tenant, close_first):
+    till = await _float(client, tenant)
+    cid = await _client(client, tenant)
+    await _move(client, tenant, cid, "advance", 100)
+    oid = await _job(client, tenant, cid, price=100)
+    if close_first:
+        await _set(client, tenant, oid, "done")
+    await _pay_cash(client, tenant, oid, till, 100)
+    if not close_first:
+        await _set(client, tenant, oid, "done")
+    assert await _owed(client, tenant, cid) == -100.0
+    await _most(client, tenant, cid, till, 0)
+
+
+@pytest.mark.parametrize("kind", ["cash", "cashless", "card"])
+async def test_a_job_paid_with_hand_added_credit_is_not_refunded_in_money(client, tenant, db, kind):
+    till = await _float(client, tenant)
+    acc = till if kind == "cash" else await _acct(client, tenant, "Other", kind)
+    cid = await _client(client, tenant)
+    await _move(client, tenant, cid, "advance", 60)
+    oid = await _job(client, tenant, cid, price=100)
+    await _pay_from_credit(client, tenant, oid, 60)
+    await _pay_cash(client, tenant, oid, till, 40)
+    async def refund(amount):
+        return await client.post("/api/returns/refunds", json={"order_id": oid, "account_id": acc, "amount": amount},
+                                 headers=_key(tenant))
+    r = await refund(41)
+    assert r.status_code == 400 and "credit note" in r.json()["detail"], r.text
+    r = await refund(40)
+    assert r.status_code == 201, r.text
+    assert (await refund(1)).status_code == 400
+
+
+async def test_the_customers_own_credit_can_still_be_refunded_to_the_bank(client, tenant):
+    till = await _float(client, tenant)
+    bank = await _acct(client, tenant, "Bank", "cashless")
+    cid = await _credit(client, tenant, till, 50)
+    oid = await _job(client, tenant, cid, price=50)
+    await _pay_from_credit(client, tenant, oid, 50)
+    r = await client.post("/api/returns/refunds", json={"order_id": oid, "account_id": bank, "amount": 50},
+                          headers=_key(tenant))
+    assert r.status_code == 201, r.text
+
+
+async def _note(client, h, amount, **on):
+    r = await client.post("/api/finance/credit-notes", json={**on, "lines": [{"description": "Goodwill", "qty": 1,
+                                                                     "unit_price": amount}]}, headers=h)
+    assert r.status_code in (200, 201), r.text
+    nid = r.json()["id"]
+    r = await client.post(f"/api/finance/credit-notes/{nid}/issue", headers=h)
+    assert r.status_code == 200, r.text
+
+
+async def test_a_credit_note_on_its_own_is_credit_and_not_cash(client, tenant):
+    till = await _float(client, tenant)
+    cid = await _credit(client, tenant, till, 20)
+    await _note(client, tenant, 100, client_id=cid)
+    assert await _owed(client, tenant, cid) == -120.0
+    await _most(client, tenant, cid, till, 20)
+
+
+@pytest.mark.parametrize("by_hand", [True, False])
+async def test_a_credit_note_pays_out_only_what_was_paid_with_money(client, tenant, by_hand):
+    till = await _float(client, tenant)
+    cid = await _client(client, tenant)
+    await _move(client, tenant, cid, "advance", 100, None if by_hand else till)
+    oid = await _job(client, tenant, cid, price=100)
+    await _pay_from_credit(client, tenant, oid, 100)
+    await _set(client, tenant, oid, "done")
+    r = await client.post("/api/finance/invoices", json={"order_id": oid}, headers=tenant)
+    assert r.status_code in (200, 201), r.text
+    await _note(client, tenant, 100, invoice_id=r.json()["id"])
+    assert await _owed(client, tenant, cid) == -100.0
+    await _most(client, tenant, cid, till, 0 if by_hand else 100)
+
+
+async def _supplier_debt(db, cid, amount):
+    from sqlalchemy import select
+
+    from backend.models import Client
+    from backend.services.ledger import post_contact_ledger
+    org = (await db.execute(select(Client.org_id).where(Client.id == cid))).scalar_one()
+    await post_contact_ledger(db, org, cid, "posting", -amount, ref_type="posting", ref_id="p1")
+    await db.commit()
+
+
+async def test_what_we_owe_a_supplier_is_not_customer_credit(client, tenant, db):
+    till = await _float(client, tenant)
+    cid = await _client(client, tenant)
+    await _supplier_debt(db, cid, 500)
+    oid = await _job(client, tenant, cid, price=100)
+    r = await client.post(f"/api/cash/orders/{oid}/pay", json={"method": "balance", "amount": 100}, headers=_key(tenant))
+    assert r.status_code == 400, r.text
+    await _most(client, tenant, cid, till, 0)
+    assert (await _move(client, tenant, cid, "advance", 30, till)).status_code == 201    # their own money still works
+    await _pay_from_credit(client, tenant, oid, 10)
+    await _most(client, tenant, cid, till, 20)
+
+
+async def _overpaid(client, h, till):
+    """100 taken on a job that came to 60; the other 40 then paid a second job."""
+    cid = await _client(client, h)
+    a, b = await _job(client, h, cid, price=60), await _job(client, h, cid, price=40)
+    r = await client.post(f"/api/cash/orders/{a}/prepay", json={"account_id": till, "amount": 100}, headers=_key(h))
+    assert r.status_code in (200, 201), r.text
+    await _set(client, h, a, "done")
+    return cid, a, b
+
+
+@pytest.mark.parametrize("spent", [True, False])
+async def test_an_overpayment_that_paid_another_job_is_not_given_back_again(client, tenant, db, spent):
+    till = await _float(client, tenant)
+    cid, a, b = await _overpaid(client, tenant, till)
+    if spent:
+        await _pay_from_credit(client, tenant, b, 40)
+    r = await client.post(f"/api/cash/orders/{a}/refund", json={"account_id": till, "amount": 40}, headers=_key(tenant))
+    assert r.status_code == (400 if spent else 201), r.text
+    r = await client.post(f"/api/orders/{a}/archive", json={"reason": "x", "refund": True}, headers=tenant)
+    assert r.status_code == 200, r.text
+    assert await _balance(db, till) == (540.0 if spent else 500.0)
+    assert await _owed(client, tenant, cid) == 0.0

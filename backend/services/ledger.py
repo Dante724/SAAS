@@ -191,7 +191,18 @@ async def _held_rows(db: AsyncSession, org_id: str, client_id: str, order_id: Op
         conds = conds | ((ClientLedgerEntry.ref_type == "order") & (ClientLedgerEntry.ref_id == order_id))
     total = float((await db.execute(select(func.coalesce(func.sum(ClientLedgerEntry.amount), 0)).where(
         ClientLedgerEntry.client_id == client_id, conds))).scalar() or 0)
-    return total + await _held_credit_notes(db, org_id, client_id, order_id, open_jobs)
+    return total + await _held_credit_notes(db, org_id, client_id, order_id, open_jobs) \
+        + await _owed_as_supplier(db, org_id, client_id)
+
+
+async def _owed_as_supplier(db: AsyncSession, org_id: str, client_id: str) -> float:
+    """What the shop owes this contact for goods they supplied (negative), which is in the same
+    ledger. It is paid from Suppliers: read as customer credit, it paid their repair bill and was
+    then paid to them again."""
+    from backend.services.reconcile import SUPPLIER_LEDGER_REFS
+    return min(0.0, float((await db.execute(select(func.coalesce(func.sum(ClientLedgerEntry.amount), 0)).where(
+        ClientLedgerEntry.org_id == org_id, ClientLedgerEntry.client_id == client_id,
+        ClientLedgerEntry.ref_type.in_(SUPPLIER_LEDGER_REFS)))).scalar() or 0))
 
 
 async def _held_credit_notes(db: AsyncSession, org_id: str, client_id: str, order_id: Optional[str],
@@ -251,9 +262,6 @@ async def available_credit(db: AsyncSession, org_id: str, client_id: Optional[st
 # How a movement made by hand on the Balance tab is marked: with the cashbox its money went through,
 # or as credit no money came in for. Older rows carry neither (see `_was_paid_in`).
 CASHBOX, NO_CASH = "cashbox", "no_cash"
-# A later row of these kinds undoes or tops up an earlier one with the same ref_id.
-_ONE_MOVEMENT = {"order": "order", "invoice": "invoice", "credit_note": "credit_note",
-                 "refund": "refund", "refund_void": "refund"}
 
 
 async def _was_paid_in(db: AsyncSession, org_id: str, rows) -> set[str]:
@@ -281,47 +289,156 @@ async def _was_paid_in(db: AsyncSession, org_id: str, rows) -> set[str]:
     return paid
 
 
-async def unfunded_credit(db: AsyncSession, org_id: str, client_id: str) -> float:
-    """The customer's remaining credit that was added by hand with no money received (owner rule,
-    28 Dec 2026): it can be spent in the shop, but not paid out as cash.
+class _Groups:
+    """Which documents settle each other: a job with its payments and refunds, and every job and
+    invoice billed together. Read apart, a payment written after its job's charge looked like new
+    money, and hand-added credit of the same amount came out as cash."""
 
-    Reads the ledger in time order. Credit added by hand counts in; a "pay from balance" uses it up
-    before the customer's own money, a positive adjustment takes it back, and it can never be more
-    than the credit standing at that moment. Rows that undo each other (a job closed then reopened
-    or archived, a canceled credit note) are read as their net, so undoing a job brings the
-    hand-added credit back as hand-added, not as cash."""
-    from backend.models import Payment
-    rows = (await db.execute(select(
+    def __init__(self):
+        self.up: dict = {}
+
+    def root(self, k):
+        while self.up.get(k, k) != k:
+            k = self.up[k]
+        return k
+
+    def join(self, a, b):
+        self.up[self.root(a)] = self.root(b)
+
+
+def _bill(order_id, invoice_id):
+    return ("order", order_id) if order_id else ("invoice", invoice_id) if invoice_id else None
+
+
+async def hand_credit(db: AsyncSession, org_id: str, client_id: str) -> tuple[float, dict[str, float]]:
+    """The customer's credit that no money came in for (owner rule, 28 Dec 2026): it can be spent in
+    the shop, never handed out. Returns (what is left of it, {job id: how much of it paid that job}).
+
+    It comes from credit added by hand and from credit notes beyond the money taken on what they
+    credit. The ledger is read in time order, each job as the net of its own rows, so closing,
+    paying and undoing in any order give the same answer. "Pay from balance" uses hand-added
+    credit before the customer's own money. What the shop owes the contact as a supplier is left out."""
+    from backend.models import CreditNote, Invoice, InvoiceOrder, Payment, Refund
+    from backend.services.reconcile import SUPPLIER_LEDGER_REFS
+    rows = [r for r in (await db.execute(select(
         ClientLedgerEntry.id, ClientLedgerEntry.entry_type, ClientLedgerEntry.amount, ClientLedgerEntry.ref_type,
         ClientLedgerEntry.ref_id, ClientLedgerEntry.created_at).where(
         ClientLedgerEntry.org_id == org_id, ClientLedgerEntry.client_id == client_id)
         .order_by(ClientLedgerEntry.created_at, ClientLedgerEntry.id))).all()
+        if r.ref_type not in SUPPLIER_LEDGER_REFS]
+
+    def ids(*kinds):
+        return [r.ref_id for r in rows if r.ref_type in kinds and r.ref_id]
+
+    pays = {p.id: p for p in (await db.execute(select(
+        Payment.id, Payment.order_id, Payment.invoice_id, Payment.kind, Payment.method, Payment.amount,
+        Payment.paid_at, Payment.voided_at).where(
+        (Payment.client_id == client_id) | Payment.id.in_(ids("payment", "invoice_payment")))
+        .execution_options(include_voided=True))).all()}
+    refund_job = dict((await db.execute(select(Refund.id, Refund.order_id).where(
+        Refund.id.in_(ids("refund", "refund_void"))))).all())
+    note_inv = dict((await db.execute(select(CreditNote.id, CreditNote.invoice_id).where(
+        CreditNote.id.in_(ids("credit_note"))))).all())
+    jobs = {r.ref_id for r in rows if r.ref_type == "order"} | {p.order_id for p in pays.values() if p.order_id}
+    invs = {p.invoice_id for p in pays.values() if p.invoice_id} | {i for i in note_inv.values() if i}
+    groups = _Groups()
+    for q in (select(Invoice.id, Invoice.order_id).where(
+                  Invoice.org_id == org_id, Invoice.order_id.isnot(None), Invoice.order_id.in_(jobs) | Invoice.id.in_(invs)),
+              select(InvoiceOrder.invoice_id, InvoiceOrder.order_id).where(
+                  InvoiceOrder.order_id.in_(jobs) | InvoiceOrder.invoice_id.in_(invs))):
+        for iid, oid in (await db.execute(q)).all():
+            groups.join(("order", oid), ("invoice", iid))
+
+    def key(r):
+        if r.ref_type in ("order", "invoice"):
+            k = (r.ref_type, r.ref_id)
+        elif r.ref_type in ("payment", "invoice_payment") and r.ref_id in pays:
+            k = _bill(pays[r.ref_id].order_id, pays[r.ref_id].invoice_id)
+        else:
+            k = _bill(refund_job.get(r.ref_id), None) if r.ref_type in ("refund", "refund_void") else None
+        return groups.root(k) if k else None
+
     paid_in = await _was_paid_in(db, org_id, rows)
-
-    moves: dict = {}                                   # key -> [when, net amount, is it hand-made]
+    bills: dict = {}                                   # group -> [last change, net of all its rows, charged]
+    notes: dict = {}
+    events: list = []                                  # (when, kind, amount, what)
     for r in rows:
-        kind = _ONE_MOVEMENT.get(r.ref_type or "")
-        by_hand = r.entry_type in ("advance", "adjustment") and r.ref_type in (None, NO_CASH) and r.id not in paid_in
-        m = moves.setdefault((kind, r.ref_id) if kind and r.ref_id else r.id, [r.created_at, q2(0), by_hand])
-        m[1] = q2(m[1] + r.amount)
+        k = key(r)
+        if k:
+            _, net, charged = bills.get(k, (None, q2(0), q2(0)))
+            bills[k] = (r.created_at, q2(net + r.amount), q2(charged + (r.amount if r.ref_type in ("order", "invoice") else 0)))
+        elif r.ref_type == "credit_note":
+            notes[r.ref_id] = [notes.get(r.ref_id, [r.created_at])[0], q2(notes.get(r.ref_id, [0, 0])[1] + r.amount)]
+        elif r.entry_type in ("advance", "adjustment") and r.ref_type in (None, NO_CASH) and r.id not in paid_in:
+            events.append((r.created_at, "hand", r.amount, None))
+        else:
+            events.append((r.created_at, "money", r.amount, None))
+    events += [(when, "note", amt, note_inv.get(n)) for n, (when, amt) in notes.items()]
 
-    # what each job or invoice still keeps of the credit it was paid with
+    # A job or invoice paid from the balance: the payments that still count are what it is charged
+    # at most (a deleted job keeps its payment rows, but its credit went back).
     spent: dict = {}
-    for p in (await db.execute(select(Payment.order_id, Payment.invoice_id, Payment.kind, Payment.amount).where(
-            Payment.client_id == client_id, Payment.method == "balance"))).all():
-        key = ("order", p.order_id) if p.order_id else ("invoice", p.invoice_id)
-        amt = abs(q2(p.amount or 0))
-        spent[key] = spent.get(key, q2(0)) + (-amt if p.kind == "refund" else amt)
+    money: dict = {}                                   # group -> money taken on it, not from the balance
+    for p in sorted((p for p in pays.values() if p.voided_at is None), key=lambda p: (p.paid_at, p.id)):
+        k, amt = _bill(p.order_id, p.invoice_id), abs(q2(p.amount or 0)) * (-1 if p.kind == "refund" else 1)
+        if k and p.method == "balance":
+            spent.setdefault(groups.root(k), []).append([p.paid_at, amt, p.order_id])
+        elif k and p.method != "gift_card":
+            money[groups.root(k)] = q2(money.get(groups.root(k), 0) + amt)
+    for k, (when, net, charged) in bills.items():
+        room = max(q2(0), min(charged, q2(sum(s[1] for s in spent.get(k, [])))))
+        for at, amt, oid in spent.get(k, []):
+            take = min(room, max(q2(0), amt))
+            room = q2(room - take)
+            net = q2(net - take)
+            events.append((at, "spend", take, (k, oid)))
+        events.append((when, "money", net, None))
 
-    balance = left = q2(0)
-    for key, (_, amount, by_hand) in sorted(moves.items(), key=lambda kv: kv[1][0]):
-        balance += amount
-        if by_hand:
-            left = max(q2(0), left - amount)           # credit is negative, a correction positive
-        elif key in spent:
-            left = max(q2(0), left - max(q2(0), min(spent[key], amount)))
+    balance = left = taken = q2(0)                     # taken: own money a hand-made charge took back
+    used: dict = {}
+    for _, kind, amount, what in sorted(events, key=lambda e: e[0]):
+        before, balance = max(q2(0), -balance), q2(balance + amount)
+        more = q2(max(q2(0), -balance) - before)       # credit gained (or, below 0, used)
+        if kind == "hand" and more > 0:                # puts back what an earlier correction took first
+            back = min(taken, more)
+            taken, left = q2(taken - back), q2(left + more - back)
+        elif kind == "hand":
+            gone = min(left, -more)
+            left, taken = q2(left - gone), q2(taken - more - gone)
+        elif kind == "note" and more > 0:
+            k = groups.root(("invoice", what)) if what else None
+            real = min(more, max(q2(0), money.get(k, q2(0)))) if k else q2(0)
+            if k:
+                money[k] = q2(money.get(k, 0) - real)
+            left = q2(left + more - real)
+        elif kind == "spend":
+            k, oid = what
+            hand = min(left, amount)
+            left = q2(left - hand)
+            money[k] = q2(money.get(k, 0) + amount - hand)     # the customer's own money, by way of credit
+            if oid:
+                used[oid] = q2(used.get(oid, 0) + hand)
         left = min(left, max(q2(0), -balance))
-    return float(q2(left))
+    return float(q2(left)), {k: float(v) for k, v in used.items() if v > 0}
+
+
+async def overpayment_spent(db: AsyncSession, order) -> float:
+    """How much of a closed job's overpayment is gone: it became the customer's credit and paid
+    something else ("pay from balance"), so refunding or deleting the job can't pay it back again."""
+    from backend.models import Order, Payment
+    from backend.services.order_money import credited, net_paid
+    if not order.client_id or (await db.execute(
+            _open_jobs(order.org_id, order.client_id).where(Order.id == order.id))).first():
+        return 0.0
+    worth = float(order.total or 0) - float(getattr(order, "written_off", 0) or 0)
+    over = q2(await net_paid(db, order.id) - await credited(db, order.id) - max(0.0, worth))
+    if over <= 0:
+        return 0.0
+    elsewhere = float((await db.execute(select(func.coalesce(func.sum(func.abs(Payment.amount)), 0)).where(
+        Payment.client_id == order.client_id, Payment.method == "balance", Payment.kind != "refund",
+        func.coalesce(Payment.order_id, "") != order.id))).scalar() or 0)
+    free = await available_credit(db, order.org_id, order.client_id)
+    return q2(max(0.0, min(elsewhere, float(over) - float(free))))
 
 
 async def charge_jobless_invoice_money(db: AsyncSession, org_id: str, inv, payments,

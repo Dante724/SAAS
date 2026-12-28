@@ -1462,31 +1462,31 @@ async def _assert_payout(db: AsyncSession, current: Employee, client: Client, am
     from backend.routers.cash import assert_account_action
     from backend.services import refunds, scoping
     from backend.services.auth import has_perm
-    from backend.services.ledger import available_credit, unfunded_credit
+    from backend.services.ledger import available_credit, hand_credit
     from backend.services.money import add_to_column
-    acc = None
-    if account_id:
-        acc = (await db.execute(select(Account).where(
-            Account.id == account_id, Account.org_id == current.org_id))).scalar_one_or_none()
-        if acc is None:
-            raise HTTPException(404, "Cashbox not found")
-        scoping.assert_account_allowed(db, acc.id)
-        assert_account_action(acc, "expense")
-        await refunds.assert_refund_right(db, current, acc)
-        await refunds.require_drawer(db, current.org_id, acc, None)
-        await add_to_column(db, acc, "balance", 0)
+    if not account_id:
+        raise HTTPException(400, "Pick the cashbox the money comes out of.")
+    acc = (await db.execute(select(Account).where(
+        Account.id == account_id, Account.org_id == current.org_id))).scalar_one_or_none()
+    if acc is None:
+        raise HTTPException(404, "Cashbox not found")
+    scoping.assert_account_allowed(db, acc.id)
+    assert_account_action(acc, "expense")
+    await refunds.assert_refund_right(db, current, acc)
+    await refunds.require_drawer(db, current.org_id, acc, None)
+    await add_to_column(db, acc, "balance", 0)
     # Adding 0 takes the row lock (Account, then Client), so payouts at once are checked in turn.
     await add_to_column(db, client, "balance", 0)
     credit = await available_credit(db, current.org_id, client.id)
     if amount > credit + 0.005:
         raise HTTPException(400, f"This customer has {group_amount(credit)} of credit to pay out. "
                                  "Deposits on open jobs are refunded from the job.")
-    can_go = q2(max(0.0, credit - await unfunded_credit(db, current.org_id, client.id)))
+    can_go = q2(max(0.0, credit - (await hand_credit(db, current.org_id, client.id))[0]))
     if amount > can_go + 0.005:
         raise HTTPException(400, f"Only {group_amount(can_go)} of this customer's {group_amount(credit)} credit "
                                  "can be paid out. The rest was added without money coming in, so it can only "
                                  "be spent in the shop.")
-    if acc is not None and q2(float(acc.balance or 0) - amount) < 0 \
+    if q2(float(acc.balance or 0) - amount) < 0 \
             and not await has_perm(db, current, "can_manage_accounts"):
         raise HTTPException(409, f"“{acc.name}” holds only {group_amount(float(acc.balance or 0))}; "
                                  f"paying {group_amount(amount)} would take it below zero. "

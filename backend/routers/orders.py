@@ -4474,6 +4474,9 @@ async def _archive_checks(db, current, order, do_refund):
         Payment.order_id == order.id, Payment.kind == "refund",
         func.coalesce(Payment.method, "") != "gift_card"))).scalar() or 0.0
     _net = q2(sum(p.amount for p in _pays) - abs(_refunded_already))
+    if _net > 0:       # an overpayment that already paid something else isn't given back again
+        from backend.services.ledger import overpayment_spent
+        _net = q2(max(0.0, _net - await overpayment_spent(db, order)))
     if _net > 0 and not do_refund:
         raise HTTPException(409, "This order has payments on it. Delete with refund, "
                                  "or void the payments first.")
