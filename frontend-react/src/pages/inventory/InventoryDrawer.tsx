@@ -166,6 +166,9 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
   const binsOn = useBinsEnabled();
   const adjBins = useLocationBins(adjLoc, binsOn && adjOpen);
   const [adjBin, setAdjBin] = useState("");                     // stock coming in: "" = the default bin
+  // B-01 hole: an item with no saved cost needs one to be received/corrected up. Price-visible staff
+  // get an optional box (blank = average, 0 = free); others get a message they can act on.
+  const [adjCost, setAdjCost] = useState<number | "">("");
   const [adjReload, setAdjReload] = useState(0);      // look at the shelves again after a refusal
   const [adjPicked, setAdjPicked] = useState<PickedLine>();     // stock going out: the bins it leaves
   const flash = (m: string) => { setToast(m); setTimeout(() => setToast(null), 2000); };
@@ -266,12 +269,19 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
     setAdjBusy(true);
     try {
       await api.post(`/inventory/parts/${id}/adjust`, { location_id: adjLoc, qty: Number(adjQty), movement_type: adjType, note: adjNote || null,
+        ...(seeCost && adjType !== "writeoff" && adjCost !== "" ? { unit_cost: Number(adjCost) } : {}),
         ...(withSerials ? { serials: adjSerials } : {}), ...(adjTakes && adjPicked ? { bins: adjPicked.picks } : {}),
         ...(!adjOut && adjBin ? { bin_id: adjBin } : {}) });
       flash("Stock adjusted");
-      setAdjOpen(false); setAdjQty(""); setAdjNote(""); setAdjSerials([]); setAdjBin(""); setAdjPicked(undefined);
+      setAdjOpen(false); setAdjQty(""); setAdjNote(""); setAdjSerials([]); setAdjBin(""); setAdjCost(""); setAdjPicked(undefined);
       setStock(null); setMoves(null); setBatches(null);   // refetch affected tabs
-    } catch (e: any) { flash(e.message || "Couldn't adjust the stock"); if (binsChanged(e)) setAdjReload((n) => n + 1); } finally { setAdjBusy(false); }
+    } catch (e: any) {
+      const m = e.message || "";
+      flash(/no earlier cost/i.test(m)
+        ? (seeCost ? "No saved cost yet — enter a unit cost (0 for free stock)." : "No price set for this item yet, so it can't be received. Ask someone who can set prices to add one first.")
+        : (m || "Couldn't adjust the stock"));
+      if (binsChanged(e)) setAdjReload((n) => n + 1);
+    } finally { setAdjBusy(false); }
   }
 
   const set = (k: string, v: any) => setP((s: any) => ({ ...s, [k]: v }));
@@ -551,6 +561,12 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
                   <div className="space-y-1"><label className="block text-xs font-semibold text-ink-tertiary">Quantity</label><input type="number" value={adjQty} onChange={(e) => setAdjQty(e.target.value)} className="glass-input font-mono block w-full h-9 px-3 text-sm font-semibold text-ink-primary rounded-xl" placeholder="0" /></div>
                   <div className="space-y-1"><label className="block text-xs font-semibold text-ink-tertiary">Note</label><input value={adjNote} onChange={(e) => setAdjNote(e.target.value)} className="glass-input block w-full h-9 px-3 text-sm font-semibold text-ink-primary rounded-xl" placeholder="Reason (optional)" /></div>
                 </div>
+                {seeCost && adjType !== "writeoff" && (
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1"><label className="block text-xs font-semibold text-ink-tertiary">Unit cost (optional)</label>
+                      <input type="number" min={0} value={adjCost} onChange={(e) => setAdjCost(e.target.value === "" ? "" : Math.max(0, Number(e.target.value) || 0))} className="glass-input font-mono block w-full h-9 px-3 text-sm font-semibold text-ink-primary rounded-xl" placeholder="avg" title="Blank uses the product's average cost; 0 = free stock. Needed only for an item with no saved cost yet." /></div>
+                  </div>
+                )}
                 {!adjOut && adjBins.length > 0 && (
                   <div className="space-y-1"><label htmlFor="adjust-into-bin" className="block text-xs font-semibold text-ink-tertiary">Into bin</label>
                     <BinSelect id="adjust-into-bin" aria-label="Into bin" bins={adjBins} value={adjBin} onChange={setAdjBin} /></div>

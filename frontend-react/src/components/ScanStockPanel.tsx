@@ -5,6 +5,7 @@ import Dialog from "./Dialog";
 import { api } from "../api/client";
 import ScanButton from "./ScanButton";
 import { loadFailed } from "../lib/notice";
+import { useMe } from "../context/Me";
 
 /**
  * Phase 2 — hands-free stock posting. Pick a location + movement type once, then
@@ -23,6 +24,12 @@ export default function ScanStockPanel({ onClose, onPosted }: { onClose: () => v
   const [serial, setSerial] = useState("");    // QA F2: a serialized item coming in names its IMEI / serial
   const [log, setLog] = useState<Row[]>([]);
   const ref = useRef<HTMLInputElement | null>(null);
+  const { can } = useMe();
+  // B-01 hole: an item with no saved cost can't be received without a cost. Staff who may see prices
+  // get an optional box (blank = average, 0 = free); staff who can't see prices get no box, and a
+  // message they can act on instead of the raw "enter a cost" refusal they can't satisfy.
+  const canCost = can("can_view_purchase_price");
+  const [cost, setCost] = useState<number | "">("");
 
   useEffect(() => {
     api.get<any>("/staff/locations").then((r) => {
@@ -38,13 +45,24 @@ export default function ScanStockPanel({ onClose, onPosted }: { onClose: () => v
     try {
       const sn = serial.trim();
       const r = await api.post<any>("/inventory/scan-adjust", { code: c, location_id: loc, movement_type: mode,
+        ...(canCost && cost !== "" ? { unit_cost: Number(cost) } : {}),
         ...(sn ? { qty: 1, serials: [sn] } : { qty }) });
       setLog((l) => [{ code: c, ok: true, msg: `${r.part_name} → ${r.qty_available} on hand` }, ...l].slice(0, 40));
       onPosted?.();
     } catch (e: any) {
-      setLog((l) => [{ code: c, ok: false, msg: e.message || "No match" }, ...l].slice(0, 40));
+      setLog((l) => [{ code: c, ok: false, msg: friendly(e.message) || "No match" }, ...l].slice(0, 40));
     }
     setCode(""); setSerial(""); ref.current?.focus();
+  }
+
+  // Turn the backend's "no earlier cost to fall back on" refusal into words each role can act on.
+  function friendly(msg?: string) {
+    if (msg && /no earlier cost/i.test(msg)) {
+      return canCost
+        ? "No saved cost yet — type a unit cost above (0 for free stock), then scan again."
+        : "No price set for this item yet, so it can't be received here. Ask someone who can set prices to add one first.";
+    }
+    return msg;
   }
 
   const verb = { receive: "Receive", writeoff: "Write off", adjust: "Count / adjust" }[mode];
@@ -66,6 +84,10 @@ export default function ScanStockPanel({ onClose, onPosted }: { onClose: () => v
               <input ref={ref} value={code} onChange={(e) => setCode(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") post(); }} placeholder="SKU / barcode" className="glass-input rounded-xl px-3 py-2 text-xs w-full font-mono" /></div>
             <ScanButton title="Scan with camera" onScan={(c) => { setCode(c); post(c); }} />
           </div>
+          {canCost && mode !== "writeoff" && (
+            <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Unit cost (optional)</label>
+              <input type="number" min={0} value={cost} onChange={(e) => setCost(e.target.value === "" ? "" : Math.max(0, Number(e.target.value) || 0))} placeholder="avg" title="Blank uses the product's average cost; 0 = free stock. Needed only for an item with no saved cost yet." className="glass-input rounded-xl px-3 py-2 text-xs w-full font-mono" /></div>
+          )}
           {mode !== "writeoff" && (
             <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">IMEI / serial (serial-tracked items)</label>
               <input value={serial} onChange={(e) => setSerial(e.target.value)} placeholder="Fill in before scanning a phone's barcode" className="glass-input rounded-lg px-3 py-2 text-sm w-full font-mono" /></div>
