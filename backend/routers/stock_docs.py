@@ -192,12 +192,22 @@ async def _put_back(db: AsyncSession, w, ln, qty: float, *, ref_type: str, doc_i
 
 
 async def _cost(db: AsyncSession, part_id: str, given: Optional[float]) -> Decimal:
-    # An explicit unit_cost is the credit agreed with the supplier (routes require
-    # can_manage_inventory); DocLine rejects negative values.
-    if given is not None:
-        return Decimal(str(given))
+    # The credit per unit is what the product actually cost (its moving-average, else its cost
+    # price). An explicit unit_cost may lower that (a supplier who credits less than we paid), but
+    # never inflate it — B-04: a made-up 99,999 "return" used to turn a 2-dollar part into drawer
+    # cash. DocLine already rejects negative values.
     p = (await db.execute(select(Part).where(Part.id == part_id))).scalar_one_or_none()
-    return Decimal(str((p.avg_cost or p.cost_price or 0) if p else 0))
+    recorded = Decimal(str((p.avg_cost or p.cost_price or 0) if p else 0))
+    if given is None:
+        return recorded
+    asked = Decimal(str(given))
+    # Only cap when the product has a recorded cost to check against — an untracked-cost product
+    # keeps the agreed credit the supplier gives. Where a cost IS known, the credit can't inflate
+    # past it (B-04: a 2-dollar part was "returned" at 99,999 to mint drawer cash).
+    if recorded > 0 and asked > recorded + Decimal("0.01"):
+        raise HTTPException(422, f"A return can credit at most the recorded cost "
+                                 f"({recorded:.2f}) per unit, not {asked:.2f}.")
+    return asked
 
 
 # ══ Build 87: returns to supplier ════════════════════════════════════════════
@@ -261,6 +271,14 @@ async def _create_return(data: ReturnIn, db: AsyncSession, current: Employee):
         raise HTTPException(400, "A return needs at least one line")
     if data.settlement not in ("balance", "cash"):
         raise HTTPException(422, "settlement must be balance|cash")
+    # B-04: a cash refund puts real money in the till, so it names a supplier and needs a finance
+    # right — the stock-keeping right alone can't turn stock into drawer cash. (A balance return
+    # only credits the supplier's AP, so it stays on the inventory right.)
+    if data.settlement == "cash":
+        if not data.supplier_id:
+            raise HTTPException(422, "Choose the supplier the cash refund comes from")
+        from backend.services.auth import assert_perm
+        await assert_perm(db, current, "can_create_incomes")
     w = await wh.guard_action(db, current, "writeoff",
                               warehouse_id=data.warehouse_id, location_id=data.location_id)
     if not w:
