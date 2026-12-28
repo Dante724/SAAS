@@ -37,8 +37,9 @@ async def test_merge_moves_holds_and_reweights_the_average(client, tenant, db):
     await _receive(client, tenant, source, loc, 3, 20)
 
     oid, _ = await K.job(client, tenant, loc)
+    # two held: the job's own line below uses one of them, the other is still held at the merge
     r = await client.post("/api/inventory/reserve", headers=tenant, json={
-        "part_id": source, "location_id": loc, "qty": 1, "order_id": oid})
+        "part_id": source, "location_id": loc, "qty": 2, "order_id": oid})
     assert r.status_code == 201, r.text
     hold = r.json()["reservation_id"]
     # a job line with the source on it, plus pending units still to come
