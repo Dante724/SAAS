@@ -36,6 +36,7 @@ from backend.services.codes import (
     validate_barcode_options,
 )
 from backend.services.auth import assert_perm, get_current_employee, require_perm
+from backend.services.redact import can_see_costs
 from backend.services.money import q2
 
 router = APIRouter(prefix="/api/print", tags=["print"])
@@ -175,14 +176,19 @@ async def print_purchase_order(
     lines = (await db.execute(select(POLine, Part.name, Part.sku)
         .join(Part, POLine.part_id == Part.id)
         .where(POLine.po_id == po_id))).all()
-    rows = [[name, sku or "", f"{ln.qty_ordered:g}", f"{float(ln.unit_cost or 0):.2f}",
-             f"{float((ln.qty_ordered or 0) * (ln.unit_cost or 0)):.2f}"] for ln, name, sku in lines]
+    # A purchase order is priced at cost, so its cost/total columns and charge amounts need the
+    # purchase-price right — the same the JSON view redacts, now enforced on the PDF too.
+    costs = await can_see_costs(db, current)
+    rows = [[name, sku or "", f"{ln.qty_ordered:g}"]
+            + ([f"{float(ln.unit_cost or 0):.2f}", f"{float((ln.qty_ordered or 0) * (ln.unit_cost or 0)):.2f}"] if costs else [])
+            for ln, name, sku in lines]
     # Build 144al — show optional charges (shipping/transit/custom) as their own rows,
     # and the grand total (line subtotal + charges).
     subtotal = sum(float((ln.qty_ordered or 0) * (ln.unit_cost or 0)) for ln, _n, _s in lines)
     charges = [c for c in (po.charges or []) if isinstance(c, dict)]
-    for c in charges:
-        rows.append([c.get("label") or "Charge", "", "", "", f"{float(c.get('amount') or 0):.2f}"])
+    if costs:
+        for c in charges:
+            rows.append([c.get("label") or "Charge", "", "", "", f"{float(c.get('amount') or 0):.2f}"])
     grand = subtotal + sum(float(c.get("amount") or 0) for c in charges)
     meta = [("Supplier", sup.name if sup else None),
             ("Supplier invoice", po.supplier_invoice_no),
@@ -195,9 +201,9 @@ async def print_purchase_order(
         title="Purchase order", org_name=await _org_name(db, current.org_id), lang=await _org_lang(db, current.org_id),
         number=po.po_number,
         meta=[m for m in meta if m[1]],
-        headers=["Product", "SKU", "Qty", "Unit cost", "Total"],
+        headers=["Product", "SKU", "Qty"] + (["Unit cost", "Total"] if costs else []),
         rows=rows,
-        totals=["", "", "", "Total", f"{grand:.2f}"],
+        totals=(["", "", "", "Total", f"{grand:.2f}"] if costs else None),
         footer=po.notes)
     return _pdf(pdf, f"purchase-order-{po.po_number or po_id[:8]}.pdf")
 
@@ -261,9 +267,13 @@ async def print_write_off(
         .join(Part, WriteOffLine.part_id == Part.id)
         .where(WriteOffLine.write_off_id == doc_id))).all()
 
-    rows = [[name, sku or "", f"{ln.qty:g}", f"{float(ln.unit_cost or 0):.2f}",
-             # only comments marked public belong on a document that leaves the building
-             (ln.comment or "") if ln.comment_public else ""]
+    # A write-off is valued at cost, so the unit-cost column and the total need the purchase-price
+    # right; the quantities and public comments stay for a role that can run the write-off screen.
+    costs = await can_see_costs(db, current)
+    rows = [[name, sku or "", f"{ln.qty:g}"]
+            + ([f"{float(ln.unit_cost or 0):.2f}"] if costs else [])
+            # only comments marked public belong on a document that leaves the building
+            + [(ln.comment or "") if ln.comment_public else ""]
             for ln, name, sku in lines]
     pdf = await asyncio.to_thread(
         printing.render_document,
@@ -271,9 +281,9 @@ async def print_write_off(
         number=d.number,
         meta=[("Date", d.created_at.strftime("%Y-%m-%d") if d.created_at else None),
               ("Reason", d.reason), ("Status", d.status)],
-        headers=["Product", "SKU", "Qty", "Unit cost", "Comment"],
+        headers=["Product", "SKU", "Qty"] + (["Unit cost"] if costs else []) + ["Comment"],
         rows=rows,
-        totals=["", "", "", "Total cost", f"{float(d.total_cost or 0):.2f}"],
+        totals=(["", "", "", "Total cost", f"{float(d.total_cost or 0):.2f}"] if costs else None),
         footer=d.note)
     return _pdf(pdf, f"write-off-{d.number or doc_id[:8]}.pdf")
 
@@ -293,17 +303,20 @@ async def print_return(
         .join(Part, PurchaseReturnLine.part_id == Part.id)
         .where(PurchaseReturnLine.return_id == doc_id))).all()
 
-    rows = [[name, sku or "", f"{ln.qty:g}", f"{float(ln.unit_cost or 0):.2f}",
-             f"{float(ln.total or 0):.2f}"] for ln, name, sku in lines]
+    # A return is valued at cost, so its unit-cost and total columns need the purchase-price right.
+    costs = await can_see_costs(db, current)
+    rows = [[name, sku or "", f"{ln.qty:g}"]
+            + ([f"{float(ln.unit_cost or 0):.2f}", f"{float(ln.total or 0):.2f}"] if costs else [])
+            for ln, name, sku in lines]
     pdf = await asyncio.to_thread(
         printing.render_document,
         title="Return to supplier", org_name=await _org_name(db, current.org_id), lang=await _org_lang(db, current.org_id),
         number=d.number,
         meta=[("Date", d.created_at.strftime("%Y-%m-%d") if d.created_at else None),
               ("Settlement", d.settlement), ("Status", d.status)],
-        headers=["Product", "SKU", "Qty", "Unit cost", "Total"],
+        headers=["Product", "SKU", "Qty"] + (["Unit cost", "Total"] if costs else []),
         rows=rows,
-        totals=["", "", "", "Total", f"{float(d.total or 0):.2f}"],
+        totals=(["", "", "", "Total", f"{float(d.total or 0):.2f}"] if costs else None),
         footer=d.note)
     return _pdf(pdf, f"return-{d.number or doc_id[:8]}.pdf")
 
@@ -355,6 +368,9 @@ async def print_settlement_act(
         .where(StocktakeLine.stocktake_id == st_id,
                StocktakeLine.counted_qty.is_not(None)))).all()
 
+    # The variance Value column (and the Net) value the count at cost, so they need the purchase-price
+    # right; the counts, variances and flags stay for a role that can run the stocktake screen.
+    costs = await can_see_costs(db, current)
     rows, net = [], 0.0
     for ln, part in rows_db:
         v = ln.variance or 0
@@ -366,7 +382,8 @@ async def print_settlement_act(
         flags = " ".join(f for f, on in
                          (("unknown", ln.is_unknown), ("serial?", ln.serial_mismatch)) if on)
         rows.append([part.name, part.sku or "", f"{ln.system_qty or 0:g}",
-                     f"{ln.counted_qty:g}", f"{v:+g}", f"{value:+.2f}", flags])
+                     f"{ln.counted_qty:g}", f"{v:+g}"]
+                    + ([f"{value:+.2f}"] if costs else []) + [flags])
 
     pdf = await asyncio.to_thread(
         printing.render_document,
@@ -375,9 +392,9 @@ async def print_settlement_act(
         meta=[("Type", st.kind), ("Status", st.status),
               ("Counted", st.created_at.strftime("%Y-%m-%d") if st.created_at else None),
               ("Posted", st.posted_at.strftime("%Y-%m-%d") if st.posted_at else None)],
-        headers=["Product", "SKU", "System", "Counted", "Variance", "Value", "Flags"],
+        headers=["Product", "SKU", "System", "Counted", "Variance"] + (["Value"] if costs else []) + ["Flags"],
         rows=rows,
-        totals=["", "", "", "", "Net", f"{net:+.2f}", ""],
+        totals=(["", "", "", "", "Net", f"{net:+.2f}", ""] if costs else None),
         footer=st.note or ("No discrepancies found." if not rows else None))
     return _pdf(pdf, f"settlement-{st_id[:8]}.pdf")
 
