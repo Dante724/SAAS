@@ -4733,6 +4733,8 @@ async def _restore_order(db, current, order_id):
     order.archive_reason = None
     order.archived_at = None
     order.archived_by_id = None
+    from backend.services.order_money import resync_write_off
+    await resync_write_off(db, order, current.id)     # a dropped job still owes nothing once its money went back
     from backend.routers.feed import log_system_event
     from backend.services.audit import record as _audit
     await _audit(db, org_id=current.org_id, actor_id=current.id, action="order.restore",

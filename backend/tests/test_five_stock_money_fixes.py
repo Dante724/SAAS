@@ -556,3 +556,32 @@ async def test_the_write_off_follows_an_added_part(client, tenant, db):
     assert o["written_off"] == o["total"] > 50 and await _balance(client, tenant, cid) == 0
     r = await client.post(f"/api/orders/{oid}/archive", headers=tenant, json={"reason": "tidy", "refund": True})
     assert r.status_code == 200 and await _balance(client, tenant, cid) == 0
+
+
+async def test_a_restored_dropped_job_owes_nothing(client, tenant, db):
+    till = await _till(client, tenant)
+    cid = (await client.post("/api/clients", headers=tenant, json={"name": "Kim"})).json()["id"]
+    oid, _ = await _job_for(client, tenant, cid, 100)
+    r = await client.post(f"/api/cash/orders/{oid}/pay", headers=tenant, json={"method": "cash", "account_id": till, "amount": 30})
+    assert r.status_code in (200, 201), r.text
+    await client.patch(f"/api/orders/{oid}/status", headers=tenant, json={"status": "dropped", "reason": "Not collected"})
+    assert (await client.post(f"/api/orders/{oid}/archive", headers=tenant, json={"reason": "tidy", "refund": True})).status_code == 200
+    r = await client.post(f"/api/orders/{oid}/restore", headers=tenant)
+    assert r.status_code == 200, r.text
+    o = await K.order(client, tenant, oid)
+    assert o["payment_due"] == 0 and o["written_off"] == o["total"], o["payment_due"]       # was 30 due
+    assert await _balance(client, tenant, cid) == 0
+
+
+async def test_a_bought_back_unit_isnt_returned_against_its_old_job(client, tenant, db):
+    loc = await K.loc(client, tenant)
+    _, did = await _their_item(client, tenant, db, serial="BB-7")
+    pid = (await _buy(client, tenant, did, cost_price=100, location_id=loc)).json()["part_id"]
+    oid, _ = await K.job(client, tenant, loc)
+    await K.add_line(client, tenant, oid, ref_id=pid, qty=1, **P)
+    u = (await db.execute(select(SerializedItem).where(SerializedItem.serial_number == "BB-7"))).scalar_one()
+    u.status = "sold"                       # as a buy-back leaves it, with the newer unit since resold
+    await db.commit()
+    r = await client.post("/api/returns", headers=tenant, json={"order_id": oid, "location_id": loc, "reason": "Back",
+        "lines": [{"part_id": pid, "qty": 1, "serials": ["BB-7"], "restock": True}]})
+    assert r.status_code == 409, r.text
