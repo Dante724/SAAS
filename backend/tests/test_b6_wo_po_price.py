@@ -10,7 +10,7 @@ it is above 0, else a BLANK line (received at the product's cost on arrival), ne
 import pytest
 from sqlalchemy import select
 
-from backend.models import POLine, Part
+from backend.models import Part, POLine
 
 pytestmark = pytest.mark.asyncio
 
@@ -91,6 +91,6 @@ async def test_wo_po_for_a_product_that_exists_only_on_the_job(client, tenant, d
     po = await _wo_po(client, tenant, loc, cid, sid, [
         _line(cost_price=42, desc="Priced Custom"),
         _line(cost_price=0, desc="Free Custom")])
-    costs = {(None if l.unit_cost is None else round(float(l.unit_cost), 2)) for l in await _po_lines(db, po["po_id"])}
+    costs = {(None if ln.unit_cost is None else round(float(ln.unit_cost), 2)) for ln in await _po_lines(db, po["po_id"])}
     assert 42.0 in costs        # the job cost became the new product's cost
     assert None in costs        # the 0-cost custom line is blank, not free

@@ -62,8 +62,6 @@ async def _never_priced_product(client, h, name, sup_id=None):
 async def _draft_line(db, pid):
     """The POLine for `pid` on a freshly-created draft PO (newest first)."""
     db.expire_all()
-    po = (await db.execute(select(PurchaseOrder).where(PurchaseOrder.status.in_(("draft", "ordered")))
-          .order_by(PurchaseOrder.created_at.desc()))).scalars().first()
     rows = (await db.execute(select(POLine).join(PurchaseOrder, POLine.po_id == PurchaseOrder.id)
             .where(POLine.part_id == pid).order_by(PurchaseOrder.created_at.desc()))).scalars().all()
     return rows[0] if rows else None
