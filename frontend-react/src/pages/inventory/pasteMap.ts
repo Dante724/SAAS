@@ -18,6 +18,18 @@ export type PostRow = { code: string; mpn: string; name: string; qty: number; pu
 export const postingCost = (v: number | "" | null | undefined): number | null =>
   v === "" || v === null || v === undefined ? null : Number(v);
 
+// Picking a product on a purchase-order line prefills its cost ONLY when there is a real one to
+// prefill — the first positive of cost_price / avg_cost. A product with no cost yet (0 or unset),
+// or one whose cost is hidden from a role that can't see prices (undefined), leaves the line BLANK
+// ("") so it is never saved — and received — at a silent 0. A deliberate free line is a typed 0.
+export const knownCost = (p?: { cost_price?: number | null; avg_cost?: number | null } | null): number | "" => {
+  for (const v of [p?.cost_price, p?.avg_cost]) {
+    const n = Number(v);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return "";
+};
+
 export type CostCand = { id: string; last_cost?: number | null; has_last_cost?: boolean };
 // `purchase_price` is the cost the person TYPED (read from the entered row, never from the preview
 // response — a role that can't see prices has it stripped there). last_cost / has_last_cost are the

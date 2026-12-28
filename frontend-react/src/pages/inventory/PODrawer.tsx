@@ -12,6 +12,7 @@ import { fmtDay, fmtServerTime } from "../../lib/serverTime";
 import { loadFailed } from "../../lib/notice";
 import SerialEntry from "../../components/SerialEntry";
 import PasteImport, { ImportedLine } from "./PasteImport";
+import { knownCost } from "./pasteMap";
 import { useMe } from "../../context/Me";
 import BinScanField, { ScannedBin } from "../../components/BinScanField";
 import { BinSelect } from "../../components/BinPicker";
@@ -95,6 +96,9 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
   const edSet = (patch: any) => setEd((e: any) => ({ ...e, ...patch }));
   const edLine = (i: number, patch: any) => setEd((e: any) => ({ ...e, lines: e.lines.map((l: any, j: number) => j === i ? { ...l, ...patch } : l) }));
   const { can } = useMe();
+  // B6: a role that can't see prices never sends a cost, so editing just a quantity can't wipe the
+  // stored price (the server keeps it when the field is omitted).
+  const canCost = can("can_view_purchase_price");
   const [pasting, setPasting] = useState(false);   // 13b: paste the supplier's sheet into this PO
   function edImport(lines: ImportedLine[]) {
     setPool((xs) => [...xs, ...lines.filter((l) => l.created && !xs.some((x) => x.id === l.part_id)).map((l) => ({ id: l.part_id, name: l.name, cost_price: l.cost } as any))]);
@@ -112,7 +116,8 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
     const lines = ed.lines.filter((l: any) => l.part_id && l.qty_ordered > 0)
       // B6: a blank line cost stays blank (null) so the server falls back to the product's average
       // cost on receipt — never coerced to 0, which would book the goods as free. A typed 0 is a free line.
-      .map((l: any) => ({ id: l.id, part_id: l.part_id, qty_ordered: Number(l.qty_ordered), unit_cost: (l.unit_cost === "" || l.unit_cost == null) ? null : Math.max(0, Number(l.unit_cost) || 0) }));
+      .map((l: any) => ({ id: l.id, part_id: l.part_id, qty_ordered: Number(l.qty_ordered),
+        ...(canCost ? { unit_cost: (l.unit_cost === "" || l.unit_cost == null) ? null : Math.max(0, Number(l.unit_cost) || 0) } : {}) }));
     if (lines.length === 0) { flash("Add at least one line"); return; }
     setBusy(true);
     try {
@@ -408,13 +413,15 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
                           {(l.qty_received || 0) > 0 ? (
                             <span className="font-semibold text-ink-primary">{prodName(l.part_id)} <span className="text-xs text-ink-tertiary">· {l.qty_received} received, locked</span></span>
                           ) : (
-                            <TeklySelect value={l.part_id} onChange={(e) => { const p: any = pool.find((x) => x.id === e.target.value); edLine(i, { part_id: e.target.value, unit_cost: l.unit_cost || (p && (p.cost_price ?? p.avg_cost)) || 0 }); }} className="glass-input rounded-xl px-3 py-2 w-full">
+                            <TeklySelect value={l.part_id} onChange={(e) => { const p: any = pool.find((x) => x.id === e.target.value); edLine(i, { part_id: e.target.value, unit_cost: knownCost(p) }); }} className="glass-input rounded-xl px-3 py-2 w-full">
                               <option value="">Select product…</option>{pool.map((p) => <option key={p.id} value={p.id}>{p.name}{p.sku ? ` · ${p.sku}` : ""}</option>)}
                             </TeklySelect>
                           )}
                         </td>
                         <td className="py-2 px-2"><input type="number" min={0} value={l.qty_ordered} onChange={(e) => edLine(i, { qty_ordered: Math.max(0, Number(e.target.value) || 0) })} className="glass-input rounded-xl px-3 py-2 w-full text-right font-mono" /></td>
-                        <td className="py-2 px-2"><input type="number" min={0} value={l.unit_cost ?? ""} placeholder="avg" title="Leave blank to use the product's average cost on receipt; type 0 for a free line" onChange={(e) => { const v = e.target.value; edLine(i, { unit_cost: v === "" ? "" : Math.max(0, Number(v) || 0) }); }} className="glass-input rounded-xl px-3 py-2 w-full text-right font-mono" /></td>
+                        <td className="py-2 px-2">{canCost
+                          ? <input type="number" min={0} value={l.unit_cost ?? ""} placeholder="avg" title="Leave blank to use the product's average cost on receipt; type 0 for a free line" onChange={(e) => { const v = e.target.value; edLine(i, { unit_cost: v === "" ? "" : Math.max(0, Number(v) || 0) }); }} className="glass-input rounded-xl px-3 py-2 w-full text-right font-mono" />
+                          : <span className="block text-right text-ink-tertiary" title="You don't have permission to see or set prices">—</span>}</td>
                         <td className="py-2 px-1 text-center">{(l.qty_received || 0) === 0 && <button aria-label="Remove line" onClick={() => edDelLine(i)} className="text-ink-tertiary hover:text-rose-600"><M n="close" c="text-sm" /></button>}</td>
                       </tr>
                     ))}
@@ -515,7 +522,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
                           )}</td>
                         <td className="py-2.5 px-3 text-right tabular-nums">{l.qty_ordered}</td>
                         <td className="py-2.5 px-3 text-right tabular-nums">{l.qty_received || 0}{remain > 0 && (l.qty_received || 0) > 0 ? <span className="text-xs text-amber-600"> · {remain} left</span> : null}</td>
-                        <td className="py-2.5 px-3 text-right tabular-nums">{money(l.unit_cost)}</td>
+                        <td className="py-2.5 px-3 text-right tabular-nums">{l.unit_cost == null ? <span className="text-ink-tertiary" title="No cost set — the average cost is used on receipt">avg</span> : money(l.unit_cost)}</td>
                         {canReceive && <td className="py-2.5 px-3 text-right">
                           {l.serialized
                             ? <span className="tabular-nums font-semibold text-ink-primary" title="One per scanned serial">{(serials[l.id] || []).length}</span>

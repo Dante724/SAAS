@@ -5,7 +5,7 @@
 // booked free stock, and never showed that a blank row would be booked at the last cost.
 import { describe, it, expect } from "vitest";
 
-import { postingCost, bookedCost, costSource, initialChoice, needsChoice, isNewChoice } from "./pasteMap";
+import { postingCost, bookedCost, costSource, initialChoice, needsChoice, isNewChoice, knownCost } from "./pasteMap";
 
 describe("posting cost sent to the server", () => {
   it("a blank cost is sent as null (server uses the last known cost, or refuses)", () => {
@@ -19,6 +19,29 @@ describe("posting cost sent to the server", () => {
   it("a real cost is sent as that number", () => {
     expect(postingCost(40)).toBe(40);
     expect(postingCost(12.5)).toBe(12.5);
+  });
+});
+
+// B6: picking a product on a purchase-order line prefills a real cost only when there is one; a
+// never-priced product (0 or unset), or a cost hidden from the role (undefined), leaves the line
+// BLANK ("") so it is never saved — and received — at a silent 0. Earlier the drawers did
+// `(p.cost_price ?? p.avg_cost) || 0`, which forced 0 onto all three cases.
+describe("prefilling a PO line's cost when a product is chosen", () => {
+  it("prefills the catalogue cost when the product has one", () => {
+    expect(knownCost({ cost_price: 45 })).toBe(45);
+  });
+  it("falls back to the moving-average when there is no catalogue cost", () => {
+    expect(knownCost({ cost_price: 0, avg_cost: 12.5 })).toBe(12.5);
+    expect(knownCost({ avg_cost: 12.5 })).toBe(12.5);
+  });
+  it("leaves the line BLANK for a never-priced product (never a silent 0)", () => {
+    expect(knownCost({ cost_price: 0, avg_cost: 0 })).toBe("");
+    expect(knownCost({})).toBe("");
+    expect(knownCost(null)).toBe("");
+    expect(knownCost(undefined)).toBe("");
+  });
+  it("leaves the line BLANK when the cost is hidden from the role (undefined)", () => {
+    expect(knownCost({ cost_price: undefined, avg_cost: undefined })).toBe("");
   });
 });
 

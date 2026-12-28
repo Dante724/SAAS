@@ -143,7 +143,7 @@ export default function PasteImport({ onAdd, onClose, canCreate }: { onAdd: (lin
                 ) : <div className="text-xs text-ink-tertiary truncate">{`Will be created${r.code ? ` · supplier code ${r.code}` : ""}`}</div>}
               </div>
               <span className="text-xs text-ink-tertiary tabular-nums">×{r.qty}</span>
-              <span className="text-xs text-ink-secondary tabular-nums w-14 text-right">{money(r.purchase_price || 0)}</span>
+              <span className="text-xs text-ink-secondary tabular-nums w-14 text-right">{r.purchase_price === "" || r.purchase_price == null ? <span className="text-ink-tertiary" title="No cost typed — the average cost is used on receipt">avg</span> : money(r.purchase_price)}</span>
             </div>
           ))}
           <div className="flex items-center justify-between pt-1">

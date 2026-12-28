@@ -9,7 +9,7 @@ import { Product, Supplier, money } from "./types";
 import PasteImport, { ImportedLine } from "./PasteImport";
 import { useMe } from "../../context/Me";
 import { loadFailed } from "../../lib/notice";
-import { FIELD_LABELS, FIELD_ORDER, fileToGrid, gridToRows, mapByHeader, type PasteField } from "./pasteMap";
+import { FIELD_LABELS, FIELD_ORDER, fileToGrid, gridToRows, mapByHeader, knownCost, postingCost, type PasteField } from "./pasteMap";
 import { theadRowClass } from "../../components/Table";
 
 /** Create a purchase order: supplier + location + line items → POST /inventory/po.
@@ -59,10 +59,12 @@ export default function NewPODrawer({ products, onClose, onCreated }:
   const delRow = (i: number) => setRows((rs) => rs.filter((_, j) => j !== i));
   const total = rows.reduce((n, r) => n + (r.qty > 0 ? r.qty : 0) * (r.cost || 0), 0);
 
-  // when a product is chosen, prefill its cost if we have one
+  // when a product is chosen, prefill a real cost if the product has one; otherwise leave the line
+  // blank (never 0) so a never-priced product — or one whose cost is hidden from the role — is not
+  // saved and received as free (B6).
   function pickPart(i: number, pid: string) {
     const p = pool.find((x) => x.id === pid) as any;
-    setRow(i, { part_id: pid, cost: (p && (p.cost_price ?? p.avg_cost)) || rows[i].cost || 0 });
+    setRow(i, { part_id: pid, cost: knownCost(p) });
   }
 
   async function save(draft = false) {
@@ -103,12 +105,15 @@ export default function NewPODrawer({ products, onClose, onCreated }:
     if (!lines.length) return setErr("No lines with a product and a quantity — check the column mapping.");
     setBusy(true); setErr(null);
     try {
-      const r = await api.post<any>("/inventory/postings/preview", { rows: lines.map((x) => ({ code: x.code || null, mpn: x.mpn || null, name: x.name || null, qty: x.qty, purchase_price: x.purchase_price || null })) });
+      const r = await api.post<any>("/inventory/postings/preview", { rows: lines.map((x) => ({ code: x.code || null, mpn: x.mpn || null, name: x.name || null, qty: x.qty, purchase_price: postingCost(x.purchase_price) })) });
       const found: Row[] = []; const missing: string[] = [];
       (r.rows || []).forEach((m: any, i: number) => {
         if (m.match_status === "matched" && m.part_id) {
           const p = pool.find((x) => x.id === m.part_id) as any;
-          found.push({ part_id: m.part_id, qty: lines[i].qty, cost: lines[i].purchase_price || (p && (p.cost_price ?? p.avg_cost)) || 0 });
+          // the typed sheet cost wins (a deliberate 0 stays 0); a blank sheet cell falls back to the
+          // product's known cost, else stays blank — never a silent 0.
+          const typed = postingCost(lines[i].purchase_price);
+          found.push({ part_id: m.part_id, qty: lines[i].qty, cost: typed !== null ? typed : knownCost(p) });
         } else missing.push(lines[i].name || lines[i].code || lines[i].mpn);
       });
       setRows((rs) => [...rs.filter((x) => x.part_id), ...found].length ? [...rs.filter((x) => x.part_id), ...found] : [{ part_id: "", qty: 1, cost: "" }]);
@@ -133,12 +138,15 @@ export default function NewPODrawer({ products, onClose, onCreated }:
     const name = prodName.trim();
     if (!name) return;
     setProdBusy(true);
+    // a blank cost makes a product with no cost yet and a blank line (received at the average, never
+    // a silent 0); a typed 0 makes a free line on purpose.
+    const pc: number | "" = prodCost.trim() === "" ? "" : Math.max(0, Number(prodCost) || 0);
     try {
-      const p = await api.post<any>("/inventory/parts", { name, cost_price: Number(prodCost) || 0 });
-      const created: any = { id: p.id || p.part?.id, name: p.name || name, cost_price: Number(prodCost) || 0 };
+      const p = await api.post<any>("/inventory/parts", { name, ...(pc === "" ? {} : { cost_price: pc }) });
+      const created: any = { id: p.id || p.part?.id, name: p.name || name, cost_price: pc === "" ? null : pc };
       setPool((xs) => [...xs, created]);
       // drop it into the first empty line
-      setRows((rs) => { const i = rs.findIndex((r) => !r.part_id); const j = i >= 0 ? i : rs.length; const base = i >= 0 ? rs : [...rs, { part_id: "", qty: 1, cost: "" }]; return base.map((r, k) => k === j ? { ...r, part_id: created.id, cost: created.cost_price || 0 } : r); });
+      setRows((rs) => { const i = rs.findIndex((r) => !r.part_id); const j = i >= 0 ? i : rs.length; const base: Row[] = i >= 0 ? rs : [...rs, { part_id: "", qty: 1, cost: "" }]; return base.map((r, k) => k === j ? { ...r, part_id: created.id, cost: pc } : r); });
       setNewProd(false); setProdName(""); setProdCost("");
     } catch (e: any) { setErr(e.message || "Couldn't add product"); } finally { setProdBusy(false); }
   }

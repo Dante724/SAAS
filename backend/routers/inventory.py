@@ -1517,6 +1517,14 @@ async def _post_charges_owed(db, current, po: PurchaseOrder, lines, before: floa
                                  ref_id=po.id, created_by_id=current.id)
 
 
+def _cost_changed(a: Optional[float], b: Optional[float]) -> bool:
+    """B6: compare two PO-line costs treating blank (NULL) as its own value — blank vs a set cost is
+    a change; blank vs blank, and equal amounts, are not. Keeps a blank apart from 0."""
+    if a is None or b is None:
+        return (a is None) != (b is None)
+    return abs(float(a) - float(b)) > 1e-9
+
+
 def _po_retotal(po: PurchaseOrder, lines) -> None:
     """A PO's total is its line subtotal plus its charges; every path that changes either calls
     this (the nightly reconcile's ``po`` check re-derives the same sum)."""
@@ -1800,7 +1808,10 @@ class POEditLineIn(BaseModel):
     id: Optional[str] = None          # existing line to update; omit to add a new one
     part_id: str
     qty_ordered: Qty
-    unit_cost: float = 0.0
+    # B6: nullable with no default — a blank cost stays NULL (received at the average, never a silent
+    # 0). Omitting the field entirely (a role that can't see prices editing only a quantity) is kept
+    # apart from sending null: the handler leaves the stored cost untouched when it is not sent.
+    unit_cost: Optional[float] = Field(None, ge=0)
 
 
 class POEditIn(BaseModel):
@@ -1871,8 +1882,12 @@ async def edit_po(
         keep_ids = set()
         for ln in data.lines:
             row = existing.get(ln.id) if ln.id else None
+            # B6: a line that omits unit_cost (a role that can't see prices editing only a quantity)
+            # keeps whatever cost is stored; sending null clears it to blank on purpose.
+            cost_given = "unit_cost" in ln.model_fields_set
             if row:
                 got = float(row.qty_received or 0)
+                new_cost = ln.unit_cost if cost_given else row.unit_cost
                 if got > 0:
                     # council M4: a received line IS the receiving record (movements, cost layers,
                     # qty_received). Its product and price stay; its quantity can't drop below
@@ -1882,15 +1897,15 @@ async def edit_po(
                     if float(ln.qty_ordered or 0) < got - 1e-9:
                         raise HTTPException(409, f"{got:g} of this line has already been received — "
                                                  "the quantity can't go below that")
-                    if abs(float(ln.unit_cost or 0) - float(row.unit_cost or 0)) > 1e-9:
+                    if _cost_changed(new_cost, row.unit_cost):
                         raise HTTPException(409, "Can't change the price on a line that has already been received")
                 row.part_id = ln.part_id
                 row.qty_ordered = ln.qty_ordered
-                row.unit_cost = ln.unit_cost
+                row.unit_cost = new_cost
                 keep_ids.add(row.id)
             else:
                 new = POLine(po_id=po.id, part_id=ln.part_id,
-                             qty_ordered=ln.qty_ordered, unit_cost=ln.unit_cost)
+                             qty_ordered=ln.qty_ordered, unit_cost=ln.unit_cost if cost_given else None)
                 db.add(new)
         # delete removed lines, but never one that already has received stock
         for lid, row in existing.items():
@@ -1969,20 +1984,24 @@ async def group_pos(
         raise HTTPException(422, "All purchase orders must be from the same supplier")
     if any(p.status in ("received", "partial", "cancelled", "grouped") for p in pos):
         raise HTTPException(409, "Only fully-open purchase orders can be grouped")
+    # B6: key by product AND cost so a blank cost (NULL) stays apart from a typed 0 — lines are summed
+    # only when both match. A blank line keeps its NULL (received at the average later, never a silent
+    # 0); in the order total a blank counts as 0, the same as the create and reconcile paths.
     merged: dict = {}
     for p in pos:
         for ln in (await db.execute(select(POLine).where(POLine.po_id == p.id))).scalars().all():
-            if ln.part_id in merged:
-                merged[ln.part_id][0] += ln.qty_ordered
+            k = (ln.part_id, None if ln.unit_cost is None else round(float(ln.unit_cost), 4))
+            if k in merged:
+                merged[k][0] += ln.qty_ordered
             else:
-                merged[ln.part_id] = [ln.qty_ordered, ln.unit_cost]
-    total = sum(q * c for q, c in merged.values())
+                merged[k] = [ln.qty_ordered, ln.unit_cost]
+    total = sum(q * (c or 0) for q, c in merged.values())
     newpo = PurchaseOrder(supplier_id=pos[0].supplier_id, location_id=pos[0].location_id,
                           org_id=current.org_id, po_number=await next_number(db, current.org_id, "po"),
                           status="ordered", workflow_status="po_ordered", total=total, ordered_at=now_utc())
     db.add(newpo)
     await db.flush()
-    for pid, (q, c) in merged.items():
+    for (pid, _ck), (q, c) in merged.items():
         db.add(POLine(po_id=newpo.id, part_id=pid, qty_ordered=q, unit_cost=c))
     for p in pos:
         p.status = "grouped"
@@ -2040,7 +2059,9 @@ async def merge_draft_pos(
     for ln in tlines:
         if target.source_order_id and not ln.reserved_order_id:
             ln.reserved_order_id = target.source_order_id
-    key = lambda ln: (ln.part_id, round(float(ln.unit_cost or 0), 4), ln.reserved_order_id)  # noqa: E731
+    # B6: a blank cost (NULL) keys apart from a typed 0 so "2 @ 0" and "3 @ blank" never collapse
+    # into "5 @ 0" (free). Equal costs still merge; blank + blank merge into one blank line.
+    key = lambda ln: (ln.part_id, None if ln.unit_cost is None else round(float(ln.unit_cost), 4), ln.reserved_order_id)  # noqa: E731
     by_key = {key(ln): ln for ln in tlines}
     moved = 0
     for src in sources:
@@ -3096,14 +3117,17 @@ async def create_pos_from_forecast(
         by_sup.setdefault(s["supplier_id"], []).append((pid, qty, s["unit_cost"]))
     created = []
     for sup_id, lines in by_sup.items():
-        total = sum(q * c for _, q, c in lines)
+        total = sum(q * (c or 0) for _, q, c in lines)
         po = PurchaseOrder(supplier_id=sup_id, location_id=loc_id,
                            org_id=current.org_id, po_number=await next_number(db, current.org_id, "po"),
                            status="draft", workflow_status="po_draft", total=total, on_credit=True)
         db.add(po)
         await db.flush()
         for pid, q, c in lines:
-            db.add(POLine(po_id=po.id, part_id=pid, qty_ordered=q, unit_cost=c))
+            # B6: a product with no known cost (suggested 0) becomes a BLANK line, never a 0 one, so
+            # an auto-reorder draft is not received as free — the average is used on receipt instead.
+            db.add(POLine(po_id=po.id, part_id=pid, qty_ordered=q,
+                          unit_cost=(float(c) if c and float(c) > 0 else None)))
         created.append({"po_id": po.id, "po_number": po.po_number,
                         "supplier_id": sup_id, "lines": len(lines), "total": q2(total)})
     await db.commit()
