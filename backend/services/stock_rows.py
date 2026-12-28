@@ -40,8 +40,8 @@ async def rows(db, part_id: str, location_id: str, *, lock: bool = False) -> lis
     # plans on the current numbers, not the ones read before the other writer.
     q = (select(StockLevel).where(StockLevel.part_id == part_id, StockLevel.location_id == location_id)
          .execution_options(populate_existing=True))
-    if lock:
-        q = q.with_for_update()
+    if lock:      # always in the same order, so two requests for the same bins queue up
+        q = q.order_by(StockLevel.id).with_for_update()
     return in_order((await db.execute(q)).scalars().all())
 
 
@@ -120,9 +120,14 @@ def order_qty(part, qty: float) -> float:
     return round(qty, 1)
 
 
+def is_counted(uom: Optional[str]) -> bool:
+    """Is this unit counted in whole items?"""
+    return (uom or "pcs").strip().lower() in COUNTED_UNITS
+
+
 def check_whole(part, *qtys) -> None:
     """422 when a product counted in whole items is given a fractional quantity."""
-    if (getattr(part, "uom", None) or "pcs").strip().lower() not in COUNTED_UNITS:
+    if not is_counted(getattr(part, "uom", None)):
         return
     for q in qtys:
         if q is not None and abs(float(q) - round(float(q))) > _EPS:

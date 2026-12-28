@@ -54,7 +54,10 @@ import EstimateTerms, { startRevision } from "./EstimateTerms";
 import JobTasks from "./JobTasks";
 import { sendInvoice } from "../invoices/billing";
 import { groupKitLines } from "../../lib/kitGroups";
-import { binChoices, byLocation, needsBinChoice } from "../../lib/stockBins";
+import { chosen, fitPicks, heldAt, pickedQty, pickProblem, type BinPick, type BinStockRow, type HeldBin } from "../../lib/stockBins";
+import { useBinsEnabled } from "../../hooks/useBins";
+import BinPicker from "../../components/BinPicker";
+import UnitSerials from "../../components/UnitSerials";
 import { loadFailed, saveFailed } from "../../lib/notice";
 import { clickable } from "../../lib/clickable";
 import { jobTypeLabel, type WOTypeRef } from "./jobType";
@@ -67,7 +70,7 @@ import { rememberJob } from "../../lib/recentJob";
 import { isStaleOrder, patchOrderHeader, rememberOrderVersion } from "./orderVersion";
 
 type Emp = { id: string; name: string; in_managers?: boolean; in_assignees?: boolean };
-type Line = { id: string; kind?: string; line_type?: string; description?: string; qty?: number; unit_price?: number; discount?: number; discount_type?: string; technician_id?: string | null; work_share?: number; booked_hours?: number; co_technicians?: { employee_id: string; share: number }[]; total?: number; in_stock?: boolean; order_item_id?: string | null;
+type Line = { id: string; kind?: string; line_type?: string; description?: string; qty?: number; unit_price?: number; discount?: number; discount_type?: string; technician_id?: string | null; work_share?: number; booked_hours?: number; co_technicians?: { employee_id: string; share: number }[]; total?: number; in_stock?: boolean; order_item_id?: string | null; bins?: string[];
   bundle_group_id?: string | null; bundle_name?: string | null; bundle_print_mode?: string | null; bundle_price_locked?: number | null; bundle_qty?: number | null };
 type Detail = Order & {
   complaint?: string; tech_notes?: string; conclusion?: string;   // diagnosis ("Manager notes") is no longer shown here: team notes replaced it
@@ -1519,23 +1522,38 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
   const addKeys = useRef<Record<string, string>>({});
   const [custom, setCustom] = useState(false);     // 3: a line that isn't in the catalog (yet)
   const [intoKit, setIntoKit] = useState<{ id: string; name: string } | null>(null);   // add the pick inside this kit
-  const [stock, setStock] = useState<{ total_available: number; items: { location: string; location_id?: string; bin_id?: string | null; bin?: string | null; available: number }[] } | null>(null);
-  const [takeBin, setTakeBin] = useState("");    // ii144c: which bin the product comes from ("" = unbinned first, then the fullest bin)
-  const [binPick, setBinPick] = useState<CatalogItem | null>(null);   // a product waiting for its "Take from" choice
+  const binsOn = useBinsEnabled();
+  // A product waiting for its bins, or for the serial of the unit going in.
+  const [taking, setTaking] = useState<{ pick: CatalogItem; held: HeldBin[]; picks: BinPick[]; serialized: boolean; mustName: boolean; serials: string[] } | null>(null);
   // Picking from search adds the line straight away with quantity 1; quantity and discount are
   // changed on the line itself (LineQtyEditor). Stock shows in the search results before picking.
-  // ii144c: a product kept in more than one bin at this location first asks which bin it comes from.
+  // A product in one bin comes from it; one in several places first asks where to take it from.
   async function pickItem(pick: CatalogItem) {
     if (adding) return;
-    setBinPick(null); setStock(null); setTakeBin("");
-    if (pick.kind === "product" && pick.ref_id && !isEstimate) {
-      let s: typeof stock = null;
-      try { s = await api.get<any>(`/inventory/parts/${pick.ref_id}/stock`); } catch { /* no stock detail: add it without a bin choice */ }
-      if (s && needsBinChoice(s.items, locationId)) { setStock(s); setBinPick(pick); return; }
+    setTaking(null);
+    let picks: BinPick[] = [];
+    if (binsOn && locationId && pick.kind === "product" && pick.ref_id && !isEstimate) {
+      let s: { serialized?: boolean; items: BinStockRow[] } | null = null;
+      try { s = await api.get(`/inventory/parts/${pick.ref_id}/stock`); } catch { /* silent: no stock detail, so the server picks the bin */ }
+      const held = heldAt(s?.items || [], locationId);
+      picks = fitPicks(undefined, held, 1);
+      if (pickedQty(picks) < 1) picks = [];      // less than one here: the line is still for 1, and the server says what's short
+      let named = 0;      // units here with a recorded serial: stock counted in before serials were on has none
+      if (s?.serialized && held.length) {
+        try {
+          const r = await api.get<{ items: { status: string; location_id?: string | null }[] }>(`/serials?part_id=${encodeURIComponent(pick.ref_id)}&status=in_stock&limit=500`);
+          named = (r.items || []).filter((u) => u.status === "in_stock" && (!u.location_id || u.location_id === locationId)).length;
+        } catch (e) { loadFailed("serials")(e); }
+      }
+      if (named || (picks.length && held.length > 1)) {
+        setTaking({ pick, held, picks, serialized: named > 0, mustName: named >= held.reduce((n, h) => n + h.available, 0), serials: [] }); return;
+      }
     }
-    await addLine(pick);
+    await addLine(pick, picks);
   }
-  async function addLine(pick: CatalogItem) {
+  const takeProblem = !taking ? null : taking.serialized ? (taking.serials.length || !taking.mustName ? null : "Scan or choose the unit first.")
+    : taking.picks.length ? pickProblem(taking.held, taking.picks, pickedQty(taking.picks)) : "Enter how many to take.";
+  async function addLine(pick: CatalogItem, picks: BinPick[] = [], serial?: string) {
     if (adding) return;
     setAdding(true);
     try {
@@ -1543,19 +1561,26 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
       const r = await api.postOnce<any>(`/orders/${orderId}/lines`, {
         description: pick.name, kind: pick.kind,
         line_type: pick.kind === "service" ? "labour" : "part",
-        ref_id: pick.ref_id, qty: 1, unit_price: pick.price || 0,
+        ref_id: pick.ref_id, qty: pickedQty(picks) || 1, unit_price: pick.price || 0,
         ...(tagging && forItem ? { order_item_id: forItem } : {}),
         ...(intoKit && pick.kind !== "bundle" ? { bundle_group_id: intoKit.id } : {}),
-        ...(pick.kind === "product" && takeBin ? { bin_id: takeBin } : {}),
+        ...(serial ? { serial_number: serial } : picks.length ? { bins: picks } : {}),
       }, key);
       rememberOrderVersion(orderId, r?.updated_at);   // N6
       delete addKeys.current[pick.ref_id];
       const out = pick.kind === "product" && pick.available != null && pick.available <= 0 ? ". It's out of stock: order or transfer it" : "";
       const inKitNow = intoKit && pick.kind !== "bundle";
       onFlash(r?.margin_warning ? `${pick.name} added. ${r.margin_warning}` : `${inKitNow ? `Added to ${intoKit!.name}` : `${pick.name} added`}${out}`);
-      setIntoKit(null); setBinPick(null); setStock(null); setTakeBin("");
+      setIntoKit(null); setTaking(null);
       onChanged?.();
-    } catch (e: any) { onFlash(e.message || "Could not add line"); }
+    } catch (e: any) {
+      onFlash(e.message || "Could not add line");
+      // Someone took from a chosen bin meanwhile: show what the bins hold now, so another can be picked here.
+      if (e?.status === 409 && picks.length) try {
+        const held = heldAt((await api.get<{ items: BinStockRow[] }>(`/inventory/parts/${pick.ref_id}/stock`)).items || [], locationId);
+        setTaking((t) => t && { ...t, held, picks: chosen(t.picks) ? t.picks : fitPicks(undefined, held, pickedQty(t.picks)) });
+      } catch { /* silent: the refusal is already on screen */ }
+    }
     finally { setAdding(false); }
   }
 
@@ -1607,6 +1632,7 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
           <h5 className="text-sm font-medium text-ink-primary truncate" title={full}>{displayName(full, kit?.name)}</h5>
           <p className="text-xs text-ink-secondary tabular-nums">{lineKindLabel(l)}{" · "}
             {editable ? <span {...clickable(() => setQtyOpen(l.id))} className="cursor-pointer hover:text-ink-primary">{amountTxt}</span> : amountTxt}
+            {binsOn && !!l.bins?.length && ` · From ${l.bins.join(", ")}`}
             {onPlan && (l as any).kind !== "membership" && <Badge tone="info" size="sm" className="ml-1.5 gap-1"><M n="workspace_premium" c="text-xs" />{Number(l.discount) >= 100 ? "Covered by plan" : `Plan ${l.discount}% off`}</Badge>}</p>
           {tagging && (
             <TeklySelect value={l.order_item_id || ""} onChange={(e) => patchLine(l.id, { order_item_id: e.target.value })} aria-label={`Which item ${l.description || "this line"} is for`}
@@ -1784,16 +1810,17 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
       {/* Add a line — margin guardrail (block/warn) applies on save */}
       <div className={`${sectionCard} p-4 space-y-3`}>
         <h4 className="text-sm font-semibold text-ink-primary flex items-center gap-2">{intoKit ? <>Add to kit: {intoKit.name}<button type="button" onClick={() => setIntoKit(null)} className="text-xs font-semibold text-primary hover:underline">Add as a separate item</button></> : "Add service or product"}</h4>
-        {binPick && stock && !locked ? (
-          <div className="flex flex-wrap items-end gap-2">
-            <div className="flex-1 min-w-[160px]"><label className="block text-xs font-medium text-ink-secondary mb-1">Item</label>
-              <div className={`${houseInput} text-xs font-semibold flex items-center justify-between`}><span className="truncate">{binPick.name}</span><button type="button" aria-label="Cancel" onClick={() => { setBinPick(null); setStock(null); }} className="text-ink-tertiary hover:text-rose-600 ml-2"><M n="close" c="text-sm" /></button></div></div>
-            <div className="min-w-[180px]"><label className="block text-xs font-medium text-ink-secondary mb-1">Take from</label>
-              <TeklySelect value={takeBin} onChange={(e) => setTakeBin(e.target.value)} aria-label="Which bin to take it from" className={`${houseInput} w-full text-xs font-semibold text-ink-primary`}>
-                <option value="">Any (unbinned stock first)</option>{binChoices(stock.items, locationId).map((b) => <option key={b.bin_id} value={b.bin_id}>{b.label}</option>)}
-              </TeklySelect></div>
-            <button type="button" onClick={() => addLine(binPick)} disabled={adding} className={btnPrimary}>{adding ? "Adding…" : "Add"}</button>
-            <div className="w-full text-xs text-ink-secondary">In stock: <b className="text-emerald-600">{stock.total_available}</b> · {byLocation(stock.items).filter((i) => i.available > 0).map((i) => `${i.location} ${i.available}`).join(" · ") || "—"}</div>
+        {taking && !locked ? (
+          <div>
+            <p className="text-sm font-medium text-ink-primary">{taking.pick.name}</p>
+            {taking.serialized
+              ? <UnitSerials partId={taking.pick.ref_id} need={1} value={taking.serials} label={taking.pick.name} showBins locationId={locationId} onChange={(serials) => setTaking({ ...taking, serials })} />
+              : <BinPicker held={taking.held} picks={taking.picks} qty={pickedQty(taking.picks)} label={taking.pick.name} onChange={(picks) => setTaking({ ...taking, picks })} />}
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <button type="button" onClick={() => addLine(taking.pick, taking.serialized ? [] : taking.picks, taking.serials[0])} disabled={adding || !!takeProblem} className={btnPrimary}>{adding ? "Adding…" : "Add"}</button>
+              <button type="button" onClick={() => setTaking(null)} className="h-9 max-sm:h-11 px-3 rounded-xl text-xs font-semibold text-ink-secondary hover:bg-slate-100">Cancel</button>
+              {takeProblem && (taking.serialized || !taking.picks.length) && <span className="text-xs text-ink-secondary">{takeProblem}</span>}
+            </div>
           </div>
         ) : locked ? (
           <p className="text-xs text-ink-tertiary">This job is closed. Your role can't change a closed job.</p>

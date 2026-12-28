@@ -11,6 +11,7 @@ from sqlalchemy.orm import defer, selectinload
 from backend.core import paging as _paging
 from backend.db.database import get_db
 from backend.models import Employee, Part, SerializedItem, StockLevel, StockMovement
+from backend.services import bin_picks
 from backend.services import product_codes, stock_posting, stock_rows
 from backend.services.currency import group_amount
 from backend.services.serial_intake import SerialStr
@@ -62,6 +63,8 @@ class StockAdjust(BaseModel):
     unit_cost: Optional[float] = Field(None, ge=0)
     # QA F2: a serialized product's stock only rises with one serial / IMEI per unit coming in
     serials: Optional[list[SerialStr]] = Field(None, max_length=500)
+    bin_id: Optional[str] = None      # the bin it goes into, or comes out of
+    bins: Optional[list[bin_picks.BinPick]] = Field(None, max_length=200)   # stock out of several bins
 
 
 # A stock quantity above this is almost certainly a barcode/serial typed into the
@@ -330,11 +333,16 @@ async def adjust_stock(
         cost = data.unit_cost if data.unit_cost is not None else (part.avg_cost or part.cost_price or 0)
         from backend.services import serial_intake
         serials = await serial_intake.validate_intake(db, current.org_id, part, data.qty, data.serials)
+        into = data.bin_id
+        if data.bins and await bin_picks.enabled(db, current.org_id):
+            if len({p.bin_id for p in data.bins}) > 1:
+                raise HTTPException(422, "Choose one bin for stock coming in")
+            into = data.bins[0].bin_id
         await stock_posting.apply_receipt_line(
             db, org_id=current.org_id, part=part, location_id=data.location_id, qty=data.qty,
             unit_cost=float(cost), created_by_id=current.id, ref_type=data.movement_type,
             movement_type=data.movement_type, warehouse_id=_w.id if _w else None,
-            cost_known=data.unit_cost is not None, serials=serials or None)
+            cost_known=data.unit_cost is not None, serials=serials or None, bin_id=into)
         warnings = serial_intake.take_warnings(db)
         await db.commit()
         return {"ok": True, "qty_available": (await stock_rows.totals(db, part_id, data.location_id))[0],
@@ -358,7 +366,8 @@ async def adjust_stock(
             out = await stock_writeoff.write_off(
                 db, part=part, location_id=data.location_id, qty=abs(data.qty), created_by_id=current.id,
                 movement_type=data.movement_type, ref_type=data.movement_type,
-                warehouse_id=_w.id if _w else None)
+                warehouse_id=_w.id if _w else None,
+                picks=bin_picks.merged(data.bins, data.bin_id, abs(data.qty)))
         await db.commit()
         return {"ok": True, "qty_available": out["qty_available"]}
 
@@ -416,7 +425,9 @@ async def scan_adjust(
 class PostingLine(BaseModel):
     part_id: str
     qty: Qty
-    purchase_price: float = 0.0
+    # Left out → the product's last known cost, never a silent 0 (which made COGS 0 and stock value
+    # drift from the batch ledger). A deliberate 0 (free stock) is still allowed — send it explicitly.
+    purchase_price: Optional[float] = Field(None, ge=0)
     markup_pct: Optional[Pct] = None   # if set, new sell price = purchase * (1 + markup/100)
     serials: Optional[list[SerialStr]] = Field(None, max_length=500)  # serial-tracked: one serial / IMEI per unit
     bin_id: Optional[str] = None         # ii144a: put away straight into a bin at the posting's location
@@ -456,7 +467,22 @@ async def _do_posting(db, org_id, created_by_id, location_id, supplier_id, lines
         if not part:
             raise HTTPException(404, f"Part {pid} not found")
         stock_rows.check_whole(part, qty)
-        cost = float(_g(ln, "purchase_price") or 0.0)
+        # Blocker B-01: a blank cost must never book stock as free. Fall back to the product's last
+        # known cost (with a warning); refuse the line when there's nothing to fall back on. A real
+        # 0 entered on purpose (free stock) still posts at 0. `cost_known` tells the inflow path the
+        # cost is deliberate, so it weights the moving average even when that cost is 0.
+        raw = _g(ln, "purchase_price")
+        if raw is None:
+            last = part.avg_cost or part.cost_price or 0
+            if not last:
+                raise HTTPException(422, f"Enter a cost for “{part.name}”: it has no earlier cost to "
+                                         "fall back on. For free stock, enter 0 on purpose.")
+            cost = float(last)
+            db.info.setdefault(serial_intake.WARNINGS_KEY, []).append(
+                {"reason": "cost_defaulted", "product": part.name,
+                 "message": f"No cost entered for “{part.name}” — used its last known cost {cost:g}."})
+        else:
+            cost = float(raw)
         serials = await serial_intake.validate_intake(db, org_id, part, qty, _g(ln, "serials"), seen_serials)
         from backend.services import inventory_alerts as _alerts
         before_oh = await _alerts.global_on_hand(db, part.id)
@@ -465,7 +491,7 @@ async def _do_posting(db, org_id, created_by_id, location_id, supplier_id, lines
             qty=qty, unit_cost=cost, created_by_id=created_by_id,
             ref_type="supplier" if supplier_id else "posting", ref_id=supplier_id,
             serials=serials, create_batch=True, set_last_cost=True, bin_id=_g(ln, "bin_id"), lot=_g(ln, "lot"),
-            supplier_id=supplier_id,
+            supplier_id=supplier_id, cost_known=raw is not None,
             expiry_date=_g(ln, "expiry_date") if part.expiry_tracking else None)
         # 144bo: fresh stock arrived — reset low-stock dedupe + ping any job that was waiting.
         after_oh = await _alerts.global_on_hand(db, part.id)
@@ -765,7 +791,9 @@ async def _commit_posting(data: PostingCommitIn, db: AsyncSession, current: Empl
         db, current.org_id, current.id, data.location_id, data.supplier_id, lines)
     from backend.routers.catalog_products import commit_mpn_safe
     await commit_mpn_safe(db)
-    return {"ok": True, "lines_posted": posted, "created_parts": created, "total_cost": total_cost}
+    from backend.services import serial_intake
+    return {"ok": True, "lines_posted": posted, "created_parts": created, "total_cost": total_cost,
+            "warnings": serial_intake.take_warnings(db)}
 
 
 class SerialCheckIn(BaseModel):
@@ -1149,18 +1177,21 @@ async def part_stock(
     bin_ids = {sl.bin_id for sl in levels if sl.bin_id}
     locs = dict((await db.execute(select(Location.id, Location.name).where(
         Location.id.in_(loc_ids), Location.org_id == current.org_id))).all()) if loc_ids else {}
-    bins = dict((await db.execute(select(StorageBin.id, StorageBin.name).where(
-        StorageBin.id.in_(bin_ids), StorageBin.org_id == current.org_id))).all()) if bin_ids else {}
+    found = (await db.execute(select(StorageBin.id, StorageBin.name, StorageBin.warehouse_id).where(
+        StorageBin.id.in_(bin_ids), StorageBin.org_id == current.org_id))).all() if bin_ids else []
+    bins, bin_wh = {b.id: b.name for b in found}, {b.id: b.warehouse_id for b in found}
     rows = []
+    turn = {sl.id: i for i, sl in enumerate(stock_rows.in_order(levels))}     # the order stock is taken in
     for sl in sorted(levels, key=lambda r: (locs.get(r.location_id) or "", r.bin_id is None,
                                                        bins.get(r.bin_id) or "")):
         avail = sl.qty_available or 0
         rows.append({"location": locs.get(sl.location_id) or "—", "location_id": sl.location_id,
                      "warehouse_id": sl.warehouse_id, "bin_id": sl.bin_id, "bin": bins.get(sl.bin_id),
-                     "available": avail, "reserved": sl.qty_reserved or 0,
+                     "bin_warehouse_id": bin_wh.get(sl.bin_id), "whole": stock_rows.is_counted(part.uom),
+                     "take_order": turn[sl.id], "available": avail, "reserved": sl.qty_reserved or 0,
                      "value": q2(avail * unit_cost)})   # 144jv: Amount column (Orderry parity)
     total = sum(r["available"] for r in rows)
-    out = {"total_available": total,
+    out = {"total_available": total, "serialized": bool(part.serialized),
            "total_reserved": sum(r["reserved"] for r in rows),
            "total_value": q2(sum(r["value"] for r in rows)),
            "unit_cost": q2(unit_cost), "items": rows}

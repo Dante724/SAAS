@@ -52,8 +52,10 @@ async def _in_step(client, db, H, pid, want: dict):
 
 
 async def _shop(client, *, default=None):
-    """A shop with bins A1 and B1 (`default` names the default one)."""
+    """A shop that uses bins, with A1 and B1 (`default` names the default one)."""
     H = await _register(client)
+    r = await client.put("/api/staff/inventory-settings", json={"enable_bins": True}, headers=H)
+    assert r.status_code == 200, r.text
     loc = await _loc(client, H)
     a = await _bin(client, H, loc, "A1", is_default=default == "A1")
     b = await _bin(client, H, loc, "B1", is_default=default == "B1")
@@ -303,7 +305,7 @@ async def test_undoing_a_line_drawn_from_several_bins_refills_each(client, db, k
     p = (await _product(client, H))["id"]
     await _receive(client, H, loc, p, 2, bin_id=a)
     await _receive(client, H, loc, p, 3, bin_id=b)
-    d = await _doc(client, H, kind, loc, {"part_id": p, "qty": 4, "bin_id": a})
+    d = await _doc(client, H, kind, loc, {"part_id": p, "qty": 4, "bins": [{"bin_id": a, "qty": 2}, {"bin_id": b, "qty": 2}]})
     await _in_step(client, db, H, p, {"B1": 1})
     await _undo(client, H, kind, d)
     await _in_step(client, db, H, p, {"A1": 2, "B1": 3})

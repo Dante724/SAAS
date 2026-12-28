@@ -1,3 +1,5 @@
+import type { HeldBin } from "../../lib/stockBins";
+
 export type Product = {
   id: string; name?: string; code?: string; sku?: string; mpn?: string | null; barcode?: string; barcode_type?: string; extra_barcodes?: string[]; brand?: string;
   category_id?: string | null; description?: string; uom?: string;
@@ -8,6 +10,8 @@ export type Product = {
   image_data?: string | null; warranty_days?: number; supplier_warranty_days?: number;
   parent_id?: string | null; variant_attrs?: Record<string, string>; variant_count?: number;
   margin_pct?: number | null; qty_available?: number; qty_reserved?: number; low_stock?: boolean; active?: boolean;
+  /** Where the stock is, one row per bin and location; empty when the shop doesn't use bins. */
+  bins?: HeldBin[];
 };
 export type Category = { id: string; name: string; count?: number; children?: Category[] };
 export type Supplier = { id: string; name?: string; contact_name?: string; phone?: string; email?: string; lead_days?: number; balance?: number; currency?: string; client_id?: string | null };
