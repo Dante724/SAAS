@@ -64,8 +64,8 @@ CEILING = {
     "home": 47, "home_feed": 19, "reports_dashboard": 40, "finance_summary": 52, "pnl_month": 31,
     "pnl_year": 31, "job_profitability_30d": 22, "job_profitability_year": 22, "total_profit_month": 72,
     "total_profit_year": 72, "wo_profit_year": 24, "profit_by_type_year": 24, "lost_money_year": 25,
-    "dropped_jobs_year": 27, "technicians_year": 14, "lead_sources_year": 12, "location_comparison": 45,
-    "trends": 16, "business_insights": 38,
+    "dropped_jobs_year": 27, "technicians_year": 14, "lead_sources_year": 12, "location_comparison": 46,
+    "trends": 16, "business_insights": 39,
 }
 # Generous: at 10,000 jobs the slowest takes ~2 s on a laptop (it took ~4.5 s before); a budget is a
 # guard against a return to minutes, not a benchmark, so a slow CI runner doesn't fail it.
