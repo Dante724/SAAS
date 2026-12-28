@@ -157,6 +157,11 @@ export default function NewPODrawer({ products, onClose, onCreated }:
   return (
     <Drawer title="New purchase order" label="New purchase order" onClose={onClose}
       footer={<>
+          {/* A refusal sits above the buttons in full width, so it wraps and is never hidden or
+              scrolled out of view at the foot of a long form. */}
+          {err && <div role="alert" className="w-full flex items-start gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
+            <M n="error" c="text-sm mt-px shrink-0" /><span className="min-w-0">{err}</span>
+          </div>}
           <button onClick={() => save(false)} disabled={busy} className="h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:bg-primary-container disabled:opacity-50 flex items-center gap-1.5"><M n="check" c="text-sm" />{busy ? "Creating…" : "Create and order"}</button>
           <button onClick={() => save(true)} disabled={busy} className="h-9 px-3.5 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50 disabled:opacity-50">Save as draft</button>
           <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
@@ -253,7 +258,6 @@ export default function NewPODrawer({ products, onClose, onCreated }:
               {unmatched.length} line{unmatched.length === 1 ? " isn't" : "s aren't"} in your catalog yet: {unmatched.slice(0, 8).join(", ")}{unmatched.length > 8 ? "…" : ""}. Add {unmatched.length === 1 ? "it" : "them"} with New product, or import products first.
             </div>
           )}
-          {err && <div className="text-xs text-rose-600 font-semibold">{err}</div>}
     </Drawer>
   );
 }
