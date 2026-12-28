@@ -53,7 +53,7 @@ import SelectionMenu, { useSelectionMenu } from "../../components/SelectionMenu"
 import { BinSelect, LineBins, binsProblem, type PickedLine } from "../../components/BinPicker";
 import StockBinsPeek from "../../components/StockBinsPeek";
 import { useBinsEnabled, useLocationBins } from "../../hooks/useBins";
-import type { Bin } from "../../lib/stockBins";
+import { binsChanged, type Bin } from "../../lib/stockBins";
 import LockNote from "../../components/LockNote";
 import { type ReorderRow, blockedReason, draftCount, orderable, jobsReason, lowReason, makeDraftLabel, onOrderNote, rowSupplier } from "./reorderList";
 
@@ -983,7 +983,7 @@ function ActionModal({ kind, products, preselected, onClose, onDone }:
         await api.postOnce("/stock-docs/write-offs", { location_id: fromLoc, reason, note, lines: out }, saveKey.current);   // a retry writes off once
       }
       onDone();
-    } catch (e: any) { setErr(e.message || "Could not save"); setBusy(false); if (e?.status === 409) setReload((n) => n + 1); }
+    } catch (e: any) { setErr(e.message || "Could not save"); setBusy(false); if (binsChanged(e)) setReload((n) => n + 1); }
   }
 
   return (

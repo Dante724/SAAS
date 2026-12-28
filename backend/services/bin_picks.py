@@ -214,6 +214,11 @@ async def enabled(db, org_id: str) -> bool:
         Organisation.id == org_id))).scalar_one_or_none())
 
 
+async def put_in(db, org_id: str, bin_id: Optional[str]) -> Optional[str]:
+    """The bin named for stock coming in; ignored while the shop's bins are off."""
+    return bin_id if bin_id and await enabled(db, org_id) else None
+
+
 async def taken_for_order(db, order_id: str) -> dict:
     """{part_id: [bin name, …]} a job's products came out of and haven't gone back to (its movements)."""
     from backend.models import ClientReturn, StockMovement, StorageBin

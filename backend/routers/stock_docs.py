@@ -317,6 +317,7 @@ async def _create_return(data: ReturnIn, db: AsyncSession, current: Employee):
             Part.id == ln.part_id, Part.org_id == current.org_id))).scalar_one_or_none()
         if not part:
             raise HTTPException(404, "Product not found")
+        stock_rows.check_whole(part, ln.qty)
         unit = None
         if ln.serialized_item_id or part.serialized:
             # council M8: same rule as a write-off — a serialized product's line names its unit,
@@ -520,6 +521,7 @@ async def _create_write_off(data: WriteOffIn, db: AsyncSession, current: Employe
             Part.id == ln.part_id, Part.org_id == current.org_id))).scalar_one_or_none()
         if not part:
             raise HTTPException(404, "Product not found")
+        stock_rows.check_whole(part, ln.qty)
         unit = None
         if ln.serialized_item_id or part.serialized:
             # QA F2: a serialized product's line names its unit, which must be in stock here
@@ -599,11 +601,13 @@ async def edit_write_off_line(
     if not ln:
         raise HTTPException(404, "Line not found")
     if data.qty is not None and data.qty != ln.qty:
-        serialized = ln.serialized_item_id or (await db.execute(select(Part.serialized).where(
+        part = (await db.execute(select(Part).where(
             Part.id == ln.part_id, Part.org_id == current.org_id))).scalar_one_or_none()
-        if serialized:
+        if ln.serialized_item_id or (part is not None and part.serialized):
             raise HTTPException(422, "This line is one serialized unit — its quantity can't change. "
                                      "Add or remove a line naming each IMEI / serial instead.")
+        if part is not None:
+            stock_rows.check_whole(part, data.qty)
 
     w = await wh.resolve(db, current.org_id, warehouse_id=doc.warehouse_id)
     if data.qty is not None and data.qty != ln.qty:

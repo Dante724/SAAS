@@ -17,7 +17,7 @@ import ScanButton from "../../components/ScanButton";
 import UnitSerials, { unnamedUnits } from "../../components/UnitSerials";
 import BinPicker, { BinSelect } from "../../components/BinPicker";
 import { useBinsEnabled, useLocationBins } from "../../hooks/useBins";
-import { binsBlock, fitPicks, heldAt, pickedQty, type BinPick, type HeldBin } from "../../lib/stockBins";
+import { binsBlock, binsChanged, fitPicks, heldAt, pickedQty, type BinPick, type HeldBin } from "../../lib/stockBins";
 import ReaderCharge from "../../components/ReaderCharge";
 import CardPaymentsList from "../../components/CardPaymentsList";
 import { useCardReaders } from "../../lib/cardReaders";
@@ -396,7 +396,7 @@ export default function SalesPOS() {
       paid({ id: r.id, fromCart: true }, r.paid ? `Sale ${r.sale_number} · ${cash(r.total)}${red}` : `Sale ${r.sale_number} saved · ${cash(r.due)} to pay later`, r.change_due, !!r.paid);
     } catch (e: any) {
       flash(e.message || "Couldn't make the sale. Try again."); setRequote((n) => n + 1);
-      if (binsOn && e?.status === 409) refreshBins();
+      if (binsOn && binsChanged(e)) refreshBins();
     } finally { setBusy(false); }
   }
 

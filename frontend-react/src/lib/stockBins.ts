@@ -34,6 +34,8 @@ export type HeldBin = { bin_id: string | null; bin?: string | null; location_id?
  *  it elsewhere if that bin is short by then. Without it a person chose, and it is exactly these. */
 export type BinPick = { bin_id: string | null; qty: number; auto?: boolean };
 /** Did a person choose these bins? */
+/** A save refused because a bin ran short (409) or was deleted (404): look at the shelves again. */
+export const binsChanged = (e: any) => e?.status === 409 || e?.status === 404;
 export const chosen = (picks: BinPick[] = []) => picks.some((p) => !p.auto);
 export type Bin = { id: string; name: string; location_id?: string; warehouse_id?: string | null; is_default?: boolean };
 

@@ -31,6 +31,7 @@ let on = true;
 let now = TWO;            // what the bins hold when the till looks again
 let units: any[] = [];    // recorded serials
 let into: string | null = null;   // the bin planned for the transfer line
+let bounceAs = 409;
 let bounce = "";          // this path refuses once: s1 was emptied meanwhile
 let draft = false, loose = false;
 let refuse = false;       // the next sale finds its bin short
@@ -39,12 +40,12 @@ let writes: { method: string; path: string; body: any }[] = [];
 const sent = (path: string) => writes.find((w) => w.path === path)?.body;
 
 beforeEach(() => {
-  on = true; now = TWO; refuse = false; bounce = ""; draft = false; loose = false; into = null; units = [{ id: "u1", serial_number: "IMEI-1", status: "in_stock", bin: "Shelf 2", bin_id: "s2", location_id: "L1" }]; stock = { items: TWO, total_available: 7 }; writes = []; localStorage.clear();
+  on = true; now = TWO; refuse = false; bounceAs = 409; bounce = ""; draft = false; loose = false; into = null; units = [{ id: "u1", serial_number: "IMEI-1", status: "in_stock", bin: "Shelf 2", bin_id: "s2", location_id: "L1" }]; stock = { items: TWO, total_available: 7 }; writes = []; localStorage.clear();
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const u = new URL(url, "http://x"); const p = u.pathname.replace("/api", ""); const method = init?.method || "GET";
     const body = init?.body ? JSON.parse(String(init.body)) : null;
     if (method !== "GET" && p !== "/sales/quote") writes.push({ method, path: p, body });
-    if (method !== "GET" && bounce === p) { bounce = ""; stock = { items: [row("s1", "Shelf 1", 0), row("s2", "Shelf 2", 6)] }; return reply({ detail: "Only 0 of “Screen” in bin Shelf 1, not 1." }, 409); }
+    if (method !== "GET" && bounce === p) { bounce = ""; stock = { items: [row("s1", "Shelf 1", 0), row("s2", "Shelf 2", 6)] }; return reply({ detail: "Only 0 of “Screen” in bin Shelf 1, not 1." }, bounceAs); }
     if (p === "/transfers/t1" && draft) return reply({ id: "t1", status: "draft", from_location: "Main", from_location_id: "L1", to_location: "Annex", to_location_id: "L2",
       lines: [{ id: "tl", part_id: "p1", part_name: "Screen", qty: 2, serials: [], bins: [{ bin_id: "s1", bin: "Shelf 1", qty: 2 }], to_bin_id: null }] });
     if (p === "/staff/inventory-settings") return reply({ enable_bins: on });
@@ -240,8 +241,8 @@ describe("stock documents", () => {
     await userEvent.click(screen.getByRole("button", { name: "Return to supplier" }));
     await waitFor(() => expect(sent("/stock-docs/returns")?.lines).toEqual([{ part_id: "p1", qty: 2, bins: [{ bin_id: "s2", qty: 2 }] }]));
   });
-  it("a transfer draft whose bin is empty now: pick another on the same screen and send", async () => {
-    draft = true; bounce = "/transfers/t1/status";
+  it.each([["empty", 409], ["deleted", 404]])("a transfer draft whose bin is %s now: pick another on the same screen and send", async (_why, status) => {
+    draft = true; bounceAs = status as number; bounce = "/transfers/t1/status";
     render(<TransferDrawer id="t1" onClose={() => {}} onChanged={() => {}} />);
     expect(await screen.findByText("From Shelf 1")).toBeInTheDocument();
     await waitFor(() => expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/staff/inventory-settings"), expect.anything()));

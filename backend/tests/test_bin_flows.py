@@ -1,5 +1,7 @@
 """Every flow that takes stock out of a bin, tried with the picks a screen, a stale tab or an older
 client could send: odd quantities, wrong bins, another warehouse, repeats, undo, and bins switched off."""
+import asyncio
+import os
 import uuid
 
 import pytest
@@ -19,6 +21,7 @@ from backend.tests.test_inventory_bins_passport_stocktake import (
 )
 
 pytestmark = pytest.mark.asyncio
+pg = pytest.mark.skipif(not (os.environ.get("TEST_DATABASE_URL") or "").startswith("postgresql"), reason="row locks need Postgres")
 FULL = {"A1": 3, "B1": 4}
 FLOWS = ("till", "job", "new_job", "write_off", "supplier_return", "adjust", "adjust_down", "transfer")
 
@@ -684,3 +687,168 @@ async def test_rows_are_locked_in_a_fixed_order():
     with pytest.raises(RuntimeError):
         await stock_rows.rows(Db(), "p", "l", lock=True)
     assert "ORDER BY stock_levels.id" in seen[0]
+
+
+# Second retest: bins sent with "ready", whole pieces, stock coming in, and lock order.
+
+async def _up(client, H, loc, pid, qty, **kw):
+    return await client.post(f"/api/inventory/parts/{pid}/adjust", headers=H, json={
+        "location_id": loc, "qty": qty, "movement_type": "adjust", **kw})
+
+
+async def _left(client, H, pid):
+    out = {}
+    for i in (await client.get(f"/api/inventory/parts/{pid}/stock", headers=H)).json()["items"]:
+        if i["available"]:
+            out[i["bin"]] = out.get(i["bin"], 0) + i["available"]
+    return out
+
+
+async def _draft(client, H, loc, *lines, far=None):
+    r = await client.post("/api/transfers", headers=H, json={"from_location_id": loc, "to_location_id": far or await _far(client, H),
+                                                            "lines": list(lines)})
+    assert r.status_code == 201, r.text
+    tid = r.json()["id"]
+    return tid, (await client.get(f"/api/transfers/{tid}", headers=H)).json()["lines"]
+
+
+async def _saved(db, tid):
+    db.expire_all()
+    from backend.models import StockTransfer
+    st = (await db.execute(select(StockTransfer.status).where(StockTransfer.id == tid))).scalar_one()
+    ls = (await db.execute(select(StockTransferLine.id, StockTransferLine.qty, StockTransferLine.bins, StockTransferLine.serial_ids)
+                           .where(StockTransferLine.transfer_id == tid).order_by(StockTransferLine.id))).all()
+    return st, [tuple(x) for x in ls]
+
+
+@pytest.mark.parametrize("flow", FLOWS)
+@pytest.mark.parametrize("on", (True, False))
+async def test_fraction_line_of_a_piece_product(client, db, flow, on):
+    """1.5 pieces, no bins / auto / chosen: never a fraction left in a bin."""
+    H, loc, a, b, pid = await _stocked(client)
+    await _bins(client, H, on)
+    got = {}
+    for name, bins in (("none", None), ("auto", [{"bin_id": a, "qty": 1.5, "auto": True}]), ("one", [{"bin_id": a, "qty": 1.5}]),
+                       ("two", [{"bin_id": a, "qty": 1}, {"bin_id": b, "qty": .5}])):
+        got[name] = (await _take(client, H, loc, pid, 1.5, flow, bins)).status_code
+    assert set(got.values()) == {422}, got
+    await _in_step(client, db, H, pid, FULL)
+
+
+async def test_adjust_up_total_must_match(client, db):
+    H, loc, a, b, pid = await _stocked(client)
+    r = await _up(client, H, loc, pid, 2, bins=[{"bin_id": a, "qty": 5}])
+    assert r.status_code == 422, f"asked for 5 in A1 but qty 2: {r.status_code}, now {await _left(client, H, pid)}"
+
+
+async def test_adjust_up_two_bins_refused_and_back_down(client, db):
+    H, loc, a, b, pid = await _stocked(client)
+    assert (await _up(client, H, loc, pid, 2, bins=[{"bin_id": a, "qty": 1}, {"bin_id": b, "qty": 1}])).status_code == 422
+    await _in_step(client, db, H, pid, FULL)
+    assert (await _up(client, H, loc, pid, 2, bins=[{"bin_id": a, "qty": 2}])).status_code == 200
+    await _in_step(client, db, H, pid, {"A1": 5, "B1": 4})
+    assert (await _up(client, H, loc, pid, -2, bins=[{"bin_id": a, "qty": 2}])).status_code == 200
+    await _in_step(client, db, H, pid, FULL)
+
+
+async def test_adjust_up_into_no_bin(client, db):
+    """A person says "in no bin" while the warehouse has a default bin."""
+    H, loc, a, b = await _shop(client, default="A1")
+    pid = (await _product(client, H))["id"]
+    assert (await _up(client, H, loc, pid, 2, bins=[{"bin_id": None, "qty": 2}])).status_code == 200
+    await _in_step(client, db, H, pid, {None: 2})
+
+
+@pytest.mark.parametrize("way", ("till", "job", "adjust"))
+async def test_switch_off_stale_bin_for_stock_coming_in(client, db, way):
+    """Off = ignored: a tab still naming a bin deleted since must not block the goods coming back."""
+    H, loc, a, b, pid = await _stocked(client)
+    g = (await _bin(client, H, loc, "G1"))["id"]
+    assert (await client.delete(f"/api/bins/{g}", headers=H)).status_code == 200
+    await _bins(client, H, False)
+    if way == "till":
+        till = await _till(client, H)
+        sid = (await _sale(client, H, pid, 1, till=till)).json()["id"]
+        r = await client.post(f"/api/sales/{sid}/returns", headers=H, json={"account_id": till, "lines": [
+            {"line_id": await _sale_line(db, sid), "qty": 1, "bin_id": g}]})
+    elif way == "job":
+        oid = await _order(client, H, loc)
+        await _add_product_line(client, H, oid, pid, 1)
+        r = await client.post("/api/returns", headers=H, json={"order_id": oid, "lines": [{"part_id": pid, "qty": 1, "bin_id": g}]})
+    else:
+        r = await _up(client, H, loc, pid, 1, bin_id=g)
+    assert r.status_code < 300, r.text
+
+
+@pg
+@pytest.mark.parametrize("on", (True, False))
+@pytest.mark.parametrize("free,locked", (("till", "job"), ("write_off", "job"), ("adjust", "job"), ("till", "transfer"),
+                                         ("write_off", "till_bins"), ("adjust", "till_bins"), ("till", "write_off_bins")))
+async def test_pg_unlocked_draw_meets_a_locking_one(client, db, monkeypatch, free, locked, on):
+    """`free` sends no bins and spans both bins (updates the fuller one first, no lock taken before);
+    `locked` locks every row of the product in id order. The second starts inside the first's gap."""
+    from sqlalchemy.ext.asyncio import AsyncSession
+    H, loc, a, b = await _shop(client)
+    await _bins(client, H, on)
+    real, gate = AsyncSession.execute, {}
+
+    async def execute(self, q, *x, **k):
+        t = str(q) if not isinstance(q, str) else q
+        if gate and "FROM stock_levels" in t and "FOR UPDATE" in t[-60:]:
+            try:
+                await asyncio.wait_for(gate["go"].wait(), 3)
+            except asyncio.TimeoutError:
+                pass
+        res = await real(self, q, *x, **k)
+        if gate and t.startswith("UPDATE stock_levels") and not gate["go"].is_set():
+            gate["go"].set()
+            await asyncio.sleep(.25)
+        return res
+    monkeypatch.setattr(AsyncSession, "execute", execute)
+    codes = []
+    for i in range(4):
+        pid = (await _product(client, H))["id"]
+        big, small = (a, b) if i % 2 else (b, a)
+        await _receive(client, H, loc, pid, 4, bin_id=small)
+        await _receive(client, H, loc, pid, 5, bin_id=big)
+        bins = [{"bin_id": a, "qty": 1}, {"bin_id": b, "qty": 1}]
+        flow = locked.replace("_bins", "")
+        gate["go"] = asyncio.Event()
+        rs = await asyncio.wait_for(asyncio.gather(_take(client, H, loc, pid, 6, free),
+                                                   _take(client, H, loc, pid, 2, flow, bins if locked.endswith("_bins") else None)), 90)
+        gate.clear()
+        codes.append(tuple(r.status_code for r in rs))
+    assert max(max(c) for c in codes) < 500, codes
+
+
+BAD = ("other_shop", "other_location", "deleted", "unknown", "mixed_other_shop", "short", "total_low", "total_high", "half", "twice_same_bin", "loose_none")
+
+
+@pytest.mark.parametrize("bad", BAD)
+async def test_ready_with_wrong_bins_changes_nothing(client, db, bad):
+    H, loc, a, b, pid = await _stocked(client)
+    _H2, _l, theirs, _b, _p = await _stocked(client)
+    far = await _far(client, H)
+    away, gone = (await _bin(client, H, far, "Z1"))["id"], (await _bin(client, H, loc, "G1"))["id"]
+    await client.delete(f"/api/bins/{gone}", headers=H)
+    tid, ls = await _draft(client, H, loc, {"part_id": pid, "qty": 2, "bins": [{"bin_id": a, "qty": 2}]}, far=far)
+    assert (await _take(client, H, loc, pid, 2, "write_off", [{"bin_id": a, "qty": 2}])).status_code == 201
+    assert (await _step(client, H, tid, "ready")).status_code == 409
+    before = await _saved(db, tid)
+    bins = {"other_shop": [(theirs, 2)], "other_location": [(away, 2)], "deleted": [(gone, 2)], "unknown": [("nope", 2)],
+            "mixed_other_shop": [(b, 1), (theirs, 1)], "short": [(a, 2)], "total_low": [(b, 1)], "total_high": [(b, 3)],
+            "half": [(a, .5), (b, 1.5)], "twice_same_bin": [(a, 1), (a, 1)], "loose_none": [(None, 2)]}[bad]
+    r = await _step(client, H, tid, "ready", lines=[{"line_id": ls[0]["id"], "bins": [{"bin_id": x, "qty": q} for x, q in bins]}])
+    left = await _left(client, H, pid)
+    assert r.status_code in (404, 409, 422), f"{r.status_code}, stock now {left}"
+    assert left == {"A1": 1, "B1": 4} and await _saved(db, tid) == before
+
+
+async def test_changing_a_quantity_keeps_whole_pieces(client, db):
+    H, loc, a, b, pid = await _stocked(client)
+    oid = await _order(client, H, loc)
+    await _add_product_line(client, H, oid, pid, 1)
+    lid = (await client.get(f"/api/orders/{oid}", headers=H)).json()["lines"][0]["id"]
+    assert (await client.patch(f"/api/orders/{oid}/lines/{lid}", headers=H, json={"qty": 1.5})).status_code == 422
+    assert (await client.patch(f"/api/orders/{oid}/lines/{lid}", headers=H, json={"qty": 2})).status_code == 200
+    assert await _raw(db, pid) == 5

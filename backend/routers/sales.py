@@ -927,6 +927,7 @@ async def shelve_returned(db, org_id: str, sale, ln, draws: dict, qty: float, un
         held[b] = held.get(b, 0.0) + float(q)
     parts, rest = stock_rows.pick_back(held, qty, first=[u.bin_id for u in units])
     draws["bins"] = [[b, q] for b, q in held.items() if q > 1e-9]
+    to_bin = await bin_picks.put_in(db, org_id, to_bin)
     if to_bin:
         await stock_rows.check_bin(db, org_id, sale.location_id, to_bin)
         landed = [(to_bin, float(qty))]

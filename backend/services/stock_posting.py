@@ -37,6 +37,7 @@ async def apply_receipt_line(
     create_batch: bool = True, set_last_cost: bool = False, expiry_date=None, lot: str | None = None,
     supplier_id: str | None = None, movement_type: str = "receive", warehouse_id: str | None = None,
     cost_known: bool = False, out: dict | None = None,
+    loose: bool = False,
 ) -> float:
     """Post `qty` of `part` into `location_id` at `unit_cost`. Returns the unit cost used.
 
@@ -47,7 +48,8 @@ async def apply_receipt_line(
     - `set_last_cost` also refreshes `part.cost_price` (postings do; PO-receive leaves it).
     - `expiry_date` dates the cost layer for FEFO (expiry-tracked products).
     - Serials are expected already checked by `serial_intake.validate_intake`.
-    - ii144c: no bin given → the location warehouse's default bin, when one is set. Each unit records
+    - ii144c: no bin given → the location warehouse's default bin, when one is set. `loose` keeps it
+      in no bin instead. Each unit records
       its supplier and supplier-warranty end date (the product's supplier warranty from today).
     - `movement_type` names the audit row (a manual count-in is an `adjust`, not a `receive`);
       `warehouse_id` tags the movement and the cost layer (default: the stock row's warehouse).
@@ -57,7 +59,7 @@ async def apply_receipt_line(
     from backend.services import stock_rows
     if bin_id:
         await stock_rows.check_bin(db, org_id, location_id, bin_id)
-    else:
+    elif not loose:
         bin_id = await stock_rows.default_bin(db, org_id, location_id)
 
     # Global moving-average: weight existing on-hand (across ALL locations) against the
