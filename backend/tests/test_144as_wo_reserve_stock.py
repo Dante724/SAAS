@@ -8,7 +8,7 @@ async def _loc(client, h):
 
 
 async def _part_with_stock(client, h, loc, name, sku, qty):
-    pid = (await client.post("/api/inventory/parts", json={"name": name, "sku": sku}, headers=h)).json()["id"]
+    pid = (await client.post("/api/inventory/parts", json={"name": name, "sku": sku, "cost_price": 1}, headers=h)).json()["id"]
     await client.post(f"/api/inventory/parts/{pid}/adjust", headers=h,
                       json={"location_id": loc, "qty": qty, "movement_type": "receive"})
     return pid
