@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.db.database import get_db
 from backend.models import StorageBin, StockLevel, StockMovement, Location, Organisation, Part
 from backend.services import numbering, stock_rows
+from backend.services import warehouses as _wh
 from backend.services.auth import get_current_employee, require_perm, Employee
 from backend.services.money import Qty  # NUMERIC input bounds (N3)
 
@@ -125,7 +126,6 @@ class BinIn(BaseModel):
 
 async def _warehouse_for(db, org_id: str, location_id: str, warehouse_id: Optional[str]) -> str:
     from backend.models import Warehouse
-    from backend.services import warehouses as _wh
     if warehouse_id:
         w = (await db.execute(select(Warehouse).where(
             Warehouse.id == warehouse_id, Warehouse.org_id == org_id, Warehouse.location_id == location_id,
@@ -208,6 +208,7 @@ async def create_bin(
     if not loc:
         raise HTTPException(404, "Warehouse not found")
     wid = await _warehouse_for(db, current.org_id, data.location_id, data.warehouse_id)
+    await _wh.require_reach(db, data.location_id, wid, current)
     code = (data.barcode or "").strip()
     if code:
         code = _label_code(data.barcode_type, code)
@@ -238,6 +239,7 @@ async def update_bin(
         StorageBin.id == bin_id, StorageBin.org_id == current.org_id))).scalar_one_or_none()
     if not b:
         raise HTTPException(404, "Bin not found")
+    await _wh.require_reach(db, b.location_id, b.warehouse_id, current)
     if not b.warehouse_id:
         b.warehouse_id = await _warehouse_for(db, current.org_id, b.location_id, None)
     name = (data.name or "").strip() or b.name
@@ -272,6 +274,7 @@ async def delete_bin(
         StorageBin.id == bin_id, StorageBin.org_id == current.org_id))).scalar_one_or_none()
     if not b:
         raise HTTPException(404, "Bin not found")
+    await _wh.require_reach(db, b.location_id, b.warehouse_id, current)
     qty = (await db.execute(select(func.coalesce(func.sum(StockLevel.qty_available), 0))
         .join(Part, Part.id == StockLevel.part_id)
         .where(StockLevel.bin_id == b.id, Part.org_id == current.org_id))).scalar() or 0

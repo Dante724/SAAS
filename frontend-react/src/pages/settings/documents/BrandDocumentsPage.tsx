@@ -3,6 +3,7 @@
 // documents, filled in with its latest real records, at the real paper size — click a section to
 // hide, move or resize it, click text to type over it, "+ Add detail" for more fields.
 // Changes save by themselves (like the editor), into the same templates and fields as before.
+import { ErrorState } from "../../../components/EmptyState";
 import { laborText } from "../../../lib/labor";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Check, ChevronRight, ImagePlus, LayoutTemplate, Plus, Search, Trash2 } from "lucide-react";
@@ -54,10 +55,15 @@ export default function BrandDocumentsPage({ templates, reload, onOpenEditor, on
   const isDirty = (d: Doc) => d.html !== d.saved.html || JSON.stringify(d.meta) !== d.saved.meta;
 
   // ── load: the shop's brand, and its template (or the standard layout) per document ──
-  useEffect(() => {
-    Promise.all([api.get<any>("/branding").catch(() => ({})), api.get<any>("/staff/company").catch(() => ({}))])
-      .then(([b, c]) => setBrand({ color: b?.primary_color || null, docOn: !!b?.doc_color_on, logo: c?.logo_data || "", note: c?.company_note || "" }));
-  }, []);
+  // If either fails, the page says so: a blank footer or logo would be saved over the shop's own.
+  const [brandFailed, setBrandFailed] = useState(false);
+  const loadBrand = () => {
+    setBrandFailed(false);
+    Promise.all([api.get<any>("/branding"), api.get<any>("/staff/company")])
+      .then(([b, c]) => setBrand({ color: b?.primary_color || null, docOn: !!b?.doc_color_on, logo: c?.logo_data || "", note: c?.company_note || "" }))
+      .catch(() => setBrandFailed(true));
+  };
+  useEffect(() => { loadBrand(); }, []);
   useEffect(() => {
     if (!templates) return;
     let on = true;
@@ -215,6 +221,7 @@ export default function BrandDocumentsPage({ templates, reload, onOpenEditor, on
   const anyDirty = Object.values(docs).some(isDirty);
   const statusText = status === "saving" ? "Saving…" : status === "error" ? "Not saved" : anyDirty ? "Unsaved changes" : status === "saved" ? "All changes saved" : "";
 
+  if (brandFailed) return <ErrorState title="Your brand details didn't load" onRetry={loadBrand} />;
   return (
     <div className="grid grid-cols-1 xl:grid-cols-[340px_minmax(0,1fr)] gap-5 pb-10">
       {/* ── left: brand & details ── */}
