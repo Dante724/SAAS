@@ -99,7 +99,7 @@ export default function AssetDrawer({ woNum, assetId, onClose, onSaved }: { woNu
   }
   async function archive() {
     if (a.asset_status === "written_off") { setToast("Already archived"); return; }
-    if (!(await confirmDialog(`Archive this ${assetNoun(a, term).toLowerCase()}? Staff can restore it later.`, { danger: true, confirmLabel: "Archive" }))) return;
+    if (!(await confirmDialog(`Archive this ${assetNoun(a, term).toLowerCase()}? It leaves the lists and its number can be used again. Its jobs stay.`, { danger: true, confirmLabel: "Archive" }))) return;
     setBusy(true);
     try { await api.post(`/assets/${assetId}/write-off`, { note: "Archived from asset drawer" }); setToast("Archived"); setTimeout(() => onClose(), 700); }
     catch (e: any) { setToast(e.message || "Couldn't archive. Try again."); setBusy(false); }

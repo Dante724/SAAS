@@ -16,6 +16,7 @@ from fastapi import HTTPException
 from sqlalchemy import Date, DateTime, Numeric, delete, func, insert, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
+from backend.db.asset_numbers import ARCHIVED, in_use
 from backend.models import AssetMovement, AssetNumber, Client, Device, MergeLog, _uuid
 from backend.services import crypto
 from backend.services import identifiers as ids
@@ -79,6 +80,10 @@ def _filled(target: dict, sources: list) -> dict:
         real = next((s["serial"] for s in sources if s["serial"] and not s["is_generated_serial"]), None)
         if real:
             out.update(serial=real, is_generated_serial=False)
+    if target["asset_status"] == ARCHIVED:      # one of them is still in use, so the item kept is too
+        live = next((s for s in sources if s["asset_status"] != ARCHIVED), None)
+        if live:
+            out["asset_status"] = live["asset_status"] or "in_use"
     custom = dict(target["custom_data"] or {})
     for s in sources:
         for k, v in (s["custom_data"] or {}).items():
@@ -101,7 +106,7 @@ async def preview(db, org_id: str, target_id: str, source_ids: list) -> dict:
     fills = _filled(target, sources)
     return {"target_id": target["id"], "jobs": counts.get("orders", 0) + counts.get("order_items", 0),
             "other_records": sum(n for k, n in counts.items() if k not in ("orders", "order_items")),
-            "fills": [f for f in fills if f not in ("is_generated_serial", "passcode_enc", "template_key")],
+            "fills": [f for f in fills if f not in ("is_generated_serial", "passcode_enc", "template_key", "asset_status")],
             "different_owners": len(owners) > 1}
 
 
@@ -126,6 +131,15 @@ def _seal(data: dict) -> str:
     def plain(v):
         return v.isoformat() if isinstance(v, (date, datetime)) else str(v)
     return crypto.encrypt(json.dumps(data, default=plain))
+
+
+async def _hold(db, org_id: str, device_id: str, numbers: dict, current) -> None:
+    """Put the free ones of these numbers on an item."""
+    taken = set((await db.execute(select(NT.c.key).where(NT.c.org_id == org_id, NT.c.key.in_(list(numbers))))).scalars())
+    for k, (kind, value) in numbers.items():
+        if k not in taken:
+            await db.execute(insert(NT).values(id=_uuid(), org_id=org_id, device_id=device_id, kind=kind, key=k,
+                                               value=value, current=k in current, generated=False, created_at=now_utc()))
 
 
 async def merge(db, org_id: str, actor_id: str, target_id: str, source_ids: list, *, passcode: bool = True) -> str:
@@ -156,6 +170,10 @@ async def merge(db, org_id: str, actor_id: str, target_id: str, source_ids: list
         await db.execute(update(DT).where(DT.c.id == target_id).values(**fills))
     await db.execute(update(NT).where(NT.c.device_id == target_id, NT.c.key.in_(_shown({**target, **fills})))
                      .values(current=True))
+    if {**target, **fills}["asset_status"] != ARCHIVED:
+        # archived items hold no numbers: theirs find the kept item too, unless another item has them now
+        here = _shown({**target, **fills})
+        await _hold(db, org_id, target_id, {**{k: v for s in sources for k, v in _shown(s).items()}, **here}, here)
     log = MergeLog(org_id=org_id, entity_type=ENTITY, target_id=target_id, moved=moved, created_by_id=actor_id,
                    source_snapshots=[{"sealed": _seal({"items": sources, "numbers": numbers, "fills": fills,
                                                        "before": {k: target[k] for k in fills}})}],
@@ -222,9 +240,15 @@ async def undo(db, org_id: str, actor_id: str, log_id: str) -> int:
             else:
                 await db.execute(insert(NT).values(**_revive(NT, n)))
                 now_on[n["key"]] = n
+    archived = {**target, **back}["asset_status"] == ARCHIVED
+    # what the merge took from archived items is free again, and an item that is archived again holds none
+    let_go = {k for s in items if s["asset_status"] == ARCHIVED for k in _shown(s)} - {n["key"] for n in kept["numbers"]}
+    await db.execute(delete(NT).where(NT.c.device_id == log.target_id,
+                                      NT.c.id.is_not(None) if archived else NT.c.key.in_(let_go - set(shown))))
     await db.execute(update(NT).where(NT.c.device_id == log.target_id).values(current=NT.c.key.in_(shown)))
     # A number nobody holds any more (released since) goes to the item that shows it.
-    for d_id, numbers in [(log.target_id, shown), *((s["id"], _shown(s)) for s in items)]:
+    for d_id, numbers in [(log.target_id, {} if archived else shown),
+                          *((s["id"], _shown(s)) for s in items if s["asset_status"] != ARCHIVED)]:
         for k, (kind, value) in numbers.items():
             if k not in now_on:
                 now_on[k] = {"device_id": d_id}
@@ -286,7 +310,7 @@ async def duplicates(db, org_id: str, limit: int = 50) -> list:
     rows = (await db.execute(select(
         Device.id, Device.vin, Device.hin, Device.imei, Device.serial, Device.brand, Device.model, Device.asset_type,
         Client.name.label("owner")).outerjoin(Client, Client.id == Device.client_id).where(
-        Device.org_id == org_id, Device.converted_to_part_id.is_(None),
+        Device.org_id == org_id, Device.converted_to_part_id.is_(None), in_use(Device.asset_status),
         or_(Device.vin.is_not(None), Device.hin.is_not(None), Device.imei.is_not(None), Device.serial.is_not(None)))
         .order_by(Device.created_at, Device.id))).mappings().all()
     groups: dict = {}

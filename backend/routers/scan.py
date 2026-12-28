@@ -95,6 +95,7 @@ async def _item(db: AsyncSession, org: str, code: str, serial: str | None):
         if conds:
             found += (await db.execute(select(Device).where(Device.org_id == org, or_(*conds))
                                        .order_by(Device.created_at, Device.id))).scalars().all()
+    found.sort(key=lambda d: d.asset_status == asset_numbers.ARCHIVED)       # an item in use comes first
     return (next((d for d in found if d.converted_to_part_id is None), None),
             next((d for d in found if d.converted_to_part_id), None))
 

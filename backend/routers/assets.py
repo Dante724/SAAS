@@ -747,6 +747,9 @@ async def update_asset(
         payload.pop("purchase_price", None)          # a cost they never saw stays as it was
     if payload.get("owner_type") == "client" and not (payload.get("client_id") or d.client_id):
         raise HTTPException(400, "Pick the customer who owns this asset")
+    if d.client_id and "client_id" in payload and not payload["client_id"] \
+            and payload.get("owner_type", d.owner_type) != "company":
+        raise HTTPException(400, "Pick the customer who owns this item, or set the owner to Company.")
     if "client_id" in payload and payload["client_id"]:
         c = (await db.execute(select(Client).where(
             Client.id == payload["client_id"], Client.org_id == current.org_id))).scalar_one_or_none()

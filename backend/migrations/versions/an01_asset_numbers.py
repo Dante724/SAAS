@@ -1,7 +1,7 @@
 """One number, one item: a register of every VIN, HIN, IMEI and serial a shop's items answer to.
 
 Existing items keep everything they show. Where two of them already share a number, the oldest one
-holds it here and the others stay as they are; the shop sees them under Assets as possible
+in use holds it here and the others stay as they are; the shop sees them under Assets as possible
 duplicates and decides (nothing is merged or changed by this migration).
 
 Revision ID: an01
@@ -45,10 +45,13 @@ def upgrade() -> None:
     )
     conn = op.get_bind()
     devices = conn.execute(sa.text(
-        "SELECT id, org_id, vin, hin, imei, serial, is_generated_serial, converted_to_part_id FROM devices "
+        "SELECT id, org_id, vin, hin, imei, serial, is_generated_serial, converted_to_part_id, asset_status "
+        "FROM devices "
         "WHERE org_id IS NOT NULL ORDER BY org_id, created_at, id")).mappings().all()
     seen, rows, now = set(), [], datetime.utcnow()
     for d in devices:
+        if d["asset_status"] == "written_off":
+            continue            # archived: its number is free for an item in use
         for kind in ("vin", "hin", "imei", "serial"):
             key = _key(d[kind])
             if not key or (d["org_id"], key) in seen:

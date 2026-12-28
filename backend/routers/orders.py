@@ -1582,6 +1582,8 @@ async def _item_on_file(data: OrderIn, db: AsyncSession, current: Employee) -> N
             Device.id == data.device_id, Device.org_id == current.org_id))).scalar_one_or_none()
         if item is None:
             raise HTTPException(404, "Asset not found")
+        if item.converted_to_part_id:
+            raise HTTPException(409, "This item became a product, so it can't go on a job. Add it as a new item.")
     elif typed:
         item = await asset_numbers.holder(db, current.org_id, *(ids.normalize(k, v) for k, v in typed.items()))
     if item is None:
@@ -1608,6 +1610,11 @@ async def _item_on_file(data: OrderIn, db: AsyncSession, current: Employee) -> N
                 "message": f"That number is already on file: {name}, {f'owned by {owner}' if owner else 'a company item'}. "
                            "Pick it from the list to use it on this job."})
     data.client_id = data.client_id or item.client_id
+    if item.asset_status == asset_numbers.ARCHIVED:      # it's back in the shop: in the lists again too
+        from backend.routers.assets import _log_asset
+        item.asset_status = "in_use"
+        await _log_asset(db, current.org_id, item.id, "restored", from_zone=asset_numbers.ARCHIVED, to_zone="in_use",
+                         note="Back in for a job", by=current.id)
     if not data.device_id:       # found by its number: what was typed fills in what the item is missing
         from backend.models import AssetNumber
         its = set((await db.execute(select(AssetNumber.key).where(AssetNumber.device_id == item.id))).scalars())

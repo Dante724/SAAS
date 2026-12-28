@@ -13,6 +13,8 @@ PREV = "ph01"
 ITEMS = [
     {"id": "old", "org_id": "orgA", "client_id": "cl-orgA", "hin": "US-ABC12345D404", "created_at": "2024-01-01 00:00:00"},
     {"id": "new", "org_id": "orgA", "client_id": "cl-orgA", "hin": "abc12345d404", "created_at": "2025-01-01 00:00:00"},
+    {"id": "gone", "org_id": "orgA", "client_id": "cl-orgA", "hin": "ABC12345D404", "asset_status": "written_off",
+     "created_at": "2023-01-01 00:00:00"},
     {"id": "none", "org_id": "orgA", "client_id": "cl-orgA", "serial": "N/A", "created_at": "2025-01-01 00:00:00"},
     {"id": "other", "org_id": "orgB", "client_id": "cl-orgB", "hin": "ABC12345D404", "created_at": "2025-01-01 00:00:00"},
 ]

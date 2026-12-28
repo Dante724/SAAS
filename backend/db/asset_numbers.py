@@ -7,6 +7,7 @@
 - a number is either in the register, on one item, or free. Taking one is always a new row, so
   the unique index settles two saves at the same moment, and a taken one is refused with a 409
   that names the item, so staff open that one instead of adding it twice;
+- an archived item gives its numbers up, so the next item can have them;
 - a corrected typing mistake is free again. A number Tekly gave, and the numbers of items merged
   into this one, stay with the item, so an old sticker still finds it;
 - a corrected number is written to the item's history.
@@ -21,6 +22,14 @@ from backend.services import identifiers as ids
 LABELS = {"vin": "VIN", "hin": "HIN", "imei": "IMEI", "serial": "Serial"}
 KINDS = tuple(LABELS)
 MAX_LEN = {"vin": 20, "hin": 20, "imei": 40, "serial": 100}      # what the columns hold
+
+
+ARCHIVED = "written_off"
+
+
+def in_use(col):
+    """A condition on Device.asset_status: not archived."""
+    return or_(col.is_(None), col != ARCHIVED)
 
 
 def _numbers(d) -> dict:
@@ -48,7 +57,7 @@ def _changes(d) -> list:
 
 
 def _generate(session, d, pending: dict) -> str:
-    from backend.models import AssetNumber, NumberSequence, Organisation
+    from backend.models import AssetNumber, Device, NumberSequence, Organisation
     from backend.services import numbering
     if session.get_bind().dialect.name == "postgresql":
         from sqlalchemy.dialects.postgresql import insert
@@ -70,8 +79,9 @@ def _generate(session, d, pending: dict) -> str:
         value = ids.normalize("serial", numbering.render(tpl, n, tokens=tokens))
         key = ids.number_key(value)
         if key and key not in pending and not session.execute(select(AssetNumber.id).where(
-                AssetNumber.org_id == d.org_id, AssetNumber.key == key)).first():
-            return value
+                AssetNumber.org_id == d.org_id, AssetNumber.key == key)).first() and not session.execute(
+                select(Device.id).where(Device.org_id == d.org_id, Device.serial == value).limit(1)).first():
+            return value            # an archived item's sticker is never printed for another item
     raise HTTPException(409, "Couldn't find a free number. Check the pattern in Settings › Inventory.")
 
 
@@ -101,8 +111,8 @@ def _release(session, d, row) -> None:
     on; otherwise it is free."""
     from backend.models import Device
     other = session.execute(select(Device).where(
-        Device.org_id == d.org_id, Device.id != d.id, Device.converted_to_part_id.is_(None), _shows(row.key))
-        .order_by(Device.created_at, Device.id).limit(1)).scalars().first()
+        Device.org_id == d.org_id, Device.id != d.id, Device.converted_to_part_id.is_(None),
+        in_use(Device.asset_status), _shows(row.key)).order_by(Device.created_at, Device.id).limit(1)).scalars().first()
     if other is None or other in session.deleted or row.key not in _numbers(other):
         session.delete(row)
         return
@@ -128,6 +138,10 @@ def _settle(session, d, pending: dict) -> None:
             row.current = False
             if not row.generated:
                 _release(session, d, row)
+        return
+    if d.asset_status == ARCHIVED:
+        for row in known.values():
+            _release(session, d, row)
         return
     touched = None if is_new else {ids.number_key(now) for _, _, now in _changes(d)}
     wanted = _numbers(d)
@@ -172,7 +186,8 @@ def _one_number_one_item(session, flush_context, instances) -> None:
     new = [o for o in session.new if isinstance(o, Device)]
     changed = [o for o in session.dirty if isinstance(o, Device) and o.org_id and (
         _changes(o) or inspect(o).attrs.converted_to_part_id.history.has_changes()
-        or not (_numbers(o) or o.converted_to_part_id))]
+        or inspect(o).attrs.asset_status.history.has_changes()
+        or not (_numbers(o) or o.converted_to_part_id or o.asset_status == ARCHIVED))]
     pending: dict = {}
     for d in [o for o in session.deleted if isinstance(o, Device) and o.org_id]:
         for row in _rows(session, d).values():
@@ -194,7 +209,7 @@ def _one_number_one_item(session, flush_context, instances) -> None:
 
 async def ensure_number(db, d) -> None:
     """Give an item saved before this rule its shop number when it has none."""
-    if not _numbers(d) and not d.converted_to_part_id:
+    if not _numbers(d) and not d.converted_to_part_id and d.asset_status != ARCHIVED:
         if d not in db.new:
             flag_modified(d, "serial")      # so the save below settles it
         await db.flush()

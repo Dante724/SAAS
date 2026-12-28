@@ -438,3 +438,87 @@ async def test_an_import_finds_the_item_by_any_number_and_says_when_the_owner_ch
     assert (await _get(client, tenant, a["id"]))["client_id"] == bob       # the same item, not a second one
     moves = (await client.get(f"/api/assets/{a['id']}/movements", headers=tenant)).text
     assert "Changed by an import" in moves and "Ann" in moves and "Bob" in moves
+
+
+# ── archived items (rules check against Orderry, 28 Dec 2026) ──────────────────────────────────
+async def _archive_item(client, h, aid):
+    assert (await client.post(f"/api/assets/{aid}/write-off", json={}, headers=h)).status_code == 201
+
+
+@pytest.mark.asyncio
+async def test_archiving_an_item_frees_its_number(client, tenant, db):
+    cid = await _person(client, tenant, "Arch")
+    old = await _item(client, tenant, cid, hin=HIN)
+    given = (await _job(client, tenant, cid, asset_generate=True)).json()["device"]
+    for a in (old, given):
+        await _archive_item(client, tenant, a["id"])
+    # typed on a job: a new item, not the archived one
+    r = await _job(client, tenant, cid, asset_brand="Yamaha", asset_hin=HIN)
+    assert r.status_code in (200, 201) and r.json()["device"]["id"] != old["id"], r.text
+    assert (await _get(client, tenant, old["id"]))["hin"] == HIN          # the record keeps what it was
+    # a number the shop gave isn't printed for another item
+    again = (await _job(client, tenant, cid, asset_generate=True)).json()["device"]
+    assert again["serial"] != given["serial"]
+    assert (await client.get("/api/assets/duplicates", headers=tenant)).json()["groups"] == []
+    r = await client.post("/api/scan/resolve", json={"code": HIN}, headers=tenant)
+    assert r.json().get("id") != old["id"], r.text
+
+
+@pytest.mark.asyncio
+async def test_an_archived_item_back_in_for_a_job_is_in_use_again(client, tenant, db):
+    cid = await _person(client, tenant, "Back")
+    a = await _item(client, tenant, cid, hin=HIN)
+    await _archive_item(client, tenant, a["id"])
+    assert (await _job(client, tenant, cid, device_id=a["id"])).status_code in (200, 201)
+    assert (await _get(client, tenant, a["id"]))["asset_status"] == "in_use"
+    r = await client.post("/api/assets", json={"client_id": cid, "brand": "C", "hin": HIN}, headers=tenant)
+    assert r.status_code == 409 and r.json()["detail"]["asset_id"] == a["id"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("keep_archived", [True, False])
+async def test_merging_a_live_item_with_an_archived_one_keeps_it_in_the_lists(client, tenant, db, monkeypatch, keep_archived):
+    from cryptography.fernet import Fernet
+
+    from backend.config import settings
+    monkeypatch.setattr(settings, "TOKEN_ENCRYPTION_KEY", Fernet.generate_key().decode())
+    cid = await _person(client, tenant, "Mix")
+    gone, live = await _item(client, tenant, cid, hin=HIN), await _item(client, tenant, cid, vin=VIN)
+    await _archive_item(client, tenant, gone["id"])
+    target, source = (gone, live) if keep_archived else (live, gone)
+    r = await client.post("/api/assets/merge", json={"target_id": target["id"], "source_ids": [source["id"]]}, headers=tenant)
+    assert r.status_code == 200, r.text
+    db.expire_all()
+    assert (await _get(client, tenant, target["id"]))["asset_status"] != "written_off"
+    for n in (HIN, VIN):
+        hit = (await client.get("/api/assets/lookup", params={"q": n}, headers=tenant)).json()["items"]
+        assert [i["id"] for i in hit] == [target["id"]], n
+    r = await client.post(f"/api/assets/merge/{r.json()['merge_log_id']}/undo", headers=tenant)
+    assert r.status_code == 200, r.text
+    db.expire_all()
+    assert (await _get(client, tenant, gone["id"]))["asset_status"] == "written_off"
+    rows = {(n.device_id, n.key) for n in (await db.execute(select(AssetNumber))).scalars()}
+    assert rows == {(live["id"], VIN)}
+
+
+@pytest.mark.asyncio
+async def test_clearing_the_customer_does_not_make_the_item_the_shops(client, tenant):
+    cid = await _person(client, tenant, "Own")
+    a = await _item(client, tenant, cid)
+    for body in ({"client_id": None}, {"client_id": ""}, {"client_id": None, "owner_type": "client"}):
+        r = await client.put(f"/api/assets/{a['id']}", json=body, headers=tenant)
+        assert r.status_code == 400, r.text
+    assert (await _get(client, tenant, a["id"]))["owner_type"] == "client"
+    r = await client.put(f"/api/assets/{a['id']}", json={"owner_type": "company", "client_id": None}, headers=tenant)
+    assert r.status_code == 200 and r.json()["owner_type"] == "company"
+
+
+@pytest.mark.asyncio
+async def test_an_item_that_became_a_product_cannot_go_on_a_job(client, tenant, db):
+    cid = await _person(client, tenant, "Conv")
+    a = await _item(client, tenant, cid)
+    part = (await client.post("/api/inventory/parts", json={"name": "Used", "cost_price": 5}, headers=tenant)).json()["id"]
+    await db.execute(Device.__table__.update().where(Device.id == a["id"]).values(converted_to_part_id=part))
+    await db.commit()
+    r = await _job(client, tenant, cid, device_id=a["id"])
+    assert r.status_code == 409 and "product" in r.json()["detail"], r.text
