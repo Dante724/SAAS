@@ -64,4 +64,12 @@ describe("choosing bins", () => {
     expect(picksLabel(held, [at("a", 2)])).toBe("A1");
     expect(picksLabel(held, [at("a", 2), at(null, 1)])).toBe("A1 (2), outside a bin (1)");
   });
+  it("half a whole piece stops the save even when nobody chose the bins; metres don't", () => {
+    const whole = held.map((h) => ({ ...h, whole: true }));
+    expect(binsBlock(whole, [auto("b", 0.5)], 0.5)).toBe("Whole pieces only, not 0.5.");
+    expect(binsBlock(held, [auto("b", 0.5)], 0.5)).toBeNull();
+  });
+  it("too little everywhere: says that, not that the chosen bin is empty", () => {
+    expect(pickProblem([held[0]], [at("gone", 90)], 90)).toMatch(/^Only .* in stock here, not 90\.$/);
+  });
 });

@@ -5,7 +5,7 @@
 export type PasteField = "code" | "mpn" | "name" | "qty" | "cost" | "markup" | "type" | "serials" | "ignore";
 // product_type (16a): the sheet's "Type" cell — serialized / expiry-tracked; only shapes new products.
 // serials: one cell per line, comma / semicolon / newline separated (only set when a column maps to it)
-export type PostRow = { code: string; mpn: string; name: string; qty: number; purchase_price: number; markup_pct: number; product_type?: string; serials?: string };
+export type PostRow = { code: string; mpn: string; name: string; qty: number; purchase_price: number; markup_pct: number; product_type?: string; serials?: string; bin_id?: string };
 
 export const FIELD_LABELS: Record<PasteField, string> = {
   code: "Code / SKU", mpn: "MPN", name: "Name", qty: "Qty", cost: "Cost", markup: "Markup %", type: "Product type", serials: "Serials", ignore: "Ignore",
