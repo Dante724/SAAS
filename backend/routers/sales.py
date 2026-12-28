@@ -2263,7 +2263,10 @@ async def scan_count(
         raise HTTPException(422, "Scan or type a code")
 
     from backend.routers.bins import find_by_code as _bin_by_code
+    from backend.services import bin_picks
     b = await _bin_by_code(db, current.org_id, code, names=False)
+    if b and not (st.by_bin or st.bin_id or await bin_picks.enabled(db, current.org_id)):
+        raise HTTPException(409, f"“{code}” isn't a product code")   # setting off: never a new product either
     if b:
         if b.location_id != st.location_id:
             raise HTTPException(409, f"Bin '{b.name}' is at another location")
@@ -2520,10 +2523,13 @@ async def export_count_sheet(
 
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["code", "barcode", "mpn", "name", "bin", "system_qty", "counted_qty"])
+    from backend.services import bin_picks
+    # setting off: no bin column, except on a count already going bin by bin, which can't be read without it
+    show_bin = bool(st.by_bin or st.bin_id) or await bin_picks.enabled(db, current.org_id)
+    w.writerow(["code", "barcode", "mpn", "name", *(["bin"] if show_bin else []), "system_qty", "counted_qty"])
     for ln, p in rows:
         w.writerow(safe_row([p.sku or p.code or p.barcode or "", p.barcode or "", p.mpn or "", p.name,
-                             bins.get(ln.bin_id, ""), "" if hide else (ln.system_qty or 0),
+                             *([bins.get(ln.bin_id, "")] if show_bin else []), "" if hide else (ln.system_qty or 0),
                              "" if ln.counted_qty is None else ln.counted_qty]))
     buf.seek(0)
     return StreamingResponse(

@@ -230,6 +230,12 @@ export default function SalesPOS() {
     return { ...withQty(l, qty), serials: (l.serials || []).slice(0, qty) };
   }));
   // The line sells what its bins add up to; clearing the last box keeps the quantity while the seller types.
+  /** Someone took from a chosen bin meanwhile: show what each bin holds now, so another can be picked here. */
+  const refreshBins = () => api.get<{ items: Product[] }>("/catalog/products").then((r) => {
+    setProducts(r.items || []);
+    const now = new Map((r.items || []).map((p) => [p.id, tillBins(p.bins, me?.location_id)]));
+    setCart((c) => c.map((l) => (l.held && now.get(l.ref_id) ? { ...l, held: now.get(l.ref_id) } : l)));
+  }).catch(() => undefined);
   const setPicks = (key: string, picks: BinPick[]) => setCart((c) => c.map((l) => l.key === key ? { ...l, picks, qty: pickedQty(picks) || l.qty } : l));
   // Bug 15 (part): a percent off one line (0–100), priced by the server like every cart change.
   const setLineDiscount = (key: string, v: string) => setCart((c) => c.map((l) => {
@@ -387,7 +393,10 @@ export default function SalesPOS() {
         ? " · " + Object.entries(r.redeemed).map(([k, v]) => `${k === "gift_card" ? "gift card" : k} ${cash(v as number)}`).join(", ") : "";
       // No profit here: the customer is usually looking at this screen.
       paid({ id: r.id, fromCart: true }, r.paid ? `Sale ${r.sale_number} · ${cash(r.total)}${red}` : `Sale ${r.sale_number} saved · ${cash(r.due)} to pay later`, r.change_due, !!r.paid);
-    } catch (e: any) { flash(e.message || "Couldn't make the sale. Try again."); setRequote((n) => n + 1); } finally { setBusy(false); }
+    } catch (e: any) {
+      flash(e.message || "Couldn't make the sale. Try again."); setRequote((n) => n + 1);
+      if (binsOn && e?.status === 409) refreshBins();
+    } finally { setBusy(false); }
   }
 
   // A cashbox set up from the inline form joins the list and takes this payment.

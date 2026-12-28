@@ -71,7 +71,7 @@ export default function SerialPassport({ unitId, onClose }: { unitId: string; on
                   <li key={i} className="ml-4">
                     <span className="absolute -left-[9px] w-[18px] h-[18px] rounded-full bg-white border border-slate-200 grid place-items-center"><M n={KIND[h.kind]?.icon || "circle"} c="text-xs text-primary" /></span>
                     <div className="font-semibold text-ink-primary">{KIND[h.kind]?.label || h.kind}{h.ref_label ? ` · ${h.ref_label}` : ""}</div>
-                    <div className="text-ink-tertiary">{[day(h.at), h.label, binsOn && h.bin ? `bin ${h.bin}` : null, h.by].filter(Boolean).join(" · ")}</div>
+                    <div className="text-ink-tertiary">{[day(h.at), binsOn || !/\bbin\b/i.test(h.label || "") ? h.label : null, binsOn && h.bin ? `bin ${h.bin}` : null, h.by].filter(Boolean).join(" · ")}</div>
                   </li>
                 ))}
               </ol>

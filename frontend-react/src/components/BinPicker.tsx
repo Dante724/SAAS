@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import TeklySelect from "./TeklySelect";
 import { useHeldBins } from "../hooks/useBins";
-import { fitPicks, pickedQty, pickProblem, picksLabel, placeName, type Bin, type BinPick, type HeldBin } from "../lib/stockBins";
+import { fitPicks, otherBins, pickedQty, pickProblem, picksLabel, placeName, type Bin, type BinPick, type HeldBin } from "../lib/stockBins";
 
 const linkBtn = "h-8 max-sm:h-11 px-2 -mr-2 rounded-lg text-xs font-semibold text-primary hover:bg-primary/5 disabled:opacity-50 disabled:cursor-not-allowed";
 
@@ -16,11 +16,18 @@ export default function BinPicker({ held, picks, qty, onChange, label, folded = 
   label: string;                       // the product, for the boxes' accessible names
   folded?: boolean; disabled?: boolean;
 }) {
-  const [open, setOpen] = useState(!folded);
+  const [opened, setOpen] = useState(!folded);
   const id = useId();
   const total = held.reduce((n, h) => n + h.available, 0);
   const problem = pickProblem(held, picks, qty);
-  const why = problem && !disabled ? <p role="alert" className="text-xs text-rose-700">{problem}</p> : null;
+  const instead = problem ? otherBins(held, picks, qty) : null;    // the same quantity from the bins that have it
+  const why = problem && !disabled ? (
+    <div className="flex flex-wrap items-center gap-x-2">
+      <p role="alert" className="text-xs text-rose-700">{problem}</p>
+      {instead && <button type="button" className={linkBtn.replace("-mr-2", "-ml-2")} onClick={() => onChange(instead.picks)}>{`Take ${instead.label}`}</button>}
+    </div>
+  ) : null;
+  const open = opened || (!!problem && !disabled);      // a short bin shows the other ones
   const set = (h: HeldBin, n: number) => onChange(held
     .map((x) => ({ bin_id: x.bin_id, qty: x.bin_id === h.bin_id ? n : picks.find((p) => p.bin_id === x.bin_id)?.qty || 0 }))
     .filter((p) => p.qty > 0));
@@ -41,7 +48,7 @@ export default function BinPicker({ held, picks, qty, onChange, label, folded = 
         {!disabled && <span className="flex shrink-0 gap-1">
           {open && <button type="button" className={linkBtn} disabled={pickedQty(picks) === total}
             onClick={() => onChange(held.map((h) => ({ bin_id: h.bin_id, qty: h.available })))}>Add all</button>}
-          {folded && <button type="button" className={linkBtn} aria-expanded={open} onClick={() => setOpen((o) => !o)}>{open ? "Done" : "Change"}</button>}
+          {folded && <button type="button" className={linkBtn} aria-expanded={open} disabled={!!problem} onClick={() => setOpen(!open)}>{open ? "Done" : "Change"}</button>}
         </span>}
       </div>
       {open && <div className="divide-y divide-slate-100 border-t border-slate-100">

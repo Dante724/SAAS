@@ -71,12 +71,25 @@ export function fitPicks(prev: BinPick[] | undefined, held: HeldBin[], qty: numb
 export function pickProblem(held: HeldBin[], picks: BinPick[] | undefined, qty: number): string | null {
   for (const p of picks || []) {
     const h = held.find((x) => x.bin_id === p.bin_id);
+    if (p.qty > 0 && !h) return p.bin_id ? "The bin you chose is empty now." : "Nothing is left outside a bin.";
     if (p.qty > (h?.available || 0) + 1e-9) return `Only ${num(h?.available || 0)} ${p.bin_id ? `in ${placeName(h)}` : "outside a bin"}, not ${num(p.qty)}.`;
   }
   const missing = qty - pickedQty(picks);
   if (missing <= 1e-9) return null;
   const all = held.reduce((n, h) => n + h.available, 0);
   return all + 1e-9 < qty ? `Only ${num(all)} in stock here, not ${num(qty)}.` : `Choose the bin for ${num(missing)} more.`;
+}
+
+/** When the picks are short: what is really in those bins, and the rest from the others. Null when the
+ *  location hasn't enough. */
+export function otherBins(held: HeldBin[], picks: BinPick[] | undefined, qty: number): { picks: BinPick[]; label: string } | null {
+  if (held.reduce((n, h) => n + h.available, 0) + 1e-9 < qty) return null;
+  const had = (picks || []).map((p) => ({ ...p, qty: Math.min(p.qty, held.find((h) => h.bin_id === p.bin_id)?.available || 0) })).filter((p) => p.qty > 0);
+  const next = fitPicks(had, held, qty);
+  const more = next.map((p) => ({ ...p, qty: p.qty - (had.find((x) => x.bin_id === p.bin_id)?.qty || 0) })).filter((p) => p.qty > 1e-9);
+  if (!more.length) return null;
+  const place = (p: BinPick) => (p.bin_id ? `from ${placeName(held.find((h) => h.bin_id === p.bin_id))}` : "from outside a bin");
+  return { picks: next, label: more.map((p) => `${num(p.qty)} ${place(p)}`).join(" and ") };
 }
 
 /** "Shelf 1", or "Shelf 1 (2), Shelf 2 (1)" when a line takes from more than one place. */

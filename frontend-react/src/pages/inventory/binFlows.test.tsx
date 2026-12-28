@@ -28,12 +28,14 @@ const row = (bin_id: string | null, bin: string | null, available: number) => ({
 const TWO = [row("s1", "Shelf 1", 5), row("s2", "Shelf 2", 2)];
 const P1 = { id: "p1", name: "Screen", sku: "SCR", barcode: "111222333444", sell_price: 50, cost_price: 20, qty_available: 7, uom: "pcs", bins: TWO };
 let on = true;
+let now = TWO;            // what the bins hold when the till looks again
+let refuse = false;       // the next sale finds its bin short
 let stock: any = { items: TWO };
 let writes: { method: string; path: string; body: any }[] = [];
 const sent = (path: string) => writes.find((w) => w.path === path)?.body;
 
 beforeEach(() => {
-  on = true; stock = { items: TWO, total_available: 7 }; writes = []; localStorage.clear();
+  on = true; now = TWO; refuse = false; stock = { items: TWO, total_available: 7 }; writes = []; localStorage.clear();
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const u = new URL(url, "http://x"); const p = u.pathname.replace("/api", ""); const method = init?.method || "GET";
     const body = init?.body ? JSON.parse(String(init.body)) : null;
@@ -50,9 +52,10 @@ beforeEach(() => {
     if (p === "/inventory/parts/p1/stock") return reply(stock);
     if (p === "/serials") return reply({ items: [{ id: "u1", serial_number: "IMEI-1", status: "in_stock", bin: "Shelf 2", bin_id: "s2" }] });
     if (p === "/catalog/products/p1") return reply({ product: P1 });
-    if (p === "/catalog/products") return reply({ items: [{ ...P1, bins: on ? TWO : [] }] });
+    if (p === "/catalog/products") return reply({ items: [{ ...P1, bins: on ? now : [] }] });
     if (p === "/sales/lookup") return reply({ items: [{ ...P1, bins: TWO }] });
     if (p === "/sales/quote") { const t = body.lines.reduce((s: number, l: any) => s + l.qty * l.unit_price, 0); return reply({ subtotal: t, discount: 0, discount_total: 0, taxes: [], tax_total: 0, tax_included: 0, total: t, due: t, gift_card: 0, cash_tendered: null, change_due: null, problems: {} }); }
+    if (p === "/sales" && refuse) { refuse = false; now = [row("s1", "Shelf 1", 0), row("s2", "Shelf 2", 2)]; return reply({ detail: "Only 0 of “Screen” in bin Shelf 1, not 1." }, 409); }
     if (p === "/sales" && method === "POST") return reply({ id: "s", sale_number: "S-1", total: 50, due: 50, paid: true }, 201);
     if (p === "/cash/accounts") return reply({ items: [{ id: "till", name: "Till", payment_option: "cash" }] });
     if (p === "/sales/s9") return reply({ id: "s9", sale_number: "S-9", total: 50, gift_card: 0, account_id: "till", location_id: "L1",
@@ -90,6 +93,18 @@ describe("till", () => {
     expect(await screen.findByText("Shelf 1")).toBeInTheDocument();
     expect(screen.queryByRole("spinbutton", { name: /Screen from/ })).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+  it("the bin emptied meanwhile: another one is offered on the same screen", async () => {
+    refuse = true; till();
+    await userEvent.click(await screen.findByRole("button", { name: /Screen/ }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Charge/ })).toBeEnabled());
+    await userEvent.click(screen.getByRole("button", { name: /^Charge/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("The bin you chose is empty now.");
+    await userEvent.click(await screen.findByRole("button", { name: "Take 1 from Shelf 2" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Charge/ })).toBeEnabled());
+    await userEvent.click(screen.getByRole("button", { name: /^Charge/ }));
+    await waitFor(() => expect(writes.filter((w) => w.path === "/sales")).toHaveLength(2));
+    expect(writes.filter((w) => w.path === "/sales")[1].body.lines[0].bins).toEqual([{ bin_id: "s2", qty: 1 }]);
   });
   it("setting off: no bin on the line, none sent", async () => {
     on = false; till();

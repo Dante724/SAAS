@@ -49,7 +49,6 @@ export default function StocktakeDrawer({ id, onClose, onDone }:
   }
   useEffect(() => {
     api.get<any>("/staff/locations").then((r) => { const it = r.items || r || []; setLocations(it); setForm((f) => ({ ...f, location_id: f.location_id || it[0]?.id || "" })); }).catch(loadFailed("locations"));
-    api.get<any>("/bins").then((r) => setBins(r.items || [])).catch(loadFailed("bins"));
     api.get<any>("/catalog/categories?entity_type=product").then((r) => {
       const flat: Opt[] = [];
       const walk = (nodes: any[], d: number) => (nodes || []).forEach((n) => { flat.push({ id: n.id, name: `${"— ".repeat(d)}${n.name}` }); walk(n.children, d + 1); });
@@ -57,6 +56,7 @@ export default function StocktakeDrawer({ id, onClose, onDone }:
     }).catch(loadFailed("categories"));
     if (id) load(id).catch(() => setErr("Could not load this stock take"));
   }, []); // eslint-disable-line
+  useEffect(() => { if (binsOn) api.get<any>("/bins").then((r) => setBins(r.items || [])).catch(loadFailed("bins")); }, [binsOn]);
 
   async function start() {
     if (!form.location_id) { setErr("Pick a location."); return; }
@@ -102,7 +102,7 @@ export default function StocktakeDrawer({ id, onClose, onDone }:
     if ("error" in parsed) { setErr(parsed.error); return; }
     setBusy(true);
     try {
-      const r = await api.post<any>(`/stocktake/${stId}/import`, { rows: parsed.rows, bin_field: parsed.hasBin ? "bin" : null, register_unknown: regUnknown });
+      const r = await api.post<any>(`/stocktake/${stId}/import`, { rows: parsed.rows, bin_field: parsed.hasBin && (binsOn || byBin) ? "bin" : null, register_unknown: regUnknown });
       const bad = r.errors || [];
       setFlash({ text: `Imported ${r.applied} row${r.applied === 1 ? "" : "s"}${bad.length ? ` · ${bad.length} not imported` : ""}`, tone: bad.length ? "warn" : "ok" });
       if (bad.length) await alertDialog(bad.slice(0, 12).map((e: any) => `Row ${e.row}: ${e.error}`).join("\n") + (bad.length > 12 ? `\n…and ${bad.length - 12} more` : ""));
@@ -132,7 +132,9 @@ export default function StocktakeDrawer({ id, onClose, onDone }:
   const counted = (lines || []).filter((l) => l.counted_qty != null);
   const toAdjust = counted.filter((l) => (l.variance || 0) !== 0).length;
   const notCounted = (lines || []).length - counted.length;
-  const showBin = binsOn && !!sheet && (sheet.by_bin || (lines || []).some((l) => l.bin));
+  // A count started bin by bin keeps its bin column until it's finished, even if the setting goes off meanwhile.
+  const byBin = !!sheet && (sheet.by_bin || !!sheet.bin_id) && (binsOn || !posted);
+  const showBin = byBin || (binsOn && (lines || []).some((l) => l.bin));
   const locBins = bins.filter((b) => b.location_id === form.location_id);
   const choice = (on: boolean) => `flex-1 rounded-lg border px-3 py-2 text-xs font-semibold text-left ${on ? "border-primary bg-primary/5 text-primary" : "border-slate-200 text-ink-secondary"}`;
   const fld = "w-full bg-white border border-slate-200 rounded-lg text-sm px-3 py-2";
@@ -144,7 +146,7 @@ export default function StocktakeDrawer({ id, onClose, onDone }:
       title={<span className="flex items-center gap-2">{stId ? (posted ? "Stock take (posted)" : "Count in progress") : "New stock take"}
         {sheet && !posted && <Badge tone="warning" size="sm">Draft</Badge>}
         {sheet?.blind && <Badge size="sm">Blind</Badge>}
-        {sheet?.by_bin && <Badge tone="info" size="sm">Bin by bin</Badge>}
+        {byBin && sheet?.by_bin && <Badge tone="info" size="sm">Bin by bin</Badge>}
       </span>}
       footer={<>
           {!stId && <button onClick={start} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Starting…" : "Start count"}</button>}
@@ -191,7 +193,7 @@ export default function StocktakeDrawer({ id, onClose, onDone }:
               {!posted && (
                 <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 space-y-2">
                   <div className="flex items-center justify-between">
-                    <label className="block text-xs font-semibold text-ink-tertiary">Scan or type a {binsOn ? "bin label, " : ""}barcode, SKU, MPN or serial</label>
+                    <label className="block text-xs font-semibold text-ink-tertiary">Scan or type a {binsOn || byBin ? "bin label, " : ""}barcode, SKU, MPN or serial</label>
                     {curBin && <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-blue-50 border border-blue-100 text-primary text-xs font-semibold"><M n="warehouse" c="text-sm" />In bin {curBin.name}
                       {!sheet?.bin_id && <button aria-label="Stop counting in this bin" onClick={() => setCurBin(null)} className="ml-0.5"><M n="close" c="text-sm" /></button>}</span>}
                   </div>

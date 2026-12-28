@@ -40,6 +40,18 @@ describe("BinPicker", () => {
     fireEvent.change(screen.getByLabelText("Screen from Shelf 2"), { target: { value: "3" } });
     expect(screen.getByRole("alert")).toHaveTextContent("Only 2 in Shelf 2, not 3.");
   });
+  it("short: offers the rest from another bin, and opens by itself at the till", async () => {
+    let picks: BinPick[] = [];
+    render(<BinPicker folded held={[{ ...S1, available: 1 }, S2]} picks={[{ bin_id: "s1", qty: 3 }]} qty={3} label="Screen" onChange={(p) => { picks = p; }} />);
+    expect(screen.getByRole("alert")).toHaveTextContent("Only 1 in Shelf 1, not 3.");
+    expect(screen.getByLabelText("Screen from Shelf 2")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Take 2 from Shelf 2" }));
+    expect(picks).toEqual([{ bin_id: "s1", qty: 1 }, { bin_id: "s2", qty: 2 }]);
+  });
+  it("short everywhere: offers nothing", () => {
+    render(<BinPicker held={[S1, S2]} picks={[{ bin_id: "s1", qty: 9 }]} qty={9} label="Screen" onChange={() => {}} />);
+    expect(screen.queryByRole("button", { name: /^Take/ })).toBeNull();
+  });
   it("folded: shows the bin and opens on Change", async () => {
     render(<Host held={[S1, S2]} folded />);
     expect(screen.queryByRole("spinbutton")).toBeNull();

@@ -59,7 +59,8 @@ async def kinds(db: AsyncSession = Depends(get_db), current: Employee = Depends(
     for key, k in importer.KINDS.items():
         out[key] = {"noun": k.noun, "match_on": k.match_help,
                     "fields": [{"key": f.key, "label": f.label, "required": f.required, "type": f.type,
-                                "cost": f.cost, "help": f.help} for f in k.fields]}
+                                "cost": f.cost, "help": f.help}
+                               for f in await importer.shown_fields(db, current.org_id, key)]}
     out["posting"] = {"noun": "line", "match_on": "", "fields": [
         {"key": f.key, "label": f.label, "required": False, "type": f.type, "cost": False, "help": ""}
         for f in importer.POSTING_FIELDS]}
@@ -116,7 +117,8 @@ async def parse(kind: str = Query(...), supplier_id: Optional[str] = None, file:
         remembered = await _mapping_row(db, current.org_id, kind, None)
     return {"file_name": (file.filename or "")[:255], "headers": headers, "rows": rows, "row_numbers": numbers,
             "total": len(rows), "encoding": enc, "encoding_note": encoding_note(enc),
-            "suggested": importer.suggest_mapping(kind, headers, remembered.mapping if remembered else None)}
+            "suggested": importer.suggest_mapping(kind, headers, remembered.mapping if remembered else None,
+                                                  await importer.shown_fields(db, current.org_id, kind))}
 
 
 class RunIn(BaseModel):

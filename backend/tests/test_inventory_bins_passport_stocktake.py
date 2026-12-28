@@ -208,6 +208,7 @@ async def test_bin_labels_print_in_the_chosen_barcode_type(client):
 async def test_a_bin_barcode_scans_anywhere(client):
     H = await _register(client)
     loc = await _loc(client, H)
+    await client.put("/api/staff/inventory-settings", json={"enable_bins": True}, headers=H)
     a = await _bin(client, H, loc, "A1")
     r = await client.post("/api/scan/resolve", json={"code": a["barcode"]}, headers=H)
     assert r.status_code == 200, r.text
@@ -481,6 +482,7 @@ async def test_serial_labels_print_each_unit(client):
 async def test_job_documents_fill_serial_number_and_bin_location(client):
     H = await _register(client)
     loc = await _loc(client, H)
+    await client.put("/api/staff/inventory-settings", json={"enable_bins": True}, headers=H)
     a = await _bin(client, H, loc, "Shelf A")
     p = await _product(client, H, name="Screen X", serialized=True)
     await _receive(client, H, loc, p["id"], 1, bin_id=a["id"], serials=[SN[0]])
@@ -578,6 +580,7 @@ async def test_a_serial_scanned_twice_counts_once_in_a_normal_count_too(client):
 async def test_scanning_a_bin_label_sets_the_bin_for_the_next_scans(client):
     H = await _register(client)
     loc = await _loc(client, H)
+    await client.put("/api/staff/inventory-settings", json={"enable_bins": True}, headers=H)
     a = await _bin(client, H, loc, "A1")
     b = await _bin(client, H, loc, "B1")
     p = await _product(client, H, barcode="4006381333948")
@@ -803,6 +806,7 @@ async def test_only_inventory_staff_can_reveal_a_blind_count(client):
 async def test_a_new_shop_has_bin_and_serial_label_templates_ready(client):
     H = await _register(client)
     loc = await _loc(client, H)
+    await client.put("/api/staff/inventory-settings", json={"enable_bins": True}, headers=H)
     a = await _bin(client, H, loc, "A1")
     items = (await client.get("/api/documents/templates", headers=H)).json()["items"]
     tpl = {t["name"]: t["id"] for t in items}

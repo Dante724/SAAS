@@ -363,6 +363,7 @@ async def test_dates_from_excel_serials_and_text(client, tenant, db):
 async def test_opening_stock_bin_and_serials(client, tenant, db):
     me = await _me(client, tenant)
     loc = (await client.get("/api/staff/locations", headers=tenant)).json()["items"][0]["id"]
+    await client.put("/api/staff/inventory-settings", json={"enable_bins": True}, headers=tenant)
     b = await client.post("/api/bins", headers=tenant, json={"location_id": loc, "name": "A1"})
     assert b.status_code in (200, 201), b.text
     rows = [["Name", "SKU", "Serialized", "Opening stock", "Bin", "Serial numbers", "Cost price"],
