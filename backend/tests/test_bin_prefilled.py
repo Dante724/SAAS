@@ -4,7 +4,14 @@ import pytest
 
 from backend.tests.test_bin_picks import _sale, _stocked
 from backend.tests.test_bin_stock_integrity import _in_step, _till
-from backend.tests.test_inventory_bins_passport_stocktake import _add_product_line, _bin, _loc, _order, _receive, _register
+from backend.tests.test_inventory_bins_passport_stocktake import (
+    _add_product_line,
+    _bin,
+    _loc,
+    _order,
+    _receive,
+    _register,
+)
 
 pytestmark = pytest.mark.asyncio
 FLOWS = ("till", "job", "new_job", "write_off", "supplier_return", "adjust", "transfer")
