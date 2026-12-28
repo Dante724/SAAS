@@ -118,6 +118,49 @@ async def test_preview_reports_the_last_cost_a_blank_row_would_use(client, db):
     assert rows["new"]["last_cost"] is None
 
 
+async def _no_price_headers(client, db, H):
+    """A staff member who may manage inventory but may NOT see purchase prices."""
+    from backend.models import Employee, Role
+    from backend.services.auth import hash_password
+    org_id = (await client.get("/api/auth/me", headers=H)).json()["org_id"]
+    role = Role(org_id=org_id, name=f"Stock {uuid.uuid4().hex[:4]}", perms_explicit=True,
+                permissions={"can_manage_inventory": True, "can_view_inventory": True,
+                             "can_view_purchase_price": False})
+    db.add(role)
+    await db.flush()
+    email = f"np-{uuid.uuid4().hex[:6]}@test.dev"
+    db.add(Employee(org_id=org_id, name="Stock hand", email=email,
+                    password_hash=hash_password("pw-123456789"), active=True, role_id=role.id))
+    await db.commit()
+    tok = (await client.post("/api/auth/token",
+                             data={"username": email, "password": "pw-123456789"})).json()
+    return {"Authorization": f"Bearer {tok['access_token']}"}
+
+
+async def test_preview_hides_the_amount_but_keeps_the_last_cost_flag_for_a_no_price_role(client, db):
+    """MUST FIX 1 — the cost-redaction middleware strips last_cost (an amount) from the preview for a
+    role that can't see prices. has_last_cost is a yes/no, not an amount, so it survives: the review
+    can still tell that role "the last cost will be used" (without the number) and let a typed cost
+    post. If the flag were redacted too, Post would stay disabled and the role could never post."""
+    H, loc, acc = await _setup(client)
+    known = (await client.post("/api/catalog/products", json={
+        "name": "Knob", "sku": "KB-1", "sell_price": 30, "cost_price": 12}, headers=H)).json()["id"]
+    assert (await client.post("/api/inventory/postings", json={
+        "location_id": loc, "lines": [{"part_id": known, "qty": 2, "purchase_price": 18}]},
+        headers=H)).status_code == 201
+
+    NP = await _no_price_headers(client, db, H)
+    r = await client.post("/api/inventory/postings/preview", json={"rows": [
+        {"code": "KB-1", "qty": 1},               # blank cost on an existing product
+        {"name": "Totally New", "qty": 1}]}, headers=NP)
+    assert r.status_code == 200, r.text
+    rows = {row["match_status"]: row for row in r.json()["rows"]}
+    # The amount is gone for this role, but the yes/no flag stays — so the review knows a fallback exists.
+    assert rows["matched"].get("last_cost") is None
+    assert rows["matched"]["has_last_cost"] is True
+    assert rows["new"]["has_last_cost"] is False
+
+
 async def test_explicit_zero_cost_is_still_allowed(client, db):
     """Free stock entered on purpose (cost 0) is kept — the rule is against silent zeros, not zeros."""
     H, loc, acc = await _setup(client)

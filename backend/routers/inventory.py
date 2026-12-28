@@ -480,7 +480,7 @@ async def _do_posting(db, org_id, created_by_id, location_id, supplier_id, lines
             cost = float(last)
             db.info.setdefault(serial_intake.WARNINGS_KEY, []).append(
                 {"reason": "cost_defaulted", "product": part.name,
-                 "message": f"No cost entered for “{part.name}” — used its last known cost {cost:g}."})
+                 "message": f"No cost entered for “{part.name}”, so its last known cost {cost:g} was used."})
         else:
             cost = float(raw)
         serials = await serial_intake.validate_intake(db, org_id, part, qty, _g(ln, "serials"), seen_serials)
@@ -620,7 +620,13 @@ async def preview_posting(
                     close.append(n)
             cands = [{"id": names[n].id, "name": names[n].name, "sku": names[n].sku,
                       "serialized": bool(names[n].serialized),
-                      "expiry_tracking": bool(names[n].expiry_tracking)} for n in close[:5]]
+                      "expiry_tracking": bool(names[n].expiry_tracking),
+                      # B-01 follow-up: each candidate's own last cost, so a blank row shows the cost of
+                      # the product actually chosen. has_last_cost is a yes/no (not an amount), so it
+                      # survives cost redaction for a role that can't see prices; last_cost is redacted.
+                      "last_cost": (float(names[n].avg_cost or names[n].cost_price) or None),
+                      "has_last_cost": bool(names[n].avg_cost or names[n].cost_price)}
+                     for n in close[:5]]
             status = "unsure" if cands else "new"
         # 16a: an existing product keeps its own type; the sheet's type only shapes new products.
         ptype = serial_intake.parse_product_type(row.product_type)
@@ -649,9 +655,12 @@ async def preview_posting(
             "code": code or None, "mpn": mpn or None, "name": nm or None,
             "qty": row.qty, "purchase_price": row.purchase_price, "markup_pct": row.markup_pct,
             # B-01 follow-up: the cost a blank line would fall back to (the matched product's last
-            # known cost), so the review can show what will really be booked and warn — never a
-            # silent 0. None when there's nothing to fall back on (the commit refuses a blank then).
+            # known cost), so the review can show what will really be booked and warn, never a
+            # silent 0. has_last_cost is a yes/no (not an amount), so the review can tell a role that
+            # can't see prices that the last cost will be used, without the number; last_cost itself
+            # is redacted for that role. Both are None/False when there's nothing to fall back on.
             "last_cost": (float(part.avg_cost or part.cost_price) or None) if part else None,
+            "has_last_cost": bool(part.avg_cost or part.cost_price) if part else False,
         })
     return {"rows": out}
 

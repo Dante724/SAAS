@@ -1299,7 +1299,7 @@ export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCr
 type PType = "standard" | "serialized" | "expiry";
 type ReviewRow = Omit<PostRow, "serials"> & {
   match_status: "matched" | "unsure" | "new"; part_id: string | null; part_name?: string | null; sku?: string | null;
-  candidates?: { id: string; name: string; sku?: string; serialized?: boolean; expiry_tracking?: boolean }[]; chosen: string;
+  candidates?: { id: string; name: string; sku?: string; serialized?: boolean; expiry_tracking?: boolean; last_cost?: number | null; has_last_cost?: boolean }[]; chosen: string;
   serialized?: boolean; expiry_tracking?: boolean; ptype: PType;          // 16a: type for a new product
   serials: string[]; serialState?: { blocked: number; checking: boolean }; expiry_date?: string;
   bin_id?: string;                                  // this row's own bin; none = the posting's
@@ -1400,6 +1400,9 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
       setReview((r.rows || []).map((rr: any) => {
         const k = kept[rowKey(rr)];
         return { ...rr, ptype: (k?.ptype || rr.product_type || "standard") as PType, serials: k?.serials?.length ? k.serials : (rr.serials?.length ? rr.serials : splitSerials(clean[rr.index ?? -1]?.serials)),
+          // B-01 follow-up: the cost the person typed, read from the row they entered — the preview
+          // response strips it for a role that can't see prices, which would wrongly block posting.
+          purchase_price: clean[rr.index ?? -1]?.purchase_price ?? "",
           expiry_date: k?.expiry_date, chosen: rr.match_status === "matched" ? rr.part_id : (rr.candidates?.[0]?.id || "__new__") };
       }));
     } catch (e: any) { setErr(e.message || "Could not match rows"); } finally { setBusy(false); }
@@ -1419,7 +1422,7 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
     if (!review) return;
     if (needSerials.length && !genSerials) { setErr(`${needSerials.length} row${needSerials.length === 1 ? " still needs" : "s still need"} a serial for each unit.`); return; }
     if (badSerials.length) { setErr("Fix the serials marked in red first."); return; }
-    if (needCost.length) { setErr(`${needCost.length} row${needCost.length === 1 ? " needs" : "s need"} a cost — type it, or 0 for free stock.`); return; }
+    if (needCost.length) { setErr(`${needCost.length} row${needCost.length === 1 ? " needs" : "s need"} a cost. Type it, or 0 for free stock.`); return; }
     setBusy(true); setErr(null);
     try {
       const body = {
@@ -1538,10 +1541,10 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
                     <span className="text-xs text-ink-tertiary">×{r.qty}</span>
                     {(() => {
                       const src = costSource(r), booked = bookedCost(r);
-                      if (src === "needed") return <span className="text-xs font-semibold text-rose-700 w-24 text-right" title="A new product with no earlier cost — enter one, or 0 for free stock">Enter a cost</span>;
-                      return <span className={`text-xs tabular-nums w-24 text-right ${src === "last_cost" ? "text-amber-700" : "text-ink-secondary"}`}
-                        title={src === "last_cost" ? "No cost entered — using the product's last known cost" : undefined}>
-                        {money(booked ?? 0)}{src === "last_cost" && <span className="font-semibold"> · last</span>}</span>;
+                      if (src === "needed") return <span className="text-xs font-semibold text-rose-700 w-24 text-right" title="A new product with no earlier cost. Enter one, or 0 for free stock.">Enter a cost</span>;
+                      if (src === "last_cost") return <span className="text-xs tabular-nums w-24 text-right text-amber-700" title="No cost entered, so the product's last known cost will be used.">
+                        {booked != null ? <>{money(booked)}<span className="font-semibold"> · last</span></> : "Last cost"}</span>;
+                      return <span className="text-xs tabular-nums w-24 text-right text-ink-secondary">{booked != null ? money(booked) : "—"}</span>;
                     })()}
                   </div>
                   {bins.length > 0 && (

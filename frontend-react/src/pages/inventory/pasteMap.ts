@@ -18,18 +18,37 @@ export type PostRow = { code: string; mpn: string; name: string; qty: number; pu
 export const postingCost = (v: number | "" | null | undefined): number | null =>
   v === "" || v === null || v === undefined ? null : Number(v);
 
-type CostRow = { purchase_price: number | "" | null | undefined; last_cost?: number | null; chosen?: string; part_id?: string | null };
-// The cost the review shows will really be booked: the typed cost, else the matched product's last cost.
+export type CostCand = { id: string; last_cost?: number | null; has_last_cost?: boolean };
+// `purchase_price` is the cost the person TYPED (read from the entered row, never from the preview
+// response — a role that can't see prices has it stripped there). last_cost / has_last_cost are the
+// matched product's; candidates carry their own, so a blank row follows the product now chosen.
+export type CostRow = {
+  purchase_price: number | "" | null | undefined;
+  last_cost?: number | null; has_last_cost?: boolean;
+  chosen?: string; part_id?: string | null; candidates?: CostCand[];
+};
+// The last cost (and whether one exists) of the product this row is actually set to: the matched
+// part, the chosen candidate for an "unsure" row, or none for a new product. has_last_cost is a
+// yes/no that survives cost redaction; cost is the amount (undefined when the role can't see it).
+const chosenLast = (r: CostRow): { has: boolean; cost: number | null | undefined } => {
+  if (!r.chosen || r.chosen === "__new__") return { has: false, cost: undefined };   // new product
+  if (r.part_id && r.chosen === r.part_id) return { has: !!r.has_last_cost, cost: r.last_cost };
+  const c = r.candidates?.find((x) => x.id === r.chosen);
+  if (c) return { has: !!c.has_last_cost, cost: c.last_cost };
+  return { has: !!r.has_last_cost, cost: r.last_cost };
+};
+// The cost the review shows will really be booked: the typed cost, else the chosen product's last
+// cost. Null when the role can't see the amount (show the "last cost" wording without a number) or
+// when there's nothing to fall back on.
 export const bookedCost = (r: CostRow): number | null => {
   const typed = postingCost(r.purchase_price);
-  return typed !== null ? typed : (r.last_cost ?? null);
+  return typed !== null ? typed : (chosenLast(r).cost ?? null);
 };
-// Why that cost: "typed" (entered, incl. 0), "last_cost" (blank → product's last known cost, warn),
-// or "needed" (a new product with nothing to fall back on — the commit refuses it until a cost is set).
+// Why that cost: "typed" (entered, incl. 0), "last_cost" (blank → the chosen product's last known
+// cost, warn), or "needed" (nothing to fall back on — the commit refuses it until a cost is set).
 export const costSource = (r: CostRow): "typed" | "last_cost" | "needed" => {
   if (postingCost(r.purchase_price) !== null) return "typed";
-  const isNewRow = !r.chosen || r.chosen === "__new__";
-  return (!isNewRow && r.last_cost != null) ? "last_cost" : "needed";
+  return chosenLast(r).has ? "last_cost" : "needed";
 };
 
 export const FIELD_LABELS: Record<PasteField, string> = {
