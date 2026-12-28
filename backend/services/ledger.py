@@ -248,6 +248,82 @@ async def available_credit(db: AsyncSession, org_id: str, client_id: Optional[st
     return q2(max(0.0, -(float(bal) - held) - await credit_paid(db, order_id)))
 
 
+# How a movement made by hand on the Balance tab is marked: with the cashbox its money went through,
+# or as credit no money came in for. Older rows carry neither (see `_was_paid_in`).
+CASHBOX, NO_CASH = "cashbox", "no_cash"
+# A later row of these kinds undoes or tops up an earlier one with the same ref_id.
+_ONE_MOVEMENT = {"order": "order", "invoice": "invoice", "credit_note": "credit_note",
+                 "refund": "refund", "refund_void": "refund"}
+
+
+async def _was_paid_in(db: AsyncSession, org_id: str, rows) -> set[str]:
+    """Which older, unmarked advances put money in a cashbox: the ones with their own cash row,
+    written in the same save. Each cash row vouches for one advance."""
+    from datetime import timedelta
+
+    from backend.models import Transaction
+    old = [r for r in rows if r.entry_type == "advance" and r.ref_type is None and r.amount < 0]
+    if not old:
+        return set()
+    near = timedelta(seconds=5)
+    # not by customer: a merge moves the ledger rows but leaves the cash row's ref_id behind
+    cash = list((await db.execute(select(Transaction.amount, Transaction.created_at).where(
+        Transaction.org_id == org_id, Transaction.ref_type == "client", Transaction.txn_type == "income",
+        Transaction.status != "deleted",
+        Transaction.created_at >= old[0].created_at - near,
+        Transaction.created_at <= old[-1].created_at + near))).all())
+    paid = set()
+    for r in old:
+        hit = next((c for c in cash if q2(c.amount) == q2(-r.amount) and abs(c.created_at - r.created_at) <= near), None)
+        if hit:
+            cash.remove(hit)
+            paid.add(r.id)
+    return paid
+
+
+async def unfunded_credit(db: AsyncSession, org_id: str, client_id: str) -> float:
+    """The customer's remaining credit that was added by hand with no money received (owner rule,
+    28 Dec 2026): it can be spent in the shop, but not paid out as cash.
+
+    Reads the ledger in time order. Credit added by hand counts in; a "pay from balance" uses it up
+    before the customer's own money, a positive adjustment takes it back, and it can never be more
+    than the credit standing at that moment. Rows that undo each other (a job closed then reopened
+    or archived, a canceled credit note) are read as their net, so undoing a job brings the
+    hand-added credit back as hand-added, not as cash."""
+    from backend.models import Payment
+    rows = (await db.execute(select(
+        ClientLedgerEntry.id, ClientLedgerEntry.entry_type, ClientLedgerEntry.amount, ClientLedgerEntry.ref_type,
+        ClientLedgerEntry.ref_id, ClientLedgerEntry.created_at).where(
+        ClientLedgerEntry.org_id == org_id, ClientLedgerEntry.client_id == client_id)
+        .order_by(ClientLedgerEntry.created_at, ClientLedgerEntry.id))).all()
+    paid_in = await _was_paid_in(db, org_id, rows)
+
+    moves: dict = {}                                   # key -> [when, net amount, is it hand-made]
+    for r in rows:
+        kind = _ONE_MOVEMENT.get(r.ref_type or "")
+        by_hand = r.entry_type in ("advance", "adjustment") and r.ref_type in (None, NO_CASH) and r.id not in paid_in
+        m = moves.setdefault((kind, r.ref_id) if kind and r.ref_id else r.id, [r.created_at, q2(0), by_hand])
+        m[1] = q2(m[1] + r.amount)
+
+    # what each job or invoice still keeps of the credit it was paid with
+    spent: dict = {}
+    for p in (await db.execute(select(Payment.order_id, Payment.invoice_id, Payment.kind, Payment.amount).where(
+            Payment.client_id == client_id, Payment.method == "balance"))).all():
+        key = ("order", p.order_id) if p.order_id else ("invoice", p.invoice_id)
+        amt = abs(q2(p.amount or 0))
+        spent[key] = spent.get(key, q2(0)) + (-amt if p.kind == "refund" else amt)
+
+    balance = left = q2(0)
+    for key, (_, amount, by_hand) in sorted(moves.items(), key=lambda kv: kv[1][0]):
+        balance += amount
+        if by_hand:
+            left = max(q2(0), left - amount)           # credit is negative, a correction positive
+        elif key in spent:
+            left = max(q2(0), left - max(q2(0), min(spent[key], amount)))
+        left = min(left, max(q2(0), -balance))
+    return float(q2(left))
+
+
 async def charge_jobless_invoice_money(db: AsyncSession, org_id: str, inv, payments,
                                        created_by_id: str | None = None) -> None:
     """Bill the part of an invoice payment that belongs to no job (B3 recheck).

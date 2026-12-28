@@ -7,6 +7,11 @@ async def _new_client(client, tenant, name="Ledger Co"):
     return r.json()["id"]
 
 
+async def _till(client, tenant):
+    r = await client.post("/api/cash/accounts", json={"name": "Till", "payment_option": "cash"}, headers=tenant)
+    return r.json()["id"]
+
+
 @pytest.mark.asyncio
 async def test_advance_reduces_owed_balance(client, tenant):
     cid = await _new_client(client, tenant)
@@ -24,8 +29,9 @@ async def test_advance_reduces_owed_balance(client, tenant):
 @pytest.mark.asyncio
 async def test_payout_increases_balance(client, tenant):
     cid = await _new_client(client, tenant)
-    await client.post(f"/api/clients/{cid}/balance", json={"kind": "advance", "amount": 500}, headers=tenant)
-    r = await client.post(f"/api/clients/{cid}/balance", json={"kind": "payout", "amount": 200}, headers=tenant)
+    till = {"account_id": await _till(client, tenant)}      # only money that came in can go back out
+    await client.post(f"/api/clients/{cid}/balance", json={"kind": "advance", "amount": 500, **till}, headers=tenant)
+    r = await client.post(f"/api/clients/{cid}/balance", json={"kind": "payout", "amount": 200, **till}, headers=tenant)
     assert r.json()["balance"] == -300.0   # -500 advance + 200 payout returned
 
 
@@ -40,8 +46,10 @@ async def test_adjustment_keeps_sign(client, tenant):
 @pytest.mark.asyncio
 async def test_running_balance_matches_entries(client, tenant):
     cid = await _new_client(client, tenant)
-    await client.post(f"/api/clients/{cid}/balance", json={"kind": "advance", "amount": 100}, headers=tenant)
-    await client.post(f"/api/clients/{cid}/balance", json={"kind": "payout", "amount": 40}, headers=tenant)
+    till = {"account_id": await _till(client, tenant)}
+    await client.post(f"/api/clients/{cid}/balance", json={"kind": "advance", "amount": 100, **till}, headers=tenant)
+    r = await client.post(f"/api/clients/{cid}/balance", json={"kind": "payout", "amount": 40, **till}, headers=tenant)
+    assert r.status_code == 201, r.text
     await client.post(f"/api/clients/{cid}/balance", json={"kind": "adjustment", "amount": 10}, headers=tenant)
     bal = (await client.get(f"/api/clients/{cid}/balance", headers=tenant)).json()
     running = sum(e["amount"] for e in bal["entries"])
