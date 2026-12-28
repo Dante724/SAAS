@@ -8,10 +8,13 @@ Finance, Date, Other), per-row product variables that repeat inside a
 products table, pre-built table blocks ({Products Table} etc.), and
 Orderry-exact default Estimate + Price-tag templates seeded for new orgs.
 """
+import asyncio
+import functools
 import html as _html_mod
 import logging
 import re
 import json
+from concurrent.futures import ThreadPoolExecutor
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
 from typing import Optional
@@ -265,6 +268,7 @@ _TBODY_RE = re.compile(r"(<tbody[^>]*>)(.*?)(</tbody>)", re.S | re.I)
 _COND_RE = re.compile(
     r"\{#(if|unless)\s+([^}]+?)\}((?:(?!\{#(?:if|unless)\b).)*?)\{/\1\}", re.S)
 _EMPTYISH = {"", "—", "-", "0", "0.00", "none", "false", "n/a", "no"}
+_COND_MAX_PASSES = 100   # B-08: max {#if}/{#unless} nesting levels peeled in one render
 
 
 def _truthy(doc: dict, name: str) -> bool:
@@ -294,7 +298,12 @@ def _conditionals(body: str, doc: dict) -> str:
             t = not t
         return yes if t else no
     prev = None
-    while prev != body:
+    # B-08: peel one nesting level per pass. Real templates nest a handful of levels; cap the
+    # passes so a crafted body (e.g. thousands of {#if}s) can't spin here indefinitely. Any
+    # markers left after the cap render literally — safe, never an infinite loop.
+    for _ in range(_COND_MAX_PASSES):
+        if prev == body:
+            break
         prev, body = body, _COND_RE.sub(one, body)
     return body
 
@@ -1638,6 +1647,42 @@ class DocumentTooBig(HTTPException):
         super().__init__(422, TOO_BIG)
 
 
+# ── B-08: render off the event loop, with a hard wall-clock bound ────────────────────────────
+# Template rendering (_render / _print_doc) is pure, CPU-bound regex work on shop-supplied HTML.
+# Run every document render in a *small, dedicated* thread pool — never the shared default pool
+# that auth/password hashing uses — so a pathological template keeps the asyncio event loop free
+# to serve every other request (and every other shop). asyncio.wait_for caps how long the request
+# waits; the input cap (TEMPLATE_BODY_MAX_CHARS) and the expansion caps keep the actual work
+# bounded so timed-out threads drain quickly rather than piling up.
+_RENDER_POOL = ThreadPoolExecutor(max_workers=settings.DOC_RENDER_WORKERS, thread_name_prefix="doc-render")
+
+RENDER_TIMEOUT_MSG = ("This document took too long to render. Simplify the template — fewer repeated "
+                      "blocks or conditionals — and try again.")
+
+
+class DocumentRenderTimeout(HTTPException):
+    """B-08: one render exceeded DOC_RENDER_TIMEOUT_S. 503 (transient/overload), clear guidance."""
+
+    def __init__(self):
+        super().__init__(503, RENDER_TIMEOUT_MSG)
+
+
+async def _render_offloop(fn, *args, **kwargs):
+    """Run a CPU-bound render helper (_render / _print_doc) off the event loop, bounded by
+    settings.DOC_RENDER_TIMEOUT_S. Any HTTPException the helper raises (e.g. DocumentTooBig)
+    propagates unchanged; exceeding the bound raises DocumentRenderTimeout.
+
+    Uses asyncio.wait (not wait_for): a running thread can't be cancelled, and wait_for would
+    block on it anyway, defeating the bound. On timeout we return at once and leave the orphaned
+    render to finish on its own and be discarded — the event loop (every other shop) stays free."""
+    loop = asyncio.get_running_loop()
+    fut = loop.run_in_executor(_RENDER_POOL, functools.partial(fn, *args, **kwargs))
+    done, _pending = await asyncio.wait({fut}, timeout=settings.DOC_RENDER_TIMEOUT_S)
+    if not done:
+        raise DocumentRenderTimeout()
+    return fut.result()
+
+
 def _component_name(raw: str) -> str:
     return raw.strip().lower()
 
@@ -1759,8 +1804,9 @@ async def render_document(
     doc, rows = await _resolve(db, current.org_id, order, current, itemised=itemised, hide_prices=await _hides_prices(db, current))
     body = await _expand_components(db, current.org_id, tpl.body_html)
     # Exact physical size (receipt, label, A4…) so it prints true-to-size from the job's Print menu.
-    html = _print_doc(body, doc, rows, font=tpl.font_family or "Inter", page_size=tpl.page_size or "a4",
-                      w=tpl.page_w_mm, h=tpl.page_h_mm, margin=tpl.margin_mm)
+    html = await _render_offloop(_print_doc, body, doc, rows, font=tpl.font_family or "Inter",
+                                 page_size=tpl.page_size or "a4",
+                                 w=tpl.page_w_mm, h=tpl.page_h_mm, margin=tpl.margin_mm)
     db.add(GeneratedDocument(org_id=current.org_id, order_id=order.id, template_id=tpl.id,
                              name=tpl.name, rendered_html=html))
     from backend.routers.feed import log_system_event
@@ -1819,15 +1865,15 @@ async def preview_template(
         body = await _expand_components(db, current.org_id, data.body_html)
         if inv:
             doc, rows = await _resolve_invoice(db, current.org_id, inv, hide_prices=await _hides_prices(db, current), current=current)
-            return {"html": _render(body, doc, rows), "sample": inv.invoice_number}
-        return {"html": _render(body, await _no_record_doc(db, current.org_id), []), "sample": None}
+            return {"html": await _render_offloop(_render, body, doc, rows), "sample": inv.invoice_number}
+        return {"html": await _render_offloop(_render, body, await _no_record_doc(db, current.org_id), []), "sample": None}
     if (data.doc_type or "") == "credit_note":
         cn = await _sample_credit_note(db, current.org_id)
         body = await _expand_components(db, current.org_id, data.body_html)
         if cn:
             doc, rows = await _resolve_credit_note(db, current.org_id, cn)
-            return {"html": _render(body, doc, rows), "sample": cn.number or "Draft"}
-        return {"html": _render(body, await _no_record_doc(db, current.org_id), []), "sample": None}
+            return {"html": await _render_offloop(_render, body, doc, rows), "sample": cn.number or "Draft"}
+        return {"html": await _render_offloop(_render, body, await _no_record_doc(db, current.org_id), []), "sample": None}
     if (data.doc_type or "") == "receipt":
         # Receipts print against a sale (render-sale), so they preview against the newest sale;
         # a shop with no sales yet falls through to the newest job, as before.
@@ -1842,7 +1888,7 @@ async def preview_template(
         if sale:
             body = await _expand_components(db, current.org_id, data.body_html)
             doc, rows = await _resolve_sale(db, current.org_id, sale, current)
-            return {"html": _render(body, doc, rows), "sample": sale.sale_number or "Sale"}
+            return {"html": await _render_offloop(_render, body, doc, rows), "sample": sale.sale_number or "Sale"}
 
     _check_barcode_options(data)
     if (data.doc_type or "") in (LABEL_DOC_TYPES - {"vehicle_label"}) and "{Asset " not in (data.body_html or ""):
@@ -1862,7 +1908,7 @@ async def preview_template(
             except ValueError as e:
                 return {"html": f"<p style='color:#b91c1c'>{_esc(unprintable_message([f'{part.name} ({e})']))}</p>",
                         "sample": part.name}
-            return {"html": _render(body, varmap, []), "sample": part.name}
+            return {"html": await _render_offloop(_render, body, varmap, []), "sample": part.name}
 
     q = select(Order).where(Order.id == data.order_id, Order.org_id == current.org_id) if data.order_id \
         else select(Order).where(Order.org_id == current.org_id, *await _seen_orders(db, current)).order_by(Order.created_at.desc())
@@ -1873,9 +1919,9 @@ async def preview_template(
         await _guard_order(db, current, order)
     body = await _expand_components(db, current.org_id, data.body_html)
     if not order:
-        return {"html": _render(body, await _no_record_doc(db, current.org_id), []), "sample": None}
+        return {"html": await _render_offloop(_render, body, await _no_record_doc(db, current.org_id), []), "sample": None}
     doc, rows = await _resolve(db, current.org_id, order, current, hide_prices=await _hides_prices(db, current))
-    return {"html": _render(body, doc, rows), "sample": order.order_number}
+    return {"html": await _render_offloop(_render, body, doc, rows), "sample": order.order_number}
 
 
 class AiGenIn(BaseModel):
@@ -1989,8 +2035,8 @@ async def print_view(
         doc, rows = (await _resolve(db, current.org_id, order, current, itemised=data.itemised,
                                     hide_prices=await _hides_prices(db, current))) if order else (await _no_record_doc(db, current.org_id), [])
     body = await _expand_components(db, current.org_id, data.body_html)
-    html = _print_doc(body, doc, rows, font=data.font_family or "Inter",
-                      page_size=data.page_size, w=data.page_w_mm, h=data.page_h_mm, margin=data.margin_mm)
+    html = await _render_offloop(_print_doc, body, doc, rows, font=data.font_family or "Inter",
+                                 page_size=data.page_size, w=data.page_w_mm, h=data.page_h_mm, margin=data.margin_mm)
     return {"html": html}
 
 
@@ -2203,8 +2249,9 @@ async def render_invoice_document(
         await db.commit()
     doc, rows = await _resolve_invoice(db, current.org_id, inv, itemised=itemised, hide_prices=await _hides_prices(db, current), current=current)
     body = await _expand_components(db, current.org_id, tpl.body_html)
-    html = _print_doc(body, doc, rows, font=tpl.font_family or "Inter", page_size=tpl.page_size or "a4",
-                      w=tpl.page_w_mm, h=tpl.page_h_mm, margin=tpl.margin_mm)
+    html = await _render_offloop(_print_doc, body, doc, rows, font=tpl.font_family or "Inter",
+                                 page_size=tpl.page_size or "a4",
+                                 w=tpl.page_w_mm, h=tpl.page_h_mm, margin=tpl.margin_mm)
     return {"html": html, "name": tpl.name}
 
 
@@ -2833,7 +2880,7 @@ async def render_sale(
         return {"html": None, "name": None}
     doc, rows = await _resolve_sale(db, current.org_id, sale, current)
     body = await _expand_components(db, current.org_id, tpl.body_html)
-    return {"html": _sale_html(tpl, body, doc, rows), "name": tpl.name}
+    return {"html": await _render_offloop(_sale_html, tpl, body, doc, rows), "name": tpl.name}
 
 
 @router.post("/auto-print-sale/{sale_id}")
@@ -2857,7 +2904,7 @@ async def auto_print_sale(
             log.warning("auto-print skipped template %s: too big", tpl.id)
             continue
         out.append({"template_id": tpl.id, "name": tpl.name, "doc_type": tpl.doc_type,
-                    "html": _sale_html(tpl, body, doc, rows)})
+                    "html": await _render_offloop(_sale_html, tpl, body, doc, rows)})
     return {"docs": out}
 
 
@@ -3047,7 +3094,7 @@ async def render_credit_note_document(
         raise HTTPException(404, "Credit note not found")
     doc, rows = await _resolve_credit_note(db, current.org_id, cn)
     body = await _expand_components(db, current.org_id, tpl.body_html)
-    return {"html": _render(body, doc, rows), "name": tpl.name}
+    return {"html": await _render_offloop(_render, body, doc, rows), "name": tpl.name}
 
 
 class CreditNoteBatchIn(BaseModel):
