@@ -1322,12 +1322,18 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
   const blank = (): PostRow => ({ code: "", mpn: "", name: "", qty: 1, purchase_price: "", markup_pct: 0 });
   const [rows, setRows] = useState<PostRow[]>([blank()]);
   const [review, setReview] = useState<ReviewRow[] | null>(null);
-  const [kept, setKept] = useState<Record<string, { serials: string[]; ptype: PType; expiry_date?: string; chosen: string }>>({});
-  const rowKey = (r: { code?: string | null; mpn?: string | null; name?: string | null }) => [r.code || "", r.mpn || "", r.name || ""].join("|").toLowerCase();
+  // B2: keyed by the source ROW object, not by code/MPN/name — two rows that share all three used
+  // to collide here (the last one won), so after Back they swapped products. Identity keeps them apart.
+  type Kept = { serials: string[]; ptype: PType; expiry_date?: string; chosen: string };
+  const [kept, setKept] = useState<Map<PostRow, Kept>>(new Map());
   const backToEdit = () => {
-    if (review) setKept(Object.fromEntries(review.map((r) => [rowKey(r), { serials: r.serials, ptype: r.ptype, expiry_date: r.expiry_date, chosen: r.chosen }])));
-    // The bin stays on the typed row, so removing or adding another row can't move or lose it.
-    if (review) setRows(rows.map((x) => { const r = review.find((v) => v.src === x); return r ? { ...x, bin_id: r.bin_id } : x; }));
+    if (review) {
+      // The bin stays on the typed row, so removing or adding another row can't move or lose it.
+      const nextRows = rows.map((x) => { const r = review.find((v) => v.src === x); return r ? { ...x, bin_id: r.bin_id } : x; });
+      const km = new Map<PostRow, Kept>();
+      review.forEach((r) => { const i = r.src ? rows.indexOf(r.src) : -1; if (i >= 0) km.set(nextRows[i], { serials: r.serials, ptype: r.ptype, expiry_date: r.expiry_date, chosen: r.chosen }); });
+      setKept(km); setRows(nextRows);
+    }
     setReview(null);
   };
   const [pasteOpen, setPasteOpen] = useState(false); const [pasteText, setPasteText] = useState("");
@@ -1401,8 +1407,8 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
       const r = await api.post<any>("/inventory/postings/preview", { rows: clean.map((x) => ({ code: x.code || null, mpn: x.mpn || null, name: x.name || null, qty: Number(x.qty), purchase_price: postingCost(x.purchase_price), markup_pct: x.markup_pct ? Number(x.markup_pct) : null, product_type: x.product_type || null, ...(splitSerials(x.serials).length ? { serials: splitSerials(x.serials) } : {}) })) });
       // Back → edit → review again keeps what was scanned and chosen for the same row.
       setReview((r.rows || []).map((rr: any) => {
-        const k = kept[rowKey(rr)];
         const src = clean[rr.index ?? -1];
+        const k = src ? kept.get(src) : undefined;
         return { ...rr, src, bin_id: src?.bin_id, ptype: (k?.ptype || rr.product_type || "standard") as PType, serials: k?.serials?.length ? k.serials : (rr.serials?.length ? rr.serials : splitSerials(clean[rr.index ?? -1]?.serials)),
           // B-01 follow-up: the cost the person typed, read from the row they entered — the preview
           // response strips it for a role that can't see prices, which would wrongly block posting.
@@ -1439,9 +1445,11 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
     try {
       const body = {
         location_id: locId, supplier_id: supplierId || null, note: note || null, bin_id: putBin?.id || null, generate_serials: genSerials,
-        rows: review.map((r) => r.chosen && r.chosen !== "__new__"
-          ? { part_id: r.chosen, qty: Number(r.qty), purchase_price: postingCost(r.purchase_price), markup_pct: r.markup_pct ? Number(r.markup_pct) : null, ...extras(r) }
-          : { new_name: (r.name || r.code || r.mpn || "").trim(), new_sku: r.code || null, new_mpn: r.mpn || null, new_type: r.ptype, qty: Number(r.qty), purchase_price: postingCost(r.purchase_price), markup_pct: r.markup_pct ? Number(r.markup_pct) : null, ...extras(r) }),
+        // B1: only an explicit "__new__" creates a product. A real part id posts onto that product;
+        // an empty choice can't reach here (needChoice blocks it) and must never fall through to new_name.
+        rows: review.map((r) => isNewChoice(r.chosen)
+          ? { new_name: (r.name || r.code || r.mpn || "").trim(), new_sku: r.code || null, new_mpn: r.mpn || null, new_type: r.ptype, qty: Number(r.qty), purchase_price: postingCost(r.purchase_price), markup_pct: r.markup_pct ? Number(r.markup_pct) : null, ...extras(r) }
+          : { part_id: r.chosen, qty: Number(r.qty), purchase_price: postingCost(r.purchase_price), markup_pct: r.markup_pct ? Number(r.markup_pct) : null, ...extras(r) }),
       };
       await api.postOnce("/inventory/postings/commit", body, commitKey.current);   // a retry posts the stock once
       onDone();
@@ -1449,14 +1457,22 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
   }
   const stBadge = (s: string) => s === "matched" ? "bg-emerald-50 text-emerald-700" : s === "unsure" ? "bg-amber-50 text-amber-700" : "bg-blue-50 text-primary";
   const newCount = review?.filter((r) => isNewChoice(r.chosen)).length || 0;
+  // B4: why "Post stock" is greyed, shown on screen (not just a hover title) so a phone sees it too.
+  const plural = (n: number) => (n === 1 ? "" : "s");
+  const postBlock = !review ? "" :
+    needChoice.length ? `Choose a product for ${needChoice.length} row${plural(needChoice.length)} first.` :
+    (needSerials.length && !genSerials) ? `Enter a serial for each unit on ${needSerials.length} row${plural(needSerials.length)}.` :
+    badSerials.length ? "Fix the serials marked in red first." :
+    needCost.length ? `Enter a cost for ${needCost.length} row${plural(needCost.length)} (0 for free stock).` : "";
 
   return (
     <Drawer title={review ? "Review stock posting" : "New stock posting"} label={review ? "Review stock posting" : "New stock posting"} onClose={onClose}
       footer={<>
           {!review
             ? <button onClick={doPreview} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Matching…" : "Review and match"}</button>
-            : <button onClick={doCommit} disabled={busy || (!genSerials && needSerials.length > 0) || badSerials.length > 0 || needCost.length > 0 || needChoice.length > 0} title={needChoice.length ? "Choose a product for every unsure row first" : needCost.length ? "Enter a cost first (0 for free stock)" : needSerials.length && !genSerials ? "Enter a serial for each unit first" : undefined} className="h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold disabled:opacity-60">{busy ? "Posting…" : "Post stock"}</button>}
+            : <button onClick={doCommit} disabled={busy || (!genSerials && needSerials.length > 0) || badSerials.length > 0 || needCost.length > 0 || needChoice.length > 0} title={postBlock || undefined} className="h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold disabled:opacity-60">{busy ? "Posting…" : "Post stock"}</button>}
           <button onClick={review ? backToEdit : onClose} className={buttonClass("secondary", "md")}>{review ? "Back" : "Cancel"}</button>
+          {postBlock && !busy && <span className="text-xs text-amber-700 font-medium self-center">{postBlock}</span>}
       </>}>
           {err && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
           {info && <div className="rounded-lg bg-blue-50 border border-blue-200 text-primary text-xs px-3 py-2">{info}</div>}
@@ -1538,7 +1554,7 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
                     <div className="flex-1 min-w-0">
                       <div className="text-xs font-semibold text-ink-primary truncate">{r.part_name || r.name || r.code || r.mpn || ""}</div>
                       {(r.candidates && r.candidates.length > 0) ? (
-                        <TeklySelect value={r.chosen} onChange={(e) => setReviewRow(i, { chosen: e.target.value })} className="mt-1 glass-input rounded-xl text-xs px-2 py-1 w-full">
+                        <TeklySelect value={r.chosen} aria-label={`Product for ${r.name || r.code || r.mpn || "this row"}`} onChange={(e) => setReviewRow(i, { chosen: e.target.value })} className="mt-1 glass-input rounded-xl text-xs px-2 py-1 w-full">
                           <option value="">Choose a product</option>
                           {r.candidates.map((c) => <option key={c.id} value={c.id}>{c.name}{c.sku ? ` (${c.sku})` : ""}</option>)}
                           <option value="__new__">+ Create new: {r.name || r.code}</option>

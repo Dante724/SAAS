@@ -1,6 +1,7 @@
 // A3 — a pasted MPN column maps to the MPN field (it used to be swallowed as Code / SKU).
 import { describe, it, expect } from "vitest";
-import { analyzePaste, gridToRows, headerFieldFor, mergeRemap, FIELD_ORDER } from "./pasteMap";
+import { analyzePaste, gridToRows, headerFieldFor, mergeRemap, FIELD_ORDER,
+  postingCost, costSource, bookedCost, initialChoice, needsChoice, isNewChoice } from "./pasteMap";
 
 describe("pasteMap MPN", () => {
   it("recognises MPN headers as their own field", () => {
@@ -96,5 +97,66 @@ describe("pasteMap numbers: thousands in money columns only", () => {
     const { gridToRows } = await import("./pasteMap");
     const rows = gridToRows([["SKU-1", "Screen", "1.500", "1.500"]], ["code", "name", "qty", "cost"]);
     expect(rows[0]).toMatchObject({ qty: 1.5, purchase_price: 1500 });
+  });
+});
+
+describe("postingCost: blank is null, never free (B6)", () => {
+  it("a blank cost becomes null (falls back on receipt), never 0", () => {
+    expect(postingCost("")).toBeNull();
+    expect(postingCost(null)).toBeNull();
+    expect(postingCost(undefined)).toBeNull();
+  });
+  it("a deliberate 0 (free line) stays 0, and a typed number is kept", () => {
+    expect(postingCost(0)).toBe(0);
+    expect(postingCost(14.67)).toBe(14.67);
+  });
+});
+
+describe("costSource / bookedCost: blank follows the chosen product (B-01)", () => {
+  it("a typed cost (incl. 0) is 'typed' and books exactly that", () => {
+    expect(costSource({ purchase_price: 0 })).toBe("typed");
+    expect(bookedCost({ purchase_price: 5 })).toBe(5);
+  });
+  it("a blank row on a matched product with a last cost books the last cost", () => {
+    const r = { purchase_price: "" as const, chosen: "p1", part_id: "p1", has_last_cost: true, last_cost: 9 };
+    expect(costSource(r)).toBe("last_cost");
+    expect(bookedCost(r)).toBe(9);
+  });
+  it("a blank row on a product with nothing to fall back on is 'needed'", () => {
+    expect(costSource({ purchase_price: "" as const, chosen: "p1", part_id: "p1", has_last_cost: false })).toBe("needed");
+  });
+  it("a blank row on a brand-new product (no cost yet) is 'needed'", () => {
+    expect(costSource({ purchase_price: "" as const, chosen: "__new__" })).toBe("needed");
+  });
+});
+
+describe("initialChoice / needsChoice / isNewChoice: no duplicate product (B1)", () => {
+  it("an exact match always chooses itself", () => {
+    expect(initialChoice("matched", "p1")).toBe("p1");
+  });
+  it("an exact match wins even over a kept empty choice — re-review snaps onto the real product", () => {
+    // left unchosen, user creates a product of that name elsewhere, comes back: must match, not dup.
+    expect(initialChoice("matched", "p1", "")).toBe("p1");
+    expect(initialChoice("matched", "p1", "__new__")).toBe("p1");
+  });
+  it("a real earlier pick on an unsure row survives Back → edit → review", () => {
+    expect(initialChoice("unsure", null, "cand2")).toBe("cand2");
+  });
+  it("an unsure row with no kept pick starts unchosen — never guesses a candidate", () => {
+    expect(initialChoice("unsure", null)).toBe("");
+    expect(initialChoice("unsure", null, "")).toBe("");
+  });
+  it("a genuinely new name starts as __new__", () => {
+    expect(initialChoice("new", null)).toBe("__new__");
+  });
+  it("needsChoice blocks ANY empty choice, including a matched row left empty", () => {
+    expect(needsChoice({ chosen: "" })).toBe(true);
+    expect(needsChoice({ chosen: "p1" })).toBe(false);
+    expect(needsChoice({ chosen: "__new__" })).toBe(false);
+  });
+  it("only __new__ creates a product", () => {
+    expect(isNewChoice("__new__")).toBe(true);
+    expect(isNewChoice("p1")).toBe(false);
+    expect(isNewChoice("")).toBe(false);
   });
 });

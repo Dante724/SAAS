@@ -3,14 +3,17 @@ import TeklySelect from "../../components/TeklySelect";
 import { M } from "../../components/Shell";
 import { api } from "../../api/client";
 import { money } from "./types";
-import { analyzePaste, gridToRows, loadRememberedMap, saveRememberedMap, initialChoice, needsChoice, isNewChoice, FIELD_LABELS, FIELD_ORDER } from "./pasteMap";
+import { analyzePaste, gridToRows, loadRememberedMap, saveRememberedMap, postingCost, initialChoice, needsChoice, isNewChoice, FIELD_LABELS, FIELD_ORDER } from "./pasteMap";
 import type { PasteField, PostRow } from "./pasteMap";
 import { buttonClass } from "../../components/Button";
 
 /** 13b — paste a supplier's sheet into a purchase order. Same pipeline as stock postings:
  * columns are detected (and fixable), each row is matched to the catalog by SKU / barcode /
  * code / MPN / name, and rows with no match can be created as new products in one go. */
-export type ImportedLine = { part_id: string; name: string; qty: number; cost: number; created: boolean };
+// cost is null when the paste left the price blank — never 0, which would book the goods as free
+// (B-01/B6). A deliberate 0 (a free line) stays 0. On receipt a null line takes the last/avg cost or
+// is refused.
+export type ImportedLine = { part_id: string; name: string; qty: number; cost: number | null; created: boolean };
 type Cand = { id: string; name: string; sku?: string };
 type Review = PostRow & { match_status: "matched" | "unsure" | "new"; part_id: string | null; part_name?: string | null; sku?: string | null; candidates?: Cand[]; chosen: string; include: boolean };
 
@@ -51,7 +54,7 @@ export default function PasteImport({ onAdd, onClose, canCreate }: { onAdd: (lin
     try {
       const r = await api.post<any>("/inventory/postings/preview", { rows: rows.map((x) => ({
         code: x.code || null, mpn: x.mpn || null, name: x.name || null, qty: Number(x.qty),
-        purchase_price: Number(x.purchase_price) || null, product_type: x.product_type || null })) });
+        purchase_price: postingCost(x.purchase_price), product_type: x.product_type || null })) });
       // A similar ("unsure") name starts with nothing chosen — never guess the product. Only an exact
       // match chooses itself; a genuinely new name is "__new__".
       setReview((r.rows || []).map((rr: any, i: number) => ({ ...rows[i], ...rr,
@@ -86,7 +89,7 @@ export default function PasteImport({ onAdd, onClose, canCreate }: { onAdd: (lin
         ? newProductBody(x)
         : { part_id: x.chosen }) });
       onAdd((r.rows || []).map((o: any, i: number) => ({ part_id: o.part_id, name: o.name, created: !!o.created,
-        qty: Number(picked[i].qty) > 0 ? Number(picked[i].qty) : 1, cost: Number(picked[i].purchase_price) || 0 })));
+        qty: Number(picked[i].qty) > 0 ? Number(picked[i].qty) : 1, cost: postingCost(picked[i].purchase_price) })));
     } catch (e: any) { setErr(e.message || "Couldn't add the rows"); setBusy(false); }
   }
 

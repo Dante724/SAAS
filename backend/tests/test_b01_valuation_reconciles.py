@@ -172,3 +172,64 @@ async def test_explicit_zero_cost_is_still_allowed(client, db):
     assert r.status_code == 201, r.text
     batches = (await db.execute(select(StockItemBatch).where(StockItemBatch.part_id == pid))).scalars().all()
     assert batches and all(float(b.unit_cost) == 0.0 for b in batches)
+
+
+async def test_blank_cost_uses_the_precommit_average_even_after_an_earlier_line_moved_it(client, db):
+    """B3: two lines for the same product in one post — a typed line first, then a blank line. The
+    blank line must book the average as it stood BEFORE the post (the figure the review showed), not
+    the average the first line has just moved. The server reads the fall-back once, up front, so the
+    booked cost and the review stay in step."""
+    H, loc, acc = await _setup(client)
+    pid = (await client.post("/api/catalog/products", json={
+        "name": "Hinge", "sku": "HNG-1", "sell_price": 50, "cost_price": 100}, headers=H)).json()["id"]
+    # Seed one layer so the moving average is a clean 100.
+    assert (await client.post("/api/inventory/postings", json={
+        "location_id": loc, "lines": [{"part_id": pid, "qty": 10, "purchase_price": 100}]},
+        headers=H)).status_code == 201
+
+    # The review shows a blank row would book 100 (the current average).
+    pv = await client.post("/api/inventory/postings/preview", json={
+        "rows": [{"code": "HNG-1", "qty": 5}]}, headers=H)
+    assert pv.status_code == 200 and pv.json()["rows"][0]["last_cost"] == 100.0, pv.text
+
+    # One post, two lines: a typed line that moves the average, then a blank line.
+    r = await client.post("/api/inventory/postings", json={
+        "location_id": loc, "lines": [
+            {"part_id": pid, "qty": 7, "purchase_price": 200},   # moves the average up toward ~141
+            {"part_id": pid, "qty": 5},                           # blank — must use 100, not ~141
+        ]}, headers=H)
+    assert r.status_code == 201, r.text
+
+    batches = (await db.execute(select(StockItemBatch).where(StockItemBatch.part_id == pid))).scalars().all()
+    shape = [(float(b.qty_remaining), float(b.unit_cost)) for b in batches]
+    blank = [b for b in batches if float(b.qty_remaining) == 5.0]
+    assert blank and float(blank[0].unit_cost) == 100.0, shape   # the pre-post average, not the moved one
+    # the warning reports the same figure the review showed
+    w = next(w for w in r.json()["warnings"] if w["reason"] == "cost_defaulted")
+    assert w["avg_cost"] == 100.0, w
+
+
+async def test_blank_cost_warning_keeps_the_amount_out_of_the_message_and_hides_it_for_a_no_price_role(client, db):
+    """B5: the fall-back warning must not leak the cost to a role that can't see prices. The amount
+    lives in a redactable `avg_cost` field, never in the free-text message (which the cost middleware
+    can't scrub), so the words are safe for everyone and the number is stripped for that role."""
+    H, loc, acc = await _setup(client)
+    pid = (await client.post("/api/catalog/products", json={
+        "name": "Grip", "sku": "GRP-1", "sell_price": 40, "cost_price": 73}, headers=H)).json()["id"]
+
+    # Owner (may see prices): the number is in the field, and the message carries no digits.
+    r = await client.post("/api/inventory/postings", json={
+        "location_id": loc, "lines": [{"part_id": pid, "qty": 2}]}, headers=H)
+    assert r.status_code == 201, r.text
+    w = next(w for w in r.json()["warnings"] if w["reason"] == "cost_defaulted")
+    assert w["avg_cost"] == 73.0
+    assert not any(ch.isdigit() for ch in w["message"]), w["message"]
+
+    # No-price role: the amount field is stripped by the middleware; the safe message stays.
+    NP = await _no_price_headers(client, db, H)
+    r2 = await client.post("/api/inventory/postings", json={
+        "location_id": loc, "lines": [{"part_id": pid, "qty": 1}]}, headers=NP)
+    assert r2.status_code == 201, r2.text
+    w2 = next(w for w in r2.json()["warnings"] if w["reason"] == "cost_defaulted")
+    assert "avg_cost" not in w2, w2
+    assert not any(ch.isdigit() for ch in w2["message"]), w2["message"]

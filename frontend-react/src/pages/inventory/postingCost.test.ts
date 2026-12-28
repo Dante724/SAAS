@@ -100,6 +100,11 @@ describe("never guess the product for a similar name", () => {
   it("a kept choice (back → edit → review on an unchanged row) survives the round trip", () => {
     expect(initialChoice("unsure", null, "cand-2")).toBe("cand-2");
     expect(initialChoice("unsure", null, "")).toBe("");        // kept 'unchosen' stays unchosen
-    expect(initialChoice("matched", "p1", "__new__")).toBe("__new__");   // kept 'create new' wins
+  });
+  it("an exact match wins over a kept 'create new' or a kept 'unchosen' — never books a duplicate (B1)", () => {
+    // Re-reviewing after a product with this exact name now exists must snap onto it, not create a
+    // second one, whatever the row was left at before.
+    expect(initialChoice("matched", "p1", "__new__")).toBe("p1");
+    expect(initialChoice("matched", "p1", "")).toBe("p1");
   });
 });

@@ -101,7 +101,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
     setEd((e: any) => ({ ...e, lines: [...e.lines.filter((l: any) => l.part_id), ...lines.map((l) => ({ part_id: l.part_id, qty_ordered: l.qty, unit_cost: l.cost }))] }));
     setPasting(false);
   }
-  const edAddLine = () => setEd((e: any) => ({ ...e, lines: [...e.lines, { part_id: "", qty_ordered: 1, unit_cost: 0 }] }));
+  const edAddLine = () => setEd((e: any) => ({ ...e, lines: [...e.lines, { part_id: "", qty_ordered: 1, unit_cost: "" }] }));
   const edDelLine = (i: number) => setEd((e: any) => ({ ...e, lines: e.lines.filter((_: any, j: number) => j !== i) }));
   const edCharge = (i: number, patch: any) => setEd((e: any) => ({ ...e, charges: e.charges.map((c: any, j: number) => j === i ? { ...c, ...patch } : c) }));
   const edAddCharge = () => setEd((e: any) => ({ ...e, charges: [...(e.charges || []), { label: "Shipping", amount: 0 }] }));
@@ -110,7 +110,9 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
   async function saveEdit() {
     if (!po || !ed) return;
     const lines = ed.lines.filter((l: any) => l.part_id && l.qty_ordered > 0)
-      .map((l: any) => ({ id: l.id, part_id: l.part_id, qty_ordered: Number(l.qty_ordered), unit_cost: Number(l.unit_cost) || 0 }));
+      // B6: a blank line cost stays blank (null) so the server falls back to the product's average
+      // cost on receipt — never coerced to 0, which would book the goods as free. A typed 0 is a free line.
+      .map((l: any) => ({ id: l.id, part_id: l.part_id, qty_ordered: Number(l.qty_ordered), unit_cost: (l.unit_cost === "" || l.unit_cost == null) ? null : Math.max(0, Number(l.unit_cost) || 0) }));
     if (lines.length === 0) { flash("Add at least one line"); return; }
     setBusy(true);
     try {
@@ -412,7 +414,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
                           )}
                         </td>
                         <td className="py-2 px-2"><input type="number" min={0} value={l.qty_ordered} onChange={(e) => edLine(i, { qty_ordered: Math.max(0, Number(e.target.value) || 0) })} className="glass-input rounded-xl px-3 py-2 w-full text-right font-mono" /></td>
-                        <td className="py-2 px-2"><input type="number" min={0} value={l.unit_cost} onChange={(e) => edLine(i, { unit_cost: Math.max(0, Number(e.target.value) || 0) })} className="glass-input rounded-xl px-3 py-2 w-full text-right font-mono" /></td>
+                        <td className="py-2 px-2"><input type="number" min={0} value={l.unit_cost ?? ""} placeholder="avg" title="Leave blank to use the product's average cost on receipt; type 0 for a free line" onChange={(e) => { const v = e.target.value; edLine(i, { unit_cost: v === "" ? "" : Math.max(0, Number(v) || 0) }); }} className="glass-input rounded-xl px-3 py-2 w-full text-right font-mono" /></td>
                         <td className="py-2 px-1 text-center">{(l.qty_received || 0) === 0 && <button aria-label="Remove line" onClick={() => edDelLine(i)} className="text-ink-tertiary hover:text-rose-600"><M n="close" c="text-sm" /></button>}</td>
                       </tr>
                     ))}

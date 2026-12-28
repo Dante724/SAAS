@@ -16,7 +16,8 @@ import { theadRowClass } from "../../components/Table";
  * This is the entry point that was missing — the toolbar button used to open the
  * product form, so a PO could never actually be raised from the app. */
 type Loc = { id: string; name: string };
-type Row = { part_id: string; qty: number; cost: number };
+// cost "" = blank (use the product's average cost on receipt, never silently 0); a typed 0 is a free line (B6).
+type Row = { part_id: string; qty: number; cost: number | "" };
 
 export default function NewPODrawer({ products, onClose, onCreated }:
   { products: Product[]; onClose: () => void; onCreated: () => void }) {
@@ -26,7 +27,7 @@ export default function NewPODrawer({ products, onClose, onCreated }:
   const [locId, setLocId] = useState("");
   const [onCredit, setOnCredit] = useState(true);
   const [expected, setExpected] = useState("");
-  const [rows, setRows] = useState<Row[]>([{ part_id: "", qty: 1, cost: 0 }]);
+  const [rows, setRows] = useState<Row[]>([{ part_id: "", qty: 1, cost: "" }]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [pool, setPool] = useState<Product[]>(products);
@@ -50,11 +51,11 @@ export default function NewPODrawer({ products, onClose, onCreated }:
   // 13b: imported lines fill the empty first row, then append; new products join the picker.
   function addImported(lines: ImportedLine[]) {
     setPool((xs) => [...xs, ...lines.filter((l) => l.created && !xs.some((x) => x.id === l.part_id)).map((l) => ({ id: l.part_id, name: l.name, cost_price: l.cost } as any))]);
-    setRows((rs) => [...rs.filter((r) => r.part_id), ...lines.map((l) => ({ part_id: l.part_id, qty: l.qty, cost: l.cost }))]);
+    setRows((rs) => [...rs.filter((r) => r.part_id), ...lines.map((l): Row => ({ part_id: l.part_id, qty: l.qty, cost: l.cost ?? "" }))]);
     setPasting(false);
   }
   const setRow = (i: number, patch: Partial<Row>) => setRows((rs) => rs.map((r, j) => j === i ? { ...r, ...patch } : r));
-  const addRow = () => setRows((rs) => [...rs, { part_id: "", qty: 1, cost: 0 }]);
+  const addRow = () => setRows((rs) => [...rs, { part_id: "", qty: 1, cost: "" }]);
   const delRow = (i: number) => setRows((rs) => rs.filter((_, j) => j !== i));
   const total = rows.reduce((n, r) => n + (r.qty > 0 ? r.qty : 0) * (r.cost || 0), 0);
 
@@ -68,7 +69,7 @@ export default function NewPODrawer({ products, onClose, onCreated }:
     setErr(null);
     if (!supplierId) return setErr("Pick a supplier");
     if (!locId) return setErr("Pick a location");
-    const lines = rows.filter((r) => r.part_id && r.qty > 0).map((r) => ({ part_id: r.part_id, qty_ordered: r.qty, unit_cost: r.cost || 0 }));
+    const lines = rows.filter((r) => r.part_id && r.qty > 0).map((r) => ({ part_id: r.part_id, qty_ordered: r.qty, unit_cost: (r.cost === "" || r.cost == null) ? null : Number(r.cost) }));
     if (lines.length === 0) return setErr("Add at least one product line");
     setBusy(true);
     try {
@@ -110,7 +111,7 @@ export default function NewPODrawer({ products, onClose, onCreated }:
           found.push({ part_id: m.part_id, qty: lines[i].qty, cost: lines[i].purchase_price || (p && (p.cost_price ?? p.avg_cost)) || 0 });
         } else missing.push(lines[i].name || lines[i].code || lines[i].mpn);
       });
-      setRows((rs) => [...rs.filter((x) => x.part_id), ...found].length ? [...rs.filter((x) => x.part_id), ...found] : [{ part_id: "", qty: 1, cost: 0 }]);
+      setRows((rs) => [...rs.filter((x) => x.part_id), ...found].length ? [...rs.filter((x) => x.part_id), ...found] : [{ part_id: "", qty: 1, cost: "" }]);
       setUnmatched(missing); setSheet(null);
     } catch (e: any) { setErr(e.message || "Couldn't match the lines"); }
     finally { setBusy(false); }
@@ -137,7 +138,7 @@ export default function NewPODrawer({ products, onClose, onCreated }:
       const created: any = { id: p.id || p.part?.id, name: p.name || name, cost_price: Number(prodCost) || 0 };
       setPool((xs) => [...xs, created]);
       // drop it into the first empty line
-      setRows((rs) => { const i = rs.findIndex((r) => !r.part_id); const j = i >= 0 ? i : rs.length; const base = i >= 0 ? rs : [...rs, { part_id: "", qty: 1, cost: 0 }]; return base.map((r, k) => k === j ? { ...r, part_id: created.id, cost: created.cost_price || 0 } : r); });
+      setRows((rs) => { const i = rs.findIndex((r) => !r.part_id); const j = i >= 0 ? i : rs.length; const base = i >= 0 ? rs : [...rs, { part_id: "", qty: 1, cost: "" }]; return base.map((r, k) => k === j ? { ...r, part_id: created.id, cost: created.cost_price || 0 } : r); });
       setNewProd(false); setProdName(""); setProdCost("");
     } catch (e: any) { setErr(e.message || "Couldn't add product"); } finally { setProdBusy(false); }
   }
@@ -194,7 +195,7 @@ export default function NewPODrawer({ products, onClose, onCreated }:
                       </TeklySelect>
                     </td>
                     <td className="py-2 px-2"><input type="number" min={1} value={r.qty} onChange={(e) => setRow(i, { qty: Math.max(1, Number(e.target.value) || 1) })} className="glass-input rounded-xl px-2 py-1.5 text-xs w-full text-right font-mono" /></td>
-                    <td className="py-2 px-2"><input type="number" min={0} value={r.cost} onChange={(e) => setRow(i, { cost: Math.max(0, Number(e.target.value) || 0) })} className="glass-input rounded-xl px-2 py-1.5 text-xs w-full text-right font-mono" /></td>
+                    <td className="py-2 px-2"><input type="number" min={0} value={r.cost ?? ""} placeholder="avg" title="Leave blank to use the product's average cost on receipt; type 0 for a free line" onChange={(e) => { const v = e.target.value; setRow(i, { cost: v === "" ? "" : Math.max(0, Number(v) || 0) }); }} className="glass-input rounded-xl px-2 py-1.5 text-xs w-full text-right font-mono" /></td>
                     <td className="py-2 px-2 text-right tabular-nums text-ink-primary">{money((r.qty > 0 ? r.qty : 0) * (r.cost || 0))}</td>
                     <td className="py-2 px-1 text-center">{rows.length > 1 && <button aria-label="Remove line" onClick={() => delRow(i)} className="text-ink-tertiary hover:text-rose-600"><M n="close" c="text-sm" /></button>}</td>
                   </tr>

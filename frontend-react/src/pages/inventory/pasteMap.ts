@@ -58,17 +58,20 @@ export const costSource = (r: CostRow): "typed" | "last_cost" | "needed" => {
 // "" = nothing chosen yet (blocks posting; never creates a product). These are pure so both the
 // stock-posting screen and the purchase-order import share them with their tests.
 export type MatchStatus = "matched" | "unsure" | "new";
-// What a row is set to when the review first opens. A kept choice (an unchanged row re-reviewed
-// after Back → edit) wins, so the user's pick survives the round trip.
+// What a row is set to when the review first opens.
+// B1: an exact match ALWAYS wins — even over a kept "" (left unchosen) or a kept "__new__". So
+// re-reviewing after creating a product with the same name snaps onto that product instead of
+// booking a duplicate. A real earlier pick (an "unsure" row the user actually chose) still survives
+// Back → edit → review; an empty kept choice never wins, because "" means "not decided", not a pick.
 export const initialChoice = (
   status: MatchStatus, partId: string | null | undefined, keptChosen?: string,
-): string => keptChosen !== undefined ? keptChosen
-  : status === "matched" ? (partId || "")
-  : status === "unsure" ? ""
-  : "__new__";
-// A similar-name row with nothing chosen yet: it blocks the post and must never create a product.
-export const needsChoice = (r: { match_status: MatchStatus; chosen: string }): boolean =>
-  r.match_status === "unsure" && !r.chosen;
+): string => (status === "matched" && partId) ? partId
+  : keptChosen ? keptChosen            // only a non-empty kept choice ("" and undefined fall through)
+  : status === "new" ? "__new__"
+  : "";
+// Any row with nothing chosen blocks the post and must never create a product — not just "unsure"
+// rows (B1: a "matched" row that was left empty must not slip through as a new product either).
+export const needsChoice = (r: { chosen: string }): boolean => !r.chosen;
 // Only "__new__" creates a product. An unchosen row ("") is neither new nor matched.
 export const isNewChoice = (chosen: string): boolean => chosen === "__new__";
 

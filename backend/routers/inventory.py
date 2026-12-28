@@ -456,6 +456,11 @@ async def _do_posting(db, org_id, created_by_id, location_id, supplier_id, lines
     posted = 0
     total_cost = 0.0
     seen_serials: set = set()
+    # B3: snapshot each product's fall-back cost once, before any line posts. Two lines for the same
+    # product — one with a typed cost, one blank — used to diverge: the first line moved the average,
+    # then the blank line read the NEW average, so it booked a cost the review never showed. Reading
+    # the fall-back once (the value the review displayed) keeps the booked cost and the screen in step.
+    fallback_cost: dict[str, float] = {}
     lines = list(lines)
     # Every product first, in id order (receive_po does the same): line by line, two postings
     # holding the same products in opposite order deadlocked on each other's first line.
@@ -475,15 +480,21 @@ async def _do_posting(db, org_id, created_by_id, location_id, supplier_id, lines
         # 0 entered on purpose (free stock) still posts at 0. `cost_known` tells the inflow path the
         # cost is deliberate, so it weights the moving average even when that cost is 0.
         raw = _g(ln, "purchase_price")
+        # Read the fall-back once per product, before any line of it has moved the average (B3).
+        if part.id not in fallback_cost:
+            fallback_cost[part.id] = float(part.avg_cost or part.cost_price or 0)
         if raw is None:
-            last = part.avg_cost or part.cost_price or 0
+            last = fallback_cost[part.id]
             if not last:
                 raise HTTPException(422, f"Enter a cost for “{part.name}”: it has no earlier cost to "
                                          "fall back on. For free stock, enter 0 on purpose.")
             cost = float(last)
+            # B5: the cost goes in a redactable `avg_cost` field, never in the free-text message —
+            # the message passes straight through to the client, so a role that can't see prices
+            # would read the amount there. The field is stripped for that role by the cost middleware.
             db.info.setdefault(serial_intake.WARNINGS_KEY, []).append(
-                {"reason": "cost_defaulted", "product": part.name,
-                 "message": f"No cost entered for “{part.name}”, so its average cost {cost:g} was used."})
+                {"reason": "cost_defaulted", "product": part.name, "avg_cost": cost,
+                 "message": f"No cost entered for “{part.name}”, so its average cost was used."})
         else:
             cost = float(raw)
         serials = await serial_intake.validate_intake(db, org_id, part, qty, _g(ln, "serials"), seen_serials)
