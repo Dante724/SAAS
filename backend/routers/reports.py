@@ -386,10 +386,22 @@ async def _closed_ready_keys(db, org_id):
 
 # ── The report builders. Each returns (columns, rows). ──
 
+def _order_scope_conds(kw) -> list:
+    """B-06: the record-level scope (own jobs only / hidden statuses / branches) the work-order
+    LIST uses, so an order-based report shows a scoped role only its own jobs instead of the whole
+    shop's. `scope` is None (or full) for the owner and API keys, where it adds nothing."""
+    from backend.services.scoping import order_conds
+    scope = kw.get("scope")
+    return order_conds(scope) if scope is not None else []
+
+
 def _loc_filter(q, kw):
-    """Build 141: order-based reports honour ?location_id="""
+    """Build 141: order-based reports honour ?location_id=. B-06: and the caller's own-job scope."""
     lid = kw.get("location_id")
-    return q.where(Order.location_id == lid) if lid else q
+    if lid:
+        q = q.where(Order.location_id == lid)
+    conds = _order_scope_conds(kw)
+    return q.where(*conds) if conds else q
 
 
 async def _rep_work_orders_created(db, org, df, dt, **kw):
@@ -484,6 +496,7 @@ async def _rep_dropped_jobs(db, org, df, dt, **kw):
     if not dropped:
         return cols, []
     q = closed_jobs_query(org, df, dt, location_id=kw.get("location_id")).where(Order.status.in_(dropped))
+    q = q.where(*_order_scope_conds(kw))      # B-06: a scoped role sees only its own jobs here too
     if kw.get("type_id"):
         q = q.where(Order.type_id == kw["type_id"])
     orders = (await db.execute(q.options(selectinload(Order.client), selectinload(Order.assigned_to))
@@ -514,6 +527,7 @@ async def _earned_with_profit(db, org, df, dt, kw):
     # the columns these reports print (whole Order rows cost ~10x as much to load)
     q = await money_rules.earned_jobs_query(db, org, df, dt, kw.get("location_id"), cols=(
         Order.id, Order.order_number, Order.closed_at, Order.client_id, Order.type_id))
+    q = q.where(*_order_scope_conds(kw))      # B-06: a scoped role sees only its own jobs here too
     orders = (await db.execute(q)).all()
     if not orders:
         return [], {}
@@ -1509,9 +1523,11 @@ async def _builder_kw(db, current, report_key: str, location_id, role_id, employ
                       filters: Optional[ReportFilters] = None) -> dict:
     """Extra builder arguments: the branch, plus (payroll reports) the role/employee filters and
     the caller's payroll scope, so the screen, the run and every export show the same rows."""
-    from backend.services import warehouses
-    # SEC-04: inventory reports cover only the warehouses the caller reaches
+    from backend.services import scoping, warehouses
+    # SEC-04: inventory reports cover only the warehouses the caller reaches.
+    # B-06: order-based reports cover only the jobs/contacts the caller's role may see.
     kw = {"location_id": location_id, "reach": await warehouses.reach(db, current),
+          "scope": await scoping.scope_for(db, current),
           **(filters.kw if filters else {})}
     if report_key == "activity_log":
         from backend.services import scoping
