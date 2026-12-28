@@ -74,7 +74,7 @@ beforeEach(() => {
       lines: [{ id: "tl", part_id: "p1", part_name: "Screen", qty: 2, serials: [], bins: [{ bin_id: "s2", bin: "Shelf 2", qty: 2 }], to_bin_id: into }] });
     if (p === "/inventory/po/po1") return reply({ id: "po1", po_number: "PO-1", status: "ordered", location_id: "L1", subtotal: 20, total: 20,
       lines: [{ id: "pl", part_id: "p1", part: "Screen", qty_ordered: 2, qty_received: 0, unit_cost: 10 }] });
-    if (p === "/inventory/postings/preview") return reply({ rows: [{ ...body.rows[0], match_status: "matched", part_id: "p1", part_name: "Screen", sku: "SCR", candidates: [] }] });
+    if (p === "/inventory/postings/preview") return reply({ rows: body.rows.map((r: any, index: number) => ({ ...r, index, match_status: "matched", part_id: "p1", part_name: r.name || "Screen", sku: "SCR", candidates: [] })) });
     if (method === "POST") return reply({ ok: true, line_id: "x", status: "received" });
     return reply({ items: [] });
   }));
@@ -137,7 +137,7 @@ describe("till", () => {
     loose = true;
     render(<ReturnSheet saleId="s9" accounts={[{ id: "till", name: "Till", payment_option: "cash" } as any]} onClose={() => {}} onDone={() => {}} />);
     await userEvent.click(await screen.findByRole("button", { name: /Return one more/ }));
-    expect(await screen.findByText("Shelf 2 (sold from here), the rest in Shelf 1")).toBeInTheDocument();
+    expect(await screen.findByText("What wasn't sold from a bin goes in Shelf 1.")).toBeInTheDocument();
   });
   it("customer return: goes back where it was sold from unless another bin is chosen", async () => {
     render(<ReturnSheet saleId="s9" accounts={[{ id: "till", name: "Till" }]} onClose={() => {}} onDone={() => {}} {...({} as any)} />);
@@ -394,6 +394,20 @@ describe("stock list", () => {
     await userEvent.click(within(dlg).getByRole("button", { name: "Create write-off" }));
     await waitFor(() => expect(sent("/stock-docs/write-offs")?.lines).toEqual([{ part_id: "p1", qty: 2, bins: [{ bin_id: "s2", qty: 2 }] }]));
   });
+  it("write-off: half a whole piece isn't saved, even from the suggested bins", async () => {
+    stock = { items: TWO.map((r) => ({ ...r, whole: true })) }; hub();
+    await screen.findByLabelText("Bin");
+    await userEvent.click(screen.getByRole("button", { name: /Actions/ }));
+    await userEvent.click(await screen.findByRole("button", { name: /Write off damaged stock/ }));
+    const dlg = await screen.findByRole("dialog");
+    fireEvent.change(within(dlg).getByDisplayValue("Select product…"), { target: { value: "p1" } });
+    await within(dlg).findByLabelText("Screen from Shelf 2");
+    fireEvent.change(within(dlg).getAllByRole("spinbutton")[0], { target: { value: "0.5" } });
+    expect(await within(dlg).findByText("Whole pieces only, not 0.5.")).toBeInTheDocument();
+    await userEvent.click(within(dlg).getByRole("button", { name: "Create write-off" }));
+    expect(await within(dlg).findByText(/Screen: Whole pieces only, not 0.5\./)).toBeInTheDocument();
+    expect(sent("/stock-docs/write-offs")).toBeUndefined();
+  });
   it("a new transfer sends the bins it leaves and the bin it goes into", async () => {
     hub();
     await screen.findByLabelText("Bin");
@@ -421,5 +435,23 @@ describe("stock list", () => {
     fireEvent.change(await screen.findByLabelText("Bin for Screen"), { target: { value: "s2" } });
     await userEvent.click(screen.getByRole("button", { name: "Post stock" }));
     await waitFor(() => expect(sent("/inventory/postings/commit")?.rows[0]).toMatchObject({ part_id: "p1", qty: 3, bin_id: "s2" }));
+  });
+  it("stock posting: removing a row leaves the other rows' bins alone, even for the same product", async () => {
+    hub();
+    await screen.findByLabelText("Bin");
+    await userEvent.click(screen.getByRole("button", { name: /Actions/ }));
+    await userEvent.click(await screen.findByRole("button", { name: /Stock posting/ }));
+    const dlg = await screen.findByRole("dialog");
+    await userEvent.click(within(dlg).getByRole("button", { name: "+ Add row" })); await userEvent.click(within(dlg).getByRole("button", { name: "+ Add row" }));
+    for (const el of within(dlg).getAllByLabelText("Code or SKU")) fireEvent.change(el, { target: { value: "SCR" } });
+    await userEvent.click(screen.getByRole("button", { name: "Review and match" }));
+    const boxes = await screen.findAllByLabelText("Bin for Screen");
+    fireEvent.change(boxes[1], { target: { value: "s2" } });
+    await userEvent.click(screen.getByRole("button", { name: "Back" }));
+    await userEvent.click(within(dlg).getAllByRole("button", { name: "Remove line" })[0]);
+    await userEvent.click(screen.getByRole("button", { name: "Review and match" }));
+    await screen.findAllByLabelText("Bin for Screen");
+    await userEvent.click(screen.getByRole("button", { name: "Post stock" }));
+    await waitFor(() => expect(sent("/inventory/postings/commit")?.rows.map((r: any) => r.bin_id)).toEqual(["s2", undefined]));
   });
 });

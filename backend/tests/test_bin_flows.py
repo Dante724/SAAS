@@ -852,3 +852,75 @@ async def test_changing_a_quantity_keeps_whole_pieces(client, db):
     assert (await client.patch(f"/api/orders/{oid}/lines/{lid}", headers=H, json={"qty": 1.5})).status_code == 422
     assert (await client.patch(f"/api/orders/{oid}/lines/{lid}", headers=H, json={"qty": 2})).status_code == 200
     assert await _raw(db, pid) == 5
+
+
+async def test_old_half_pieces_can_still_be_put_right(client, db):
+    """1.5 of what is now a whole-piece product, saved earlier: returned, voided, removed or set to a whole number."""
+    from sqlalchemy import update
+
+    from backend.models import Part
+    H, loc, a, b = await _shop(client)
+    till = await _till(client, H)
+
+    async def saved(flow):
+        pid = (await _product(client, H, uom="m"))["id"]
+        await _receive(client, H, loc, pid, 9, bin_id=a)
+        r = await _take(client, H, loc, pid, 1.5, flow, **({"till": till} if flow == "till" else {}))
+        assert r.status_code < 300, r.text
+        await db.execute(update(Part).where(Part.id == pid).values(uom="pcs"))
+        await db.commit()
+        return pid, r.json()
+    for how in ("till", "walk_in", "void"):
+        pid, sale = await saved("till")
+        sid = sale["id"]
+        if how == "till":
+            r = await client.post(f"/api/sales/{sid}/returns", headers=H, json={
+                "account_id": till, "lines": [{"line_id": await _sale_line(db, sid), "qty": 1.5}]})
+        elif how == "walk_in":
+            half = await client.post("/api/returns", headers=H, json={"sale_id": sid, "lines": [{"part_id": pid, "qty": .5}]})
+            assert half.status_code == 422
+            r = await client.post("/api/returns", headers=H, json={"sale_id": sid, "lines": [{"part_id": pid, "qty": 1.5}]})
+        else:
+            r = await client.request("DELETE", f"/api/sales/{sid}", headers=H, json={"reason": "x"}, params={"reason": "x"})
+        assert r.status_code < 300, (how, r.text)
+        assert await _raw(db, pid) == 9, how
+    for how in ("fix", "remove"):
+        pid, _r = await saved("new_job")
+        jobs = (await client.get("/api/orders", headers=H)).json()
+        oid = next(o["id"] for o in (jobs.get("items") or jobs.get("orders")))
+        lid = next(x["id"] for x in (await client.get(f"/api/orders/{oid}", headers=H)).json()["lines"] if x["ref_id"] == pid)
+        url = f"/api/orders/{oid}/lines/{lid}"
+        r = await (client.patch(url, headers=H, json={"qty": 2}) if how == "fix" else client.delete(url, headers=H))
+        assert r.status_code < 300, (how, r.text)
+        assert await _raw(db, pid) == (7 if how == "fix" else 9)
+        pid, doc = await saved("write_off")
+        url = f"/api/stock-docs/write-offs/{doc['id']}"
+        if how == "fix":
+            docs = (await client.get("/api/stock-docs/write-offs", headers=H)).json()
+            ln = next(d for d in (docs.get("items") or docs) if d["id"] == doc["id"])["lines"][0]["id"]
+            r = await client.patch(f"{url}/lines/{ln}", headers=H, json={"qty": 2})
+        else:
+            r = await client.delete(url, headers=H)
+        assert r.status_code < 300, (how, r.text)
+        assert await _raw(db, pid) == (7 if how == "fix" else 9)
+    pid, doc = await saved("supplier_return")
+    assert (await client.delete(f"/api/stock-docs/returns/{doc['id']}", headers=H)).status_code < 300
+    assert await _raw(db, pid) == 9
+
+
+async def test_half_an_hour_of_labour_and_half_a_metre_are_fine(client, db):
+    H, loc, a, b = await _shop(client)
+    oid = await _order(client, H, loc)
+    r = await client.post(f"/api/orders/{oid}/lines", headers=H, json={
+        "description": "Labour", "kind": "service", "line_type": "labour", "qty": 1.5, "unit_price": 10})
+    assert r.status_code == 201, r.text
+    lid = (await client.get(f"/api/orders/{oid}", headers=H)).json()["lines"][0]["id"]
+    assert (await client.patch(f"/api/orders/{oid}/lines/{lid}", headers=H, json={"qty": 2.25})).status_code == 200
+
+
+async def test_a_job_line_says_when_some_of_it_came_from_outside_a_bin(client):
+    H, loc, a, b, pid = await _stocked(client)
+    await _receive(client, H, loc, pid, 1)
+    oid = await _order(client, H, loc)
+    await _add_product_line(client, H, oid, pid, 2, bins=[{"bin_id": a, "qty": 1}, {"bin_id": None, "qty": 1}])
+    assert (await client.get(f"/api/orders/{oid}", headers=H)).json()["lines"][0]["bins"] == ["A1", "outside a bin"]

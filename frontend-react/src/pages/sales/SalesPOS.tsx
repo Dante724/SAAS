@@ -922,10 +922,11 @@ export function ReturnSheet({ saleId, accounts, onClose, onDone }: { saleId: str
                   <button aria-label={`Return one more ${l.description}`} disabled={(qty[l.id] || 0) >= l.returnable} onClick={() => setQty((m) => ({ ...m, [l.id]: Math.min(l.returnable, (m[l.id] || 0) + 1) }))} className={qtyBtn}><M n="add" c="text-sm" /></button>
                 </div>}
                 {l.kind === "product" && (qty[l.id] || 0) > 0 && bins.length > 0 && (
-                  <div className="basis-full flex items-center gap-2 text-xs">
+                  <div className="basis-full flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
                     <label htmlFor={`pos-return-bin-${l.id}`} className="shrink-0 text-ink-secondary">Put back in</label>
                     <div className="flex-1 min-w-0"><BinSelect id={`pos-return-bin-${l.id}`} aria-label={`Put ${l.description} back in`} bins={bins} value={into[l.id] || ""}
-                      onChange={(v) => setInto((m) => ({ ...m, [l.id]: v }))} auto={l.sold_from?.length ? `${l.sold_from.join(", ")} (sold from here)${l.sold_loose ? `, the rest in ${bins.find((b) => b.is_default)?.name || "no bin"}` : ""}` : undefined} className={inputCls} /></div>
+                      onChange={(v) => setInto((m) => ({ ...m, [l.id]: v }))} auto={l.sold_from?.length ? `${l.sold_from.join(", ")} (sold from here)` : undefined} className={inputCls} /></div>
+                    {l.sold_loose && !!l.sold_from?.length && !into[l.id] && <p className="basis-full text-ink-secondary">{`What wasn't sold from a bin goes ${bins.some((b) => b.is_default) ? `in ${bins.find((b) => b.is_default)!.name}` : "back without one"}.`}</p>}
                   </div>
                 )}
               </div>

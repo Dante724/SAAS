@@ -33,9 +33,9 @@ export type HeldBin = { bin_id: string | null; bin?: string | null; location_id?
 /** What a line takes from one place. `auto` marks what the screen filled in by itself: the server may take
  *  it elsewhere if that bin is short by then. Without it a person chose, and it is exactly these. */
 export type BinPick = { bin_id: string | null; qty: number; auto?: boolean };
-/** Did a person choose these bins? */
 /** A save refused because a bin ran short (409) or was deleted (404): look at the shelves again. */
 export const binsChanged = (e: any) => e?.status === 409 || e?.status === 404;
+/** Did a person choose these bins? */
 export const chosen = (picks: BinPick[] = []) => picks.some((p) => !p.auto);
 export type Bin = { id: string; name: string; location_id?: string; warehouse_id?: string | null; is_default?: boolean };
 
@@ -76,18 +76,24 @@ export function fitPicks(prev: BinPick[] | undefined, held: HeldBin[], qty: numb
     .map((h) => ({ bin_id: h.bin_id, qty: want.get(h.bin_id)!, ...(chosen(prev) ? {} : { auto: true }) }));
 }
 
+/** The line's own quantity is part of a piece, for a product counted in whole ones. */
+const halfPiece = (held: HeldBin[], qty: number) => (held.some((h) => h.whole) && qty % 1 > 1e-9 ? `Whole pieces only, not ${num(qty)}.` : null);
+
 /** Why these picks can't be saved, or null. A short bin says so; nothing is taken from another one. */
 export function pickProblem(held: HeldBin[], picks: BinPick[] | undefined, qty: number): string | null {
+  const all = held.reduce((n, h) => n + h.available, 0);
   for (const p of picks || []) {
     const h = held.find((x) => x.bin_id === p.bin_id);
     if (h?.whole && p.qty % 1 > 1e-9) return `Whole pieces only, not ${num(p.qty)}.`;
+    if (p.qty > 0 && !h && all > 0 && all + 1e-9 < qty) return `Only ${num(all)} in stock here, not ${num(qty)}.`;
     if (p.qty > 0 && !h) return p.bin_id ? "The bin you chose is empty now." : "Nothing is left outside a bin.";
     if (p.qty > (h?.available || 0) + 1e-9) return `Only ${num(h?.available || 0)} ${p.bin_id ? `in ${placeName(h)}` : "outside a bin"}, not ${num(p.qty)}.`;
   }
+  const half = halfPiece(held, qty);
+  if (half) return half;
   const missing = qty - pickedQty(picks);
   if (missing < -1e-9) return `That's ${num(-missing)} more than the ${num(qty)} on this line.`;
   if (missing <= 1e-9) return null;
-  const all = held.reduce((n, h) => n + h.available, 0);
   return all + 1e-9 < qty ? `Only ${num(all)} in stock here, not ${num(qty)}.` : `Choose the bin for ${num(missing)} more.`;
 }
 
@@ -104,10 +110,11 @@ export function otherBins(held: HeldBin[], picks: BinPick[] | undefined, qty: nu
 }
 
 /** What stops a form from saving: a problem with bins a person chose or emptied. Bins the screen filled
- *  in never do; the server takes the stock from where it is, or says there isn't enough. */
+ *  in never do; the server takes the stock from where it is, or says there isn't enough. Half a whole
+ *  piece always does. */
 export function binsBlock(held: HeldBin[], picks: BinPick[] | undefined, qty: number): string | null {
   const untouched = picks?.length ? !chosen(picks) : !held.some((h) => h.available > 0);
-  return untouched ? null : pickProblem(held, picks, qty);
+  return untouched ? halfPiece(held, qty) : pickProblem(held, picks, qty);
 }
 
 /** What follows "From": "Shelf 1", or "Shelf 1 (2), outside a bin (1)" when a line takes from more than one place. */

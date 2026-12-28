@@ -1568,7 +1568,8 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
       }, key);
       rememberOrderVersion(orderId, r?.updated_at);   // N6
       delete addKeys.current[pick.ref_id];
-      const out = pick.kind === "product" && pick.available != null && pick.available <= 0 ? ". It's out of stock: order or transfer it" : "";
+      const short = pick.kind === "product" && pick.available != null && pick.available < (pickedQty(picks) || 1);
+      const out = !short ? "" : pick.available! <= 0 ? ". It's out of stock: order or transfer it" : `. Only ${pick.available} in stock: order or transfer the rest`;
       const inKitNow = intoKit && pick.kind !== "bundle";
       onFlash(r?.margin_warning ? `${pick.name} added. ${r.margin_warning}` : `${inKitNow ? `Added to ${intoKit!.name}` : `${pick.name} added`}${out}`);
       setIntoKit(null); setTaking(null);
