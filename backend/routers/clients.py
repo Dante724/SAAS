@@ -3,7 +3,7 @@ import re
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer, selectinload
@@ -1442,6 +1442,50 @@ class BalanceMoveIn(BaseModel):
     note: Optional[str] = None
     account_id: Optional[str] = None   # 144av: cashbox for advance (cash in) / payout (cash out)
 
+    @field_validator("amount")
+    @classmethod
+    def _amount(cls, v):
+        from backend.services.money import check_money
+        v = q2(check_money(v, allow_negative=True))
+        if not v:
+            raise ValueError("Enter an amount")
+        return v
+
+
+async def _assert_payout(db: AsyncSession, current: Employee, client: Client, amount: float,
+                         account_id: Optional[str]) -> None:
+    """B-02: money goes back to a customer only with the refund right for that cashbox, from an open
+    drawer, and never beyond the credit they have free (a deposit on an open job isn't free). The
+    till may go below zero only for a role that manages the accounts, as for supplier payments."""
+    from backend.models import Account
+    from backend.routers.cash import assert_account_action
+    from backend.services import refunds, scoping
+    from backend.services.auth import has_perm
+    from backend.services.ledger import available_credit
+    from backend.services.money import add_to_column
+    acc = None
+    if account_id:
+        acc = (await db.execute(select(Account).where(
+            Account.id == account_id, Account.org_id == current.org_id))).scalar_one_or_none()
+        if acc is None:
+            raise HTTPException(404, "Cashbox not found")
+        scoping.assert_account_allowed(db, acc.id)
+        assert_account_action(acc, "expense")
+        await refunds.assert_refund_right(db, current, acc)
+        await refunds.require_drawer(db, current.org_id, acc, None)
+        await add_to_column(db, acc, "balance", 0)
+    # Adding 0 takes the row lock (Account, then Client), so payouts at once are checked in turn.
+    await add_to_column(db, client, "balance", 0)
+    credit = await available_credit(db, current.org_id, client.id)
+    if amount > credit + 0.005:
+        raise HTTPException(400, f"This customer has {group_amount(credit)} of credit to pay out. "
+                                 "Deposits on open jobs are refunded from the job.")
+    if acc is not None and q2(float(acc.balance or 0) - amount) < 0 \
+            and not await has_perm(db, current, "can_manage_accounts"):
+        raise HTTPException(409, f"“{acc.name}” holds only {group_amount(float(acc.balance or 0))}; "
+                                 f"paying {group_amount(amount)} would take it below zero. "
+                                 "Add funds first, or ask someone who manages the accounts.")
+
 
 @router.post("/{client_id}/balance", status_code=201)
 async def move_balance(
@@ -1481,6 +1525,8 @@ async def _move_balance(client_id: str, data: BalanceMoveIn, db: AsyncSession, c
         signed = amt
     else:
         signed = data.amount               # adjustment keeps the caller's sign
+    if data.kind == "payout":
+        await _assert_payout(db, current, c, amt, data.account_id)
     entry = ClientLedgerEntry(org_id=current.org_id, client_id=client_id,
                               entry_type=data.kind, amount=signed, note=data.note,
                               created_by_id=current.id)
