@@ -103,3 +103,143 @@ async def test_free_goods_sent_back_are_worth_nothing(client, tenant):
         "supplier_id": sup, "location_id": loc, "lines": [{"part_id": pid, "qty": 10}]})
     assert r.status_code == 201, r.text
     assert float(r.json()["total"]) == 0                                 # was 1000
+
+
+# ── a delivery typed in wrong can be undone ──────────────────────────────────────────────────────
+async def _supplier(client, h):
+    return (await client.post("/api/suppliers", json={"name": "Sup"}, headers=h)).json()["id"]
+
+
+async def _owed(client, h, sid):
+    return next(s["balance"] for s in (await client.get("/api/inventory/suppliers", headers=h)).json()["items"]
+                if s["id"] == sid)
+
+
+async def _last_posting(client, h):
+    rows = (await client.get("/api/inventory/movements", headers=h)).json()["items"]
+    return next(r["posting_id"] for r in rows if r["posting_id"])
+
+
+async def test_a_mistyped_delivery_is_undone(client, tenant, db):
+    from backend.services.reconcile import find_mismatches
+    loc = await K.loc(client, tenant)
+    pid = await K.part(client, tenant, loc, "Battery", 50, 10, qty=5)
+    sid = await _supplier(client, tenant)
+    r = await client.post("/api/inventory/postings", headers=tenant, json={
+        "location_id": loc, "supplier_id": sid, "note": "INV-9",
+        "lines": [{"part_id": pid, "qty": 10, "purchase_price": 1000}]})
+    assert r.status_code == 201, r.text
+    assert await _owed(client, tenant, sid) == 10000
+    did = await _last_posting(client, tenant)
+    doc = (await client.get(f"/api/inventory/postings/{did}", headers=tenant)).json()
+    assert (doc["status"], doc["supplier"], doc["note"], doc["total"], doc["used"]) == ("posted", "Sup", "INV-9", 10000, [])
+    r = await client.delete(f"/api/inventory/postings/{did}", headers=tenant)
+    assert r.status_code == 200, r.text
+    assert await _shelf(db, pid) == (5, 0)
+    assert await _owed(client, tenant, sid) == 0
+    part = await db.get(Part, pid)
+    assert (float(part.avg_cost), float(part.cost_price)) == (10, 10)
+    assert await find_mismatches(db) == []
+    assert (await client.delete(f"/api/inventory/postings/{did}", headers=tenant)).status_code == 409
+    assert await _shelf(db, pid) == (5, 0)
+
+
+async def test_a_delivery_in_use_cannot_be_undone(client, tenant, db):
+    loc = await K.loc(client, tenant)
+    pid = await K.part(client, tenant, loc, "Battery", 50, 10, qty=0)
+    await _receive(client, tenant, loc, pid, 3)
+    did = await _last_posting(client, tenant)
+    oid, _ = await K.job(client, tenant, loc)
+    await K.add_line(client, tenant, oid, ref_id=pid, qty=1, **P)
+    r = await client.delete(f"/api/inventory/postings/{did}", headers=tenant)
+    assert r.status_code == 409 and "already used" in r.json()["detail"]
+    assert await _shelf(db, pid) == (2, 0)
+    assert (await client.get(f"/api/inventory/postings/{did}", headers=tenant)).json()["used"] == ["Battery"]
+
+
+async def test_undoing_keeps_parts_held_for_a_job(client, tenant, db):
+    oid, pid, _line, _ = await _waiting(client, tenant)
+    await client.post(f"/api/orders/{oid}/reserve-stock", json={}, headers=tenant)
+    r = await client.delete(f"/api/inventory/postings/{await _last_posting(client, tenant)}", headers=tenant)
+    assert r.status_code == 409 and "held for a job" in r.json()["detail"]
+    assert await _shelf(db, pid) == (5, 2)
+
+
+async def test_two_undos_at_once_take_the_stock_out_once(client, tenant, db):
+    loc = await K.loc(client, tenant)
+    pid = await K.part(client, tenant, loc, "Battery", 50, 10, qty=5)
+    await _receive(client, tenant, loc, pid, 5)
+    did = await _last_posting(client, tenant)
+    rs = await asyncio.gather(*[client.delete(f"/api/inventory/postings/{did}", headers=tenant) for _ in range(3)])
+    assert sorted(r.status_code for r in rs) == [200, 409, 409], [r.text for r in rs]
+    assert await _shelf(db, pid) == (5, 0)
+
+
+async def test_another_shop_cannot_see_or_undo_a_delivery(client, tenant):
+    loc = await K.loc(client, tenant)
+    pid = await K.part(client, tenant, loc, "Battery", 50, 10, qty=0)
+    await _receive(client, tenant, loc, pid, 5)
+    did = await _last_posting(client, tenant)
+    r = await client.post("/api/auth/register", json={
+        "org_name": "Other", "name": "B", "email": "b@other.test", "password": "Passw0rd!23x"})
+    assert r.status_code in (200, 201), r.text
+    tenant_b = {"Authorization": f"Bearer {r.json()['access_token']}"}
+    assert (await client.get(f"/api/inventory/postings/{did}", headers=tenant_b)).status_code == 404
+    assert (await client.delete(f"/api/inventory/postings/{did}", headers=tenant_b)).status_code == 404
+
+
+# ── buying a customer's item records the money ───────────────────────────────────────────────────
+async def _item(client, h, serial="BB-1"):
+    c = (await client.post("/api/clients", json={"name": "Owner", "phone": "+15550001"}, headers=h)).json()["id"]
+    r = await client.post("/api/assets", headers=h, json={
+        "owner_type": "client", "client_id": c, "asset_type": "Phone", "brand": "Acme", "model": "X1", "serial": serial})
+    assert r.status_code == 201, r.text
+    return r.json()["id"], c
+
+
+async def _buy(client, h, did, **body):
+    return await client.post("/api/conversions/asset-to-product", headers=h, json={"device_id": did, "name": "X1", **body})
+
+
+async def test_buying_an_item_needs_its_price_and_how_it_was_paid(client, tenant, db):
+    did, _ = await _item(client, tenant)
+    assert (await _buy(client, tenant, did)).status_code == 422
+    assert (await _buy(client, tenant, did, cost_price=80)).status_code == 422
+    assert not (await db.execute(select(Part))).scalars().all()          # nothing half done
+
+
+async def test_buying_an_item_from_a_cashbox(client, tenant, db):
+    from backend.models import Account, Device
+    from backend.services.revenue import operating_expenses
+    did, cid = await _item(client, tenant)
+    till = (await client.post("/api/cash/accounts", json={"name": "Till", "payment_option": "cash"}, headers=tenant)).json()["id"]
+    r = await _buy(client, tenant, did, cost_price=80, sell_price=200, account_id=till)
+    assert r.status_code == 201, r.text
+    assert await _shelf(db, r.json()["part_id"]) == (1, 0)
+    assert float((await db.get(Account, till)).balance) == -80
+    d = await db.get(Device, did)
+    assert (d.owner_type, d.client_id) == ("company", None)
+    assert (await client.get(f"/api/clients/{cid}", headers=tenant)).json()["balance"] == 0
+    assert await operating_expenses(db, d.org_id) == 0                   # it is stock, a cost once it is sold
+    assert (await _buy(client, tenant, did, cost_price=80, account_id=till)).status_code == 409
+
+
+async def test_buying_an_item_for_credit(client, tenant, db):
+    did, cid = await _item(client, tenant)
+    r = await _buy(client, tenant, did, cost_price=80, to_credit=True)
+    assert r.status_code == 201, r.text
+    assert (await client.get(f"/api/clients/{cid}", headers=tenant)).json()["balance"] == -80
+
+
+async def test_an_item_on_an_open_job_or_archived_is_not_bought(client, tenant, db):
+    from backend.models import Order, OrderItem
+    did, _ = await _item(client, tenant)
+    oid, _c = await K.job(client, tenant, await K.loc(client, tenant))
+    org = (await db.get(Order, oid)).org_id
+    db.add(OrderItem(org_id=org, order_id=oid, asset_id=did))            # a second item on somebody's job
+    await db.commit()
+    r = await _buy(client, tenant, did, cost_price=0)
+    assert r.status_code == 409 and "open work order" in r.json()["detail"]
+    other, _ = await _item(client, tenant, serial="BB-2")
+    await client.post(f"/api/assets/{other}/write-off", json={}, headers=tenant)
+    assert (await _buy(client, tenant, other, cost_price=0)).status_code == 409

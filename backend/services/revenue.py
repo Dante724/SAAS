@@ -731,7 +731,9 @@ async def spending(db: AsyncSession, org_id: str, df: Optional[datetime] = None,
     txn_date = func.coalesce(Transaction.actual_date, Transaction.created_at)
     spent = func.abs(Transaction.amount)
     tq = select(
-        func.coalesce(func.sum(case(((Transaction.txn_type == "expense") & ~is_customer_refund(), spent))), 0),
+        # an item bought from a customer is stock: it counts as a cost when it is sold, not here too
+        func.coalesce(func.sum(case(((Transaction.txn_type == "expense") & ~is_customer_refund()
+                                     & (func.coalesce(Transaction.ref_type, "") != "buyback"), spent))), 0),
         func.coalesce(func.sum(case((Transaction.txn_type == "fee", spent))), 0)).where(
         Transaction.org_id == org_id, Transaction.txn_type.in_(("expense", "fee")),
         Transaction.status != "deleted", *_in(txn_date, df, dt))

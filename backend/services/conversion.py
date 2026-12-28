@@ -18,7 +18,7 @@ Rules (Orderry):
 from typing import Optional
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.models import (
@@ -29,6 +29,7 @@ from backend.models import (
     Part,
     SerializedItem,
 )
+from backend.services.money import q2
 from backend.services.wording import humanize
 
 OPEN_UNIT_STATUSES = ("allocated_to_order",)
@@ -216,21 +217,66 @@ async def _load_device(db: AsyncSession, org_id: str, device_id: str) -> Device:
     return device
 
 
-async def asset_to_product(db: AsyncSession, org_id: str, employee_id: str, *,
+async def _pay_for_item(db, current, device, conv, price, account_id, to_credit) -> None:
+    """A customer's item becomes the shop's: what the shop gave for it leaves a cashbox, or is owed
+    to the customer as credit. It used to become stock with no money recorded anywhere."""
+    from backend.services.auth import assert_perm
+    if not price:
+        return
+    if bool(account_id) == bool(to_credit):
+        raise HTTPException(422, "Choose the cashbox you paid from, or add it to the customer's credit.")
+    label = " ".join(x for x in [device.brand, device.model] if x) or "item"
+    if to_credit:
+        if not device.client_id:
+            raise HTTPException(422, "This item has no customer to give the credit to. Choose a cashbox.")
+        await assert_perm(db, current, "can_make_client_payments")
+        from backend.services.ledger import post_contact_ledger
+        await post_contact_ledger(db, current.org_id, device.client_id, "advance", -price,
+                                  note=f"Bought from customer: {label}", ref_type="buyback", ref_id=conv.id,
+                                  created_by_id=current.id)
+        return
+    await assert_perm(db, current, "can_create_expenses")
+    from backend.models import Account
+    from backend.routers.cash import assert_account_action, post_transaction
+    acc = (await db.execute(select(Account).where(
+        Account.id == account_id, Account.org_id == current.org_id))).scalar_one_or_none()
+    if acc is not None:         # an unknown one is refused by post_transaction
+        assert_account_action(acc, "expense")
+    await post_transaction(db, current.org_id, account_id, "expense", -price, comment=f"Bought from customer: {label}",
+                           ref_type="buyback", ref_id=conv.id, employee_id=current.id)
+
+
+async def asset_to_product(db: AsyncSession, current, *,
                            device_id: str, part_id: Optional[str] = None,
                            name: Optional[str] = None, sku: Optional[str] = None,
                            category: Optional[str] = None,
-                           cost_price: float = 0, sell_price: float = 0,
-                           create_stock_unit: bool = False,
+                           cost_price: Optional[float] = None, sell_price: float = 0,
                            location_id: Optional[str] = None,
+                           account_id: Optional[str] = None, to_credit: bool = False,
                            notes: Optional[str] = None) -> tuple[Part, AssetProductConversion]:
-    device = await _load_device(db, org_id, device_id)
+    """Put an item into stock as a product. The shop's own item keeps what it cost; a customer's is
+    bought from them, so its price must be said (0 when it was given)."""
+    from backend.models import AssetMovement, Location, OrderItem
+    from backend.services import serial_intake, stock_posting
+    from backend.services import warehouses as _wh
+    org_id, employee_id = current.org_id, current.id
+    await _load_device(db, org_id, device_id)
+    device = (await db.execute(select(Device).where(Device.id == device_id)      # two presses pay once
+                               .with_for_update().execution_options(populate_existing=True))).scalar_one()
     if device.converted_to_part_id:
         raise HTTPException(409, "This asset has already been converted to a product")
+    if device.asset_status == "written_off":
+        raise HTTPException(409, "This asset is archived, so it can't go into stock.")
+    bought = (device.owner_type or "client") == "client"
+    if bought and cost_price is None:
+        raise HTTPException(422, "Enter what you paid the customer. Enter 0 if they gave it to you.")
+    price = q2(cost_price if cost_price is not None else device.purchase_price or 0)
 
     # open work order? the asset is being serviced — don't sell it out from under the job
     open_order = (await db.execute(select(Order).where(
-        Order.org_id == org_id, Order.device_id == device.id,
+        Order.org_id == org_id,
+        or_(Order.device_id == device.id,
+            Order.id.in_(select(OrderItem.order_id).where(OrderItem.asset_id == device.id))),
         Order.archived == False))).scalars().all()  # noqa: E712
     for o in open_order:
         terminal = (await db.execute(select(OrderStatus.is_terminal).where(
@@ -265,6 +311,8 @@ async def asset_to_product(db: AsyncSession, org_id: str, employee_id: str, *,
             Part.id == part_id, Part.org_id == org_id))).scalar_one_or_none()
         if not part:
             raise HTTPException(404, "Product to link not found")
+        if part.serialized and not ident:
+            raise HTTPException(422, f"\u201c{part.name}\u201d is tracked by serial number. Add the item's number first.")
         created = False
     else:
         part = Part(
@@ -273,9 +321,9 @@ async def asset_to_product(db: AsyncSession, org_id: str, employee_id: str, *,
             sku=sku,                      # never auto-filled from the serial
             brand=device.brand,
             category=category,
-            cost_price=cost_price or float(device.purchase_price or 0),
+            cost_price=price,
             sell_price=sell_price or float(device.sale_price or 0),
-            serialized=True,              # it has a unique identity
+            serialized=bool(ident),       # tracked by its own number when it has one
             template_key=device.template_key,
             asset_group_id=device.asset_group_id,
             asset_brand=device.brand,
@@ -286,33 +334,25 @@ async def asset_to_product(db: AsyncSession, org_id: str, employee_id: str, *,
         await db.flush()
         created = True
 
-    # optionally bring it into stock as a serialized unit (company-owned inventory)
-    unit = None
-    if create_stock_unit and ident:
-        loc = location_id or device.location_id
-        unit_cost = float(cost_price or device.purchase_price or 0)
-        if loc:
-            # Audit INV-07: received like any stock — a movement naming the asset, a cost layer at the
-            # unit's cost and the serial unit on that layer — through the one stock-inflow engine.
-            from backend.services import stock_posting
-            out: dict = {}
-            await stock_posting.apply_receipt_line(
-                db, org_id=org_id, part=part, location_id=loc, qty=1, unit_cost=unit_cost,
-                created_by_id=employee_id, ref_type="asset", ref_id=device.id, serials=[ident],
-                cost_known=True, out=out)
-            await db.flush()
-            unit = (await db.execute(select(SerializedItem).where(
-                SerializedItem.batch_id == out["batch"].id))).scalar_one()
-        else:     # nowhere to put it: the unit is recorded, with no stock to go with it (as before)
-            unit = SerializedItem(org_id=org_id, part_id=part.id, serial_number=ident,
-                                  unit_cost=unit_cost, status="in_stock")
-            db.add(unit)
-            await db.flush()
-            from backend.services import serial_log
-            serial_log.record(db, unit, "received", ref_type="asset", ref_id=device.id, label="From an asset")
+    # Into stock like any delivery: a movement naming the asset, a cost layer at what it cost and, when
+    # it has a number, its serial unit (audit INV-07).
+    loc = location_id or device.location_id or (await db.execute(select(Location.id).where(
+        Location.org_id == org_id).order_by(Location.id).limit(1))).scalar_one_or_none()
+    if not loc:
+        raise HTTPException(422, "Choose the location it goes into.")
+    await _wh.guard_action(db, current, "post", location_id=loc)
+    serials = await serial_intake.validate_intake(db, org_id, part, 1, [ident], set()) if part.serialized else None
+    out: dict = {}
+    await stock_posting.apply_receipt_line(
+        db, org_id=org_id, part=part, location_id=loc, qty=1, unit_cost=float(price),
+        created_by_id=employee_id, ref_type="asset", ref_id=device.id, serials=serials,
+        cost_known=True, out=out)
+    await db.flush()
+    unit = (await db.execute(select(SerializedItem).where(
+        SerializedItem.batch_id == out["batch"].id))).scalar_one_or_none()
 
     device.converted_to_part_id = part.id
-    device.asset_status = "for_sale" if create_stock_unit else device.asset_status
+    device.asset_status = "for_sale"
 
     conv = AssetProductConversion(
         org_id=org_id, direction="asset_to_product", part_id=part.id,
@@ -322,11 +362,18 @@ async def asset_to_product(db: AsyncSession, org_id: str, employee_id: str, *,
         serial_identifier=ident, created_by_id=employee_id,
         metadata_json={
             "product_name": part.name, "linked_existing": not created,
-            "stock_unit_created": bool(unit), "notes": notes,
+            "stock_unit_created": True, "notes": notes,
+            "price_paid": float(price) if bought else None,
+            "paid": ("credit" if to_credit else "cashbox") if bought and price else None,
             "history": history_snapshot,          # Build 117: full service history preserved
         })
     db.add(conv)
     await db.flush()
+    if bought:
+        await _pay_for_item(db, current, device, conv, float(price), account_id, to_credit)
+        db.add(AssetMovement(org_id=org_id, asset_id=device.id, event_type="transfer", from_zone="Customer",
+                             to_zone="Company", note="Bought from the customer", created_by_id=employee_id))
+        device.owner_type, device.client_id, device.purchase_price = "company", None, float(price)
     await _link_reversal(db, org_id, conv, ident)
     await db.commit()
     await db.refresh(part)
