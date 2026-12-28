@@ -36,6 +36,7 @@ from backend.services import bin_picks
 from backend.services import serial_log
 from backend.services import warehouses as wh
 from backend.services import stock_rows
+from backend.services import stock_posting
 from backend.services.auth import get_current_employee, require_perm
 from backend.services.batching import names_by_id, rows_by
 from backend.services.money import claim_status, q2
@@ -85,6 +86,21 @@ async def _reachable_docs(db: AsyncSession, current, docs: list) -> list:
     loc_of = dict((await db.execute(select(Warehouse.id, Warehouse.location_id).where(
         Warehouse.org_id == current.org_id))).all())
     return [d for d in docs if wh.reachable(r, loc_of.get(d.warehouse_id), d.warehouse_id)]
+
+
+async def _lock_for_doc(db: AsyncSession, part_ids, location_id: str) -> None:
+    """Take the product locks (id order) and the location's stock-row locks (part_id, then id) BEFORE
+    a document touches stock. A bulk adjust locks in the same order, so a write-off, supplier return or
+    transfer running beside one on the same products can no longer take the row locks in the opposite
+    order and deadlock (which Postgres breaks with a 500)."""
+    pids = sorted({p for p in part_ids if p})
+    if not pids:
+        return
+    await stock_posting.lock_parts(db, pids)
+    await db.execute(select(StockLevel.id).where(
+        StockLevel.part_id.in_(pids),
+        StockLevel.location_id == location_id,
+    ).order_by(StockLevel.part_id, StockLevel.id).with_for_update())
 
 
 async def _stock_rows(db: AsyncSession, part_id: str, warehouse) -> list[StockLevel]:
@@ -329,6 +345,7 @@ async def _create_return(data: ReturnIn, db: AsyncSession, current: Employee):
         account_id=data.account_id, note=data.note, created_by_id=current.id)
     db.add(doc)
     await db.flush()
+    await _lock_for_doc(db, (ln.part_id for ln in data.lines), w.location_id)
 
     total = Decimal("0")
     for at, ln in enumerate(data.lines):
@@ -533,6 +550,7 @@ async def _create_write_off(data: WriteOffIn, db: AsyncSession, current: Employe
                    reason=data.reason, note=data.note, created_by_id=current.id)
     db.add(doc)
     await db.flush()
+    await _lock_for_doc(db, (ln.part_id for ln in data.lines), w.location_id)
 
     total = Decimal("0")
     for at, ln in enumerate(data.lines):

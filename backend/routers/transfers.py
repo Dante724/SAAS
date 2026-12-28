@@ -35,7 +35,7 @@ from backend.models import (
 )
 from backend.services import bin_picks
 from backend.services.auth import get_current_employee, require_perm
-from backend.services import serial_log, stock_rows
+from backend.services import serial_log, stock_rows, stock_posting
 from backend.services.batching import names_by_id, rows_by
 from backend.services.numbering import next_number
 from backend.services.money import add_to_column, claim_status, q2
@@ -566,6 +566,9 @@ async def change_status(
         # transfers can't grab the same units) and are counted ONCE — not also held as reserved,
         # which used to count them twice (10 on hand, 3 boxed → only 4 left reservable). Units
         # other jobs have reserved can't be boxed.
+        # Take the product locks first (id order), THEN the stock rows — the same order a bulk adjust,
+        # write-off and supplier return use, so none of them can deadlock against this one.
+        await stock_posting.lock_parts(db, sorted({l.part_id for l in lines if l.part_id}))
         await _lock_rows(db, lines, t.from_location_id)
         parts = await _parts(db, current.org_id, lines)
         by_id = {l.id: l for l in lines}

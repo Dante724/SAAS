@@ -1059,21 +1059,28 @@ async def bulk_adjust(
         raise HTTPException(422, "Warehouse is required")
     if not data.rows:
         raise HTTPException(422, "No rows to adjust")
+    from backend.services import warehouses as _wh
     from backend.services.idempotency import run_once
 
     async def _apply():
-        # Lock the products, then their stock rows, both in id order, BEFORE reading any quantity.
-        # Two bulk adjusts (or a bulk adjust running beside a till sale or a write-off) that touch the
-        # same products in a different row order would otherwise take the row locks in opposite orders
-        # and deadlock (Postgres aborts one with a 500); and two people setting the same products to an
-        # absolute on-hand would each read the old count and overwrite instead of serialising. Locking
-        # up front in a fixed order removes both — every writer waits its turn on each product in turn.
+        # Lock the products, then their stock rows, both ordered by (part_id, id), BEFORE reading any
+        # quantity. Two bulk adjusts (or a bulk adjust beside a till sale, write-off, return or transfer)
+        # that touch the same products in a different row order would otherwise take the row locks in
+        # opposite orders and deadlock (Postgres aborts one with a 500); and two people setting the same
+        # products to an absolute on-hand would each read the old count and overwrite instead of
+        # serialising. Locking up front in a fixed order removes both. Only the rows this person can
+        # reach are locked, read and set, so the count shown, the count locked and the count saved agree.
         part_ids = sorted({r.part_id for r in data.rows if r.part_id})
         await stock_posting.lock_parts(db, part_ids)
+        reach = await _wh.reach(db, current)
+        rc = _wh.reach_clause(reach)
         if part_ids:
-            await db.execute(select(StockLevel.id).where(
+            lock_q = select(StockLevel.id).where(
                 StockLevel.part_id.in_(part_ids),
-                StockLevel.location_id == data.location_id).order_by(StockLevel.id).with_for_update())
+                StockLevel.location_id == data.location_id)
+            if rc is not None:
+                lock_q = lock_q.where(rc)
+            await db.execute(lock_q.order_by(StockLevel.part_id, StockLevel.id).with_for_update())
 
         # Read the on-hand at this location AFTER locking, and keep a running count per product so a
         # "Set to" resolves against what it will actually be, not a stale read: the same product listed
@@ -1087,9 +1094,11 @@ async def bulk_adjust(
             if not part:
                 raise HTTPException(404, f"Part {pid} not found")
             parts[pid] = part
-            cur = float((await db.execute(select(func.coalesce(func.sum(StockLevel.qty_available), 0))
-                         .where(StockLevel.part_id == pid,
-                                StockLevel.location_id == data.location_id))).scalar() or 0)
+            sum_q = select(func.coalesce(func.sum(StockLevel.qty_available), 0)).where(
+                StockLevel.part_id == pid, StockLevel.location_id == data.location_id)
+            if rc is not None:
+                sum_q = sum_q.where(rc)
+            cur = float((await db.execute(sum_q)).scalar() or 0)
             running[pid] = start[pid] = cur
 
         # Resolve every row against the running count, in the order sent, collecting a per-product note.
@@ -1110,10 +1119,18 @@ async def bulk_adjust(
         plan: list[tuple] = []           # (part, net_delta, note) per changed product
         need_cost: list[str] = []        # products counted up with no cost to fall back on
         for pid in part_ids:             # id order = lock order, so the writes keep it too
-            delta = running[pid] - start[pid]
+            # Round the net to 4 places so tiny float residue (0.1 + 0.2 − 0.3) nets to exactly nothing
+            # instead of a 1e-17 "change" that the scale step then rejects with a 500.
+            delta = round(running[pid] - start[pid], 4)
             if delta == 0:
                 continue
             part = parts[pid]
+            # A net past the single-movement limit (several huge rows summed, or a barcode typed as a
+            # quantity) is refused clearly here, before it reaches the quantity field and 500s.
+            if abs(delta) > MAX_STOCK_QTY:
+                raise HTTPException(422, f"“{part.name}”: a change of {delta:,g} is out of range "
+                                         f"(max {MAX_STOCK_QTY:,}). Check the amounts — a barcode or "
+                                         "serial number typed as a quantity does this.")
             # A count up books stock in and must have a cost; a never-priced product can't be priced
             # here (no cost box), so refuse the batch and name it rather than booking it in at 0 (B6).
             if delta > 0 and not (part.avg_cost or part.cost_price):
@@ -1154,12 +1171,15 @@ async def stock_at_location(
     ids = [p for p in (part_ids or "").split(",") if p]
     if not location_id or not ids:
         return {"levels": {}}
-    rows = (await db.execute(
-        select(StockLevel.part_id, func.coalesce(func.sum(StockLevel.qty_available), 0))
-        .where(StockLevel.org_id == current.org_id,
-               StockLevel.part_id.in_(ids),
-               StockLevel.location_id == location_id)
-        .group_by(StockLevel.part_id))).all()
+    from backend.services import warehouses as _wh
+    rc = _wh.reach_clause(await _wh.reach(db, current))     # only the rows this person can reach, so
+    q = (select(StockLevel.part_id, func.coalesce(func.sum(StockLevel.qty_available), 0))   # the count
+         .where(StockLevel.org_id == current.org_id,        # shown here matches the product stock view
+                StockLevel.part_id.in_(ids),                # and what a "Set to" will actually change.
+                StockLevel.location_id == location_id))
+    if rc is not None:
+        q = q.where(rc)
+    rows = (await db.execute(q.group_by(StockLevel.part_id))).all()
     return {"levels": {pid: float(q) for pid, q in rows}}
 
 

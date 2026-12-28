@@ -35,9 +35,9 @@ async def _loc(client, h):
     return (await client.get("/api/staff/locations", headers=h)).json()["items"][0]["id"]
 
 
-async def _part(client, h, name, sku, cost_price=2):
+async def _part(client, h, name, sku, cost_price=2, uom="pcs"):
     return (await client.post("/api/inventory/parts",
-                              json={"name": name, "sku": sku, "cost_price": cost_price}, headers=h)).json()["id"]
+                              json={"name": name, "sku": sku, "cost_price": cost_price, "uom": uom}, headers=h)).json()["id"]
 
 
 async def _qty(db, pid, loc=None):
@@ -97,6 +97,61 @@ async def test_stock_at_reports_on_hand_for_the_location(client, tenant, db):
     r = await client.get(f"/api/inventory/stock-at?location_id={loc}&part_ids={a},{b}", headers=tenant)
     assert r.status_code == 200, r.text
     assert r.json()["levels"] == {a: 7.0, b: 4.0}
+
+
+async def test_a_typed_zero_sets_the_stock_to_zero(client, tenant, db):
+    # An empty box in "Set to" is left out by the screen (leave the product alone); a value that does
+    # reach the server — here a real 0 — is honoured and writes the stock off to nothing (QA 391 #4).
+    loc = await _loc(client, tenant)
+    a = await _part(client, tenant, "Zero Out", "ZERO-1")
+    await client.post(URL, json={"location_id": loc, "rows": [{"part_id": a, "delta": 6}]}, headers=tenant)
+    r = await client.post(URL, json={"location_id": loc, "rows": [{"part_id": a, "set_qty": 0}]}, headers=tenant)
+    assert r.status_code == 200, r.text
+    assert await _qty(db, a) == 0.0
+
+
+async def test_rows_that_cancel_out_net_to_no_change_not_a_500(client, tenant, db):
+    # Fractional rows that sum to nothing (0.1 + 0.2 − 0.3) must net to exactly zero, not a 1e-17
+    # residue that the quantity scale then rejects with a 500 (QA 391 #7).
+    loc = await _loc(client, tenant)
+    a = await _part(client, tenant, "Cable m", "CBL-1", uom="m")   # sold by the metre → fractional
+    await client.post(URL, json={"location_id": loc, "rows": [{"part_id": a, "delta": 0.3}]}, headers=tenant)
+    before = await _qty(db, a)
+    for rows in ([{"part_id": a, "delta": 0.1}, {"part_id": a, "delta": -0.1}],
+                 [{"part_id": a, "delta": 0.1}, {"part_id": a, "delta": 0.2}, {"part_id": a, "delta": -0.3}],
+                 [{"part_id": a, "set_qty": 0.3}]):
+        r = await client.post(URL, json={"location_id": loc, "rows": rows}, headers=tenant)
+        assert r.status_code == 200, (rows, r.text)
+    assert await _qty(db, a) == before            # nothing really moved
+
+
+async def test_several_huge_rows_summed_past_the_limit_are_422_not_500(client, tenant, db):
+    # Each row is under the per-row ceiling, but three of them net past the single-movement limit. That
+    # must be a clear 422 before it reaches the quantity field (which would 500), and save nothing.
+    loc = await _loc(client, tenant)
+    a = await _part(client, tenant, "Huge Sum", "HG-1")
+    before = await _qty(db, a)
+    r = await client.post(URL, json={"location_id": loc, "rows": [{"part_id": a, "delta": 999_999_999}] * 3}, headers=tenant)
+    assert r.status_code == 422, r.text
+    assert await _qty(db, a) == before
+
+
+async def test_stock_at_and_bulk_adjust_see_only_the_reachable_warehouse(client, tenant, db):
+    # A person whose role lists one warehouse (W1 holds 2) must not see the cage W2 (holds 3) at the
+    # same location: stock-at shows their 2, and "Set to 2" — their own count — is a no-op, not a write
+    # that fights the all-warehouses total of 5 (QA 391 #5).
+    from backend.tests.test_e1_inventory_reach import _two_warehouses
+    loc, w1, w2, pid, H = await _two_warehouses(client, tenant, db)
+    at = await client.get(f"/api/inventory/stock-at?location_id={loc}&part_ids={pid}", headers=H)
+    assert at.status_code == 200, at.text
+    assert at.json()["levels"] == {pid: 2.0}         # their warehouse only, not 2 + 3
+    r = await client.post(URL, json={"location_id": loc, "rows": [{"part_id": pid, "set_qty": 2}]}, headers=H)
+    assert r.status_code == 200, r.text
+    assert r.json()["adjusted"] == 0                 # already at their count, so nothing changes
+    db.expire_all()
+    total = float((await db.execute(select(func.coalesce(func.sum(StockLevel.qty_available), 0))
+                                    .where(StockLevel.part_id == pid))).scalar() or 0)
+    assert total == 5.0                              # the cage's 3 is untouched
 
 
 @pg_only

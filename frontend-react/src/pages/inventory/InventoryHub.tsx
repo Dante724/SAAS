@@ -1522,53 +1522,74 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
 }
 
 /* ── Bulk quantity adjust across selected parts (ShopMonkey-style) ─────────── */
-function BulkAdjustModal({ items, onClose, onDone }: { items: Product[]; onClose: () => void; onDone: () => void }) {
+export function BulkAdjustModal({ items, onClose, onDone }: { items: Product[]; onClose: () => void; onDone: () => void }) {
   const [locations, setLocations] = useState<{ id: string; name: string }[]>([]);
   const [locId, setLocId] = useState("");
   const [mode, setMode] = useState<"set" | "delta">("set");
-  const [vals, setVals] = useState<Record<string, number>>({});
+  // An empty box means "leave this product alone", so it is "" — NOT 0. Number("") is 0, which would
+  // make a cleared "Set to" box write off the whole stock; only a typed 0 is a real zero.
+  const [vals, setVals] = useState<Record<string, number | "">>({});
   const [note, setNote] = useState("");
   // On-hand AT the chosen location (not p.qty_available, which totals every location). Without this a
   // "Set to" sent an unchanged product's grand total to one location and invented stock there.
   const [onHand, setOnHand] = useState<Record<string, number>>({});
+  const [loadingStock, setLoadingStock] = useState(false);   // the on-hand read is in flight…
+  const [stockErr, setStockErr] = useState<string | null>(null);   // …or it failed
+  const [reload, setReload] = useState(0);                   // "Try again" bumps this to refetch
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
   // One Idempotency-Key per attempt: kept while the same unchanged batch is retried (a lost reply),
-  // and remade whenever the person changes the location, mode, a quantity or the note.
+  // and remade whenever the person changes the location, mode or a quantity. NOT on a note edit —
+  // the note is not a stock change, so renewing the key there would let a lost-reply retry double-count.
   const idem = useRef(idempotencyKey());
   useEffect(() => { api.get<any>("/staff/locations").then((r) => { const it = r.items || r || []; setLocations(it); if (it[0]) setLocId(it[0].id); }).catch(loadFailed("locations")); }, []);
   // Load — and refresh on every location change — the on-hand at that location for these products.
+  // Clear the old location's numbers and typed quantities at once, so a slow or failed read can never
+  // leave the previous location's figures (or real-looking zeros) on screen while a new one loads.
   useEffect(() => {
-    if (!locId) { setOnHand({}); return; }
+    if (!locId) { setOnHand({}); setLoadingStock(false); setStockErr(null); return; }
     let live = true;
+    setOnHand({}); setVals({}); setLoadingStock(true); setStockErr(null);
     api.get<any>(`/inventory/stock-at?location_id=${encodeURIComponent(locId)}&part_ids=${items.map((p) => p.id).join(",")}`)
-      .then((r) => { if (live) { setOnHand(r.levels || {}); idem.current = idempotencyKey(); } })
-      .catch(() => { if (live) setOnHand({}); });
+      .then((r) => { if (!live) return; setOnHand(r.levels || {}); setLoadingStock(false); idem.current = idempotencyKey(); })
+      .catch(() => { if (!live) return; setStockErr("Couldn't load the on-hand for this location."); setLoadingStock(false); });
     return () => { live = false; };
-  }, [locId]);
+  }, [locId, reload]);
   const fld = "glass-input rounded-xl px-3 py-2 text-xs";
   const lbl2 = "block text-xs font-semibold text-ink-tertiary  mb-1";
+  const ready = !!locId && !loadingStock && !stockErr;  // on-hand is loaded — safe to show and edit
   const here = (id: string) => onHand[id] ?? 0;         // on-hand at the chosen location
-  const touch = () => { idem.current = idempotencyKey(); };   // a change starts a new idempotent attempt
+  const touch = () => { idem.current = idempotencyKey(); };   // a quantity change starts a new attempt
   async function save() {
-    // Send ONLY the rows the person actually changed — a set to its current on-hand, or a zero delta,
-    // is a no-op and must not be sent (sending unchanged rows is what let "Set to" rewrite other
-    // locations' stock). set_qty is the quantity at THIS location, never the all-locations total.
-    const rows = items
-      .map((p) => mode === "set"
-        ? (vals[p.id] !== undefined && vals[p.id] !== here(p.id) ? { part_id: p.id, set_qty: vals[p.id], note: note || null } : null)
-        : (vals[p.id] ? { part_id: p.id, delta: vals[p.id], note: note || null } : null))
-      .filter((r): r is { part_id: string; set_qty?: number; delta?: number; note: string | null } => r !== null);
+    // Send ONLY the rows the person actually changed. An empty box is left out (leave the product
+    // alone); in "Set to", a value equal to the current on-hand is a no-op; a zero delta is a no-op.
+    // Sending unchanged rows is what let "Set to" rewrite other locations' stock.
+    const rows: { part_id: string; set_qty?: number; delta?: number; note: string | null }[] = [];
+    for (const p of items) {
+      const v = vals[p.id];
+      if (v === undefined || v === "") continue;        // empty = leave this product alone
+      if (mode === "set") { if (v !== here(p.id)) rows.push({ part_id: p.id, set_qty: v, note: note || null }); }
+      else if (v !== 0) { rows.push({ part_id: p.id, delta: v, note: note || null }); }
+    }
     if (!rows.length) { setErr("Nothing to adjust — no quantities changed."); return; }
     setBusy(true); setErr(null);
     try { await api.postOnce("/inventory/parts/bulk-adjust", { location_id: locId, rows }, idem.current); onDone(); }
-    catch (e: any) { setErr(e.message || "Could not adjust"); setBusy(false); }
+    catch (e: any) {
+      const m = e.message || "";
+      // A note-only edit keeps the key, so a lost-reply retry can come back as "same key, different
+      // request". That means the first try may already have saved — tell them to check, not re-apply.
+      setErr(/idempotency|different request/i.test(m)
+        ? "This may already have gone through. Check the stock at this location, then start again if it still needs changing."
+        : (m || "Could not adjust"));
+      setBusy(false);
+    }
   }
   return (
     <Drawer title={<>Adjust quantity of {items.length} product{items.length === 1 ? "" : "s"}</>} label="Adjust quantity" onClose={onClose}
       footer={<>
-        <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Adjusting…" : "Apply adjustments"}</button><button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
+        <button onClick={save} disabled={busy || !ready} className={buttonClass("primary", "md")}>{busy ? "Adjusting…" : "Apply adjustments"}</button><button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
       </>}>
           {err && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
+          {stockErr && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2 flex items-center justify-between gap-3"><span>{stockErr}</span><button onClick={() => setReload((n) => n + 1)} className={buttonClass("secondary", "sm")}>Try again</button></div>}
           <div className="grid grid-cols-2 gap-3">
             <div><label className={lbl2}>Location</label><TeklySelect value={locId} onChange={(e) => setLocId(e.target.value)} className={`${fld} w-full`}>{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>
             <div><label className={lbl2}>Mode</label>
@@ -1583,12 +1604,15 @@ function BulkAdjustModal({ items, onClose, onDone }: { items: Product[]; onClose
             {items.map((p) => (
               <div key={p.id} className="flex items-center gap-2">
                 <span className="flex-1 text-xs font-semibold text-ink-primary truncate">{p.name}{p.sku ? <span className="text-ink-tertiary font-normal"> · {p.sku}</span> : null}</span>
-                <span className="w-16 text-right text-xs tabular-nums text-ink-tertiary">{here(p.id)}</span>
-                <input type="number" value={vals[p.id] ?? (mode === "set" ? here(p.id) : 0)} onChange={(e) => { setVals({ ...vals, [p.id]: Number(e.target.value) }); touch(); }} className={`${fld} w-20 text-right`} />
+                <span className="w-16 text-right text-xs tabular-nums text-ink-tertiary">{ready ? here(p.id) : "—"}</span>
+                <input type="number" disabled={!ready}
+                  value={!ready ? "" : (vals[p.id] ?? (mode === "set" ? here(p.id) : 0))}
+                  onChange={(e) => { const raw = e.target.value; setVals({ ...vals, [p.id]: raw === "" ? "" : Number(raw) }); touch(); }}
+                  className={`${fld} w-20 text-right disabled:opacity-50 disabled:bg-slate-50`} />
               </div>
             ))}
           </div>
-          <div><label className={lbl2}>Reason / note</label><input value={note} onChange={(e) => { setNote(e.target.value); touch(); }} placeholder="Recount, correction…" className={`${fld} w-full`} /></div>
+          <div><label className={lbl2}>Reason / note</label><input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Recount, correction…" className={`${fld} w-full`} /></div>
     </Drawer>
   );
 }
