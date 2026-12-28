@@ -83,10 +83,7 @@ export default function StocktakeDrawer({ id, onClose, onDone }:
       setFlash(r.duplicate ? { text: `${r.serial} was already counted — not added again`, tone: "warn" }
         : { text: `${r.part_name}: ${r.counted_qty} counted${r.is_unknown ? " (new product — check it before posting)" : ""}`, tone: "ok" });
       await load(stId);
-    } catch (e: any) {
-      setErr(e.message || "Scan failed");
-      if (/register/i.test(e.message || "")) setRegUnknown(true);
-    }
+    } catch (e: any) { setErr(e.message || "Scan failed"); }
   }
 
   async function setCount(line: StLine, v: number) {
@@ -197,8 +194,9 @@ export default function StocktakeDrawer({ id, onClose, onDone }:
                     {curBin && <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-blue-50 border border-blue-100 text-primary text-xs font-semibold"><M n="warehouse" c="text-sm" />In bin {curBin.name}
                       {!sheet?.bin_id && <button aria-label="Stop counting in this bin" onClick={() => setCurBin(null)} className="ml-0.5"><M n="close" c="text-sm" /></button>}</span>}
                   </div>
-                  <div className="flex items-center gap-2">
-                    <input ref={scanRef} autoFocus value={scan} onChange={(e) => setScan(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") doScan(); }} placeholder="Scan…" aria-label="Code to count" className="flex-1 bg-white border border-slate-200 rounded-lg text-sm px-3 py-2" />
+                  {/* On a phone the code gets its own line, so Count stays on the screen. */}
+                  <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                    <input ref={scanRef} autoFocus value={scan} onChange={(e) => setScan(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") doScan(); }} placeholder="Scan…" aria-label="Code to count" className="flex-1 max-sm:basis-full bg-white border border-slate-200 rounded-lg text-sm px-3 py-2" />
                     {!sheet?.blind && <input type="number" min={1} value={scanQty} onChange={(e) => setScanQty(Math.max(1, +e.target.value || 1))} aria-label="Quantity per scan" className="w-16 bg-white border border-slate-200 rounded-lg text-sm px-2 py-2 text-right" title="Quantity per scan" />}
                     <ScanButton title="Count with the camera" onScan={(c) => doScan(c)} />
                     <button onClick={() => doScan()} className="px-3 py-2 rounded-lg bg-primary text-white font-semibold text-xs hover:bg-primary-container flex items-center gap-1"><M n="qr_code_scanner" c="text-sm" />Count</button>
