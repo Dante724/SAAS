@@ -75,7 +75,7 @@ type Line = { id: string; kind?: string; line_type?: string; description?: strin
 type Detail = Order & {
   complaint?: string; tech_notes?: string; conclusion?: string;   // diagnosis ("Manager notes") is no longer shown here: team notes replaced it
   warranty_until?: string | null; due_at?: string | null;
-  client_held_here?: number; client_credit_free?: number;   // QA L6: the client's credit this open job holds; what's free
+  client_held_here?: number; client_credit_free?: number; client_supplier_net?: number;   // QA L6: the client's credit this open job holds; what's free
   manager?: { id?: string; name?: string } | null;
   assigned_to?: { id?: string; name?: string } | null;
   client?: { id?: string; name?: string; phone?: string; email?: string; balance?: number; watch_out?: string | null } | null;
@@ -740,7 +740,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                       // QA L6: money taken on an open job sits on the customer's account until the job
                       // is billed at close, so a reopened, paid job read "Credit ₹7,328". Split it into
                       // what this job prepaid, what other open jobs hold, and credit that's really free.
-                      const bal = Number(c.balance) || 0;
+                      const bal = (Number(c.balance) || 0) - (Number(d.client_supplier_net) || 0);   // what we owe them as a supplier isn't credit
                       if (bal > 0.004) return <span className="text-xs font-semibold text-rose-600">Owes {money(bal)}</span>;
                       const credit = bal < 0 ? -bal : 0;
                       if (credit <= 0.004) return <span className="text-xs font-semibold text-emerald-600 flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500" /> Nothing owed</span>;
@@ -854,7 +854,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
               {((d as any).written_off > 0 || !!droppedStatus(statuses as any[], d.status || "")) && (
                 <div role="note" className="flex items-start gap-2 rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-2.5 text-xs text-ink-secondary">
                   <M n="block" c="text-base text-ink-tertiary" />
-                  <span>Dropped{(d as any).cancel_reason ? `: ${(d as any).cancel_reason}` : ""}.{(d as any).nothing_done ? " Nothing was done and the parts went back on the shelf, so nothing is owed." : (d as any).written_off > 0 ? ` ${money((d as any).written_off)} the customer didn't pay was written off. It's not a debt and not in sales.` : ""}</span>
+                  <span>Dropped{(d as any).cancel_reason ? `: ${(d as any).cancel_reason}` : ""}.{(d as any).nothing_done ? " Nothing was done, so nothing is owed." : (d as any).written_off > 0 ? ` ${money((d as any).written_off)} the customer didn't pay was written off. It's not a debt and not in sales.` : ""}</span>
                 </div>
               )}
               <LinkedJobs orderId={order.id} />

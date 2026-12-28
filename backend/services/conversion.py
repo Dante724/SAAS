@@ -18,13 +18,14 @@ Rules (Orderry):
 from typing import Optional
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.models import (
     AssetProductConversion,
     Device,
     Order,
+    OrderItem,
     OrderStatus,
     Part,
     SerializedItem,
@@ -200,9 +201,12 @@ async def prefill_asset_to_product(db: AsyncSession, org_id: str, device_id: str
     }
 
 
-async def _load_device(db: AsyncSession, org_id: str, device_id: str) -> Device:
+async def _load_device(db: AsyncSession, org_id: str, device_id: str, *, lock: bool = False) -> Device:
     from backend.models import Client
-    device = (await db.execute(select(Device).where(Device.id == device_id))).scalar_one_or_none()
+    q = select(Device).where(Device.id == device_id)
+    if lock:     # two conversions at once: the second waits, then sees the item is already converted
+        q = q.with_for_update().execution_options(populate_existing=True)
+    device = (await db.execute(q)).scalar_one_or_none()
     if not device:
         raise HTTPException(404, "Asset not found")
     # tenant check: assets carry org_id; rows not yet backfilled fall back to the owning
@@ -216,21 +220,84 @@ async def _load_device(db: AsyncSession, org_id: str, device_id: str) -> Device:
     return device
 
 
-async def asset_to_product(db: AsyncSession, org_id: str, employee_id: str, *,
+async def _pay_for_item(db: AsyncSession, current, client_id: str, device_id: str, what: str,
+                        price: float, account_id: Optional[str]) -> None:
+    """The shop buys a customer's item: the price comes out of a cashbox now, or is added to the
+    customer's balance as credit they can spend."""
+    from backend.services.ledger import post_contact_ledger
+    from backend.services.money import add_to_column, q2
+    from backend.services.auth import assert_perm, has_perm
+    from backend.services.revenue import BUYBACK_REF
+    if not account_id:
+        await assert_perm(db, current, "can_make_client_payments")     # as adding credit by hand
+        await post_contact_ledger(db, current.org_id, client_id, "buyback", -price, note=f"Bought: {what}",
+                                  ref_type=BUYBACK_REF, ref_id=device_id, created_by_id=current.id)
+        return
+    from backend.models import Account
+    from backend.routers.cash import assert_account_action, post_transaction
+    from backend.services import refunds
+    from backend.services.currency import group_amount
+    await assert_perm(db, current, "can_create_expenses")
+    acc = (await db.execute(select(Account).where(
+        Account.id == account_id, Account.org_id == current.org_id))).scalar_one_or_none()
+    if acc is None:
+        raise HTTPException(404, "Cashbox not found")
+    assert_account_action(acc, "expense")
+    try:
+        await refunds.require_drawer(db, current.org_id, acc, None)
+    except HTTPException as e:
+        raise HTTPException(e.status_code, "Open the cash drawer first, then pay for the item.")
+    await add_to_column(db, acc, "balance", 0)       # locks the cashbox, so the check below holds
+    if q2(float(acc.balance or 0) - price) < 0 and not await has_perm(db, current, "can_manage_accounts"):
+        raise HTTPException(409, f"“{acc.name}” holds only {group_amount(float(acc.balance or 0))}; "
+                                 f"paying {group_amount(price)} would take it below zero. "
+                                 "Add funds first, or ask someone who manages the accounts.")
+    await post_transaction(db, current.org_id, acc.id, "expense", -price, comment=f"Bought: {what}",
+                           ref_type=BUYBACK_REF, ref_id=device_id, employee_id=current.id)
+
+
+async def _left_with_customer(db: AsyncSession, org_id: str, ident: str) -> None:
+    """A unit the shop fitted or sold on a job stays "on the job" after the job closes, which reads as
+    still in stock. The shop is buying that very item back, so the old unit is history: sold."""
+    from backend.services.serial_intake import normalize
+    for u in (await db.execute(select(SerializedItem).join(Order, Order.id == SerializedItem.order_id).where(
+            SerializedItem.org_id == org_id, SerializedItem.status == "allocated_to_order",
+            func.upper(func.replace(SerializedItem.serial_number, " ", "")) == normalize(ident)[0],
+            Order.closed_at.isnot(None)))).scalars().all():
+        u.status = "sold"
+    await db.flush()
+
+
+async def asset_to_product(db: AsyncSession, current, *,
                            device_id: str, part_id: Optional[str] = None,
                            name: Optional[str] = None, sku: Optional[str] = None,
                            category: Optional[str] = None,
-                           cost_price: float = 0, sell_price: float = 0,
+                           cost_price: Optional[float] = None, sell_price: float = 0,
                            create_stock_unit: bool = False,
                            location_id: Optional[str] = None,
-                           notes: Optional[str] = None) -> tuple[Part, AssetProductConversion]:
-    device = await _load_device(db, org_id, device_id)
+                           notes: Optional[str] = None,
+                           pay_account_id: Optional[str] = None) -> tuple[Part, AssetProductConversion]:
+    """Turn an item into a product. A customer's own item is bought from them first (as Orderry: the
+    customer is the supplier, at a price): the price is required, it is paid from a cashbox or added
+    to their balance, the item becomes the shop's, and it always lands in stock."""
+    org_id, employee_id = current.org_id, current.id
+    device = await _load_device(db, org_id, device_id, lock=True)
     if device.converted_to_part_id:
         raise HTTPException(409, "This asset has already been converted to a product")
+    seller_id = device.client_id if (device.owner_type or "client") != "company" else None
+    if seller_id:
+        if cost_price is None:
+            raise HTTPException(422, "This item belongs to a customer. Enter the price the shop pays them for it "
+                                     "(0 if they gave it away).")
+        create_stock_unit = True
+    elif pay_account_id:
+        raise HTTPException(422, "The shop already owns this item, so there's nobody to pay for it.")
 
     # open work order? the asset is being serviced — don't sell it out from under the job
     open_order = (await db.execute(select(Order).where(
-        Order.org_id == org_id, Order.device_id == device.id,
+        Order.org_id == org_id,
+        (Order.device_id == device.id) | Order.id.in_(     # one of several items on the job counts too
+            select(OrderItem.order_id).where(OrderItem.asset_id == device.id)),
         Order.archived == False))).scalars().all()  # noqa: E712
     for o in open_order:
         terminal = (await db.execute(select(OrderStatus.is_terminal).where(
@@ -240,6 +307,8 @@ async def asset_to_product(db: AsyncSession, org_id: str, employee_id: str, *,
                 409, f"This asset is on open work order {o.order_number}. Close it first.")
 
     ident = device.serial or device.imei or device.vin or device.hin
+    if seller_id and not ident:
+        raise HTTPException(422, "Give this item a serial number first, so it can be sold as one unit.")
     owner_before = device.owner_type or "client"
 
     # Build 117: snapshot the asset's complete service history into the conversion's audit
@@ -259,6 +328,9 @@ async def asset_to_product(db: AsyncSession, org_id: str, employee_id: str, *,
         "device_notes": getattr(device, "notes", None),
     }
 
+    # what the shop pays the customer is the cost, 0 included; its own item falls back to its price
+    cost = float(cost_price) if seller_id else float(cost_price or device.purchase_price or 0)
+
     # link an existing product (dedupe) or create a new one
     if part_id:
         part = (await db.execute(select(Part).where(
@@ -273,7 +345,7 @@ async def asset_to_product(db: AsyncSession, org_id: str, employee_id: str, *,
             sku=sku,                      # never auto-filled from the serial
             brand=device.brand,
             category=category,
-            cost_price=cost_price or float(device.purchase_price or 0),
+            cost_price=cost,
             sell_price=sell_price or float(device.sale_price or 0),
             serialized=True,              # it has a unique identity
             template_key=device.template_key,
@@ -290,7 +362,13 @@ async def asset_to_product(db: AsyncSession, org_id: str, employee_id: str, *,
     unit = None
     if create_stock_unit and ident:
         loc = location_id or device.location_id
-        unit_cost = float(cost_price or device.purchase_price or 0)
+        if not loc and seller_id:
+            from backend.models import Location
+            loc = (await db.execute(select(Location.id).where(Location.org_id == org_id)
+                                    .order_by(Location.id).limit(1))).scalar_one_or_none()
+        unit_cost = cost
+        if seller_id:
+            await _left_with_customer(db, org_id, ident)
         if loc:
             # Audit INV-07: received like any stock — a movement naming the asset, a cost layer at the
             # unit's cost and the serial unit on that layer — through the one stock-inflow engine.
@@ -311,6 +389,13 @@ async def asset_to_product(db: AsyncSession, org_id: str, employee_id: str, *,
             from backend.services import serial_log
             serial_log.record(db, unit, "received", ref_type="asset", ref_id=device.id, label="From an asset")
 
+    if seller_id:
+        from backend.models import AssetMovement
+        if cost > 0:
+            await _pay_for_item(db, current, seller_id, device.id, part.name, cost, pay_account_id)
+        device.owner_type, device.client_id, device.purchase_price = "company", None, cost
+        db.add(AssetMovement(org_id=org_id, asset_id=device.id, event_type="transfer", from_zone="Customer",
+                             to_zone="Company", note="Bought from the customer", created_by_id=employee_id))
     device.converted_to_part_id = part.id
     device.asset_status = "for_sale" if create_stock_unit else device.asset_status
 
@@ -323,6 +408,8 @@ async def asset_to_product(db: AsyncSession, org_id: str, employee_id: str, *,
         metadata_json={
             "product_name": part.name, "linked_existing": not created,
             "stock_unit_created": bool(unit), "notes": notes,
+            **({"bought_from": seller_id, "purchase_price": cost, "paid_from": pay_account_id if cost > 0 else None}
+               if seller_id else {}),
             "history": history_snapshot,          # Build 117: full service history preserved
         })
     db.add(conv)

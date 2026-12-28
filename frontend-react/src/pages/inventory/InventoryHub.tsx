@@ -1047,19 +1047,28 @@ function ActionModal({ kind, products, preselected, onClose, onDone }:
 }
 
 /* ── Conversion modal: turn a client/company asset into a sellable product ── */
-function ConversionModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+export function ConversionModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
   const term = useTerminology();
-  const [assets, setAssets] = useState<{ id: string; brand?: string; model?: string; serial?: string }[]>([]);
+  const [assets, setAssets] = useState<{ id: string; brand?: string; model?: string; serial?: string; owner_type?: string; owner_name?: string; client_id?: string }[]>([]);
   const [locations, setLocations] = useState<{ id: string; name: string }[]>([]);
   const [deviceId, setDeviceId] = useState("");
   const [name, setName] = useState(""); const [sku, setSku] = useState(""); const [category, setCategory] = useState("");
-  const [cost, setCost] = useState(0); const [sell, setSell] = useState(0);
+  const [cost, setCost] = useState(""); const [sell, setSell] = useState(0);
+  const [tills, setTills] = useState<{ id: string; name: string }[]>([]); const [payFrom, setPayFrom] = useState("");   // "" = not chosen, "balance" = their credit
   const [stockUnit, setStockUnit] = useState(false); const [locId, setLocId] = useState(""); const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
     api.get<any>("/assets?limit=200").then((r) => setAssets(r.items || [])).catch(() => setAssets([]));
     api.get<any>("/staff/locations").then((r) => { const it = r.items || r || []; setLocations(it); if (it[0]) setLocId(it[0].id); }).catch(loadFailed("locations"));
   }, []);
+  // A customer's own item is bought from them: the price and how it's paid are asked, and it goes into stock.
+  const picked = assets.find((x) => x.id === deviceId);
+  const theirs = !!picked && picked.owner_type !== "company" && !!picked.client_id;
+  const seller = picked?.owner_name || "the customer";
+  useEffect(() => {
+    if (theirs && !tills.length) api.get<any>("/cash/accounts").then((r) => setTills(r.items || r || [])).catch(() => setTills([]));   // silent: no cashbox to pay from, their balance still works
+    setCost(""); setPayFrom("");
+  }, [deviceId, theirs]); // eslint-disable-line
   // prefill name from the picked asset (never the serial → sku, per backend note)
   useEffect(() => {
     if (!deviceId) return;
@@ -1069,11 +1078,15 @@ function ConversionModal({ onClose, onDone }: { onClose: () => void; onDone: () 
   async function save() {
     if (!deviceId) { setErr("Pick an asset to convert."); return; }
     if (!name.trim()) { setErr("Product name is required."); return; }
+    const price = Number(cost);
+    if (theirs && (cost.trim() === "" || !(price >= 0))) { setErr(`Enter the price you pay ${seller}. Use 0 if they gave it away.`); return; }
+    if (theirs && price > 0 && !payFrom) { setErr(`Choose how ${seller} is paid.`); return; }
     setBusy(true); setErr(null);
     try {
       await api.post("/conversions/asset-to-product", { device_id: deviceId, name: name.trim(), sku: sku.trim() || null,
-        category: category.trim() || null, cost_price: Number(cost) || 0, sell_price: Number(sell) || 0,
-        create_stock_unit: stockUnit, location_id: stockUnit ? (locId || null) : null, notes: note || null });
+        category: category.trim() || null, cost_price: cost.trim() === "" ? null : price, sell_price: Number(sell) || 0,
+        create_stock_unit: theirs || stockUnit, location_id: theirs || stockUnit ? (locId || null) : null, notes: note || null,
+        pay_account_id: theirs && price > 0 && payFrom !== "balance" ? payFrom : null });
       onDone();
     } catch (e: any) { setErr(e.message || "Could not convert"); setBusy(false); }
   }
@@ -1086,18 +1099,20 @@ function ConversionModal({ onClose, onDone }: { onClose: () => void; onDone: () 
       </>}>
           {err && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
           <div><label className={lbl}>Asset to convert</label>
-            <TeklySelect value={deviceId} onChange={(e) => setDeviceId(e.target.value)} className={fld}><option value="">Select {term.asset.toLowerCase()}…</option>{assets.map((a) => <option key={a.id} value={a.id}>{[a.brand, a.model].filter(Boolean).join(" ") || term.asset}{a.serial ? ` · ${a.serial}` : ""}</option>)}</TeklySelect></div>
+            <TeklySelect value={deviceId} onChange={(e) => setDeviceId(e.target.value)} className={fld}><option value="">Select {term.asset.toLowerCase()}…</option>{assets.map((a) => <option key={a.id} value={a.id}>{[a.brand, a.model].filter(Boolean).join(" ") || term.asset}{a.serial ? ` · ${a.serial}` : ""}{a.owner_type !== "company" && a.owner_name ? ` · ${a.owner_name}'s` : ""}</option>)}</TeklySelect>
+            {theirs && <p className="mt-1.5 text-xs text-ink-secondary">This belongs to {seller}. You're buying it from them, so it becomes yours and goes into stock.</p>}</div>
           <div className="grid grid-cols-2 gap-3">
             <div><label className={lbl}>Product name</label><input value={name} onChange={(e) => setName(e.target.value)} className={fld} /></div>
             <div><label className={lbl}>SKU (optional)</label><input value={sku} onChange={(e) => setSku(e.target.value)} className={fld} placeholder="Set your own" /></div>
           </div>
           <div className="grid grid-cols-3 gap-3">
             <div><label className={lbl}>Category</label><input value={category} onChange={(e) => setCategory(e.target.value)} className={fld} /></div>
-            <div><label className={lbl}>Cost</label><input type="number" min={0} value={cost} onChange={(e) => setCost(Number(e.target.value))} className={`${fld} text-right`} /></div>
+            <div><label className={lbl}>{theirs ? "Price you pay" : "Cost"}</label><input type="number" min={0} aria-label={theirs ? "Price you pay" : "Cost"} value={cost} onChange={(e) => setCost(e.target.value)} className={`${fld} text-right`} /></div>
             <div><label className={lbl}>Sell price</label><input type="number" min={0} value={sell} onChange={(e) => setSell(Number(e.target.value))} className={`${fld} text-right`} /></div>
           </div>
-          <label className="flex items-center gap-2 text-xs font-medium text-ink-secondary"><input type="checkbox" checked={stockUnit} onChange={(e) => setStockUnit(e.target.checked)} className="accent-primary" />Also create a stock unit at a location</label>
-          {stockUnit && <div><label className={lbl}>Location</label><TeklySelect value={locId} onChange={(e) => setLocId(e.target.value)} className={fld}>{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>}
+          {theirs && Number(cost) > 0 && <div><label className={lbl}>Pay {seller}</label><TeklySelect aria-label="Pay from" value={payFrom} onChange={(e) => setPayFrom(e.target.value)} className={fld}><option value="">Choose…</option>{tills.map((a) => <option key={a.id} value={a.id}>From {a.name}</option>)}<option value="balance">Add to their balance as credit</option></TeklySelect></div>}
+          {!theirs && <label className="flex items-center gap-2 text-xs font-medium text-ink-secondary"><input type="checkbox" checked={stockUnit} onChange={(e) => setStockUnit(e.target.checked)} className="accent-primary" />Also create a stock unit at a location</label>}
+          {(theirs || stockUnit) && <div><label className={lbl}>Location</label><TeklySelect value={locId} onChange={(e) => setLocId(e.target.value)} className={fld}>{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>}
           <div><label className={lbl}>Note</label><textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} className={fld} /></div>
     </Drawer>
   );

@@ -68,6 +68,9 @@ from backend.services.money import q2
 MONEY_IN = ("payment", "prepayment")
 # Some refund paths post the money going back as an `expense` against the document it repays.
 CUSTOMER_REF_TYPES = ("order", "invoice", "sale")
+# Cash paid to a customer for an item the shop bought from them: stock, not a running cost. It is a
+# cost when the item is sold (services/conversion.py).
+BUYBACK_REF = "buyback"
 _NOT_ISSUED = VOID_STATUSES + ("draft",)
 
 
@@ -223,8 +226,8 @@ async def _job_figures(db: AsyncSession, orders, dropped: Optional[set] = None) 
             .where(ClientReturnLine.restock == True)  # noqa: E712
             .group_by(ClientReturn.order_id))).all():
         fig(oid)["parts_cost"] -= float(back or 0)
-    # A dropped job puts its parts back on the shelf (orders._return_parts_on_drop marks them
-    # pending_stock again): those aren't a cost of the job either.
+    # Parts a dropped job was still waiting for (pending_stock) never came off the shelf: those
+    # aren't a cost of the job either.
     if dropped and any(f["status"] in dropped for f in out.values()):
         for oid, back in (await db.execute(
                 select(OrderLine.order_id,
@@ -731,7 +734,8 @@ async def spending(db: AsyncSession, org_id: str, df: Optional[datetime] = None,
     txn_date = func.coalesce(Transaction.actual_date, Transaction.created_at)
     spent = func.abs(Transaction.amount)
     tq = select(
-        func.coalesce(func.sum(case(((Transaction.txn_type == "expense") & ~is_customer_refund(), spent))), 0),
+        func.coalesce(func.sum(case(((Transaction.txn_type == "expense") & ~is_customer_refund()
+                                     & (func.coalesce(Transaction.ref_type, "") != BUYBACK_REF), spent))), 0),
         func.coalesce(func.sum(case((Transaction.txn_type == "fee", spent))), 0)).where(
         Transaction.org_id == org_id, Transaction.txn_type.in_(("expense", "fee")),
         Transaction.status != "deleted", *_in(txn_date, df, dt))

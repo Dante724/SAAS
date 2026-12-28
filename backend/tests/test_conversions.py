@@ -197,7 +197,7 @@ async def test_asset_to_product_can_link_existing_product(client, tenant, db):
     assert any(m["id"] == existing.id for m in pre["possible_duplicates"])   # surfaced first
 
     r = await client.post("/api/conversions/asset-to-product", json={
-        "device_id": d.id, "part_id": existing.id}, headers=tenant)
+        "device_id": d.id, "part_id": existing.id, "cost_price": 300}, headers=tenant)
     assert r.status_code == 201, r.text
     assert r.json()["part_id"] == existing.id
     assert r.json()["conversion"]["metadata"]["linked_existing"] is True

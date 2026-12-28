@@ -501,6 +501,9 @@ _CONTACT_LEGS = {
     SUPPLIER_PAYMENT_REVERSAL: "This transaction reversed a supplier payment, which also put what you owe "
                                "that supplier back. It can't be undone from Cash on its own; pay the "
                                "supplier again instead.",
+    # The shop bought a customer's item (services/conversion.py): it is in stock at this price.
+    "buyback": "This transaction paid a customer for an item the shop bought, which is now in stock. It can't be "
+               "undone from Cash on its own. If they give the money back, record it as income.",
     # Audit FIN-09: the money a gift card was sold for. Voiding it alone leaves the card spendable.
     "gift_card": "This transaction is the money a gift card was sold for. It can't be undone from Cash on "
                  "its own, or the card would stay spendable with no money behind it.",

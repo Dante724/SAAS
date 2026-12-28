@@ -27,6 +27,7 @@ Entry types used across the app:
     write_off       unpaid balance of a dropped job written off (reversed on reopen) (±)
     posting         goods received from a supplier on credit                 (-)
     purchase_return goods returned to a supplier on credit                   (+)
+    buyback         the shop bought the client's item on credit              (-)
 """
 from __future__ import annotations
 
@@ -38,6 +39,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.models import Client, ClientLedgerEntry
 from backend.services.currency import group_amount
 from backend.services.money import q2
+
+# The rows that are a supplier debt (adjust_supplier_ap callers, routers/suppliers payments). A contact
+# can be a customer and a supplier: what we owe them for goods is in the same ledger, but it is settled
+# by a supplier payment, never spent or paid out as customer credit. services/reconcile reads it too.
+SUPPLIER_LEDGER_REFS = ("po", "purchase_return", "posting", "supplier", "supplier_payment")
 
 
 async def post_contact_ledger(
@@ -106,6 +112,13 @@ async def adjust_supplier_ap(
     await post_contact_ledger(db, org_id, getattr(supplier, "client_id", None), entry_type, -d,
                               note=note, ref_type=ref_type, ref_id=ref_id, created_by_id=created_by_id)
     return supplier.balance
+
+
+async def supplier_net(db: AsyncSession, client_id: str) -> float:
+    """The part of a contact's balance that is supplier business (- = we owe them for goods)."""
+    return q2(float((await db.execute(select(func.coalesce(func.sum(ClientLedgerEntry.amount), 0)).where(
+        ClientLedgerEntry.client_id == client_id,
+        ClientLedgerEntry.ref_type.in_(SUPPLIER_LEDGER_REFS)))).scalar() or 0))
 
 
 async def order_charge_net(db: AsyncSession, client_id: Optional[str], order_id: str) -> float:
@@ -177,7 +190,8 @@ async def _held_rows(db: AsyncSession, org_id: str, client_id: str, order_id: Op
     the client (held for that job until it is billed; its credit-spend charge still counts), and
     a credit note on another open job's invoice up to what that job still owes (it lowers that
     job's bill, so it isn't money to pay a different job with: B3 recheck review). The part of a
-    credit note beyond what its job still owes is real credit (a job already paid in full)."""
+    credit note beyond what its job still owes is real credit (a job already paid in full). What the shop owes the contact as a supplier isn't customer
+    money at all (SUPPLIER_LEDGER_REFS)."""
     from sqlalchemy import or_
 
     from backend.models import Payment
@@ -189,6 +203,7 @@ async def _held_rows(db: AsyncSession, org_id: str, client_id: str, order_id: Op
         select(Payment.id).where(held))
     if order_id:
         conds = conds | ((ClientLedgerEntry.ref_type == "order") & (ClientLedgerEntry.ref_id == order_id))
+    conds = conds | ClientLedgerEntry.ref_type.in_(SUPPLIER_LEDGER_REFS)
     total = float((await db.execute(select(func.coalesce(func.sum(ClientLedgerEntry.amount), 0)).where(
         ClientLedgerEntry.client_id == client_id, conds))).scalar() or 0)
     return total + await _held_credit_notes(db, org_id, client_id, order_id, open_jobs)
@@ -305,6 +320,9 @@ async def spend_credit(db: AsyncSession, org_id: str, client_id: str, amount: fl
                 rows.append(("order", oid, early, f"Paid from customer credit: {o.order_number}"))
         elif invoice_id:
             rows.append(("invoice", invoice_id, amt, f"Paid from customer credit: invoice {label}"))
+    # Lock the contact first: goods received from them meanwhile would move the balance after the
+    # held rows were read, and the guard below would take that supplier debt for credit.
+    await db.execute(select(Client.id).where(Client.id == client_id, Client.org_id == org_id).with_for_update())
     held = await _held_rows(db, org_id, client_id, order_id)
     earmarked = q2(await credit_paid(db, order_id) - share)        # paid from credit before this one
     delta = q2(sum(r[2] for r in rows))
@@ -324,112 +342,3 @@ async def spend_credit(db: AsyncSession, org_id: str, client_id: str, amount: fl
     c = (await db.execute(select(Client).where(Client.id == client_id))).scalar_one_or_none()
     if c is not None:
         await db.refresh(c, attribute_names=["balance"])
-
-
-async def _has_ref(db: AsyncSession, client_id: str, ref_type: str, ref_id: str) -> bool:
-    n = (await db.execute(
-        select(func.count()).select_from(ClientLedgerEntry).where(
-            ClientLedgerEntry.client_id == client_id,
-            ClientLedgerEntry.ref_type == ref_type,
-            ClientLedgerEntry.ref_id == ref_id,
-        )
-    )).scalar() or 0
-    return n > 0
-
-
-async def rebuild_org_ledger(db: AsyncSession, org_id: str, created_by_id: str | None = None) -> dict:
-    """Build 125 — reconstruct the unified ledger from source documents, idempotently.
-
-    Historical work (before the ledger auto-posted) leaves the Balance tab blank even
-    though the orders, payments, postings and returns all exist. This walks those source
-    records and synthesises the ledger rows that would exist had the app always posted
-    them, keyed by source id so re-running never duplicates. It then sets each touched
-    contact's balance to the sum of its ledger, so any pre-ledger drift is superseded by a
-    fully derived number.
-
-    Safe to run repeatedly; intended to be run once when adopting the unified ledger.
-    Returns a summary of what was (re)built.
-    """
-    from backend.models import Client, Order, Payment, Posting, PurchaseReturn, Supplier
-    summary = {"orders_charged": 0, "payments_posted": 0, "postings_posted": 0,
-               "returns_posted": 0, "contacts_rebalanced": 0}
-    affected: set[str] = set()
-
-    # 1) Charge for every closed (non-estimate) order, reconciled to its total.
-    orders = (await db.execute(select(Order).where(
-        Order.org_id == org_id, Order.is_estimate == False,          # noqa: E712
-        Order.closed_at.isnot(None), Order.client_id.isnot(None)))).scalars().all()
-    for o in orders:
-        net = await order_charge_net(db, o.client_id, o.id)
-        delta = q2(float(o.total or 0) - net)
-        if delta:
-            await post_contact_ledger(db, org_id, o.client_id, "charge", delta,
-                                      note=f"Order {o.order_number} ready", ref_type="order",
-                                      ref_id=o.id, created_by_id=created_by_id)
-            summary["orders_charged"] += 1
-            affected.add(o.client_id)
-
-    # 2) One row per payment (income / prepayment / refund), keyed by payment id.
-    client_ids = [cid for (cid,) in (await db.execute(
-        select(Client.id).where(Client.org_id == org_id))).all()]
-    if client_ids:
-        pays = (await db.execute(select(Payment).where(
-            Payment.client_id.in_(client_ids)))).scalars().all()
-        for p in pays:
-            if not p.client_id or p.method == "balance" or await _has_ref(db, p.client_id, "payment", p.id):
-                continue   # paid from credit the ledger already holds: no movement of its own
-            if p.kind == "refund":
-                et, amt = "refund", abs(float(p.amount or 0))
-            elif p.kind == "prepayment":
-                et, amt = "prepayment", -abs(float(p.amount or 0))
-            else:
-                et, amt = "income", -abs(float(p.amount or 0))
-            onum = None
-            if p.order_id:
-                onum = (await db.execute(select(Order.order_number).where(
-                    Order.id == p.order_id))).scalar()
-            note = f"{et.capitalize()} for {onum}" if onum else et.capitalize()
-            await post_contact_ledger(db, org_id, p.client_id, et, amt, note=note,
-                                      ref_type="payment", ref_id=p.id, created_by_id=created_by_id)
-            summary["payments_posted"] += 1
-            affected.add(p.client_id)
-
-    # 3) Supplier postings settled on balance (we owe them → negative).
-    postings = (await db.execute(select(Posting).where(
-        Posting.org_id == org_id, Posting.status == "posted",
-        Posting.settlement == "balance", Posting.supplier_id.isnot(None)))).scalars().all()
-    for doc in postings:
-        sup = (await db.execute(select(Supplier).where(Supplier.id == doc.supplier_id))).scalar_one_or_none()
-        if not sup or not sup.client_id or await _has_ref(db, sup.client_id, "posting", doc.id):
-            continue
-        await post_contact_ledger(db, org_id, sup.client_id, "posting", -float(doc.total or 0),
-                                  note=f"Posting {doc.number or ''}".strip(), ref_type="posting",
-                                  ref_id=doc.id, created_by_id=created_by_id)
-        summary["postings_posted"] += 1
-        affected.add(sup.client_id)
-
-    # 4) Purchase returns settled on balance (we owe them less → positive).
-    returns = (await db.execute(select(PurchaseReturn).where(
-        PurchaseReturn.org_id == org_id, PurchaseReturn.status == "posted",
-        PurchaseReturn.settlement == "balance", PurchaseReturn.supplier_id.isnot(None)))).scalars().all()
-    for doc in returns:
-        sup = (await db.execute(select(Supplier).where(Supplier.id == doc.supplier_id))).scalar_one_or_none()
-        if not sup or not sup.client_id or await _has_ref(db, sup.client_id, "purchase_return", doc.id):
-            continue
-        await post_contact_ledger(db, org_id, sup.client_id, "purchase_return", float(doc.total or 0),
-                                  note=f"Return {doc.number or ''}".strip(), ref_type="purchase_return",
-                                  ref_id=doc.id, created_by_id=created_by_id)
-        summary["returns_posted"] += 1
-        affected.add(sup.client_id)
-
-    # 5) Make each touched contact's balance a fully-derived sum of its ledger.
-    await db.flush()
-    for cid in affected:
-        total = (await db.execute(select(func.coalesce(func.sum(ClientLedgerEntry.amount), 0))
-                 .where(ClientLedgerEntry.client_id == cid))).scalar() or 0
-        c = (await db.execute(select(Client).where(Client.id == cid))).scalar_one_or_none()
-        if c is not None:
-            c.balance = q2(float(total))
-            summary["contacts_rebalanced"] += 1
-    await db.commit()
-    return summary

@@ -1351,7 +1351,7 @@ class POLineIn(BaseModel):
 class POIn(BaseModel):
     supplier_id: str
     location_id: str
-    on_credit: bool = False
+    on_credit: bool = True     # what arrives is owed to the supplier, unless said otherwise
     expected_at: Optional[str] = None
     draft: bool = False        # start in Draft (editable, not yet placed) vs Ordered
     lines: list[POLineIn] = []
@@ -1823,6 +1823,16 @@ async def set_po_charge_types(
     return {"types": org.po_charge_types}
 
 
+def _one_terms(pos) -> bool:
+    """Whether these orders are bought on credit. One order can't be both: joining the two would lose
+    the supplier's bill for one half, or bill the other twice."""
+    terms = {bool(p.on_credit) for p in pos}
+    if len(terms) > 1:
+        raise HTTPException(409, "Some of these purchase orders are on credit and some are paid / cash. "
+                                 "Make them the same, then merge.")
+    return terms.pop()
+
+
 class GroupPOIn(BaseModel):
     po_ids: list[str]
 
@@ -1846,6 +1856,7 @@ async def group_pos(
         raise HTTPException(422, "All purchase orders must be from the same supplier")
     if any(p.status in ("received", "partial", "cancelled", "grouped") for p in pos):
         raise HTTPException(409, "Only fully-open purchase orders can be grouped")
+    on_credit = _one_terms(pos)
     merged: dict = {}
     for p in pos:
         for ln in (await db.execute(select(POLine).where(POLine.po_id == p.id))).scalars().all():
@@ -1856,7 +1867,8 @@ async def group_pos(
     total = sum(q * c for q, c in merged.values())
     newpo = PurchaseOrder(supplier_id=pos[0].supplier_id, location_id=pos[0].location_id,
                           org_id=current.org_id, po_number=await next_number(db, current.org_id, "po"),
-                          status="ordered", workflow_status="po_ordered", total=total, ordered_at=now_utc())
+                          status="ordered", workflow_status="po_ordered", total=total, ordered_at=now_utc(),
+                          on_credit=on_credit)
     db.add(newpo)
     await db.flush()
     for pid, (q, c) in merged.items():
@@ -1900,6 +1912,7 @@ async def merge_draft_pos(
     if not_draft:
         raise HTTPException(409, f"Only draft purchase orders can be merged ({', '.join(not_draft)} "
                                  "has already been placed)")
+    _one_terms(pos)
     target, sources = pos[0], pos[1:]
     # Charges (shipping, customs) move with their PO. Booked two ways (into landed cost vs as an
     # expense) they can't share one PO without changing how one of them is booked: refuse.

@@ -2069,20 +2069,21 @@ async def get_order(
     # and what is really free (not held for any open job, the figure "Pay from balance" spends).
     if order.client_id and float(getattr(order.client, "balance", 0) or 0) < 0:
         from backend.models import ClientLedgerEntry as _CLE, Payment as _Pay
-        from backend.services.ledger import available_credit as _free
+        from backend.services.ledger import available_credit as _free, supplier_net as _sup_net
         own = float((await db.execute(select(func.coalesce(func.sum(_CLE.amount), 0)).where(
             _CLE.client_id == order.client_id,
             ((_CLE.ref_type == "payment") & _CLE.ref_id.in_(select(_Pay.id).where(_Pay.order_id == order.id)))
             | ((_CLE.ref_type == "order") & (_CLE.ref_id == order.id))))).scalar() or 0)
         data["client_held_here"] = q2(max(0.0, -own))
         data["client_credit_free"] = await _free(db, current.org_id, order.client_id)
+        data["client_supplier_net"] = await _sup_net(db, order.client_id)   # owed to them as a supplier: not credit
     if data["payment_due"] and float(order.written_off or 0) > 0:
         # A dropped job's unpaid balance is written off: the job isn't owed, even while an issued
         # invoice keeps its balance until the shop credits it.
         from backend.services.order_money import balance_due as _bd
         data["payment_due"] = await _bd(db, order) > 0
-    # QA wave 3: a dropped job whose parts all went back on the shelf and had no work on it isn't
-    # a loss. Its balance is still cleared (written_off), but the job says nothing was done
+    # QA wave 3: a dropped job that used no part (none ever came off the shelf) and had no work on it
+    # isn't a loss. Its balance is still cleared (written_off), but the job says nothing was done
     # instead of "the full bill, tax included, was written off".
     data["nothing_done"] = False
     if not order.is_estimate:
@@ -2224,26 +2225,16 @@ async def _job_product_lines(db, order) -> list:
         .execution_options(populate_existing=True))).scalars().all()
 
 
-async def _return_parts_on_drop(db, current, order) -> None:
-    """Every part the job took goes back where it came from (stock, bin, serials, cost layers), with
-    a "return" movement. The line then holds nothing (its qty shows as pending), so removing it or
-    dropping the job again can't return the same parts twice. Same reversal as archiving a job."""
-    from backend.routers.feed import log_system_event
-    back = 0.0
-    for line in await _job_product_lines(db, order):
-        taken = (line.qty or 0) - (line.pending_stock or 0)
-        if taken > 0:
-            await _reverse_fulfillment(db, order, line.ref_id, taken)
-            line.pending_stock = line.qty or 0
-            back += taken
-    if back:
-        await log_system_event(db, current.org_id, "order", order.id,
-                               f"Job dropped: {back:g} part(s) returned to stock")
+async def _write_off_follows(db, order, actor_id) -> None:
+    """Lines changed on a job that was already dropped (unused parts taken off, say): what was
+    written off follows its bill. No-op for any other job."""
+    from backend.services.order_money import resync_write_off
+    await resync_write_off(db, order, actor_id)
 
 
 async def _retake_parts_on_reopen(db, current, order) -> None:
-    """A dropped job taken up again uses its parts again: whatever is free now is taken off the
-    shelf and the rest stays pending, exactly like adding the line. Parts held for another job stay
+    """A dropped job taken up again needs the parts it was still waiting for: whatever is free now is
+    taken off the shelf and the rest stays pending, exactly like adding the line. Parts held for another job stay
     pending rather than blocking the reopen."""
     perms = {**(await _order_perms(db, current)), "can_add_without_stock": True}
     for line in await _job_product_lines(db, order):
@@ -2540,21 +2531,20 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
             if _missing:
                 raise HTTPException(409, f"Fill in before closing: {', '.join(_missing)}.")
 
-    # Stock follows a drop: a job closed unsuccessfully gives its parts back, and taking it up
-    # again takes them again (QA F1, as Orderry). Moves between two dropped statuses do neither.
-    # A job that was already finished (Done, Delivered) left with its parts inside the device, so
-    # dropping it afterwards returns nothing (a goods return puts back what the customer brings).
+    # Dropping a job moves no stock: a part it used may be inside the device, and only the shop knows
+    # (as Orderry: a deducted part stays deducted). Staff remove the lines they didn't use, before or
+    # after dropping, and those go back on the shelf. Taking the job up again takes what it was still
+    # waiting for.
     _drop_rt = not order.is_estimate and order.status != data.status
     _prev_group = await _status_group(db, current.org_id, _rt, order.status)
     _was_dropped = _prev_group == "dropped"
-    entering_drop = _drop_rt and bool(target) and (target.status_group or "") == "dropped" and not _was_dropped
     leaving_drop = _drop_rt and _was_dropped and not (target and (target.status_group or "") == "dropped")
     if leaving_drop:     # before the pending-stock gate: closing it straight away needs them back
         await _retake_parts_on_reopen(db, current, order)
         await db.refresh(order, ["lines"])
 
     # Orderry rule: cannot close an order with products not yet written off from stock
-    # (a dropped job writes nothing off: its parts go back to the shelf below).
+    # (a dropped job doesn't need the parts it was still waiting for).
     if is_closing and not is_dropping:
         pending = sum((l.pending_stock or 0) for l in order.lines)
         if pending > 0:
@@ -2578,8 +2568,6 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
     order.status = data.status
     if target and (target.status_group or "") == "dropped" and (data.reason or "").strip():
         order.cancel_reason = data.reason.strip()[:120]
-    if entering_drop and _prev_group != "closed":
-        await _return_parts_on_drop(db, current, order)
     # Write off (or, on reopen / a normal close, undo) what the customer still owes.
     from backend.services.audit import record as _audit_wo
     from backend.services.order_money import balance_due as _owed
@@ -5947,6 +5935,7 @@ async def _add_line(order_id: str, data: LineIn, db: AsyncSession, current: Empl
             made.append(nl.id)
         await _respread_kit(db, order_id, group_id)
         await _recalc_order(db, order)
+        await _write_off_follows(db, order, current.id)
         await db.commit()
         return {"ok": True, "bundle": bundle.name, "lines_created": len(made), "bundle_group_id": group_id}
 
@@ -6055,6 +6044,7 @@ async def _add_line(order_id: str, data: LineIn, db: AsyncSession, current: Empl
                             change=f"Added {data.description}")
     await _audit_line(db, current, order_id, line, "order.line_add")
     await _recalc_order(db, order)
+    await _write_off_follows(db, order, current.id)
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "order", order.id, f"Added {data.kind or data.line_type}: {data.description}")
     await _log_amount_change(db, current.org_id, order, _prev_total)
@@ -6490,6 +6480,7 @@ async def update_kit(
         await db.flush()
         await _respread_kit(db, order_id, group_id)
         await _recalc_order(db, order)
+        await _write_off_follows(db, order, current.id)
         await _audit(db, org_id=current.org_id, actor_id=current.id, action="order.kit_price_override",
                      entity_type="order", entity_id=order.id,
                      diff={"kit": name, "group_id": group_id, "price": [before, new], "reason": reason[:500]})
@@ -6690,6 +6681,7 @@ async def update_line(
     from backend.routers.engage import recap_redemptions
     await recap_redemptions(db, current.org_id, order, current.id)   # FIN-03: no redemption the job doesn't need
     await _recalc_order(db, order)
+    await _write_off_follows(db, order, current.id)
     await db.commit()
     resp = {"ok": True, "total": line.total, "order_total": order.total,
             "updated_at": await _saved_version(db, order)}   # N6: the drawer's next If-Match
@@ -6758,6 +6750,7 @@ async def delete_line(
     from backend.routers.engage import recap_redemptions
     await recap_redemptions(db, current.org_id, order, current.id)   # FIN-03: no redemption the job doesn't need
     await _recalc_order(db, order)
+    await _write_off_follows(db, order, current.id)
     await _log_amount_change(db, current.org_id, order, _prev_total)
     await db.commit()
     return {"ok": True, "order_total": order.total}
@@ -6809,6 +6802,7 @@ async def delete_kit(
     from backend.routers.engage import recap_redemptions
     await recap_redemptions(db, current.org_id, order, current.id)   # FIN-03: no redemption the job doesn't need
     await _recalc_order(db, order)
+    await _write_off_follows(db, order, current.id)
     await _log_amount_change(db, current.org_id, order, _prev_total)
     await db.commit()
     return {"ok": True, "removed": len(lines), "order_total": order.total}
