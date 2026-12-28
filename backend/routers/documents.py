@@ -262,13 +262,16 @@ _ROW_MARKER_RE = re.compile(r"\{Product [^}]+\}|\{Row Number\}|\{Row Order [^}]+
 _ROW_VAR_RE = re.compile(r"\{Product [^}]+\}|\{Row Number\}|\{Row Order [^}]+\}|\{Technician (?:Name|Phone|Job Title)\}")
 _TBODY_RE = re.compile(r"(<tbody[^>]*>)(.*?)(</tbody>)", re.S | re.I)
 
-# 144id — Smart-doc conditionals: {#if Var}…{#else}…{/if} and {#unless Var}…{/if}.
-# The inner-group forbids a nested {#if/{#unless so we always match the INNERMOST
-# block first; the render loop then peels outer levels. In-house, no template engine.
-_COND_RE = re.compile(
-    r"\{#(if|unless)\s+([^}]+?)\}((?:(?!\{#(?:if|unless)\b).)*?)\{/\1\}", re.S)
+# 144id — Smart-doc conditionals: {#if Var}…{#else}…{/if} and {#unless Var}…{/unless}.
+# B-08: a single left-to-right scan over the condition markers. The old implementation used a
+# tempered-dot regex (quadratic) inside a "re-substitute until stable" loop — on a crafted body
+# that was superlinear and, because Python's re holds the GIL, it froze the whole event loop
+# (and so every tenant) for seconds, which no thread offload or wall-clock timeout could
+# interrupt. This scanner is O(n): each marker is visited once, the lookahead is a plain [^}]
+# class (no backtracking), and there is no outer loop. In-house, no template engine.
+_COND_TOKEN_RE = re.compile(r"\{#(if|unless)\s+([^}]+?)\}|\{#else\}|\{/(?:if|unless)\}", re.S)
 _EMPTYISH = {"", "—", "-", "0", "0.00", "none", "false", "n/a", "no"}
-_COND_MAX_PASSES = 100   # B-08: max {#if}/{#unless} nesting levels peeled in one render
+_COND_MAX_DEPTH = 100   # B-08: deepest {#if}/{#unless} nesting one render will resolve
 
 
 def _truthy(doc: dict, name: str) -> bool:
@@ -288,24 +291,48 @@ def _truthy(doc: dict, name: str) -> bool:
 
 
 def _conditionals(body: str, doc: dict) -> str:
-    def one(m):
-        kind, name, inner = m.group(1), m.group(2), m.group(3)
-        yes, _, no = inner.partition("{#else}")
-        if not _:
-            yes, no = inner, ""
-        t = _truthy(doc, name)
-        if kind == "unless":
-            t = not t
-        return yes if t else no
-    prev = None
-    # B-08: peel one nesting level per pass. Real templates nest a handful of levels; cap the
-    # passes so a crafted body (e.g. thousands of {#if}s) can't spin here indefinitely. Any
-    # markers left after the cap render literally — safe, never an infinite loop.
-    for _ in range(_COND_MAX_PASSES):
-        if prev == body:
-            break
-        prev, body = body, _COND_RE.sub(one, body)
-    return body
+    """Resolve {#if Var}…{#else}…{/if} and {#unless Var}…{/unless} in one linear pass.
+
+    Text is emitted only while every enclosing block is on its live branch. Nesting is tracked
+    on a stack regardless of whether we are emitting, so {/if} always restores the right outer
+    state. A stray {#else}/{/if} (no open block) and a stray {#else} are passed through as
+    literal text, matching the old "leave it untouched" behaviour for malformed templates."""
+    if "{#" not in body:
+        return body
+    out: list[str] = []
+    stack: list[tuple[bool, bool]] = []   # (outer_emit, cond) per open block
+    emit = True
+    pos = 0
+    for m in _COND_TOKEN_RE.finditer(body):
+        if emit and m.start() > pos:
+            out.append(body[pos:m.start()])
+        pos = m.end()
+        tok = m.group(0)
+        if m.group(1):                     # {#if Var} / {#unless Var}
+            if len(stack) >= _COND_MAX_DEPTH:
+                raise DocumentTooBig()     # absurdly deep nesting — refuse rather than recurse
+            cond = _truthy(doc, m.group(2))
+            if m.group(1) == "unless":
+                cond = not cond
+            stack.append((emit, cond))
+            emit = emit and cond
+        elif tok == "{#else}":
+            if not stack:                  # stray else → literal
+                if emit:
+                    out.append(tok)
+                continue
+            outer, cond = stack[-1]
+            emit = outer and not cond
+        else:                              # {/if} / {/unless}
+            if not stack:                  # stray close → literal
+                if emit:
+                    out.append(tok)
+                continue
+            outer, _ = stack.pop()
+            emit = outer
+    if emit and pos < len(body):
+        out.append(body[pos:])
+    return "".join(out)
 
 
 # ── Default templates (Orderry-exact) ────────────────────────────────────────
