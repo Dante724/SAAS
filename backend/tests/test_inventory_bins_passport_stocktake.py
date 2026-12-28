@@ -302,7 +302,7 @@ async def test_putaway_a_bulk_posting_into_a_scanned_bin(client):
     H2 = await _register(client, "Other")
     loc2 = await _loc(client, H2)
     r = await client.post("/api/inventory/postings/commit", json={"location_id": loc2, "bin_id": a["id"], "rows": [
-        {"new_name": "X", "qty": 1}]}, headers=H2)
+        {"new_name": "X", "qty": 1, "purchase_price": 1}]}, headers=H2)
     assert r.status_code == 404
 
 
