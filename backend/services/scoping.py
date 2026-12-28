@@ -245,6 +245,25 @@ class AccessScope:
 UNRESTRICTED = AccessScope(employee_id=None, locations=None)
 
 
+def scope_limited(scope: AccessScope) -> bool:
+    """B-06: a role that may see only its own work orders or its own contacts. Order-based reports
+    and dashboards are narrowed to that person's own jobs; but shop-wide money / customer roll-ups
+    (the owner analytics, build-your-own insights, whole-shop profit) have no per-person version, so
+    a scope-limited role is refused them."""
+    return bool(scope) and (scope.own_orders or scope.own_contacts)
+
+
+SHOPWIDE_SCOPE_REFUSED = ("This covers the whole shop's money and customers. Your role only sees "
+                          "its own work, so it can't open it. Ask the owner for broader access.")
+
+
+async def assert_not_scope_limited(db, current) -> None:
+    """403 when a role limited to its own work asks for a whole-shop money/customer aggregate (B-06)."""
+    if scope_limited(await scope_for(db, current)):
+        from fastapi import HTTPException
+        raise HTTPException(403, SHOPWIDE_SCOPE_REFUSED)
+
+
 def scope_of_role(role: Optional[Role], employee_id: Optional[str]) -> AccessScope:
     """The scope a role gives (no role = no record limits, as scope_orders always read it)."""
     if not role:
