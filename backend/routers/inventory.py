@@ -11,6 +11,7 @@ from sqlalchemy.orm import defer, selectinload
 from backend.core import paging as _paging
 from backend.db.database import get_db
 from backend.models import Employee, Part, SerializedItem, StockLevel, StockMovement
+from backend.services import bin_picks
 from backend.services import product_codes, stock_posting, stock_rows
 from backend.services.currency import group_amount
 from backend.services.serial_intake import SerialStr
@@ -62,6 +63,8 @@ class StockAdjust(BaseModel):
     unit_cost: Optional[float] = Field(None, ge=0)
     # QA F2: a serialized product's stock only rises with one serial / IMEI per unit coming in
     serials: Optional[list[SerialStr]] = Field(None, max_length=500)
+    bin_id: Optional[str] = None      # the bin it goes into, or comes out of
+    bins: Optional[list[bin_picks.BinPick]] = Field(None, max_length=200)   # stock out of several bins
 
 
 # A stock quantity above this is almost certainly a barcode/serial typed into the
@@ -334,7 +337,7 @@ async def adjust_stock(
             db, org_id=current.org_id, part=part, location_id=data.location_id, qty=data.qty,
             unit_cost=float(cost), created_by_id=current.id, ref_type=data.movement_type,
             movement_type=data.movement_type, warehouse_id=_w.id if _w else None,
-            cost_known=data.unit_cost is not None, serials=serials or None)
+            cost_known=data.unit_cost is not None, serials=serials or None, bin_id=data.bin_id)
         warnings = serial_intake.take_warnings(db)
         await db.commit()
         return {"ok": True, "qty_available": (await stock_rows.totals(db, part_id, data.location_id))[0],
@@ -358,7 +361,8 @@ async def adjust_stock(
             out = await stock_writeoff.write_off(
                 db, part=part, location_id=data.location_id, qty=abs(data.qty), created_by_id=current.id,
                 movement_type=data.movement_type, ref_type=data.movement_type,
-                warehouse_id=_w.id if _w else None)
+                warehouse_id=_w.id if _w else None,
+                picks=bin_picks.merged(data.bins, data.bin_id, abs(data.qty)))
         await db.commit()
         return {"ok": True, "qty_available": out["qty_available"]}
 
@@ -1160,7 +1164,7 @@ async def part_stock(
                      "available": avail, "reserved": sl.qty_reserved or 0,
                      "value": q2(avail * unit_cost)})   # 144jv: Amount column (Orderry parity)
     total = sum(r["available"] for r in rows)
-    out = {"total_available": total,
+    out = {"total_available": total, "serialized": bool(part.serialized),
            "total_reserved": sum(r["reserved"] for r in rows),
            "total_value": q2(sum(r["value"] for r in rows)),
            "unit_cost": q2(unit_cost), "items": rows}

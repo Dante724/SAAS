@@ -3,6 +3,9 @@ import Drawer from "../../components/Drawer";
 import Button from "../../components/Button";
 import TeklySelect from "../../components/TeklySelect";
 import UnitSerials from "../../components/UnitSerials";
+import { LineBins, binsProblem, type PickedLine } from "../../components/BinPicker";
+import { useBinsEnabled } from "../../hooks/useBins";
+import type { BinPick } from "../../lib/stockBins";
 import { M } from "../../components/Shell";
 import { api, idempotencyKey } from "../../api/client";
 import { useMe } from "../../context/Me";
@@ -12,13 +15,13 @@ import type { Product } from "./types";
 // supplier, who either credits our balance with them or refunds cash into one of our accounts.
 // Customer returns are not this: they are made on the sale (Sales) and put stock back.
 type Opt = { id: string; name: string };
-type Line = { part_id: string; qty: number; serials: string[] };
+type Line = { part_id: string; qty: number; serials: string[]; bins?: PickedLine };
 export type Settlement = "balance" | "cash";
 
 /** The request body: reason and note become the document's note; a serialized product's line is
  *  one line per unit, naming its id (the API takes one unit per line). */
 export function supplierReturnBody(f: { supplier_id: string; warehouse_id: string; settlement: Settlement; account_id: string; reason: string; note: string },
-  lines: { part_id: string; qty: number; serialized_item_id?: string }[]) {
+  lines: { part_id: string; qty: number; serialized_item_id?: string; bins?: BinPick[] }[]) {
   const note = [f.reason.trim(), f.note.trim()].filter(Boolean).join(". ") || null;
   return {
     supplier_id: f.supplier_id, warehouse_id: f.warehouse_id, settlement: f.settlement,
@@ -55,6 +58,9 @@ export default function SupplierReturnModal({ products, preselected, onClose, on
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const isSerialized = (pid: string) => !!products.find((p) => p.id === pid)?.serialized;
+  const nameOf = (pid: string) => products.find((p) => p.id === pid)?.name || "this product";
+  const fromLocation = warehouses.find((w) => w.id === f.warehouse_id)?.location_id;
+  const binsOn = useBinsEnabled() && !!fromLocation;
   const setLine = (i: number, patch: Partial<Line>) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...patch } : l)));
   const why = !f.supplier_id ? "Choose the supplier it goes back to." : !f.warehouse_id ? "Choose the warehouse it leaves from."
     : f.settlement === "cash" && !f.account_id ? "Choose the account the refund goes into." : "";
@@ -63,11 +69,13 @@ export default function SupplierReturnModal({ products, preselected, onClose, on
     if (why) { setErr(why); return; }
     const used = lines.filter((l) => l.part_id && l.qty > 0);
     if (!used.length) { setErr("Add at least one product line."); return; }
+    const wrong = binsOn && binsProblem(used.filter((l) => !isSerialized(l.part_id)).map((l) => ({ name: nameOf(l.part_id), bins: l.bins })));
+    if (wrong) { setErr(wrong); return; }
     setBusy(true); setErr(null);
     try {
-      const out: { part_id: string; qty: number; serialized_item_id?: string }[] = [];
+      const out: { part_id: string; qty: number; serialized_item_id?: string; bins?: BinPick[] }[] = [];
       for (const l of used) {
-        if (!isSerialized(l.part_id)) { out.push({ part_id: l.part_id, qty: l.qty }); continue; }
+        if (!isSerialized(l.part_id)) { out.push({ part_id: l.part_id, qty: l.qty, ...(binsOn && l.bins ? { bins: l.bins.picks } : {}) }); continue; }
         if (l.serials.length !== Math.floor(l.qty)) { setErr("Scan the IMEI / serial of each unit going back."); setBusy(false); return; }
         // the API takes one unit per line, by its id; the unit must be in stock in this warehouse
         const r = await api.get<{ items: { id: string; serial_number: string; status: string }[] }>(`/serials?part_id=${encodeURIComponent(l.part_id)}&status=in_stock`);
@@ -137,7 +145,7 @@ export default function SupplierReturnModal({ products, preselected, onClose, on
           {lines.map((l, i) => (
             <div key={i}>
               <div className="flex items-center gap-2">
-                <TeklySelect aria-label={`Product ${i + 1}`} value={l.part_id} onChange={(e) => setLine(i, { part_id: e.target.value, serials: [] })} className="flex-1 glass-input rounded-xl px-3 py-2 text-xs">
+                <TeklySelect aria-label={`Product ${i + 1}`} value={l.part_id} onChange={(e) => setLine(i, { part_id: e.target.value, serials: [], bins: undefined })} className="flex-1 min-w-0 glass-input rounded-xl px-3 py-2 text-xs">
                   <option value="">Select product…</option>
                   {products.map((p) => <option key={p.id} value={p.id}>{p.name}{p.sku ? ` (${p.sku})` : ""}</option>)}
                 </TeklySelect>
@@ -145,8 +153,12 @@ export default function SupplierReturnModal({ products, preselected, onClose, on
                 <button type="button" aria-label="Remove line" onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))} className="w-8 h-8 rounded-lg hover:bg-rose-50 text-ink-tertiary hover:text-rose-600 flex items-center justify-center"><M n="delete" c="text-sm" /></button>
               </div>
               {l.part_id && isSerialized(l.part_id) && (
-                <UnitSerials partId={l.part_id} need={Math.max(0, Math.floor(l.qty))} value={l.serials} status="in_stock"
-                  label={products.find((p) => p.id === l.part_id)?.name || "this product"} onChange={(v) => setLine(i, { serials: v })} />
+                <UnitSerials partId={l.part_id} need={Math.max(0, Math.floor(l.qty))} value={l.serials} status="in_stock" showBins={binsOn}
+                  label={nameOf(l.part_id)} onChange={(v) => setLine(i, { serials: v })} />
+              )}
+              {binsOn && l.part_id && !isSerialized(l.part_id) && (
+                <LineBins partId={l.part_id} locationId={fromLocation!} warehouseId={f.warehouse_id} qty={l.qty} value={l.bins} label={nameOf(l.part_id)}
+                  onPicked={(bins) => setLine(i, { bins })} onQty={(qty) => setLine(i, { qty })} />
               )}
             </div>
           ))}

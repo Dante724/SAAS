@@ -14,6 +14,8 @@ import SerialEntry from "../../components/SerialEntry";
 import PasteImport, { ImportedLine } from "./PasteImport";
 import { useMe } from "../../context/Me";
 import BinScanField, { ScannedBin } from "../../components/BinScanField";
+import { BinSelect } from "../../components/BinPicker";
+import { useBinsEnabled, useLocationBins } from "../../hooks/useBins";
 import { Badge, type BadgeTone } from "../../components/Card";
 import { theadRowClass } from "../../components/Table";
 import { fileForUpload } from "../../lib/media";
@@ -168,6 +170,9 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
 
   const [shipFreight, setShipFreight] = useState("");
   const [recvBin, setRecvBin] = useState<ScannedBin | null>(null);   // ii144c: put this delivery away into a bin
+  const [lineBin, setLineBin] = useState<Record<string, string>>({});   // a line going into a bin of its own
+  const binsOn = useBinsEnabled();
+  const bins = useLocationBins((po as any)?.location_id, binsOn && canReceive);
   async function receive(all = false) {
     if (!po) return;
     const remainOf = (l: Line) => Math.max((l.qty_ordered || 0) - (l.qty_received || 0), 0);
@@ -180,7 +185,8 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
       .map((l) => l.serialized
         ? { po_line_id: l.id, qty: (serials[l.id] || []).length, serials: serials[l.id] || [] }
         : { po_line_id: l.id, qty: all ? remainOf(l) : (recv[l.id] || 0) })
-      .filter((l) => l.qty > 0);
+      .filter((l) => l.qty > 0)
+      .map((l) => (lineBin[l.po_line_id] ? { ...l, bin_id: lineBin[l.po_line_id] } : l));
     if (source.length === 0) { flash("Nothing to receive. Set a quantity first."); return; }
     setBusy(true);
     try {
@@ -476,9 +482,9 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
                   placeholder="Scan or type a barcode / SKU to add 1 to receive" className="glass-input rounded-xl px-3 py-2 text-xs flex-1 font-mono" />
               </div>
             )}
-            {canReceive && (
+            {canReceive && binsOn && (
               <div className="rounded-xl border border-slate-200 px-3 py-2">
-                <div className="text-xs font-semibold text-ink-tertiary mb-1">Put away into a bin (optional — otherwise the location's default bin)</div>
+                <div className="text-xs font-semibold text-ink-tertiary mb-1">Put away into a bin (optional, otherwise the location's default bin)</div>
                 <BinScanField label="Into" current={recvBin} locationId={(po as any)?.location_id} onBin={setRecvBin} onClear={() => setRecvBin(null)} />
               </div>
             )}
@@ -497,7 +503,14 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
                     const scanRow = canReceive && l.serialized && remain > 0;
                     return (<Fragment key={l.id}>
                       <tr className={scanRow ? "border-b-0" : undefined}>
-                        <td className="py-2.5 px-3 font-semibold text-ink-primary">{l.part || l.part_id}{l.serialized && <span className="ml-1.5 text-xs font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-ink-secondary">Serial-tracked</span>}</td>
+                        <td className="py-2.5 px-3 font-semibold text-ink-primary">{l.part || l.part_id}{l.serialized && <span className="ml-1.5 text-xs font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-ink-secondary">Serial-tracked</span>}
+                          {canReceive && remain > 0 && bins.length > 0 && (
+                            <div className="mt-1.5 flex items-center gap-2 font-normal max-sm:flex-col max-sm:items-stretch max-sm:gap-1">
+                              <label htmlFor={`po-bin-${l.id}`} className="shrink-0 text-ink-secondary">Into bin</label>
+                              <div className="min-w-[96px] max-w-[190px] flex-1"><BinSelect id={`po-bin-${l.id}`} aria-label={`Bin for ${l.part || "this line"}`} bins={bins} value={lineBin[l.id] || ""}
+                                onChange={(v) => setLineBin((m) => ({ ...m, [l.id]: v }))} auto={recvBin ? `${recvBin.name} (as above)` : undefined} /></div>
+                            </div>
+                          )}</td>
                         <td className="py-2.5 px-3 text-right tabular-nums">{l.qty_ordered}</td>
                         <td className="py-2.5 px-3 text-right tabular-nums">{l.qty_received || 0}{remain > 0 && (l.qty_received || 0) > 0 ? <span className="text-xs text-amber-600"> · {remain} left</span> : null}</td>
                         <td className="py-2.5 px-3 text-right tabular-nums">{money(l.unit_cost)}</td>

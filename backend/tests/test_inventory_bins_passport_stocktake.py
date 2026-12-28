@@ -870,7 +870,7 @@ async def test_deleting_a_job_line_gives_each_bin_back_what_it_gave(client):
     await _receive(client, H, loc, p["id"], 2, bin_id=a["id"])
     await _receive(client, H, loc, p["id"], 1, bin_id=b["id"])
     oid = await _order(client, H, loc)
-    r = await _add_product_line(client, H, oid, p["id"], qty=3, bin_id=a["id"])
+    r = await _add_product_line(client, H, oid, p["id"], qty=3, bins=[{"bin_id": a["id"], "qty": 2}, {"bin_id": b["id"], "qty": 1}])
     assert r.status_code == 201, r.text
     assert _by_bin(await _stock(client, H, p["id"])) == {"A1": 0, "B1": 0}
     assert (await client.delete(f"/api/orders/{oid}/lines/{r.json()['line_id']}", headers=H)).status_code == 200

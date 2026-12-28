@@ -8,6 +8,7 @@ import { api, openAuthedDoc } from "../../api/client";
 import { alertDialog, confirmDialog } from "../../lib/dialog";
 import { countRows } from "./countSheet";
 import type { Product } from "./types";
+import { useBinsEnabled } from "../../hooks/useBins";
 import { buttonClass } from "../../components/Button";
 import Drawer from "../../components/Drawer";
 import { Badge } from "../../components/Card";
@@ -27,6 +28,7 @@ export default function StocktakeDrawer({ id, onClose, onDone }:
   { id?: string; products?: Product[]; onClose: () => void; onDone: () => void }) {
   const [stId, setStId] = useState<string | undefined>(id);
   const [sheet, setSheet] = useState<Sheet | null>(null);
+  const binsOn = useBinsEnabled();
   const [reveal, setReveal] = useState(false);
   const [locations, setLocations] = useState<Opt[]>([]);
   const [bins, setBins] = useState<(Opt & { location_id: string })[]>([]);
@@ -130,7 +132,7 @@ export default function StocktakeDrawer({ id, onClose, onDone }:
   const counted = (lines || []).filter((l) => l.counted_qty != null);
   const toAdjust = counted.filter((l) => (l.variance || 0) !== 0).length;
   const notCounted = (lines || []).length - counted.length;
-  const showBin = !!sheet && (sheet.by_bin || (lines || []).some((l) => l.bin));
+  const showBin = binsOn && !!sheet && (sheet.by_bin || (lines || []).some((l) => l.bin));
   const locBins = bins.filter((b) => b.location_id === form.location_id);
   const choice = (on: boolean) => `flex-1 rounded-lg border px-3 py-2 text-xs font-semibold text-left ${on ? "border-primary bg-primary/5 text-primary" : "border-slate-200 text-ink-secondary"}`;
   const fld = "w-full bg-white border border-slate-200 rounded-lg text-sm px-3 py-2";
@@ -160,7 +162,7 @@ export default function StocktakeDrawer({ id, onClose, onDone }:
               <div><label className={lbl}>What to count</label>
                 <div className="flex gap-2">
                   <button onClick={() => setForm({ ...form, scope: "all" })} className={choice(form.scope === "all")}>Whole location<span className="block font-normal text-ink-tertiary mt-0.5">Every product here.</span></button>
-                  <button onClick={() => setForm({ ...form, scope: "bin" })} className={choice(form.scope === "bin")}>One bin<span className="block font-normal text-ink-tertiary mt-0.5">Only what's in that bin.</span></button>
+                  {binsOn && <button onClick={() => setForm({ ...form, scope: "bin" })} className={choice(form.scope === "bin")}>One bin<span className="block font-normal text-ink-tertiary mt-0.5">Only what's in that bin.</span></button>}
                   <button onClick={() => setForm({ ...form, scope: "category" })} className={choice(form.scope === "category")}>One category<span className="block font-normal text-ink-tertiary mt-0.5">e.g. just screens.</span></button>
                 </div></div>
               {form.scope === "bin" && (
@@ -179,7 +181,7 @@ export default function StocktakeDrawer({ id, onClose, onDone }:
                   <button onClick={() => setForm({ ...form, kind: "partial" })} className={choice(form.kind === "partial")}>Partial count<span className="block font-normal text-ink-tertiary mt-0.5">Starts empty — only what you scan or import.</span></button>
                 </div></div>
               <div className="space-y-2">
-                {form.scope !== "bin" && <label className="flex items-start gap-2 text-xs text-ink-secondary"><input type="checkbox" className="mt-0.5" checked={form.by_bin} onChange={(e) => setForm({ ...form, by_bin: e.target.checked })} /><span><b className="text-ink-primary">Bin by bin</b> — a line for each bin a product is in; scan a bin label, then what's in it.</span></label>}
+                {binsOn && form.scope !== "bin" && <label className="flex items-start gap-2 text-xs text-ink-secondary"><input type="checkbox" className="mt-0.5" checked={form.by_bin} onChange={(e) => setForm({ ...form, by_bin: e.target.checked })} /><span><b className="text-ink-primary">Bin by bin</b> — a line for each bin a product is in; scan a bin label, then what's in it.</span></label>}
                 <label className="flex items-start gap-2 text-xs text-ink-secondary"><input type="checkbox" className="mt-0.5" checked={form.blind} onChange={(e) => setForm({ ...form, blind: e.target.checked })} /><span><b className="text-ink-primary">Blind count</b> — the counter doesn't see how many there should be. Every scan adds one.</span></label>
               </div>
               <div><label className={lbl}>Note (optional)</label><input value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} placeholder="e.g. Back room, month end" aria-label="Note" className={fld} /></div>
@@ -189,7 +191,7 @@ export default function StocktakeDrawer({ id, onClose, onDone }:
               {!posted && (
                 <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 space-y-2">
                   <div className="flex items-center justify-between">
-                    <label className="block text-xs font-semibold text-ink-tertiary">Scan or type a code — a bin label, a barcode, SKU, MPN or serial</label>
+                    <label className="block text-xs font-semibold text-ink-tertiary">Scan or type a {binsOn ? "bin label, " : ""}barcode, SKU, MPN or serial</label>
                     {curBin && <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-blue-50 border border-blue-100 text-primary text-xs font-semibold"><M n="warehouse" c="text-sm" />In bin {curBin.name}
                       {!sheet?.bin_id && <button aria-label="Stop counting in this bin" onClick={() => setCurBin(null)} className="ml-0.5"><M n="close" c="text-sm" /></button>}</span>}
                   </div>

@@ -22,6 +22,7 @@ from backend.models import (
     Stocktake,
     StocktakeLine,
 )
+from backend.services import bin_picks
 from backend.services.auth import assert_perm, get_current_employee, require_perm
 from backend.services import product_codes, stock_rows
 from backend.services.currency import group_amount
@@ -56,6 +57,7 @@ class SaleLineIn(BaseModel):
     unit_price: float = 0
     discount: float = 0  # pct
     serials: Optional[list[str]] = Field(None, max_length=500)   # ii144c: which units are sold
+    bins: Optional[list[bin_picks.BinPick]] = Field(None, max_length=200)   # the bins the till showed; exactly these
 
     # Security phase 3: negative qty passed both stock guards and ADDED stock; negative prices
     # zeroed sales; >100% discounts made totals negative.
@@ -480,10 +482,11 @@ async def lookup_code(
         stock = {pid: float(qty or 0) for pid, qty in (await db.execute(q.group_by(StockLevel.part_id))).all()}
     from backend.routers.catalog_products import _thumbnails
     thumbs = await _thumbnails(db, [p.id for p in parts]) if parts else {}
+    held = await bin_picks.bins_of(db, [p.id for p in parts], loc_id)
     return {"code": code, "items": [{
         "id": p.id, "name": p.name, "sku": p.sku, "barcode": p.barcode, "code": p.code,
         "mpn": getattr(p, "mpn", None), "sell_price": p.sell_price or 0,
-        "qty_available": stock.get(p.id, 0.0),
+        "qty_available": stock.get(p.id, 0.0), "bins": held.get(p.id, []),
         # the small list thumbnail, not the full photo: a till lookup stays light
         "image_data": thumbs.get(p.id), "has_image": p.id in thumbs, "matched_on": matched.get(p.id),
         # QA F2: a serialized product needs its unit's serial at the till; a scanned IMEI already says which
@@ -746,7 +749,11 @@ async def _create_sale(data: SaleIn, db: AsyncSession, current: Employee):
                 for b_id, n in per_bin.items():
                     taken += await stock_rows.draw(db, li.ref_id, loc_id, n, bin_id=b_id)
                 rest = li.qty - len(units)
-                if rest > 1e-9:
+                picks = None if units else bin_picks.merged(li.bins, None, li.qty)
+                if picks:
+                    bin_picks.check_total(picks, li.qty, part.name)
+                    taken += await bin_picks.draw(db, current.org_id, part, loc_id, picks)
+                elif rest > 1e-9:
                     taken += await stock_rows.draw(db, li.ref_id, loc_id, rest)
             except stock_rows.NotEnoughStock:
                 raise HTTPException(409, "Stock changed during the sale — please retry")
@@ -861,8 +868,13 @@ async def get_sale(
     sale = await _load_sale(db, current, sale_id)
     lines = (await db.execute(select(SaleLine).where(SaleLine.sale_id == sale.id))).scalars().all()
     out = await _line_serials(db, current.org_id, lines, still_sold=True)
+    from backend.models import StorageBin
+    sold_bins = {b for ln in lines for b, _q in (ln.stock_draws or {}).get("bins") or [] if b}
+    bin_names = dict((await db.execute(select(StorageBin.id, StorageBin.name).where(
+        StorageBin.id.in_(sold_bins), StorageBin.org_id == current.org_id,
+        StorageBin.active == True))).all()) if sold_bins else {}  # noqa: E712
     return {
-        "id": sale.id, "sale_number": sale.sale_number, "client_id": sale.client_id, "total": sale.total,
+        "id": sale.id, "location_id": sale.location_id, "sale_number": sale.sale_number, "client_id": sale.client_id, "total": sale.total,
         "discount": sale.discount, "paid": sale.paid, "account_id": sale.account_id,
         "marketing": {"source": sale.source or None, "campaign": sale.campaign, "medium": sale.medium},   # P3-06
         "voided_at": sale.voided_at.isoformat() if sale.voided_at else None,
@@ -874,7 +886,10 @@ async def get_sale(
                    "returnable": q4(max((ln.qty or 0) - _returned(ln), 0)),
                    # QA F2: the serials / IMEIs of this line's units not yet back, so the return
                    # screen can ask which ones are coming back.
-                   "serials_out": out.get(ln.id, [])} for ln in lines],
+                   "serials_out": out.get(ln.id, []),
+                   # where these units came from, so the return screen can say where they go back
+                   "sold_from": [bin_names[b] for b, _q in (ln.stock_draws or {}).get("bins") or []
+                                 if b in bin_names]} for ln in lines],
     }
 
 
@@ -896,16 +911,21 @@ async def _assert_sale_location(db, current, sale: Sale) -> None:
 
 
 async def shelve_returned(db, org_id: str, sale, ln, draws: dict, qty: float, units: list, *,
-                          return_id: str, actor_id: str) -> list:
+                          return_id: str, actor_id: str, to_bin: Optional[str] = None) -> list:
     """Goods of a sale line coming back: each into the bin it was sold from while that is in use (a
     unit into its own, else the last bin drawn first), else the location's default bin, else unbinned,
-    with one `return` movement per bin. `draws["bins"]` keeps what is still out. Returns [(bin, qty)]."""
+    with one `return` movement per bin. `to_bin` is the bin the person chose instead. `draws["bins"]`
+    keeps what is still out. Returns [(bin, qty)]."""
     held: dict = {}
     for b, q in draws.get("bins") or []:
         held[b] = held.get(b, 0.0) + float(q)
     parts, rest = stock_rows.pick_back(held, qty, first=[u.bin_id for u in units])
     draws["bins"] = [[b, q] for b, q in held.items() if q > 1e-9]
-    landed = await stock_rows.landing(db, org_id, sale.location_id, [*parts, (None, rest)], loose_to_default=True)
+    if to_bin:
+        await stock_rows.check_bin(db, org_id, sale.location_id, to_bin)
+        landed = [(to_bin, float(qty))]
+    else:
+        landed = await stock_rows.landing(db, org_id, sale.location_id, [*parts, (None, rest)], loose_to_default=True)
     for b, q in landed:
         await stock_rows.add(db, ln.ref_id, sale.location_id, q, bin_id=b)
         db.add(StockMovement(part_id=ln.ref_id, location_id=sale.location_id, bin_id=b, movement_type="return",
@@ -1012,6 +1032,7 @@ class SaleReturnLineIn(BaseModel):
     line_id: str
     qty: Qty = Field(gt=0)
     serials: Optional[list[str]] = Field(None, max_length=500)   # QA F2: which sold units came back
+    bin_id: Optional[str] = None      # the bin it goes back into; None = the bin it was sold from
 
 
 class SaleRefundPartIn(BaseModel):
@@ -1179,7 +1200,7 @@ async def _return_sale_items(sale_id: str, data: SaleReturnIn, db: AsyncSession,
             # QA F2 / fix D: the units go back in stock with a passport line, and into the cost layers
             # they were sold from, so the layers keep holding exactly what is on hand.
             landed = await shelve_returned(db, current.org_id, sale, ln, draws, r.qty, units,
-                                           return_id=ret.id, actor_id=current.id)
+                                           return_id=ret.id, actor_id=current.id, to_bin=r.bin_id)
             await _unsell_serials(db, current.org_id, list(back_ids), landed, ref_type="client_return", ref_id=ret.id,
                                   label=f"Returned from sale {sale.sale_number or ''}".strip(),
                                   actor_id=current.id)

@@ -1,0 +1,57 @@
+// The shared bin picker: one bin is shown, several get a box each, a short bin says so.
+import { describe, expect, it, vi } from "vitest";
+import { useState } from "react";
+import { fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+
+vi.mock("./Shell", () => ({ M: () => null }));
+import BinPicker, { BinSelect } from "./BinPicker";
+import { fitPicks, pickedQty, type BinPick, type HeldBin } from "../lib/stockBins";
+
+const S1 = { bin_id: "s1", bin: "Shelf 1", available: 5 }, S2 = { bin_id: "s2", bin: "Shelf 2", available: 2 };
+let last: BinPick[] = [];
+function Host({ held, start = 1, folded }: { held: HeldBin[]; start?: number; folded?: boolean }) {
+  const [picks, setPicks] = useState(() => fitPicks(undefined, held, start));
+  const [qty, setQty] = useState(start);
+  return <BinPicker held={held} picks={picks} qty={qty} label="Screen" folded={folded}
+    onChange={(p) => { last = p; setPicks(p); setQty(pickedQty(p)); }} />;
+}
+
+describe("BinPicker", () => {
+  it("one bin: names it, with nothing to fill in", () => {
+    render(<Host held={[S1]} />);
+    expect(screen.getByText("Shelf 1")).toBeInTheDocument();
+    expect(screen.queryByRole("spinbutton")).toBeNull();
+  });
+  it("several bins: a box each, prefilled, and the total follows", () => {
+    render(<Host held={[S1, S2]} start={2} />);
+    expect(screen.getByLabelText("Screen from Shelf 1")).toHaveValue(2);
+    fireEvent.change(screen.getByLabelText("Screen from Shelf 2"), { target: { value: "1" } });
+    expect(last).toEqual([{ bin_id: "s1", qty: 2 }, { bin_id: "s2", qty: 1 }]);
+    expect(screen.getByRole("group", { name: "Bins for Screen" })).toHaveTextContent("Taking 3 of 7");
+  });
+  it("Add all takes everything", async () => {
+    render(<Host held={[S1, S2]} />);
+    await userEvent.click(screen.getByRole("button", { name: "Add all" }));
+    expect(last).toEqual([{ bin_id: "s1", qty: 5 }, { bin_id: "s2", qty: 2 }]);
+  });
+  it("too many from a bin says how many are there", () => {
+    render(<Host held={[S1, S2]} />);
+    fireEvent.change(screen.getByLabelText("Screen from Shelf 2"), { target: { value: "3" } });
+    expect(screen.getByRole("alert")).toHaveTextContent("Only 2 in Shelf 2, not 3.");
+  });
+  it("folded: shows the bin and opens on Change", async () => {
+    render(<Host held={[S1, S2]} folded />);
+    expect(screen.queryByRole("spinbutton")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Change" }));
+    expect(screen.getAllByRole("spinbutton")).toHaveLength(2);
+  });
+});
+
+it("BinSelect starts on the default bin, or on what the caller says happens by itself", () => {
+  const bins = [{ id: "s1", name: "Shelf 1", is_default: true }, { id: "s2", name: "Shelf 2" }];
+  const { rerender } = render(<BinSelect bins={bins} value="" onChange={() => {}} aria-label="Bin" />);
+  expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Shelf 1 (default)", "Shelf 2"]);
+  rerender(<BinSelect bins={bins} value="" onChange={() => {}} aria-label="Bin" auto="Shelf 2 (sold from here)" />);
+  expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Shelf 2 (sold from here)", "Shelf 1", "Shelf 2"]);
+});

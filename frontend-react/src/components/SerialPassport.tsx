@@ -4,6 +4,7 @@ import DateField from "./DateField";
 import Drawer from "./Drawer";
 import { api } from "../api/client";
 import { useMe } from "../context/Me";
+import { useBinsEnabled } from "../hooks/useBins";
 import { money } from "../pages/inventory/types";
 
 type Passport = {
@@ -27,6 +28,7 @@ const day = (s?: string | null) => (s ? new Date(s).toLocaleDateString() : "—"
 /** ii144c — the unit passport: one serialized unit's cost, supplier, warranty, where it is and its history. */
 export default function SerialPassport({ unitId, onClose }: { unitId: string; onClose: () => void }) {
   const { can } = useMe();
+  const binsOn = useBinsEnabled();
   const [p, setP] = useState<Passport | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [editW, setEditW] = useState<string | null>(null);
@@ -36,7 +38,7 @@ export default function SerialPassport({ unitId, onClose }: { unitId: string; on
     try { await api.patch(`/serials/${unitId}`, { supplier_warranty_until: editW || null }); setEditW(null); load(); }
     catch (e: any) { setErr(e?.message || "Couldn't save the date"); }
   }
-  const where = p ? [p.where.location, p.where.warehouse && p.where.warehouse !== p.where.location ? p.where.warehouse : null, p.where.bin ? `bin ${p.where.bin}` : null].filter(Boolean).join(" · ") : "";
+  const where = p ? [p.where.location, p.where.warehouse && p.where.warehouse !== p.where.location ? p.where.warehouse : null, binsOn && p.where.bin ? `bin ${p.where.bin}` : null].filter(Boolean).join(" · ") : "";
   const row = "flex items-start justify-between gap-3 py-2";
   return (
     <Drawer title={<span className="font-mono">{p?.serial_number || "…"}</span>} sub="Unit passport" label="Unit passport" onClose={onClose} size="sm" z={60}>
@@ -69,7 +71,7 @@ export default function SerialPassport({ unitId, onClose }: { unitId: string; on
                   <li key={i} className="ml-4">
                     <span className="absolute -left-[9px] w-[18px] h-[18px] rounded-full bg-white border border-slate-200 grid place-items-center"><M n={KIND[h.kind]?.icon || "circle"} c="text-xs text-primary" /></span>
                     <div className="font-semibold text-ink-primary">{KIND[h.kind]?.label || h.kind}{h.ref_label ? ` · ${h.ref_label}` : ""}</div>
-                    <div className="text-ink-tertiary">{[day(h.at), h.label, h.bin ? `bin ${h.bin}` : null, h.by].filter(Boolean).join(" · ")}</div>
+                    <div className="text-ink-tertiary">{[day(h.at), h.label, binsOn && h.bin ? `bin ${h.bin}` : null, h.by].filter(Boolean).join(" · ")}</div>
                   </li>
                 ))}
               </ol>

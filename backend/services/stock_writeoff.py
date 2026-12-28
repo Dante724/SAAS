@@ -64,8 +64,9 @@ async def write_off(db, *, part: Part, location_id: str, qty: float, created_by_
                     movement_type: str = "writeoff", ref_type: Optional[str] = "writeoff",
                     ref_id: Optional[str] = None, warehouse_id: Optional[str] = None,
                     bin_id: Optional[str] = None, batch_id: Optional[str] = None,
-                    whole_check: bool = True) -> dict:
+                    whole_check: bool = True, picks: Optional[list] = None) -> dict:
     """Write `qty` (> 0) of `part` off at `location_id`. Returns {qty, cost, qty_available}.
+    `picks` are the bins a person chose (services/bin_picks): exactly those, or 409.
     `whole_check=False` lets an archive clear out a fractional count left by older data."""
     qty = float(qty)
     if qty <= _EPS:
@@ -73,7 +74,12 @@ async def write_off(db, *, part: Part, location_id: str, qty: float, created_by_
     if whole_check:
         stock_rows.check_whole(part, qty)
     try:
-        taken = await stock_rows.draw(db, part.id, location_id, qty, bin_id=bin_id)
+        if picks:
+            from backend.services import bin_picks
+            bin_picks.check_total(picks, qty, part.name)
+            taken = await bin_picks.draw(db, part.org_id, part, location_id, picks)
+        else:
+            taken = await stock_rows.draw(db, part.id, location_id, qty, bin_id=bin_id)
     except stock_rows.NotEnoughStock as e:
         raise HTTPException(409, f"Only {e.have:g} of “{part.name}” in stock at this location — "
                                  f"can't write off {qty:g}. If the shelf has more, count it first (Stocktake).")

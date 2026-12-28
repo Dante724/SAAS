@@ -14,7 +14,7 @@ from decimal import Decimal
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -31,6 +31,7 @@ from backend.models import (
     WriteOff,
     WriteOffLine,
 )
+from backend.services import bin_picks
 from backend.services import serial_log
 from backend.services import warehouses as wh
 from backend.services import stock_rows
@@ -64,8 +65,17 @@ class DocLine(BaseModel):
         return v
     serialized_item_id: Optional[str] = None
     bin_id: Optional[str] = None
+    bins: Optional[list[bin_picks.BinPick]] = Field(None, max_length=200)   # the bins chosen, one quantity each
     comment: Optional[str] = None
     comment_public: bool = False
+
+
+def _picks(ln: DocLine, part, unit) -> Optional[list]:
+    """The bins chosen on a line. A serial unit comes out of its own bin, whatever the line says."""
+    picks = None if unit is not None else bin_picks.merged(ln.bins, ln.bin_id, ln.qty)
+    if picks:
+        bin_picks.check_total(picks, ln.qty, part.name)
+    return picks
 
 
 async def _reachable_docs(db: AsyncSession, current, docs: list) -> list:
@@ -93,8 +103,16 @@ async def _stock_rows(db: AsyncSession, part_id: str, warehouse) -> list[StockLe
 
 
 async def _take_stock(db: AsyncSession, part_id: str, warehouse, qty: float, *,
-                      doc: str, bin_id: Optional[str] = None) -> list:
-    """Take the stock off the shelf and its cost layers; returns [(bin, qty), …] actually drawn."""
+                      doc: str, bin_id: Optional[str] = None, picks: Optional[list] = None) -> list:
+    """Take the stock off the shelf and its cost layers; returns [(bin, qty), …] actually drawn.
+    `picks` are the bins a person chose (`bin_picks`): exactly those, or 409. `bin_id` is only where to
+    start (a serial unit's own bin, the bin a corrected line used)."""
+    if picks:
+        part = (await db.execute(select(Part).where(Part.id == part_id))).scalar_one()
+        drawn = await bin_picks.draw(db, warehouse.org_id, part, warehouse.location_id, picks,
+                                     rows=await _stock_rows(db, part_id, warehouse))
+        await _deplete_batches_fefo(db, part_id, warehouse, qty)
+        return drawn
     if bin_id:
         await stock_rows.check_bin(db, warehouse.org_id, warehouse.location_id, bin_id)
     rows = await _stock_rows(db, part_id, warehouse)
@@ -305,7 +323,7 @@ async def _create_return(data: ReturnIn, db: AsyncSession, current: Employee):
                 raise HTTPException(409, f"{unit.serial_number} isn't in stock here")
         cost = await _cost(db, ln.part_id, ln.unit_cost)
         drawn = await _take_stock(db, ln.part_id, w, ln.qty, doc="return",
-                                  bin_id=unit.bin_id if unit else ln.bin_id)
+                                  bin_id=unit.bin_id if unit else None, picks=_picks(ln, part, unit))
         if unit is not None:
             unit.status = "written_off"
             serial_log.record(db, unit, "returned", ref_type="purchase_return", ref_id=doc.id,
@@ -506,7 +524,7 @@ async def _create_write_off(data: WriteOffIn, db: AsyncSession, current: Employe
                 raise HTTPException(409, f"{unit.serial_number} isn't in stock here")
         cost = await _cost(db, ln.part_id, ln.unit_cost)
         drawn = await _take_stock(db, ln.part_id, w, ln.qty, doc="write off",
-                                  bin_id=unit.bin_id if unit else ln.bin_id)
+                                  bin_id=unit.bin_id if unit else None, picks=_picks(ln, part, unit))
         if ln.serialized_item_id:
             if unit:
                 unit.status = "written_off"

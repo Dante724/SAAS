@@ -31,7 +31,9 @@ from backend.models import (
     StockMovement,
     StockTransfer,
     StockTransferLine,
+    StorageBin,
 )
+from backend.services import bin_picks
 from backend.services.auth import get_current_employee, require_perm
 from backend.services import serial_log, stock_rows
 from backend.services.batching import names_by_id, rows_by
@@ -340,6 +342,18 @@ async def transfer_detail(
     line_data = []
     total_qty = total_val = 0.0
     sns = await _serials_by_line(db, current.org_id, ls)
+    packed = await _packed_from(db, t)      # what really left, once it is packed
+    n_lines = {}
+    for l in ls:
+        n_lines[l.part_id] = n_lines.get(l.part_id, 0) + 1
+
+    def from_bins(l):
+        if l.bins or n_lines[l.part_id] > 1:      # two lines of one product share their movements
+            return l.bins or []
+        return [{"bin_id": b, "qty": q} for b, q in packed.get(l.part_id, {}).items() if q > 1e-9]
+    bin_ids = {b["bin_id"] for l in ls for b in from_bins(l)} | {l.to_bin_id for l in ls}
+    bin_names = dict((await db.execute(select(StorageBin.id, StorageBin.name).where(
+        StorageBin.id.in_(bin_ids - {None}), StorageBin.org_id == current.org_id))).all()) if ls else {}
     for l in ls:
         p = parts.get(l.part_id)
         cost = (p.avg_cost or p.cost_price or 0) if p else 0
@@ -350,6 +364,8 @@ async def transfer_detail(
             "serials": sns.get(l.id, []),
             "part_id": l.part_id, "part_name": p.name if p else l.part_id,
             "sku": p.sku if p else None, "uom": p.uom if p else None,
+            "bins": [{**b, "bin": bin_names.get(b["bin_id"])} for b in from_bins(l)],
+            "to_bin_id": l.to_bin_id, "to_bin": bin_names.get(l.to_bin_id),
             "qty": l.qty, "unit_cost": cost, "line_value": q2(cost * l.qty)})
     base = _ser(t, loc_names, line_data)
 
@@ -370,11 +386,14 @@ class TransferLineIn(BaseModel):
     part_id: str
     qty: Qty = 1
     serials: Optional[list[str]] = Field(None, max_length=500)   # QA F2: a serialized product's units
+    bins: Optional[list[bin_picks.BinPick]] = Field(None, max_length=200)   # the bins it is packed from
+    to_bin_id: Optional[str] = None      # the bin it goes into; None = the transfer's
 
 
 class TransferIn(BaseModel):
     from_location_id: str
     to_location_id: str
+    to_bin_id: Optional[str] = None      # the bin every line lands in; None = the default bin
     note: Optional[str] = None
     lines: list[TransferLineIn] = []
 
@@ -411,7 +430,17 @@ async def create_transfer(
         if seen & {u.id for u in units}:
             raise HTTPException(409, "The same unit is on two lines")
         seen |= {u.id for u in units}
-        db.add(StockTransferLine(transfer_id=t.id, part_id=li.part_id, qty=li.qty,
+        picks = None if units else bin_picks.merged(li.bins, None, li.qty)
+        if picks:
+            bin_picks.check_total(picks, li.qty, part.name)
+            for b, _q in picks:
+                if b:
+                    await stock_rows.check_bin(db, current.org_id, data.from_location_id, b)
+        to_bin = li.to_bin_id or data.to_bin_id
+        if to_bin:
+            await stock_rows.check_bin(db, current.org_id, data.to_location_id, to_bin)
+        db.add(StockTransferLine(transfer_id=t.id, part_id=li.part_id, qty=li.qty, to_bin_id=to_bin,
+                                 bins=[{"bin_id": b, "qty": q} for b, q in picks] if picks else None,
                                  serial_ids=[u.id for u in units] or None))
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "transfer", t.id,
@@ -543,7 +572,10 @@ async def change_status(
                     u.status = "in_transit"
                     serial_log.record(db, u, "moved", ref_type="transfer", ref_id=t.id,
                                       label=f"Packed for transfer {t.transfer_number}", actor_id=current.id)
-                if l.qty - len(units) > 1e-9:
+                if l.bins and not units:
+                    drawn += await bin_picks.draw(db, current.org_id, parts[l.part_id], t.from_location_id,
+                                                  [(p["bin_id"], float(p["qty"])) for p in l.bins])
+                elif l.qty - len(units) > 1e-9:
                     drawn += await stock_rows.draw(db, l.part_id, t.from_location_id, l.qty - len(units))
             except stock_rows.NotEnoughStock:
                 raise HTTPException(409, "Stock changed while reserving — retry")
@@ -575,7 +607,8 @@ async def change_status(
         parts = await _parts(db, current.org_id, lines)
         for l in lines:
             qty_in = l.qty_received if l.qty_received is not None else l.qty
-            to_bin = await stock_rows.landing_bin(db, current.org_id, t.to_location_id, warehouse_id=t.to_warehouse_id)
+            to_bin = await stock_rows.landing_bin(db, current.org_id, t.to_location_id, l.to_bin_id,
+                                                  warehouse_id=t.to_warehouse_id)
             if qty_in:
                 await stock_rows.add(db, l.part_id, t.to_location_id, qty_in, bin_id=to_bin)
             # council M3: what arrived lands on layers at the destination, at the costs it shipped at
@@ -630,6 +663,7 @@ class ReceiveLine(BaseModel):
     code: Optional[str] = None        # … by its barcode / SKU
     qty_received: Qty
     serials: Optional[list[str]] = None   # a serialized line: the IMEIs / serials that arrived
+    to_bin_id: Optional[str] = None       # put it in this bin instead of the one planned
 
 
 class ReceiveIn(BaseModel):
@@ -671,6 +705,9 @@ async def receive_lines(
             raise HTTPException(
                 409, f"Received {r.qty_received:g} but only {ln.qty:g} was shipped — "
                      f"check the line before confirming.")
+        if r.to_bin_id:
+            await stock_rows.check_bin(db, current.org_id, t.to_location_id, r.to_bin_id)
+            ln.to_bin_id = r.to_bin_id
         ln.qty_received = r.qty_received
         if ln.serial_ids:
             ln.received_serial_ids = await _arrived_units(db, current.org_id, ln, r)
@@ -779,6 +816,7 @@ async def scan_transfer_line(
         StockTransferLine.part_id == part.id))).scalars().first()
     if ln:
         await add_to_column(db, ln, "qty", qty, round_to=None)   # two scanners on one box both count
+        ln.bins = None      # the chosen bins no longer add up to the line: back to the fixed order
         if unit:      # the row is locked by the increment: the unit list can't lose a concurrent scan
             await db.refresh(ln, attribute_names=["serial_ids"])
             if unit.id in (ln.serial_ids or []):
