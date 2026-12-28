@@ -62,6 +62,6 @@ describe("choosing bins", () => {
   });
   it("names the bins of a line", () => {
     expect(picksLabel(held, [at("a", 2)])).toBe("A1");
-    expect(picksLabel(held, [at("a", 2), at(null, 1)])).toBe("A1 (2), Not in a bin (1)");
+    expect(picksLabel(held, [at("a", 2), at(null, 1)])).toBe("A1 (2), outside a bin (1)");
   });
 });

@@ -591,6 +591,37 @@ async def test_a_warehouse_refuses_a_chosen_bin_of_another_and_uses_its_own(clie
     assert {i["bin"]: i["bin_warehouse_id"] for i in rows}["X1"] == w2 and all(i["whole"] for i in rows)
 
 
+async def test_a_draft_whose_chosen_bin_ran_short_can_be_sent_from_another(client, db):
+    H, loc, a, b, pid = await _stocked(client)
+    r = await client.post("/api/transfers", headers=H, json={"from_location_id": loc, "to_location_id": await _far(client, H),
+        "lines": [{"part_id": pid, "qty": 2, "bins": [{"bin_id": a, "qty": 2}]}]})
+    tid = r.json()["id"]
+    assert (await _take(client, H, loc, pid, 3, "write_off", [{"bin_id": a, "qty": 3}])).status_code == 201
+    line = (await client.get(f"/api/transfers/{tid}", headers=H)).json()["lines"][0]["id"]
+    ready = lambda qty=2, ln=line, bin_id=b: _step(client, H, tid, "ready", lines=[   # noqa: E731
+        {"line_id": ln, "bins": [{"bin_id": bin_id, "qty": qty}]}])
+    assert (await _step(client, H, tid, "ready")).status_code == 409
+    assert (await ready(qty=1)).status_code == 422
+    assert (await ready(ln="nope")).status_code == 404
+    assert (await ready(bin_id=a)).status_code == 409
+    got = (await client.get(f"/api/transfers/{tid}", headers=H)).json()
+    assert got["status"] == "draft" and [x["bin"] for x in got["lines"][0]["bins"]] == ["A1"]
+    r = await ready()
+    assert r.status_code == 200, r.text
+    await _in_step(client, db, H, pid, {"B1": 2})
+    assert [x["bin"] for x in (await client.get(f"/api/transfers/{tid}", headers=H)).json()["lines"][0]["bins"]] == ["B1"]
+
+
+async def test_a_sale_says_when_some_of_it_came_from_outside_a_bin(client):
+    H, loc, a, b, pid = await _stocked(client)
+    await _receive(client, H, loc, pid, 1)
+    sold = lambda *bins: _sale(client, H, pid, len(bins), bins=[{"bin_id": x, "qty": 1} for x in bins])   # noqa: E731
+    for bins, want in (((a, None), (["A1"], True)), ((a, b), (["A1", "B1"], False))):
+        sale = (await sold(*bins)).json()["id"]
+        line = (await client.get(f"/api/sales/{sale}", headers=H)).json()["lines"][0]
+        assert (sorted(line["sold_from"]), line["sold_loose"]) == want
+
+
 async def test_a_transfer_line_can_go_back_to_the_default_bin_on_receipt(client, db):
     H, loc, a, b, pid = await _stocked(client)
     far = await _far(client, H)

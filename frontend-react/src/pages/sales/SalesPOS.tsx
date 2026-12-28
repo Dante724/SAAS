@@ -835,7 +835,7 @@ function ReceiptSheet({ saleId, change, paid = true, onClose, onFlash }: { saleI
 type SaleDetail = {
   id: string; sale_number: string; total: number; account_id?: string | null; gift_card: number; location_id?: string | null;
   payments?: { account_id: string; account_name: string; amount: number; room: number }[];   // one per method
-  lines: { id: string; kind: string; description: string; qty: number; total: number; returnable: number; serials_out?: string[]; sold_from?: string[] }[];
+  lines: { id: string; kind: string; description: string; qty: number; total: number; returnable: number; serials_out?: string[]; sold_from?: string[]; sold_loose?: boolean }[];
 };
 
 // B5: items coming back. Products go back on the shelf; the customer gets their share of what was
@@ -925,7 +925,7 @@ export function ReturnSheet({ saleId, accounts, onClose, onDone }: { saleId: str
                   <div className="basis-full flex items-center gap-2 text-xs">
                     <label htmlFor={`pos-return-bin-${l.id}`} className="shrink-0 text-ink-secondary">Put back in</label>
                     <div className="flex-1 min-w-0"><BinSelect id={`pos-return-bin-${l.id}`} aria-label={`Put ${l.description} back in`} bins={bins} value={into[l.id] || ""}
-                      onChange={(v) => setInto((m) => ({ ...m, [l.id]: v }))} auto={l.sold_from?.length ? `${l.sold_from.join(", ")} (sold from here)` : undefined} className={inputCls} /></div>
+                      onChange={(v) => setInto((m) => ({ ...m, [l.id]: v }))} auto={l.sold_from?.length ? `${l.sold_from.join(", ")} (sold from here)${l.sold_loose ? `, the rest in ${bins.find((b) => b.is_default)?.name || "no bin"}` : ""}` : undefined} className={inputCls} /></div>
                   </div>
                 )}
               </div>

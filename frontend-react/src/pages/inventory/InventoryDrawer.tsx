@@ -166,6 +166,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
   const binsOn = useBinsEnabled();
   const adjBins = useLocationBins(adjLoc, binsOn && adjOpen);
   const [adjBin, setAdjBin] = useState("");                     // stock coming in: "" = the default bin
+  const [adjReload, setAdjReload] = useState(0);      // look at the shelves again after a refusal
   const [adjPicked, setAdjPicked] = useState<PickedLine>();     // stock going out: the bins it leaves
   const flash = (m: string) => { setToast(m); setTimeout(() => setToast(null), 2000); };
   const editing = !!id;
@@ -270,7 +271,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
       flash("Stock adjusted");
       setAdjOpen(false); setAdjQty(""); setAdjNote(""); setAdjSerials([]); setAdjBin(""); setAdjPicked(undefined);
       setStock(null); setMoves(null); setBatches(null);   // refetch affected tabs
-    } catch (e: any) { flash(e.message || "Couldn't adjust the stock"); } finally { setAdjBusy(false); }
+    } catch (e: any) { flash(e.message || "Couldn't adjust the stock"); if (e?.status === 409) setAdjReload((n) => n + 1); } finally { setAdjBusy(false); }
   }
 
   const set = (k: string, v: any) => setP((s: any) => ({ ...s, [k]: v }));
@@ -555,7 +556,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
                     <BinSelect id="adjust-into-bin" aria-label="Into bin" bins={adjBins} value={adjBin} onChange={setAdjBin} /></div>
                 )}
                 {adjTakes && id && (
-                  <LineBins partId={id} locationId={adjLoc} qty={Math.abs(Number(adjQty))} value={adjPicked} label={p.name || "this product"}
+                  <LineBins partId={id} locationId={adjLoc} reload={adjReload} qty={Math.abs(Number(adjQty))} value={adjPicked} label={p.name || "this product"}
                     onPicked={setAdjPicked} onQty={(n) => setAdjQty(String(Number(adjQty) < 0 ? -n : n))} />
                 )}
                 {adjNeedsSerials && (
@@ -663,7 +664,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
                           <div>
                             <span className="font-semibold text-ink-primary">{sentence(m.type)}</span>
                             {m.location && <span className="text-ink-tertiary"> · {m.location}</span>}
-                            {m.ref_type && <div className="text-xs text-ink-tertiary font-mono">{humanize(m.ref_type)}{m.ref_id ? ` #${String(m.ref_id).slice(0, 8)}` : ""}{m.unit_cost ? ` · ${money(m.unit_cost)}` : ""}</div>}
+                            {m.ref_type && (binsOn || m.ref_type !== "bin_transfer") && <div className="text-xs text-ink-tertiary font-mono">{humanize(m.ref_type)}{m.ref_id ? ` #${String(m.ref_id).slice(0, 8)}` : ""}{m.unit_cost ? ` · ${money(m.unit_cost)}` : ""}</div>}
                           </div>
                           <span className={`text-right tabular-nums font-semibold ${m.qty >= 0 ? "text-emerald-600" : "text-rose-600"}`}>{m.qty >= 0 ? "+" : ""}{m.qty}</span>
                           <span className="text-right text-ink-tertiary whitespace-nowrap">{fmtDate(m.at)}</span>

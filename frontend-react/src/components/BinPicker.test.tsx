@@ -48,6 +48,20 @@ describe("BinPicker", () => {
     await userEvent.click(screen.getByRole("button", { name: "Take 2 from Shelf 2" }));
     expect(picks).toEqual([{ bin_id: "s1", qty: 1 }, { bin_id: "s2", qty: 2 }]);
   });
+  it("at the till the reason is scrolled into view", () => {
+    const seen = vi.fn(); Element.prototype.scrollIntoView = seen;
+    render(<BinPicker folded held={[S1, S2]} picks={[{ bin_id: "s2", qty: 9 }]} qty={9} label="Screen" onChange={() => {}} />);
+    expect(seen).toHaveBeenCalledWith({ block: "nearest" });
+  });
+  it("a fixed quantity: says when the bins add up to more, and offers no Add all", () => {
+    render(<BinPicker fixed held={[S1, S2]} picks={[{ bin_id: "s1", qty: 3 }]} qty={2} label="Screen" onChange={() => {}} />);
+    expect(screen.getByRole("alert")).toHaveTextContent("That's 1 more than the 2 on this line.");
+    expect(screen.queryByRole("button", { name: "Add all" })).toBeNull();
+  });
+  it("folded: stock outside a bin reads as a sentence", () => {
+    render(<BinPicker folded held={[{ bin_id: null, available: 3 }, S1]} picks={[{ bin_id: null, qty: 1 }]} qty={1} label="Screen" onChange={() => {}} />);
+    expect(screen.getByText("outside a bin").parentElement).toHaveTextContent("From outside a bin");
+  });
   it("short everywhere: offers nothing", () => {
     render(<BinPicker held={[S1, S2]} picks={[{ bin_id: "s1", qty: 9 }]} qty={9} label="Screen" onChange={() => {}} />);
     expect(screen.queryByRole("button", { name: /^Take/ })).toBeNull();

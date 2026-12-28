@@ -368,7 +368,8 @@ async def transfer_detail(
             "serials": sns.get(l.id, []),
             "part_id": l.part_id, "part_name": p.name if p else l.part_id,
             "sku": p.sku if p else None, "uom": p.uom if p else None,
-            "bins": [{"bin_id": b["bin_id"], "qty": b["qty"], "bin": bin_names.get(b["bin_id"])} for b in from_bins(l)],
+            "bins": [{"bin_id": b["bin_id"], "qty": b["qty"], "bin": bin_names.get(b["bin_id"]),
+                      **({"auto": True} if b.get("auto") else {})} for b in from_bins(l)],
             "to_bin_id": l.to_bin_id if bins_on else None, "to_bin": bin_names.get(l.to_bin_id) if bins_on else None,
             "qty": l.qty, "unit_cost": cost, "line_value": q2(cost * l.qty)})
     base = _ser(t, loc_names, line_data)
@@ -456,8 +457,15 @@ async def create_transfer(
     return {"id": t.id, "transfer_number": t.transfer_number, "status": t.status}
 
 
+class PackBins(BaseModel):
+    line_id: str
+    bins: list[bin_picks.BinPick] = Field(max_length=200)
+
+
 class StatusIn(BaseModel):
     status: str
+    # "ready" only: the bins to pack these lines from instead, when the ones on the draft are short
+    lines: Optional[list[PackBins]] = Field(None, max_length=500)
     return_location_id: Optional[str] = None  # for cancel after shipping
 
 
@@ -560,6 +568,17 @@ async def change_status(
         # other jobs have reserved can't be boxed.
         await _lock_rows(db, lines, t.from_location_id)
         parts = await _parts(db, current.org_id, lines)
+        by_id = {l.id: l for l in lines}
+        for pack in (data.lines or []) if await bin_picks.enabled(db, current.org_id) else []:
+            l = by_id.get(pack.line_id)
+            if l is None:
+                raise HTTPException(404, "That line isn't on this transfer")
+            if l.serial_ids or not pack.bins:      # a named unit leaves its own bin
+                continue
+            picks = bin_picks.merged(pack.bins, None, l.qty)
+            bin_picks.check_total(picks, l.qty, parts[l.part_id].name if l.part_id in parts else "this product")
+            auto = {} if bin_picks.is_chosen(picks) else {"auto": True}
+            l.bins = [{"bin_id": b, "qty": q, **auto} for b, q in picks]
         # lines whose bins somebody chose are packed first, so the others can't use those bins up
         for l in sorted(lines, key=lambda x: not any(not p.get("auto") for p in x.bins or [])):
             avail, held = await stock_rows.totals(db, l.part_id, t.from_location_id)
@@ -582,8 +601,7 @@ async def change_status(
                                       label=f"Packed for transfer {t.transfer_number}", actor_id=current.id)
                 picks = None if units else [(p["bin_id"], float(p["qty"])) for p in l.bins or []]
                 if picks:
-                    # Bins the screen filled in give way, and so does a choice whose bin was deleted since:
-                    # a draft's bins can't be edited.
+                    # Bins the screen filled in give way, and so does a choice whose bin was deleted since.
                     if all(p.get("auto") for p in l.bins) or \
                             await bin_picks.any_gone(db, current.org_id, t.from_location_id, picks):
                         picks = bin_picks.Prefilled(picks)

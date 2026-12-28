@@ -13,7 +13,7 @@ type Passport = {
   unit_cost: number | null; supplier?: { id: string; name: string } | null;
   supplier_warranty_until: string | null; in_supplier_warranty: boolean | null; received_at: string | null;
   where: { location?: string | null; warehouse?: string | null; bin?: string | null; order_id?: string | null; order_number?: string | null; asset?: string | null };
-  history: { kind: string; at: string | null; label?: string | null; ref_label?: string | null; location?: string | null; bin?: string | null; by?: string | null }[];
+  history: { kind: string; at: string | null; label?: string | null; ref_type?: string | null; ref_label?: string | null; location?: string | null; bin?: string | null; by?: string | null }[];
 };
 
 const KIND: Record<string, { label: string; icon: string }> = {
@@ -71,7 +71,7 @@ export default function SerialPassport({ unitId, onClose }: { unitId: string; on
                   <li key={i} className="ml-4">
                     <span className="absolute -left-[9px] w-[18px] h-[18px] rounded-full bg-white border border-slate-200 grid place-items-center"><M n={KIND[h.kind]?.icon || "circle"} c="text-xs text-primary" /></span>
                     <div className="font-semibold text-ink-primary">{KIND[h.kind]?.label || h.kind}{h.ref_label ? ` · ${h.ref_label}` : ""}</div>
-                    <div className="text-ink-tertiary">{[day(h.at), binsOn || !/\bbin\b/i.test(h.label || "") ? h.label : null, binsOn && h.bin ? `bin ${h.bin}` : null, h.by].filter(Boolean).join(" · ")}</div>
+                    <div className="text-ink-tertiary">{[day(h.at), binsOn || (h.ref_type !== "bin_transfer" && !/\bbin\b/i.test(h.label || "")) ? h.label : null, binsOn && h.bin ? `bin ${h.bin}` : null, h.by].filter(Boolean).join(" · ")}</div>
                   </li>
                 ))}
               </ol>

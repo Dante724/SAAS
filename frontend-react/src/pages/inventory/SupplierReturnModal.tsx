@@ -44,6 +44,7 @@ export default function SupplierReturnModal({ products, preselected, onClose, on
   const [f, setF] = useState({ supplier_id: "", warehouse_id: "", settlement: "balance" as Settlement, account_id: "", reason: "", note: "" });
   const [lines, setLines] = useState<Line[]>(preselected.length ? preselected.map((id) => blankLine(id)) : [blankLine()]);
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
+  const [reload, setReload] = useState(0);
   const saveKey = useRef(idempotencyKey());
   const set = (patch: Partial<typeof f>) => setF((x) => ({ ...x, ...patch }));
 
@@ -89,7 +90,7 @@ export default function SupplierReturnModal({ products, preselected, onClose, on
       }
       await api.postOnce("/stock-docs/returns", supplierReturnBody(f, out), saveKey.current);   // a retry returns once
       onDone();
-    } catch (e: any) { setErr(e.message || "Couldn't save the return"); setBusy(false); }
+    } catch (e: any) { setErr(e.message || "Couldn't save the return"); setBusy(false); if (e?.status === 409) setReload((n) => n + 1); }
   }
 
   const label = "block text-xs font-semibold text-ink-tertiary mb-1";
@@ -159,7 +160,7 @@ export default function SupplierReturnModal({ products, preselected, onClose, on
                   label={nameOf(l.part_id)} onChange={(v) => setLine(i, { serials: v })} />
               )}
               {binsOn && l.part_id && !isSerialized(l.part_id) && (
-                <LineBins partId={l.part_id} locationId={fromLocation!} warehouseId={f.warehouse_id} qty={l.qty} value={l.bins} label={nameOf(l.part_id)}
+                <LineBins partId={l.part_id} locationId={fromLocation!} warehouseId={f.warehouse_id} reload={reload} qty={l.qty} value={l.bins} label={nameOf(l.part_id)}
                   onPicked={(bins) => setLine(i, { bins })} onQty={(qty) => setLine(i, { qty })} />
               )}
             </div>

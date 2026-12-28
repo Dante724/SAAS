@@ -54,7 +54,7 @@ import EstimateTerms, { startRevision } from "./EstimateTerms";
 import JobTasks from "./JobTasks";
 import { sendInvoice } from "../invoices/billing";
 import { groupKitLines } from "../../lib/kitGroups";
-import { fitPicks, heldAt, pickedQty, pickProblem, type BinPick, type BinStockRow, type HeldBin } from "../../lib/stockBins";
+import { chosen, fitPicks, heldAt, pickedQty, pickProblem, type BinPick, type BinStockRow, type HeldBin } from "../../lib/stockBins";
 import { useBinsEnabled } from "../../hooks/useBins";
 import BinPicker from "../../components/BinPicker";
 import UnitSerials from "../../components/UnitSerials";
@@ -1573,7 +1573,14 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
       onFlash(r?.margin_warning ? `${pick.name} added. ${r.margin_warning}` : `${inKitNow ? `Added to ${intoKit!.name}` : `${pick.name} added`}${out}`);
       setIntoKit(null); setTaking(null);
       onChanged?.();
-    } catch (e: any) { onFlash(e.message || "Could not add line"); }
+    } catch (e: any) {
+      onFlash(e.message || "Could not add line");
+      // Someone took from a chosen bin meanwhile: show what the bins hold now, so another can be picked here.
+      if (e?.status === 409 && picks.length) try {
+        const held = heldAt((await api.get<{ items: BinStockRow[] }>(`/inventory/parts/${pick.ref_id}/stock`)).items || [], locationId);
+        setTaking((t) => t && { ...t, held, picks: chosen(t.picks) ? t.picks : fitPicks(undefined, held, pickedQty(t.picks)) });
+      } catch { /* silent: the refusal is already on screen */ }
+    }
     finally { setAdding(false); }
   }
 

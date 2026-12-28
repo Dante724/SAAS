@@ -270,7 +270,10 @@ export default function InventoryHub() {
   // With a location picked, only its bins; otherwise each bin names its location.
   const whLoc = warehouses.find((w) => w.id === wh)?.location_id;
   const binOptions = allBins.filter((b) => !wh || (b.warehouse_id ? b.warehouse_id === wh : b.location_id === whLoc));
-  const whName = (locId?: string) => warehouses.find((w) => w.location_id === locId)?.name;
+  // Every location's own warehouse is called "Main stock", so bins are told apart by the location.
+  const [places, setPlaces] = useState<{ id: string; name: string }[]>([]);
+  useEffect(() => { if (cfg.enable_bins) api.get<any>("/staff/locations").then((r) => setPlaces(r.items || [])).catch(loadFailed("locations")); }, [cfg.enable_bins]);
+  const placeOf = (locId?: string) => places.find((l) => l.id === locId)?.name;
   const pickWh = (id: string) => { setWh(id); setBin((b) => (b === "none" ? b : "")); };
   // The products list is filtered here, but the server search also matches what a plain substring
   // can't ("scrip12" for SCR-IP12, "screen iphone", a barcode's UPC/EAN form) — union its hits in.
@@ -511,7 +514,7 @@ export default function InventoryHub() {
     { key: "stock", label: "In stock", sortField: "qty_available", num: true, width: 120, render: (p) => {
       const pill = stockPill(p);
       const shown = pill ? <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border ${pill.cls}`}><span className={`w-1.5 h-1.5 rounded-full ${pill.dot}`} />{pill.label}</span> : <span className="font-semibold text-ink-primary">{p.qty_available ?? 0}</span>;
-      return cfg.enable_bins && p.bins?.some((b) => b.bin_id) ? <StockBinsPeek name={p.name} bins={p.bins} locName={whName} locationId={whLoc}>{shown}</StockBinsPeek> : shown;
+      return cfg.enable_bins && p.bins?.some((b) => b.bin_id) ? <StockBinsPeek name={p.name} bins={p.bins} locName={placeOf} locationId={whLoc}>{shown}</StockBinsPeek> : shown;
     } },
     ...(cfg.enable_reservations ? [{ key: "reserved", label: "Reserved", sortField: "qty_reserved", num: true, width: 100, render: (p: Product) => p.qty_reserved ? <span className="font-semibold text-amber-700">{p.qty_reserved}</span> : <span className="text-ink-tertiary">—</span> }] : []),
     { key: "actions", label: <span className="sr-only">Actions</span>, width: 56, resizable: false, draggable: false, render: (p) => <span onClick={(e) => e.stopPropagation()}><RowMenu label={`More actions for ${p.name}`} items={[
@@ -621,7 +624,7 @@ export default function InventoryHub() {
                 <TeklySelect aria-label="Bin" value={bin} onChange={(e) => setBin(e.target.value)} className={filterSel(!!bin)}>
                   <option value="">Bin: All</option>
                   <option value="none">Not in a bin</option>
-                  {binOptions.map((b) => <option key={b.id} value={b.id}>{!wh && warehouses.length > 1 && whName(b.location_id) ? `${b.name}, ${whName(b.location_id)}` : b.name}</option>)}
+                  {binOptions.map((b) => <option key={b.id} value={b.id}>{!wh && places.length > 1 && placeOf(b.location_id) ? `${b.name}, ${placeOf(b.location_id)}` : b.name}</option>)}
                 </TeklySelect>
               )}
               <TeklySelect aria-label="Availability" value={avail} onChange={(e) => setAvail(e.target.value as any)} className={filterSel(avail !== "in")}>
@@ -925,6 +928,7 @@ function ActionModal({ kind, products, preselected, onClose, onDone }:
   const saveKey = useRef(idempotencyKey());
   const binsOn = useBinsEnabled();
   const intoBins = useLocationBins(toLoc, binsOn && kind === "transfer");
+  const [reload, setReload] = useState(0);
   const [intoBin, setIntoBin] = useState("");   // "" = the destination's default bin
   // A write-off leaves the location's default warehouse, so only that one's bins are offered.
   const [warehouses, setWarehouses] = useState<{ id: string; location_id?: string; is_default?: boolean }[]>([]);
@@ -979,7 +983,7 @@ function ActionModal({ kind, products, preselected, onClose, onDone }:
         await api.postOnce("/stock-docs/write-offs", { location_id: fromLoc, reason, note, lines: out }, saveKey.current);   // a retry writes off once
       }
       onDone();
-    } catch (e: any) { setErr(e.message || "Could not save"); setBusy(false); }
+    } catch (e: any) { setErr(e.message || "Could not save"); setBusy(false); if (e?.status === 409) setReload((n) => n + 1); }
   }
 
   return (
@@ -1029,7 +1033,7 @@ function ActionModal({ kind, products, preselected, onClose, onDone }:
                     onChange={(v) => setLine(i, "serials", v)} />
                 )}
                 {binsOn && l.part_id && !isSerialized(l.part_id) && (
-                  <LineBins partId={l.part_id} locationId={fromLoc} warehouseId={fromWarehouse} qty={l.qty} value={l.bins} label={nameOf(l.part_id)}
+                  <LineBins partId={l.part_id} locationId={fromLoc} warehouseId={fromWarehouse} reload={reload} qty={l.qty} value={l.bins} label={nameOf(l.part_id)}
                     onPicked={(v) => setLine(i, "bins", v)} onQty={(n) => setLine(i, "qty", n)} />
                 )}
                 </div>

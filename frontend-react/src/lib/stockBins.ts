@@ -83,6 +83,7 @@ export function pickProblem(held: HeldBin[], picks: BinPick[] | undefined, qty: 
     if (p.qty > (h?.available || 0) + 1e-9) return `Only ${num(h?.available || 0)} ${p.bin_id ? `in ${placeName(h)}` : "outside a bin"}, not ${num(p.qty)}.`;
   }
   const missing = qty - pickedQty(picks);
+  if (missing < -1e-9) return `That's ${num(-missing)} more than the ${num(qty)} on this line.`;
   if (missing <= 1e-9) return null;
   const all = held.reduce((n, h) => n + h.available, 0);
   return all + 1e-9 < qty ? `Only ${num(all)} in stock here, not ${num(qty)}.` : `Choose the bin for ${num(missing)} more.`;
@@ -107,8 +108,8 @@ export function binsBlock(held: HeldBin[], picks: BinPick[] | undefined, qty: nu
   return untouched ? null : pickProblem(held, picks, qty);
 }
 
-/** "Shelf 1", or "Shelf 1 (2), Shelf 2 (1)" when a line takes from more than one place. */
+/** What follows "From": "Shelf 1", or "Shelf 1 (2), outside a bin (1)" when a line takes from more than one place. */
 export function picksLabel(held: HeldBin[], picks: BinPick[] = []): string {
-  const name = (p: BinPick) => placeName(held.find((h) => h.bin_id === p.bin_id) || p);
+  const name = (p: BinPick) => (p.bin_id ? "" : "outside a bin") || placeName(held.find((h) => h.bin_id === p.bin_id) || p);
   return picks.length === 1 ? name(picks[0]) : picks.map((p) => `${name(p)} (${num(p.qty)})`).join(", ");
 }

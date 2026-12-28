@@ -33,7 +33,7 @@ export function useLocationBins(locationId: string | null | undefined, on: boole
 
 /** Where a product is at a location. `held` is null while loading. With a warehouse: its own bins, and
  *  the stock in no bin that is its own (or nobody's), as stock documents draw it. */
-export function useHeldBins(partId: string, locationId: string | null | undefined, warehouseId?: string): { held: HeldBin[] | null; failed: boolean; retry: () => void } {
+export function useHeldBins(partId: string, locationId: string | null | undefined, warehouseId?: string, reload = 0): { held: HeldBin[] | null; failed: boolean; retry: () => void } {
   const [held, setHeld] = useState<HeldBin[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [n, setN] = useState(0);
@@ -50,6 +50,6 @@ export function useHeldBins(partId: string, locationId: string | null | undefine
       })
       .catch(() => { if (live) setFailed(true); });
     return () => { live = false; };
-  }, [partId, locationId, warehouseId, n]);
+  }, [partId, locationId, warehouseId, n, reload]);
   return { held, failed, retry: useCallback(() => setN((x) => x + 1), []) };
 }

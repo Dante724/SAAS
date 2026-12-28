@@ -872,8 +872,8 @@ async def get_sale(
     lines = (await db.execute(select(SaleLine).where(SaleLine.sale_id == sale.id))).scalars().all()
     out = await _line_serials(db, current.org_id, lines, still_sold=True)
     from backend.models import StorageBin
-    sold_bins = {b for ln in lines for b, _q in (ln.stock_draws or {}).get("bins") or [] if b} \
-        if await bin_picks.enabled(db, current.org_id) else set()
+    bins_on = await bin_picks.enabled(db, current.org_id)
+    sold_bins = {b for ln in lines for b, _q in (ln.stock_draws or {}).get("bins") or [] if b} if bins_on else set()
     bin_names = dict((await db.execute(select(StorageBin.id, StorageBin.name).where(
         StorageBin.id.in_(sold_bins), StorageBin.org_id == current.org_id,
         StorageBin.active == True))).all()) if sold_bins else {}  # noqa: E712
@@ -893,7 +893,9 @@ async def get_sale(
                    "serials_out": out.get(ln.id, []),
                    # where these units came from, so the return screen can say where they go back
                    "sold_from": [bin_names[b] for b, _q in (ln.stock_draws or {}).get("bins") or []
-                                 if b in bin_names]} for ln in lines],
+                                 if b in bin_names],
+                   "sold_loose": bins_on and any(b is None for b, _q in (ln.stock_draws or {}).get("bins") or []),
+                   } for ln in lines],
     }
 
 
