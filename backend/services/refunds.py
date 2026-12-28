@@ -23,6 +23,7 @@ import json
 from fastapi import HTTPException
 from sqlalchemy import func, or_, select
 
+from backend.services.currency import group_amount
 from backend.services.money import q2
 
 RIGHTS = {"cash": "can_refund_cash", "cashless": "can_refund_cashless", "card": "can_refund_card_payments"}
@@ -62,11 +63,28 @@ async def refund_cap_error(db, order, amount: float) -> str | None:
     paid, cred = await net_paid(db, order.id), await credited(db, order.id)
     room = q2(max(0.0, paid - cred))
     if amount <= room + 1e-6:
-        return None
+        return await _credit_not_money(db, order, amount, room)
     if cred > 0:
         return (f"{cred:g} of this job was already given back as a credit note, so at most {room:g} "
                 f"can be refunded now.")
     return f"Cannot refund more than was paid ({paid:g})"
+
+
+async def _credit_not_money(db, order, amount: float, room: float) -> str | None:
+    """The part of what was paid that can't go out as money, whatever the account: credit added by
+    hand (it goes back as credit), and an overpayment that already paid something else."""
+    from backend.services.ledger import hand_credit, overpayment_spent
+    if not order.client_id:
+        return None
+    hand = (await hand_credit(db, order.org_id, order.client_id))[1].get(order.id, 0.0)
+    if hand > 0 and amount > q2(max(0.0, room - hand)) + 0.005:
+        return (f"{group_amount(hand)} of this job was paid with credit that was added without money coming in, so at "
+                f"most {group_amount(q2(max(0.0, room - hand)))} can be refunded. Give the rest back with a credit note.")
+    gone = await overpayment_spent(db, order)
+    if gone > 0 and amount > q2(max(0.0, room - gone)) + 0.005:
+        return (f"{group_amount(gone)} of what was overpaid on this job already paid for something else, so at most "
+                f"{group_amount(q2(max(0.0, room - gone)))} can be refunded.")
+    return None
 
 
 async def cash_room(db, order_id: str) -> float:
