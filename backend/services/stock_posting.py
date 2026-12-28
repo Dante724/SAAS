@@ -35,6 +35,17 @@ async def lock_parts(db, part_ids, *, alone: bool = False) -> None:
                          .with_for_update(key_share=not alone))
 
 
+async def known_cost(db, part: Part) -> float:
+    """What a unit on the shelf cost. An average of 0 is real when everything in stock came in free;
+    otherwise it means "never recorded" and the catalog cost stands in."""
+    if part.avg_cost:
+        return float(part.avg_cost)
+    from backend.models import StockItemBatch
+    left, paid = (await db.execute(select(func.count(), func.coalesce(func.max(StockItemBatch.unit_cost), 0)).where(
+        StockItemBatch.part_id == part.id, StockItemBatch.qty_remaining > 0))).one()
+    return 0.0 if left and not paid else float(part.cost_price or 0)
+
+
 async def apply_receipt_line(
     db, *, org_id: str, part: Part, location_id: str, qty: float, unit_cost: float,
     created_by_id: str | None = None, ref_type: str = "posting", ref_id: str | None = None,
@@ -78,7 +89,7 @@ async def apply_receipt_line(
         # Audit INV-01: units that aren't there carry no cost. A negative on-hand (older data, an
         # import undo) weighted in turned avg 10 + 2 @ 20 into 30; nothing on the shelf → the receipt's cost.
         on_hand = max(float(on_hand), 0.0)
-        old_avg = part.avg_cost or part.cost_price or 0
+        old_avg = await known_cost(db, part)
         denom = on_hand + qty
         part.avg_cost = q4(((on_hand * old_avg) + (qty * unit_cost)) / denom) if denom else unit_cost
         if set_last_cost:
