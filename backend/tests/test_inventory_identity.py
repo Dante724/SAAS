@@ -105,7 +105,7 @@ async def test_bin_transfer_cannot_move_more_than_the_bin_holds(client):
     # a bin from another shop can't be posted into
     B = await _register(client, "B")
     r = await client.post("/api/inventory/postings", json={"location_id": await _loc(client, B), "lines": [
-        {"part_id": (await _product(client, B))["id"], "qty": 1, "bin_id": a["id"]}]}, headers=B)
+        {"part_id": (await _product(client, B))["id"], "qty": 1, "purchase_price": 1, "bin_id": a["id"]}]}, headers=B)
     assert r.status_code == 404
 
 

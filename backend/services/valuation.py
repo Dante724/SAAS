@@ -2,8 +2,17 @@
 
 A product's stock is valued at one cost basis: its moving-average cost (`Part.avg_cost`, kept by
 services/stock_posting on every receipt), else its list cost (`cost_price`) when no average has been
-set yet. The product's Details tab, its Stock tab and the stock-value reports all read it here, so
-they can't disagree (design audit BUG-04: Details showed 0 where the Stock tab showed 80,000).
+set yet. The product's Details tab and its Stock tab read it here, so they can't disagree (design
+audit BUG-04: Details showed 0 where the Stock tab showed 80,000).
+
+The stock-value *reports* (Stock valuation, Stock levels, Assortment) go one step further and value
+on-hand stock at its **batch-ledger cost** — the weighted average of the product's live FIFO cost
+layers (`ledger_unit_costs`), the very cost sales and write-offs draw. Valuing at a single moving
+average instead let the Stock valuation report drift from the batch ledger (blocker B-01: the report
+read 2,325 where the batches held 2,050), because FIFO consumption takes specific layers while the
+moving average does not. A product whose on-hand units predate cost layers has no live layer, so the
+reports fall back to this moving-average `unit_cost` for it — the same fallback the layers use — and
+the figure never silently drops to zero.
 """
 from backend.services.money import q2
 
@@ -18,3 +27,36 @@ def unit_cost(part) -> float:
 def stock_value(part, qty) -> float:
     """`qty` units of `part` at its valuation cost, to the cent."""
     return q2(float(qty or 0) * unit_cost(part))
+
+
+async def ledger_unit_costs(db, org_id, part_ids, *, conds=()) -> dict:
+    """{part_id: unit cost} valuing on-hand stock the way sales and write-offs cost it: the
+    weighted average of the product's live FIFO cost layers (`StockItemBatch`) in scope. Pass
+    `conds` (e.g. reports' warehouse/branch scope) to count only the layers in reach.
+
+    A product with no live layer is absent from the result — value it at `unit_cost(part)`, the
+    moving-average fallback the layers themselves use for units received before cost layers existed.
+    Because a receipt adds a layer for exactly the units it brings in and sales/write-offs draw the
+    layers and the shelf together, on-hand quantity equals live-layer quantity for a covered product;
+    so `qty_on_hand * this` reconciles to the cent with the batch ledger
+    (sum of qty_remaining * unit_cost) — the basis the stock-value reports must match (blocker B-01).
+    """
+    from sqlalchemy import func, select
+
+    from backend.models import StockItemBatch
+    ids = [p for p in set(part_ids) if p]
+    out: dict = {}
+    for i in range(0, len(ids), 500):
+        chunk = ids[i:i + 500]
+        rows = (await db.execute(
+            select(StockItemBatch.part_id,
+                   func.sum(StockItemBatch.qty_remaining),
+                   func.sum(StockItemBatch.qty_remaining * StockItemBatch.unit_cost))
+            .where(StockItemBatch.org_id == org_id, StockItemBatch.part_id.in_(chunk),
+                   StockItemBatch.qty_remaining > 0, *conds)
+            .group_by(StockItemBatch.part_id))).all()
+        for pid, qty, val in rows:
+            qf = float(qty or 0)
+            if qf > 0:
+                out[pid] = float(val or 0) / qf
+    return out

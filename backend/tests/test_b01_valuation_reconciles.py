@@ -1,0 +1,112 @@
+"""Launch blocker B-01: one costing basis for stock value and for cost-of-sale / write-off.
+
+Stock on the shelf used to be valued at the moving-average cost while sales and write-offs
+drew each FIFO batch's own cost, so the Stock valuation report never matched the batch ledger
+(a deep test saw the report say 2,325 where the batches held 2,050). It must reconcile exactly.
+
+Separately, a stock-in line with the cost left blank silently recorded those units as free
+(cost 0) — never again: a blank cost takes the product's last known cost (with a warning), or is
+refused when there is nothing to fall back on. An explicit 0 (free stock entered on purpose) stays.
+"""
+import uuid
+
+from sqlalchemy import select
+
+from backend.models import Part, StockItemBatch
+
+
+async def _setup(client):
+    email = f"b01-{uuid.uuid4().hex[:8]}@test.dev"
+    r = await client.post("/api/auth/register", json={
+        "org_name": "Ledger Co", "name": "Owner", "email": email, "password": "pw-test-12345"})
+    assert r.status_code == 201, r.text
+    H = {"Authorization": f"Bearer {r.json()['access_token']}"}
+    locs = (await client.get("/api/staff/locations", headers=H)).json()
+    loc = (locs if isinstance(locs, list) else locs["items"])[0]["id"]
+    await client.post("/api/cash/accounts", json={"name": "Till", "payment_option": "cash"}, headers=H)
+    acc = (await client.get("/api/cash/accounts", headers=H)).json()["items"][0]["id"]
+    return H, loc, acc
+
+
+async def _ledger_total(db, part_id) -> float:
+    """What the batch ledger holds on hand: sum(qty_remaining * unit_cost) over live layers."""
+    batches = (await db.execute(select(StockItemBatch).where(StockItemBatch.part_id == part_id))).scalars().all()
+    return round(sum(float(b.qty_remaining or 0) * float(b.unit_cost or 0) for b in batches), 2)
+
+
+async def _valuation_total(client, H) -> float:
+    r = await client.get("/api/reports/run/stock_valuation?date_from=2026-01-01&date_to=2100-01-01", headers=H)
+    assert r.status_code == 200, r.text
+    rows = r.json()["rows"]
+    total = next(row for row in rows if row[0] == "TOTAL")
+    return float(total[3])
+
+
+async def test_stock_valuation_reconciles_with_the_batch_ledger(client, db):
+    """Receive two cost layers, sell some and write some off (both draw FIFO), then the Stock
+    valuation report's total equals the batch ledger total to the cent."""
+    H, loc, acc = await _setup(client)
+    pid = (await client.post("/api/catalog/products", json={
+        "name": "Widget", "sell_price": 300, "cost_price": 100}, headers=H)).json()["id"]
+
+    # Two layers at different costs → moving average (125) drifts from the real layer mix.
+    for price in (100, 150):
+        r = await client.post("/api/inventory/postings", json={
+            "location_id": loc, "lines": [{"part_id": pid, "qty": 10, "purchase_price": price}]}, headers=H)
+        assert r.status_code == 201, r.text
+
+    # Sell 5 (FIFO draws the 100 layer) and write off 3 (also FIFO from the 100 layer).
+    r = await client.post("/api/sales", json={"account_id": acc, "lines": [
+        {"kind": "product", "ref_id": pid, "description": "Widget", "qty": 5, "unit_price": 300}]}, headers=H)
+    assert r.status_code == 201, r.text
+    r = await client.post(f"/api/inventory/parts/{pid}/adjust", json={
+        "location_id": loc, "qty": 3, "movement_type": "writeoff"}, headers=H)
+    assert r.status_code == 200, r.text
+
+    ledger = await _ledger_total(db, pid)
+    assert ledger == 1700.0, ledger   # 2 left @100 + 10 @150
+    assert await _valuation_total(client, H) == ledger
+
+
+async def test_blank_cost_on_stock_in_takes_last_known_cost_not_zero(client, db):
+    """A posting line with the cost left out falls back to the product's last known cost and warns —
+    it never books the units as free."""
+    H, loc, acc = await _setup(client)
+    pid = (await client.post("/api/catalog/products", json={
+        "name": "Cable", "sell_price": 30, "cost_price": 12}, headers=H)).json()["id"]
+
+    r = await client.post("/api/inventory/postings", json={
+        "location_id": loc, "lines": [{"part_id": pid, "qty": 4}]}, headers=H)   # no purchase_price
+    assert r.status_code == 201, r.text
+    assert r.json().get("warnings"), r.json()
+
+    batches = (await db.execute(select(StockItemBatch).where(StockItemBatch.part_id == pid))).scalars().all()
+    assert batches and all(float(b.unit_cost) == 12.0 for b in batches), [float(b.unit_cost) for b in batches]
+    assert await _ledger_total(db, pid) == 48.0
+
+
+async def test_blank_cost_with_no_known_cost_is_refused(client, db):
+    """When there's no previous cost to fall back on, a blank cost is rejected rather than silently
+    booked at 0 (which made COGS and margins nonsense)."""
+    H, loc, acc = await _setup(client)
+    pid = (await client.post("/api/catalog/products", json={
+        "name": "Mystery", "sell_price": 10}, headers=H)).json()["id"]   # no cost_price
+
+    r = await client.post("/api/inventory/postings", json={
+        "location_id": loc, "lines": [{"part_id": pid, "qty": 2}]}, headers=H)   # no purchase_price
+    assert r.status_code == 422, r.text
+    # nothing posted
+    assert not (await db.execute(select(StockItemBatch).where(StockItemBatch.part_id == pid))).scalars().all()
+
+
+async def test_explicit_zero_cost_is_still_allowed(client, db):
+    """Free stock entered on purpose (cost 0) is kept — the rule is against silent zeros, not zeros."""
+    H, loc, acc = await _setup(client)
+    pid = (await client.post("/api/catalog/products", json={
+        "name": "Freebie", "sell_price": 5, "cost_price": 2}, headers=H)).json()["id"]
+
+    r = await client.post("/api/inventory/postings", json={
+        "location_id": loc, "lines": [{"part_id": pid, "qty": 3, "purchase_price": 0}]}, headers=H)
+    assert r.status_code == 201, r.text
+    batches = (await db.execute(select(StockItemBatch).where(StockItemBatch.part_id == pid))).scalars().all()
+    assert batches and all(float(b.unit_cost) == 0.0 for b in batches)
