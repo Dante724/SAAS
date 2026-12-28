@@ -4,7 +4,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer, selectinload
 
@@ -444,10 +444,11 @@ class PostingIn(BaseModel):
     lines: list[PostingLine] = Field(max_length=500)
 
 
-async def _do_posting(db, org_id, created_by_id, location_id, supplier_id, lines):
+async def _do_posting(db, org_id, created_by_id, location_id, supplier_id, lines, note=None):
     """Shared posting engine used by create_posting + bulk commit. `lines` is an iterable of
     objects/dicts with part_id, qty, purchase_price, markup_pct. Assumes parts already exist.
     Returns (lines_posted, total_cost). Does NOT commit — caller owns the transaction.
+    The delivery is saved as a numbered document, so one typed in wrong can be undone (Orderry).
     Serial-tracked products need one serial per unit (`serials`), checked before anything moves."""
     from backend.services import serial_intake
 
@@ -460,6 +461,15 @@ async def _do_posting(db, org_id, created_by_id, location_id, supplier_id, lines
     # Every product first, in id order (receive_po does the same): line by line, two postings
     # holding the same products in opposite order deadlocked on each other's first line.
     await stock_posting.lock_parts(db, [_g(ln, "part_id") for ln in lines])
+    from backend.models import Posting, _uuid
+    from backend.models import PostingLine as DocLine
+    from backend.services import numbering
+    sup = (await db.execute(select(Supplier).where(
+        Supplier.id == supplier_id, Supplier.org_id == org_id))).scalar_one_or_none() if supplier_id else None
+    doc = Posting(org_id=org_id, number=await numbering.next_number(db, org_id, "posting", location_id=location_id),
+                  supplier_id=sup.id if sup else None, note=(note or "").strip() or None, created_by_id=created_by_id)
+    db.add(doc)
+    await db.flush()
     for ln in lines:
         qty = float(_g(ln, "qty") or 0)
         if qty <= 0:
@@ -489,31 +499,34 @@ async def _do_posting(db, org_id, created_by_id, location_id, supplier_id, lines
         serials = await serial_intake.validate_intake(db, org_id, part, qty, _g(ln, "serials"), seen_serials)
         from backend.services import inventory_alerts as _alerts
         before_oh = await _alerts.global_on_hand(db, part.id)
+        markup = _g(ln, "markup_pct")
+        line = DocLine(id=_uuid(), org_id=org_id, posting_id=doc.id, part_id=part.id, qty=qty, unit_cost=q2(cost),
+                       markup_pct=markup if cost else None, total=q2(qty * cost))
+        db.add(line)
+        out: dict = {}
         await stock_posting.apply_receipt_line(
             db, org_id=org_id, part=part, location_id=location_id,
             qty=qty, unit_cost=cost, created_by_id=created_by_id,
-            ref_type="supplier" if supplier_id else "posting", ref_id=supplier_id,
+            ref_type="posting", ref_id=doc.id, batch_id=line.id, out=out,
             serials=serials, create_batch=True, set_last_cost=True, bin_id=_g(ln, "bin_id"), lot=_g(ln, "lot"),
             supplier_id=supplier_id, cost_known=raw is not None,
             expiry_date=_g(ln, "expiry_date") if part.expiry_tracking else None)
         # 144bo: fresh stock arrived — reset low-stock dedupe + ping any job that was waiting.
         after_oh = await _alerts.global_on_hand(db, part.id)
         await _alerts.on_received(db, org_id, part, before_oh, after_oh)
-        markup = _g(ln, "markup_pct")
+        doc.warehouse_id = out["batch"].warehouse_id
         if markup is not None and cost:
             part.sell_price = q2(cost * (1 + float(markup) / 100.0))
         posted += 1
-        total_cost += qty * cost
-    if supplier_id and total_cost:
-        sup = (await db.execute(select(Supplier).where(
-            Supplier.id == supplier_id, Supplier.org_id == org_id))).scalar_one_or_none()
-        if sup:
-            # 144ax: single write-path keeps Supplier.balance + contact ledger in lockstep.
-            from backend.services.ledger import adjust_supplier_ap
-            await adjust_supplier_ap(db, org_id, sup, total_cost, entry_type="posting",
-                                     note="Stock posting", ref_type="supplier", ref_id=sup.id,
-                                     created_by_id=created_by_id)
-    return posted, q2(total_cost)
+        total_cost += float(line.total)
+    doc.total = total_cost = q2(total_cost)
+    if sup and total_cost:
+        # 144ax: single write-path keeps Supplier.balance + contact ledger in lockstep.
+        from backend.services.ledger import adjust_supplier_ap
+        await adjust_supplier_ap(db, org_id, sup, float(total_cost), entry_type="posting",
+                                 note=f"Delivery {doc.number}", ref_type="posting", ref_id=doc.id,
+                                 created_by_id=created_by_id)
+    return posted, total_cost
 
 
 @router.post("/postings", status_code=201)
@@ -539,11 +552,76 @@ async def _create_posting(data: PostingIn, db: AsyncSession, current: Employee):
     if not data.lines:
         raise HTTPException(422, "Add at least one product line")
     posted, total_cost = await _do_posting(
-        db, current.org_id, current.id, data.location_id, data.supplier_id, data.lines)
+        db, current.org_id, current.id, data.location_id, data.supplier_id, data.lines, data.note)
     from backend.services import serial_intake
     warnings = serial_intake.take_warnings(db)
     await db.commit()
     return {"ok": True, "lines_posted": posted, "total_cost": total_cost, "warnings": warnings}
+
+
+async def _posting(db, current, posting_id: str, *, lock: bool = False):
+    from backend.models import Posting
+    q = select(Posting).where(Posting.id == posting_id, Posting.org_id == current.org_id)
+    doc = (await db.execute(q.with_for_update().execution_options(populate_existing=True) if lock else q)
+           ).scalar_one_or_none()
+    from backend.services import warehouses as _wh
+    reach = await _wh.reach(db, current)
+    if doc is None or (reach is not None and not _wh.reachable(reach, None, doc.warehouse_id)):
+        raise HTTPException(404, "Delivery not found")
+    return doc
+
+
+@router.get("/postings/{posting_id}")
+async def get_posting(
+    posting_id: str,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_manage_inventory")),
+):
+    """One delivery as it was typed in, and whether it can still be undone."""
+    from backend.models import PostingLine as DocLine
+    from backend.models import StockItemBatch, Warehouse
+    doc = await _posting(db, current, posting_id)
+    rows = (await db.execute(select(DocLine, Part.name, StockItemBatch.qty_received, StockItemBatch.qty_remaining)
+                             .join(Part, Part.id == DocLine.part_id)
+                             .outerjoin(StockItemBatch, StockItemBatch.id == DocLine.id)
+                             .where(DocLine.posting_id == doc.id).order_by(Part.name))).all()
+    used = [name for _l, name, got, left in rows if got is None or got != left]
+    costs = await can_see_costs(db, current)
+
+    async def name(model, i):
+        return (await db.execute(select(model.name).where(model.id == i))).scalar() if i else None
+    return {"id": doc.id, "number": doc.number, "status": doc.status, "note": doc.note,
+            "at": doc.created_at.isoformat() if doc.created_at else None,
+            "supplier": await name(Supplier, doc.supplier_id), "warehouse": await name(Warehouse, doc.warehouse_id),
+            "created_by": await name(Employee, doc.created_by_id),
+            "total": float(doc.total or 0) if costs else None,
+            "used": used if doc.status == "posted" else [],
+            "lines": [{"id": ln.id, "part_id": ln.part_id, "part_name": n, "qty": float(ln.qty),
+                       "unit_cost": float(ln.unit_cost or 0) if costs else None} for ln, n, _g, _r in rows]}
+
+
+@router.delete("/postings/{posting_id}")
+async def undo_posting(
+    posting_id: str,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_manage_inventory")),
+):
+    """Undo a delivery typed in wrong, while none of it has been used."""
+    doc = await _posting(db, current, posting_id, lock=True)
+    # claimed first, so two presses can't both take the stock out
+    from backend.models import Posting
+    claimed = await db.execute(update(Posting).where(Posting.id == doc.id, Posting.status == "posted")
+                               .values(status="deleted"))
+    if claimed.rowcount != 1:
+        raise HTTPException(409, f"{doc.number} was already undone")
+    from backend.services import audit
+    from backend.services import warehouses as _wh
+    await _wh.guard_action(db, current, "post", warehouse_id=doc.warehouse_id)
+    priced = await stock_posting.undo_posting(db, doc, actor_id=current.id)
+    await audit.record(db, org_id=current.org_id, actor_id=current.id, action="posting_undone",
+                       entity_type="posting", entity_id=doc.id, diff={"number": doc.number})
+    await db.commit()
+    return {"ok": True, "number": doc.number, "check_prices": priced}
 
 
 # ── 144bk: bulk-posting front doors (preview + commit) + bulk qty adjust ──────
@@ -3032,7 +3110,7 @@ async def list_movements(
     """Global stock movement log, grouped for Orderry's Postings / Write-offs tabs.
     Postings = stock coming in (receive/adjust); Write-offs = stock going out manually."""
     from backend.models import Location
-    types = ["writeoff"] if kind == "writeoff" else ["receive", "adjust"]
+    types = ["writeoff"] if kind == "writeoff" else ["receive", "adjust", "posting_undone"]
     rows = (await db.execute(
         select(StockMovement)
         .join(Part, StockMovement.part_id == Part.id)
@@ -3041,6 +3119,9 @@ async def list_movements(
     rows = await _reachable_rows(db, current, rows)   # SEC-04
     parts = await names_by_id(db, Part.id, Part.name, [m.part_id for m in rows],
                               org_col=Part.org_id, org_id=current.org_id)
+    from backend.models import Posting
+    numbers = await names_by_id(db, Posting.id, Posting.number, [m.ref_id for m in rows if m.ref_type == "posting" and m.ref_id],
+                                org_col=Posting.org_id, org_id=current.org_id)
     locs = {l.id: l.name for l in (await db.execute(
         select(Location).where(Location.org_id == current.org_id))).scalars().all()}
     return {"items": [{
@@ -3048,6 +3129,7 @@ async def list_movements(
         "location": locs.get(m.location_id, "-"), "type": m.movement_type,
         "qty": m.qty, "unit_cost": float(m.unit_cost or 0),
         "ref_type": m.ref_type, "at": m.created_at.isoformat() if m.created_at else None,
+        "posting_id": m.ref_id if m.ref_id in numbers else None, "posting_number": numbers.get(m.ref_id),
     } for m in rows]}
 
 

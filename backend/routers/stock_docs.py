@@ -223,7 +223,8 @@ async def _cost(db: AsyncSession, part_id: str, given: Optional[float]) -> Decim
     # never inflate it — B-04: a made-up 99,999 "return" used to turn a 2-dollar part into drawer
     # cash. DocLine already rejects negative values.
     p = (await db.execute(select(Part).where(Part.id == part_id))).scalar_one_or_none()
-    recorded = Decimal(str((p.avg_cost or p.cost_price or 0) if p else 0))
+    from backend.services.stock_posting import known_cost
+    recorded = Decimal(str(await known_cost(db, p) if p else 0))
     if given is None:
         return recorded
     asked = Decimal(str(given))

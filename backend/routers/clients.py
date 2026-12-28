@@ -1455,32 +1455,38 @@ class BalanceMoveIn(BaseModel):
 async def _assert_payout(db: AsyncSession, current: Employee, client: Client, amount: float,
                          account_id: Optional[str]) -> None:
     """B-02: money goes back to a customer only with the refund right for that cashbox, from an open
-    drawer, and never beyond the credit they have free (a deposit on an open job isn't free). The
-    till may go below zero only for a role that manages the accounts, as for supplier payments."""
+    drawer, and never beyond the credit they have free (a deposit on an open job isn't free) and the
+    money the shop received: credit added by hand with no cashbox can only be spent here. The till
+    may go below zero only for a role that manages the accounts, as for supplier payments."""
     from backend.models import Account
     from backend.routers.cash import assert_account_action
     from backend.services import refunds, scoping
     from backend.services.auth import has_perm
-    from backend.services.ledger import available_credit
+    from backend.services.ledger import available_credit, hand_credit
     from backend.services.money import add_to_column
-    acc = None
-    if account_id:
-        acc = (await db.execute(select(Account).where(
-            Account.id == account_id, Account.org_id == current.org_id))).scalar_one_or_none()
-        if acc is None:
-            raise HTTPException(404, "Cashbox not found")
-        scoping.assert_account_allowed(db, acc.id)
-        assert_account_action(acc, "expense")
-        await refunds.assert_refund_right(db, current, acc)
-        await refunds.require_drawer(db, current.org_id, acc, None)
-        await add_to_column(db, acc, "balance", 0)
+    if not account_id:
+        raise HTTPException(400, "Pick the cashbox the money comes out of.")
+    acc = (await db.execute(select(Account).where(
+        Account.id == account_id, Account.org_id == current.org_id))).scalar_one_or_none()
+    if acc is None:
+        raise HTTPException(404, "Cashbox not found")
+    scoping.assert_account_allowed(db, acc.id)
+    assert_account_action(acc, "expense")
+    await refunds.assert_refund_right(db, current, acc)
+    await refunds.require_drawer(db, current.org_id, acc, None)
+    await add_to_column(db, acc, "balance", 0)
     # Adding 0 takes the row lock (Account, then Client), so payouts at once are checked in turn.
     await add_to_column(db, client, "balance", 0)
     credit = await available_credit(db, current.org_id, client.id)
     if amount > credit + 0.005:
         raise HTTPException(400, f"This customer has {group_amount(credit)} of credit to pay out. "
                                  "Deposits on open jobs are refunded from the job.")
-    if acc is not None and q2(float(acc.balance or 0) - amount) < 0 \
+    can_go = q2(max(0.0, credit - (await hand_credit(db, current.org_id, client.id))[0]))
+    if amount > can_go + 0.005:
+        raise HTTPException(400, f"Only {group_amount(can_go)} of this customer's {group_amount(credit)} credit "
+                                 "can be paid out. The rest was added without money coming in, so it can only "
+                                 "be spent in the shop.")
+    if q2(float(acc.balance or 0) - amount) < 0 \
             and not await has_perm(db, current, "can_manage_accounts"):
         raise HTTPException(409, f"“{acc.name}” holds only {group_amount(float(acc.balance or 0))}; "
                                  f"paying {group_amount(amount)} would take it below zero. "
@@ -1512,6 +1518,7 @@ async def _move_balance(client_id: str, data: BalanceMoveIn, db: AsyncSession, c
     updated atomically alongside the ledger row so the two never disagree.
     """
     from backend.models import ClientLedgerEntry
+    from backend.services.ledger import CASHBOX, NO_CASH
     c = (await db.execute(select(Client).where(
         Client.id == client_id, Client.org_id == current.org_id))).scalar_one_or_none()
     if not c:
@@ -1527,13 +1534,16 @@ async def _move_balance(client_id: str, data: BalanceMoveIn, db: AsyncSession, c
         signed = data.amount               # adjustment keeps the caller's sign
     if data.kind == "payout":
         await _assert_payout(db, current, c, amt, data.account_id)
+    moves_cash = bool(data.account_id) and data.kind in ("advance", "payout")
     entry = ClientLedgerEntry(org_id=current.org_id, client_id=client_id,
                               entry_type=data.kind, amount=signed, note=data.note,
+                              ref_type=CASHBOX if moves_cash else NO_CASH,
+                              ref_id=data.account_id if moves_cash else None,
                               created_by_id=current.id)
     db.add(entry)
     # 144av: an advance (client pays cash in) and a payout (we return cash) physically move the
     # drawer, so mirror them into the cashbox. An adjustment is a book correction → no cash moves.
-    if data.account_id and data.kind in ("advance", "payout"):
+    if moves_cash:
         from backend.routers.cash import post_transaction
         delta = amt if data.kind == "advance" else -amt   # advance → + into account; payout → −
         await post_transaction(db, current.org_id, data.account_id,
@@ -1555,7 +1565,8 @@ async def _move_balance(client_id: str, data: BalanceMoveIn, db: AsyncSession, c
         hit = (await db.execute(select(ClientLedgerEntry.id).where(
             ClientLedgerEntry.org_id == current.org_id, ClientLedgerEntry.client_id == client_id,
             ClientLedgerEntry.entry_type == data.kind, ClientLedgerEntry.amount == signed,
-            ClientLedgerEntry.id != entry.id, ClientLedgerEntry.ref_type.is_(None),
+            ClientLedgerEntry.id != entry.id,
+            ClientLedgerEntry.ref_type.is_(None) | ClientLedgerEntry.ref_type.in_((CASHBOX, NO_CASH)),
             ClientLedgerEntry.created_at >= now_utc() - timedelta(seconds=_DOUBLE_CLICK_S)).limit(1))).first()
         if hit:
             await db.rollback()

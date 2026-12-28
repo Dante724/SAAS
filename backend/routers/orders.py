@@ -2224,21 +2224,21 @@ async def _job_product_lines(db, order) -> list:
         .execution_options(populate_existing=True))).scalars().all()
 
 
-async def _return_parts_on_drop(db, current, order) -> None:
-    """Every part the job took goes back where it came from (stock, bin, serials, cost layers), with
-    a "return" movement. The line then holds nothing (its qty shows as pending), so removing it or
-    dropping the job again can't return the same parts twice. Same reversal as archiving a job."""
-    from backend.routers.feed import log_system_event
-    back = 0.0
-    for line in await _job_product_lines(db, order):
-        taken = (line.qty or 0) - (line.pending_stock or 0)
-        if taken > 0:
-            await _reverse_fulfillment(db, order, line.ref_id, taken)
-            line.pending_stock = line.qty or 0
-            back += taken
-    if back:
-        await log_system_event(db, current.org_id, "order", order.id,
-                               f"Job dropped: {back:g} part(s) returned to stock")
+async def _release_holds(db, order) -> None:
+    """A finished or dropped job needs no more stock: what is held for it is free for other jobs again.
+    Stock rows are locked before the holds, the order every draw uses."""
+    from backend.models import StockReservation
+    from backend.services import stock_rows
+    q = select(StockReservation).where(
+        StockReservation.org_id == order.org_id, StockReservation.order_id == order.id,
+        StockReservation.released == False)  # noqa: E712
+    holds = (await db.execute(q)).scalars().all()
+    for pid, lid in sorted({(h.part_id, h.location_id) for h in holds if h.location_id}):
+        await stock_rows.rows(db, pid, lid, lock=True)
+    for h in (await db.execute(q.with_for_update().execution_options(populate_existing=True))).scalars().all():
+        await stock_rows.reserve(db, h.part_id, h.location_id, -float(h.qty or 0),
+                                 ref_type="reservation", ref_id=h.id)
+        h.released = True
 
 
 async def _retake_parts_on_reopen(db, current, order) -> None:
@@ -2540,21 +2540,19 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
             if _missing:
                 raise HTTPException(409, f"Fill in before closing: {', '.join(_missing)}.")
 
-    # Stock follows a drop: a job closed unsuccessfully gives its parts back, and taking it up
-    # again takes them again (QA F1, as Orderry). Moves between two dropped statuses do neither.
-    # A job that was already finished (Done, Delivered) left with its parts inside the device, so
-    # dropping it afterwards returns nothing (a goods return puts back what the customer brings).
+    # Parts a job took stay taken when it is dropped, as in Orderry: they may be fitted in the item.
+    # Staff take unused ones off the job, which puts them back. A job dropped before this rule had
+    # them returned (its lines are pending), so taking it up again takes them again.
     _drop_rt = not order.is_estimate and order.status != data.status
     _prev_group = await _status_group(db, current.org_id, _rt, order.status)
     _was_dropped = _prev_group == "dropped"
-    entering_drop = _drop_rt and bool(target) and (target.status_group or "") == "dropped" and not _was_dropped
     leaving_drop = _drop_rt and _was_dropped and not (target and (target.status_group or "") == "dropped")
     if leaving_drop:     # before the pending-stock gate: closing it straight away needs them back
         await _retake_parts_on_reopen(db, current, order)
         await db.refresh(order, ["lines"])
 
     # Orderry rule: cannot close an order with products not yet written off from stock
-    # (a dropped job writes nothing off: its parts go back to the shelf below).
+    # (a dropped job is closed as it is: what it still waits for is never taken).
     if is_closing and not is_dropping:
         pending = sum((l.pending_stock or 0) for l in order.lines)
         if pending > 0:
@@ -2578,8 +2576,8 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
     order.status = data.status
     if target and (target.status_group or "") == "dropped" and (data.reason or "").strip():
         order.cancel_reason = data.reason.strip()[:120]
-    if entering_drop and _prev_group != "closed":
-        await _return_parts_on_drop(db, current, order)
+    if (is_closing or is_dropping) and not order.is_estimate:
+        await _release_holds(db, order)
     # Write off (or, on reopen / a normal close, undo) what the customer still owes.
     from backend.services.audit import record as _audit_wo
     from backend.services.order_money import balance_due as _owed
@@ -4370,7 +4368,8 @@ async def reserve_stock_for_order(
     for l in order.lines:
         if l.line_type != "part" or l.kind != "product" or not l.ref_id:
             continue
-        need[l.ref_id] = need.get(l.ref_id, 0) + (l.qty or 0)
+        # what the job already took from stock needs no hold; an estimate has taken nothing
+        need[l.ref_id] = need.get(l.ref_id, 0) + ((l.qty if order.is_estimate else l.pending_stock) or 0)
 
     reserved, short = [], []
     part_names = await names_by_id(db, Part.id, Part.name, list(need),
@@ -4474,6 +4473,9 @@ async def _archive_checks(db, current, order, do_refund):
         Payment.order_id == order.id, Payment.kind == "refund",
         func.coalesce(Payment.method, "").notin_(("balance", "gift_card"))))).scalar() or 0.0
     _net = q2(sum(p.amount for p in _pays) - abs(_refunded_already))
+    if _net > 0:       # an overpayment that already paid something else isn't given back again
+        from backend.services.ledger import overpayment_spent
+        _net = q2(max(0.0, _net - await overpayment_spent(db, order)))
     if _net > 0 and not do_refund:
         raise HTTPException(409, "This order has payments on it. Delete with refund, "
                                  "or void the payments first.")
@@ -5473,13 +5475,17 @@ async def receive_pending_stock(
 ):
     """Write off the pending (not-yet-deducted) stock for a product line,
     once it is available. Deducts whatever it can and reduces pending."""
+    # The job row is locked first: two presses at once (or a press while the line is removed) each
+    # read the same pending quantity and took the parts twice.
     order = (await db.execute(
         select(Order).where(Order.id == order_id, Order.org_id == current.org_id)
     )).scalar_one_or_none()
     if not order:
         raise HTTPException(404, "Order not found")
+    await _lock_for_lines(db, order)
     line = (await db.execute(
         select(OrderLine).where(OrderLine.id == line_id, OrderLine.order_id == order_id)
+        .execution_options(populate_existing=True)
     )).scalar_one_or_none()
     if not line:
         raise HTTPException(404, "Line not found")

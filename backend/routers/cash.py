@@ -1018,6 +1018,7 @@ async def order_payment_context(
             by_method.setdefault(a.payment_option, []).append(_ser_account(a))
     # Paid net of refunds, and what's still owed net of credit notes: the shared definitions the
     # pay endpoint enforces, so the pre-filled amount is never more than the balance due.
+    from backend.services.ledger import overpayment_spent
     from backend.services.order_money import balance_due, credited, net_paid, overpaid
     prepaid = (await db.execute(
         select(func.coalesce(func.sum(Payment.amount), 0)).select_from(Payment)
@@ -1031,7 +1032,8 @@ async def order_payment_context(
         "credited": await credited(db, order_id),
         "prepaid": prepaid,
         "remaining": await balance_due(db, o),
-        "overpaid": await overpaid(db, o),   # refund due if prepayments exceed total
+        # refund due if prepayments exceed total, less what already paid for something else
+        "overpaid": q2(max(0.0, await overpaid(db, o) - await overpayment_spent(db, o))),
         "written_off": float(o.written_off or 0),   # unpaid balance of a dropped job
         "accounts_by_method": by_method,
     }
@@ -1386,7 +1388,8 @@ async def _refund_overpayment(order_id: str, data: PrepayIn, db: AsyncSession, c
     from backend.services import refunds
     from backend.services.order_money import overpaid
     await refunds.assert_refund_right(db, current, acc)     # PR C1 (owner call C6)
-    excess = await overpaid(db, o)
+    from backend.services.ledger import overpayment_spent
+    excess = q2(max(0.0, await overpaid(db, o) - await overpayment_spent(db, o)))
     room = max(excess, await refundable_without_discount(db, o))
     if data.amount is None or data.amount <= 0:
         raise HTTPException(400, "Refund amount must be positive")
