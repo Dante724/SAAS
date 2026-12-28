@@ -208,6 +208,56 @@ describe("Scan to stock — a refused scan belongs to its own code", () => {
     expect(posts[1].body).not.toHaveProperty("serials");    // nor the refused product's IMEI
   });
 
+  it("USB: after a refusal, clicking back into the code box selects its text so the scan replaces it (gap 1)", async () => {
+    stub(() => reply(REFUSE, 422));
+    await open();
+    const code = screen.getByPlaceholderText("SKU / barcode") as HTMLInputElement;
+    fireEvent.change(code, { target: { value: "D-N3" } });
+    fireEvent.keyDown(code, { key: "Enter" });             // refused — code kept
+    await screen.findByText(/type a unit cost above/i);
+    // the person clicks the cost box, then clicks back into the code box to scan the next item
+    fireEvent.click(screen.getByPlaceholderText("avg"));
+    fireEvent.focus(code);
+    fireEvent.click(code);
+    // the whole code is selected, so the scanner overwrites it instead of appending ("D-N3D-N3")
+    expect(code.selectionStart).toBe(0);
+    expect(code.selectionEnd).toBe("D-N3".length);
+  });
+
+  it("USB: Enter in the cost box posts the refused code with the new cost (gap 1)", async () => {
+    let n = 0;
+    stub(() => (++n === 1) ? reply(REFUSE, 422) : reply({ part_name: "Widget", qty_available: 2 }));
+    await open();
+    const code = screen.getByPlaceholderText("SKU / barcode");
+    fireEvent.change(code, { target: { value: "ABC" } });
+    fireEvent.keyDown(code, { key: "Enter" });             // refused
+    await screen.findByText(/type a unit cost above/i);
+    const costBox = screen.getByPlaceholderText("avg");
+    fireEvent.change(costBox, { target: { value: "15" } });
+    fireEvent.keyDown(costBox, { key: "Enter" });          // Enter in the COST box, not the code box
+    await screen.findByText(/Widget → 2 on hand/);
+    expect(posts).toHaveLength(2);
+    expect(posts[1].body.code).toBe("ABC");
+    expect(posts[1].body.unit_cost).toBe(15);
+  });
+
+  it("USB: refuse A, hand-type code B and B's cost, Enter → B is booked at that cost (gap 2)", async () => {
+    let n = 0;
+    stub(() => (++n === 1) ? reply(REFUSE, 422) : reply({ part_name: "Bravo", qty_available: 3 }));
+    await open();
+    const code = screen.getByPlaceholderText("SKU / barcode");
+    fireEvent.change(code, { target: { value: "A" } });
+    fireEvent.keyDown(code, { key: "Enter" });             // refuse A
+    await screen.findByText(/type a unit cost above/i);
+    // hand-type a DIFFERENT code B, then a cost for B
+    fireEvent.change(code, { target: { value: "B" } });
+    fireEvent.change(screen.getByPlaceholderText("avg"), { target: { value: "9" } });
+    fireEvent.keyDown(code, { key: "Enter" });
+    await screen.findByText(/Bravo → 3 on hand/);
+    expect(posts[1].body.code).toBe("B");
+    expect(posts[1].body.unit_cost).toBe(9);               // the 9 belongs to B — not dropped as A's
+  });
+
   it("changing the mode clears the serial, so Write off sends no hidden serial", async () => {
     stub(() => reply({ part_name: "Battery", qty_available: 4 }));
     await open();
