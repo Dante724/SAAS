@@ -268,6 +268,7 @@ describe("Scan to stock — a refused scan belongs to its own code", () => {
     fireEvent.keyDown(code, { key: "Enter" });             // refuse S1 — keeps IMEI-S1, owned by S1
     await screen.findByText(/type a unit cost above/i);
     fireEvent.change(code, { target: { value: "S2" } });   // a DIFFERENT phone, typed by hand
+    fireEvent.blur(code);                                  // leaving the box clears the stale S1 IMEI
     // the kept S1 IMEI leaves the screen, so nobody thinks it will be sent
     expect((screen.getByPlaceholderText(/Fill in before scanning/i) as HTMLInputElement).value).toBe("");
     fireEvent.change(screen.getByPlaceholderText("avg"), { target: { value: "100" } });   // a cost for S2
@@ -295,6 +296,26 @@ describe("Scan to stock — a refused scan belongs to its own code", () => {
     expect(posts[1].body.serials).toEqual(["IMEI-P2"]);
     expect(posts[1].body).not.toHaveProperty("unit_cost"); // the serial did not carry P1's cost across
     expect((screen.getByPlaceholderText("avg") as HTMLInputElement).value).toBe("");   // P1's cost left the box
+  });
+
+  it("USB: a kept serial survives re-typing the SAME code letter by letter, then Enter sends it (gap 1 follow-up)", async () => {
+    let n = 0;
+    stub(() => (++n === 1) ? reply(REFUSE, 422) : reply({ part_name: "Phone", qty_available: 1 }));
+    await open();
+    fireEvent.change(screen.getByPlaceholderText(/Fill in before scanning/i), { target: { value: "IMEI-1" } });
+    const code = screen.getByPlaceholderText("SKU / barcode");
+    fireEvent.change(code, { target: { value: "N5" } });
+    fireEvent.keyDown(code, { key: "Enter" });             // refuse N5 — keeps IMEI-1, owned by N5
+    await screen.findByText(/type a unit cost above/i);
+    fireEvent.change(screen.getByPlaceholderText("avg"), { target: { value: "20" } });
+    // a USB wedge re-types the SAME code one letter at a time — the kept serial must NOT be wiped
+    fireEvent.change(code, { target: { value: "N" } });
+    fireEvent.change(code, { target: { value: "N5" } });
+    expect((screen.getByPlaceholderText(/Fill in before scanning/i) as HTMLInputElement).value).toBe("IMEI-1");
+    fireEvent.keyDown(code, { key: "Enter" });
+    await screen.findByText(/Phone → 1 on hand/);
+    expect(posts[1].body.serials).toEqual(["IMEI-1"]);     // the serial is still sent
+    expect(posts[1].body.unit_cost).toBe(20);
   });
 
   it("changing the mode clears the serial, so Write off sends no hidden serial", async () => {

@@ -110,14 +110,12 @@ export default function ScanStockPanel({ onClose, onPosted }: { onClose: () => v
               <input type="number" min={1} value={qty} onChange={(e) => setQty(Math.max(1, Number(e.target.value) || 1))} className="glass-input rounded-xl px-3 py-2 text-xs w-full font-mono" /></div>
             <div className="flex-1"><label className="block text-xs font-semibold text-ink-tertiary mb-1">Scan / type code</label>
               <input ref={ref} value={code}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  setCode(v);
-                  // Hand-typing a DIFFERENT code: a kept serial that belonged to the old code can't go
-                  // to this one, so drop it from the screen too — nobody should think the old phone's
-                  // IMEI will be sent. (The cost is dropped the same way at post time.)
-                  if (serialCodeRef.current && serialCodeRef.current !== v.trim()) { setSerial(""); }
-                }}
+                onChange={(e) => setCode(e.target.value)}
+                // On blur (NOT per keystroke — a USB scanner types letter by letter, and the first
+                // letter would wipe it mid-scan): if the box holds a different code, drop a kept serial
+                // that belonged to the old one, so nobody thinks the old phone's IMEI will be sent.
+                // post() is the real guard — it never sends a serial that belongs to another code.
+                onBlur={() => { if (code.trim() && serialCodeRef.current && serialCodeRef.current !== code.trim()) setSerial(""); }}
                 onKeyDown={(e) => { if (e.key === "Enter") post(); }}
                 // While a refusal stands, keep the box text selected so the next scan REPLACES it. On
                 // mousedown we preventDefault (Chrome otherwise drops the selection on mouseup, after
