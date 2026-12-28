@@ -157,3 +157,48 @@ async def test_po_receive_explicit_zero_cost_line_is_free_on_purpose(client, db)
     r = await _receive_all(client, H, po_id)
     assert r.status_code in (200, 201), r.text
     assert all(float(b.unit_cost) == 0.0 for b in await _batches(db, pid))
+
+
+async def _no_price_headers(client, db, H):
+    """A staff member who may manage inventory but may NOT see purchase prices."""
+    from backend.models import Employee, Role
+    from backend.services.auth import hash_password
+    org_id = (await client.get("/api/auth/me", headers=H)).json()["org_id"]
+    role = Role(org_id=org_id, name=f"Stock {uuid.uuid4().hex[:4]}", perms_explicit=True,
+                permissions={"can_manage_inventory": True, "can_view_inventory": True,
+                             "can_view_purchase_price": False})
+    db.add(role)
+    await db.flush()
+    email = f"np-{uuid.uuid4().hex[:6]}@test.dev"
+    db.add(Employee(org_id=org_id, name="Stock hand", email=email,
+                    password_hash=hash_password("pw-123456789"), active=True, role_id=role.id))
+    await db.commit()
+    tok = (await client.post("/api/auth/token",
+                             data={"username": email, "password": "pw-123456789"})).json()
+    return {"Authorization": f"Bearer {tok['access_token']}"}
+
+
+# ── B5: the fall-back warning must not leak the cost to a role that can't see prices ─────────────
+async def test_adjust_blank_cost_warning_hides_the_amount_from_a_no_price_role(client, db):
+    """The adjust/scan-adjust and PO-receipt fall-back warnings carry the amount in a redactable
+    `avg_cost` field, never in the free-text message (which the cost middleware can't scrub). So the
+    words are safe for everyone and the number is stripped for a role that can't see prices."""
+    H, loc = await _setup(client)
+    pid = await _product(client, H, "Washer", cost=73)
+
+    # Owner (may see prices): the number is in the field, the message has no digits.
+    r = await client.post(f"/api/inventory/parts/{pid}/adjust", json={
+        "location_id": loc, "qty": 2, "movement_type": "receive"}, headers=H)
+    assert r.status_code in (200, 201), r.text
+    w = next(w for w in r.json()["warnings"] if w["reason"] == "cost_defaulted")
+    assert w["avg_cost"] == 73.0
+    assert not any(ch.isdigit() for ch in w["message"]), w["message"]
+
+    # No-price role: the amount field is stripped by the middleware; the safe message stays.
+    NP = await _no_price_headers(client, db, H)
+    r2 = await client.post(f"/api/inventory/parts/{pid}/adjust", json={
+        "location_id": loc, "qty": 1, "movement_type": "receive"}, headers=NP)
+    assert r2.status_code in (200, 201), r2.text
+    w2 = next(w for w in r2.json()["warnings"] if w["reason"] == "cost_defaulted")
+    assert "avg_cost" not in w2, w2
+    assert not any(ch.isdigit() for ch in w2["message"]), w2["message"]

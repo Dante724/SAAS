@@ -342,9 +342,11 @@ async def adjust_stock(
                 raise HTTPException(422, f"Enter a cost for “{part.name}”: it has no earlier cost to "
                                          "fall back on. For free stock, enter 0 on purpose.")
             cost = float(last)
+            # B5: the amount goes in a redactable field, never in the free-text message (which the
+            # cost middleware can't scrub), so a role that can't see prices can't read it there.
             db.info.setdefault(serial_intake.WARNINGS_KEY, []).append(
-                {"reason": "cost_defaulted", "product": part.name,
-                 "message": f"No cost entered for “{part.name}”, so its last known cost {cost:g} was used."})
+                {"reason": "cost_defaulted", "product": part.name, "avg_cost": cost,
+                 "message": f"No cost entered for “{part.name}”, so its last known cost was used."})
         serials = await serial_intake.validate_intake(db, current.org_id, part, data.qty, data.serials)
         into, loose = await bin_picks.put_in(db, current.org_id, data.bin_id), False
         if data.bins and await bin_picks.enabled(db, current.org_id):
@@ -498,9 +500,10 @@ async def _do_posting(db, org_id, created_by_id, location_id, supplier_id, lines
                 raise HTTPException(422, f"Enter a cost for “{part.name}”: it has no earlier cost to "
                                          "fall back on. For free stock, enter 0 on purpose.")
             cost = float(last)
+            # B5: amount in a redactable field, not in the message (see the note on the adjust path).
             db.info.setdefault(serial_intake.WARNINGS_KEY, []).append(
-                {"reason": "cost_defaulted", "product": part.name,
-                 "message": f"No cost entered for “{part.name}” — used its last known cost {cost:g}."})
+                {"reason": "cost_defaulted", "product": part.name, "avg_cost": cost,
+                 "message": f"No cost entered for “{part.name}”, so its average cost was used."})
         else:
             cost = float(raw)
         serials = await serial_intake.validate_intake(db, org_id, part, qty, _g(ln, "serials"), seen_serials)
@@ -2402,10 +2405,11 @@ async def receive_po(
                                          "has no earlier cost to fall back on. For a free line, enter 0 "
                                          "on purpose.")
             unit_cost = float(last)
+            # B5: amount in a redactable field, not in the message (see the note on the adjust path).
             db.info.setdefault(serial_intake.WARNINGS_KEY, []).append(
-                {"reason": "cost_defaulted", "product": part.name,
+                {"reason": "cost_defaulted", "product": part.name, "avg_cost": unit_cost,
                  "message": f"No cost on the purchase order line for “{part.name}”, so its last known "
-                            f"cost {unit_cost:g} was used."})
+                            "cost was used."})
         if allocate_freight:
             fpu = po_freight_pu.get(pl.id, 0.0)
             unit_cost = q4(unit_cost + fpu)
