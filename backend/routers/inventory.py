@@ -333,11 +333,16 @@ async def adjust_stock(
         cost = data.unit_cost if data.unit_cost is not None else (part.avg_cost or part.cost_price or 0)
         from backend.services import serial_intake
         serials = await serial_intake.validate_intake(db, current.org_id, part, data.qty, data.serials)
+        into = data.bin_id
+        if data.bins and await bin_picks.enabled(db, current.org_id):
+            if len({p.bin_id for p in data.bins}) > 1:
+                raise HTTPException(422, "Choose one bin for stock coming in")
+            into = data.bins[0].bin_id
         await stock_posting.apply_receipt_line(
             db, org_id=current.org_id, part=part, location_id=data.location_id, qty=data.qty,
             unit_cost=float(cost), created_by_id=current.id, ref_type=data.movement_type,
             movement_type=data.movement_type, warehouse_id=_w.id if _w else None,
-            cost_known=data.unit_cost is not None, serials=serials or None, bin_id=data.bin_id)
+            cost_known=data.unit_cost is not None, serials=serials or None, bin_id=into)
         warnings = serial_intake.take_warnings(db)
         await db.commit()
         return {"ok": True, "qty_available": (await stock_rows.totals(db, part_id, data.location_id))[0],
@@ -1153,8 +1158,9 @@ async def part_stock(
     bin_ids = {sl.bin_id for sl in levels if sl.bin_id}
     locs = dict((await db.execute(select(Location.id, Location.name).where(
         Location.id.in_(loc_ids), Location.org_id == current.org_id))).all()) if loc_ids else {}
-    bins = dict((await db.execute(select(StorageBin.id, StorageBin.name).where(
-        StorageBin.id.in_(bin_ids), StorageBin.org_id == current.org_id))).all()) if bin_ids else {}
+    found = (await db.execute(select(StorageBin.id, StorageBin.name, StorageBin.warehouse_id).where(
+        StorageBin.id.in_(bin_ids), StorageBin.org_id == current.org_id))).all() if bin_ids else []
+    bins, bin_wh = {b.id: b.name for b in found}, {b.id: b.warehouse_id for b in found}
     rows = []
     turn = {sl.id: i for i, sl in enumerate(stock_rows.in_order(levels))}     # the order stock is taken in
     for sl in sorted(levels, key=lambda r: (locs.get(r.location_id) or "", r.bin_id is None,
@@ -1162,6 +1168,7 @@ async def part_stock(
         avail = sl.qty_available or 0
         rows.append({"location": locs.get(sl.location_id) or "—", "location_id": sl.location_id,
                      "warehouse_id": sl.warehouse_id, "bin_id": sl.bin_id, "bin": bins.get(sl.bin_id),
+                     "bin_warehouse_id": bin_wh.get(sl.bin_id), "whole": stock_rows.is_counted(part.uom),
                      "take_order": turn[sl.id], "available": avail, "reserved": sl.qty_reserved or 0,
                      "value": q2(avail * unit_cost)})   # 144jv: Amount column (Orderry parity)
     total = sum(r["available"] for r in rows)

@@ -4,7 +4,14 @@ import pytest
 
 from backend.tests.test_bin_picks import _sale, _stocked
 from backend.tests.test_bin_stock_integrity import _in_step, _shop, _till
-from backend.tests.test_inventory_bins_passport_stocktake import _add_product_line, _bin, _order, _product, _start
+from backend.tests.test_inventory_bins_passport_stocktake import (
+    _add_product_line,
+    _bin,
+    _order,
+    _product,
+    _register,
+    _start,
+)
 
 pytestmark = pytest.mark.asyncio
 
@@ -15,7 +22,7 @@ async def _set(client, H, on):
 
 
 async def test_a_new_shop_starts_with_bins_off(client):
-    H, *_ = await _shop(client)
+    H = await _register(client)
     assert (await client.get("/api/staff/inventory-settings", headers=H)).json()["enable_bins"] is False
 
 
@@ -37,6 +44,7 @@ async def test_turning_it_off_moves_nothing_and_selling_goes_on(client, db):
 @pytest.mark.parametrize("counted,left", ((7, {"A1": 3, "B1": 4}), (5, None), (9, None)))
 async def test_a_count_covers_every_bin_as_one_number(client, db, counted, left):
     H, loc, a, b, pid = await _stocked(client)
+    await _set(client, H, False)
     st = await _start(client, H, loc)
     lines = [x for x in (await client.get(f"/api/stocktake/{st}/lines", headers=H)).json()["items"] if x["part_id"] == pid]
     assert [(x["bin"], x["system_qty"]) for x in lines] == [(None, 7)]
@@ -53,6 +61,7 @@ async def test_a_count_covers_every_bin_as_one_number(client, db, counted, left)
 
 async def test_a_bin_label_scan_is_no_bin_and_never_a_new_product(client):
     H, loc, *_ = await _shop(client)
+    await _set(client, H, False)
     c = await _bin(client, H, loc, "C1")
     assert (await client.post("/api/scan/resolve", json={"code": c["barcode"]}, headers=H)).json()["matched"] is False
     st = await _start(client, H, loc, kind="partial")
@@ -76,6 +85,7 @@ async def test_a_count_started_bin_by_bin_can_be_finished(client, db):
 
 async def test_import_and_templates_name_no_bin(client):
     H, loc, *_ = await _shop(client)
+    await _set(client, H, False)
     await _product(client, H)
 
     async def seen():

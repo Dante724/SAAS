@@ -52,6 +52,24 @@ describe("BinPicker", () => {
     render(<BinPicker held={[S1, S2]} picks={[{ bin_id: "s1", qty: 9 }]} qty={9} label="Screen" onChange={() => {}} />);
     expect(screen.queryByRole("button", { name: /^Take/ })).toBeNull();
   });
+  it("keeps what is typed on the way to a small number", () => {
+    render(<Host held={[S1, S2]} />);
+    const box = screen.getByLabelText("Screen from Shelf 2");
+    for (const [typed, n] of [["0", 0], ["0.0", 0], ["0.05", 0.05]] as const) {
+      fireEvent.change(box, { target: { value: typed } });
+      expect((box as HTMLInputElement).value).toBe(typed);
+      expect(last.find((p) => p.bin_id === "s2")?.qty || 0).toBe(n);
+    }
+    fireEvent.change(box, { target: { value: "0" } }); fireEvent.blur(box);
+    expect((box as HTMLInputElement).value).toBe("");
+  });
+  it("a product in whole pieces steps by 1 and refuses half of one", () => {
+    render(<Host held={[{ ...S1, whole: true }, { ...S2, whole: true }]} />);
+    const box = screen.getByLabelText("Screen from Shelf 2");
+    expect(box).toHaveAttribute("step", "1");
+    fireEvent.change(box, { target: { value: "0.5" } });
+    expect(screen.getByRole("alert")).toHaveTextContent("Whole pieces only, not 0.5.");
+  });
   it("folded: shows the bin and opens on Change", async () => {
     render(<Host held={[S1, S2]} folded />);
     expect(screen.queryByRole("spinbutton")).toBeNull();
@@ -64,6 +82,8 @@ it("BinSelect starts on the default bin, or on what the caller says happens by i
   const bins = [{ id: "s1", name: "Shelf 1", is_default: true }, { id: "s2", name: "Shelf 2" }];
   const { rerender } = render(<BinSelect bins={bins} value="" onChange={() => {}} aria-label="Bin" />);
   expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Shelf 1 (default)", "Shelf 2"]);
+  rerender(<BinSelect bins={bins} value="s1" onChange={() => {}} aria-label="Bin" />);
+  expect(screen.getByLabelText("Bin")).toHaveDisplayValue("Shelf 1 (default)");
   rerender(<BinSelect bins={bins} value="" onChange={() => {}} aria-label="Bin" auto="Shelf 2 (sold from here)" />);
   expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Shelf 2 (sold from here)", "Shelf 1", "Shelf 2"]);
 });

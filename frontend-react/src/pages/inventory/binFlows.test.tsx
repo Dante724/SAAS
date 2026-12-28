@@ -29,13 +29,15 @@ const TWO = [row("s1", "Shelf 1", 5), row("s2", "Shelf 2", 2)];
 const P1 = { id: "p1", name: "Screen", sku: "SCR", barcode: "111222333444", sell_price: 50, cost_price: 20, qty_available: 7, uom: "pcs", bins: TWO };
 let on = true;
 let now = TWO;            // what the bins hold when the till looks again
+let units: any[] = [];    // recorded serials
+let into: string | null = null;   // the bin planned for the transfer line
 let refuse = false;       // the next sale finds its bin short
 let stock: any = { items: TWO };
 let writes: { method: string; path: string; body: any }[] = [];
 const sent = (path: string) => writes.find((w) => w.path === path)?.body;
 
 beforeEach(() => {
-  on = true; now = TWO; refuse = false; stock = { items: TWO, total_available: 7 }; writes = []; localStorage.clear();
+  on = true; now = TWO; refuse = false; into = null; units = [{ id: "u1", serial_number: "IMEI-1", status: "in_stock", bin: "Shelf 2", bin_id: "s2", location_id: "L1" }]; stock = { items: TWO, total_available: 7 }; writes = []; localStorage.clear();
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const u = new URL(url, "http://x"); const p = u.pathname.replace("/api", ""); const method = init?.method || "GET";
     const body = init?.body ? JSON.parse(String(init.body)) : null;
@@ -50,7 +52,7 @@ beforeEach(() => {
       return reply({ items: all.filter((b) => !loc || b.location_id === loc) });
     }
     if (p === "/inventory/parts/p1/stock") return reply(stock);
-    if (p === "/serials") return reply({ items: [{ id: "u1", serial_number: "IMEI-1", status: "in_stock", bin: "Shelf 2", bin_id: "s2" }] });
+    if (p === "/serials") return reply({ items: units });
     if (p === "/catalog/products/p1") return reply({ product: P1 });
     if (p === "/catalog/products") return reply({ items: [{ ...P1, bins: on ? now : [] }] });
     if (p === "/sales/lookup") return reply({ items: [{ ...P1, bins: TWO }] });
@@ -62,7 +64,7 @@ beforeEach(() => {
       lines: [{ id: "l1", kind: "product", description: "Screen", qty: 1, total: 50, returnable: 1, sold_from: ["Shelf 2"] }] });
     if (p === "/sales/s9/returns") return reply({ refunded: 50, gift_card: 0 }, 201);
     if (p === "/transfers/t1") return reply({ id: "t1", status: "in_transit", from_location: "Main", to_location: "Annex", to_location_id: "L2",
-      lines: [{ id: "tl", part_id: "p1", part_name: "Screen", qty: 2, serials: [], bins: [{ bin_id: "s2", bin: "Shelf 2", qty: 2 }], to_bin_id: null }] });
+      lines: [{ id: "tl", part_id: "p1", part_name: "Screen", qty: 2, serials: [], bins: [{ bin_id: "s2", bin: "Shelf 2", qty: 2 }], to_bin_id: into }] });
     if (p === "/inventory/po/po1") return reply({ id: "po1", po_number: "PO-1", status: "ordered", location_id: "L1", subtotal: 20, total: 20,
       lines: [{ id: "pl", part_id: "p1", part: "Screen", qty_ordered: 2, qty_received: 0, unit_cost: 10 }] });
     if (p === "/inventory/postings/preview") return reply({ rows: [{ ...body.rows[0], match_status: "matched", part_id: "p1", part_name: "Screen", sku: "SCR", candidates: [] }] });
@@ -163,6 +165,26 @@ describe("job parts", () => {
     await userEvent.click(screen.getByRole("button", { name: "Add" }));
     await waitFor(() => expect(sent("/orders/o1/lines")).toMatchObject({ qty: 1, serial_number: "IMEI-1" }));
   });
+  it("less than one in stock: the line is still for 1", async () => {
+    stock = { items: [row("s1", "Shelf 1", 0.5)] };
+    await job(); await add();
+    await waitFor(() => expect(sent("/orders/o1/lines")).toMatchObject({ qty: 1 }));
+    expect(sent("/orders/o1/lines").bins).toBeUndefined();
+  });
+  it("serialized with no serial recorded here: added like any product", async () => {
+    stock = { items: [TWO[0]], serialized: true };
+    units = [{ id: "u9", serial_number: "FAR-1", status: "in_stock", location_id: "L2" }];
+    await job(); await add();
+    await waitFor(() => expect(sent("/orders/o1/lines")).toMatchObject({ qty: 1, bins: [{ bin_id: "s1", qty: 1 }] }));
+  });
+  it("serialized: offers only this location's units", async () => {
+    stock = { items: [row("s1", "Shelf 1", 1)], serialized: true };
+    units = [...units, { id: "u9", serial_number: "FAR-1", status: "in_stock", location_id: "L2" }];
+    await job(); await add();
+    await screen.findByLabelText("IMEI or serial for Screen");
+    await waitFor(() => expect(document.querySelector('option[value="IMEI-1"]')).toBeTruthy());
+    expect(document.querySelector('option[value="FAR-1"]')).toBeNull();
+  });
   it("the added line shows its bin", async () => {
     await job([{ id: "l1", kind: "product", description: "Screen", qty: 1, unit_price: 40, bins: ["Shelf 1"] }]);
     expect(await screen.findByText(/From Shelf 1/)).toBeInTheDocument();
@@ -185,6 +207,37 @@ describe("stock documents", () => {
     set("Screen from Shelf 2", "2");
     await userEvent.click(screen.getByRole("button", { name: "Return to supplier" }));
     await waitFor(() => expect(sent("/stock-docs/returns")?.lines).toEqual([{ part_id: "p1", qty: 2, bins: [{ bin_id: "s2", qty: 2 }] }]));
+  });
+  it("clearing and retyping the quantity keeps the chosen bin", async () => {
+    render(<SupplierReturnModal products={[P1 as any]} preselected={["p1"]} onClose={() => {}} onDone={() => {}} />);
+    await screen.findByLabelText("Screen from Shelf 2");
+    set("Supplier", "sup"); set("Screen from Shelf 2", "1"); set("Screen from Shelf 1", "");
+    set("Quantity 1", ""); set("Quantity 1", "2");
+    await userEvent.click(screen.getByRole("button", { name: "Return to supplier" }));
+    await waitFor(() => expect(sent("/stock-docs/returns")?.lines).toEqual([{ part_id: "p1", qty: 2, bins: [{ bin_id: "s2", qty: 2 }] }]));
+  });
+  it("removing an earlier line leaves the bins of the next one alone", async () => {
+    render(<SupplierReturnModal products={[P1 as any, { ...P1, id: "p2", name: "Cable" } as any]} preselected={["p2", "p1"]} onClose={() => {}} onDone={() => {}} />);
+    await screen.findByLabelText("Screen from Shelf 2");
+    set("Supplier", "sup"); set("Screen from Shelf 2", "1"); set("Screen from Shelf 1", "");
+    await userEvent.click(screen.getAllByRole("button", { name: "Remove line" })[0]);
+    await userEvent.click(screen.getByRole("button", { name: "Return to supplier" }));
+    await waitFor(() => expect(sent("/stock-docs/returns")?.lines).toEqual([{ part_id: "p1", qty: 1, bins: [{ bin_id: "s2", qty: 1 }] }]));
+  });
+  it("offers only the bins of the warehouse it leaves", async () => {
+    stock = { items: [{ ...TWO[0], bin_warehouse_id: "W1" }, { ...row("s3", "Shelf 3", 4), bin_warehouse_id: "W1" }, { ...TWO[1], bin_warehouse_id: "W2" }] };
+    render(<SupplierReturnModal products={[P1 as any]} preselected={["p1"]} onClose={() => {}} onDone={() => {}} />);
+    await screen.findByLabelText("Screen from Shelf 3");
+    expect(screen.queryByLabelText("Screen from Shelf 2")).toBeNull();
+  });
+  it("receiving a transfer: a planned bin can go back to the default one", async () => {
+    into = "n2";
+    render(<TransferDrawer id="t1" onClose={() => {}} onChanged={() => {}} />);
+    const bin = await screen.findByLabelText("Bin for Screen");
+    expect(bin).toHaveValue("n2");
+    fireEvent.change(bin, { target: { value: "" } });
+    await userEvent.click(screen.getByRole("button", { name: "Receive" }));
+    await waitFor(() => expect(sent("/transfers/t1/receive").lines).toEqual([{ line_id: "tl", qty_received: 2, to_bin_id: "" }]));
   });
   it("receiving a transfer: shows the bins it came from, and each line can go into its own", async () => {
     render(<TransferDrawer id="t1" onClose={() => {}} onChanged={() => {}} />);
@@ -223,6 +276,18 @@ describe("adjust", () => {
     set("Screen from Shelf 1", ""); set("Screen from Shelf 2", "2");
     await userEvent.click(screen.getByRole("button", { name: "Apply adjustment" }));
     await waitFor(() => expect(sent("/inventory/parts/p1/adjust")).toMatchObject({ qty: 2, movement_type: "writeoff", bins: [{ bin_id: "s2", qty: 2 }] }));
+  });
+  it("stock out: clearing and retyping the quantity keeps the chosen bin", async () => {
+    await open();
+    fireEvent.change(screen.getByPlaceholderText("0"), { target: { value: "1" } });
+    fireEvent.change(screen.getByDisplayValue("Receive (+)"), { target: { value: "writeoff" } });
+    await screen.findByLabelText("Screen from Shelf 2");
+    set("Screen from Shelf 2", "1"); set("Screen from Shelf 1", "");
+    const qty = () => screen.getAllByPlaceholderText("0")[0];
+    fireEvent.change(qty(), { target: { value: "" } }); fireEvent.change(qty(), { target: { value: "2" } });
+    await waitFor(() => expect(screen.getByLabelText("Screen from Shelf 2")).toHaveValue(2));
+    await userEvent.click(screen.getByRole("button", { name: "Apply adjustment" }));
+    await waitFor(() => expect(sent("/inventory/parts/p1/adjust")).toMatchObject({ qty: 2, bins: [{ bin_id: "s2", qty: 2 }] }));
   });
   it("setting off: stock by location, no bins anywhere", async () => {
     on = false; await open();

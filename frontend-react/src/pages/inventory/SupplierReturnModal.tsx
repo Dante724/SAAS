@@ -15,7 +15,9 @@ import type { Product } from "./types";
 // supplier, who either credits our balance with them or refunds cash into one of our accounts.
 // Customer returns are not this: they are made on the sale (Sales) and put stock back.
 type Opt = { id: string; name: string };
-type Line = { part_id: string; qty: number; serials: string[]; bins?: PickedLine };
+type Line = { key: number; part_id: string; qty: number; serials: string[]; bins?: PickedLine };
+let lineKey = 0;      // a line keeps its key when one above it goes, so its bins stay with it
+const blankLine = (part_id = ""): Line => ({ key: ++lineKey, part_id, qty: 1, serials: [] });
 export type Settlement = "balance" | "cash";
 
 /** The request body: reason and note become the document's note; a serialized product's line is
@@ -40,7 +42,7 @@ export default function SupplierReturnModal({ products, preselected, onClose, on
   const [warehouses, setWarehouses] = useState<(Opt & { location_id?: string })[]>([]);
   const [accounts, setAccounts] = useState<Opt[] | null>(null);   // null = not allowed to see them
   const [f, setF] = useState({ supplier_id: "", warehouse_id: "", settlement: "balance" as Settlement, account_id: "", reason: "", note: "" });
-  const [lines, setLines] = useState<Line[]>(preselected.length ? preselected.map((id) => ({ part_id: id, qty: 1, serials: [] })) : [{ part_id: "", qty: 1, serials: [] }]);
+  const [lines, setLines] = useState<Line[]>(preselected.length ? preselected.map((id) => blankLine(id)) : [blankLine()]);
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
   const saveKey = useRef(idempotencyKey());
   const set = (patch: Partial<typeof f>) => setF((x) => ({ ...x, ...patch }));
@@ -140,10 +142,10 @@ export default function SupplierReturnModal({ products, preselected, onClose, on
 
       <div>
         <div className="flex items-center justify-between mb-1"><span className="text-xs font-semibold text-ink-tertiary">Products</span>
-          <button type="button" onClick={() => setLines((ls) => [...ls, { part_id: "", qty: 1, serials: [] }])} className="text-primary text-xs font-semibold flex items-center gap-1"><M n="add" c="text-sm" />Add line</button></div>
+          <button type="button" onClick={() => setLines((ls) => [...ls, blankLine()])} className="text-primary text-xs font-semibold flex items-center gap-1"><M n="add" c="text-sm" />Add line</button></div>
         <div className="space-y-2">
           {lines.map((l, i) => (
-            <div key={i}>
+            <div key={l.key}>
               <div className="flex items-center gap-2">
                 <TeklySelect aria-label={`Product ${i + 1}`} value={l.part_id} onChange={(e) => setLine(i, { part_id: e.target.value, serials: [], bins: undefined })} className="flex-1 min-w-0 glass-input rounded-xl px-3 py-2 text-xs">
                   <option value="">Select product…</option>

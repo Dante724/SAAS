@@ -260,6 +260,7 @@ async def test_product_card_shows_per_bin_quantities_and_moves_between_bins(clie
 @pytest.mark.asyncio
 async def test_a_job_takes_from_the_chosen_bin_and_gives_back_to_it(client):
     H = await _register(client)
+    await client.put("/api/staff/inventory-settings", json={"enable_bins": True}, headers=H)
     loc = await _loc(client, H)
     a = await _bin(client, H, loc, "A1")
     b = await _bin(client, H, loc, "B1")
@@ -884,6 +885,7 @@ async def test_deleting_a_job_line_gives_each_bin_back_what_it_gave(client):
 @pytest.mark.asyncio
 async def test_a_named_serial_comes_out_of_its_own_bin(client):
     H = await _register(client)
+    await client.put("/api/staff/inventory-settings", json={"enable_bins": True}, headers=H)
     loc = await _loc(client, H)
     a = await _bin(client, H, loc, "A1")
     b = await _bin(client, H, loc, "B1")

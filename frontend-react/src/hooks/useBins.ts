@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api/client";
+import { loadFailed } from "../lib/notice";
 import { heldAt, type Bin, type BinStockRow, type HeldBin } from "../lib/stockBins";
 
 /** The shop's "Shelf and bin locations" setting: off (or not loaded yet) hides every bin field. */
@@ -24,14 +25,14 @@ export function useLocationBins(locationId: string | null | undefined, on: boole
     let live = true;
     api.get<{ items: Bin[] }>(`/bins?location_id=${encodeURIComponent(locationId)}`)
       .then((r) => { if (live) setBins((r.items || []).filter((b) => !warehouseId || !b.warehouse_id || b.warehouse_id === warehouseId)); })
-      .catch(() => { if (live) setBins([]); });
+      .catch((e) => { if (live) { setBins([]); loadFailed("bins")(e); } });
     return () => { live = false; };
   }, [locationId, on, warehouseId]);
   return bins;
 }
 
-/** Where a product is at a location. `held` is null while loading. With a warehouse, stock in no bin
- *  is that warehouse's own when it has any, as stock documents draw it. */
+/** Where a product is at a location. `held` is null while loading. With a warehouse: its own bins, and
+ *  the stock in no bin that is its own (or nobody's), as stock documents draw it. */
 export function useHeldBins(partId: string, locationId: string | null | undefined, warehouseId?: string): { held: HeldBin[] | null; failed: boolean; retry: () => void } {
   const [held, setHeld] = useState<HeldBin[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -43,8 +44,9 @@ export function useHeldBins(partId: string, locationId: string | null | undefine
     api.get<{ items: BinStockRow[] }>(`/inventory/parts/${partId}/stock`)
       .then((r) => {
         const rows = r.items || [];
-        const own = !!warehouseId && rows.some((x) => x.warehouse_id === warehouseId && x.available > 0);
-        if (live) setHeld(heldAt(own ? rows.filter((x) => x.bin_id || x.warehouse_id === warehouseId) : rows, locationId));
+        const own = rows.some((x) => !x.bin_id && x.warehouse_id === warehouseId && x.available > 0) ? warehouseId : null;
+        const ours = (x: BinStockRow) => (x.bin_id ? !x.bin_warehouse_id || x.bin_warehouse_id === warehouseId : (x.warehouse_id || null) === own);
+        if (live) setHeld(heldAt(warehouseId ? rows.filter(ours) : rows, locationId));
       })
       .catch(() => { if (live) setFailed(true); });
     return () => { live = false; };

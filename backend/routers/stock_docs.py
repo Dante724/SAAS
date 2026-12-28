@@ -30,6 +30,7 @@ from backend.models import (
     Supplier,
     WriteOff,
     WriteOffLine,
+    StorageBin,
 )
 from backend.services import bin_picks
 from backend.services import serial_log
@@ -70,12 +71,9 @@ class DocLine(BaseModel):
     comment_public: bool = False
 
 
-def _picks(ln: DocLine, part, unit) -> Optional[list]:
+def _picks(ln: DocLine, unit) -> Optional[list]:
     """The bins chosen on a line. A serial unit comes out of its own bin, whatever the line says."""
-    picks = None if unit is not None else bin_picks.merged(ln.bins, ln.bin_id, ln.qty)
-    if picks:
-        bin_picks.check_total(picks, ln.qty, part.name)
-    return picks
+    return None if unit is not None else bin_picks.merged(ln.bins, ln.bin_id, ln.qty)
 
 
 async def _reachable_docs(db: AsyncSession, current, docs: list) -> list:
@@ -94,26 +92,33 @@ async def _stock_rows(db: AsyncSession, part_id: str, warehouse) -> list[StockLe
     # and PO receipts actually write (they key StockLevel by location_id, warehouse_id NULL).
     # 144bg: without this, write-offs/transfers read an empty warehouse-only row set and 409.
     # ii144a: a product can sit in several rows (one per bin) — return them all.
-    rows = (await db.execute(select(StockLevel).where(
+    # Never another warehouse's stock at the same address: a bin's row carries no warehouse, its bin does.
+    tagged = (await db.execute(select(StockLevel).where(
         StockLevel.part_id == part_id,
         StockLevel.warehouse_id == warehouse.id))).scalars().all()
-    if not rows:
-        rows = await stock_rows.rows(db, part_id, warehouse.location_id)
+    here = await stock_rows.rows(db, part_id, warehouse.location_id)
+    ids = {r.bin_id for r in here if r.bin_id}
+    bin_wh = dict((await db.execute(select(StorageBin.id, StorageBin.warehouse_id).where(
+        StorageBin.id.in_(ids)))).all()) if ids else {}
+    loose = [r for r in tagged if r.bin_id is None and (r.qty_available or 0) > 0] \
+        or [r for r in here if r.bin_id is None and r.warehouse_id is None]
+    rows = loose + [r for r in here if r.bin_id and bin_wh.get(r.bin_id) in (None, warehouse.id)]
     return stock_rows.in_order(rows)      # the query has no order: the same bin is drawn every time
 
 
 async def _take_stock(db: AsyncSession, part_id: str, warehouse, qty: float, *,
-                      doc: str, bin_id: Optional[str] = None, picks: Optional[list] = None) -> list:
+                      doc: str, bin_id: Optional[str] = None, picks: Optional[list] = None,
+                      spare: Optional[dict] = None) -> list:
     """Take the stock off the shelf and its cost layers; returns [(bin, qty), …] actually drawn.
     `picks` are the bins a person chose (`bin_picks`): exactly those, or 409. `bin_id` is only where to
     start (a serial unit's own bin, the bin a corrected line used)."""
-    if picks:
-        picks = await bin_picks.settle(db, picks, part_id, warehouse.location_id, qty,
-                                       rows=await _stock_rows(db, part_id, warehouse))
-    if picks:
+    if picks or spare:
         part = (await db.execute(select(Part).where(Part.id == part_id))).scalar_one()
+        picks = await bin_picks.settle(db, warehouse.org_id, part, picks, warehouse.location_id, qty, spare=spare,
+                                       rows=await _stock_rows(db, part_id, warehouse), warehouse_id=warehouse.id)
+    if picks:
         drawn = await bin_picks.draw(db, warehouse.org_id, part, warehouse.location_id, picks,
-                                     rows=await _stock_rows(db, part_id, warehouse))
+                                     rows=await _stock_rows(db, part_id, warehouse), warehouse_id=warehouse.id)
         await _deplete_batches_fefo(db, part_id, warehouse, qty)
         return drawn
     if bin_id:
@@ -307,7 +312,7 @@ async def _create_return(data: ReturnIn, db: AsyncSession, current: Employee):
     await db.flush()
 
     total = Decimal("0")
-    for ln in data.lines:
+    for at, ln in enumerate(data.lines):
         part = (await db.execute(select(Part).where(
             Part.id == ln.part_id, Part.org_id == current.org_id))).scalar_one_or_none()
         if not part:
@@ -326,7 +331,8 @@ async def _create_return(data: ReturnIn, db: AsyncSession, current: Employee):
                 raise HTTPException(409, f"{unit.serial_number} isn't in stock here")
         cost = await _cost(db, ln.part_id, ln.unit_cost)
         drawn = await _take_stock(db, ln.part_id, w, ln.qty, doc="return",
-                                  bin_id=unit.bin_id if unit else None, picks=_picks(ln, part, unit))
+                                  bin_id=unit.bin_id if unit else None, picks=_picks(ln, unit),
+                                  spare=None if unit else bin_picks.chosen_in(data.lines[at + 1:], ln.part_id))
         if unit is not None:
             unit.status = "written_off"
             serial_log.record(db, unit, "returned", ref_type="purchase_return", ref_id=doc.id,
@@ -509,7 +515,7 @@ async def _create_write_off(data: WriteOffIn, db: AsyncSession, current: Employe
     await db.flush()
 
     total = Decimal("0")
-    for ln in data.lines:
+    for at, ln in enumerate(data.lines):
         part = (await db.execute(select(Part).where(
             Part.id == ln.part_id, Part.org_id == current.org_id))).scalar_one_or_none()
         if not part:
@@ -527,7 +533,8 @@ async def _create_write_off(data: WriteOffIn, db: AsyncSession, current: Employe
                 raise HTTPException(409, f"{unit.serial_number} isn't in stock here")
         cost = await _cost(db, ln.part_id, ln.unit_cost)
         drawn = await _take_stock(db, ln.part_id, w, ln.qty, doc="write off",
-                                  bin_id=unit.bin_id if unit else None, picks=_picks(ln, part, unit))
+                                  bin_id=unit.bin_id if unit else None, picks=_picks(ln, unit),
+                                  spare=None if unit else bin_picks.chosen_in(data.lines[at + 1:], ln.part_id))
         if ln.serialized_item_id:
             if unit:
                 unit.status = "written_off"

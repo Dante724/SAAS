@@ -252,6 +252,7 @@ async def test_transfer_whose_bin_ran_short_says_so(client, db):
 
 async def test_stock_list_filters_by_bin_and_names_bins_only_when_the_setting_is_on(client, db):
     H, loc, a, b, pid = await _stocked(client)
+    await client.put("/api/staff/inventory-settings", json={"enable_bins": False}, headers=H)
     loose = (await _product(client, H))["id"]
     await _receive(client, H, loc, loose, 1)
     ids = lambda r: {i["id"] for i in r.json()["items"]}   # noqa: E731

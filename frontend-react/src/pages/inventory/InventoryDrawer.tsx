@@ -268,7 +268,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
         ...(withSerials ? { serials: adjSerials } : {}), ...(adjTakes && adjPicked ? { bins: adjPicked.picks } : {}),
         ...(!adjOut && adjBin ? { bin_id: adjBin } : {}) });
       flash("Stock adjusted");
-      setAdjOpen(false); setAdjQty(""); setAdjNote(""); setAdjSerials([]); setAdjBin("");
+      setAdjOpen(false); setAdjQty(""); setAdjNote(""); setAdjSerials([]); setAdjBin(""); setAdjPicked(undefined);
       setStock(null); setMoves(null); setBatches(null);   // refetch affected tabs
     } catch (e: any) { flash(e.message || "Couldn't adjust the stock"); } finally { setAdjBusy(false); }
   }

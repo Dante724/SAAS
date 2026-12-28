@@ -52,8 +52,10 @@ async def _in_step(client, db, H, pid, want: dict):
 
 
 async def _shop(client, *, default=None):
-    """A shop with bins A1 and B1 (`default` names the default one)."""
+    """A shop that uses bins, with A1 and B1 (`default` names the default one)."""
     H = await _register(client)
+    r = await client.put("/api/staff/inventory-settings", json={"enable_bins": True}, headers=H)
+    assert r.status_code == 200, r.text
     loc = await _loc(client, H)
     a = await _bin(client, H, loc, "A1", is_default=default == "A1")
     b = await _bin(client, H, loc, "B1", is_default=default == "B1")

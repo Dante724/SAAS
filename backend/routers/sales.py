@@ -482,7 +482,8 @@ async def lookup_code(
         stock = {pid: float(qty or 0) for pid, qty in (await db.execute(q.group_by(StockLevel.part_id))).all()}
     from backend.routers.catalog_products import _thumbnails
     thumbs = await _thumbnails(db, [p.id for p in parts]) if parts else {}
-    held = await bin_picks.bins_of(db, [p.id for p in parts], loc_id)
+    held = await bin_picks.bins_of(db, [p.id for p in parts], loc_id) \
+        if await bin_picks.enabled(db, current.org_id) else {}
     return {"code": code, "items": [{
         "id": p.id, "name": p.name, "sku": p.sku, "barcode": p.barcode, "code": p.code,
         "mpn": getattr(p, "mpn", None), "sell_price": p.sell_price or 0,
@@ -714,7 +715,7 @@ async def _create_sale(data: SaleIn, db: AsyncSession, current: Employee):
     total_cost = 0.0
     from backend.services.tax import pos_line_tax
     sale_lines = []
-    for li in data.lines:
+    for at, li in enumerate(data.lines):
         line_total = q2(li.unit_price * li.qty * (1 - (li.discount or 0) / 100))
         cost = 0.0
         draws = None
@@ -723,6 +724,7 @@ async def _create_sale(data: SaleIn, db: AsyncSession, current: Employee):
                 Part.id == li.ref_id, Part.org_id == current.org_id))).scalar_one_or_none()
             if not part:
                 raise HTTPException(404, f"Product not found: {li.description}")
+            stock_rows.check_whole(part, li.qty)
             have, _held = await stock_rows.totals(db, li.ref_id, loc_id)
             if have < li.qty:
                 raise HTTPException(409, f"Only {have:g} of '{part.name}' in this warehouse")
@@ -749,10 +751,10 @@ async def _create_sale(data: SaleIn, db: AsyncSession, current: Employee):
                 for b_id, n in per_bin.items():
                     taken += await stock_rows.draw(db, li.ref_id, loc_id, n, bin_id=b_id)
                 rest = li.qty - len(units)
-                picks = await bin_picks.settle(db, None if units else bin_picks.merged(li.bins, None, li.qty),
-                                               part.id, loc_id, li.qty)
+                picks = None if units else await bin_picks.settle(
+                    db, current.org_id, part, bin_picks.merged(li.bins, None, li.qty), loc_id, li.qty,
+                    spare=bin_picks.chosen_in(data.lines[at + 1:], part.id))
                 if picks:
-                    bin_picks.check_total(picks, li.qty, part.name)
                     taken += await bin_picks.draw(db, current.org_id, part, loc_id, picks)
                 elif rest > 1e-9:
                     taken += await stock_rows.draw(db, li.ref_id, loc_id, rest)
@@ -870,7 +872,8 @@ async def get_sale(
     lines = (await db.execute(select(SaleLine).where(SaleLine.sale_id == sale.id))).scalars().all()
     out = await _line_serials(db, current.org_id, lines, still_sold=True)
     from backend.models import StorageBin
-    sold_bins = {b for ln in lines for b, _q in (ln.stock_draws or {}).get("bins") or [] if b}
+    sold_bins = {b for ln in lines for b, _q in (ln.stock_draws or {}).get("bins") or [] if b} \
+        if await bin_picks.enabled(db, current.org_id) else set()
     bin_names = dict((await db.execute(select(StorageBin.id, StorageBin.name).where(
         StorageBin.id.in_(sold_bins), StorageBin.org_id == current.org_id,
         StorageBin.active == True))).all()) if sold_bins else {}  # noqa: E712

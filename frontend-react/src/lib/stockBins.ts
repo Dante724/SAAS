@@ -3,6 +3,7 @@
 
 export type BinStockRow = {
   location: string; location_id?: string; bin_id?: string | null; bin?: string | null; warehouse_id?: string | null;
+  bin_warehouse_id?: string | null; whole?: boolean;
   available: number; reserved?: number; value?: number | null; take_order?: number;
 };
 
@@ -27,7 +28,8 @@ export function byLocation(rows: BinStockRow[]): LocationTotal[] {
 }
 
 /** A place at one location that holds a product: a bin, or (bin_id null) stock that is in no bin. */
-export type HeldBin = { bin_id: string | null; bin?: string | null; location_id?: string; available: number };
+export type HeldBin = { bin_id: string | null; bin?: string | null; location_id?: string; available: number;
+  whole?: boolean };      // the product is counted in whole pieces
 /** What a line takes from one place. `auto` marks what the screen filled in by itself: the server may take
  *  it elsewhere if that bin is short by then. Without it a person chose, and it is exactly these. */
 export type BinPick = { bin_id: string | null; qty: number; auto?: boolean };
@@ -48,7 +50,7 @@ export function heldAt(rows: (HeldBin | BinStockRow)[], locationId?: string | nu
     const key = r.bin_id || "";
     const hit = at.get(key);
     if (hit) hit.available += r.available;
-    else at.set(key, { bin_id: r.bin_id || null, bin: r.bin, location_id: r.location_id, available: r.available });
+    else at.set(key, { bin_id: r.bin_id || null, bin: r.bin, location_id: r.location_id, available: r.available, ...(r.whole ? { whole: true } : {}) });
   }
   return [...at.values()];
 }
@@ -76,6 +78,7 @@ export function fitPicks(prev: BinPick[] | undefined, held: HeldBin[], qty: numb
 export function pickProblem(held: HeldBin[], picks: BinPick[] | undefined, qty: number): string | null {
   for (const p of picks || []) {
     const h = held.find((x) => x.bin_id === p.bin_id);
+    if (h?.whole && p.qty % 1 > 1e-9) return `Whole pieces only, not ${num(p.qty)}.`;
     if (p.qty > 0 && !h) return p.bin_id ? "The bin you chose is empty now." : "Nothing is left outside a bin.";
     if (p.qty > (h?.available || 0) + 1e-9) return `Only ${num(h?.available || 0)} ${p.bin_id ? `in ${placeName(h)}` : "outside a bin"}, not ${num(p.qty)}.`;
   }

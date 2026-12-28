@@ -91,7 +91,7 @@ export default function TransferDrawer({ id, onClose, onChanged }: { id: string;
       await api.post(`/transfers/${id}/receive`, { lines: t.lines.map((l) => ({
         line_id: l.id, qty_received: arrivedQty(l),
         ...(l.serials?.length ? { serials: gotSerials[l.id] || [] } : {}),
-        ...(bins.length && into[l.id] ? { to_bin_id: into[l.id] } : {}) })) });
+        ...(bins.length ? { to_bin_id: into[l.id] || "" } : {}) })) });
       await move("completed");                             // the stock lands at the destination
       setDone(`Received at ${t.to_location || "the destination"}. The stock is on its shelf.`);
       onChanged();

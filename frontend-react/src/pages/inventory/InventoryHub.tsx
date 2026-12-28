@@ -910,19 +910,29 @@ export default function InventoryHub() {
   );
 }
 
+type StockLine = { key: number; part_id: string; qty: number; serials?: string[]; bins?: PickedLine };
+let lineKey = 0;      // a line keeps its key when one above it goes, so its bins stay with it
+const blankLine = (part_id = ""): StockLine => ({ key: ++lineKey, part_id, qty: 1 });
+
 /* ── Stock action modal: Transfer + Write-off with a line builder ─────────── */
 function ActionModal({ kind, products, preselected, onClose, onDone }:
   { kind: "transfer" | "stocktake" | "write-off" | "return" | "conversion"; products: Product[]; preselected: string[]; onClose: () => void; onDone: () => void }) {
   const [locations, setLocations] = useState<{ id: string; name: string }[]>([]);
   const [fromLoc, setFromLoc] = useState(""); const [toLoc, setToLoc] = useState("");
   const [reason, setReason] = useState(""); const [note, setNote] = useState("");
-  const [lines, setLines] = useState<{ part_id: string; qty: number; serials?: string[]; bins?: PickedLine }[]>(
-    preselected.length ? preselected.map((id) => ({ part_id: id, qty: 1 })) : [{ part_id: "", qty: 1 }]);
+  const [lines, setLines] = useState<StockLine[]>(() => preselected.length ? preselected.map((id) => blankLine(id)) : [blankLine()]);
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
   const saveKey = useRef(idempotencyKey());
   const binsOn = useBinsEnabled();
   const intoBins = useLocationBins(toLoc, binsOn && kind === "transfer");
   const [intoBin, setIntoBin] = useState("");   // "" = the destination's default bin
+  // A write-off leaves the location's default warehouse, so only that one's bins are offered.
+  const [warehouses, setWarehouses] = useState<{ id: string; location_id?: string; is_default?: boolean }[]>([]);
+  useEffect(() => {
+    if (binsOn && kind === "write-off") api.get<any>("/settings/warehouses?kind=product").then((r) => setWarehouses(r.items || [])).catch(loadFailed("warehouses"));
+  }, [binsOn, kind]);
+  const atFrom = warehouses.filter((w) => w.location_id === fromLoc);
+  const fromWarehouse = (atFrom.find((w) => w.is_default) || atFrom[0])?.id;
 
   useEffect(() => {
     api.get<any>("/staff/locations").then((r) => {
@@ -933,7 +943,7 @@ function ActionModal({ kind, products, preselected, onClose, onDone }:
 
   const title = kind === "transfer" ? "New stock transfer" : "New write-off";
   const setLine = (i: number, k: string, v: any) => setLines((ls) => ls.map((l, j) => j === i ? { ...l, [k]: v } : l));
-  const addLine = () => setLines([...lines, { part_id: "", qty: 1 }]);
+  const addLine = () => setLines([...lines, blankLine()]);
   const rmLine = (i: number) => setLines(lines.filter((_, j) => j !== i));
 
   // QA F2: a serialized product's line names the IMEI / serial of each unit that moves
@@ -1003,7 +1013,7 @@ function ActionModal({ kind, products, preselected, onClose, onDone }:
               <button onClick={addLine} className="text-primary text-xs font-semibold flex items-center gap-1"><M n="add" c="text-sm" />Add line</button></div>
             <div className="space-y-2">
               {lines.map((l, i) => (
-                <div key={i}>
+                <div key={l.key}>
                 <div className="flex items-center gap-2">
                   <TeklySelect value={l.part_id} onChange={(e) => setLines(lines.map((x, j) => j === i ? { ...x, part_id: e.target.value, serials: [], bins: undefined } : x))} className="flex-1 min-w-0 glass-input rounded-xl px-3 py-2 text-xs">
                     <option value="">Select product…</option>
@@ -1019,7 +1029,7 @@ function ActionModal({ kind, products, preselected, onClose, onDone }:
                     onChange={(v) => setLine(i, "serials", v)} />
                 )}
                 {binsOn && l.part_id && !isSerialized(l.part_id) && (
-                  <LineBins partId={l.part_id} locationId={fromLoc} qty={l.qty} value={l.bins} label={nameOf(l.part_id)}
+                  <LineBins partId={l.part_id} locationId={fromLoc} warehouseId={fromWarehouse} qty={l.qty} value={l.bins} label={nameOf(l.part_id)}
                     onPicked={(v) => setLine(i, "bins", v)} onQty={(n) => setLine(i, "qty", n)} />
                 )}
                 </div>

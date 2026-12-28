@@ -1,9 +1,17 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useState, type InputHTMLAttributes } from "react";
 import TeklySelect from "./TeklySelect";
 import { useHeldBins } from "../hooks/useBins";
 import { binsBlock, fitPicks, otherBins, pickedQty, pickProblem, picksLabel, placeName, type Bin, type BinPick, type HeldBin } from "../lib/stockBins";
 
 const linkBtn = "h-8 max-sm:h-11 px-2 -mr-2 rounded-lg text-xs font-semibold text-primary hover:bg-primary/5 disabled:opacity-50 disabled:cursor-not-allowed";
+
+/** One bin's quantity. What is typed stays as typed ("0.0" on the way to "0.05") while it still means `n`. */
+function QtyBox({ n, whole, onChange, ...rest }: { n: number; whole?: boolean; onChange: (n: number) => void } & Omit<InputHTMLAttributes<HTMLInputElement>, "onChange">) {
+  const [text, setText] = useState("");
+  return <input {...rest} type="number" min={0} step={whole ? 1 : "any"} inputMode={whole ? "numeric" : "decimal"} placeholder="0"
+    value={text !== "" && Number(text) === n ? text : n || ""}
+    onChange={(e) => { setText(e.target.value); onChange(Math.max(0, Number(e.target.value) || 0)); }} onBlur={() => setText("")} />;
+}
 
 /**
  * Which bins a line's stock comes out of. One place is just named. Several get a quantity box each,
@@ -58,9 +66,9 @@ export default function BinPicker({ held, picks, qty, onChange, label, folded = 
           return (
             <div key={key} className="flex items-center gap-2 py-1.5">
               <label htmlFor={key} className={`flex-1 min-w-0 truncate ${n > 0 ? "font-semibold text-ink-primary" : "text-ink-secondary"}`}>{placeName(h)}</label>
-              <input id={key} type="number" min={0} max={h.available} step="any" inputMode="decimal" value={n || ""} placeholder="0" disabled={disabled}
+              <QtyBox id={key} n={n} whole={h.whole} max={h.available} disabled={disabled}
                 aria-label={`${label} from ${h.bin_id ? placeName(h) : "outside a bin"}`} aria-invalid={n > h.available}
-                onChange={(e) => set(h, Math.max(0, Number(e.target.value) || 0))}
+                onChange={(v) => set(h, v)}
                 className={`glass-input w-20 h-9 max-sm:h-11 rounded-xl px-3 text-xs text-right tabular-nums ${n > h.available ? "!border-rose-400" : ""}`} />
               <span className="w-12 text-ink-tertiary tabular-nums">of {h.available}</span>
             </div>
@@ -72,7 +80,9 @@ export default function BinPicker({ held, picks, qty, onChange, label, folded = 
   );
 }
 
-export type PickedLine = { picks: BinPick[]; problem: string | null };
+/** `mine` is what the person last chose, and for which product and place: it outlives a cleared
+ *  quantity, so retyping the number brings the same bins back. */
+export type PickedLine = { picks: BinPick[]; problem: string | null; mine?: { at: string; picks: BinPick[] } };
 
 /** The picker for a document line: loads where the product is, fills the boxes for the line's quantity
  *  and reports the picks, and what is wrong with them, up to the form. */
@@ -83,11 +93,13 @@ export function LineBins({ partId, locationId, qty, value, onPicked, onQty, labe
 }) {
   const { held, failed, retry } = useHeldBins(partId, locationId, warehouseId);
   const heldKey = held ? held.map((h) => `${h.bin_id}:${h.available}`).join() : "";
-  const report = (picks: BinPick[], n: number) => onPicked({ picks, problem: binsBlock(held || [], picks, n) });
+  const at = [partId, locationId, warehouseId].join("|");
+  const mine = value?.mine?.at === at ? value.mine : undefined;
+  const report = (picks: BinPick[], n: number, own = mine) => onPicked({ picks, problem: binsBlock(held || [], picks, n), mine: own });
   useEffect(() => {
-    if (failed) { onPicked({ picks: [], problem: null }); return; }    // the server picks the bins
-    if (!held) { onPicked(undefined); return; }
-    report(fitPicks(value?.picks, held, qty), qty);
+    if (failed) { onPicked({ picks: [], problem: null, mine }); return; }    // the server picks the bins
+    if (!held) { onPicked({ picks: [], problem: "The bins haven't loaded yet.", mine }); return; }
+    report(fitPicks(mine?.picks, held, qty), qty);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [heldKey, !held, failed, qty]);
   if (failed) return <p role="alert" className="mt-2 text-xs text-rose-700">Couldn't load the bins for {label}, so they'll be picked for you. <button type="button" onClick={retry} className="font-semibold underline">Try again</button></p>;
@@ -95,7 +107,7 @@ export function LineBins({ partId, locationId, qty, value, onPicked, onQty, labe
   return <BinPicker held={held} picks={value?.picks || []} qty={qty} label={label}
     onChange={(picks) => {      // clearing the last box keeps the quantity while the person types
       const n = pickedQty(picks) || qty;
-      report(picks, n); if (n !== qty) onQty(n);
+      report(picks, n, picks.length ? { at, picks } : mine); if (n !== qty) onQty(n);
     }} />;
 }
 
@@ -114,7 +126,7 @@ export function BinSelect({ bins, value, onChange, auto, className = "", ...rest
 }) {
   const def = bins.find((b) => b.is_default);
   return (
-    <TeklySelect {...rest} value={value} onChange={(e) => onChange(e.target.value)} className={className || "w-full glass-input rounded-xl px-3 py-2 text-xs"}>
+    <TeklySelect {...rest} value={!auto && value === def?.id ? "" : value} onChange={(e) => onChange(e.target.value)} className={className || "w-full glass-input rounded-xl px-3 py-2 text-xs"}>
       <option value="">{auto || (def ? `${def.name} (default)` : "No bin")}</option>
       {bins.filter((b) => auto || !b.is_default).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
     </TeklySelect>

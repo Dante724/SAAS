@@ -1748,7 +1748,8 @@ async def _create_order(data: OrderIn, db: AsyncSession, current: Employee):
     # record the shortfall as pending_stock (Orderry's "add without deduction"). Same deduction as
     # adding a line later: reservation-aware, row-locked, cost layers + serials drawn, and
     # (ii144c) taken from the bin the line names first.
-    for part_id, qty, line_obj, line_picks in stock_writeoffs:
+    # Lines whose bins somebody chose go first, so a prefilled line can't use those bins up.
+    for part_id, qty, line_obj, line_picks in sorted(stock_writeoffs, key=lambda w: not bin_picks.is_chosen(w[3])):
         before = line_obj.pending_stock or 0
         deducted = await _maybe_deduct(db, order, line_obj, qty, perms, current, picks=line_picks)
         shortfall = (line_obj.pending_stock or 0) - before
@@ -6177,10 +6178,13 @@ async def _maybe_deduct(db, order, line, qty, perms, current, *, picks=None, ser
         return 0.0
     from backend.services import stock_rows
     bin_id = None
+    if picks:
+        from backend.models import Part
+        part = (await db.execute(select(Part).where(Part.id == line.ref_id))).scalar_one()
+        picks = await bin_picks.settle(db, order.org_id, part, picks, order.location_id, qty, exact=False)
     prefilled = isinstance(picks, bin_picks.Prefilled)
     if serial_number and prefilled:
         picks = None
-    picks = await bin_picks.settle(db, picks, line.ref_id, order.location_id, qty)
     if picks:
         for b, _q in picks:
             if b:
@@ -6198,7 +6202,7 @@ async def _maybe_deduct(db, order, line, qty, perms, current, *, picks=None, ser
             raise HTTPException(409, f"Serial {serial_number} isn't in stock here for this product")
         if picks and named.bin_id not in [b for b, _q in picks]:
             raise HTTPException(409, f"Serial {serial_number} isn't in that bin")
-        bin_id, picks = named.bin_id, None      # the unit's own bin is where its stock comes from
+        bin_id = named.bin_id      # the unit's own bin is where its stock comes from
     from backend.services import reservations as _rsv
     from backend.services import stock_consume
     # Lock the stock rows first so the availability we plan on is the availability we draw from.

@@ -1524,7 +1524,7 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
   const [intoKit, setIntoKit] = useState<{ id: string; name: string } | null>(null);   // add the pick inside this kit
   const binsOn = useBinsEnabled();
   // A product waiting for its bins, or for the serial of the unit going in.
-  const [taking, setTaking] = useState<{ pick: CatalogItem; held: HeldBin[]; picks: BinPick[]; serialized: boolean; serials: string[] } | null>(null);
+  const [taking, setTaking] = useState<{ pick: CatalogItem; held: HeldBin[]; picks: BinPick[]; serialized: boolean; mustName: boolean; serials: string[] } | null>(null);
   // Picking from search adds the line straight away with quantity 1; quantity and discount are
   // changed on the line itself (LineQtyEditor). Stock shows in the search results before picking.
   // A product in one bin comes from it; one in several places first asks where to take it from.
@@ -1537,11 +1537,21 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
       try { s = await api.get(`/inventory/parts/${pick.ref_id}/stock`); } catch { /* silent: no stock detail, so the server picks the bin */ }
       const held = heldAt(s?.items || [], locationId);
       picks = fitPicks(undefined, held, 1);
-      if (held.length > 1 || (s?.serialized && held.length)) { setTaking({ pick, held, picks, serialized: !!s?.serialized, serials: [] }); return; }
+      if (pickedQty(picks) < 1) picks = [];      // less than one here: the line is still for 1, and the server says what's short
+      let named = 0;      // units here with a recorded serial: stock counted in before serials were on has none
+      if (s?.serialized && held.length) {
+        try {
+          const r = await api.get<{ items: { status: string; location_id?: string | null }[] }>(`/serials?part_id=${encodeURIComponent(pick.ref_id)}&status=in_stock&limit=500`);
+          named = (r.items || []).filter((u) => u.status === "in_stock" && (!u.location_id || u.location_id === locationId)).length;
+        } catch (e) { loadFailed("serials")(e); }
+      }
+      if (named || (picks.length && held.length > 1)) {
+        setTaking({ pick, held, picks, serialized: named > 0, mustName: named >= held.reduce((n, h) => n + h.available, 0), serials: [] }); return;
+      }
     }
     await addLine(pick, picks);
   }
-  const takeProblem = !taking ? null : taking.serialized ? (taking.serials.length ? null : "Scan or choose the unit first.")
+  const takeProblem = !taking ? null : taking.serialized ? (taking.serials.length || !taking.mustName ? null : "Scan or choose the unit first.")
     : taking.picks.length ? pickProblem(taking.held, taking.picks, pickedQty(taking.picks)) : "Enter how many to take.";
   async function addLine(pick: CatalogItem, picks: BinPick[] = [], serial?: string) {
     if (adding) return;
@@ -1797,7 +1807,7 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
           <div>
             <p className="text-sm font-medium text-ink-primary">{taking.pick.name}</p>
             {taking.serialized
-              ? <UnitSerials partId={taking.pick.ref_id} need={1} value={taking.serials} label={taking.pick.name} showBins onChange={(serials) => setTaking({ ...taking, serials })} />
+              ? <UnitSerials partId={taking.pick.ref_id} need={1} value={taking.serials} label={taking.pick.name} showBins locationId={locationId} onChange={(serials) => setTaking({ ...taking, serials })} />
               : <BinPicker held={taking.held} picks={taking.picks} qty={pickedQty(taking.picks)} label={taking.pick.name} onChange={(picks) => setTaking({ ...taking, picks })} />}
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <button type="button" onClick={() => addLine(taking.pick, taking.serialized ? [] : taking.picks, taking.serials[0])} disabled={adding || !!takeProblem} className={btnPrimary}>{adding ? "Adding…" : "Add"}</button>
