@@ -223,8 +223,8 @@ async def _job_figures(db: AsyncSession, orders, dropped: Optional[set] = None) 
             .where(ClientReturnLine.restock == True)  # noqa: E712
             .group_by(ClientReturn.order_id))).all():
         fig(oid)["parts_cost"] -= float(back or 0)
-    # A dropped job puts its parts back on the shelf (orders._return_parts_on_drop marks them
-    # pending_stock again): those aren't a cost of the job either.
+    # What a dropped job never took (still pending, or given back when jobs returned their parts on a
+    # drop) isn't a cost of the job either. The parts it did take are.
     if dropped and any(f["status"] in dropped for f in out.values()):
         for oid, back in (await db.execute(
                 select(OrderLine.order_id,
