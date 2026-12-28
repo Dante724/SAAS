@@ -249,7 +249,7 @@ export default function ClientsHub() {
     { key: "phone", label: "Phone", width: 130, render: (s) => <span className="tabular-nums">{s.phone || "—"}</span> },
     { key: "email", label: "Email", width: 180, render: (s) => <span className="block truncate text-ink-tertiary" title={s.email || undefined}>{s.email || "—"}</span> },
     { key: "lead_days", label: "Lead days", sortField: "lead_days", num: true, width: 100, render: (s) => s.lead_days ?? "—" },
-    { key: "balance", label: "Balance", sortField: "balance", num: true, width: 110, render: (s) => <span className="font-semibold text-ink-primary">{money(s.balance ?? 0)}</span> },
+    { key: "balance", label: "Balance", sortField: "balance", num: true, width: 110, render: (s) => <span className="font-semibold text-ink-primary">{s.balance == null ? "—" : money(s.balance)}</span> },
   ];
   const sSort = useClientSort<Supplier>({ field: "name", dir: "asc" });
   const sColPrefs = useColumnPrefs("suppliers-list", supplierColDefs);

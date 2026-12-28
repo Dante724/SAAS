@@ -1934,7 +1934,8 @@ async def group_pos(
     total = sum(q * c for q, c in merged.values())
     newpo = PurchaseOrder(supplier_id=pos[0].supplier_id, location_id=pos[0].location_id,
                           org_id=current.org_id, po_number=await next_number(db, current.org_id, "po"),
-                          status="ordered", workflow_status="po_ordered", total=total, ordered_at=now_utc())
+                          status="ordered", workflow_status="po_ordered", total=total, ordered_at=now_utc(),
+                          on_credit=any(p.on_credit for p in pos))   # never lose that the supplier is still owed
     db.add(newpo)
     await db.flush()
     for pid, (q, c) in merged.items():
@@ -3096,9 +3097,11 @@ async def list_suppliers(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
+    from backend.services.redact import can_see_costs
+    show = await can_see_costs(db, current)
     rows = (await db.execute(select(Supplier).where(Supplier.org_id == current.org_id))).scalars().all()
     return {"items": [{"id": s.id, "name": s.name, "phone": s.phone, "email": s.email,
-                       "balance": s.balance, "currency": s.currency} for s in rows]}
+                       "balance": s.balance if show else None, "currency": s.currency} for s in rows]}
 
 
 @router.get("/movements")

@@ -108,6 +108,21 @@ async def adjust_supplier_ap(
     return supplier.balance
 
 
+async def supplier_net(db: AsyncSession, client_id: str) -> float:
+    """The part of a contact's balance that is supplier business (- = we owe them for goods)."""
+    from backend.services.reconcile import SUPPLIER_LEDGER_REFS
+    return q2(float((await db.execute(select(func.coalesce(func.sum(ClientLedgerEntry.amount), 0)).where(
+        ClientLedgerEntry.client_id == client_id,
+        ClientLedgerEntry.ref_type.in_(SUPPLIER_LEDGER_REFS)))).scalar() or 0))
+
+
+async def owed_as_supplier(db: AsyncSession, client_id: Optional[str]) -> str:
+    """For a "no credit" message: why a contact the shop owes money to has none to spend."""
+    if client_id and await supplier_net(db, client_id) < 0:
+        return " What the shop owes them for goods is settled with a supplier payment."
+    return ""
+
+
 async def order_charge_net(db: AsyncSession, client_id: Optional[str], order_id: str) -> float:
     """Net of every ``charge`` row already posted for one order.
 
@@ -498,6 +513,9 @@ async def spend_credit(db: AsyncSession, org_id: str, client_id: str, amount: fl
                 rows.append(("order", oid, early, f"Paid from customer credit: {o.order_number}"))
         elif invoice_id:
             rows.append(("invoice", invoice_id, amt, f"Paid from customer credit: invoice {label}"))
+    # Lock the contact first: goods received from them meanwhile would move the balance after the
+    # held rows were read, and the guard below would take that supplier debt for credit.
+    await db.execute(select(Client.id).where(Client.id == client_id, Client.org_id == org_id).with_for_update())
     held = await _held_rows(db, org_id, client_id, order_id)
     earmarked = q2(await credit_paid(db, order_id) - share)        # paid from credit before this one
     delta = q2(sum(r[2] for r in rows))
@@ -510,7 +528,7 @@ async def spend_credit(db: AsyncSession, org_id: str, client_id: str, amount: fl
         credit = q2(max(0.0, -(float((await db.execute(select(Client.balance).where(
             Client.id == client_id))).scalar() or 0) - held) - earmarked))
         raise HTTPException(400, f"This customer has only {group_amount(credit)} of credit to pay from. "
-                                 "Take the rest in cash or by card.")
+                                 "Take the rest in cash or by card." + await owed_as_supplier(db, client_id))
     for ref_type, ref_id, amt, note in rows:
         db.add(ClientLedgerEntry(org_id=org_id, client_id=client_id, entry_type="charge", amount=amt,
                                  note=note, ref_type=ref_type, ref_id=ref_id, created_by_id=created_by_id))

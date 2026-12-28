@@ -460,8 +460,12 @@ async def get_client(
     n_orders = (await db.execute(select(func.count()).select_from(Order).where(
         Order.client_id == client.id, Order.org_id == current.org_id))).scalar_one()
     from backend.services.auth import has_perm
-    return _ser_client(client, supplier=mirror, order_count=n_orders,
-                       show_info=await has_perm(db, current, CLIENT_INFO_PERM))
+    show = await has_perm(db, current, CLIENT_INFO_PERM)
+    row = _ser_client(client, supplier=mirror, order_count=n_orders, show_info=show)
+    if show and mirror is not None:
+        from backend.services.ledger import supplier_net
+        row["supplier_net"] = await supplier_net(db, client.id)     # the supplier part of the balance
+    return row
 
 @router.post("/{client_id}/portal-link")
 async def issue_portal_link(
@@ -1426,7 +1430,9 @@ async def client_balance(
     from backend.services import currency as _cur
     cur = (await _cur.rate_for_code(db, current.org_id, c.currency_code) if c.currency_code
            else await _cur.resolve_for_client(db, current.org_id, None))   # the org's own currency
+    from backend.services.ledger import supplier_net
     return {"balance": float(c.balance or 0),
+            "supplier_net": await supplier_net(db, c.id),
             "currency": cur,
             "entries": [{"id": e.id, "entry_type": e.entry_type, "amount": float(e.amount),
                          "note": e.note, "ref_type": e.ref_type, "ref_id": e.ref_id,
@@ -1462,7 +1468,7 @@ async def _assert_payout(db: AsyncSession, current: Employee, client: Client, am
     from backend.routers.cash import assert_account_action
     from backend.services import refunds, scoping
     from backend.services.auth import has_perm
-    from backend.services.ledger import available_credit, hand_credit
+    from backend.services.ledger import available_credit, hand_credit, owed_as_supplier
     from backend.services.money import add_to_column
     if not account_id:
         raise HTTPException(400, "Pick the cashbox the money comes out of.")
@@ -1480,7 +1486,7 @@ async def _assert_payout(db: AsyncSession, current: Employee, client: Client, am
     credit = await available_credit(db, current.org_id, client.id)
     if amount > credit + 0.005:
         raise HTTPException(400, f"This customer has {group_amount(credit)} of credit to pay out. "
-                                 "Deposits on open jobs are refunded from the job.")
+                                 "Deposits on open jobs are refunded from the job." + await owed_as_supplier(db, client.id))
     can_go = q2(max(0.0, credit - (await hand_credit(db, current.org_id, client.id))[0]))
     if amount > can_go + 0.005:
         raise HTTPException(400, f"Only {group_amount(can_go)} of this customer's {group_amount(credit)} credit "
@@ -1506,6 +1512,66 @@ async def move_balance(
     from backend.services.idempotency import run_once
     return await run_once(db, current.org_id, request, "clients.balance", {"client_id": client_id, "body": data},
                           lambda: _move_balance(client_id, data, db, current, keyed=_keyed(request)))
+
+
+async def _correct_supplier_contact(db: AsyncSession, current: Employee, c: Client, amount: float,
+                                    note: Optional[str], *, keyed: bool) -> Optional[dict]:
+    """A manual correction on a contact that is also a supplier. They have one balance (as Orderry), so
+    a correction that lowers what the shop owes them (+) comes off the supplier bill first, or it would
+    still be there to pay; the opposite one (-) first puts back what corrections took off it, or undoing
+    a mistake would turn that debt into credit to spend. The rest is a plain correction. None when no
+    supplier debt is involved. Caller commits."""
+    from datetime import timedelta
+
+    from backend.models import ClientLedgerEntry, Supplier
+    from backend.routers.cash import _DOUBLE_CLICK_S
+    from backend.services.auth import assert_perm
+    from backend.services.dates import now_utc
+    from backend.services.ledger import NO_CASH, adjust_supplier_ap, post_contact_ledger
+    from backend.services.money import add_to_column
+    E = ClientLedgerEntry
+    sups = (await db.execute(select(Supplier).where(
+        Supplier.org_id == current.org_id, Supplier.client_id == c.id).order_by(Supplier.id))).scalars().all()
+    if not sups:
+        return None
+    for s in sups:                                   # Supplier, then Client: the order receipts lock them in
+        await add_to_column(db, s, "balance", 0)
+    await add_to_column(db, c, "balance", 0)
+    stamp = now_utc()
+    if not keyed:
+        # one correction can be several rows: they share their time, so each is compared whole
+        recent = (await db.execute(select(func.sum(E.amount)).where(
+            E.org_id == current.org_id, E.client_id == c.id, E.entry_type == "adjustment",
+            E.created_at >= stamp - timedelta(seconds=_DOUBLE_CLICK_S)).group_by(E.created_at))).scalars().all()
+        if any(q2(float(x or 0)) == amount for x in recent):
+            await db.rollback()
+            raise HTTPException(409, f"This balance adjustment of {group_amount(abs(amount))} was just recorded. "
+                                     "If it's needed twice, record it again in a moment.")
+    settled = dict((await db.execute(select(E.ref_id, func.sum(E.amount)).where(
+        E.client_id == c.id, E.entry_type == "adjustment", E.ref_type == "supplier").group_by(E.ref_id))).all())
+    left, moves = amount, []
+    for s in sups:
+        room = float(s.balance or 0) if amount > 0 else float(settled.get(s.id) or 0)
+        part = q2(min(abs(left), max(0.0, room)))
+        if part > 0:
+            part = part if amount > 0 else -part
+            moves.append((s, part))
+            left = q2(left - part)
+    if not moves:
+        return None
+    await assert_perm(db, current, "can_create_expenses")      # the right to settle a supplier's bill
+    before = set((await db.execute(select(E.id).where(E.client_id == c.id, E.entry_type == "adjustment"))).scalars())
+    for s, part in moves:
+        await adjust_supplier_ap(db, current.org_id, s, -part, entry_type="adjustment", note=note,
+                                 ref_type="supplier", ref_id=s.id, created_by_id=current.id)
+    await post_contact_ledger(db, current.org_id, c.id, "adjustment", left, note=note, ref_type=NO_CASH,
+                              created_by_id=current.id)
+    await db.flush()
+    rows = [e for e in (await db.execute(select(E).where(
+        E.client_id == c.id, E.entry_type == "adjustment"))).scalars() if e.id not in before]
+    for e in rows:
+        e.created_at = stamp
+    return {"id": rows[0].id, "balance": float(c.balance or 0)}
 
 
 async def _move_balance(client_id: str, data: BalanceMoveIn, db: AsyncSession, current: Employee, *,
@@ -1534,6 +1600,11 @@ async def _move_balance(client_id: str, data: BalanceMoveIn, db: AsyncSession, c
         signed = data.amount               # adjustment keeps the caller's sign
     if data.kind == "payout":
         await _assert_payout(db, current, c, amt, data.account_id)
+    if data.kind == "adjustment":
+        done = await _correct_supplier_contact(db, current, c, signed, data.note, keyed=keyed)
+        if done is not None:
+            await db.commit()
+            return done
     moves_cash = bool(data.account_id) and data.kind in ("advance", "payout")
     entry = ClientLedgerEntry(org_id=current.org_id, client_id=client_id,
                               entry_type=data.kind, amount=signed, note=data.note,

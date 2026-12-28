@@ -1,5 +1,21 @@
 # Changelog
 
+## Stock and money follow-ups (28 Dec 2026)
+
+- **A dropped job's write-off follows its lines.** Taking an unused part off, or adding one, changes what is
+  written off; a dropped job that was deleted with a refund and then restored owes nothing.
+- **An item on an open job can't be written off** until that job is closed.
+- **A unit bought back from a customer** can be bought when a job sold it, and that old job can't put it on
+  the shelf, or return it, a second time.
+- **Buying an item from a cash drawer** needs the drawer open and enough money in it. The payment can't be
+  undone from Cash on its own.
+- **Grouped purchase orders stay on credit**, so the supplier's bill shows up.
+- **One balance per contact, said plainly.** Money owed to someone for goods reads "You owe", not "In credit".
+  A balance correction that lowers it takes it off the supplier's bill first, so it can't be paid again;
+  undoing the correction puts the bill back. It needs the right to pay suppliers.
+- What the shop owes a supplier, and what it paid for an item, are hidden from staff who can't see purchase prices.
+- Archiving a job says its parts go back in stock.
+
 ## bl144s1 — Subscription billing: one global price list, plans enforced (launch audit C13)
 
 - **Plans (USD, yearly = 10 × monthly; same numbers as the website, `website/site.config.js`):**

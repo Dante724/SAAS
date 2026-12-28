@@ -501,6 +501,9 @@ _CONTACT_LEGS = {
     SUPPLIER_PAYMENT_REVERSAL: "This transaction reversed a supplier payment, which also put what you owe "
                                "that supplier back. It can't be undone from Cash on its own; pay the "
                                "supplier again instead.",
+    # The shop bought a customer's item (services/conversion.py): it is in stock at this price.
+    "buyback": "This transaction paid a customer for an item the shop bought, which is now in stock. It can't be "
+               "undone from Cash on its own. If they give the money back, record it as income.",
     # Audit FIN-09: the money a gift card was sold for. Voiding it alone leaves the card spendable.
     "gift_card": "This transaction is the money a gift card was sold for. It can't be undone from Cash on "
                  "its own, or the card would stay spendable with no money behind it.",
@@ -1200,11 +1203,11 @@ async def _pay_order(order_id: str, data: OrderPaymentIn, db: AsyncSession, curr
         # No money moves: posting "income" here erased real debt when the client had no credit at
         # all (B3). The credit is spent by charging the job up front (spend_credit), so the same
         # credit can't pay a second job before this one closes.
-        from backend.services.ledger import available_credit, spend_credit
+        from backend.services.ledger import available_credit, owed_as_supplier, spend_credit
         credit = await available_credit(db, current.org_id, o.client_id, order_id)
         if q2(amount) > credit:
             raise HTTPException(400, f"This customer has only {group_amount(credit)} of credit to pay from. "
-                                     "Take the rest in cash or by card.")
+                                     "Take the rest in cash or by card." + await owed_as_supplier(db, o.client_id))
         await _before_new_invoice(db, current.org_id, o, True)
         await apply_order_payment(db, o, amount, method="balance", received_by_id=current.id,
                                   reference="Paid from customer credit")
@@ -1643,7 +1646,15 @@ async def client_balances(
         select(Client).where(Client.org_id == current.org_id, Client.balance != 0)
         .order_by(Client.balance)
     )).scalars().all()
-    return {"items": [{"id": c.id, "name": c.name, "phone": c.phone, "balance": c.balance} for c in rows]}
+    # the part of each balance that is supplier business (- = the shop owes them for goods)
+    from backend.models import ClientLedgerEntry
+    from backend.services.reconcile import SUPPLIER_LEDGER_REFS
+    sup = dict((await db.execute(
+        select(ClientLedgerEntry.client_id, func.sum(ClientLedgerEntry.amount)).where(
+            ClientLedgerEntry.org_id == current.org_id, ClientLedgerEntry.ref_type.in_(SUPPLIER_LEDGER_REFS))
+        .group_by(ClientLedgerEntry.client_id))).all())
+    return {"items": [{"id": c.id, "name": c.name, "phone": c.phone, "balance": c.balance,
+                       "supplier_net": round(float(sup.get(c.id) or 0), 2)} for c in rows]}
 
 
 @router.get("/summary")

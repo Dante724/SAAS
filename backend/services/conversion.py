@@ -18,7 +18,7 @@ Rules (Orderry):
 from typing import Optional
 
 from fastapi import HTTPException
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.models import (
@@ -242,8 +242,54 @@ async def _pay_for_item(db, current, device, conv, price, account_id, to_credit)
         Account.id == account_id, Account.org_id == current.org_id))).scalar_one_or_none()
     if acc is not None:         # an unknown one is refused by post_transaction
         assert_account_action(acc, "expense")
+        # money out of a drawer, as any payout: it must be open, and not go below zero
+        from backend.services import refunds
+        from backend.services.auth import has_perm
+        from backend.services.currency import group_amount
+        from backend.services.money import add_to_column
+        try:
+            await refunds.require_drawer(db, current.org_id, acc, None)
+        except HTTPException as e:
+            raise HTTPException(e.status_code, "Open the cash drawer first, then pay for the item.")
+        await add_to_column(db, acc, "balance", 0)       # locks the cashbox, so the check below holds
+        if q2(float(acc.balance or 0) - price) < 0 and not await has_perm(db, current, "can_manage_accounts"):
+            raise HTTPException(409, f"“{acc.name}” holds only {group_amount(float(acc.balance or 0))}; "
+                                     f"paying {group_amount(price)} would take it below zero. "
+                                     "Add funds first, or ask someone who manages the accounts.")
     await post_transaction(db, current.org_id, account_id, "expense", -price, comment=f"Bought from customer: {label}",
                            ref_type="buyback", ref_id=conv.id, employee_id=current.id)
+
+
+async def assert_not_on_open_job(db: AsyncSession, org_id: str, device_id: str) -> None:
+    """409 while an open job (as its item, or one of several) still has this item. Selling it on or
+    writing it off waits for the job to close (as Orderry)."""
+    from backend.models import OrderItem
+    open_order = (await db.execute(select(Order).where(
+        Order.org_id == org_id,
+        (Order.device_id == device_id) | Order.id.in_(
+            select(OrderItem.order_id).where(OrderItem.asset_id == device_id)),
+        Order.archived == False))).scalars().all()  # noqa: E712
+    for o in open_order:
+        terminal = (await db.execute(select(OrderStatus.is_terminal).where(
+            OrderStatus.org_id == org_id, OrderStatus.key == o.status))).scalars().first()
+        if not terminal:
+            raise HTTPException(
+                409, f"This asset is on open work order {o.order_number}. Close it first.")
+
+
+async def _left_with_customer(db: AsyncSession, org_id: str, ident: str, actor_id: Optional[str]) -> None:
+    """A unit the shop fitted or sold on a job stays "on the job" after the job closes, which reads as
+    still in stock. The shop is buying that very item back, so the old unit is history: sold."""
+    from backend.services import serial_log
+    from backend.services.serial_intake import matches
+    for u in (await db.execute(select(SerializedItem).join(Order, Order.id == SerializedItem.order_id).where(
+            SerializedItem.org_id == org_id, SerializedItem.status == "allocated_to_order",
+            matches(SerializedItem.serial_number, ident),
+            Order.closed_at.isnot(None)))).scalars().all():
+        u.status = "sold"          # keeps its order_id: the job no longer has it to give back
+        serial_log.record(db, u, "sold", ref_type="order", ref_id=u.order_id,
+                          label="Left with the customer, then bought back", actor_id=actor_id)
+    await db.flush()
 
 
 async def asset_to_product(db: AsyncSession, current, *,
@@ -256,7 +302,7 @@ async def asset_to_product(db: AsyncSession, current, *,
                            notes: Optional[str] = None) -> tuple[Part, AssetProductConversion]:
     """Put an item into stock as a product. The shop's own item keeps what it cost; a customer's is
     bought from them, so its price must be said (0 when it was given)."""
-    from backend.models import AssetMovement, Location, OrderItem
+    from backend.models import AssetMovement, Location
     from backend.services import serial_intake, stock_posting
     from backend.services import warehouses as _wh
     org_id, employee_id = current.org_id, current.id
@@ -272,18 +318,7 @@ async def asset_to_product(db: AsyncSession, current, *,
         raise HTTPException(422, "Enter what you paid the customer. Enter 0 if they gave it to you.")
     price = q2(cost_price if cost_price is not None else device.purchase_price or 0)
 
-    # open work order? the asset is being serviced — don't sell it out from under the job
-    open_order = (await db.execute(select(Order).where(
-        Order.org_id == org_id,
-        or_(Order.device_id == device.id,
-            Order.id.in_(select(OrderItem.order_id).where(OrderItem.asset_id == device.id))),
-        Order.archived == False))).scalars().all()  # noqa: E712
-    for o in open_order:
-        terminal = (await db.execute(select(OrderStatus.is_terminal).where(
-            OrderStatus.org_id == org_id, OrderStatus.key == o.status))).scalars().first()
-        if not terminal:
-            raise HTTPException(
-                409, f"This asset is on open work order {o.order_number}. Close it first.")
+    await assert_not_on_open_job(db, org_id, device.id)      # it's being serviced: not sold out from under the job
 
     ident = device.serial or device.imei or device.vin or device.hin
     owner_before = device.owner_type or "client"
@@ -341,6 +376,8 @@ async def asset_to_product(db: AsyncSession, current, *,
     if not loc:
         raise HTTPException(422, "Choose the location it goes into.")
     await _wh.guard_action(db, current, "post", location_id=loc)
+    if bought and ident:
+        await _left_with_customer(db, org_id, ident, employee_id)
     serials = await serial_intake.validate_intake(db, org_id, part, 1, [ident], set()) if part.serialized else None
     out: dict = {}
     await stock_posting.apply_receipt_line(

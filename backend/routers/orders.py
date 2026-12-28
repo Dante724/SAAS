@@ -2069,13 +2069,15 @@ async def get_order(
     # and what is really free (not held for any open job, the figure "Pay from balance" spends).
     if order.client_id and float(getattr(order.client, "balance", 0) or 0) < 0:
         from backend.models import ClientLedgerEntry as _CLE, Payment as _Pay
-        from backend.services.ledger import available_credit as _free
+        from backend.services.ledger import available_credit as _free, supplier_net as _sup_net
         own = float((await db.execute(select(func.coalesce(func.sum(_CLE.amount), 0)).where(
             _CLE.client_id == order.client_id,
             ((_CLE.ref_type == "payment") & _CLE.ref_id.in_(select(_Pay.id).where(_Pay.order_id == order.id)))
             | ((_CLE.ref_type == "order") & (_CLE.ref_id == order.id))))).scalar() or 0)
         data["client_held_here"] = q2(max(0.0, -own))
         data["client_credit_free"] = await _free(db, current.org_id, order.client_id)
+        if await has_perm(db, current, "can_view_client_info"):
+            data["client_supplier_net"] = await _sup_net(db, order.client_id)   # owed to them as a supplier: not credit
     if data["payment_due"] and float(order.written_off or 0) > 0:
         # A dropped job's unpaid balance is written off: the job isn't owed, even while an issued
         # invoice keeps its balance until the shop credits it.
@@ -4769,6 +4771,8 @@ async def _restore_order(db, current, order_id):
     order.archive_reason = None
     order.archived_at = None
     order.archived_by_id = None
+    from backend.services.order_money import resync_write_off
+    await resync_write_off(db, order, current.id)     # a dropped job still owes nothing once its money went back
     from backend.routers.feed import log_system_event
     from backend.services.audit import record as _audit
     await _audit(db, org_id=current.org_id, actor_id=current.id, action="order.restore",
@@ -5586,6 +5590,11 @@ async def _recalc_order(db, order):
     order.tax = order_tax(lines)
     from backend.services.invoice_money import sync_order_invoices
     await sync_order_invoices(db, order, prev_total)
+    if not order.archived:
+        # lines changed on a job already dropped (unused parts taken off, say): the write-off follows
+        # its bill, whichever way the line changed. No-op for any other job.
+        from backend.services.order_money import resync_write_off
+        await resync_write_off(db, order)
 
 
 def _all_codes():
@@ -6100,9 +6109,15 @@ async def _reverse_fulfillment(db, order, part_id, qty, *, ref_type="order", ref
     if not part_id or qty <= 0:
         return 0.0
     if capped:
+        from backend.models import SerializedItem as _Unit
         from backend.services.job_returns import returned_qty, still_held
-        if await returned_qty(db, order.id, part_id) > 1e-9:
-            qty = min(qty, await still_held(db, order.id, part_id))
+        # units the shop bought back from the customer (conversion._left_with_customer) came in on
+        # that purchase: the job can't put them on the shelf a second time
+        bought = (await db.execute(select(func.count(_Unit.id)).where(
+            _Unit.org_id == order.org_id, _Unit.order_id == order.id, _Unit.part_id == part_id,
+            _Unit.status == "sold"))).scalar() or 0
+        if bought or await returned_qty(db, order.id, part_id) > 1e-9:
+            qty = min(qty, await still_held(db, order.id, part_id) - bought)
             if qty <= 1e-9:
                 return 0.0
     # Return stock to the location it was actually deducted from (recorded on the "use"
