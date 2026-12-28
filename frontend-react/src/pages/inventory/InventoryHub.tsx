@@ -1058,7 +1058,7 @@ export function ConversionModal({ onClose, onDone }: { onClose: () => void; onDo
   const [stockUnit, setStockUnit] = useState(false); const [locId, setLocId] = useState(""); const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
-    api.get<any>("/assets?limit=200").then((r) => setAssets(r.items || [])).catch(() => setAssets([]));
+    api.get<any>("/assets?state=active&limit=200").then((r) => setAssets(r.items || [])).catch(() => setAssets([]));
     api.get<any>("/staff/locations").then((r) => { const it = r.items || r || []; setLocations(it); if (it[0]) setLocId(it[0].id); }).catch(loadFailed("locations"));
   }, []);
   // A customer's own item is bought from them: the price and how it's paid are asked, and it goes into stock.

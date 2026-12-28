@@ -354,7 +354,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   }
   async function del() {
     // Archiving refunds any payments taken on the job, so say so before asking for the reason.
-    const reason = await promptDialog(`Any payments on ${woNum} are refunded. You can find it later under Archived.`,
+    const reason = await promptDialog(`Any payments on ${woNum} are refunded and its parts go back in stock. If a part was really used up, write it off in Inventory afterwards. You can find it later under Archived.`,
       { title: `Archive ${woNum}?`, confirmLabel: "Archive and refund", placeholder: "Customer cancelled" });
     if (!reason) return;
     try { await api.post(`/orders/${order.id}/archive`, { reason, refund: true }); onChanged?.(); onClose(); }

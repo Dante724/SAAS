@@ -4,7 +4,7 @@ import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
 import Drawer from "../../components/Drawer";
 import { humanize } from "../../lib/humanize";
-import { balanceView } from "../../lib/balance";
+import { balanceView, supplierPart } from "../../lib/balance";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Section, { sectionCard } from "../../components/Section";
@@ -46,7 +46,7 @@ const channelLabel = (k?: string) => CHANNELS.find(([c]) => c === k)?.[1] || (k 
 const DIRECTION: Record<string, string> = { outbound: "Sent", inbound: "Received" };
 
 type Client = { id?: string; name?: string; phone?: string; email?: string; address?: string; source?: string; created_from?: string | null;
-  loyalty_tier?: string; discount_card?: string; currency_code?: string; balance?: number; order_count?: number; custom_data?: Record<string, any>;
+  loyalty_tier?: string; discount_card?: string; currency_code?: string; balance?: number; supplier_net?: number; order_count?: number; custom_data?: Record<string, any>;
   is_supplier?: boolean; supplier?: { id: string; contact_name?: string; lead_days?: number; currency?: string; balance?: number } | null;
   disc_services_mode?: string; disc_services_value?: number; disc_services_price_type_id?: string | null;
   disc_materials_mode?: string; disc_materials_value?: number; disc_materials_price_type_id?: string | null;
@@ -238,7 +238,8 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
               </div>
               <div className={`${sectionCard} p-4 space-y-3`}>
                 {!infoHidden && <div><span className={LABEL}>Account balance</span>
-                  <div className="text-xl font-semibold tabular-nums text-ink-primary">{money(balanceView(bal).amount)} <span className={`text-xs font-semibold ${balanceView(bal).className}`}>({balanceView(bal).label})</span></div></div>}
+                  <div className="text-xl font-semibold tabular-nums text-ink-primary">{money(balanceView(bal, c.supplier_net).amount)} <span className={`text-xs font-semibold ${balanceView(bal, c.supplier_net).className}`}>({balanceView(bal, c.supplier_net).label})</span></div>
+                  {supplierPart(c.supplier_net, money) && <div className="text-xs text-ink-tertiary">{supplierPart(c.supplier_net, money)}</div>}</div>}
                 <div className="flex flex-wrap items-center gap-2">
                   {can("can_create_tickets") && <button aria-label="New work order" onClick={() => setNewWO("order")} className={GHOST}><M n="add" c="text-sm" />Work order</button>}
                   {can("can_create_estimates") && <button onClick={() => setNewWO("estimate")} className={GHOST}><M n="request_quote" c="text-sm" />New estimate</button>}
@@ -443,7 +444,7 @@ function LoyaltyTab({ clientId }: { clientId: string }) {
   }
   if (!loy || !coupons || !bal) return <Loading />;
   const sym: string | undefined = bal.currency?.symbol || undefined;   // the customer's billing currency, else the shop's
-  const bv = balanceView(bal.balance);
+  const bv = balanceView(bal.balance, bal.supplier_net);
   const PRIMARY = "h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold disabled:opacity-50";
   const pill = (tone: "muted" | "ok" | "bad", t: string) => (
     <Badge tone={tone === "muted" ? "neutral" : tone === "ok" ? "success" : "danger"} size="sm">{t}</Badge>
@@ -459,6 +460,7 @@ function LoyaltyTab({ clientId }: { clientId: string }) {
         </div>
         {!bal.hidden && <div className={`${sectionCard} p-3 flex flex-col`}><div className={LABEL}>Account balance</div>
           <div className="text-lg font-semibold tabular-nums text-ink-primary">{money(bv.amount, sym)} <span className={`text-xs font-semibold ${bv.className}`}>({bv.label})</span></div>
+          {supplierPart(bal.supplier_net, (n) => money(n, sym)) && <div className="text-xs text-ink-tertiary">{supplierPart(bal.supplier_net, (n) => money(n, sym))}</div>}
           {canCredit && (creditOpen ? (
             <div className="mt-2 flex items-center gap-1.5">
               <input autoFocus value={creditVal} onChange={(e) => setCreditVal(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") addCredit(); if (e.key === "Escape") { e.stopPropagation(); setCreditOpen(false); setCreditVal(""); } }} inputMode="decimal" placeholder="Amount" aria-label="Credit amount" className={`w-24 ${INPUT} tabular-nums`} />

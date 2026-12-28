@@ -383,3 +383,176 @@ async def test_buying_back_a_unit_sold_through_a_job(client, tenant, db):
     assert ok.status_code == 201, ok.text                           # was 409: "already in stock"
     states = (await db.execute(select(SerializedItem.status).where(SerializedItem.serial_number == "BB-1"))).scalars().all()
     assert sorted(states) == ["in_stock", "sold"]
+
+
+# ── QA follow-ups ───────────────────────────────────────────────────────────────────────────────
+async def test_a_correction_settles_the_supplier_debt(client, tenant, db):
+    """One balance per contact: bringing it to 0 by hand leaves no bill to pay a second time."""
+    cid, sid = await _owe_supplier(client, tenant, db)
+    till = await _till(client, tenant, 1000)
+
+    async def adjust(amount):
+        return await client.post(f"/api/clients/{cid}/balance", headers=tenant, json={"kind": "adjustment", "amount": amount})
+    r = await adjust(500)
+    assert r.status_code == 201 and r.json()["balance"] == 0, r.text
+    assert await _owed(db, sid) == 0                                    # was still 500
+    assert (await adjust(500)).status_code == 409                       # a double click
+    assert await _balance(client, tenant, cid) == 0
+    await client.post(f"/api/clients/{cid}/balance", headers=tenant, json={"kind": "advance", "amount": 80, "account_id": till})
+    oid, _ = await _job_for(client, tenant, cid, 200)
+    ok = await client.post(f"/api/cash/orders/{oid}/pay", headers=tenant, json={"method": "balance", "amount": 80})
+    assert ok.status_code in (200, 201), ok.text                        # was refused: "only 0 of credit"
+    org = (await client.get("/api/auth/me", headers=tenant)).json()["org_id"]
+    assert await reconcile.find_mismatches(db, org_id=org) == []
+
+
+async def test_a_bigger_correction_leaves_the_rest_on_the_customer(client, tenant, db):
+    cid, sid = await _owe_supplier(client, tenant, db)
+    r = await client.post(f"/api/clients/{cid}/balance", headers=tenant, json={"kind": "adjustment", "amount": 520})
+    assert r.status_code == 201 and r.json()["balance"] == 20, r.text
+    assert await _owed(db, sid) == 0
+    b = (await client.get(f"/api/clients/{cid}/balance", headers=tenant)).json()
+    assert b["balance"] == 20 and b["supplier_net"] == 0
+
+
+async def test_corrections_at_once_never_overpay_the_supplier(client, tenant, db):
+    cid, sid = await _owe_supplier(client, tenant, db)
+    rs = await asyncio.gather(*[client.post(f"/api/clients/{cid}/balance", headers=tenant,
+                                            json={"kind": "adjustment", "amount": 500}) for _ in range(4)])
+    assert sorted(r.status_code for r in rs) == [201, 409, 409, 409], [r.text for r in rs]
+    assert await _owed(db, sid) == 0 and await _balance(client, tenant, cid) == 0
+
+
+async def test_the_supplier_part_of_a_balance_is_shown_and_explained(client, tenant, db):
+    cid, _ = await _owe_supplier(client, tenant, db)
+    assert (await client.get(f"/api/clients/{cid}", headers=tenant)).json()["supplier_net"] == -500
+    row = next(x for x in (await client.get("/api/cash/balances", headers=tenant)).json()["items"] if x["id"] == cid)
+    assert (row["balance"], row["supplier_net"]) == (-500, -500)
+    oid, _ = await _job_for(client, tenant, cid, 100)
+    r = await client.post(f"/api/cash/orders/{oid}/pay", headers=tenant, json={"method": "balance", "amount": 50})
+    assert r.status_code == 400 and "supplier payment" in r.json()["detail"], r.text
+
+
+@pytest.mark.parametrize("owner", ["client", "company"])
+async def test_a_written_off_item_isnt_converted(client, tenant, db, owner):
+    if owner == "client":
+        _, did = await _their_item(client, tenant, db)
+    else:
+        did = (await client.post("/api/assets", headers=tenant, json={"owner_type": "company", "brand": "A", "model": "B", "serial": "WO-1"})).json()["id"]
+    assert (await client.post(f"/api/assets/{did}/write-off", headers=tenant, json={})).status_code == 201
+    r = await _buy(client, tenant, did, cost_price=10)
+    assert r.status_code == 409 and "written off" in r.json()["detail"], r.text
+    if owner == "company":
+        r = await client.post(f"/api/assets/{did}/convert-to-product", headers=tenant, json={"sale_price": 50})
+        assert r.status_code == 409 and "written off" in r.json()["detail"], r.text
+
+
+async def test_the_older_convert_route_makes_one_product(client, tenant, db):
+    did = (await client.post("/api/assets", headers=tenant, json={"owner_type": "company", "brand": "A", "model": "B", "serial": "OLD-1"})).json()["id"]
+    rs = await asyncio.gather(*[client.post(f"/api/assets/{did}/convert-to-product", headers=tenant, json={"sale_price": 50}) for _ in range(4)])
+    assert sorted(r.status_code for r in rs) == [201, 409, 409, 409], [r.text for r in rs]
+
+
+async def test_an_item_on_an_open_job_isnt_written_off(client, tenant, db):
+    from backend.models import Order
+    cid, did = await _their_item(client, tenant, db)
+    r = await client.post("/api/orders", headers=tenant, json={"client_id": cid, "device_id": did, "location_id": await K.loc(client, tenant)})
+    oid = r.json()["id"]
+    assert (await db.execute(select(Order.device_id).where(Order.id == oid))).scalar_one() == did
+    w = await client.post(f"/api/assets/{did}/write-off", headers=tenant, json={})
+    assert w.status_code == 409 and "open work order" in w.json()["detail"], w.text
+    await client.patch(f"/api/orders/{oid}/status", headers=tenant, json={"status": "dropped", "reason": "Not collected"})
+    assert (await client.post(f"/api/assets/{did}/write-off", headers=tenant, json={})).status_code == 201
+
+
+async def test_undoing_a_correction_puts_the_supplier_debt_back(client, tenant, db):
+    cid, sid = await _owe_supplier(client, tenant, db)
+    till = await _till(client, tenant, 1000)
+    for amount, owed, bal in ((520, 0, 20), (-520, 500, -500)):
+        r = await client.post(f"/api/clients/{cid}/balance", headers=tenant, json={"kind": "adjustment", "amount": amount})
+        assert r.status_code == 201 and r.json()["balance"] == bal, r.text
+        assert await _owed(db, sid) == owed
+    r = await client.post(f"/api/clients/{cid}/balance", headers=tenant, json={"kind": "payout", "amount": 100, "account_id": till})
+    assert r.status_code == 400, r.text                 # still a bill, not credit
+
+
+async def test_corrections_are_compared_one_by_one(client, tenant, db):
+    cid, sid = await _owe_supplier(client, tenant, db)
+
+    async def adjust(amount):
+        return (await client.post(f"/api/clients/{cid}/balance", headers=tenant,
+                                  json={"kind": "adjustment", "amount": amount})).status_code
+    assert [await adjust(a) for a in (20, 30, 50, 50)] == [201, 201, 201, 409]
+    assert await _owed(db, sid) == 400
+
+
+async def test_a_correction_settles_every_supplier_of_the_contact(client, tenant, db):
+    cid, sid = await _owe_supplier(client, tenant, db)
+    from backend.services.ledger import adjust_supplier_ap
+    org = (await client.get("/api/auth/me", headers=tenant)).json()["org_id"]
+    two = Supplier(org_id=org, name="Acme 2", client_id=cid)
+    db.add(two)
+    await db.flush()
+    await adjust_supplier_ap(db, org, two, 100, ref_type="posting", ref_id="x")
+    await db.commit()
+    tid = two.id
+    r = await client.post(f"/api/clients/{cid}/balance", headers=tenant, json={"kind": "adjustment", "amount": 600})
+    assert r.status_code == 201 and r.json()["balance"] == 0, r.text
+    assert await _owed(db, sid) == 0 and await _owed(db, tid) == 0
+
+
+async def test_only_someone_who_pays_suppliers_settles_their_bill(client, tenant, db):
+    from backend.models import Employee, Role
+    from backend.services.auth import hash_password
+    cid, sid = await _owe_supplier(client, tenant, db)
+    org = (await client.get("/api/auth/me", headers=tenant)).json()["org_id"]
+    role = Role(org_id=org, name="Till", permissions={"can_make_client_payments": True, "can_create_expenses": False})
+    db.add(role)
+    await db.flush()
+    db.add(Employee(org_id=org, name="T", email="till-only@x.dev", password_hash=hash_password("pw-123456789"),
+                    active=True, role_id=role.id))
+    await db.commit()
+    tok = (await client.post("/api/auth/token", data={"username": "till-only@x.dev", "password": "pw-123456789"})).json()["access_token"]
+    r = await client.post(f"/api/clients/{cid}/balance", headers={"Authorization": f"Bearer {tok}"},
+                          json={"kind": "adjustment", "amount": 500})
+    assert r.status_code == 403, r.text
+    assert await _owed(db, sid) == 500
+
+
+@pytest.mark.parametrize("how", ["line", "archive", "reopen"])
+async def test_a_unit_bought_back_isnt_put_back_by_its_old_job(client, tenant, db, how):
+    loc = await K.loc(client, tenant)
+    _, did = await _their_item(client, tenant, db, serial="BB-9")
+    pid = (await _buy(client, tenant, did, cost_price=100, location_id=loc)).json()["part_id"]
+    oid, cid2 = await K.job(client, tenant, loc)
+    await K.add_line(client, tenant, oid, ref_id=pid, qty=1, **P)
+    r = await client.post("/api/assets", headers=tenant, json={"client_id": cid2, "brand": "A", "model": "B", "serial": "BB-9"})
+    if r.status_code != 201:
+        pytest.skip("this item's number can't be registered twice (PR 358)")
+    await client.patch(f"/api/orders/{oid}/status", headers=tenant, json={"status": "dropped", "reason": "Changed mind"})
+    b = await _buy(client, tenant, r.json()["id"], cost_price=60, location_id=loc, part_id=pid)
+    assert b.status_code == 201, b.text
+    assert await _in_stock(db, pid) == 1
+    line = (await K.lines(client, tenant, oid))[0]
+    if how == "archive":
+        x = await client.post(f"/api/orders/{oid}/archive", headers=tenant, json={"reason": "tidy", "refund": True})
+    else:
+        if how == "reopen":
+            await client.patch(f"/api/orders/{oid}/status", headers=tenant, json={"status": "in_repair"})
+        x = await client.delete(f"/api/orders/{oid}/lines/{line['id']}", headers=tenant)
+    assert x.status_code in (200, 204), x.text
+    db.expire_all()
+    assert await _in_stock(db, pid) == 1                # was 2
+
+
+async def test_the_write_off_follows_an_added_part(client, tenant, db):
+    loc = await K.loc(client, tenant)
+    pid = await K.part(client, tenant, loc, "Screen", 50, 10, qty=5)
+    oid, cid = await K.job(client, tenant, loc)
+    await K.add_line(client, tenant, oid, ref_id=pid, qty=1, **P)
+    await client.patch(f"/api/orders/{oid}/status", headers=tenant, json={"status": "dropped", "reason": "Changed mind"})
+    await K.add_line(client, tenant, oid, ref_id=pid, qty=1, **P)      # merges into the same line
+    o = await K.order(client, tenant, oid)
+    assert o["written_off"] == o["total"] > 50 and await _balance(client, tenant, cid) == 0
+    r = await client.post(f"/api/orders/{oid}/archive", headers=tenant, json={"reason": "tidy", "refund": True})
+    assert r.status_code == 200 and await _balance(client, tenant, cid) == 0

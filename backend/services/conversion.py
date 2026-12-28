@@ -18,7 +18,7 @@ Rules (Orderry):
 from typing import Optional
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.models import (
@@ -256,15 +256,34 @@ async def _pay_for_item(db: AsyncSession, current, client_id: str, device_id: st
                            ref_type=BUYBACK_REF, ref_id=device_id, employee_id=current.id)
 
 
-async def _left_with_customer(db: AsyncSession, org_id: str, ident: str) -> None:
+async def assert_not_on_open_job(db: AsyncSession, org_id: str, device_id: str) -> None:
+    """409 while an open job (as its item, or one of several) still has this item. Selling it on or
+    writing it off waits for the job to close (as Orderry)."""
+    open_order = (await db.execute(select(Order).where(
+        Order.org_id == org_id,
+        (Order.device_id == device_id) | Order.id.in_(
+            select(OrderItem.order_id).where(OrderItem.asset_id == device_id)),
+        Order.archived == False))).scalars().all()  # noqa: E712
+    for o in open_order:
+        terminal = (await db.execute(select(OrderStatus.is_terminal).where(
+            OrderStatus.org_id == org_id, OrderStatus.key == o.status))).scalars().first()
+        if not terminal:
+            raise HTTPException(
+                409, f"This asset is on open work order {o.order_number}. Close it first.")
+
+
+async def _left_with_customer(db: AsyncSession, org_id: str, ident: str, actor_id: Optional[str]) -> None:
     """A unit the shop fitted or sold on a job stays "on the job" after the job closes, which reads as
     still in stock. The shop is buying that very item back, so the old unit is history: sold."""
-    from backend.services.serial_intake import normalize
+    from backend.services import serial_log
+    from backend.services.serial_intake import matches
     for u in (await db.execute(select(SerializedItem).join(Order, Order.id == SerializedItem.order_id).where(
             SerializedItem.org_id == org_id, SerializedItem.status == "allocated_to_order",
-            func.upper(func.replace(SerializedItem.serial_number, " ", "")) == normalize(ident)[0],
+            matches(SerializedItem.serial_number, ident),
             Order.closed_at.isnot(None)))).scalars().all():
-        u.status = "sold"
+        u.status = "sold"          # keeps its order_id: the job no longer has it to give back
+        serial_log.record(db, u, "sold", ref_type="order", ref_id=u.order_id,
+                          label="Left with the customer, then bought back", actor_id=actor_id)
     await db.flush()
 
 
@@ -284,6 +303,8 @@ async def asset_to_product(db: AsyncSession, current, *,
     device = await _load_device(db, org_id, device_id, lock=True)
     if device.converted_to_part_id:
         raise HTTPException(409, "This asset has already been converted to a product")
+    if device.asset_status == "written_off":
+        raise HTTPException(409, "This item was written off, so it can't become a product.")
     seller_id = device.client_id if (device.owner_type or "client") != "company" else None
     if seller_id:
         if cost_price is None:
@@ -293,18 +314,8 @@ async def asset_to_product(db: AsyncSession, current, *,
     elif pay_account_id:
         raise HTTPException(422, "The shop already owns this item, so there's nobody to pay for it.")
 
-    # open work order? the asset is being serviced — don't sell it out from under the job
-    open_order = (await db.execute(select(Order).where(
-        Order.org_id == org_id,
-        (Order.device_id == device.id) | Order.id.in_(     # one of several items on the job counts too
-            select(OrderItem.order_id).where(OrderItem.asset_id == device.id)),
-        Order.archived == False))).scalars().all()  # noqa: E712
-    for o in open_order:
-        terminal = (await db.execute(select(OrderStatus.is_terminal).where(
-            OrderStatus.org_id == org_id, OrderStatus.key == o.status))).scalars().first()
-        if not terminal:
-            raise HTTPException(
-                409, f"This asset is on open work order {o.order_number}. Close it first.")
+    # the asset is being serviced: don't sell it out from under the job
+    await assert_not_on_open_job(db, org_id, device.id)
 
     ident = device.serial or device.imei or device.vin or device.hin
     if seller_id and not ident:
@@ -368,7 +379,7 @@ async def asset_to_product(db: AsyncSession, current, *,
                                     .order_by(Location.id).limit(1))).scalar_one_or_none()
         unit_cost = cost
         if seller_id:
-            await _left_with_customer(db, org_id, ident)
+            await _left_with_customer(db, org_id, ident, employee_id)
         if loc:
             # Audit INV-07: received like any stock — a movement naming the asset, a cost layer at the
             # unit's cost and the serial unit on that layer — through the one stock-inflow engine.

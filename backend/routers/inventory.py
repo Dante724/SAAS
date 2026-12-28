@@ -3030,9 +3030,11 @@ async def list_suppliers(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
+    from backend.services.redact import can_see_costs
+    show = await can_see_costs(db, current)
     rows = (await db.execute(select(Supplier).where(Supplier.org_id == current.org_id))).scalars().all()
     return {"items": [{"id": s.id, "name": s.name, "phone": s.phone, "email": s.email,
-                       "balance": s.balance, "currency": s.currency} for s in rows]}
+                       "balance": s.balance if show else None, "currency": s.currency} for s in rows]}
 
 
 @router.get("/movements")

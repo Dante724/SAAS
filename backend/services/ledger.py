@@ -121,6 +121,13 @@ async def supplier_net(db: AsyncSession, client_id: str) -> float:
         ClientLedgerEntry.ref_type.in_(SUPPLIER_LEDGER_REFS)))).scalar() or 0))
 
 
+async def owed_as_supplier(db: AsyncSession, client_id: Optional[str]) -> str:
+    """For a "no credit" message: why a contact the shop owes money to has none to spend."""
+    if client_id and await supplier_net(db, client_id) < 0:
+        return " What the shop owes them for goods is settled with a supplier payment."
+    return ""
+
+
 async def order_charge_net(db: AsyncSession, client_id: Optional[str], order_id: str) -> float:
     """Net of every ``charge`` row already posted for one order.
 
@@ -335,7 +342,7 @@ async def spend_credit(db: AsyncSession, org_id: str, client_id: str, amount: fl
         credit = q2(max(0.0, -(float((await db.execute(select(Client.balance).where(
             Client.id == client_id))).scalar() or 0) - held) - earmarked))
         raise HTTPException(400, f"This customer has only {group_amount(credit)} of credit to pay from. "
-                                 "Take the rest in cash or by card.")
+                                 "Take the rest in cash or by card." + await owed_as_supplier(db, client_id))
     for ref_type, ref_id, amt, note in rows:
         db.add(ClientLedgerEntry(org_id=org_id, client_id=client_id, entry_type="charge", amount=amt,
                                  note=note, ref_type=ref_type, ref_id=ref_id, created_by_id=created_by_id))

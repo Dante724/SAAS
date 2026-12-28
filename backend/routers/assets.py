@@ -472,16 +472,23 @@ async def get_asset(
         .order_by(desc(Order.created_at))
     )).scalars().all()
     owner = None
-    client_balance = None
+    client_balance, client_supplier_net = None, 0.0
     if d.owner_type == "client" and d.client_id:
         c = (await db.execute(select(Client).where(Client.id == d.client_id))).scalar_one_or_none()
         owner = c.name if c else None
         client_balance = float(c.balance or 0) if c else None
+        if client_balance:
+            from backend.services.ledger import supplier_net
+            client_supplier_net = await supplier_net(db, c.id)
     elif d.owner_type == "company":
         owner = "Company"
     res = _ser(d, len(orders), owner)
     await _hide_cost(db, current, res)
+    from backend.services.auth import has_perm
+    if not await has_perm(db, current, "can_view_client_info"):     # hidden on the contact too
+        client_balance, client_supplier_net = None, 0.0
     res["client_balance"] = client_balance      # build 126: show the owner's balance inline
+    res["client_supplier_net"] = client_supplier_net
     res["history"] = [{
         "id": o.id, "order_number": o.order_number, "status": o.status,
         "total": o.total, "created_at": o.created_at.isoformat() if o.created_at else None,
@@ -681,6 +688,8 @@ async def write_off_asset(
         raise HTTPException(404, "Asset not found")
     if d.asset_status == "written_off":
         raise HTTPException(409, "Already written off")
+    from backend.services.conversion import assert_not_on_open_job
+    await assert_not_on_open_job(db, current.org_id, asset_id)
     prev = d.asset_status
     d.asset_status = "written_off"
     await _log_asset(db, current.org_id, asset_id, "writeoff",
@@ -704,14 +713,18 @@ async def convert_to_product(
 ):
     """Orderry: turn a non-sellable company asset into a sellable product (stock)."""
     from backend.models import Location, Part
+    # locked: two at once would each make a product and a stock unit out of the one item
     d = (await db.execute(select(Device).where(
-        Device.id == asset_id, Device.org_id == current.org_id))).scalar_one_or_none()
+        Device.id == asset_id, Device.org_id == current.org_id)
+        .with_for_update().execution_options(populate_existing=True))).scalar_one_or_none()
     if not d:
         raise HTTPException(404, "Asset not found")
     if d.owner_type != "company":
         raise HTTPException(400, "Only company-owned assets can be converted to products")
     if d.converted_to_part_id:
         raise HTTPException(409, "This asset was already converted")
+    if d.asset_status == "written_off":
+        raise HTTPException(409, "This item was written off, so it can't become a product.")
     part = Part(
         org_id=current.org_id,
         name=f"{d.brand or ''} {d.model or ''}".strip() or (d.asset_type or "Product"),
