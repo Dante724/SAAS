@@ -260,9 +260,9 @@ async def _pay_for_item(db, current, device, conv, price, account_id, to_credit)
                            ref_type="buyback", ref_id=conv.id, employee_id=current.id)
 
 
-async def assert_not_on_open_job(db: AsyncSession, org_id: str, device_id: str) -> None:
+async def assert_not_on_open_job(db: AsyncSession, org_id: str, device_id: str, *, estimates: bool = True) -> None:
     """409 while an open job (as its item, or one of several) still has this item. Selling it on or
-    writing it off waits for the job to close (as Orderry)."""
+    writing it off waits for the job to close (as Orderry). ``estimates``: an open estimate counts too."""
     from backend.models import OrderItem
     open_order = (await db.execute(select(Order).where(
         Order.org_id == org_id,
@@ -270,6 +270,8 @@ async def assert_not_on_open_job(db: AsyncSession, org_id: str, device_id: str) 
             select(OrderItem.order_id).where(OrderItem.asset_id == device_id)),
         Order.archived == False))).scalars().all()  # noqa: E712
     for o in open_order:
+        if o.is_estimate and not estimates:
+            continue
         terminal = (await db.execute(select(OrderStatus.is_terminal).where(
             OrderStatus.org_id == org_id, OrderStatus.key == o.status))).scalars().first()
         if not terminal:
@@ -282,10 +284,14 @@ async def _left_with_customer(db: AsyncSession, org_id: str, ident: str, actor_i
     still in stock. The shop is buying that very item back, so the old unit is history: sold."""
     from backend.services import serial_log
     from backend.services.serial_intake import matches
-    for u in (await db.execute(select(SerializedItem).join(Order, Order.id == SerializedItem.order_id).where(
-            SerializedItem.org_id == org_id, SerializedItem.status == "allocated_to_order",
-            matches(SerializedItem.serial_number, ident),
-            Order.closed_at.isnot(None)))).scalars().all():
+    from backend.services.invoice_money import lock_order
+    q = select(SerializedItem).join(Order, Order.id == SerializedItem.order_id).where(
+        SerializedItem.org_id == org_id, SerializedItem.status == "allocated_to_order",
+        matches(SerializedItem.serial_number, ident), Order.closed_at.isnot(None))
+    # the job first, as taking its part off does: the two at once would lock stock and unit crosswise
+    for oid in sorted({u.order_id for u in (await db.execute(q)).scalars()}):
+        await lock_order(db, oid)
+    for u in (await db.execute(q.execution_options(populate_existing=True))).scalars().all():
         u.status = "sold"          # keeps its order_id: the job no longer has it to give back
         serial_log.record(db, u, "sold", ref_type="order", ref_id=u.order_id,
                           label="Left with the customer, then bought back", actor_id=actor_id)

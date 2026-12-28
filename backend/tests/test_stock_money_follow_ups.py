@@ -467,3 +467,100 @@ async def test_grouped_orders_still_owe_the_supplier(client, tenant, db):
     assert g.status_code == 201, g.text
     await _receive_all(client, tenant, g.json()["po_id"])
     assert await _owed(db, sid) == 100          # was 0: the grouped order lost its terms
+
+
+async def _clerk(client, h, db, **permissions):
+    from backend.models import Employee, Role
+    from backend.services.auth import hash_password
+    org = (await client.get("/api/auth/me", headers=h)).json()["org_id"]
+    role = Role(org_id=org, name="Clerk", permissions=permissions)
+    db.add(role)
+    await db.flush()
+    db.add(Employee(org_id=org, name="C", email="clerk-fu@x.dev", password_hash=hash_password("pw-123456789"),
+                    active=True, role_id=role.id))
+    await db.commit()
+    tok = (await client.post("/api/auth/token", data={"username": "clerk-fu@x.dev", "password": "pw-123456789"})).json()["access_token"]
+    return {"Authorization": f"Bearer {tok}"}
+
+
+async def test_restoring_a_job_whose_overpayment_was_spent_owes_nothing(client, tenant, db):
+    till = await _till(client, tenant, 1000)
+    cid = (await client.post("/api/clients", headers=tenant, json={"name": "Kim"})).json()["id"]
+    oid, _ = await _job_for(client, tenant, cid, 50)
+    r = await client.post(f"/api/cash/orders/{oid}/prepay", headers=tenant, json={"method": "cash", "account_id": till, "amount": 100})
+    assert r.status_code in (200, 201), r.text
+    await client.patch(f"/api/orders/{oid}/status", headers=tenant, json={"status": "dropped", "reason": "Not collected"})
+    other, _ = await _job_for(client, tenant, cid, 500)
+    r = await client.post(f"/api/cash/orders/{other}/pay", headers=tenant, json={"method": "balance", "amount": 50})
+    assert r.status_code in (200, 201), r.text
+    r = await client.post(f"/api/orders/{oid}/archive", headers=tenant, json={"reason": "tidy", "refund": True})
+    assert r.status_code == 200 and await _till_balance(client, tenant, till) == 1050, r.text
+    assert await _balance(client, tenant, cid) == 0
+    assert (await client.post(f"/api/orders/{oid}/restore", headers=tenant)).status_code == 200
+    o = await K.order(client, tenant, oid)
+    assert await _balance(client, tenant, cid) == 0 and o["payment_due"] == 0 and o["written_off"] == o["total"]
+    from backend.services.ledger import available_credit, hand_credit
+    org = (await client.get("/api/auth/me", headers=tenant)).json()["org_id"]
+    assert await available_credit(db, org, cid) == 0 and (await hand_credit(db, org, cid))[0] == 0
+    assert await reconcile.find_mismatches(db, org_id=org) == []
+
+
+async def test_adding_to_a_dropped_job_needs_finance_access_and_is_logged(client, tenant, db):
+    from backend.models import AuditLog
+    clerk = await _clerk(client, tenant, db, can_view_finance=False)
+    oid, _ = await K.job(client, tenant, await K.loc(client, tenant))
+    assert (await client.patch(f"/api/orders/{oid}/status", headers=clerk, json={"status": "dropped", "reason": "x"})).status_code == 200
+    body = {"line_type": "labour", "kind": "custom", "description": "Work", "unit_price": 900}
+    r = await client.post(f"/api/orders/{oid}/lines", headers=clerk, json=body)
+    assert r.status_code == 403 and "finance access" in r.json()["detail"], r.text
+    assert await K.lines(client, tenant, oid) == []
+    await K.add_line(client, tenant, oid, **body)
+    diffs = (await db.execute(select(AuditLog.diff).where(
+        AuditLog.entity_id == oid, AuditLog.action == "order.write_off"))).scalars().all()
+    assert len(diffs) == 1 and diffs[0]["amount"] == (await K.order(client, tenant, oid))["written_off"]
+
+
+async def test_an_open_estimate_doesnt_stop_a_write_off(client, tenant, db):
+    cid, did = await _their_item(client, tenant, db)
+    r = await client.post("/api/orders", headers=tenant, json={
+        "client_id": cid, "device_id": did, "is_estimate": True, "location_id": await K.loc(client, tenant)})
+    assert r.status_code == 201, r.text
+    assert (await K.order(client, tenant, r.json()["id"]))["is_estimate"] is True
+    assert (await client.post(f"/api/assets/{did}/write-off", headers=tenant, json={})).status_code == 201
+
+
+async def test_a_second_correction_isnt_taken_for_part_of_the_first(client, tenant, db):
+    cid, _ = await _owe_supplier(client, tenant, db)
+    for amount, bal in ((520, 20), (20, 40)):
+        r = await client.post(f"/api/clients/{cid}/balance", headers=tenant, json={"kind": "adjustment", "amount": amount})
+        assert r.status_code == 201 and r.json()["balance"] == bal, r.text
+    r = await client.post(f"/api/clients/{cid}/balance", headers=tenant, json={"kind": "adjustment", "amount": 20})
+    assert r.status_code == 409, r.text
+
+
+async def test_grouped_orders_keep_each_cost_and_charge(client, tenant, db):
+    loc = await K.loc(client, tenant)
+    _, sid = await _supplier(client, tenant, db)
+    pid = await K.part(client, tenant, loc, "Screen", 100, 50, qty=0)
+    ids = []
+    for cost in (50, 80):
+        r = await client.post("/api/inventory/po", headers=tenant, json={
+            "supplier_id": sid, "location_id": loc, "on_credit": True,
+            "lines": [{"part_id": pid, "qty_ordered": 1, "unit_cost": cost}]})
+        ids.append(r.json().get("po_id") or r.json().get("id"))
+        r = await client.patch(f"/api/inventory/po/{ids[-1]}", headers=tenant, json={"charges": [{"label": "Freight", "amount": 10}]})
+        assert r.status_code == 200, r.text
+    g = await client.post("/api/inventory/po/group", headers=tenant, json={"po_ids": ids})
+    assert g.status_code == 201, g.text
+    po = (await client.get(f"/api/inventory/po/{g.json()['po_id']}", headers=tenant)).json()
+    assert sorted(ln["unit_cost"] for ln in po["lines"]) == [50, 80] and po["total"] == 150
+    await _receive_all(client, tenant, g.json()["po_id"])
+    assert await _owed(db, sid) >= 130          # was 160: every unit at the last cost
+
+
+async def test_the_purchasing_screen_hides_supplier_debt_with_the_costs(client, tenant, db):
+    await _owe_supplier(client, tenant, db)
+    clerk = await _clerk(client, tenant, db, can_manage_inventory=True, can_view_purchase_price=False)
+    path = "/api/inventory/purchasing/cockpit"
+    assert (await client.get(path, headers=tenant)).json()["buckets"]["supplier_balances"]
+    assert (await client.get(path, headers=clerk)).json()["buckets"]["supplier_balances"] == []

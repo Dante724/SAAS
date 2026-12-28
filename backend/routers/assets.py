@@ -689,7 +689,7 @@ async def write_off_asset(
     if d.asset_status == "written_off":
         raise HTTPException(409, "Already written off")
     from backend.services.conversion import assert_not_on_open_job
-    await assert_not_on_open_job(db, current.org_id, asset_id)
+    await assert_not_on_open_job(db, current.org_id, asset_id, estimates=False)
     prev = d.asset_status
     d.asset_status = "written_off"
     await _log_asset(db, current.org_id, asset_id, "writeoff",

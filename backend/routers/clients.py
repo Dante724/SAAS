@@ -1519,8 +1519,9 @@ async def _correct_supplier_contact(db: AsyncSession, current: Employee, c: Clie
     """A manual correction on a contact that is also a supplier. They have one balance (as Orderry), so
     a correction that lowers what the shop owes them (+) comes off the supplier bill first, or it would
     still be there to pay; the opposite one (-) first puts back what corrections took off it, or undoing
-    a mistake would turn that debt into credit to spend. The rest is a plain correction. None when no
-    supplier debt is involved. Caller commits."""
+    a mistake would turn that debt into credit to spend. The rest is a plain correction. None when they
+    aren't a supplier; {} when no supplier debt is involved (the double click is already checked).
+    Caller commits."""
     from datetime import timedelta
 
     from backend.models import ClientLedgerEntry, Supplier
@@ -1558,7 +1559,7 @@ async def _correct_supplier_contact(db: AsyncSession, current: Employee, c: Clie
             moves.append((s, part))
             left = q2(left - part)
     if not moves:
-        return None
+        return {}
     await assert_perm(db, current, "can_create_expenses")      # the right to settle a supplier's bill
     before = set((await db.execute(select(E.id).where(E.client_id == c.id, E.entry_type == "adjustment"))).scalars())
     for s, part in moves:
@@ -1602,9 +1603,10 @@ async def _move_balance(client_id: str, data: BalanceMoveIn, db: AsyncSession, c
         await _assert_payout(db, current, c, amt, data.account_id)
     if data.kind == "adjustment":
         done = await _correct_supplier_contact(db, current, c, signed, data.note, keyed=keyed)
-        if done is not None:
+        if done:
             await db.commit()
             return done
+        keyed = keyed or done is not None
     moves_cash = bool(data.account_id) and data.kind in ("advance", "payout")
     entry = ClientLedgerEntry(org_id=current.org_id, client_id=client_id,
                               entry_type=data.kind, amount=signed, note=data.note,
