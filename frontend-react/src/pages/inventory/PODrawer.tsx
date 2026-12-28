@@ -116,8 +116,15 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
     const lines = ed.lines.filter((l: any) => l.part_id && l.qty_ordered > 0)
       // B6: a blank line cost stays blank (null) so the server falls back to the product's average
       // cost on receipt — never coerced to 0, which would book the goods as free. A typed 0 is a free line.
-      .map((l: any) => ({ id: l.id, part_id: l.part_id, qty_ordered: Number(l.qty_ordered),
-        ...(canCost ? { unit_cost: (l.unit_cost === "" || l.unit_cost == null) ? null : Math.max(0, Number(l.unit_cost) || 0) } : {}) }));
+      .map((l: any) => {
+        // B6 #5: a NEW line (manually added, or brought in by paste) always carries its own cost, blank
+        // included — matching New PO, where a role that can't see prices can still type or paste a cost.
+        // Only an EXISTING line edited by such a role leaves the cost field out, so its stored cost
+        // (which that role can't see and so can't have changed) is kept rather than cleared.
+        const sendCost = canCost || !l.id;
+        return { id: l.id, part_id: l.part_id, qty_ordered: Number(l.qty_ordered),
+          ...(sendCost ? { unit_cost: (l.unit_cost === "" || l.unit_cost == null) ? null : Math.max(0, Number(l.unit_cost) || 0) } : {}) };
+      });
     if (lines.length === 0) { flash("Add at least one line"); return; }
     setBusy(true);
     try {

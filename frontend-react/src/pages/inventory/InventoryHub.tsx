@@ -1630,7 +1630,11 @@ function PartsToOrderModal({ onClose, onCreated }: { onClose: () => void; onCrea
     setBusy(g.sid); setErr(null);
     try {
       await api.post("/inventory/po", { supplier_id: g.sid, location_id: locId, draft: true, on_credit: true,
-        lines: g.rows.map((r) => ({ part_id: r.part_id, qty_ordered: Math.ceil(r.shortfall), unit_cost: r.unit_cost || 0 })) });
+        // B6 #1: only send a cost we actually know is positive. A never-priced product — or any product
+        // when a role can't see prices (the cost field is redacted to undefined) — is left blank, so the
+        // server books it at the product's own average on receipt instead of coercing it to 0 (free).
+        lines: g.rows.map((r) => ({ part_id: r.part_id, qty_ordered: Math.ceil(r.shortfall),
+          ...(typeof r.unit_cost === "number" && r.unit_cost > 0 ? { unit_cost: r.unit_cost } : {}) })) });
       onCreated();
     } catch (e: any) { setErr(e.message || "Could not create PO"); setBusy(""); }
   }

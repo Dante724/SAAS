@@ -24,6 +24,37 @@ def unit_cost(part) -> float:
     return float(part.avg_cost or part.cost_price or 0)
 
 
+def known_cost(*candidates) -> "float | None":
+    """B6 — the cost to put on a PO line WHEN WE PRICE IT OURSELVES (never a cost a person typed):
+    the first strictly-positive candidate, else None. Call it with a product (``known_cost(part)``)
+    to try its moving average then its list cost, or with already-computed figures
+    (``known_cost(line.cost_price)``) to normalise them.
+
+    Returning None — not 0 — for a never-priced product is the whole point: a blank line books in at
+    the product's last known cost on receipt (or is refused when there is none), so an auto-raised or
+    copied purchase order can't silently book stock in free. A real typed 0 (a free line) must bypass
+    this helper and stay 0.
+    """
+    for c in candidates:
+        if c is None:
+            continue
+        # a Part (has avg_cost / cost_price) expands to its two cost fields, average first
+        if hasattr(c, "avg_cost") or hasattr(c, "cost_price"):
+            av = getattr(c, "avg_cost", None)
+            cp = getattr(c, "cost_price", None)
+            got = known_cost(av, cp)
+            if got is not None:
+                return got
+            continue
+        try:
+            v = float(c)
+        except (TypeError, ValueError):
+            continue
+        if v > 0:
+            return v
+    return None
+
+
 def stock_value(part, qty) -> float:
     """`qty` units of `part` at its valuation cost, to the cent."""
     return q2(float(qty or 0) * unit_cost(part))

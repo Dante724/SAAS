@@ -18,6 +18,7 @@ from backend.services.serial_intake import SerialStr
 from backend.services.auth import get_current_employee, require_perm
 from backend.services.batching import names_by_id
 from backend.services.numbering import next_number
+from backend.services.valuation import known_cost
 from backend.services.redact import can_see_costs, drop_cost_fields
 from backend.services.dates import now_utc
 from backend.services.owned import get_owned_or_404, problem, require_location
@@ -1887,7 +1888,11 @@ async def edit_po(
             cost_given = "unit_cost" in ln.model_fields_set
             if row:
                 got = float(row.qty_received or 0)
-                new_cost = ln.unit_cost if cost_given else row.unit_cost
+                # B6 #3: the stored cost only follows the SAME product. If a no-prices role swaps the
+                # product on a line and sends no cost, the line goes blank (received at the new
+                # product's own average) — the old product's price must never ride onto the new one.
+                kept = row.unit_cost if ln.part_id == row.part_id else None
+                new_cost = ln.unit_cost if cost_given else kept
                 if got > 0:
                     # council M4: a received line IS the receiving record (movements, cost layers,
                     # qty_received). Its product and price stay; its quantity can't drop below
@@ -2509,6 +2514,14 @@ async def receive_po(
                                  qty_of=lambda pl: next(r for p, r, _, _ in plan if p.id == pl.id))
                if ship_capitalise else {})
 
+    # B6 #4: snapshot each product's known cost BEFORE any line is posted. A blank line falls back to
+    # this, so its cost can't depend on the order lines are received in — posting an earlier line for
+    # the same product shifts its moving average, which a later blank line would otherwise read.
+    cost_snapshot = {}
+    for pl, recv, part, rline in plan:
+        if part.id not in cost_snapshot:
+            cost_snapshot[part.id] = known_cost(part)
+
     received_any = False
     received_cost_now = 0.0
     freight_added_now = 0.0   # 144ap — PO-level freight capitalised into units received in this call
@@ -2522,7 +2535,7 @@ async def receive_po(
         if pl.unit_cost is not None:
             unit_cost = pl.unit_cost
         else:
-            last = part.avg_cost or part.cost_price or 0
+            last = cost_snapshot.get(part.id)
             if not last:
                 raise HTTPException(422, f"Enter a cost for “{part.name}” on this purchase order: it "
                                          "has no earlier cost to fall back on. For a free line, enter 0 "
@@ -2879,7 +2892,9 @@ async def _make_reorder_drafts(data: ReorderDraftIn, db, current) -> dict:
         await db.flush()
         total, nlines = 0.0, 0
         for p, qty in items:
-            cost = float(p.avg_cost or p.cost_price or 0)
+            # B6: a product we price ourselves books at its known cost or, if never priced, BLANK —
+            # never 0 — so a reorder-list draft can't be received free (the average is used on receipt).
+            cost = known_cost(p)
             left = qty
             for j in (waiting.get(p.id, {}).get("jobs") or {}).values():
                 if left <= 0:
@@ -2894,7 +2909,7 @@ async def _make_reorder_drafts(data: ReorderDraftIn, db, current) -> dict:
             if left > 0:
                 db.add(POLine(po_id=po.id, part_id=p.id, qty_ordered=left, unit_cost=cost))
                 nlines += 1
-            total += qty * cost
+            total += qty * (cost or 0)   # a blank (never-priced) line counts as 0 in the order total
         po.total = q2(total)
         created.append({"po_id": po.id, "po_number": po.po_number, "supplier_id": sup_id,
                         "supplier_name": sups[sup_id].name, "lines": len(items), "total": q2(total)})
@@ -3126,8 +3141,7 @@ async def create_pos_from_forecast(
         for pid, q, c in lines:
             # B6: a product with no known cost (suggested 0) becomes a BLANK line, never a 0 one, so
             # an auto-reorder draft is not received as free — the average is used on receipt instead.
-            db.add(POLine(po_id=po.id, part_id=pid, qty_ordered=q,
-                          unit_cost=(float(c) if c and float(c) > 0 else None)))
+            db.add(POLine(po_id=po.id, part_id=pid, qty_ordered=q, unit_cost=known_cost(c)))
         created.append({"po_id": po.id, "po_number": po.po_number,
                         "supplier_id": sup_id, "lines": len(lines), "total": q2(total)})
     await db.commit()

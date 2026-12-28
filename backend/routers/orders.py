@@ -32,6 +32,7 @@ from backend.services import industry as _ind
 from backend.services.auth import assert_perm, get_current_employee, has_perm, require_perm, record_scope
 from backend.services.batching import names_by_id, rows_by
 from backend.services.numbering import next_number
+from backend.services.valuation import known_cost
 from backend.services.dates import now_utc, wall_now_for
 from backend.services.money import Pct, Qty  # NUMERIC input bounds (N3)
 
@@ -4276,12 +4277,14 @@ async def create_po_from_order(
             if not order.is_estimate:
                 l.pending_stock = short   # nothing was taken from stock for it yet: owed on arrival
             created_parts.append({"id": part.id, "name": part.name})
-        needed.append((part_id, short, l.cost_price or 0.0, l.description))
+        # B6 #2: a never-priced part goes on the PO as a BLANK line (received at its average), never 0,
+        # so a work order can't raise a purchase order that books stock in free. A real cost stays.
+        needed.append((part_id, short, known_cost(l.cost_price), l.description))
 
     if not needed:
         raise HTTPException(400, "Nothing to order — all parts on this work order are in stock")
 
-    total = sum(qty * cost for _, qty, cost, _ in needed)
+    total = sum(qty * (cost or 0) for _, qty, cost, _ in needed)
     po = PurchaseOrder(
         supplier_id=supplier.id, location_id=order.location_id,
         org_id=current.org_id, po_number=await next_number(db, current.org_id, "po"),
