@@ -940,11 +940,12 @@ async def _expected_cash(db, shift: CashShift) -> dict:
         CashDrawerMovement.shift_id == shift.id, CashDrawerMovement.direction == "in"))).scalar() or 0.0
     pay_out = (await db.execute(select(func.coalesce(func.sum(CashDrawerMovement.amount), 0.0)).where(
         CashDrawerMovement.shift_id == shift.id, CashDrawerMovement.direction == "out"))).scalar() or 0.0
+    # Cash moved to or from another cashbox (a drop into the safe) is linked the same way.
     # 144bh: manual cash income/expense booked on this location's till during the shift (signed:
     # income +, expense −). Linked at post time via Transaction.shift_id.
     manual_cash = (await db.execute(select(func.coalesce(func.sum(Transaction.amount), 0.0)).where(
         Transaction.shift_id == shift.id, Transaction.status != "deleted",
-        Transaction.txn_type.in_(("income", "expense"))))).scalar() or 0.0
+        Transaction.txn_type.in_(("income", "expense", "transfer"))))).scalar() or 0.0
     # M9 / B3 recheck: a counter-sale return's cash leg is a "refund" Transaction on the till (sales
     # have no Payment row), linked to the shift when the return is made (sales._return_sale_items);
     # job refunds carry the shift on their Payment above, so only ref_type "refund" counts here.

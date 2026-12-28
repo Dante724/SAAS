@@ -4289,7 +4289,7 @@ async def create_po_from_order(
         org_id=current.org_id, po_number=await next_number(db, current.org_id, "po"),
         source_order_id=order.id,
         status="ordered" if data.auto_send else "draft",
-        total=total, ordered_at=now_utc() if data.auto_send else None)
+        total=total, on_credit=True, ordered_at=now_utc() if data.auto_send else None)
     db.add(po)
     await db.flush()
     for part_id, qty, cost, _desc in needed:
@@ -4472,7 +4472,7 @@ async def _archive_checks(db, current, order, do_refund):
         Payment.method.notin_(("balance", "gift_card"))))).scalars().all()
     _refunded_already = (await db.execute(select(func.coalesce(func.sum(Payment.amount), 0.0)).where(
         Payment.order_id == order.id, Payment.kind == "refund",
-        func.coalesce(Payment.method, "") != "gift_card"))).scalar() or 0.0
+        func.coalesce(Payment.method, "").notin_(("balance", "gift_card"))))).scalar() or 0.0
     _net = q2(sum(p.amount for p in _pays) - abs(_refunded_already))
     if _net > 0 and not do_refund:
         raise HTTPException(409, "This order has payments on it. Delete with refund, "
@@ -4551,6 +4551,12 @@ async def _archive_order(db, current, order_id, reason, do_refund):
                 raise HTTPException(409, f"{group_amount(amt)} has to go back to the customer from the “{acct.name}” cashbox, "
                                          f"but it holds only {group_amount(float(acct.balance or 0))}. Put the cash back in "
                                          "the cashbox (or move it there), then delete the job.")
+        # Money leaves these cashboxes as in any refund: the same right, and an open drawer.
+        from backend.services import refunds
+        for acc_id, amt in plan.items():
+            if amt > 0 and accts.get(acc_id) is not None:
+                await refunds.assert_refund_right(db, current, accts[acc_id])
+                await refunds.require_drawer(db, current.org_id, accts[acc_id], order.location_id)
         from backend.routers.cash import system_posting
         from backend.routers.returns import book_refund
         for acc_id, amt in plan.items():
@@ -4570,6 +4576,16 @@ async def _archive_order(db, current, order_id, reason, do_refund):
     if not order.is_estimate:
         from backend.routers.engage import return_all_gift_cards
         await return_all_gift_cards(db, current.org_id, order, current.id, "job deleted")
+
+    # What was paid from the customer's balance is credit again (the charge is zeroed below), so it
+    # comes off what the job was paid too: a restored job showed as paid by credit already given back.
+    from backend.services.invoice_money import refund_payments
+    from backend.services.ledger import credit_paid
+    from backend.services.order_money import net_paid
+    _credit_back = min(await credit_paid(db, order.id), await net_paid(db, order.id))
+    if _credit_back > 0:
+        await refund_payments(db, order, _credit_back, method="balance", received_by_id=current.id,
+                              reference="Back to the customer's balance: job deleted")
 
     order.archived = True
     order.archive_reason = reason

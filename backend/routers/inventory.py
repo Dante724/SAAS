@@ -1910,6 +1910,7 @@ async def merge_draft_pos(
                                  "product cost, one as an expense). Make them the same, then merge.")
     if modes:
         target.charges_to_cost = modes.pop()
+    target.on_credit = any(p.on_credit for p in pos)   # never lose that the supplier is still owed
     charges = list(charge_rows(target.charges))
     tlines = (await db.execute(select(POLine).where(POLine.po_id == target.id)
                                .order_by(POLine.id))).scalars().all()
@@ -2715,7 +2716,7 @@ async def _make_reorder_drafts(data: ReorderDraftIn, db, current) -> dict:
     for sup_id, items in by_sup.items():
         po = PurchaseOrder(supplier_id=sup_id, location_id=loc_id, org_id=current.org_id,
                            po_number=await next_number(db, current.org_id, "po"),
-                           status="draft", workflow_status="po_draft", total=0)
+                           status="draft", workflow_status="po_draft", total=0, on_credit=True)
         db.add(po)
         await db.flush()
         total, nlines = 0.0, 0
@@ -2961,7 +2962,7 @@ async def create_pos_from_forecast(
         total = sum(q * c for _, q, c in lines)
         po = PurchaseOrder(supplier_id=sup_id, location_id=loc_id,
                            org_id=current.org_id, po_number=await next_number(db, current.org_id, "po"),
-                           status="draft", workflow_status="po_draft", total=total)
+                           status="draft", workflow_status="po_draft", total=total, on_credit=True)
         db.add(po)
         await db.flush()
         for pid, q, c in lines:

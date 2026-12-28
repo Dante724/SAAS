@@ -105,8 +105,8 @@ function Field({ label, hint, children, wide }: { label: string; hint?: string; 
   );
 }
 
-export default function GeneralSettings({ co, setCo, saved, onSave, rebuilding, onRebuild, opts }: {
-  co: any; setCo: (fn: (s: any) => any) => void; saved: { current: any }; onSave: (patch: Record<string, unknown>) => Promise<unknown>; rebuilding: boolean; onRebuild: () => void; opts: Opts;
+export default function GeneralSettings({ co, setCo, saved, onSave, opts }: {
+  co: any; setCo: (fn: (s: any) => any) => void; saved: { current: any }; onSave: (patch: Record<string, unknown>) => Promise<unknown>; opts: Opts;
 }) {
   // `saved` lives in the hub so leaving the section and coming back still shows unsaved edits.
   if (saved.current == null) saved.current = co;
@@ -298,14 +298,6 @@ export default function GeneralSettings({ co, setCo, saved, onSave, rebuilding, 
             {visibility("default_comment_visibility", "New comments")}
             {visibility("default_file_visibility", "New files and photos")}
           </Section>
-
-          <div className="flex items-start gap-3 rounded-2xl border border-slate-200/90 bg-white px-5 py-4">
-            <div className="min-w-0">
-              <div className="text-sm text-ink-primary">Recalculate balances</div>
-              <div className="text-xs text-ink-tertiary">Rebuilds customer and supplier balances from history.</div>
-              <button onClick={onRebuild} disabled={rebuilding} className={buttonClass("secondary", "md", "mt-3")}>{rebuilding ? "Working…" : "Recalculate"}</button>
-            </div>
-          </div>
         </div>
 
         {/* Live preview */}

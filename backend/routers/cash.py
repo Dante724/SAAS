@@ -885,6 +885,23 @@ async def transfer(
                           lambda: _transfer(data, db, current))
 
 
+async def _transfer_drawers(db, org_id: str, frm: Account, to: Account) -> tuple:
+    """The open drawers a transfer takes cash out of and puts it into, so a drop into the safe or
+    change brought from it is in the drawer's count. A safe can look like the same drawer (a cash
+    account at the same place, or company-wide): the drawer is then the one at the location, else
+    the one that takes the customers' money, else the one the cash left."""
+    a, b = await open_drawer_shift(db, org_id, frm), await open_drawer_shift(db, org_id, to)
+    if not a or a != b:
+        return a, b
+    if bool(frm.location_id) != bool(to.location_id):
+        return (a, None) if frm.location_id else (None, b)
+    took = dict((await db.execute(select(Transaction.account_id, func.count()).where(
+        Transaction.org_id == org_id, Transaction.account_id.in_((frm.id, to.id)),
+        Transaction.ref_type.in_(("order", "invoice", "sale")), Transaction.amount > 0)
+        .group_by(Transaction.account_id))).all())
+    return (a, None) if took.get(frm.id, 0) >= took.get(to.id, 0) else (None, b)
+
+
 async def _transfer(data: TransferIn, db: AsyncSession, current: Employee):
     if data.from_account_id == data.to_account_id:
         raise HTTPException(400, "Choose two different accounts")
@@ -942,15 +959,16 @@ async def _transfer(data: TransferIn, db: AsyncSession, current: Employee):
             credit = q2(debit / rate)
         fx = rate
 
-    await post_transaction(db, current.org_id, frm.id, "transfer", -debit,
-                           comment=data.comment or "Transfer out", ref_type="manual",
-                           employee_id=current.id, transfer_pair_id=pair, fx_rate=fx)
+    out = await post_transaction(db, current.org_id, frm.id, "transfer", -debit,
+                                 comment=data.comment or "Transfer out", ref_type="manual",
+                                 employee_id=current.id, transfer_pair_id=pair, fx_rate=fx)
     # The money must come out of a cashbox this role may use (checked above); it may go into any
     # (a cash drop from the till into the safe). The role still can't see the safe's balance.
     with system_posting(db):
-        await post_transaction(db, current.org_id, to.id, "transfer", credit,
-                               comment=data.comment or "Transfer in", ref_type="manual",
-                               employee_id=current.id, transfer_pair_id=pair, fx_rate=fx)
+        into = await post_transaction(db, current.org_id, to.id, "transfer", credit,
+                                      comment=data.comment or "Transfer in", ref_type="manual",
+                                      employee_id=current.id, transfer_pair_id=pair, fx_rate=fx)
+    out.shift_id, into.shift_id = await _transfer_drawers(db, current.org_id, frm, to)
     await db.commit()
     return {"ok": True, "debited": debit, "credited": credit, "rate": fx,
             "from_currency": from_ccy, "to_currency": to_ccy}

@@ -1641,7 +1641,7 @@ function PartsToOrderModal({ onClose, onCreated }: { onClose: () => void; onCrea
     if (!locId) { setErr("Pick a location."); return; }
     setBusy(g.sid); setErr(null);
     try {
-      await api.post("/inventory/po", { supplier_id: g.sid, location_id: locId, draft: true,
+      await api.post("/inventory/po", { supplier_id: g.sid, location_id: locId, draft: true, on_credit: true,
         lines: g.rows.map((r) => ({ part_id: r.part_id, qty_ordered: Math.ceil(r.shortfall), unit_cost: r.unit_cost || 0 })) });
       onCreated();
     } catch (e: any) { setErr(e.message || "Could not create PO"); setBusy(""); }
