@@ -197,7 +197,7 @@ async def test_archived_products_give_way_and_take_no_stock(client, tenant, db):
     assert r.status_code == 409 and "archived" in r.text
     new = await _product(client, tenant, sku="NEW-1", code="ARCH-1")
     assert (await _scan(client, tenant, "ARCH-1"))["id"] == new
-    r = await client.post("/api/inventory/scan-adjust", json={"code": "ARCH-1", "location_id": loc, "qty": 1}, headers=tenant)
+    r = await client.post("/api/inventory/scan-adjust", json={"code": "ARCH-1", "location_id": loc, "qty": 1, "unit_cost": 5}, headers=tenant)
     assert r.status_code == 200 and r.json()["part_id"] == new, r.text
 
 
