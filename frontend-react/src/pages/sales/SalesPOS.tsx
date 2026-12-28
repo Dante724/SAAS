@@ -25,6 +25,7 @@ import { loadFailed } from "../../lib/notice";
 import { approvalNeeded, managerApprovalDialog } from "../../lib/dialog";
 import { SetUpCashbox, type PayAccount } from "../../components/AccountPicker";
 import { fmtServerTime } from "../../lib/serverTime";
+import { selectOnFocus } from "../../lib/numberField";
 
 type Product = { id: string; name?: string; sku?: string; sell_price?: number; qty_available?: number; image_data?: string | null; low_stock?: boolean; serialized?: boolean };
 type Service = { id: string; name?: string; price?: number; duration_min?: number };
@@ -628,7 +629,7 @@ export default function SalesPOS() {
               </div>
             ) : (<>
             {row("Subtotal", cash(quote?.subtotal ?? subtotal), true)}
-            {mayDiscount && <div className="flex items-center justify-between gap-3 text-xs"><label htmlFor="pos-discount" className="text-ink-secondary">Discount ({currencySymbol()})</label><div className="w-28"><input id="pos-discount" type="number" min={0} inputMode="decimal" value={discount} onChange={(e) => setDiscount(Math.max(0, Number(e.target.value) || 0))}
+            {mayDiscount && <div className="flex items-center justify-between gap-3 text-xs"><label htmlFor="pos-discount" className="text-ink-secondary">Discount ({currencySymbol()})</label><div className="w-28"><input id="pos-discount" type="number" min={0} inputMode="decimal" value={discount} onFocus={selectOnFocus} onChange={(e) => setDiscount(Math.max(0, Number(e.target.value) || 0))}
               className={`${inputCls} text-right tabular-nums`} /></div></div>}
             {!!quote?.coupon && row("Coupon", `−${cash(quote.coupon)}`)}
             {!!quote?.loyalty && row("Loyalty points", `−${cash(quote.loyalty)}`)}
