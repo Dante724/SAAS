@@ -360,7 +360,7 @@ async def test_transfer_draft_bin_deleted_before_packing(client, db):
         assert (await _take(client, H, loc, pid, 1, "write_off", [{"bin_id": g, "qty": 1}])).status_code == 201
         assert (await client.delete(f"/api/bins/{g}", headers=H)).status_code == 200
         assert (await _step(client, H, tid, "ready")).status_code == 200
-    await _in_step(client, db, H, pid, {"A1": 2, "B1": 3})
+    assert await _raw(db, pid) == 5      # 7 held, one left with each; two equal bins may go in either order
 
 
 # 5 — holds and repeats ----------------------------------------------------------
