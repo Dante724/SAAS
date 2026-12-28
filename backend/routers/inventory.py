@@ -333,16 +333,19 @@ async def adjust_stock(
         cost = data.unit_cost if data.unit_cost is not None else (part.avg_cost or part.cost_price or 0)
         from backend.services import serial_intake
         serials = await serial_intake.validate_intake(db, current.org_id, part, data.qty, data.serials)
-        into = data.bin_id
+        into, loose = await bin_picks.put_in(db, current.org_id, data.bin_id), False
         if data.bins and await bin_picks.enabled(db, current.org_id):
-            if len({p.bin_id for p in data.bins}) > 1:
+            picks = bin_picks.merged(data.bins, None, data.qty)
+            if len(picks) > 1:
                 raise HTTPException(422, "Choose one bin for stock coming in")
-            into = data.bins[0].bin_id
+            bin_picks.check_total(picks, data.qty, part.name)
+            into = picks[0][0]
+            loose = into is None      # "no bin" was named, so not the default one either
         await stock_posting.apply_receipt_line(
             db, org_id=current.org_id, part=part, location_id=data.location_id, qty=data.qty,
             unit_cost=float(cost), created_by_id=current.id, ref_type=data.movement_type,
             movement_type=data.movement_type, warehouse_id=_w.id if _w else None,
-            cost_known=data.unit_cost is not None, serials=serials or None, bin_id=into)
+            cost_known=data.unit_cost is not None, serials=serials or None, bin_id=into, loose=loose)
         warnings = serial_intake.take_warnings(db)
         await db.commit()
         return {"ok": True, "qty_available": (await stock_rows.totals(db, part_id, data.location_id))[0],
@@ -3306,7 +3309,7 @@ async def merge_parts(
                 StockLevel.part_id.in_(all_ids)).distinct())).all():
             if not _whs.reachable(_r, _loc, _wid):
                 raise await _whs.deny(db, _loc, _wid)
-    await stock_posting.lock_parts(db, all_ids)
+    await stock_posting.lock_parts(db, all_ids, alone=True)
     for p in [target, *sources]:
         await db.refresh(p)
     await db.execute(select(StockLevel.id).where(StockLevel.part_id.in_(all_ids))

@@ -9,7 +9,7 @@ import { confirmDialog } from "../../lib/dialog";
 import { fmtServerTime } from "../../lib/serverTime";
 import { BinSelect, LineBins, binsProblem, chosenBefore, type PickedLine } from "../../components/BinPicker";
 import { useBinsEnabled, useLocationBins } from "../../hooks/useBins";
-import { picksLabel, type BinPick } from "../../lib/stockBins";
+import { binsChanged, picksLabel, type BinPick } from "../../lib/stockBins";
 import { money } from "./types";
 
 // One stock transfer: what's in the box, where it is, and the next step. The server's steps are
@@ -84,7 +84,7 @@ export default function TransferDrawer({ id, onClose, onChanged }: { id: string;
       onChanged();
     } catch (e: any) {
       setErr(e?.message || "Couldn't send this transfer");
-      if (e?.status === 409 && binsOn && t.status === "draft" && t.from_location_id) {
+      if (binsChanged(e) && binsOn && t.status === "draft" && t.from_location_id) {
         setRepick((r) => r || Object.fromEntries(unnamed.map((l) => [l.id, chosenBefore(l.part_id, t.from_location_id!, l.bins || [])])));
         setReload((n) => n + 1);
       }

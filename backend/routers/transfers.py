@@ -569,6 +569,7 @@ async def change_status(
         await _lock_rows(db, lines, t.from_location_id)
         parts = await _parts(db, current.org_id, lines)
         by_id = {l.id: l for l in lines}
+        sent = set()      # lines whose bins came with this request
         for pack in (data.lines or []) if await bin_picks.enabled(db, current.org_id) else []:
             l = by_id.get(pack.line_id)
             if l is None:
@@ -579,6 +580,7 @@ async def change_status(
             bin_picks.check_total(picks, l.qty, parts[l.part_id].name if l.part_id in parts else "this product")
             auto = {} if bin_picks.is_chosen(picks) else {"auto": True}
             l.bins = [{"bin_id": b, "qty": q, **auto} for b, q in picks]
+            sent.add(l.id)
         # lines whose bins somebody chose are packed first, so the others can't use those bins up
         for l in sorted(lines, key=lambda x: not any(not p.get("auto") for p in x.bins or [])):
             avail, held = await stock_rows.totals(db, l.part_id, t.from_location_id)
@@ -601,8 +603,9 @@ async def change_status(
                                       label=f"Packed for transfer {t.transfer_number}", actor_id=current.id)
                 picks = None if units else [(p["bin_id"], float(p["qty"])) for p in l.bins or []]
                 if picks:
-                    # Bins the screen filled in give way, and so does a choice whose bin was deleted since.
-                    if all(p.get("auto") for p in l.bins) or \
+                    # Bins the screen filled in give way, and so does a choice saved
+                    # earlier whose bin was deleted since. A bin named just now is taken from or refused.
+                    if all(p.get("auto") for p in l.bins) or l.id not in sent and \
                             await bin_picks.any_gone(db, current.org_id, t.from_location_id, picks):
                         picks = bin_picks.Prefilled(picks)
                     picks = await bin_picks.settle(db, current.org_id, parts[l.part_id], picks,

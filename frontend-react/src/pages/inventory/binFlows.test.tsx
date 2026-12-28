@@ -31,6 +31,7 @@ let on = true;
 let now = TWO;            // what the bins hold when the till looks again
 let units: any[] = [];    // recorded serials
 let into: string | null = null;   // the bin planned for the transfer line
+let bounceAs = 409;
 let bounce = "";          // this path refuses once: s1 was emptied meanwhile
 let draft = false, loose = false;
 let refuse = false;       // the next sale finds its bin short
@@ -39,12 +40,12 @@ let writes: { method: string; path: string; body: any }[] = [];
 const sent = (path: string) => writes.find((w) => w.path === path)?.body;
 
 beforeEach(() => {
-  on = true; now = TWO; refuse = false; bounce = ""; draft = false; loose = false; into = null; units = [{ id: "u1", serial_number: "IMEI-1", status: "in_stock", bin: "Shelf 2", bin_id: "s2", location_id: "L1" }]; stock = { items: TWO, total_available: 7 }; writes = []; localStorage.clear();
+  on = true; now = TWO; refuse = false; bounceAs = 409; bounce = ""; draft = false; loose = false; into = null; units = [{ id: "u1", serial_number: "IMEI-1", status: "in_stock", bin: "Shelf 2", bin_id: "s2", location_id: "L1" }]; stock = { items: TWO, total_available: 7 }; writes = []; localStorage.clear();
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const u = new URL(url, "http://x"); const p = u.pathname.replace("/api", ""); const method = init?.method || "GET";
     const body = init?.body ? JSON.parse(String(init.body)) : null;
     if (method !== "GET" && p !== "/sales/quote") writes.push({ method, path: p, body });
-    if (method !== "GET" && bounce === p) { bounce = ""; stock = { items: [row("s1", "Shelf 1", 0), row("s2", "Shelf 2", 6)] }; return reply({ detail: "Only 0 of “Screen” in bin Shelf 1, not 1." }, 409); }
+    if (method !== "GET" && bounce === p) { bounce = ""; stock = { items: [row("s1", "Shelf 1", 0), row("s2", "Shelf 2", 6)] }; return reply({ detail: "Only 0 of “Screen” in bin Shelf 1, not 1." }, bounceAs); }
     if (p === "/transfers/t1" && draft) return reply({ id: "t1", status: "draft", from_location: "Main", from_location_id: "L1", to_location: "Annex", to_location_id: "L2",
       lines: [{ id: "tl", part_id: "p1", part_name: "Screen", qty: 2, serials: [], bins: [{ bin_id: "s1", bin: "Shelf 1", qty: 2 }], to_bin_id: null }] });
     if (p === "/staff/inventory-settings") return reply({ enable_bins: on });
@@ -73,7 +74,7 @@ beforeEach(() => {
       lines: [{ id: "tl", part_id: "p1", part_name: "Screen", qty: 2, serials: [], bins: [{ bin_id: "s2", bin: "Shelf 2", qty: 2 }], to_bin_id: into }] });
     if (p === "/inventory/po/po1") return reply({ id: "po1", po_number: "PO-1", status: "ordered", location_id: "L1", subtotal: 20, total: 20,
       lines: [{ id: "pl", part_id: "p1", part: "Screen", qty_ordered: 2, qty_received: 0, unit_cost: 10 }] });
-    if (p === "/inventory/postings/preview") return reply({ rows: [{ ...body.rows[0], match_status: "matched", part_id: "p1", part_name: "Screen", sku: "SCR", candidates: [] }] });
+    if (p === "/inventory/postings/preview") return reply({ rows: body.rows.map((r: any, index: number) => ({ ...r, index, match_status: "matched", part_id: "p1", part_name: r.name || "Screen", sku: "SCR", candidates: [] })) });
     if (method === "POST") return reply({ ok: true, line_id: "x", status: "received" });
     return reply({ items: [] });
   }));
@@ -136,7 +137,7 @@ describe("till", () => {
     loose = true;
     render(<ReturnSheet saleId="s9" accounts={[{ id: "till", name: "Till", payment_option: "cash" } as any]} onClose={() => {}} onDone={() => {}} />);
     await userEvent.click(await screen.findByRole("button", { name: /Return one more/ }));
-    expect(await screen.findByText("Shelf 2 (sold from here), the rest in Shelf 1")).toBeInTheDocument();
+    expect(await screen.findByText("What wasn't sold from a bin goes in Shelf 1.")).toBeInTheDocument();
   });
   it("customer return: goes back where it was sold from unless another bin is chosen", async () => {
     render(<ReturnSheet saleId="s9" accounts={[{ id: "till", name: "Till" }]} onClose={() => {}} onDone={() => {}} {...({} as any)} />);
@@ -240,8 +241,8 @@ describe("stock documents", () => {
     await userEvent.click(screen.getByRole("button", { name: "Return to supplier" }));
     await waitFor(() => expect(sent("/stock-docs/returns")?.lines).toEqual([{ part_id: "p1", qty: 2, bins: [{ bin_id: "s2", qty: 2 }] }]));
   });
-  it("a transfer draft whose bin is empty now: pick another on the same screen and send", async () => {
-    draft = true; bounce = "/transfers/t1/status";
+  it.each([["empty", 409], ["deleted", 404]])("a transfer draft whose bin is %s now: pick another on the same screen and send", async (_why, status) => {
+    draft = true; bounceAs = status as number; bounce = "/transfers/t1/status";
     render(<TransferDrawer id="t1" onClose={() => {}} onChanged={() => {}} />);
     expect(await screen.findByText("From Shelf 1")).toBeInTheDocument();
     await waitFor(() => expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/staff/inventory-settings"), expect.anything()));
@@ -393,6 +394,20 @@ describe("stock list", () => {
     await userEvent.click(within(dlg).getByRole("button", { name: "Create write-off" }));
     await waitFor(() => expect(sent("/stock-docs/write-offs")?.lines).toEqual([{ part_id: "p1", qty: 2, bins: [{ bin_id: "s2", qty: 2 }] }]));
   });
+  it("write-off: half a whole piece isn't saved, even from the suggested bins", async () => {
+    stock = { items: TWO.map((r) => ({ ...r, whole: true })) }; hub();
+    await screen.findByLabelText("Bin");
+    await userEvent.click(screen.getByRole("button", { name: /Actions/ }));
+    await userEvent.click(await screen.findByRole("button", { name: /Write off damaged stock/ }));
+    const dlg = await screen.findByRole("dialog");
+    fireEvent.change(within(dlg).getByDisplayValue("Select product…"), { target: { value: "p1" } });
+    await within(dlg).findByLabelText("Screen from Shelf 2");
+    fireEvent.change(within(dlg).getAllByRole("spinbutton")[0], { target: { value: "0.5" } });
+    expect(await within(dlg).findByText("Whole pieces only, not 0.5.")).toBeInTheDocument();
+    await userEvent.click(within(dlg).getByRole("button", { name: "Create write-off" }));
+    expect(await within(dlg).findByText(/Screen: Whole pieces only, not 0.5\./)).toBeInTheDocument();
+    expect(sent("/stock-docs/write-offs")).toBeUndefined();
+  });
   it("a new transfer sends the bins it leaves and the bin it goes into", async () => {
     hub();
     await screen.findByLabelText("Bin");
@@ -420,5 +435,23 @@ describe("stock list", () => {
     fireEvent.change(await screen.findByLabelText("Bin for Screen"), { target: { value: "s2" } });
     await userEvent.click(screen.getByRole("button", { name: "Post stock" }));
     await waitFor(() => expect(sent("/inventory/postings/commit")?.rows[0]).toMatchObject({ part_id: "p1", qty: 3, bin_id: "s2" }));
+  });
+  it("stock posting: removing a row leaves the other rows' bins alone, even for the same product", async () => {
+    hub();
+    await screen.findByLabelText("Bin");
+    await userEvent.click(screen.getByRole("button", { name: /Actions/ }));
+    await userEvent.click(await screen.findByRole("button", { name: /Stock posting/ }));
+    const dlg = await screen.findByRole("dialog");
+    await userEvent.click(within(dlg).getByRole("button", { name: "+ Add row" })); await userEvent.click(within(dlg).getByRole("button", { name: "+ Add row" }));
+    for (const el of within(dlg).getAllByLabelText("Code or SKU")) fireEvent.change(el, { target: { value: "SCR" } });
+    await userEvent.click(screen.getByRole("button", { name: "Review and match" }));
+    const boxes = await screen.findAllByLabelText("Bin for Screen");
+    fireEvent.change(boxes[1], { target: { value: "s2" } });
+    await userEvent.click(screen.getByRole("button", { name: "Back" }));
+    await userEvent.click(within(dlg).getAllByRole("button", { name: "Remove line" })[0]);
+    await userEvent.click(screen.getByRole("button", { name: "Review and match" }));
+    await screen.findAllByLabelText("Bin for Screen");
+    await userEvent.click(screen.getByRole("button", { name: "Post stock" }));
+    await waitFor(() => expect(sent("/inventory/postings/commit")?.rows.map((r: any) => r.bin_id)).toEqual(["s2", undefined]));
   });
 });
