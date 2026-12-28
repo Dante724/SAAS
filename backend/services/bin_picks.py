@@ -5,6 +5,10 @@ A line may carry `bins`: [{bin_id, qty}, …], where bin_id null is the location
 quantities come out of exactly those bins. A chosen bin that is short refuses the line and names the
 bin (409), so stock never leaves a bin nobody picked. A line without `bins` is drawn in the fixed
 order of `stock_rows.in_order`, as before.
+
+Bins a screen filled in by itself (`auto` on each pick) are a suggestion: the line takes them while they
+have the stock, and what they lack comes from the other bins in that same order (`settle`). So a bin
+emptied by someone else meanwhile never stops a sale nobody chose a bin for.
 """
 from typing import Optional
 
@@ -21,6 +25,7 @@ _EPS = 1e-9
 class BinPick(BaseModel):
     bin_id: Optional[str] = None      # None = stock that is in no bin
     qty: Qty
+    auto: bool = False                # filled in by the screen, not chosen by a person
 
     @field_validator("qty")
     @classmethod
@@ -30,6 +35,10 @@ class BinPick(BaseModel):
         return v
 
 
+class Prefilled(list):
+    """Picks nobody touched: `settle` fits them to what the bins hold before they are drawn."""
+
+
 def merged(bins, bin_id: Optional[str], qty: float) -> Optional[list]:
     """[(bin_id, qty), …] for a line: its `bins`, else its single `bin_id` for the whole quantity,
     else None (nobody chose)."""
@@ -37,7 +46,7 @@ def merged(bins, bin_id: Optional[str], qty: float) -> Optional[list]:
         out: dict = {}
         for p in bins:
             out[p.bin_id] = out.get(p.bin_id, 0.0) + float(p.qty)
-        return list(out.items())
+        return Prefilled(out.items()) if all(p.auto for p in bins) else list(out.items())
     return [(bin_id, float(qty))] if bin_id else None
 
 
@@ -46,8 +55,38 @@ def total(picks) -> float:
 
 
 def check_total(picks, qty: float, name: str) -> None:
-    if abs(total(picks) - float(qty)) > 1e-6:
+    if not isinstance(picks, Prefilled) and abs(total(picks) - float(qty)) > 1e-6:
         raise HTTPException(422, f"The bins chosen for “{name}” add up to {total(picks):g}, not {float(qty):g}")
+
+
+async def settle(db, picks, part_id: str, location_id: str, qty: float, *, rows=None):
+    """The picks to draw. Chosen ones as they are; prefilled ones fitted to the stock there is now, or
+    None (draw as if nothing was named) when the location can't cover the line. `rows` as in `draw`."""
+    if not isinstance(picks, Prefilled):
+        return picks
+    from backend.models import StockLevel as L
+    from backend.services import stock_consume
+    from backend.services import warehouses as _wh
+    await stock_consume.lock_rows(db, part_id, location_id)
+    q = select(L.id, L.bin_id, L.warehouse_id, L.location_id, L.qty_available).where(
+        L.part_id == part_id, L.location_id == location_id, L.qty_available > 0)
+    reach = await _wh.reach(db)
+    if reach is not None:
+        q = q.where(_wh.reach_clause(reach))
+    loose = None if rows is None else {r.id for r in rows}
+    held: dict = {}
+    for r in stock_rows.in_order((await db.execute(q)).all()):
+        if r.bin_id or loose is None or r.id in loose:
+            held[r.bin_id] = held.get(r.bin_id, 0.0) + float(r.qty_available)
+    if sum(held.values()) + _EPS < qty:
+        return None
+    out, left = {}, float(qty)
+    for b, want in [*picks, *held.items()]:
+        take = min(want, held.get(b, 0.0) - out.get(b, 0.0), left)
+        if take > _EPS:
+            out[b] = out.get(b, 0.0) + take
+            left -= take
+    return list(out.items())
 
 
 async def draw(db, org_id: str, part, location_id: str, picks, *, rows=None) -> list:

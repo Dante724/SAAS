@@ -17,7 +17,7 @@ import ScanButton from "../../components/ScanButton";
 import UnitSerials, { unnamedUnits } from "../../components/UnitSerials";
 import BinPicker, { BinSelect } from "../../components/BinPicker";
 import { useBinsEnabled, useLocationBins } from "../../hooks/useBins";
-import { fitPicks, heldAt, pickedQty, pickProblem, type BinPick, type HeldBin } from "../../lib/stockBins";
+import { binsBlock, fitPicks, heldAt, pickedQty, type BinPick, type HeldBin } from "../../lib/stockBins";
 import ReaderCharge from "../../components/ReaderCharge";
 import CardPaymentsList from "../../components/CardPaymentsList";
 import { useCardReaders } from "../../lib/cardReaders";
@@ -229,13 +229,13 @@ export default function SalesPOS() {
     const qty = Math.max(1, l.qty + d);
     return { ...withQty(l, qty), serials: (l.serials || []).slice(0, qty) };
   }));
-  // The line sells what its bins add up to; clearing the last box keeps the quantity while the seller types.
   /** Someone took from a chosen bin meanwhile: show what each bin holds now, so another can be picked here. */
   const refreshBins = () => api.get<{ items: Product[] }>("/catalog/products").then((r) => {
     setProducts(r.items || []);
     const now = new Map((r.items || []).map((p) => [p.id, tillBins(p.bins, me?.location_id)]));
     setCart((c) => c.map((l) => (l.held && now.get(l.ref_id) ? { ...l, held: now.get(l.ref_id) } : l)));
   }).catch(() => undefined);
+  // The line sells what its bins add up to; clearing the last box keeps the quantity while the seller types.
   const setPicks = (key: string, picks: BinPick[]) => setCart((c) => c.map((l) => l.key === key ? { ...l, picks, qty: pickedQty(picks) || l.qty } : l));
   // Bug 15 (part): a percent off one line (0–100), priced by the server like every cart change.
   const setLineDiscount = (key: string, v: string) => setCart((c) => c.map((l) => {
@@ -342,7 +342,7 @@ export default function SalesPOS() {
     const unnamed = missingSerials(cart);
     if (unnamed.length) { flash(`Scan the IMEI / serial of each ${unnamed[0].description}`); return; }
     for (const l of binsOn ? cart : []) {
-      const wrong = l.held && pickProblem(l.held, l.picks, l.qty);
+      const wrong = l.held && binsBlock(l.held, l.picks, l.qty);
       if (wrong) { flash(`${l.description}: ${wrong}`); return; }
     }
     // PR C2: a role at "No" hears the server's sentence; over the limit, a manager's PIN first.

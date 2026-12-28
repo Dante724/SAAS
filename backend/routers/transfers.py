@@ -364,7 +364,7 @@ async def transfer_detail(
             "serials": sns.get(l.id, []),
             "part_id": l.part_id, "part_name": p.name if p else l.part_id,
             "sku": p.sku if p else None, "uom": p.uom if p else None,
-            "bins": [{**b, "bin": bin_names.get(b["bin_id"])} for b in from_bins(l)],
+            "bins": [{"bin_id": b["bin_id"], "qty": b["qty"], "bin": bin_names.get(b["bin_id"])} for b in from_bins(l)],
             "to_bin_id": l.to_bin_id, "to_bin": bin_names.get(l.to_bin_id),
             "qty": l.qty, "unit_cost": cost, "line_value": q2(cost * l.qty)})
     base = _ser(t, loc_names, line_data)
@@ -431,6 +431,8 @@ async def create_transfer(
             raise HTTPException(409, "The same unit is on two lines")
         seen |= {u.id for u in units}
         picks = None if units else bin_picks.merged(li.bins, None, li.qty)
+        prefilled = isinstance(picks, bin_picks.Prefilled)
+        picks = await bin_picks.settle(db, picks, li.part_id, data.from_location_id, li.qty)
         if picks:
             bin_picks.check_total(picks, li.qty, part.name)
             for b, _q in picks:
@@ -440,7 +442,8 @@ async def create_transfer(
         if to_bin:
             await stock_rows.check_bin(db, current.org_id, data.to_location_id, to_bin)
         db.add(StockTransferLine(transfer_id=t.id, part_id=li.part_id, qty=li.qty, to_bin_id=to_bin,
-                                 bins=[{"bin_id": b, "qty": q} for b, q in picks] if picks else None,
+                                 bins=[{"bin_id": b, "qty": q, **({"auto": True} if prefilled else {})}
+                                       for b, q in picks] if picks else None,
                                  serial_ids=[u.id for u in units] or None))
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "transfer", t.id,
@@ -572,9 +575,13 @@ async def change_status(
                     u.status = "in_transit"
                     serial_log.record(db, u, "moved", ref_type="transfer", ref_id=t.id,
                                       label=f"Packed for transfer {t.transfer_number}", actor_id=current.id)
-                if l.bins and not units:
-                    drawn += await bin_picks.draw(db, current.org_id, parts[l.part_id], t.from_location_id,
-                                                  [(p["bin_id"], float(p["qty"])) for p in l.bins])
+                picks = [(p["bin_id"], float(p["qty"])) for p in l.bins or []]
+                if picks and all(p.get("auto") for p in l.bins):     # the draft's bins were only filled in
+                    picks = await bin_picks.settle(db, bin_picks.Prefilled(picks), l.part_id,
+                                                   t.from_location_id, float(l.qty))
+                    l.bins = [{"bin_id": b, "qty": q} for b, q in picks] if picks else None
+                if picks and not units:
+                    drawn += await bin_picks.draw(db, current.org_id, parts[l.part_id], t.from_location_id, picks)
                 elif l.qty - len(units) > 1e-9:
                     drawn += await stock_rows.draw(db, l.part_id, t.from_location_id, l.qty - len(units))
             except stock_rows.NotEnoughStock:

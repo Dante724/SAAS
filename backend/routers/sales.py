@@ -749,7 +749,8 @@ async def _create_sale(data: SaleIn, db: AsyncSession, current: Employee):
                 for b_id, n in per_bin.items():
                     taken += await stock_rows.draw(db, li.ref_id, loc_id, n, bin_id=b_id)
                 rest = li.qty - len(units)
-                picks = None if units else bin_picks.merged(li.bins, None, li.qty)
+                picks = await bin_picks.settle(db, None if units else bin_picks.merged(li.bins, None, li.qty),
+                                               part.id, loc_id, li.qty)
                 if picks:
                     bin_picks.check_total(picks, li.qty, part.name)
                     taken += await bin_picks.draw(db, current.org_id, part, loc_id, picks)

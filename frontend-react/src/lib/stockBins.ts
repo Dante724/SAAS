@@ -3,7 +3,7 @@
 
 export type BinStockRow = {
   location: string; location_id?: string; bin_id?: string | null; bin?: string | null; warehouse_id?: string | null;
-  available: number; reserved?: number; value?: number | null;
+  available: number; reserved?: number; value?: number | null; take_order?: number;
 };
 
 /** "Main shop · A1", or just the location for unbinned stock. */
@@ -28,30 +28,34 @@ export function byLocation(rows: BinStockRow[]): LocationTotal[] {
 
 /** A place at one location that holds a product: a bin, or (bin_id null) stock that is in no bin. */
 export type HeldBin = { bin_id: string | null; bin?: string | null; location_id?: string; available: number };
-/** What a line takes from one place. The server takes exactly these. */
-export type BinPick = { bin_id: string | null; qty: number };
+/** What a line takes from one place. `auto` marks what the screen filled in by itself: the server may take
+ *  it elsewhere if that bin is short by then. Without it a person chose, and it is exactly these. */
+export type BinPick = { bin_id: string | null; qty: number; auto?: boolean };
+/** Did a person choose these bins? */
+export const chosen = (picks: BinPick[] = []) => picks.some((p) => !p.auto);
 export type Bin = { id: string; name: string; location_id?: string; warehouse_id?: string | null; is_default?: boolean };
 
 const num = (n: number) => String(Math.round(n * 10000) / 10000);
 export const pickedQty = (picks: BinPick[] = []) => Math.round(picks.reduce((n, p) => n + p.qty, 0) * 10000) / 10000;
 export const placeName = (h?: { bin_id: string | null; bin?: string | null }) => (h?.bin_id ? h.bin || "bin" : "Not in a bin");
 
-/** Where the product is at a location, in the order the server draws it when nobody chooses:
- *  stock in no bin first, then the fullest bin. */
+/** Where the product is at a location, in the order the server says it draws them when nobody chooses. */
 export function heldAt(rows: (HeldBin | BinStockRow)[], locationId?: string | null): HeldBin[] {
   const at = new Map<string, HeldBin>();
-  for (const r of rows) {
+  const turn = (r: HeldBin | BinStockRow) => ("take_order" in r && r.take_order) || 0;
+  for (const r of [...rows].sort((a, b) => turn(a) - turn(b))) {
     if (!((r.available || 0) > 0) || (locationId && r.location_id !== locationId)) continue;
     const key = r.bin_id || "";
     const hit = at.get(key);
     if (hit) hit.available += r.available;
     else at.set(key, { bin_id: r.bin_id || null, bin: r.bin, location_id: r.location_id, available: r.available });
   }
-  return [...at.values()].sort((a, b) => Number(!!a.bin_id) - Number(!!b.bin_id) || b.available - a.available);
+  return [...at.values()];
 }
 
 /** The picks for `qty`, keeping what the person already chose: more is added to the bins in use first,
- *  less is taken off the last ones. What the location can't cover stays unpicked. */
+ *  less is taken off the last ones. What the location can't cover stays unpicked. Until a person has
+ *  chosen, the result is marked `auto`. */
 export function fitPicks(prev: BinPick[] | undefined, held: HeldBin[], qty: number): BinPick[] {
   const want = new Map((prev || []).filter((p) => held.some((h) => h.bin_id === p.bin_id)).map((p) => [p.bin_id, p.qty]));
   let left = qty - pickedQty([...want].map(([bin_id, q]) => ({ bin_id, qty: q })));
@@ -64,7 +68,8 @@ export function fitPicks(prev: BinPick[] | undefined, held: HeldBin[], qty: numb
     const off = Math.min(-left, want.get(h.bin_id) || 0);
     want.set(h.bin_id, (want.get(h.bin_id) || 0) - off); left += off;
   }
-  return held.filter((h) => (want.get(h.bin_id) || 0) > 1e-9).map((h) => ({ bin_id: h.bin_id, qty: want.get(h.bin_id)! }));
+  return held.filter((h) => (want.get(h.bin_id) || 0) > 1e-9)
+    .map((h) => ({ bin_id: h.bin_id, qty: want.get(h.bin_id)!, ...(chosen(prev) ? {} : { auto: true }) }));
 }
 
 /** Why these picks can't be saved, or null. A short bin says so; nothing is taken from another one. */
@@ -89,7 +94,14 @@ export function otherBins(held: HeldBin[], picks: BinPick[] | undefined, qty: nu
   const more = next.map((p) => ({ ...p, qty: p.qty - (had.find((x) => x.bin_id === p.bin_id)?.qty || 0) })).filter((p) => p.qty > 1e-9);
   if (!more.length) return null;
   const place = (p: BinPick) => (p.bin_id ? `from ${placeName(held.find((h) => h.bin_id === p.bin_id))}` : "from outside a bin");
-  return { picks: next, label: more.map((p) => `${num(p.qty)} ${place(p)}`).join(" and ") };
+  return { picks: next.map(({ bin_id, qty: n }) => ({ bin_id, qty: n })), label: more.map((p) => `${num(p.qty)} ${place(p)}`).join(" and ") };
+}
+
+/** What stops a form from saving: a problem with bins a person chose or emptied. Bins the screen filled
+ *  in never do; the server takes the stock from where it is, or says there isn't enough. */
+export function binsBlock(held: HeldBin[], picks: BinPick[] | undefined, qty: number): string | null {
+  const untouched = picks?.length ? !chosen(picks) : !held.some((h) => h.available > 0);
+  return untouched ? null : pickProblem(held, picks, qty);
 }
 
 /** "Shelf 1", or "Shelf 1 (2), Shelf 2 (1)" when a line takes from more than one place. */

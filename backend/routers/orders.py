@@ -6177,6 +6177,10 @@ async def _maybe_deduct(db, order, line, qty, perms, current, *, picks=None, ser
         return 0.0
     from backend.services import stock_rows
     bin_id = None
+    prefilled = isinstance(picks, bin_picks.Prefilled)
+    if serial_number and prefilled:
+        picks = None
+    picks = await bin_picks.settle(db, picks, line.ref_id, order.location_id, qty)
     if picks:
         for b, _q in picks:
             if b:
@@ -6221,6 +6225,8 @@ async def _maybe_deduct(db, order, line, qty, perms, current, *, picks=None, ser
     shortfall = g["pending"] + (qty - want)
     if shortfall > 0 and not lenient and perms.get("can_add_without_stock") is False:
         raise HTTPException(403, "Not enough free stock and you can't add without deduction.")
+    if prefilled and picks and abs(bin_picks.total(picks) - g["take"]) > 1e-6:
+        picks = None
     if picks and bin_picks.total(picks) > g["take"] + 1e-6:
         raise HTTPException(409, f"Stock of “{line.description}” just changed. Check the bins and add it again.")
     taken = await _consume_from_bins(db, order, line, g["take"], current,

@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import TeklySelect from "./TeklySelect";
 import { useHeldBins } from "../hooks/useBins";
-import { fitPicks, otherBins, pickedQty, pickProblem, picksLabel, placeName, type Bin, type BinPick, type HeldBin } from "../lib/stockBins";
+import { binsBlock, fitPicks, otherBins, pickedQty, pickProblem, picksLabel, placeName, type Bin, type BinPick, type HeldBin } from "../lib/stockBins";
 
 const linkBtn = "h-8 max-sm:h-11 px-2 -mr-2 rounded-lg text-xs font-semibold text-primary hover:bg-primary/5 disabled:opacity-50 disabled:cursor-not-allowed";
 
@@ -83,13 +83,14 @@ export function LineBins({ partId, locationId, qty, value, onPicked, onQty, labe
 }) {
   const { held, failed, retry } = useHeldBins(partId, locationId, warehouseId);
   const heldKey = held ? held.map((h) => `${h.bin_id}:${h.available}`).join() : "";
-  const report = (picks: BinPick[], n: number) => onPicked({ picks, problem: pickProblem(held || [], picks, n) });
+  const report = (picks: BinPick[], n: number) => onPicked({ picks, problem: binsBlock(held || [], picks, n) });
   useEffect(() => {
+    if (failed) { onPicked({ picks: [], problem: null }); return; }    // the server picks the bins
     if (!held) { onPicked(undefined); return; }
     report(fitPicks(value?.picks, held, qty), qty);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [heldKey, !held, qty]);
-  if (failed) return <p role="alert" className="mt-2 text-xs text-rose-700">Couldn't load the bins for {label}. <button type="button" onClick={retry} className="font-semibold underline">Try again</button></p>;
+  }, [heldKey, !held, failed, qty]);
+  if (failed) return <p role="alert" className="mt-2 text-xs text-rose-700">Couldn't load the bins for {label}, so they'll be picked for you. <button type="button" onClick={retry} className="font-semibold underline">Try again</button></p>;
   if (!held) return <p className="mt-2 text-xs text-ink-tertiary">Loading bins…</p>;
   return <BinPicker held={held} picks={value?.picks || []} qty={qty} label={label}
     onChange={(picks) => {      // clearing the last box keeps the quantity while the person types

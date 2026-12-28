@@ -108,6 +108,9 @@ async def _take_stock(db: AsyncSession, part_id: str, warehouse, qty: float, *,
     `picks` are the bins a person chose (`bin_picks`): exactly those, or 409. `bin_id` is only where to
     start (a serial unit's own bin, the bin a corrected line used)."""
     if picks:
+        picks = await bin_picks.settle(db, picks, part_id, warehouse.location_id, qty,
+                                       rows=await _stock_rows(db, part_id, warehouse))
+    if picks:
         part = (await db.execute(select(Part).where(Part.id == part_id))).scalar_one()
         drawn = await bin_picks.draw(db, warehouse.org_id, part, warehouse.location_id, picks,
                                      rows=await _stock_rows(db, part_id, warehouse))

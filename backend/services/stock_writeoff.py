@@ -74,8 +74,9 @@ async def write_off(db, *, part: Part, location_id: str, qty: float, created_by_
     if whole_check:
         stock_rows.check_whole(part, qty)
     try:
+        from backend.services import bin_picks
+        picks = await bin_picks.settle(db, picks, part.id, location_id, qty)
         if picks:
-            from backend.services import bin_picks
             bin_picks.check_total(picks, qty, part.name)
             taken = await bin_picks.draw(db, part.org_id, part, location_id, picks)
         else:

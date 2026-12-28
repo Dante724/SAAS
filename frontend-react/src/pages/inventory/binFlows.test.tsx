@@ -94,9 +94,18 @@ describe("till", () => {
     expect(screen.queryByRole("spinbutton", { name: /Screen from/ })).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
-  it("the bin emptied meanwhile: another one is offered on the same screen", async () => {
+  it("a bin the till filled in is marked so, and doesn't stop the sale", async () => {
+    till();
+    await userEvent.click(await screen.findByRole("button", { name: /Screen/ }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Charge/ })).toBeEnabled());
+    await userEvent.click(screen.getByRole("button", { name: /^Charge/ }));
+    await waitFor(() => expect(sent("/sales")?.lines[0].bins).toEqual([{ bin_id: "s1", qty: 1, auto: true }]));
+  });
+  it("the chosen bin emptied meanwhile: another one is offered on the same screen", async () => {
     refuse = true; till();
     await userEvent.click(await screen.findByRole("button", { name: /Screen/ }));
+    await userEvent.click(await screen.findByRole("button", { name: "Change" }));
+    set("Screen from Shelf 1", "2"); set("Screen from Shelf 1", "1");
     await waitFor(() => expect(screen.getByRole("button", { name: /^Charge/ })).toBeEnabled());
     await userEvent.click(screen.getByRole("button", { name: /^Charge/ }));
     expect(await screen.findByRole("alert")).toHaveTextContent("The bin you chose is empty now.");

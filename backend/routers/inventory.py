@@ -1156,12 +1156,13 @@ async def part_stock(
     bins = dict((await db.execute(select(StorageBin.id, StorageBin.name).where(
         StorageBin.id.in_(bin_ids), StorageBin.org_id == current.org_id))).all()) if bin_ids else {}
     rows = []
+    turn = {sl.id: i for i, sl in enumerate(stock_rows.in_order(levels))}     # the order stock is taken in
     for sl in sorted(levels, key=lambda r: (locs.get(r.location_id) or "", r.bin_id is None,
                                                        bins.get(r.bin_id) or "")):
         avail = sl.qty_available or 0
         rows.append({"location": locs.get(sl.location_id) or "—", "location_id": sl.location_id,
                      "warehouse_id": sl.warehouse_id, "bin_id": sl.bin_id, "bin": bins.get(sl.bin_id),
-                     "available": avail, "reserved": sl.qty_reserved or 0,
+                     "take_order": turn[sl.id], "available": avail, "reserved": sl.qty_reserved or 0,
                      "value": q2(avail * unit_cost)})   # 144jv: Amount column (Orderry parity)
     total = sum(r["available"] for r in rows)
     out = {"total_available": total, "serialized": bool(part.serialized),
