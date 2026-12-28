@@ -65,7 +65,7 @@ async def test_supplier_cash_return_posts_to_cashbox(client, tenant, db):
     loc = (await client.get("/api/staff/locations", headers=tenant)).json()["items"][0]["id"]
     p = (await client.post("/api/inventory/parts", json={"name": "Board", "sku": "B1"}, headers=tenant)).json()
     await client.post(f"/api/inventory/parts/{p['id']}/adjust",
-                      json={"location_id": loc, "qty": 10, "movement_type": "receive"}, headers=tenant)
+                      json={"location_id": loc, "qty": 10, "movement_type": "receive", "unit_cost": 0}, headers=tenant)
     w = (await client.get("/api/settings/warehouses?kind=product", headers=tenant)).json()["items"][0]
     sup = Supplier(org_id=me["org_id"], name="Acme", balance=0)
     db.add(sup)

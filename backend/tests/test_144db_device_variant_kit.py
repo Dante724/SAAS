@@ -12,7 +12,7 @@ async def _loc(client, h):
 async def _part(client, db, h, loc, name, qty, category_id=None, fits=None):
     pid = (await client.post("/api/inventory/parts", json={"name": name, "sku": name.replace(" ", "")[:12], "sell_price": 100}, headers=h)).json()["id"]
     await client.post(f"/api/inventory/parts/{pid}/adjust", headers=h,
-                      json={"location_id": loc, "qty": qty, "movement_type": "receive"})
+                      json={"location_id": loc, "qty": qty, "movement_type": "receive", "unit_cost": 0})
     # category + compatibility are not on PartIn — set via ORM
     from backend.models import Part
     p = (await db.execute(select(Part).where(Part.id == pid))).scalar_one()

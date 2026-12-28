@@ -23,7 +23,7 @@ async def test_convert_logs_negative_deducted_movement(client, tenant):
     loc = await _loc(client, tenant)
     pid = (await client.post("/api/inventory/parts", json={"name": "ConvPart", "sku": "CV-1"}, headers=tenant)).json()["id"]
     await client.post(f"/api/inventory/parts/{pid}/adjust", headers=tenant,
-                      json={"location_id": loc, "qty": 10, "movement_type": "receive"})
+                      json={"location_id": loc, "qty": 10, "movement_type": "receive", "unit_cost": 0})
     cid = (await client.post("/api/clients", json={"name": "Est"}, headers=tenant)).json()["id"]
     est = (await client.post("/api/orders", headers=tenant, json={
         "client_id": cid, "location_id": loc, "complaint": "quote", "is_estimate": True,

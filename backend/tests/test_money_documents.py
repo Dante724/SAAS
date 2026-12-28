@@ -28,7 +28,7 @@ async def test_archive_restore_archive_returns_parts_once(client, tenant, db):
     loc = await _loc(client, tenant)
     p = (await client.post("/api/inventory/parts", json={"name": "Screen", "sku": "S1"}, headers=tenant)).json()
     await client.post(f"/api/inventory/parts/{p['id']}/adjust", headers=tenant,
-                      json={"location_id": loc, "qty": 10, "movement_type": "receive"})
+                      json={"location_id": loc, "qty": 10, "movement_type": "receive", "unit_cost": 0})
     cid = (await client.post("/api/clients", json={"name": "C"}, headers=tenant)).json()["id"]
     oid = (await client.post("/api/orders", json={"client_id": cid, "location_id": loc}, headers=tenant)).json()["id"]
     r = await client.post(f"/api/orders/{oid}/lines", headers=tenant, json={

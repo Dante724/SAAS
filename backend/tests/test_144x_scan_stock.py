@@ -13,7 +13,7 @@ async def _loc(db):
 async def test_scan_adjust_receives_by_code(client, tenant, db):
     loc = await _loc(db)
     p = (await client.post("/api/inventory/parts", headers=tenant,
-                           json={"name": "Oil filter", "sku": "OF-77", "barcode": "700077"})).json()
+                           json={"name": "Oil filter", "sku": "OF-77", "barcode": "700077", "cost_price": 2})).json()
     pid = p.get("id") or p.get("part", {}).get("id")
 
     r = await client.post("/api/inventory/scan-adjust", headers=tenant,
