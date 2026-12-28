@@ -5676,15 +5676,19 @@ async def _assert_line_rights(db, current, li) -> None:
 async def _assert_line_ref(db, org_id, li) -> None:
     """A picked line points at one of this shop's products or services, as at the till. An id
     that is nobody's, or isn't that kind of item (a client's id sent as a product), used to make a
-    line pointing at nothing (QA wave 3)."""
+    line pointing at nothing (QA wave 3). A product counted in whole pieces takes a whole quantity,
+    as at the till."""
     if not li.ref_id or li.kind not in ("product", "service"):
         return
     from backend.models import Part, Service as _Svc
     model = Part if li.kind == "product" else _Svc
-    found = (await db.execute(select(model.id).where(model.id == li.ref_id, model.org_id == org_id))).scalar_one_or_none()
+    found = (await db.execute(select(model).where(model.id == li.ref_id, model.org_id == org_id))).scalar_one_or_none()
     if not found:
         raise HTTPException(404, "That product isn't in your catalog" if li.kind == "product"
                             else "That service isn't in your catalog")
+    if li.kind == "product":
+        from backend.services import stock_rows
+        stock_rows.check_whole(found, li.qty)
 
 
 # What "View prices of labors, services, products" hides on a work order's lines.
@@ -6100,6 +6104,7 @@ async def _reverse_fulfillment(db, order, part_id, qty, *, ref_type="order", ref
     parts, left = stock_rows.pick_back(held, qty, first=[(u.location_id, u.bin_id) for u in units or ()])
     if left > 1e-9:
         parts.append(((parts[0][0][0] if parts else None, None), left))
+    to_bin = await bin_picks.put_in(db, order.org_id, to_bin)
     plan = []         # (location, the bin it left, the bin it goes back to, qty)
     for (m_loc, m_bin), q in parts:
         loc_id = m_loc or order.location_id
@@ -6595,6 +6600,12 @@ async def update_line(
         need = "can_add_products" if line.kind == "product" else "can_add_services"
         if (await _order_perms(db, current)).get(need) is False:
             raise HTTPException(403, "You don't have permission to change quantities on this job")
+        if line.kind == "product" and line.ref_id:
+            from backend.models import Part
+            from backend.services import stock_rows
+            part = (await db.execute(select(Part).where(Part.id == line.ref_id))).scalar_one_or_none()
+            if part is not None:
+                stock_rows.check_whole(part, payload["qty"])
     if payload.keys() & {"qty", "unit_price", "discount", "discount_type", "tax_rate", "tax_mode"}:
         from backend.services.invoice_money import assert_line_editable
         await assert_line_editable(db, line.id)   # not under a sent or paid invoice

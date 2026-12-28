@@ -8,7 +8,7 @@ export type PasteField = "code" | "mpn" | "name" | "qty" | "cost" | "markup" | "
 // purchase_price is "" when nobody has typed a cost (blank) — kept apart from a typed 0 (free stock
 // entered on purpose), so an untouched row defaults to the product's last known cost on the server
 // instead of silently booking free stock (blocker B-01 follow-up).
-export type PostRow = { code: string; mpn: string; name: string; qty: number; purchase_price: number | ""; markup_pct: number; product_type?: string; serials?: string };
+export type PostRow = { code: string; mpn: string; name: string; qty: number; purchase_price: number | ""; markup_pct: number; product_type?: string; serials?: string; bin_id?: string };
 
 // ── Blocker B-01 follow-up: a blank cost is not a free one ───────────────────
 // A blank cost ("") is sent as null so the server falls back to the product's last known cost (or

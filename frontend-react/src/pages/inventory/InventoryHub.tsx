@@ -53,7 +53,7 @@ import SelectionMenu, { useSelectionMenu } from "../../components/SelectionMenu"
 import { BinSelect, LineBins, binsProblem, type PickedLine } from "../../components/BinPicker";
 import StockBinsPeek from "../../components/StockBinsPeek";
 import { useBinsEnabled, useLocationBins } from "../../hooks/useBins";
-import type { Bin } from "../../lib/stockBins";
+import { binsChanged, type Bin } from "../../lib/stockBins";
 import LockNote from "../../components/LockNote";
 import { type ReorderRow, blockedReason, draftCount, orderable, jobsReason, lowReason, makeDraftLabel, onOrderNote, rowSupplier } from "./reorderList";
 
@@ -983,7 +983,7 @@ function ActionModal({ kind, products, preselected, onClose, onDone }:
         await api.postOnce("/stock-docs/write-offs", { location_id: fromLoc, reason, note, lines: out }, saveKey.current);   // a retry writes off once
       }
       onDone();
-    } catch (e: any) { setErr(e.message || "Could not save"); setBusy(false); if (e?.status === 409) setReload((n) => n + 1); }
+    } catch (e: any) { setErr(e.message || "Could not save"); setBusy(false); if (binsChanged(e)) setReload((n) => n + 1); }
   }
 
   return (
@@ -1304,6 +1304,7 @@ type ReviewRow = Omit<PostRow, "serials"> & {
   serials: string[]; serialState?: { blocked: number; checking: boolean }; expiry_date?: string;
   bin_id?: string;                                  // this row's own bin; none = the posting's
   last_cost?: number | null;                        // the matched product's last known cost (blank → this)
+  src?: PostRow;                                    // the typed row it came from
 };
 // Is this review row serial-tracked, given what the user picked? (a match keeps its own type)
 const rowSerialized = (r: ReviewRow) => !r.chosen || r.chosen === "__new__" ? r.ptype === "serialized"
@@ -1325,6 +1326,8 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
   const rowKey = (r: { code?: string | null; mpn?: string | null; name?: string | null }) => [r.code || "", r.mpn || "", r.name || ""].join("|").toLowerCase();
   const backToEdit = () => {
     if (review) setKept(Object.fromEntries(review.map((r) => [rowKey(r), { serials: r.serials, ptype: r.ptype, expiry_date: r.expiry_date, chosen: r.chosen }])));
+    // The bin stays on the typed row, so removing or adding another row can't move or lose it.
+    if (review) setRows(rows.map((x) => { const r = review.find((v) => v.src === x); return r ? { ...x, bin_id: r.bin_id } : x; }));
     setReview(null);
   };
   const [pasteOpen, setPasteOpen] = useState(false); const [pasteText, setPasteText] = useState("");
@@ -1399,10 +1402,11 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
       // Back → edit → review again keeps what was scanned and chosen for the same row.
       setReview((r.rows || []).map((rr: any) => {
         const k = kept[rowKey(rr)];
-        return { ...rr, ptype: (k?.ptype || rr.product_type || "standard") as PType, serials: k?.serials?.length ? k.serials : (rr.serials?.length ? rr.serials : splitSerials(clean[rr.index ?? -1]?.serials)),
+        const src = clean[rr.index ?? -1];
+        return { ...rr, src, bin_id: src?.bin_id, ptype: (k?.ptype || rr.product_type || "standard") as PType, serials: k?.serials?.length ? k.serials : (rr.serials?.length ? rr.serials : splitSerials(clean[rr.index ?? -1]?.serials)),
           // B-01 follow-up: the cost the person typed, read from the row they entered — the preview
           // response strips it for a role that can't see prices, which would wrongly block posting.
-          purchase_price: clean[rr.index ?? -1]?.purchase_price ?? "",
+          purchase_price: src?.purchase_price ?? "",
           // A similar ("unsure") name starts with nothing chosen — the user must pick. Only an exact
           // match chooses itself, and a genuinely new name is "__new__". A kept choice (unchanged row,
           // back→edit→review) wins so the pick survives a round trip.
@@ -1457,7 +1461,7 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
           {err && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
           {info && <div className="rounded-lg bg-blue-50 border border-blue-200 text-primary text-xs px-3 py-2">{info}</div>}
           <div className="grid grid-cols-2 gap-3">
-            <div><label className={lbl2}>Location</label><TeklySelect value={locId} onChange={(e) => { setLocId(e.target.value); setPutBin(null); setReview((rv) => rv && rv.map((r) => ({ ...r, bin_id: undefined }))); }} className={`${fld} w-full`}>{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>
+            <div><label className={lbl2}>Location</label><TeklySelect value={locId} onChange={(e) => { setLocId(e.target.value); setPutBin(null); setRows(rows.map((r) => ({ ...r, bin_id: undefined }))); setReview((rv) => rv && rv.map((r) => ({ ...r, bin_id: undefined }))); }} className={`${fld} w-full`}>{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>
             <div><label className={lbl2}>Supplier (optional)</label><TeklySelect value={supplierId} onChange={(e) => setSupplierId(e.target.value)} className={`${fld} w-full`}><option value="">None</option>{suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</TeklySelect></div>
           </div>
           {binsOn && <div><span className={lbl2}>Put away into a bin (optional, otherwise the default bin)</span>

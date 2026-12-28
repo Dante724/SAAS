@@ -5,7 +5,7 @@ import TeklySelect from "../../components/TeklySelect";
 import UnitSerials from "../../components/UnitSerials";
 import { LineBins, binsProblem, type PickedLine } from "../../components/BinPicker";
 import { useBinsEnabled } from "../../hooks/useBins";
-import type { BinPick } from "../../lib/stockBins";
+import { binsChanged, type BinPick } from "../../lib/stockBins";
 import { M } from "../../components/Shell";
 import { api, idempotencyKey } from "../../api/client";
 import { useMe } from "../../context/Me";
@@ -90,7 +90,7 @@ export default function SupplierReturnModal({ products, preselected, onClose, on
       }
       await api.postOnce("/stock-docs/returns", supplierReturnBody(f, out), saveKey.current);   // a retry returns once
       onDone();
-    } catch (e: any) { setErr(e.message || "Couldn't save the return"); setBusy(false); if (e?.status === 409) setReload((n) => n + 1); }
+    } catch (e: any) { setErr(e.message || "Couldn't save the return"); setBusy(false); if (binsChanged(e)) setReload((n) => n + 1); }
   }
 
   const label = "block text-xs font-semibold text-ink-tertiary mb-1";

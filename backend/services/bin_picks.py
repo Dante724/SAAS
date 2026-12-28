@@ -214,12 +214,18 @@ async def enabled(db, org_id: str) -> bool:
         Organisation.id == org_id))).scalar_one_or_none())
 
 
+async def put_in(db, org_id: str, bin_id: Optional[str]) -> Optional[str]:
+    """The bin named for stock coming in; ignored while the shop's bins are off."""
+    return bin_id if bin_id and await enabled(db, org_id) else None
+
+
 async def taken_for_order(db, order_id: str) -> dict:
-    """{part_id: [bin name, …]} a job's products came out of and haven't gone back to (its movements)."""
+    """{part_id: [bin name, …]} a job's products came out of and haven't gone back to (its movements),
+    ending in "outside a bin" when some of it was in none."""
     from backend.models import ClientReturn, StockMovement, StorageBin
     back = select(ClientReturn.id).where(ClientReturn.order_id == order_id)
     rows = (await db.execute(select(StockMovement.part_id, StorageBin.name, func.sum(StockMovement.qty))
-                             .join(StorageBin, StorageBin.id == StockMovement.bin_id)
+                             .outerjoin(StorageBin, StorageBin.id == StockMovement.bin_id)
                              .where(or_(and_(StockMovement.ref_type == "order", StockMovement.ref_id == order_id),
                                         and_(StockMovement.ref_type == "client_return",
                                              StockMovement.ref_id.in_(back))),
@@ -230,4 +236,5 @@ async def taken_for_order(db, order_id: str) -> dict:
     for pid, name, q in rows:
         if float(q or 0) < -_EPS:
             out.setdefault(pid, []).append(name)
-    return out
+    return {pid: sorted(n for n in names if n) + ["outside a bin"] * (None in names)
+            for pid, names in out.items() if any(names)}

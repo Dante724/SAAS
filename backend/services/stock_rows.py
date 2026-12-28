@@ -181,7 +181,10 @@ async def draw(db, part_id: str, location_id: str, qty: float, *, bin_id: Option
                                   else _wh.reachable(reach, location_id)):
         raise await _wh.deny(db, location_id)
     for _attempt in range(5):
-        candidates = only if only is not None else await rows(db, part_id, location_id)
+        # Every row is locked first, in the one order `rows` uses: updating them fullest first met a
+        # request locking them by id halfway (a Postgres deadlock).
+        here = await rows(db, part_id, location_id, lock=True)
+        candidates = only if only is not None else here
         if only is not None:
             for r in candidates:
                 await db.refresh(r, attribute_names=["qty_available"])
