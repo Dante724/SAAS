@@ -89,11 +89,12 @@ async def _stock_rows(db: AsyncSession, part_id: str, warehouse) -> list[StockLe
         StockLevel.warehouse_id == warehouse.id))).scalars().all()
     if not rows:
         rows = await stock_rows.rows(db, part_id, warehouse.location_id)
-    return list(rows)
+    return stock_rows.in_order(rows)      # the query has no order: the same bin is drawn every time
 
 
 async def _take_stock(db: AsyncSession, part_id: str, warehouse, qty: float, *,
-                      doc: str, bin_id: Optional[str] = None) -> None:
+                      doc: str, bin_id: Optional[str] = None) -> list:
+    """Take the stock off the shelf and its cost layers; returns [(bin, qty), …] actually drawn."""
     if bin_id:
         await stock_rows.check_bin(db, warehouse.org_id, warehouse.location_id, bin_id)
     rows = await _stock_rows(db, part_id, warehouse)
@@ -103,12 +104,13 @@ async def _take_stock(db: AsyncSession, part_id: str, warehouse, qty: float, *,
         if brow is not None:
             rows.append(brow)
     try:      # guarded per-row decrements, the named bin first
-        await stock_rows.draw(db, part_id, warehouse.location_id, qty, bin_id=bin_id, only=rows)
+        drawn = await stock_rows.draw(db, part_id, warehouse.location_id, qty, bin_id=bin_id, only=rows)
     except stock_rows.NotEnoughStock as e:
         name = (await db.execute(select(Part.name).where(Part.id == part_id))).scalar_one_or_none()
         raise HTTPException(
             409, f"Only {e.have:g} of “{name}” in this warehouse — can't {doc} {qty:g}.")
     await _deplete_batches_fefo(db, part_id, warehouse, qty)
+    return stock_rows.per_bin(drawn)
 
 
 async def _deplete_batches_fefo(db: AsyncSession, part_id: str, warehouse, qty: float) -> None:
@@ -149,6 +151,44 @@ async def _give_stock(db: AsyncSession, part_id: str, warehouse, qty: float,
         await stock_rows.add(db, part_id, loc, qty, warehouse_id=warehouse.id)
     else:
         await stock_rows.add(db, part_id, loc, qty)
+
+
+async def _still_out(db: AsyncSession, ref_type: str, doc_id: str, part_id: str) -> dict:
+    """{bin: qty} a document took of a product and hasn't given back, in the order drawn. Its
+    movements are the record: one per bin, so a line drawn from several bins goes back to each."""
+    held: dict = {}
+    for b, q in (await db.execute(select(StockMovement.bin_id, StockMovement.qty).where(
+            StockMovement.ref_type == ref_type, StockMovement.ref_id == doc_id,
+            StockMovement.part_id == part_id).order_by(StockMovement.created_at))).all():
+        held[b] = held.get(b, 0.0) - float(q or 0)
+    return held
+
+
+async def _put_back(db: AsyncSession, w, ln, qty: float, *, ref_type: str, doc_id: str, movement_type: str,
+                    actor_id: str, unit: Optional[SerializedItem] = None) -> None:
+    """Give a document line's stock back to the bins it came from (a deleted bin's goes to the default
+    bin), onto the cost layers, with one movement per bin. A line that names a serial unit goes back to
+    the unit's own bin, and the unit with it."""
+    line_bin = getattr(ln, "bin_id", None)
+    held = await _still_out(db, ref_type, doc_id, ln.part_id)
+    if unit is not None:
+        parts = [(unit.bin_id, qty)]
+    elif line_bin and line_bin not in held:     # written before movements named their bin
+        parts = [(line_bin, qty)]
+    else:
+        if line_bin:       # this line's own bin gives back first
+            held[line_bin] = held.pop(line_bin)
+        parts, rest = stock_rows.pick_back(held, qty)
+        parts.append((None, rest))
+    landed = await stock_rows.landing(db, w.org_id, w.location_id, parts, warehouse_id=w.id)
+    for b, q in landed:
+        await _give_stock(db, ln.part_id, w, q, w.location_id, bin_id=b)
+        db.add(StockMovement(
+            part_id=ln.part_id, location_id=w.location_id, warehouse_id=w.id, bin_id=b,
+            movement_type=movement_type, qty=q, created_by_id=actor_id, ref_type=ref_type, ref_id=doc_id))
+    if unit is not None:
+        stock_rows.place_units([unit], landed)
+    await _restore_batches(db, ln.part_id, w, qty)
 
 
 async def _cost(db: AsyncSession, part_id: str, given: Optional[float]) -> Decimal:
@@ -264,8 +304,8 @@ async def _create_return(data: ReturnIn, db: AsyncSession, current: Employee):
             if unit is not None and (unit.status != "in_stock" or unit.location_id != w.location_id):
                 raise HTTPException(409, f"{unit.serial_number} isn't in stock here")
         cost = await _cost(db, ln.part_id, ln.unit_cost)
-        await _take_stock(db, ln.part_id, w, ln.qty, doc="return",
-                          bin_id=getattr(ln, "bin_id", None) or (unit.bin_id if unit else None))
+        drawn = await _take_stock(db, ln.part_id, w, ln.qty, doc="return",
+                                  bin_id=unit.bin_id if unit else ln.bin_id)
         if unit is not None:
             unit.status = "written_off"
             serial_log.record(db, unit, "returned", ref_type="purchase_return", ref_id=doc.id,
@@ -275,10 +315,11 @@ async def _create_return(data: ReturnIn, db: AsyncSession, current: Employee):
         db.add(PurchaseReturnLine(
             return_id=doc.id, part_id=ln.part_id, serialized_item_id=ln.serialized_item_id,
             qty=ln.qty, unit_cost=cost, total=line_total))
-        db.add(StockMovement(
-            part_id=ln.part_id, location_id=w.location_id, warehouse_id=w.id,
-            movement_type="return_to_supplier", qty=-ln.qty, created_by_id=current.id,
-            ref_type="purchase_return", ref_id=doc.id))
+        for b, q in drawn:
+            db.add(StockMovement(
+                part_id=ln.part_id, location_id=w.location_id, warehouse_id=w.id, bin_id=b,
+                movement_type="return_to_supplier", qty=-q, created_by_id=current.id,
+                ref_type="purchase_return", ref_id=doc.id))
 
     doc.total = total
     # settlement: credit the supplier's balance, or take cash back from an account
@@ -331,6 +372,7 @@ async def delete_return(
     lines = (await db.execute(select(PurchaseReturnLine).where(
         PurchaseReturnLine.return_id == doc.id))).scalars().all()
     for ln in lines:
+        unit = None
         if ln.serialized_item_id:
             # INV-05: a unit that is back in stock some other way (a stocktake found it) isn't restored twice
             unit = (await db.execute(select(SerializedItem).where(
@@ -339,15 +381,11 @@ async def delete_return(
             if unit is None or unit.status != "written_off":
                 continue
             unit.status = "in_stock"
+        await _put_back(db, w, ln, ln.qty, ref_type="purchase_return", doc_id=doc.id,
+                        movement_type="return_reverted", actor_id=current.id, unit=unit)
+        if unit is not None:      # after the move: the passport line says which bin it is in
             serial_log.record(db, unit, "restored", ref_type="purchase_return", ref_id=doc.id,
                               label="Supplier return deleted", actor_id=current.id)
-        await _give_stock(db, ln.part_id, w, ln.qty, w.location_id if w else None, bin_id=getattr(ln, "bin_id", None))
-        if w:
-            await _restore_batches(db, ln.part_id, w, ln.qty)
-        db.add(StockMovement(
-            part_id=ln.part_id, location_id=w.location_id if w else None,
-            warehouse_id=doc.warehouse_id, movement_type="return_reverted",
-            qty=ln.qty, created_by_id=current.id, ref_type="purchase_return", ref_id=doc.id))
     # 144ax: only a BALANCE-settled return ever moved the AP balance on create, so only that
     # reverses it here. (Previously the column was bumped unconditionally — a cash-settled return,
     # which is paid from the cashbox, had its deletion wrongly inflate the AP balance with no
@@ -467,8 +505,8 @@ async def _create_write_off(data: WriteOffIn, db: AsyncSession, current: Employe
             if unit is not None and (unit.status != "in_stock" or unit.location_id != w.location_id):
                 raise HTTPException(409, f"{unit.serial_number} isn't in stock here")
         cost = await _cost(db, ln.part_id, ln.unit_cost)
-        await _take_stock(db, ln.part_id, w, ln.qty, doc="write off",
-                          bin_id=getattr(ln, "bin_id", None) or (unit.bin_id if unit else None))
+        drawn = await _take_stock(db, ln.part_id, w, ln.qty, doc="write off",
+                                  bin_id=unit.bin_id if unit else ln.bin_id)
         if ln.serialized_item_id:
             if unit:
                 unit.status = "written_off"
@@ -477,12 +515,14 @@ async def _create_write_off(data: WriteOffIn, db: AsyncSession, current: Employe
         total += cost * Decimal(str(ln.qty))
         db.add(WriteOffLine(
             write_off_id=doc.id, part_id=ln.part_id, qty=ln.qty, unit_cost=cost,
-            serialized_item_id=ln.serialized_item_id, bin_id=ln.bin_id,
+            serialized_item_id=ln.serialized_item_id,
+            bin_id=drawn[0][0],      # the bin actually drawn (the first of several: the movements list all)
             comment=ln.comment, comment_public=ln.comment_public))
-        db.add(StockMovement(
-            part_id=ln.part_id, location_id=w.location_id, warehouse_id=w.id,
-            movement_type="writeoff", qty=-ln.qty, created_by_id=current.id,
-            ref_type="write_off", ref_id=doc.id))
+        for b, q in drawn:
+            db.add(StockMovement(
+                part_id=ln.part_id, location_id=w.location_id, warehouse_id=w.id, bin_id=b,
+                movement_type="writeoff", qty=-q, created_by_id=current.id,
+                ref_type="write_off", ref_id=doc.id))
 
     doc.total_cost = total
     await db.commit()
@@ -543,15 +583,14 @@ async def edit_write_off_line(
             raise HTTPException(400, "Quantity must be positive — delete the document instead")
         delta = data.qty - ln.qty
         if delta > 0:
-            await _take_stock(db, ln.part_id, w, delta, doc="write off", bin_id=getattr(ln, "bin_id", None))
-        else:
-            await _give_stock(db, ln.part_id, w, -delta, w.location_id if w else None, bin_id=getattr(ln, "bin_id", None))
-            if w:   # council M5: the units go back on the cost layers too, as a revert does
-                await _restore_batches(db, ln.part_id, w, -delta)
-        db.add(StockMovement(
-            part_id=ln.part_id, location_id=w.location_id if w else None,
-            warehouse_id=doc.warehouse_id, movement_type="writeoff_adjust",
-            qty=-delta, created_by_id=current.id, ref_type="write_off", ref_id=doc.id))
+            for b, q in await _take_stock(db, ln.part_id, w, delta, doc="write off", bin_id=ln.bin_id):
+                db.add(StockMovement(
+                    part_id=ln.part_id, location_id=w.location_id, warehouse_id=w.id, bin_id=b,
+                    movement_type="writeoff_adjust", qty=-q, created_by_id=current.id,
+                    ref_type="write_off", ref_id=doc.id))
+        else:     # council M5: the units go back on the cost layers too, as a revert does
+            await _put_back(db, w, ln, -delta, ref_type="write_off", doc_id=doc.id,
+                            movement_type="writeoff_adjust", actor_id=current.id)
         ln.qty = data.qty
     if data.comment is not None:
         ln.comment = data.comment
@@ -587,6 +626,7 @@ async def delete_write_off(
     lines = (await db.execute(select(WriteOffLine).where(
         WriteOffLine.write_off_id == doc.id))).scalars().all()
     for ln in lines:
+        unit = None
         if ln.serialized_item_id:
             # INV-05: only a unit still written off comes back. One a stocktake already found is on
             # the shelf (with its stock) — restoring it again counted the same phone twice.
@@ -596,15 +636,11 @@ async def delete_write_off(
             if unit is None or unit.status != "written_off":
                 continue
             unit.status = "in_stock"
+        await _put_back(db, w, ln, ln.qty, ref_type="write_off", doc_id=doc.id,
+                        movement_type="writeoff_reverted", actor_id=current.id, unit=unit)
+        if unit is not None:
             serial_log.record(db, unit, "restored", ref_type="write_off", ref_id=doc.id,
                               label="Write-off reverted", actor_id=current.id)
-        await _give_stock(db, ln.part_id, w, ln.qty, w.location_id if w else None, bin_id=getattr(ln, "bin_id", None))
-        if w:
-            await _restore_batches(db, ln.part_id, w, ln.qty)
-        db.add(StockMovement(
-            part_id=ln.part_id, location_id=w.location_id if w else None,
-            warehouse_id=doc.warehouse_id, movement_type="writeoff_reverted",
-            qty=ln.qty, created_by_id=current.id, ref_type="write_off", ref_id=doc.id))
     await db.commit()
     return {"ok": True, "stock_restored": True}
 

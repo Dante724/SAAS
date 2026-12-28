@@ -192,9 +192,7 @@ async def _return_against_sale(db, current, ret, sale, lines, part, li, units: l
     """Spread the qty over the sale's lines for this product (each unit on the line that sold it,
     the rest oldest line first): count it as returned there and, when restocked, put it back on
     the shelf with a `return` movement and onto the cost layers that line drew."""
-    from backend.models import StockMovement
-    from backend.routers.sales import _restore_layers, _unsell_serials
-    from backend.services import stock_rows
+    from backend.routers.sales import _restore_layers, _unsell_serials, shelve_returned
     from backend.services.money import q4
     mine = [ln for ln in lines if ln.kind == "product" and ln.ref_id == part.id]
     by_line: dict = {}
@@ -221,16 +219,14 @@ async def _return_against_sale(db, current, ret, sale, lines, part, li, units: l
         if li.restock:
             back_ids = {u.id for u in back}
             draws["serials"] = [u for u in (draws.get("serials") or []) if u not in back_ids]
-            await _unsell_serials(db, current.org_id, list(back_ids), ref_type="client_return", ref_id=ret.id,
+            for u in back:          # back at the sale's shop, like a till return
+                u.location_id, u.warehouse_id, u.order_id = sale.location_id, None, None
+            landed = await shelve_returned(db, current.org_id, sale, ln, draws, q, back,
+                                           return_id=ret.id, actor_id=current.id)
+            await _unsell_serials(db, current.org_id, list(back_ids), landed, ref_type="client_return", ref_id=ret.id,
                                   label=reason or label, actor_id=current.id)
-            for u in back:          # back on the unbinned row at the sale's shop, like a till return
-                u.bin_id, u.location_id, u.warehouse_id, u.order_id = None, sale.location_id, None, None
             draws["layers"] = await _restore_layers(db, current.org_id, draws.get("layers") or [], q,
                                                     first=[u.batch_id for u in back if u.batch_id])
-            await stock_rows.add(db, part.id, sale.location_id, q)
-            db.add(StockMovement(part_id=part.id, location_id=sale.location_id, movement_type="return",
-                                 qty=q, unit_cost=ln.cost_price or 0, ref_type="client_return",
-                                 ref_id=ret.id, created_by_id=current.id))
         ln.stock_draws = draws
 
 

@@ -7,7 +7,7 @@ from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator, model_validator
-from sqlalchemy import case, func, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -6036,30 +6036,28 @@ async def _reverse_fulfillment(db, order, part_id, qty, *, ref_type="order", ref
     # another location, and returning to the new location would corrupt per-location on-hand.
     # ii144c: what the job still holds per (location, bin) — its "use" rows minus what it gave back —
     # so each bin gets back what was taken from it (latest-taken first), while the bin is in use.
-    from backend.models import StorageBin
+    # Goods returns against the job (ref_type "client_return") gave some back already: they count too.
+    # Units a goods return names go back to their own bins; a deleted bin's stock to the default bin.
+    from backend.models import ClientReturn
     from backend.services import stock_rows
     held: dict = {}
+    job_returns = select(ClientReturn.id).where(ClientReturn.order_id == order.id)
     for m_loc, m_bin, m_qty in (await db.execute(select(
             StockMovement.location_id, StockMovement.bin_id, StockMovement.qty).where(
-            StockMovement.ref_id == order.id, StockMovement.ref_type == "order", StockMovement.part_id == part_id,
+            or_(and_(StockMovement.ref_id == order.id, StockMovement.ref_type == "order"),
+                and_(StockMovement.ref_id.in_(job_returns), StockMovement.ref_type == "client_return")),
+            StockMovement.part_id == part_id,
             StockMovement.movement_type.in_(("use", "return"))).order_by(StockMovement.created_at))).all():
-        held[(m_loc, m_bin)] = held.pop((m_loc, m_bin), 0) - (m_qty or 0)   # latest-touched last
-    plan, left = [], qty
-    for (m_loc, m_bin), h in reversed(list(held.items())):
-        if left <= 1e-9:
-            break
-        take = min(max(h, 0), left)
-        if take > 1e-9:
-            plan.append((m_loc or order.location_id, m_bin, take))
-            left -= take
+        held[(m_loc, m_bin)] = held.pop((m_loc, m_bin), 0) - float(m_qty or 0)   # latest-touched last
+    parts, left = stock_rows.pick_back(held, qty, first=[(u.location_id, u.bin_id) for u in units or ()])
     if left > 1e-9:
-        loc0 = plan[0][0] if plan else order.location_id
-        plan.append((loc0, None, left))
-    live = set((await db.execute(select(StorageBin.id).where(
-        StorageBin.id.in_([b for _l, b, _q in plan if b]), StorageBin.org_id == order.org_id,
-        StorageBin.active == True))).scalars().all()) if any(b for _l, b, _q in plan) else set()
-    for loc_id, back_bin, q in plan:
-        back_bin = back_bin if back_bin in live else None
+        parts.append(((parts[0][0][0] if parts else None, None), left))
+    plan = []         # (location, the bin it left, the bin it goes back to, qty)
+    for (m_loc, m_bin), q in parts:
+        loc_id = m_loc or order.location_id
+        plan.append((loc_id, m_bin, await stock_rows.landing_bin(db, order.org_id, loc_id, m_bin)
+                     if m_bin else None, q))
+    for loc_id, _from, back_bin, q in plan:
         try:
             await stock_rows.add(db, part_id, loc_id, q, bin_id=back_bin)
         except HTTPException as e:
@@ -6069,24 +6067,36 @@ async def _reverse_fulfillment(db, order, part_id, qty, *, ref_type="order", ref
         db.add(StockMovement(part_id=part_id, location_id=loc_id, bin_id=back_bin,
                              movement_type="return", qty=q, ref_type=ref_type, ref_id=ref_id or order.id))
     from backend.models import SerializedItem
-    # Release serialized units (the ones named, else newest allocated first)
-    serials = units if units is not None else (await db.execute(select(SerializedItem).where(
+    # Release serialized units: the ones named, else the newest allocated that came from the bins the
+    # stock goes back to. Each lands in the bin its stock did.
+    pool = list(units) if units is not None else list((await db.execute(select(SerializedItem).where(
         SerializedItem.org_id == order.org_id, SerializedItem.part_id == part_id,
         SerializedItem.order_id == order.id, SerializedItem.status == "allocated_to_order")
-        .order_by(SerializedItem.created_at.desc()).limit(int(qty)))).scalars().all()
+        .order_by(SerializedItem.created_at.desc()))).scalars().all())
+    slots = [(loc_id, src, to) for loc_id, src, to, q in plan for _ in range(int(q + 1e-9))]
+    released, open_slots = [], []
+    for slot in slots:
+        s = next((u for u in pool if (u.location_id, u.bin_id) == slot[:2]), None)
+        if s is None:
+            open_slots.append(slot)
+        else:
+            pool.remove(s)
+            released.append((s, slot))
+    released += zip(pool, open_slots)
     from backend.services import serial_log
-    for s in serials:
+    for s, (loc_id, _from, to) in released:
         s.status = "in_stock"
         s.order_id = None
-        if units is not None:     # a goods return names its units: they're on the shelf the stock went to
-            s.location_id, s.bin_id, s.warehouse_id = plan[0][0], None, None
-        else:
+        if units is not None or s.location_id != loc_id:
+            s.warehouse_id = None
+        s.location_id, s.bin_id = loc_id, to
+        if units is None:      # a goods return writes its own passport line
             serial_log.record(db, s, "returned", ref_type="order", ref_id=order.id,
                               label=f"Taken off {order.order_number}")
     # Restore cost layers at the location each unit goes back to (audit INV-02: per location and
     # locked, like sales and write-offs — newest layer first, never above what a layer received).
     from backend.services import stock_consume
-    for loc_id, _b, q in plan:
+    for loc_id, _from, _to, q in plan:
         await stock_consume.restore_layers(db, order.org_id, part_id, loc_id, q, order_id=order.id)
     return float(qty)
 
@@ -6203,20 +6213,11 @@ async def _consume_from_bins(db, order, line, qty, current, *, bin_id=None, seri
     one "use" movement per bin it came from; FIFO cost layers folded into the line's unit cost;
     serial units allocated from the bins the stock came from (the named unit first), each with a
     passport line. Returns the units actually drawn; the caller books the rest as pending."""
-    from backend.services import stock_consume, stock_rows
+    from backend.services import stock_consume
     part_id = line.ref_id
     if not part_id or qty <= 1e-9:
         return 0.0
-    try:
-        drawn = await stock_rows.draw(db, part_id, order.location_id, qty, bin_id=bin_id)
-    except stock_rows.NotEnoughStock as e:
-        have = min(max(e.have, 0.0), qty)
-        drawn = []
-        if have > 1e-9:
-            try:
-                drawn = await stock_rows.draw(db, part_id, order.location_id, have, bin_id=bin_id)
-            except stock_rows.NotEnoughStock:
-                drawn = []
+    drawn = await stock_consume._draw_what_is_there(db, part_id, order.location_id, qty, bin_id)
     taken = sum(t_qty for _b, t_qty in drawn)
     if taken <= 1e-9:
         return 0.0
@@ -6237,33 +6238,11 @@ async def _consume_from_bins(db, order, line, qty, current, *, bin_id=None, seri
         else:
             line.cost_price = round(new_unit, 4)
     # Serialized units: the named unit first, then units from the bins the stock came from.
-    n_serial = int(taken)
-    if n_serial > 0:
-        from backend.services import serial_log
-        from backend.services.serialized import allocate_serialized_item
-        picks = [(t_bin, None) for t_bin, t_qty in drawn for _ in range(int(t_qty))]
-        if serial_number:      # the named unit stands in for one unit of its own bin
-            i = next((k for k, (b, _s) in enumerate(picks) if b == bin_id), 0)
-            picks = [(bin_id, serial_number)] + picks[:i] + picks[i + 1:]
-        used = []
-        for p_bin, p_sn in picks[:n_serial]:
-            try:
-                used.append(await allocate_serialized_item(
-                    db, org_id=order.org_id, part_id=part_id, order_id=order.id,
-                    bin_id=p_bin, serial_number=p_sn, location_id=order.location_id,
-                    unbinned=p_bin is None and not p_sn))
-            except HTTPException:
-                if p_sn:
-                    raise HTTPException(409, f"Serial {p_sn} isn't in stock for this product")
-                try:      # nothing left in that bin: any unit in stock
-                    used.append(await allocate_serialized_item(
-                        db, org_id=order.org_id, part_id=part_id, order_id=order.id,
-                        location_id=order.location_id))
-                except HTTPException:
-                    break  # not a serialized part (or none left) — fine
-        for u in used:
-            serial_log.record(db, u, "used", ref_type="order", ref_id=order.id,
-                              label=f"Used on {order.order_number}", actor_id=current.id)
+    from backend.services import serial_log
+    serial_log.record_many(db, await stock_consume.allocate_serials(
+        db, org_id=order.org_id, part_id=part_id, order_id=order.id, location_id=order.location_id,
+        drawn=drawn, bin_id=bin_id, serial_number=serial_number),
+        "used", ref_type="order", ref_id=order.id, label=f"Used on {order.order_number}", actor_id=current.id)
     from backend.services import inventory_alerts as _alerts  # 144bo: low-stock alert
     await _alerts.maybe_low_stock_by_id(db, order.org_id, part_id)
     return taken
