@@ -3,6 +3,7 @@ import { M } from "../../components/Shell";
 import FloatingMenu from "../../components/FloatingMenu";
 import Button from "../../components/Button";
 import { parseMoneyInput } from "../../lib/moneyInput";
+import { readQtyInput, sanitizeQtyKeystroke } from "../../lib/numberField";
 
 // Quantity and discount live on the line, not in an "Add" step: picking from search adds the item
 // with quantity 1, and the rare line that needs 2 or a discount is changed here. The line decides
@@ -18,7 +19,7 @@ export default function LineQtyEditor({ lineId, label, qty, discount, canDiscoun
   const [q, setQ] = useState(String(qty));
   const [d, setD] = useState(String(discount || ""));
   function done() {
-    const nq = Math.max(1, Math.round(Number(q) || 1));
+    const nq = Math.max(1, readQtyInput(q) ?? qty);   // keep decimals: "1.5" stays 1.5, not 15 or 2
     const parsed = d.trim() ? parseMoneyInput(d) : 0;   // "12,5" is 12.5 %, not 125
     const nd = parsed !== null ? Math.min(100, Math.max(0, parsed)) : (discount || 0);   // a typo keeps the old discount
     const body: { qty?: number; discount?: number; discount_type?: "pct" } = {};
@@ -27,7 +28,7 @@ export default function LineQtyEditor({ lineId, label, qty, discount, canDiscoun
     if (Object.keys(body).length) onSave(body);
     onClose();
   }
-  const step = (n: number) => setQ(String(Math.max(1, (Math.round(Number(q) || 1)) + n)));
+  const step = (n: number) => setQ(String(Math.max(1, (readQtyInput(q) ?? 1) + n)));
   const stepBtn = "grid h-10 w-10 place-items-center rounded-lg text-ink-secondary hover:bg-slate-100 hover:text-ink-primary";
   return (
     <FloatingMenu anchorSel={qtyAnchor(lineId)} onClose={onClose} width={248}>
@@ -36,7 +37,7 @@ export default function LineQtyEditor({ lineId, label, qty, discount, canDiscoun
           <span className="text-xs font-medium text-ink-secondary">Quantity</span>
           <span className="flex items-center rounded-xl border border-slate-200 bg-white">
             <button type="button" aria-label="Decrease quantity" onClick={() => step(-1)} className={stepBtn}><M n="remove" c="text-base" /></button>
-            <input autoFocus inputMode="numeric" value={q} onChange={(e) => setQ(e.target.value.replace(/\D/g, ""))} onFocus={(e) => e.target.select()} aria-label="Quantity"
+            <input autoFocus inputMode="decimal" value={q} onChange={(e) => setQ(sanitizeQtyKeystroke(e.target.value))} onFocus={(e) => e.target.select()} aria-label="Quantity"
               className="w-9 bg-transparent text-center text-sm font-semibold tabular-nums text-ink-primary outline-none" />
             <button type="button" aria-label="Increase quantity" onClick={() => step(1)} className={stepBtn}><M n="add" c="text-base" /></button>
           </span>
