@@ -612,7 +612,7 @@ def shop_payments(org_id: str, location_id: Optional[str] = None):
 def money_in_payment():
     """SQL condition: a payment that brought new money in. Paying from a client's balance doesn't,
     nor does a gift card (FIN-09: its money came in when the card was sold)."""
-    return func.coalesce(Payment.method, "").notin_(("balance", "gift_card"))
+    return func.coalesce(Payment.method, "").notin_(("balance", "gift_card", "moved_credit"))
 
 
 async def cash_collected(db: AsyncSession, org_id: str, df: Optional[datetime] = None,

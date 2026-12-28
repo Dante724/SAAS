@@ -4585,12 +4585,16 @@ async def _archive_order(db, current, order_id, reason, do_refund):
     # What was paid from the customer's balance is credit again (the charge is zeroed below), so it
     # comes off what the job was paid too: a restored job showed as paid by credit already given back.
     # So does an overpayment that became credit and paid something else: this job no longer holds it.
+    # That one is its own method, as it was never paid from the balance (ledger.credit_paid).
     from backend.services.invoice_money import refund_payments
+    from backend.services.ledger import credit_paid
     from backend.services.order_money import net_paid
-    _credit_back = await net_paid(db, order.id)
-    if _credit_back > 0:
-        await refund_payments(db, order, _credit_back, method="balance", received_by_id=current.id,
-                              reference="Back to the customer's balance: job deleted")
+    _left = await net_paid(db, order.id)
+    _credit_back = max(0.0, min(await credit_paid(db, order.id), _left))
+    for _amt, _how, _why in ((_credit_back, "balance", "Back to the customer's balance: job deleted"),
+                             (q2(_left - _credit_back), "moved_credit", "Already spent as credit: job deleted")):
+        if _amt > 0:
+            await refund_payments(db, order, _amt, method=_how, received_by_id=current.id, reference=_why)
 
     order.archived = True
     order.archive_reason = reason
@@ -6806,7 +6810,7 @@ async def delete_line(
         await _respread_kit(db, order_id, _kit, actor=current, change=f"Removed {line.description}")
     from backend.routers.engage import recap_redemptions
     await recap_redemptions(db, current.org_id, order, current.id)   # FIN-03: no redemption the job doesn't need
-    await _recalc_order(db, order)
+    await _recalc_order(db, order, current)
     await _log_amount_change(db, current.org_id, order, _prev_total)
     await db.commit()
     return {"ok": True, "order_total": order.total}

@@ -483,13 +483,14 @@ async def _clerk(client, h, db, **permissions):
     return {"Authorization": f"Bearer {tok}"}
 
 
-async def test_restoring_a_job_whose_overpayment_was_spent_owes_nothing(client, tenant, db):
+async def _spent_overpayment(client, tenant, status):
+    """A 50 job prepaid 100; the 50 of credit paid another job; the first was deleted with a refund, then restored."""
     till = await _till(client, tenant, 1000)
     cid = (await client.post("/api/clients", headers=tenant, json={"name": "Kim"})).json()["id"]
     oid, _ = await _job_for(client, tenant, cid, 50)
     r = await client.post(f"/api/cash/orders/{oid}/prepay", headers=tenant, json={"method": "cash", "account_id": till, "amount": 100})
     assert r.status_code in (200, 201), r.text
-    await client.patch(f"/api/orders/{oid}/status", headers=tenant, json={"status": "dropped", "reason": "Not collected"})
+    await client.patch(f"/api/orders/{oid}/status", headers=tenant, json={"status": status, "reason": "Not collected"})
     other, _ = await _job_for(client, tenant, cid, 500)
     r = await client.post(f"/api/cash/orders/{other}/pay", headers=tenant, json={"method": "balance", "amount": 50})
     assert r.status_code in (200, 201), r.text
@@ -497,12 +498,44 @@ async def test_restoring_a_job_whose_overpayment_was_spent_owes_nothing(client, 
     assert r.status_code == 200 and await _till_balance(client, tenant, till) == 1050, r.text
     assert await _balance(client, tenant, cid) == 0
     assert (await client.post(f"/api/orders/{oid}/restore", headers=tenant)).status_code == 200
+    return till, cid, oid, other
+
+
+async def test_restoring_a_job_whose_overpayment_was_spent_owes_nothing(client, tenant, db):
+    till, cid, oid, _ = await _spent_overpayment(client, tenant, "dropped")
     o = await K.order(client, tenant, oid)
     assert await _balance(client, tenant, cid) == 0 and o["payment_due"] == 0 and o["written_off"] == o["total"]
     from backend.services.ledger import available_credit, hand_credit
     org = (await client.get("/api/auth/me", headers=tenant)).json()["org_id"]
     assert await available_credit(db, org, cid) == 0 and (await hand_credit(db, org, cid))[0] == 0
     assert await reconcile.find_mismatches(db, org_id=org) == []
+
+
+@pytest.mark.parametrize("status", ["dropped", "done"])
+async def test_deleting_that_job_again_gives_nothing_more_back(client, tenant, db, status):
+    till, cid, oid, _ = await _spent_overpayment(client, tenant, status)
+    r = await client.post(f"/api/orders/{oid}/archive", headers=tenant, json={"reason": "tidy", "refund": True})
+    assert r.status_code == 200, r.text
+    assert await _till_balance(client, tenant, till) == 1050 and await _balance(client, tenant, cid) == 0   # 50 left the till twice
+
+
+async def test_paid_after_the_restore_only_that_comes_back(client, tenant, db):
+    till, cid, oid, _ = await _spent_overpayment(client, tenant, "dropped")
+    await client.patch(f"/api/orders/{oid}/status", headers=tenant, json={"status": "in_repair"})
+    r = await client.post(f"/api/cash/orders/{oid}/pay", headers=tenant, json={"method": "cash", "account_id": till, "amount": 50})
+    assert r.status_code in (200, 201), r.text
+    await client.post(f"/api/orders/{oid}/archive", headers=tenant, json={"reason": "tidy", "refund": True})
+    assert await _till_balance(client, tenant, till) == 1050 and await _balance(client, tenant, cid) == 0
+
+
+async def test_credit_pays_a_restored_job_once(client, tenant, db):
+    till, cid, oid, other = await _spent_overpayment(client, tenant, "done")
+    before = await _balance(client, tenant, cid)
+    r = await client.post(f"/api/clients/{cid}/balance", headers=tenant, json={"kind": "advance", "amount": 130, "account_id": till})
+    assert r.status_code == 201, r.text
+    a = await client.post(f"/api/cash/orders/{oid}/pay", headers=tenant, json={"method": "balance", "amount": 50})
+    b = await client.post(f"/api/cash/orders/{other}/pay", headers=tenant, json={"method": "balance", "amount": 130})
+    assert not (a.status_code < 300 and b.status_code < 300), (before, a.text, b.text)      # 180 of work for 130
 
 
 async def test_adding_to_a_dropped_job_needs_finance_access_and_is_logged(client, tenant, db):
