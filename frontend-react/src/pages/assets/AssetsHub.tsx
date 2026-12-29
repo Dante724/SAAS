@@ -11,6 +11,8 @@ import { clickableRow } from "../../lib/clickable";
 import ImportDrawer from "../../components/ImportDrawer";
 import { useMe } from "../../context/Me";
 import { theadRowClass } from "../../components/Table";
+import { api } from "../../api/client";
+import MergeItemsDialog, { type MergeItem } from "./MergeItemsDialog";
 
 type Asset = { id: string; asset_status?: string; asset_type?: string; asset_label?: string; template_key?: string; brand?: string; model?: string; serial?: string; imei?: string; vin?: string; hin?: string; owner_type?: string; owner_name?: string; condition?: string; order_count?: number };
 
@@ -21,6 +23,18 @@ export default function AssetsHub() {
   const [creating, setCreating] = useState(false);
   const [importing, setImporting] = useState(false);
   const { can } = useMe();
+  // Items that share a number (from before each number could be on one item only), and the undo
+  // of the merge just made.
+  const canMerge = can("can_manage_inventory");
+  const [dups, setDups] = useState<{ number: string; items: MergeItem[] }[]>([]);
+  const [merging, setMerging] = useState<MergeItem[] | null>(null);
+  const [undoId, setUndoId] = useState<string | null>(null);
+  const loadDups = () => { if (canMerge) api.get<{ groups: typeof dups }>("/assets/duplicates").then((r) => setDups(r.groups || [])).catch(() => setDups([])); };
+  useEffect(loadDups, [canMerge]);   // eslint-disable-line react-hooks/exhaustive-deps
+  async function undoMerge() {
+    try { await api.post(`/assets/merge/${undoId}/undo`, {}); setUndoId(null); reload(); loadDups(); }
+    catch (e: any) { setErr(e.message || "Couldn't undo the merge. Try again."); }
+  }
   const [q, setQ] = useState("");
   const PAGE_SIZE = 50;
 
@@ -33,10 +47,11 @@ export default function AssetsHub() {
   const reload = () => sp_.reload();
   // deep-open from a scan (?open=<asset id>): open the drawer, then clear the param
   const [sp, setSp] = useSearchParams();
+  const openParam = sp.get("open");
   useEffect(() => {
-    const id = sp.get("open");
-    if (id) { setOpen(id); setSp((p) => { p.delete("open"); return p; }, { replace: true }); }
-  }, []); // eslint-disable-line
+    if (openParam) { setOpen(openParam); setSp((p) => { p.delete("open"); return p; }, { replace: true }); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openParam]);
   const total = sp_.total;
   const page = sp_.page, setPage = sp_.setPage;
   const pageRows = rows || [];
@@ -54,6 +69,15 @@ export default function AssetsHub() {
             <div className="relative w-full sm:w-72"><M n="search" c="absolute left-2.5 top-2 text-ink-tertiary text-sm" /><input value={q} onChange={(e) => setQ(e.target.value)} aria-label={`Search ${term.assets.toLowerCase()}`} className="glass-input w-full pl-8 pr-3 py-1.5 text-xs rounded-lg font-medium" placeholder="Name, serial, VIN, IMEI or owner…" /></div>
           </div>
         </div>
+        {(undoId || dups.length > 0) && (
+          <div role="status" className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200/90 bg-white px-4 py-3 text-sm text-ink-secondary shadow-clay-sm">
+            <M n={undoId ? "check_circle" : "content_copy"} c="text-base text-ink-tertiary" />
+            <span className="min-w-0 flex-1">{undoId ? "Items merged." : `${dups[0].items.length} items share the number ${dups[0].number}. Are they the same one?`}</span>
+            {undoId
+              ? <><button type="button" onClick={undoMerge} className="text-xs font-semibold text-primary">Undo</button><button type="button" onClick={() => setUndoId(null)} className="text-xs font-semibold text-ink-tertiary">Dismiss</button></>
+              : <button type="button" onClick={() => setMerging(dups[0].items.map((x) => ({ ...x, number: dups[0].number })))} className="text-xs font-semibold text-primary">Review{dups.length > 1 ? ` (${dups.length})` : ""}</button>}
+          </div>
+        )}
         <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm overflow-hidden">
           <table className="w-full text-left border-collapse text-xs">
             <thead><tr className={theadRowClass}>
@@ -82,6 +106,7 @@ export default function AssetsHub() {
       </div>
       {open && <AssetDrawer assetId={open} onClose={() => setOpen(null)} onSaved={reload} />}
       {creating && <AssetDrawer onClose={() => setCreating(false)} onSaved={reload} />}
+      {merging && <MergeItemsDialog items={merging} onClose={() => setMerging(null)} onMerged={(id) => { setMerging(null); setUndoId(id); reload(); loadDups(); }} />}
       {importing && <ImportDrawer kind="assets" onClose={() => setImporting(false)} onDone={reload} />}
     </Shell>
   );
