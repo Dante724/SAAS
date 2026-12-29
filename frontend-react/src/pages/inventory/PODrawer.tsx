@@ -320,11 +320,11 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
   return (
     <Drawer label={po?.po_number ? `Purchase order ${po.po_number}` : "Purchase order"} onClose={onClose} size="lg"
       header={<>
-        {/* header */}
-        <div className="px-6 pt-5 pb-3 border-b border-slate-100 flex items-start justify-between">
-          <div className="flex items-center gap-2.5">
+        {/* On a phone Close stays beside the number and the other buttons get their own line below. */}
+        <div className="px-6 pt-5 pb-3 border-b border-slate-100 flex items-start justify-between max-sm:flex-wrap max-sm:justify-start max-sm:gap-1 max-sm:pr-3">
+          <div className="flex items-center gap-2.5 max-sm:flex-1 max-sm:basis-[calc(100%-3rem)]">
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-base font-semibold text-ink-primary leading-tight font-mono">{po?.po_number || "Purchase order"}</h2>
                 {/* 144an — manual, configurable WORKFLOW stage (primary). Set from the pipeline. */}
                 {po && (() => {
@@ -367,13 +367,13 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
               <span className="text-xs text-ink-tertiary">{[po?.supplier?.name, po?.ordered_at && `ordered ${d(po.ordered_at)}`, po?.expected_at && `expected ${d(po.expected_at)}`].filter(Boolean).join(" · ")}</span>
             </div>
           </div>
-          <div className="flex items-center gap-1">
-            {po?.editable && !editing && <button aria-label="Edit PO" onClick={startEdit} disabled={busy} title="Edit PO" className="w-8 h-8 rounded-lg grid place-items-center text-ink-tertiary hover:text-primary hover:bg-slate-100"><M n="edit" c="text-base" /></button>}
+          <div className="flex items-center gap-1 max-sm:contents">
+            {po?.editable && !editing && <button aria-label="Edit PO" onClick={startEdit} disabled={busy} title="Edit PO" className="w-8 h-8 max-sm:order-1 max-sm:w-11 max-sm:h-11 rounded-lg grid place-items-center text-ink-tertiary hover:text-primary hover:bg-slate-100"><M n="edit" c="text-base" /></button>}
             {po && !received && po.status !== "cancelled" && !editing && (
-              <div className="relative">
-                <button aria-label="Send to supplier" onClick={() => setSendMenu((v) => !v)} disabled={busy} title="Send to supplier" className="w-8 h-8 rounded-lg grid place-items-center text-ink-tertiary hover:text-primary hover:bg-slate-100"><M n="send" c="text-base" /></button>
+              <div className="relative max-sm:order-1">
+                <button aria-label="Send to supplier" onClick={() => setSendMenu((v) => !v)} disabled={busy} title="Send to supplier" className="w-8 h-8 max-sm:w-11 max-sm:h-11 rounded-lg grid place-items-center text-ink-tertiary hover:text-primary hover:bg-slate-100"><M n="send" c="text-base" /></button>
                 {sendMenu && (
-                  <div className="absolute right-0 top-9 z-10 w-40 bg-raised rounded-xl shadow-clay-card border border-slate-200/80 py-1 text-xs">
+                  <div className="absolute right-0 top-9 max-sm:right-auto max-sm:left-0 max-sm:top-11 z-10 w-40 bg-raised rounded-xl shadow-clay-card border border-slate-200/80 py-1 text-xs">
                     {[["email", "Email"], ["sms", "SMS"], ["whatsapp", "WhatsApp"]].map(([c, l]) => (
                       <button key={c} onClick={() => sendPo(c)} className="w-full text-left px-3 py-2 hover:bg-slate-100 text-ink-secondary font-semibold">{l}</button>
                     ))}
@@ -381,9 +381,9 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
                 )}
               </div>
             )}
-            {po?.editable && !editing && <button aria-label="Cancel PO" onClick={cancelPo} disabled={busy} title="Cancel PO" className="w-8 h-8 rounded-lg grid place-items-center text-ink-tertiary hover:text-rose-600 hover:bg-rose-50"><M n="cancel" c="text-base" /></button>}
-            <button aria-label="Print / PDF" onClick={() => openAuthedDoc(`/print/purchase-order/${poId}`).catch(() => flash("Could not open PDF"))} title="Print / PDF" className="w-8 h-8 rounded-lg grid place-items-center text-ink-tertiary hover:text-primary hover:bg-slate-100"><M n="print" c="text-base" /></button>
-            <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-full grid place-items-center text-ink-tertiary hover:text-ink-primary hover:bg-slate-100"><M n="close" c="text-lg" /></button>
+            {po?.editable && !editing && <button aria-label="Cancel PO" onClick={cancelPo} disabled={busy} title="Cancel PO" className="w-8 h-8 max-sm:order-1 max-sm:w-11 max-sm:h-11 rounded-lg grid place-items-center text-ink-tertiary hover:text-rose-600 hover:bg-rose-50"><M n="cancel" c="text-base" /></button>}
+            <button aria-label="Print / PDF" onClick={() => openAuthedDoc(`/print/purchase-order/${poId}`).catch(() => flash("Could not open PDF"))} title="Print / PDF" className="w-8 h-8 max-sm:order-1 max-sm:w-11 max-sm:h-11 rounded-lg grid place-items-center text-ink-tertiary hover:text-primary hover:bg-slate-100"><M n="print" c="text-base" /></button>
+            <button aria-label="Close" onClick={onClose} className="w-8 h-8 max-sm:w-11 max-sm:h-11 rounded-full grid place-items-center text-ink-tertiary hover:text-ink-primary hover:bg-slate-100"><M n="close" c="text-lg" /></button>
           </div>
         </div>
       </>}
