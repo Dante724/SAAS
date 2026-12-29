@@ -1031,6 +1031,9 @@ _AUDIT_SURFACE_ENTITIES = frozenset({
     "terminal", "terminals", "price_type", "price_types",
     "membership_plan", "membership_plans", "webhook", "webhooks",
     "sso_config", "sso_configs", "email_connection", "email_connections",
+    # Stock write-offs destroy (and, when deleted, restore) stock value: surface them in "All
+    # changes". They don't ride the feed like other stock events, so they'd be invisible otherwise.
+    "write_off", "write_offs",
 })
 _AUDIT_SURFACE_PREFIXES = (
     "role.", "staff.", "employee.", "settings.", "org.", "organisation.",

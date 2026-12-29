@@ -114,6 +114,8 @@ LATER |= {"can_manage_campaigns"}    # owner 24 Dec 2026: run marketing campaign
 # can_manage_inventory, stays on). A role saved before ce144w3 ran never carried these keys, so
 # the frozen migration view is unchanged by them.
 LATER |= {"can_create_products", "can_edit_products", "can_create_purchase_orders"}
+LATER |= {"can_write_off_assets", "can_view_write_offs", "can_create_write_offs",   # h51: Orderry
+          "can_edit_write_offs", "can_delete_write_offs"}                            # write-off rights
 
 
 def _then(perms: dict) -> dict:

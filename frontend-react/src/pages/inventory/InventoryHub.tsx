@@ -248,6 +248,8 @@ export default function InventoryHub() {
   useEffect(() => { api.get<any>("/staff/inventory-settings").then(setCfg).catch(() => setCfg({})); }, []);
   const visibleTabs = TABS.filter((t) =>
     (t.id !== "devices" || can("can_view_asset_info")) &&
+    // Dec-22 rule: a role that can't view write-offs doesn't see the tab at all (Orderry hides it).
+    (t.id !== "write-offs" || can("can_view_write_offs")) &&
     (t.id !== "reservations" || cfg.enable_reservations) &&
     (t.id !== "bins" || cfg.enable_bins) &&
     // Pro plan: purchase orders, and stock transfers between locations
@@ -442,6 +444,8 @@ export default function InventoryHub() {
   // order (/inventory/po), transfers, returns to supplier and stock takes; New conversion needs
   // "Convert an asset into a product" (/conversions/asset-to-product).
   const canManageInventory = can("can_manage_inventory");
+  // Orderry parity (article 9145981): write-off is its own right, split out of inventory management.
+  const canCreateWriteOffs = can("can_create_write_offs");
   const stockItem = (icon: string, label: string, open: () => void) => canManageInventory && (
     <button onClick={() => { setStockMenu(false); open(); }}
       className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-slate-50 text-ink-secondary">
@@ -614,7 +618,8 @@ export default function InventoryHub() {
                     {stockItem("add", "Stock posting", () => setPostingOpen(true))}
                     <button onClick={() => { setStockMenu(false); if (products?.length) { setPsel(new Set(products.map((p) => p.id))); } }} className="w-full flex items-center gap-2 px-3 py-2 hover:bg-slate-50 text-ink-secondary"><M n="filter_list" c="text-sm" />Bulk edit filtered</button>
                     {canManageInventory && <button onClick={() => { setStockMenu(false); pAddBarcodes(false); }} className="w-full flex items-center gap-2 px-3 py-2 hover:bg-slate-50 text-ink-secondary"><M n="barcode" c="text-sm" />Add missing barcodes</button>}
-                    {stockItem("delete_sweep", "Write off damaged stock", () => setAction({ kind: "write-off" }))}
+                    {canCreateWriteOffs && <button onClick={() => { setStockMenu(false); setAction({ kind: "write-off" }); }}
+                      className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-slate-50 text-ink-secondary"><M n="delete_sweep" c="text-sm" />Write off damaged stock</button>}
                   </div>
                 </>
               )}
@@ -671,7 +676,8 @@ export default function InventoryHub() {
             ...(canManageInventory ? [{ label: "Adjust qty", icon: "tune", onClick: () => setBulkAdj(true) }, { label: "Adjust price", icon: "percent", onClick: pMarkup }] : []),
             ...(canMergeProducts && psel.size > 1 && psel.size <= 10 ? [{ label: "Merge", icon: "merge", onClick: () => setMergeOpen(true) }] : []),
             ...(canExportProducts ? [{ label: "Export", icon: "download", onClick: pExport }] : []),
-            ...(canManageInventory ? [{ label: "Add barcodes", icon: "barcode", onClick: () => pAddBarcodes(true) }, { label: "Write off", icon: "delete_sweep", onClick: () => setAction({ kind: "write-off" }) }] : []),
+            ...(canManageInventory ? [{ label: "Add barcodes", icon: "barcode", onClick: () => pAddBarcodes(true) }] : []),
+            ...(canCreateWriteOffs ? [{ label: "Write off", icon: "delete_sweep", onClick: () => setAction({ kind: "write-off" }) }] : []),
             ...(canArchiveProducts && canManageInventory ? [{ label: "Archive", icon: "archive", onClick: pDelete, danger: true }] : []),
           ]} />
           <div className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden">
@@ -699,7 +705,8 @@ export default function InventoryHub() {
                   className={bulkBtn}><M n="merge" c="text-sm" />Merge</button>}
                 {(canExportProducts || canManageInventory) && <MoreMenu align="start" label="More bulk actions" items={[
                   ...(canExportProducts ? [{ label: "Export", icon: "download", onClick: pExport, disabled: pBusy }] : []),
-                  ...(canManageInventory ? [{ label: "Add barcodes", icon: "barcode", onClick: () => pAddBarcodes(true), disabled: pBusy }, { label: "Write off", icon: "delete_sweep", onClick: () => setAction({ kind: "write-off" }), disabled: pBusy }] : []),
+                  ...(canManageInventory ? [{ label: "Add barcodes", icon: "barcode", onClick: () => pAddBarcodes(true), disabled: pBusy }] : []),
+                  ...(canCreateWriteOffs ? [{ label: "Write off", icon: "delete_sweep", onClick: () => setAction({ kind: "write-off" }), disabled: pBusy }] : []),
                 ]} />}
                 {canArchiveProducts && canManageInventory && <button onClick={pDelete} disabled={pBusy} className={bulkDanger}><M n="archive" c="text-sm" />Archive</button>}
               </> }}
@@ -832,7 +839,7 @@ export default function InventoryHub() {
             <div className="mb-4 flex flex-col items-start gap-3">
               <div><h3 className="text-sm font-semibold text-ink-primary">{AUDIT[tab].title}</h3><p className="text-xs text-ink-tertiary">{AUDIT[tab].sub}</p></div>
               {tab === "transfers" && canManageInventory && <button aria-label="New transfer" onClick={() => setAction({ kind: "transfer" })} className={`${primaryBtn} whitespace-nowrap`}><M n="add" c="text-sm" />Transfer</button>}
-              {tab === "write-offs" && canManageInventory && <button aria-label="New write-off" onClick={() => setAction({ kind: "write-off" })} className={`${primaryBtn} whitespace-nowrap`}><M n="add" c="text-sm" />Write-off</button>}
+              {tab === "write-offs" && canCreateWriteOffs && <button aria-label="New write-off" onClick={() => setAction({ kind: "write-off" })} className={`${primaryBtn} whitespace-nowrap`}><M n="add" c="text-sm" />Write-off</button>}
               {tab === "returns" && canManageInventory && <button aria-label="New return to supplier" onClick={() => setAction({ kind: "return" })} className={`${primaryBtn} whitespace-nowrap`}><M n="add" c="text-sm" />Return to supplier</button>}
               {tab === "conversions" && can("can_convert_asset_to_product") && <button aria-label="New conversion" onClick={() => setConv(true)} className={`${primaryBtn} whitespace-nowrap`}><M n="add" c="text-sm" />Conversion</button>}
               {tab === "stock-takes" && canManageInventory && <button aria-label="New stock take" onClick={() => setStk({})} className={`${primaryBtn} whitespace-nowrap`}><M n="add" c="text-sm" />Stock take</button>}

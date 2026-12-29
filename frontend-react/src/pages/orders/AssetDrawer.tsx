@@ -15,6 +15,7 @@ import { money } from "./types";
 import { serverDate } from "../../lib/serverTime";
 import CustomFields from "../../components/CustomFields";
 import { useTerminology, assetNoun } from "../../lib/useTerminology";
+import { useMe } from "../../context/Me";
 import { identifierFields } from "../../lib/assetIdentifiers";
 import ScanButton from "../../components/ScanButton";
 import { assetStatusTone } from "../inventory/statusTone";
@@ -45,6 +46,7 @@ function F({ l, children }: { l: string; children: ReactNode }) {
 
 export default function AssetDrawer({ woNum, assetId, onClose, onSaved }: { woNum?: string; assetId?: string; onClose: () => void; onSaved?: () => void }) {
   const term = useTerminology();
+  const { can } = useMe();   // Orderry parity (9145981): archiving an asset writes it off
   const nav = useNavigate();
   // Open a work order in the work orders hub (it reads ?open=<id>), and close this drawer.
   const openOrder = (id: string) => { onClose(); nav(`/orders?open=${encodeURIComponent(id)}`); };
@@ -117,7 +119,7 @@ export default function AssetDrawer({ woNum, assetId, onClose, onSaved }: { woNu
       footer={<>
           <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : creating ? `Create ${assetNoun(a, term).toLowerCase()}` : "Save"}</button>
           <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
-          {!creating && <button onClick={archive} disabled={busy} className="ml-auto h-9 px-3 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-50">Archive {assetNoun(a, term).toLowerCase()}</button>}
+          {!creating && can("can_write_off_assets") && <button onClick={archive} disabled={busy} className="ml-auto h-9 px-3 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-50">Archive {assetNoun(a, term).toLowerCase()}</button>}
       </>}>
         <div className="min-h-full p-6 bg-canvas space-y-4">
           {tab === 0 ? (

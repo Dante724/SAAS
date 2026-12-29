@@ -108,7 +108,8 @@ describe("Products › Actions menu", () => {
   };
 
   it("hides stock posting, write-off and the reorder list without Manage inventory", async () => {
-    perms.deny = new Set(["can_manage_inventory"]);
+    // Orderry parity (9145981): write-off has its own right now; deny it too so it's hidden.
+    perms.deny = new Set(["can_manage_inventory", "can_create_write_offs"]);
     await openActions();
     for (const name of [/^Stock posting$/, /Write off damaged stock/, /Reorder list/])
       expect(screen.queryByRole("button", { name })).toBeNull();
