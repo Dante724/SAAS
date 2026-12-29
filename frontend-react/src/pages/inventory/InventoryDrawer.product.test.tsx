@@ -5,6 +5,8 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("../../components/Shell", () => ({ M: ({ n }: { n: string }) => <i data-icon={n} />, default: ({ children }: any) => <div>{children}</div> }));
+// The drawer pulls in the camera scanner (optional @zxing deps); the scan feature isn't exercised here.
+vi.mock("../../lib/cameraScan", () => ({ nativeDetector: async () => null, startCameraScan: async () => () => {} }));
 const perms = vi.hoisted(() => ({ deny: new Set<string>() }));
 vi.mock("../../context/Me", () => ({
   useMe: () => ({ me: null, loading: false, can: (c?: string) => !c || !perms.deny.has(c), fmt: (n: number) => `${n}`, refresh: async () => {} }),
@@ -140,5 +142,48 @@ describe("Paste import", () => {
     expect(matchedBy({ code: "abc-1", sku: "ABC-1" })).toBe("same SKU");
     expect(matchedBy({ code: "Z", mpn: "M" })).toBe("MPN");
     expect(matchedBy({ name: "Screen", part_name: "screen" })).toBe("name");
+  });
+});
+
+// Combined 390 + 383: scanning/receiving a product with no saved cost is refused by the server.
+// 390 gives the refusal its "enter a unit cost" wording (and a no-price role the "ask someone"
+// wording); 383 shows it in the drawer's red inline message block, not the footer-hidden toast.
+describe("Adjust-stock refusal (390 cost wording in 383's red message)", () => {
+  const REFUSE = () => reply({ detail: "Enter a cost for \u201cScreen\u201d: it has no earlier cost to fall back on. For free stock, enter 0 on purpose." }, 422);
+  const stub = () => vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    const method = init?.method || "GET";
+    if (url === "/api/catalog/products/p1" && method === "GET") return reply({ product: PROD });
+    if (url.includes("/inventory/parts/p1/adjust") && method === "POST") return REFUSE();
+    if (url.startsWith("/api/staff/locations")) return reply({ items: [{ id: "L1", name: "Main" }] });
+    if (url.startsWith("/api/forms/layout")) return reply({}, 500);
+    if (url.endsWith("/barcodes")) return reply({ items: [] });
+    if (url.startsWith("/api/catalog/categories")) return reply({ tree: [] });
+    return reply({ ok: true, items: [] });
+  }));
+
+  async function applyNoCost(u: ReturnType<typeof userEvent.setup>) {
+    await screen.findByLabelText(/Store price/);                   // drawer loaded (Details is the default tab)
+    await u.click(screen.getByRole("tab", { name: "Stock" }));
+    await u.click(await screen.findByRole("button", { name: /Adjust stock/ }));
+    await u.type(await screen.findByPlaceholderText("0"), "5");     // the one qty box; location auto-picks "Main"
+    await u.click(screen.getByRole("button", { name: "Apply adjustment" }));
+    return screen.findByRole("alert");
+  }
+
+  it("shows the cost-box wording inline (a role that can see prices)", async () => {
+    stub();
+    const u = userEvent.setup();
+    render(<InventoryDrawer kind="product" id="p1" initial={PROD} onClose={() => {}} />);
+    const alert = await applyNoCost(u);
+    expect(alert).toHaveTextContent("No saved cost yet. Enter a unit cost (0 for free stock).");
+  });
+
+  it("shows the ask-someone wording inline for a role without the purchase-price right", async () => {
+    perms.deny.add("can_view_purchase_price");
+    stub();
+    const u = userEvent.setup();
+    render(<InventoryDrawer kind="product" id="p1" initial={PROD} onClose={() => {}} />);
+    const alert = await applyNoCost(u);
+    expect(alert).toHaveTextContent("No price set for this item yet, so it can't be received. Ask someone who can set prices to add one first.");
   });
 });
