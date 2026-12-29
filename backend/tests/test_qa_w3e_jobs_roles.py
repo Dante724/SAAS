@@ -115,6 +115,9 @@ LATER |= {"can_approve_purchase_orders"}   # H-37 (poapp01): approve over-limit 
 # can_manage_inventory, stays on). A role saved before ce144w3 ran never carried these keys, so
 # the frozen migration view is unchanged by them.
 LATER |= {"can_create_products", "can_edit_products", "can_create_purchase_orders"}
+# Tasks upgrade (Dec 2026): the three OPT_IN task rights, added after ce144w3 ran and off for
+# technicians. A role saved before this migration never carried these keys.
+LATER |= {"can_edit_task_recurrence", "can_delete_others_comments", "can_make_task_comment_customer_visible"}
 
 
 def _then(perms: dict) -> dict:
