@@ -87,7 +87,7 @@ export default function ScanStockPanel({ onClose, onPosted }: { onClose: () => v
   function friendly(msg?: string) {
     if (msg && /no earlier cost/i.test(msg)) {
       return canCost
-        ? "No saved cost yet — type a unit cost above (0 for free stock), then scan again."
+        ? "No saved cost yet. Type a unit cost above (0 for free stock), then scan again."
         : "No price set for this item yet, so it can't be received here. Ask someone who can set prices to add one first.";
     }
     return msg;

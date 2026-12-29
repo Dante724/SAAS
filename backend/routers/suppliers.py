@@ -317,7 +317,11 @@ async def supplier_performance(
         po_time = {p.id: (p.ordered_at or p.created_at) for p in pos}
         by_part: dict = {}
         for l in lines:
-            by_part.setdefault(l.part_id, []).append((po_time.get(l.po_id), l.unit_cost or 0))
+            # B6 #6: a blank line carries no agreed price — it's not a data point in the price
+            # trend (a real typed 0, a free line, still counts).
+            if l.unit_cost is None:
+                continue
+            by_part.setdefault(l.part_id, []).append((po_time.get(l.po_id), l.unit_cost))
         from backend.services.batching import names_by_id
         part_names = await names_by_id(db, Part.id, Part.name, by_part,
                                        org_col=Part.org_id, org_id=current.org_id)
