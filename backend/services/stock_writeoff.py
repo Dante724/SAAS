@@ -78,8 +78,11 @@ async def write_off(db, *, part: Part, location_id: str, qty: float, created_by_
     if whole_check:
         stock_rows.check_whole(part, qty)
     if respect_reservations:
-        free = await stock_rows.free(db, part.id, location_id)
-        if qty > free + _EPS:
+        available, reserved = await stock_rows.totals(db, part.id, location_id)
+        free = available - reserved
+        # Only block the genuinely-reserved band (free < qty <= on-hand). An over-draw past on-hand
+        # falls through to the draw's own "count it first (Stocktake)" refusal below.
+        if qty > free + _EPS and qty <= available + _EPS:
             raise HTTPException(
                 409, f"Can't write off {qty:g} of “{part.name}” — only {max(free, 0):g} are free; "
                      f"the rest are reserved for a job. Release the hold first.")

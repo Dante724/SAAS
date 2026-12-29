@@ -6311,7 +6311,10 @@ async def _maybe_deduct(db, order, line, qty, perms, current, *, picks=None, ser
         # H-11: the owner can always take reserved goods (Orderry). has_perm is owner-aware
         # (auth.is_shop_owner), so an owner carrying an explicit role is no longer refused the way
         # the role-map-only check refused them; roles still need can_override_reservation ticked.
-        allow_override = await has_perm(db, current, "can_override_reservation")
+        # A non-employee actor (the public recommendation-approve path passes a customer shim with
+        # no org_id) never overrides a hold — and must not reach the org-scoped has_perm lookup.
+        allow_override = bool(getattr(current, "org_id", None)) \
+            and await has_perm(db, current, "can_override_reservation")
     g = {"take": 0, "pending": 0, "blocked": 0}
     if want > 0:
         g = await _rsv.guard_and_draw(

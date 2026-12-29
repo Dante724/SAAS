@@ -248,8 +248,11 @@ async def _assert_free(db: AsyncSession, part: Part, w, qty: float, *, doc: str)
     """H-10: a write-off or return to supplier may only take FREE stock — on-hand minus what is
     held for jobs. Taking reserved units out from under a job (the till already blocks this) left
     the job short and the shelf showing more reserved than it held. Release the hold first."""
-    free = await stock_rows.free(db, part.id, w.location_id)
-    if float(qty) > free + 1e-9:
+    available, reserved = await stock_rows.totals(db, part.id, w.location_id)
+    free = available - reserved
+    # Only block the genuinely-reserved band (free < qty <= on-hand). An over-draw past on-hand
+    # falls through to the normal not-enough-stock refusal downstream.
+    if float(qty) > free + 1e-9 and float(qty) <= available + 1e-9:
         raise HTTPException(
             409, f"Can't {doc} {float(qty):g} of “{part.name}” — only {max(free, 0):g} are free; "
                  f"the rest are reserved for a job. Release the hold first.")
