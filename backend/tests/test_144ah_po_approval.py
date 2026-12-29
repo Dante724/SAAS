@@ -41,7 +41,10 @@ async def test_over_threshold_needs_manager(client, tenant, db):
     # buyer blocked on the big PO, allowed on the small one
     blocked = await client.post(f"/api/inventory/po/{big}/send", headers=bh, json={"channel": "email"})
     assert blocked.status_code == 403
-    assert "PO total" in blocked.json()["detail"]    # this buyer can see prices, so the total is named
+    detail = blocked.json()["detail"]
+    # H-37: the over-limit PO is parked for approval, not dead-ended; this buyer can see prices,
+    # so the total is named in the refusal.
+    assert "approval limit" in detail and "250" in detail
     assert (await client.post(f"/api/inventory/po/{small}/send", headers=bh, json={"channel": "email"})).status_code == 200
     # admin (no restricted role) can send the big one
     assert (await client.post(f"/api/inventory/po/{big}/send", headers=tenant, json={"channel": "email"})).status_code == 200
