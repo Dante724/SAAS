@@ -1541,6 +1541,11 @@ export function BulkAdjustModal({ items, onClose, onDone }: { items: Product[]; 
   // and remade whenever the person changes the location, mode or a quantity. NOT on a note edit —
   // the note is not a stock change, so renewing the key there would let a lost-reply retry double-count.
   const idem = useRef(idempotencyKey());
+  // After a failure with no clear answer (lost connection, timeout, 5xx) the attempt is "unsure": the
+  // server may or may not have saved it. While unsure we hold the SAME key, so re-applying the SAME
+  // rows replays that one attempt (adds once) and a DIFFERENT number trips the "different request"
+  // guard. A working On-hand reload clears it, since the shown number is then the truth.
+  const unsure = useRef(false);
   // Only the locations this person can actually use — a location they can't reach would just read 0
   // here and refuse the save, so it is left out of the list entirely.
   useEffect(() => { api.get<any>("/staff/locations?reachable=1").then((r) => { const it = r.items || r || []; setLocations(it); if (it[0]) setLocId(it[0].id); }).catch(loadFailed("locations")); }, []);
@@ -1552,7 +1557,7 @@ export function BulkAdjustModal({ items, onClose, onDone }: { items: Product[]; 
     let live = true;
     setOnHand({}); setVals({}); setLoadingStock(true); setStockErr(null);
     api.get<any>(`/inventory/stock-at?location_id=${encodeURIComponent(locId)}&part_ids=${items.map((p) => p.id).join(",")}`)
-      .then((r) => { if (!live) return; setOnHand(r.levels || {}); setLoadingStock(false); idem.current = idempotencyKey(); })
+      .then((r) => { if (!live) return; setOnHand(r.levels || {}); setLoadingStock(false); idem.current = idempotencyKey(); unsure.current = false; })
       .catch(() => { if (!live) return; setStockErr("Couldn't load the on-hand for this location."); setLoadingStock(false); });
     return () => { live = false; };
   }, [locId, reload]);
@@ -1560,7 +1565,9 @@ export function BulkAdjustModal({ items, onClose, onDone }: { items: Product[]; 
   const lbl2 = "block text-xs font-semibold text-ink-tertiary  mb-1";
   const ready = !!locId && !loadingStock && !stockErr;  // on-hand is loaded — safe to show and edit
   const here = (id: string) => onHand[id] ?? 0;         // on-hand at the chosen location
-  const touch = () => { idem.current = idempotencyKey(); };   // a quantity change starts a new attempt
+  // A change starts a new attempt — UNLESS the last attempt is unsure, when the key must hold so that
+  // re-applying the same rows replays it (adds once) rather than counting as a fresh adjustment.
+  const touch = () => { if (!unsure.current) idem.current = idempotencyKey(); };
   async function save() {
     // Send ONLY the rows the person actually changed. An empty box is left out (leave the product
     // alone); in "Set to", a value equal to the current on-hand is a no-op; a zero delta is a no-op.
@@ -1574,23 +1581,34 @@ export function BulkAdjustModal({ items, onClose, onDone }: { items: Product[]; 
       if (mode === "set") { if (v !== here(p.id)) rows.push({ part_id: p.id, set_qty: v, note: note || null }); }
       else if (v !== 0) { rows.push({ part_id: p.id, delta: v, note: note || null }); }
     }
-    if (!rows.length) { setErr("Nothing to adjust — no quantities changed."); return; }
+    if (!rows.length) { setErr("Nothing to adjust. No quantities changed."); return; }
     setBusy(true); setErr(null);
+    const reloadOnHand = () => api.get<any>(`/inventory/stock-at?location_id=${encodeURIComponent(locId)}&part_ids=${items.map((p) => p.id).join(",")}`)
+      .then((r) => { setOnHand(r.levels || {}); return true; }).catch(() => false);
     try { await api.postOnce("/inventory/parts/bulk-adjust", { location_id: locId, rows }, idem.current); onDone(); }
     catch (e: any) {
-      const m = e.message || "";
-      // A note-only edit keeps the key, so a lost-reply retry can come back as "same key, different
-      // request". That means the first try may already have saved — tell them to check, not re-apply.
+      const m = e?.message || "";
+      const st = typeof e?.status === "number" ? e.status : -1;
       if (/idempotency|different request/i.test(m)) {
+        // Same key, a DIFFERENT request body (a changed number re-applied while unsure): the earlier
+        // attempt may already have saved. A clear 4xx — behave as before: tell them to check, refresh.
         setErr("This may already have gone through. Check the stock at this location, then start again if it still needs changing.");
-        // Refresh On hand to the server's truth, keeping what they typed and this message — the old
-        // count on screen would otherwise invite retyping the same number, which counts as a new change.
-        api.get<any>(`/inventory/stock-at?location_id=${encodeURIComponent(locId)}&part_ids=${items.map((p) => p.id).join(",")}`)
-          .then((r) => setOnHand(r.levels || {})).catch(() => { /* leave the shown count as it was */ });
+        setBusy(false);
+        reloadOnHand();
+      } else if (st === 0 || st >= 500) {
+        // No clear answer (lost connection, timeout, 5xx): the server may or may not have saved. Stay
+        // UNSURE and keep the key, so re-applying the SAME rows replays the one attempt rather than
+        // adding again. Reload On hand (keeping what they typed and this message); a working reload
+        // shows the truth and clears unsure, so the next edit is a fresh change against the real number.
+        unsure.current = true;
+        setErr("The connection dropped, so this may already have been saved. Check On hand before you try again.");
+        setBusy(false);
+        reloadOnHand().then((ok) => { if (ok) unsure.current = false; });
       } else {
+        // A clear refusal (4xx): its own message, key unchanged.
         setErr(m || "Could not adjust");
+        setBusy(false);
       }
-      setBusy(false);
     }
   }
   return (

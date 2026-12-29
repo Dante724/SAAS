@@ -25,9 +25,11 @@ const api = {
   postOnce: vi.fn(() => Promise.resolve({ ok: true, adjusted: 1 })),
   post: vi.fn(() => Promise.resolve({})),
 };
+// A counter so a renewed key differs from a held one — the tests tell "replayed" from "fresh attempt".
+let keyN = 0;
 vi.mock("../../api/client", () => ({
   api,
-  idempotencyKey: () => "web-test-key",
+  idempotencyKey: () => `web-key-${++keyN}`,
   downloadAuthed: vi.fn(),
   getLocationScope: () => null,
   openAuthedDoc: vi.fn(),
@@ -122,5 +124,46 @@ describe("BulkAdjustModal", () => {
     await waitFor(() => expect(api.postOnce).toHaveBeenCalled());
     const body = api.postOnce.mock.calls[0][1] as any;
     expect(body.rows).toEqual([{ part_id: "p2", set_qty: 0, note: null }]);
+  });
+
+  // #4 the lost connection (no clear answer): the attempt is "unsure".
+  const lost = () => Object.assign(new Error("No connection. Check your internet and try again."), { status: 0 });
+
+  it("#4 a lost connection whose reload fails: re-applying the same number replays the same key (adds once)", async () => {
+    const { screen, act, fireEvent, waitFor } = await open();
+    await settle(act, pending[0], { p1: 25, p2: 0 });
+    fireEvent.click(screen.getByRole("button", { name: /add \/ subtract/i }));   // delta mode
+    fireEvent.change(screen.getAllByRole("spinbutton")[0], { target: { value: "3" } });   // +3 on p1
+    api.postOnce.mockImplementationOnce(() => Promise.reject(lost()));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /apply adjustments/i })); });
+    await waitFor(() => expect(pending.length).toBe(2));          // it kicked off an On-hand reload
+    await act(async () => { pending[1].reject(new Error("still down")); });   // …which also fails → stay unsure
+    expect(screen.getByText(/connection dropped/i)).toBeTruthy();
+    const firstKey = api.postOnce.mock.calls[0][2];
+    // retype the SAME +3 and apply again — while unsure the key must NOT change, so it's a replay
+    fireEvent.change(screen.getAllByRole("spinbutton")[0], { target: { value: "" } });
+    fireEvent.change(screen.getAllByRole("spinbutton")[0], { target: { value: "3" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /apply adjustments/i })); });
+    await waitFor(() => expect(api.postOnce).toHaveBeenCalledTimes(2));
+    expect(api.postOnce.mock.calls[1][2]).toBe(firstKey);        // same key → the one attempt replays, adds once
+  });
+
+  it("#4 a lost connection whose reload works shows the true On hand and lets a deliberate second +3 add", async () => {
+    const { screen, act, fireEvent, waitFor } = await open();
+    await settle(act, pending[0], { p1: 25, p2: 0 });
+    fireEvent.click(screen.getByRole("button", { name: /add \/ subtract/i }));
+    fireEvent.change(screen.getAllByRole("spinbutton")[0], { target: { value: "3" } });
+    api.postOnce.mockImplementationOnce(() => Promise.reject(lost()));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /apply adjustments/i })); });
+    await waitFor(() => expect(pending.length).toBe(2));
+    const firstKey = api.postOnce.mock.calls[0][2];
+    await settle(act, pending[1], { p1: 28, p2: 0 });            // reload works: the save HAD gone through → 28
+    expect(screen.getByText("28")).toBeTruthy();                 // On hand now shows the truth, not 25
+    // a deliberate second +3 is a fresh change now (unsure cleared) → a NEW key, adds again
+    fireEvent.change(screen.getAllByRole("spinbutton")[0], { target: { value: "" } });
+    fireEvent.change(screen.getAllByRole("spinbutton")[0], { target: { value: "3" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /apply adjustments/i })); });
+    await waitFor(() => expect(api.postOnce).toHaveBeenCalledTimes(2));
+    expect(api.postOnce.mock.calls[1][2]).not.toBe(firstKey);    // fresh attempt, not a replay
   });
 });
