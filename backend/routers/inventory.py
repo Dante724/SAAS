@@ -1331,6 +1331,7 @@ async def part_stock(
 from datetime import datetime, timedelta
 
 from backend.models import (
+    ApprovalRequest,
     Organisation,
     POLine,
     PurchaseOrder,
@@ -1774,6 +1775,20 @@ async def get_po(
         Part.serialized == True))).scalars().all()) if lines else set()  # noqa: E712
     for ln in out["lines"]:
         ln["serialized"] = ln["part_id"] in serialized
+    # H-37 — approval state for the drawer: the limit, whether this PO is over it and still to be
+    # placed, whether it's parked for approval, and whether the viewer may approve/reject.
+    thr = await _po_limit(db, current.org_id)
+    over = bool(thr) and float(po.total or 0) > thr
+    pending = await _po_pending_request(db, current.org_id, po.id) if over else None
+    from backend.services.auth import has_perm
+    out["approval"] = {
+        "limit": thr,
+        "over": over,
+        "needs": over and (po.status or "").lower() == "draft",
+        "pending": bool(pending),
+        "requested_by": pending.requested_by_id if pending else None,
+        "can_approve": await has_perm(db, current, "can_approve_purchase_orders"),
+    }
     return out
 
 
@@ -2105,6 +2120,55 @@ class SendPOIn(BaseModel):
     channel: str = "email"          # email|sms|whatsapp
 
 
+# ── H-37: PO spend-approval limit (Build 144ah; owner 29 Dec 2026 — optional, OFF by default) ──
+# The limit is the owner's control: blank / 0 = no gate at all (the small-shop default, so no
+# approval wording appears anywhere). When set, a PO whose total is at/over it can only be PLACED
+# (sent to the supplier or marked ordered) by someone holding "Approve purchase orders"
+# (can_approve_purchase_orders). A role without that right is never dead-ended: the over-limit PO
+# is parked as a pending approval request a manager can approve (place it) or reject (send back).
+# Receiving can't slip past either — a draft PO can't be received at all, and reaching "ordered"
+# always runs this gate.
+
+async def _po_limit(db, org_id) -> float:
+    org = (await db.execute(select(Organisation.po_approval_threshold).where(
+        Organisation.id == org_id))).scalar_one_or_none()
+    return float(org or 0)
+
+
+async def _po_pending_request(db, org_id, po_id):
+    return (await db.execute(select(ApprovalRequest).where(
+        ApprovalRequest.org_id == org_id, ApprovalRequest.ref_type == "purchase_order",
+        ApprovalRequest.ref_id == po_id, ApprovalRequest.status == "pending"))).scalars().first()
+
+
+async def _guard_po_placement(db, current, po: PurchaseOrder) -> None:
+    """Called before a PO is placed (send / mark ordered). If it is over the limit and the caller
+    lacks the approval right, park it as a pending approval request and refuse — with a plain
+    message, not a dead-end. The owner and anyone with can_approve_purchase_orders pass straight
+    through (a roleless invitee is not a manager — launch B10)."""
+    thr = await _po_limit(db, current.org_id)
+    if not thr or float(po.total or 0) <= thr:
+        return
+    from backend.services.auth import has_perm
+    if await has_perm(db, current, "can_approve_purchase_orders"):
+        return
+    if not await _po_pending_request(db, current.org_id, po.id):
+        db.add(ApprovalRequest(org_id=current.org_id, kind="po", amount=po.total,
+                               ref_type="purchase_order", ref_id=po.id, requested_by_id=current.id,
+                               reason=f"Purchase order {po.po_number} is over the {group_amount(thr)} "
+                                      "approval limit"))
+        await db.commit()
+    # The PO total and the limit are cost figures — keep both out of the refusal for a role that
+    # can't see purchase prices (parity H-06 redaction); it still learns the PO is parked for approval.
+    from backend.services.redact import can_see_costs
+    tail = ("it's been sent for approval. A manager with the \u201cApprove purchase orders\u201d "
+            "permission can approve it.")
+    if await can_see_costs(db, current):
+        raise HTTPException(403, f"Purchase order {po.po_number} ({group_amount(po.total)}) is over the "
+                                 f"{group_amount(thr)} approval limit — {tail}")
+    raise HTTPException(403, f"Purchase order {po.po_number} is over the approval limit — {tail}")
+
+
 @router.post("/po/{po_id}/send")
 async def send_po(
     po_id: str,
@@ -2121,21 +2185,8 @@ async def send_po(
           .where(PurchaseOrder.id == po_id, Supplier.org_id == current.org_id))).scalar_one_or_none()
     if not po:
         raise HTTPException(404, "Purchase order not found")
-    # Build 144ah — spend-approval gate: a PO over the org threshold can only be sent by a
-    # manager (a role NOT denied can_manage_settings). Deny-wins, consistent with the rest of RBAC.
-    org = (await db.execute(select(Organisation).where(Organisation.id == current.org_id))).scalar_one_or_none()
-    thr = (org.po_approval_threshold if org else None) or 0
-    if thr and float(po.total or 0) > thr:
-        from backend.services.auth import has_perm   # a roleless invitee is not a manager (launch B10)
-        if not await has_perm(db, current, "can_manage_settings"):
-            # The PO total is a cost figure — don't put it in the refusal for a role that can't see
-            # purchase prices; just say it's over the limit.
-            from backend.services.redact import can_see_costs
-            if await can_see_costs(db, current):
-                raise HTTPException(403, f"PO total {group_amount(po.total)} is over the approval limit "
-                                         f"of {group_amount(thr)} — a manager must send it.")
-            raise HTTPException(403, f"This purchase order is over the approval limit of "
-                                     f"{group_amount(thr)} — a manager must send it.")
+    # H-37 — sending a PO to the supplier places it, so it runs the spend-approval gate.
+    await _guard_po_placement(db, current, po)
     sup = (await db.execute(select(Supplier).where(Supplier.id == po.supplier_id))).scalar_one_or_none()
     # H-16 — don't claim a PO was sent when there is nowhere to send it. Each channel needs the
     # supplier's own address for it; without one the send is refused (nothing is logged, and the
@@ -2235,13 +2286,66 @@ async def set_po_status(
     else:  # ordered
         if cur != "draft":
             raise HTTPException(409, f"Can't move a {cur.replace('_', ' ')} purchase order to ordered")
+        # H-37 — marking a PO ordered places it, so it runs the spend-approval gate like Send does.
+        # For a caller with the approval right this is also the "Approve" action on an over-limit
+        # PO: it resolves any parked request and records the approval in the activity log.
+        await _guard_po_placement(db, current, po)
+        thr = await _po_limit(db, current.org_id)
+        over = bool(thr) and float(po.total or 0) > thr
+        req = await _po_pending_request(db, current.org_id, po.id) if over else None
         po.status = "ordered"
         po.ordered_at = po.ordered_at or now_utc()
         if (po.workflow_status or "po_draft") == "po_draft":
             po.workflow_status = await _resolve_received_workflow(db, current.org_id, "po_ordered") or po.workflow_status
+        if over:
+            if req:
+                req.status = "approved"
+                req.decided_by_id = current.id
+                req.decided_at = now_utc()
+            from backend.services.audit import record as _audit
+            await _audit(db, org_id=current.org_id, actor_id=current.id, action="po.approve",
+                         entity_type="purchase_order", entity_id=po.id,
+                         diff={"po_number": po.po_number, "total": float(po.total or 0)})
     from backend.services.po_links import notify_po_change
     await notify_po_change(db, current.org_id, po, "marked ordered" if po.status == "ordered" else f"back to {po.status.replace('_', ' ')}",
                            actor_id=current.id)
+    await db.commit()
+    return {"ok": True, "status": po.status}
+
+
+class PORejectIn(BaseModel):
+    reason: Optional[str] = None
+
+
+@router.post("/po/{po_id}/reject")
+async def reject_po(
+    po_id: str,
+    data: PORejectIn,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_approve_purchase_orders")),
+):
+    """H-37 — reject a purchase order that was parked for approval (over the spend limit). The PO
+    stays a draft so it can be edited down and re-submitted; the parked request is closed and the
+    decision recorded in the activity log. Approving is the other half: a holder of this right
+    marks the PO ordered (set_po_status), which places it and resolves the request."""
+    po = await _load_po_scoped(db, current.org_id, po_id)
+    if not po:
+        raise HTTPException(404, "Purchase order not found")
+    req = await _po_pending_request(db, current.org_id, po.id)
+    if not req:
+        raise HTTPException(409, "This purchase order isn't waiting for approval")
+    req.status = "rejected"
+    req.decided_by_id = current.id
+    req.decided_at = now_utc()
+    if (data.reason or "").strip():
+        req.reason = data.reason.strip()
+    from backend.services.audit import record as _audit
+    await _audit(db, org_id=current.org_id, actor_id=current.id, action="po.reject",
+                 entity_type="purchase_order", entity_id=po.id,
+                 diff={"po_number": po.po_number, "total": float(po.total or 0)},
+                 reason=(data.reason or "").strip() or None)
+    from backend.services.po_links import notify_po_change
+    await notify_po_change(db, current.org_id, po, "sent back — approval was declined", actor_id=current.id)
     await db.commit()
     return {"ok": True, "status": po.status}
 
