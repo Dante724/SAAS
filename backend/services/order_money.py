@@ -96,6 +96,30 @@ async def resync_write_off(db: AsyncSession, order: Order, actor_id: str | None 
                                       ref_type="order", ref_id=order.id, created_by_id=actor_id)
 
 
+async def deletion_marks(db: AsyncSession, org_id: str, rows) -> dict[str, dict]:
+    """How a payment list shows a job that was deleted (as Orderry crosses its payments out):
+    {payment id: {"cancelled", "job_deleted"}}. ``cancelled``: taken before the job was deleted, so
+    it was given back and no longer counts, also after a restore. ``job_deleted``: the refund that
+    gave it back. The figures never read these."""
+    from backend.models import AuditLog
+    ids = {p.order_id for p in rows if p.order_id}
+    if not ids:
+        return {}
+    deleted = dict((await db.execute(select(AuditLog.entity_id, func.max(AuditLog.created_at)).where(
+        AuditLog.org_id == org_id, AuditLog.entity_type == "order", AuditLog.entity_id.in_(ids),
+        AuditLog.action == "order.archive").group_by(AuditLog.entity_id))).all())
+    now = set((await db.execute(select(Order.id).where(
+        Order.org_id == org_id, Order.id.in_(ids), Order.archived == True))).scalars())  # noqa: E712
+    out = {}
+    for p in rows:
+        at, ref = deleted.get(p.order_id), p.reference or ""
+        back = p.kind == "refund"
+        out[p.id] = {
+            "cancelled": not back and (p.order_id in now or bool(at and p.paid_at and p.paid_at <= at)),
+            "job_deleted": back and (ref.startswith("Archive refund:") or ref.endswith("job deleted"))}
+    return out
+
+
 def invoice_job_shares(org_id: Optional[str] = None, only=None):
     """Subquery of (invoice_id, order_id, share): each job an invoice bills (its links plus the
     primary order_id) and its share of that invoice — by job total, equal shares when the totals

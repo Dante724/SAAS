@@ -1480,11 +1480,15 @@ async def list_order_invoices(
         (Invoice.order_id == order_id) | Invoice.id.in_(linked), Invoice.org_id == current.org_id)
         .order_by(Invoice.created_at))).scalars().all()
     pays = (await db.execute(select(Payment).where(
-        Payment.order_id == order_id, Payment.org_id == current.org_id))).scalars().all()
+        Payment.order_id == order_id, Payment.org_id == current.org_id,
+        func.coalesce(Payment.method, "") != "moved_credit")       # no money moved: only the sums need it
+        .order_by(Payment.paid_at, Payment.id))).scalars().all()
+    from backend.services.order_money import deletion_marks
+    marks = await deletion_marks(db, current.org_id, pays)
     return {
         "invoices": [{"id": i.id, "invoice_number": i.invoice_number, "total": i.total,
                       "amount_paid": i.amount_paid, "status": i.status} for i in invs],
-        "payments": [{"id": p.id, "kind": p.kind, "method": p.method, "amount": p.amount,
+        "payments": [{"id": p.id, "kind": p.kind, "method": p.method, "amount": p.amount, **marks.get(p.id, {}),
                       "paid_at": p.paid_at.isoformat() if p.paid_at else None} for p in pays],
     }
 

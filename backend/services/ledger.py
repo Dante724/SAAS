@@ -189,23 +189,27 @@ def _open_jobs(org_id: str, client_id: str):
 async def _held_rows(db: AsyncSession, org_id: str, client_id: str, order_id: Optional[str]) -> float:
     """Net of the ledger rows that aren't free credit when paying for ``order_id``: that job's own
     rows (its charges and the money taken for it), the money taken for every other open job of
-    the client (held for that job until it is billed; its credit-spend charge still counts), and
+    the client, less what was given back or already spent as credit when it was deleted once (held for that job until it is billed; its credit-spend charge still counts), and
     a credit note on another open job's invoice up to what that job still owes (it lowers that
     job's bill, so it isn't money to pay a different job with: B3 recheck review). The part of a
     credit note beyond what its job still owes is real credit (a job already paid in full)."""
     from sqlalchemy import or_
 
-    from backend.models import Payment
+    from backend.models import Payment, Refund
     open_jobs = _open_jobs(org_id, client_id)
-    held = Payment.order_id.in_(open_jobs)
+    held, back = Payment.order_id.in_(open_jobs), Refund.order_id.in_(open_jobs)
     if order_id:
-        held = or_(held, Payment.order_id == order_id)
-    conds = (ClientLedgerEntry.ref_type == "payment") & ClientLedgerEntry.ref_id.in_(
-        select(Payment.id).where(held))
+        held, back = or_(held, Payment.order_id == order_id), or_(back, Refund.order_id == order_id)
+    conds = ((ClientLedgerEntry.ref_type == "payment") & ClientLedgerEntry.ref_id.in_(
+        select(Payment.id).where(held))) | (
+        ClientLedgerEntry.ref_type.in_(("refund", "refund_void")) & ClientLedgerEntry.ref_id.in_(
+            select(Refund.id).where(back)))
     if order_id:
         conds = conds | ((ClientLedgerEntry.ref_type == "order") & (ClientLedgerEntry.ref_id == order_id))
     total = float((await db.execute(select(func.coalesce(func.sum(ClientLedgerEntry.amount), 0)).where(
         ClientLedgerEntry.client_id == client_id, conds))).scalar() or 0)
+    total += float((await db.execute(select(func.coalesce(func.sum(Payment.amount), 0)).where(
+        Payment.client_id == client_id, Payment.method == "moved_credit", held))).scalar() or 0)
     return total + await _held_credit_notes(db, org_id, client_id, order_id, open_jobs) \
         + await _owed_as_supplier(db, org_id, client_id)
 

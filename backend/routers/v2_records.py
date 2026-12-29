@@ -700,7 +700,8 @@ async def get_invoice(iid: str, db: AsyncSession = Depends(get_db), p: ApiPrinci
 @router.get("/invoices/{iid}/payments", summary="List an invoice's payments and refunds",
             description="Money recorded against the invoice (`kind`: `payment`, `prepayment` or `refund`), plus "
                         "refunds made on the work orders it bills. Amounts are positive; `kind` says the "
-                        "direction. Oldest first. Not paged. Scope: `invoices:read` (or `read`).",
+                        "direction. A refund with `method` `moved_credit` is an overpayment the customer had "
+                        "already spent as credit when its job was deleted: no money moved. Oldest first. Not paged. Scope: `invoices:read` (or `read`).",
             responses=_ok({"data": [{"id": "5e2a…", "kind": "payment", "method": "card", "amount": 100.0,
                                      "reference": None, "paid_at": "2026-10-26T09:05:12", "invoice_id": "0b7d…",
                                      "order_id": "a83d5f2c-…"}]}, _ONE_ERRORS))

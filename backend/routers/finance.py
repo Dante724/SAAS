@@ -194,6 +194,10 @@ async def _invoice_detail(db, inv) -> dict:
     from backend.models import Client
     from backend.services.invoicing import display_lines, invoice_orders
     out = _ser_invoice(inv)
+    from backend.services.order_money import deletion_marks
+    marks = await deletion_marks(db, inv.org_id, inv.payments)
+    for row in out["payments"]:
+        row.update(marks.get(row["id"], {}))
     out["lines"] = await display_lines(db, inv)
     out["orders"] = [{"id": o.id, "order_number": o.order_number,
                       "complaint": getattr(o, "complaint", None),

@@ -205,7 +205,9 @@ async def test_buying_needs_the_right_to_give_credit_and_hides_the_price(client,
         assert r.status_code == 403, r.text
     assert await _balance(client, tenant, cid) == 0
     assert (await _buy(client, tenant, did, cost_price=90)).status_code == 201
-    assert "90" not in str((await client.get("/api/conversions", headers=clerk)).json()["items"][0]["metadata"])
+    seen = (await client.get("/api/conversions", headers=clerk)).json()["items"][0]["metadata"]
+    assert seen.get("price_paid") is None and (seen.get("history") or {}).get("purchase_price") is None
+    assert (await client.get("/api/conversions", headers=tenant)).json()["items"][0]["metadata"]["price_paid"] == 90
 
 
 async def test_the_write_off_follows_a_smaller_quantity(client, tenant, db):
@@ -597,3 +599,79 @@ async def test_the_purchasing_screen_hides_supplier_debt_with_the_costs(client, 
     path = "/api/inventory/purchasing/cockpit"
     assert (await client.get(path, headers=tenant)).json()["buckets"]["supplier_balances"]
     assert (await client.get(path, headers=clerk)).json()["buckets"]["supplier_balances"] == []
+
+
+async def test_a_deleted_jobs_payments_are_crossed_out(client, tenant, db):
+    till, cid, oid, other = await _spent_overpayment(client, tenant, "dropped")
+
+    async def shown():
+        rows = (await client.get(f"/api/cash/orders/{oid}/invoices", headers=tenant)).json()["payments"]
+        return [(p["kind"], p["amount"], p["cancelled"], p["job_deleted"]) for p in rows]
+    gone = [("prepayment", 100, True, False), ("refund", 50, False, True)]      # no line for the credit already spent
+    assert await shown() == gone
+    mine = (await client.get(f"/api/clients/{cid}/payments", headers=tenant)).json()["items"]
+    assert "moved_credit" not in [p["method"] for p in mine]
+    assert [p["cancelled"] for p in mine if p["order_id"] == other] == [False]
+    await client.patch(f"/api/orders/{oid}/status", headers=tenant, json={"status": "in_repair"})
+    r = await client.post(f"/api/cash/orders/{oid}/pay", headers=tenant, json={"method": "cash", "account_id": till, "amount": 20})
+    assert r.status_code in (200, 201), r.text
+    rows = await shown()
+    assert rows[:2] == gone and rows[2][1:] == (20, False, False)               # paid after the restore: it counts
+
+
+async def test_an_invoice_marks_the_deleted_jobs_payment(client, tenant, db):
+    till = await _till(client, tenant, 500)
+    cid = (await client.post("/api/clients", headers=tenant, json={"name": "Kim"})).json()["id"]
+    oid, _ = await _job_for(client, tenant, cid, 50)
+    iid = await K.invoice(client, tenant, oid, cid)
+    r = await client.post(f"/api/cash/orders/{oid}/pay", headers=tenant, json={"method": "cash", "account_id": till, "amount": 50})
+    assert r.status_code in (200, 201), r.text
+    before = (await client.get(f"/api/finance/invoices/{iid}", headers=tenant)).json()["payments"]
+    assert [p["cancelled"] for p in before] == [False]
+    r = await client.post(f"/api/orders/{oid}/archive", headers=tenant, json={"reason": "tidy", "refund": True})
+    assert r.status_code == 200, r.text
+    after = (await client.get(f"/api/finance/invoices/{iid}", headers=tenant)).json()["payments"]
+    assert sorted((p["kind"], p["cancelled"], p["job_deleted"]) for p in after) == [("payment", True, False), ("refund", False, True)]
+
+
+async def test_credit_stays_usable_when_a_restored_job_is_reopened(client, tenant, db):
+    from backend.services.ledger import available_credit
+    till, cid, oid, other = await _spent_overpayment(client, tenant, "dropped")
+    org = (await client.get("/api/auth/me", headers=tenant)).json()["org_id"]
+    await client.post(f"/api/clients/{cid}/balance", headers=tenant, json={"kind": "advance", "amount": 30, "account_id": till})
+    await client.patch(f"/api/orders/{oid}/status", headers=tenant, json={"status": "in_repair"})
+    db.expire_all()
+    for job in (None, oid, other):
+        assert await available_credit(db, org, cid, job) == 30                  # was 0
+    r = await client.post(f"/api/cash/orders/{other}/pay", headers=tenant, json={"method": "balance", "amount": 31})
+    assert r.status_code == 400, r.text
+    r = await client.post(f"/api/cash/orders/{other}/pay", headers=tenant, json={"method": "balance", "amount": 30})
+    assert r.status_code in (200, 201), r.text
+
+
+async def test_a_part_refunded_deposit_is_held_for_what_is_left(client, tenant, db):
+    from backend.services.ledger import available_credit
+    till = await _till(client, tenant, 500)
+    cid = (await client.post("/api/clients", headers=tenant, json={"name": "Kim"})).json()["id"]
+    org = (await client.get("/api/auth/me", headers=tenant)).json()["org_id"]
+    oid, _ = await _job_for(client, tenant, cid, 200)
+    await client.post(f"/api/cash/orders/{oid}/prepay", headers=tenant, json={"method": "cash", "account_id": till, "amount": 100})
+    assert await available_credit(db, org, cid) == 0
+    r = await client.post("/api/returns/refunds", headers=tenant, json={"order_id": oid, "account_id": till, "amount": 40, "reason": "Less"})
+    assert r.status_code in (200, 201), r.text
+    await client.post(f"/api/clients/{cid}/balance", headers=tenant, json={"kind": "advance", "amount": 30, "account_id": till})
+    db.expire_all()
+    assert await available_credit(db, org, cid) == 30 and await _balance(client, tenant, cid) == -90
+
+
+async def test_a_correction_clears_an_overpaid_supplier(client, tenant, db):
+    cid, sid = await _supplier(client, tenant, db)
+    till = await _till(client, tenant, 100)
+    assert (await client.post(f"/api/suppliers/{sid}/pay", headers=tenant, json={"account_id": till, "amount": 50})).status_code == 200
+    assert await _owed(db, sid) == -50 and await _balance(client, tenant, cid) == 50
+    for amount, owed, bal in ((-50, 0, 0), (50, -50, 50)):                      # and undoing it puts it back
+        r = await client.post(f"/api/clients/{cid}/balance", headers=tenant, json={"kind": "adjustment", "amount": amount})
+        assert r.status_code == 201 and r.json()["balance"] == bal, r.text
+        assert await _owed(db, sid) == owed
+    org = (await client.get("/api/auth/me", headers=tenant)).json()["org_id"]
+    assert await reconcile.find_mismatches(db, org_id=org) == []

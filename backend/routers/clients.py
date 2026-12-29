@@ -1519,7 +1519,8 @@ async def _correct_supplier_contact(db: AsyncSession, current: Employee, c: Clie
     """A manual correction on a contact that is also a supplier. They have one balance (as Orderry), so
     a correction that lowers what the shop owes them (+) comes off the supplier bill first, or it would
     still be there to pay; the opposite one (-) first puts back what corrections took off it, or undoing
-    a mistake would turn that debt into credit to spend. The rest is a plain correction. None when they
+    a mistake would turn that debt into credit to spend. An overpaid supplier (they owe the shop) works
+    the same way round. The rest is a plain correction. None when they
     aren't a supplier; {} when no supplier debt is involved (the double click is already checked).
     Caller commits."""
     from datetime import timedelta
@@ -1552,8 +1553,10 @@ async def _correct_supplier_contact(db: AsyncSession, current: Employee, c: Clie
         E.client_id == c.id, E.entry_type == "adjustment", E.ref_type == "supplier").group_by(E.ref_id))).all())
     left, moves = amount, []
     for s in sups:
-        room = float(s.balance or 0) if amount > 0 else float(settled.get(s.id) or 0)
-        part = q2(min(abs(left), max(0.0, room)))
+        # what is open on the supplier this correction closes, then what an earlier one closed the other way
+        way = 1 if amount > 0 else -1
+        room = max(0.0, way * float(s.balance or 0)) + max(0.0, -way * float(settled.get(s.id) or 0))
+        part = q2(min(abs(left), room))
         if part > 0:
             part = part if amount > 0 else -part
             moves.append((s, part))
@@ -1664,13 +1667,16 @@ async def client_payments(
     if not c:
         raise HTTPException(404, "Contact not found")
     rows = (await db.execute(select(Payment).where(Payment.client_id == client_id,
-                                                  Payment.org_id == current.org_id)
+                                                  Payment.org_id == current.org_id,
+                                                  func.coalesce(Payment.method, "") != "moved_credit")   # no money moved
             .order_by(Payment.paid_at.desc()).limit(200))).scalars().all()
     from backend.services.batching import names_by_id
     onum = await names_by_id(db, Order.id, Order.order_number, [p.order_id for p in rows],
                              org_col=Order.org_id, org_id=current.org_id)
+    from backend.services.order_money import deletion_marks
+    marks = await deletion_marks(db, current.org_id, rows)
     return {"items": [{
-        "id": p.id, "kind": p.kind, "method": p.method, "amount": float(p.amount or 0),
+        "id": p.id, "kind": p.kind, "method": p.method, "amount": float(p.amount or 0), **marks.get(p.id, {}),
         "order_id": p.order_id, "order_number": onum.get(p.order_id),
         "reference": p.reference, "paid_at": p.paid_at.isoformat() if p.paid_at else None,
     } for p in rows]}

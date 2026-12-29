@@ -10,7 +10,8 @@ import { fmtDay } from "../../lib/serverTime";
 
 /* Shared bits for the billing drawers (invoice view, record payment, credit notes). */
 
-export type Payment = { id?: string; method: string; kind?: string; amount: number; reference?: string | null; paid_at?: string };
+export type Payment = { id?: string; method: string; kind?: string; amount: number; reference?: string | null; paid_at?: string;
+  cancelled?: boolean; job_deleted?: boolean };   // taken before its job was deleted; the refund that gave it back
 export type CreditNoteRef = { id: string; number?: string | null; status: string; total: number; issued_at?: string | null };
 export type InvoiceLine = { description?: string; qty?: number; unit_price?: number; total?: number; item?: string | null };
 export type InvoiceDetail = {

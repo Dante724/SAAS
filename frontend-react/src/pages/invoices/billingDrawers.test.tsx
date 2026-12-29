@@ -198,6 +198,18 @@ describe("InvoiceDrawer", () => {
     expect(statement.querySelector('[data-row="credit"]')!.textContent).toMatch(/−\s*\$?10\b/);
   });
 
+  it("crosses out a deleted job's payment and leaves out credit that moved no money", async () => {
+    routes["GET /api/finance/invoices/i1"] = () => inv({ amount_paid: 0, balance_due: 100, payments: [
+      { id: "p1", kind: "payment", method: "cash", amount: 40, paid_at: "2026-10-02T10:00:00", cancelled: true },
+      { id: "p2", kind: "refund", method: "cash", amount: 30, paid_at: "2026-10-03T10:00:00", job_deleted: true },
+      { id: "p3", kind: "refund", method: "moved_credit", amount: 10, paid_at: "2026-10-03T10:00:00" }] });
+    render(<InvoiceDrawer id="i1" onClose={() => {}} onChanged={() => {}} />);
+    const statement = await screen.findByRole("list", { name: "Statement" });
+    const rows = [...statement.querySelectorAll('[data-row="payment"]')];
+    expect(rows.map((r) => !!r.querySelector(".line-through"))).toEqual([true, false]);
+    expect(statement.textContent).not.toMatch(/moved credit/i);
+  });
+
   it("keeps Balance due in ink until the due date has passed, then shows it red with the days late", async () => {
     const soon = new Date(Date.now() + 5 * 86400000).toISOString();
     routes["GET /api/finance/invoices/i1"] = () => inv({ due_at: soon });

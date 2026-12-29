@@ -18,6 +18,9 @@
 - The supplier list and the purchasing screen hide what the shop owes suppliers from staff who can't see purchase
   prices, and conversions hide what it paid for an item. A contact's own balance follows the client info right.
 - Archiving a job says its parts go back in stock.
+- **A deleted job's payments are crossed out**, also after it is restored, and the refund says "job deleted".
+- Money already given back on a job that is open again no longer locks the customer's other credit.
+- A balance correction also clears what an overpaid supplier owes the shop.
 
 ## bl144s1 — Subscription billing: one global price list, plans enforced (launch audit C13)
 

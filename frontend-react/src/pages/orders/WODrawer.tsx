@@ -2310,8 +2310,8 @@ export function InvoicesTab({ orderId, total, writtenOff = 0, nothingDone = fals
           <div className="p-3 space-y-2">
             {data.payments.map((p) => (
               <div key={p.id} className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
-                <div className="flex items-center gap-2.5"><M n={p.kind === "refund" ? "undo" : p.method === "cash" ? "payments" : "contactless"} c={`text-sm ${p.kind === "refund" ? "text-rose-600" : "text-emerald-600"}`} /><div><p className="font-semibold text-ink-primary">{payLabel(p.kind, p.method)}</p></div></div>
-                <span className={`tabular-nums font-semibold ${p.kind === "refund" ? "text-rose-600" : "text-ink-primary"}`}>{p.kind === "refund" ? "−" : ""}{money(p.amount)}</span>
+                <div className="flex items-center gap-2.5"><M n={p.kind === "refund" ? "undo" : p.method === "cash" ? "payments" : "contactless"} c={`text-sm ${p.kind === "refund" ? "text-rose-600" : "text-emerald-600"}`} /><div><p className={`font-semibold ${p.cancelled ? "text-ink-tertiary" : "text-ink-primary"}`}>{p.cancelled ? <s>{payLabel(p.kind, p.method)}</s> : payLabel(p.kind, p.method)}{p.job_deleted ? ", job deleted" : ""}{p.cancelled && <span className="sr-only"> (no longer counts, job deleted)</span>}</p></div></div>
+                <span className={`tabular-nums font-semibold ${p.kind === "refund" ? "text-rose-600" : p.cancelled ? "text-ink-tertiary line-through" : "text-ink-primary"}`}>{p.kind === "refund" ? "−" : ""}{money(p.amount)}</span>
               </div>
             ))}
           </div>
