@@ -17,6 +17,10 @@ async def _setup(client, rate=1.2):
         assert r.status_code in (200, 201), r.text
     till = await C.account(client, H, "Till")
     fx = await C.account(client, H, "Euro box", currency_code=sec)
+    # H-21: a transfer can't overdraw the source, so fund the Euro box these tests transfer out of
+    # (the rate logic under test is unaffected; the destination till is left at 0 on purpose).
+    await client.post("/api/cash/transactions",
+                      json={"account_id": fx, "txn_type": "income", "amount": 100000}, headers=H)
     return H, org, loc, till, fx, sec
 
 
@@ -73,6 +77,8 @@ async def test_an_override_within_two_percent_is_allowed_and_logged(client, db):
 async def test_same_currency_unchanged_and_a_missing_rate_says_where_to_set_it(client, db):
     H, org, loc, till, fx, sec = await _setup(client, rate=None)
     safe = await C.account(client, H, "Safe")
+    await client.post("/api/cash/transactions",
+                      json={"account_id": till, "txn_type": "income", "amount": 100}, headers=H)  # H-21: fund source
     r = await client.post("/api/cash/transfer", json=_t(till, safe, 5, rate=99), headers=H)
     assert r.status_code == 201 and r.json()["credited"] == 5, r.text
     r = await client.post("/api/cash/transfer", json=_t(fx, till, 10), headers=H)

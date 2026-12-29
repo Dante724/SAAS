@@ -338,13 +338,13 @@ async def _cash_tender_only(db: AsyncSession, org_id: str, account_id: str) -> N
         raise HTTPException(400, f"Cash received can only be entered on a cash payment, not on “{acc.name}”.")
 
 
-async def _check_payments(db, current, payments: list, due: float) -> tuple[list, float]:
+async def _check_payments(db, current, payments: list, due: float, location_id: str | None = None) -> tuple[list, float]:
     """Split payment, checked before anything is written: each part's cashbox is this shop's, one
-    this role may use and held in the shop's currency; cash handed over only on a cash part (its
-    change comes from that part alone); and the parts add up to exactly what is due.
-    Returns [(account, amount)] and the change to give."""
+    this role may use, in this branch (or company-wide) and held in the shop's currency; cash
+    handed over only on a cash part (its change comes from that part alone); and the parts add up
+    to exactly what is due. Returns [(account, amount)] and the change to give."""
     from backend.models import Account
-    from backend.routers.cash import _org_base_code
+    from backend.routers.cash import _org_base_code, assert_account_in_location
     from backend.services import refunds, scoping
     base = (await _org_base_code(db, current.org_id)).upper()
     parts, change = [], 0.0
@@ -360,6 +360,7 @@ async def _check_payments(db, current, payments: list, due: float) -> tuple[list
         if acc is None:
             raise HTTPException(404, "Cashbox not found")
         scoping.assert_account_allowed(db, acc.id)
+        assert_account_in_location(acc, location_id)      # H-56: this branch's (or a shared) cashbox
         if acc.currency_code and acc.currency_code.upper() != base:
             raise HTTPException(422, f"“{acc.name}” holds {acc.currency_code}, but this sale is in {base}. "
                                      f"Take the payment into a {base} account.")
@@ -733,7 +734,7 @@ async def _create_sale(data: SaleIn, db: AsyncSession, current: Employee):
     if data.payments:
         if data.account_id or data.cash_tendered is not None:
             raise HTTPException(422, "Send one account or a list of payments, not both.")
-        parts, split_change = await _check_payments(db, current, data.payments, pre["due"])
+        parts, split_change = await _check_payments(db, current, data.payments, pre["due"], loc_id)
     if data.account_id and data.cash_tendered is not None:
         await _cash_tender_only(db, current.org_id, data.account_id)
     if data.account_id and data.cash_tendered is not None and data.cash_tendered + 0.005 < pre["due"]:
@@ -873,12 +874,15 @@ async def _create_sale(data: SaleIn, db: AsyncSession, current: Employee):
         await _post_payments(db, current, sale, parts)
     elif data.account_id and priced["due"] > 0:
         from backend.models import Account
-        from backend.routers.cash import post_processing_fee, post_transaction
+        from backend.routers.cash import assert_account_in_location, post_processing_fee, post_transaction
+        pay_acc = (await db.execute(select(Account).where(
+            Account.id == data.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
+        if pay_acc is None:
+            raise HTTPException(404, "Cashbox not found")
+        assert_account_in_location(pay_acc, sale.location_id)   # H-56: this branch's (or a shared) cashbox
         await post_transaction(db, current.org_id, data.account_id, "income", priced["due"],
                                comment=f"Sale {sale.sale_number}", ref_type="sale",
                                ref_id=sale.id, employee_id=current.id)
-        pay_acc = (await db.execute(select(Account).where(
-            Account.id == data.account_id, Account.org_id == current.org_id))).scalar_one()
         await post_processing_fee(db, current.org_id, pay_acc, priced["due"], ref_type="sale",
                                   ref_id=sale.id, number=sale.sale_number, actor_id=current.id)
     sale.paid = bool(data.account_id) or bool(parts) or priced["due"] <= 0
@@ -1038,7 +1042,7 @@ async def _pay_sale(sale_id: str, data: SalePayIn, db: AsyncSession, current: Em
         if data.account_id or data.cash_tendered is not None:
             raise HTTPException(422, "Send one account or a list of payments, not both.")
         due = await sale_amount_due(db, sale)
-        parts, change = await _check_payments(db, current, data.payments, due)
+        parts, change = await _check_payments(db, current, data.payments, due, sale.location_id)
         await _post_payments(db, current, sale, parts)
         sale.paid = True
         from backend.routers.feed import log_system_event
@@ -1052,6 +1056,8 @@ async def _pay_sale(sale_id: str, data: SalePayIn, db: AsyncSession, current: Em
         Account.id == data.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
     if not acc:
         raise HTTPException(404, "Cashbox not found")
+    from backend.routers.cash import assert_account_in_location
+    assert_account_in_location(acc, sale.location_id)      # H-56: this branch's (or a shared) cashbox
     if data.cash_tendered is not None:
         await _cash_tender_only(db, current.org_id, acc.id)
     due = await sale_amount_due(db, sale)
