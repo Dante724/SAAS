@@ -145,7 +145,7 @@ export function useCompanySections({ co, setCo, saved, onSave }: CompanyProps) {
         <div role="radiogroup" aria-label={label} className="ml-auto inline-flex rounded-lg bg-slate-100 p-0.5 flex-shrink-0">
           {([["private", "Private", "lock"], ["public", "Shown to customer", "visibility"]] as const).map(([val, text, icon]) => (
             <button key={val} type="button" role="radio" aria-checked={v === val} onClick={() => set(k, val)}
-              className={`px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1 transition-colors ${v === val ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>
+              className={`hit44 px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1 transition-colors ${v === val ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>
               <M n={icon} c="text-sm" />{text}
             </button>
           ))}

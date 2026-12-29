@@ -61,12 +61,12 @@ export default function AssetsHub() {
       <div className="flex-1 overflow-y-auto p-6 space-y-4">
         <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm p-3.5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <button aria-label={`New ${term.asset.toLowerCase()}`} onClick={() => setCreating(true)} className="px-4 py-2 rounded-xl bg-primary text-white text-xs font-semibold shadow-clay-sm hover:brightness-110 flex items-center gap-1.5 transition-all"><M n="add" c="text-sm font-semibold" />{term.asset}</button>
-            {can("can_view_asset_info") && <button onClick={() => setImporting(true)} className="px-4 py-2 rounded-xl bg-white border border-slate-200 text-ink-secondary text-xs font-semibold hover:bg-slate-50 flex items-center gap-1.5"><M n="upload" c="text-sm" />Import</button>}
+            <button aria-label={`New ${term.asset.toLowerCase()}`} onClick={() => setCreating(true)} className="hit44 px-4 min-h-9 py-1 rounded-xl bg-primary text-white text-xs font-semibold shadow-clay-sm hover:brightness-110 flex items-center gap-1.5 transition-all"><M n="add" c="text-sm font-semibold" />{term.asset}</button>
+            {can("can_view_asset_info") && <button onClick={() => setImporting(true)} className="hit44 px-4 min-h-9 py-1 rounded-xl bg-white border border-slate-200 text-ink-secondary text-xs font-semibold hover:bg-slate-50 flex items-center gap-1.5"><M n="upload" c="text-sm" />Import</button>}
           </div>
           <div className="flex flex-wrap items-center gap-3">
             <AssetStateTabs value={state} onChange={setState} counts={sp_.extra?.counts} />
-            <div className="relative w-full sm:w-72"><M n="search" c="absolute left-2.5 top-2 text-ink-tertiary text-sm" /><input value={q} onChange={(e) => setQ(e.target.value)} aria-label={`Search ${term.assets.toLowerCase()}`} className="glass-input w-full pl-8 pr-3 py-1.5 text-xs rounded-lg font-medium" placeholder="Name, serial, VIN, IMEI or owner…" /></div>
+            <div className="relative w-full sm:w-72"><M n="search" c="absolute left-2.5 top-2 text-ink-tertiary text-sm" /><input value={q} onChange={(e) => setQ(e.target.value)} aria-label={`Search ${term.assets.toLowerCase()}`} className="glass-input h-9 w-full pl-8 pr-3 text-xs rounded-xl font-medium" placeholder="Name, serial, VIN, IMEI or owner…" /></div>
           </div>
         </div>
         {(undoId || dups.length > 0) && (

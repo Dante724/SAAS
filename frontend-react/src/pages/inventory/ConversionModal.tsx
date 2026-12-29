@@ -53,7 +53,7 @@ export default function ConversionModal({ onClose, onDone }: { onClose: () => vo
       onDone();
     } catch (e: any) { setErr(e.message || "Could not convert"); setBusy(false); }
   }
-  const fld = "w-full glass-input rounded-xl px-3 py-2 text-xs";
+  const fld = "w-full glass-input h-9 rounded-xl px-3 text-xs";
   const lbl = "block text-xs font-semibold text-ink-tertiary mb-1";
   return (
     <Drawer title="Convert asset → product" label="Convert asset → product" onClose={onClose}
@@ -80,7 +80,7 @@ export default function ConversionModal({ onClose, onDone }: { onClose: () => vo
             </TeklySelect></div>}
           <div><label htmlFor="conv-loc" className={lbl}>Location</label><TeklySelect id="conv-loc" value={locId} onChange={(e) => setLocId(e.target.value)} className={fld}>{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>
           {bought && <p className="text-xs text-ink-tertiary">It goes into stock and stops being listed as the customer's. Its past jobs stay with them.</p>}
-          <div><label htmlFor="conv-note" className={lbl}>Note</label><textarea id="conv-note" value={note} onChange={(e) => setNote(e.target.value)} rows={2} className={fld} /></div>
+          <div><label htmlFor="conv-note" className={lbl}>Note</label><textarea id="conv-note" value={note} onChange={(e) => setNote(e.target.value)} rows={2} className={`${fld} !h-auto py-2`} /></div>
     </Drawer>
   );
 }

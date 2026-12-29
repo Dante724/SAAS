@@ -100,14 +100,14 @@ export default function ScanStockPanel({ onClose, onPosted }: { onClose: () => v
         <div className="space-y-3">
           <div className="grid grid-cols-2 gap-2">
             <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Location</label>
-              <TeklySelect value={loc} onChange={(e) => setLoc(e.target.value)} className="glass-input rounded-xl px-3 py-2 text-xs w-full">{locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>
+              <TeklySelect value={loc} onChange={(e) => setLoc(e.target.value)} className="glass-input h-9 rounded-xl px-3 text-xs w-full">{locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>
             <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Action</label>
-              <TeklySelect value={mode} onChange={(e) => { setMode(e.target.value as any); setCost(""); setSerial(""); setCode(""); refusedRef.current = ""; costCodeRef.current = ""; serialCodeRef.current = ""; }} className="glass-input rounded-xl px-3 py-2 text-xs w-full">
+              <TeklySelect value={mode} onChange={(e) => { setMode(e.target.value as any); setCost(""); setSerial(""); setCode(""); refusedRef.current = ""; costCodeRef.current = ""; serialCodeRef.current = ""; }} className="glass-input h-9 rounded-xl px-3 text-xs w-full">
                 <option value="receive">Receive</option><option value="writeoff">Write off</option><option value="adjust">Count / adjust</option></TeklySelect></div>
           </div>
           <div className="flex items-end gap-2">
             <div className="w-20"><label className="block text-xs font-semibold text-ink-tertiary mb-1">Qty</label>
-              <input type="number" min={1} value={qty} onChange={(e) => setQty(Math.max(1, Number(e.target.value) || 1))} className="glass-input rounded-xl px-3 py-2 text-xs w-full font-mono" /></div>
+              <input type="number" min={1} value={qty} onChange={(e) => setQty(Math.max(1, Number(e.target.value) || 1))} className="glass-input h-9 rounded-xl px-3 text-xs w-full font-mono" /></div>
             <div className="flex-1"><label className="block text-xs font-semibold text-ink-tertiary mb-1">Scan / type code</label>
               <input ref={ref} value={code}
                 onChange={(e) => setCode(e.target.value)}
@@ -123,7 +123,7 @@ export default function ScanStockPanel({ onClose, onPosted }: { onClose: () => v
                 // onFocus covers tabbing in.
                 onFocus={() => { if (refusedRef.current) ref.current?.select(); }}
                 onMouseDown={(e) => { if (refusedRef.current) { e.preventDefault(); ref.current?.focus(); ref.current?.select(); } }}
-                placeholder="SKU / barcode" className="glass-input rounded-xl px-3 py-2 text-xs w-full font-mono" /></div>
+                placeholder="SKU / barcode" className="glass-input h-9 rounded-xl px-3 text-xs w-full font-mono" /></div>
             <ScanButton title="Scan with camera" onScan={(c) => { setCode(c); post(c); }} />
           </div>
           {canCost && mode !== "writeoff" && (
@@ -133,11 +133,11 @@ export default function ScanStockPanel({ onClose, onPosted }: { onClose: () => v
                 // refusal the person can type a cost and press Enter without going back to the code box.
                 onChange={(e) => { setCost(e.target.value === "" ? "" : Math.max(0, Number(e.target.value) || 0)); costCodeRef.current = code; }}
                 onKeyDown={(e) => { if (e.key === "Enter") post(); }}
-                placeholder="avg" title="Blank uses the product's average cost; 0 = free stock. Needed only for an item with no saved cost yet." className="glass-input rounded-xl px-3 py-2 text-xs w-full font-mono" /></div>
+                placeholder="avg" title="Blank uses the product's average cost; 0 = free stock. Needed only for an item with no saved cost yet." className="glass-input h-9 rounded-xl px-3 text-xs w-full font-mono" /></div>
           )}
           {mode !== "writeoff" && (
             <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">IMEI / serial (serial-tracked items)</label>
-              <input value={serial} onChange={(e) => { setSerial(e.target.value); serialCodeRef.current = code; }} placeholder="Fill in before scanning a phone's barcode" className="glass-input rounded-lg px-3 py-2 text-sm w-full font-mono" /></div>
+              <input value={serial} onChange={(e) => { setSerial(e.target.value); serialCodeRef.current = code; }} placeholder="Fill in before scanning a phone's barcode" className="glass-input h-9 rounded-xl px-3 text-sm w-full font-mono" /></div>
           )}
           <div className="text-xs text-ink-tertiary">{verb} {qty} to the selected location per scan. Enter posts each one. To write off a phone, scan its IMEI.</div>
           {log.length > 0 && (

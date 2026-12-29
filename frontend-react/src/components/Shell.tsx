@@ -377,10 +377,10 @@ export default function Shell({ title, children }: { title: string; children: Re
               <div className="hidden min-[900px]:block"><LocationSwitcher /></div>
               {hasFeature(me, "labels") && <ScanBox />}
               {(me?.clock_attendance_enabled || me?.clock_wo_enabled) && hasFeature(me, "time_clock") && <TimeClockChip me={me} />}
-              <a href={support.href} {...supportLinkProps} aria-label={t("Help & support")} title={t("Help & support")} className="hidden sm:flex w-8 h-8 rounded-full border border-slate-200 bg-white items-center justify-center text-ink-secondary hover:text-ink-primary shadow-xs"><M n="help" c="text-sm" /></a>
-              <button onClick={() => setNotifOpen((o) => !o)} aria-label="Notifications" className="w-8 h-8 rounded-full border border-slate-200 bg-white flex items-center justify-center text-ink-secondary hover:text-ink-primary shadow-xs relative"><M n="notifications" c="text-sm" />{unread > 0 && <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-primary text-white text-xs font-semibold flex items-center justify-center border-2 border-white">{unread > 9 ? "9+" : unread}</span>}</button>
+              <a href={support.href} {...supportLinkProps} aria-label={t("Help & support")} title={t("Help & support")} className="hit44 hidden sm:flex w-8 h-8 rounded-full border border-slate-200 bg-white items-center justify-center text-ink-secondary hover:text-ink-primary shadow-xs"><M n="help" c="text-sm" /></a>
+              <button onClick={() => setNotifOpen((o) => !o)} aria-label="Notifications" className="hit44 w-8 h-8 rounded-full border border-slate-200 bg-white flex items-center justify-center text-ink-secondary hover:text-ink-primary shadow-xs relative"><M n="notifications" c="text-sm" />{unread > 0 && <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-primary text-white text-xs font-semibold flex items-center justify-center border-2 border-white">{unread > 9 ? "9+" : unread}</span>}</button>
               <div className="relative">
-                <button onClick={() => setAvatarOpen((o) => !o)} aria-label={t("Account menu")} className="w-8 h-8 rounded-full bg-primary text-white font-semibold text-xs flex items-center justify-center shadow-xs hover:brightness-110 relative">{myPhoto ? <img src={myPhoto} alt="" className="w-8 h-8 rounded-full object-cover" /> : initials}{me?.mfa_required && !me?.mfa_enabled && <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-amber-400 border-2 border-white" />}</button>
+                <button onClick={() => setAvatarOpen((o) => !o)} aria-label={t("Account menu")} className="hit44 w-8 h-8 rounded-full bg-primary text-white font-semibold text-xs flex items-center justify-center shadow-xs hover:brightness-110 relative">{myPhoto ? <img src={myPhoto} alt="" className="w-8 h-8 rounded-full object-cover" /> : initials}{me?.mfa_required && !me?.mfa_enabled && <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-amber-400 border-2 border-white" />}</button>
                 {avatarOpen && (
                   <>
                     <div className="fixed inset-0 z-40" aria-hidden="true" onClick={() => setAvatarOpen(false)} />
@@ -489,7 +489,7 @@ function SecurityModal({ me, onClose, onChanged, forced = false }: { me: any; on
     try { await api.post("/mfa/disable", { password: pw }); setEnabled(false); setStep("idle"); setPw(""); onChanged(); }
     catch (e: any) { setErr(e.message || "Could not disable"); } finally { setBusy(false); }
   }
-  const inp = "glass-input w-full px-3 py-2 rounded-lg text-sm font-semibold text-ink-primary";
+  const inp = "glass-input h-9 w-full px-3 rounded-xl text-sm font-semibold text-ink-primary";
   return (
     <div className="fixed inset-0 z-[80] flex items-center justify-center p-4">
       <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={forced ? undefined : onClose} />
@@ -512,7 +512,7 @@ function SecurityModal({ me, onClose, onChanged, forced = false }: { me: any; on
                 : <div className="space-y-2">
                     <label className="block text-xs font-semibold text-ink-tertiary">Disable (confirm password)</label>
                     <input type="password" value={pw} onChange={(e) => setPw(e.target.value)} placeholder="Account password" className={inp} />
-                    <button onClick={disable} disabled={busy || !pw} className="px-3 py-2 rounded-lg bg-rose-600 text-white text-xs font-semibold disabled:opacity-50">Turn off 2FA</button>
+                    <button onClick={disable} disabled={busy || !pw} className="hit44 px-3 min-h-9 py-1 rounded-xl bg-rose-600 text-white text-xs font-semibold disabled:opacity-50">Turn off 2FA</button>
                   </div>}
             </>
           )}
@@ -521,7 +521,7 @@ function SecurityModal({ me, onClose, onChanged, forced = false }: { me: any; on
             <>
               {forced && <div className="rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs px-3 py-2">Your organization requires two-factor authentication. Set it up to continue.</div>}
               <p className="text-ink-secondary text-xs">Protect your account with an authenticator app (Google Authenticator, Authy, 1Password…). You'll enter a 6-digit code at sign-in.</p>
-              <button onClick={startEnroll} disabled={busy} className="px-4 py-2 rounded-lg bg-primary text-white text-xs font-semibold shadow-clay-sm disabled:opacity-50">{busy ? "…" : "Enable two-factor"}</button>
+              <button onClick={startEnroll} disabled={busy} className="hit44 px-4 min-h-9 py-1 rounded-xl bg-primary text-white text-xs font-semibold shadow-clay-sm disabled:opacity-50">{busy ? "…" : "Enable two-factor"}</button>
             </>
           )}
 
@@ -534,7 +534,7 @@ function SecurityModal({ me, onClose, onChanged, forced = false }: { me: any; on
               </div>
               <p className="text-ink-secondary text-xs">2. Enter the 6-digit code it shows:</p>
               <input value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} inputMode="numeric" placeholder="123456" className={`${inp} font-mono  text-center`} />
-              <button onClick={activate} disabled={busy || code.length < 6} className="w-full px-4 py-2 rounded-lg bg-primary text-white text-xs font-semibold shadow-clay-sm disabled:opacity-50">{busy ? "Verifying…" : "Verify & turn on"}</button>
+              <button onClick={activate} disabled={busy || code.length < 6} className="hit44 w-full px-4 min-h-9 py-1 rounded-xl bg-primary text-white text-xs font-semibold shadow-clay-sm disabled:opacity-50">{busy ? "Verifying…" : "Verify & turn on"}</button>
             </>
           )}
 
@@ -549,7 +549,7 @@ function SecurityModal({ me, onClose, onChanged, forced = false }: { me: any; on
                   </div>
                 </div>
               )}
-              <button onClick={onClose} className="w-full px-4 py-2 rounded-lg bg-primary text-white hover:bg-primary-container text-xs font-semibold">Done</button>
+              <button onClick={onClose} className="hit44 w-full px-4 min-h-9 py-1 rounded-xl bg-primary text-white hover:bg-primary-container text-xs font-semibold">Done</button>
             </>
           )}
           {!forced && (
@@ -740,13 +740,13 @@ function ScanBox() {
   return (
     <div className="relative">
       <button onClick={() => setOpen((o) => !o)} title="Scan (barcode / IMEI / order)" aria-label="Scan"
-        className="w-8 h-8 rounded-full border border-slate-200 bg-white flex items-center justify-center text-ink-secondary hover:text-ink-primary shadow-xs"><M n="qr_code_scanner" c="text-sm" /></button>
+        className="hit44 w-8 h-8 rounded-full border border-slate-200 bg-white flex items-center justify-center text-ink-secondary hover:text-ink-primary shadow-xs"><M n="qr_code_scanner" c="text-sm" /></button>
       {open && (
         <div className="absolute right-0 mt-2 w-64 bg-raised rounded-xl border border-slate-200/80 shadow-clay-card z-50 p-2.5">
           <div className="text-xs font-semibold text-ink-tertiary mb-1.5">Scan or type a code</div>
           <input ref={ref} value={val} onChange={(e) => { setVal(e.target.value); setMsg(null); }}
             onKeyDown={(e) => { if (e.key === "Enter") submit(); if (e.key === "Escape") setOpen(false); }}
-            placeholder="WO-00042, IMEI, SKU…" className="glass-input rounded-lg px-3 py-2 text-sm w-full font-mono" />
+            placeholder="WO-00042, IMEI, SKU…" className="glass-input h-9 rounded-xl px-3 text-sm w-full font-mono" />
           {msg && <div className="text-xs text-rose-600 mt-1.5">{msg}</div>}
           <div className="text-xs text-ink-tertiary mt-1.5">Jumps to the work order, product, item or bin.</div>
         </div>
@@ -792,7 +792,7 @@ function TimeClockChip({ me }: { me: any }) {
   return (
     <div className="relative">
       <button onClick={() => setOpen((o) => !o)} title={jobName ? `Timing: ${allNames}` : t("Time clock")} aria-label={on ? (jobName ? `Timing: ${allNames}` : t("Time clock")) : t("Clock in")}
-        className={`flex items-center gap-1.5 h-8 px-2.5 rounded-lg border text-xs font-semibold shadow-xs max-w-[220px] ${on ? "bg-emerald-50 border-emerald-200 text-emerald-700" : "bg-white border-slate-200 text-ink-secondary hover:text-ink-primary"}`}>
+        className={`hit44 flex items-center gap-1.5 h-8 px-2.5 rounded-lg border text-xs font-semibold shadow-xs max-w-[220px] ${on ? "bg-emerald-50 border-emerald-200 text-emerald-700" : "bg-white border-slate-200 text-ink-secondary hover:text-ink-primary"}`}>
         {on
           ? <>
               <span className="w-1.5 h-1.5 rounded-full shrink-0 bg-emerald-500" />
@@ -840,10 +840,10 @@ function TimeClockChip({ me }: { me: any }) {
                 {onShift ? (
                   <div className="flex items-center justify-between">
                     <span className="text-sm font-semibold text-emerald-700 tabular-nums">{fmtHMS(shiftSec)}</span>
-                    <button onClick={clockOut} disabled={busy} className="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-xs font-semibold disabled:opacity-60">Clock out</button>
+                    <button onClick={clockOut} disabled={busy} className="hit44 px-2.5 min-h-8 py-1 rounded-xl bg-rose-600 text-white text-xs font-semibold disabled:opacity-60">Clock out</button>
                   </div>
                 ) : (
-                  <button onClick={clockIn} disabled={busy} className="w-full px-2.5 py-1.5 rounded-lg bg-primary text-white text-xs font-semibold disabled:opacity-60">Clock in</button>
+                  <button onClick={clockIn} disabled={busy} className="hit44 w-full px-2.5 min-h-8 py-1 rounded-xl bg-primary text-white text-xs font-semibold disabled:opacity-60">Clock in</button>
                 )}
               </div>
             )}

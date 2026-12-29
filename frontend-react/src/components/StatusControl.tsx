@@ -159,7 +159,7 @@ export default function StatusControl({
         type="button" data-status-anchor={anchorId} aria-haspopup="menu" aria-expanded={open}
         disabled={pillLocked} title={pillLocked ? closedLock : undefined}
         onClick={() => (open ? close() : setOpen(true))}
-        className={`inline-flex items-center gap-1.5 text-xs font-semibold py-1 pl-2.5 pr-2 rounded-full border shadow-2xs focus:outline-none ${pillLocked ? "opacity-60 cursor-not-allowed" : "cursor-pointer"}`}
+        className={`hit44 inline-flex items-center gap-1.5 text-xs font-semibold h-8 pl-2.5 pr-2 rounded-full border shadow-2xs focus:outline-none ${pillLocked ? "opacity-60 cursor-not-allowed" : "cursor-pointer"}`}
         style={{ background: tintBg(cur?.color), borderColor: tintBorder(cur?.color), color: hueText(cur?.color || DEFAULT_COLOR) }}
       >
         <span className="w-1.5 h-1.5 rounded-full" style={{ background: cur?.color || DEFAULT_COLOR }} />
@@ -178,7 +178,7 @@ export default function StatusControl({
           <div className="relative mb-1.5">
             <M n="search" c="absolute left-2 top-1.5 text-sm text-ink-tertiary" />
             <input value={q} aria-label="Filter statuses" onChange={(e) => setQ(e.target.value)} placeholder="Filter statuses"
-              className="w-full text-xs pl-7 pr-2 py-1.5 rounded-lg border border-slate-200 focus:outline-none focus:border-primary/50" />
+              className="w-full text-xs pl-7 pr-2 h-9 rounded-xl border border-slate-200 focus:outline-none focus:border-primary/50" />
           </div>
           <div className="max-h-72 overflow-y-auto space-y-0.5">
             {showNext && nextRec && <Row s={nextRec} recommended />}

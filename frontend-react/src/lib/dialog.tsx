@@ -82,7 +82,7 @@ export function promptDialog(message: string, opts: PromptOpts = {}): Promise<st
             autoComplete={opts.type === "password" ? "current-password" : undefined}
             onChange={(e) => { val = e.target.value; }}
             onKeyDown={(e) => { if (e.key === "Enter") done(val); if (e.key === "Escape") done(null); }}
-            className="glass-input w-full rounded-xl h-9 px-3 text-sm" />
+            className="glass-input h-9 w-full rounded-xl px-3 text-sm" />
         </Dialog>
       );
     });
@@ -128,7 +128,7 @@ export function selectDialog(message: string, options: string[], opts: SelectOpt
               <label className="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 text-sm text-ink-primary">
                 <input type="radio" name="sel-dialog" className="accent-primary" onChange={() => { val = "__other__"; }} />
                 <input placeholder="Other…" onFocus={(e) => { val = "__other__"; (e.currentTarget.previousSibling as HTMLInputElement).checked = true; }}
-                  onChange={(e) => { other = e.target.value; }} className="glass-input flex-1 rounded-lg px-2 py-1 text-sm" />
+                  onChange={(e) => { other = e.target.value; }} className="glass-input h-9 flex-1 rounded-xl px-2 text-sm" />
               </label>
             )}
           </div>

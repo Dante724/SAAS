@@ -219,7 +219,7 @@ export function SellPlanDialog({ clientId, deviceId, devices, orderId, presetPla
             <div className="mt-4 grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 text-xs font-semibold">
               {(["monthly", "yearly"] as const).map((b) => (
                 <button key={b} type="button" onClick={() => setBilling(b)} aria-pressed={billing === b}
-                  className={`h-9 rounded-lg transition ${billing === b ? "bg-white shadow-sm text-ink-primary" : "text-ink-tertiary"}`}>
+                  className={`hit44 h-9 rounded-lg transition ${billing === b ? "bg-white shadow-sm text-ink-primary" : "text-ink-tertiary"}`}>
                   {b === "monthly" ? `${money(plan.price_monthly!)} a month`
                     : `${money(plan.price_yearly!)} a year${plan.price_monthly! * 12 > plan.price_yearly! ? ` · save ${money(plan.price_monthly! * 12 - plan.price_yearly!)}` : ""}`}
                 </button>
@@ -229,7 +229,7 @@ export function SellPlanDialog({ clientId, deviceId, devices, orderId, presetPla
           {!deviceId && (
             <div className="mt-4">
               <label htmlFor="sell-asset" className="block text-xs font-semibold text-ink-tertiary mb-1">Covers</label>
-              <TeklySelect id="sell-asset" value={device} onChange={(e) => setDevice(e.target.value)} className="glass-input w-full h-10 rounded-xl px-3 text-sm">
+              <TeklySelect id="sell-asset" value={device} onChange={(e) => setDevice(e.target.value)} className="glass-input h-9 w-full rounded-xl px-3 text-sm">
                 <option value="">Choose the boat, vehicle or device…</option>
                 {assets.map((d) => <option key={d.id} value={d.id}>{[d.brand, d.model].filter(Boolean).join(" ") || "Asset"}</option>)}
               </TeklySelect>

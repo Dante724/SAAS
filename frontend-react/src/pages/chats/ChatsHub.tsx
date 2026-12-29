@@ -49,7 +49,7 @@ export function notDeliveredText(channel?: string | null): string {
 }
 const msgStatus = (s?: string, channel?: string | null) => (s === "not_delivered" ? notDeliveredText(channel) : s ? humanize(s) : "");
 const NEW_CHANNELS: [string, string][] = [["sms", "SMS"], ["whatsapp", "WhatsApp"]];
-const fieldCls = "glass-input rounded-xl px-3 py-2 text-sm text-ink-primary";
+const fieldCls = "glass-input h-9 rounded-xl px-3 text-sm text-ink-primary";
 
 function Pill({ hue, children }: { hue: string; children: React.ReactNode }) {
   return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold whitespace-nowrap" style={{ background: tint(hue), color: hueText(hue) }}>{children}</span>;
@@ -203,12 +203,12 @@ export default function ChatsHub() {
 
   return (
     <Shell title="Chats">
-      <div className="px-4 md:px-6 pt-3 pb-2 border-b border-slate-200/60 flex items-center gap-2 flex-shrink-0">
+      <div className="px-4 md:px-6 pt-3 pb-2 border-b border-slate-200/60 flex flex-wrap items-center gap-2 flex-shrink-0">
         {canReply && <button aria-label="New chat" type="button" onClick={() => setNewChat({ channel: "sms", phone: "", name: "", busy: false, err: null })}
           className={buttonClass("primary", "md")}><M n="add" c="text-sm" />Chat</button>}
         <div className="h-9 flex items-center bg-slate-100 p-0.5 rounded-xl border border-slate-200/60 text-xs">
-          <button onClick={() => setLayout("split")} className={`h-full px-2.5 rounded-lg font-semibold flex items-center gap-1.5 ${layout === "split" ? "bg-white text-ink-primary shadow-xs" : "text-ink-tertiary hover:text-ink-primary"}`}><M n="chat_bubble" c="text-xs" />Conversation</button>
-          <button onClick={() => setLayout("list")} className={`h-full px-2.5 rounded-lg font-semibold flex items-center gap-1.5 ${layout === "list" ? "bg-white text-ink-primary shadow-xs" : "text-ink-tertiary hover:text-ink-primary"}`}><M n="table_rows" c="text-xs" />List</button>
+          <button onClick={() => setLayout("split")} className={`hit44 h-full px-2.5 rounded-lg font-semibold flex items-center gap-1.5 ${layout === "split" ? "bg-white text-ink-primary shadow-xs" : "text-ink-tertiary hover:text-ink-primary"}`}><M n="chat_bubble" c="text-xs" />Conversation</button>
+          <button onClick={() => setLayout("list")} className={`hit44 h-full px-2.5 rounded-lg font-semibold flex items-center gap-1.5 ${layout === "list" ? "bg-white text-ink-primary shadow-xs" : "text-ink-tertiary hover:text-ink-primary"}`}><M n="table_rows" c="text-xs" />List</button>
         </div>
         <TeklySelect aria-label="Channel" value={channel} onChange={(e) => setChannel(e.target.value)} className={`${fieldCls} h-9 pr-8`}><option value="">All channels</option>{Object.entries(CH).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</TeklySelect>
       </div>
@@ -217,7 +217,7 @@ export default function ChatsHub() {
           const n = counts[k] ?? 0;
           return (
             <button key={k} role="tab" aria-selected={tab === k} onClick={() => pickTab(k)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 border transition-colors ${tab === k ? "bg-white text-ink-primary border-slate-300 shadow-2xs" : "border-transparent text-ink-secondary hover:text-ink-primary hover:bg-slate-100"}`}>
+              className={`hit44 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 border transition-colors ${tab === k ? "bg-white text-ink-primary border-slate-300 shadow-2xs" : "border-transparent text-ink-secondary hover:text-ink-primary hover:bg-slate-100"}`}>
               {k === "spam" && <M n="report" c="text-xs" />}{label}
               {n > 0 && <span className="tabular-nums text-xs font-medium text-ink-tertiary">{n}</span>}
             </button>
@@ -311,10 +311,10 @@ export default function ChatsHub() {
                 </div>
                 <div className="w-full sm:w-auto flex items-center justify-end gap-1.5 flex-shrink-0">
                   {canManage && sel.is_spam && (
-                    <button onClick={() => update({ is_spam: false }, "Moved back to the inbox")} disabled={busy} className="h-9 px-3 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-ink-primary hover:bg-slate-50 hover:border-slate-300 flex items-center gap-1.5"><M n="undo" c="text-sm" />Not spam</button>
+                    <button onClick={() => update({ is_spam: false }, "Moved back to the inbox")} disabled={busy} className="hit44 h-9 px-3 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-ink-primary hover:bg-slate-50 hover:border-slate-300 flex items-center gap-1.5"><M n="undo" c="text-sm" />Not spam</button>
                   )}
                   {canManage && !sel.is_spam && sel.status !== "completed" && (
-                    <button onClick={() => update({ status: "completed" }, "Marked as completed")} disabled={busy} className="h-9 px-3 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-ink-primary hover:bg-slate-50 hover:border-slate-300 flex items-center gap-1.5 disabled:opacity-50"><M n="check" c="text-sm" />Complete</button>
+                    <button onClick={() => update({ status: "completed" }, "Marked as completed")} disabled={busy} className="hit44 h-9 px-3 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-ink-primary hover:bg-slate-50 hover:border-slate-300 flex items-center gap-1.5 disabled:opacity-50"><M n="check" c="text-sm" />Complete</button>
                   )}
                   {/* Create split button */}
                   <div className="relative">
@@ -322,7 +322,7 @@ export default function ChatsHub() {
                       <span className="h-9 text-xs font-semibold px-3 rounded-lg flex items-center gap-1.5" style={{ background: tint(STATUS.replied.hue), color: hueText(STATUS.replied.hue) }}><M n="check_circle" c="text-sm" />Linked to a work order</span>
                     ) : (
                       <>
-                        <button onClick={() => { setConvMenu((v) => !v); setMore(false); }} aria-expanded={convMenu} className="h-9 px-3.5 rounded-lg bg-primary text-white text-xs font-semibold hover:bg-primary-container flex items-center gap-1.5"><M n="add" c="text-sm" />Create<M n="expand_more" c="text-sm" /></button>
+                        <button onClick={() => { setConvMenu((v) => !v); setMore(false); }} aria-expanded={convMenu} className="hit44 h-9 px-3.5 rounded-lg bg-primary text-white text-xs font-semibold hover:bg-primary-container flex items-center gap-1.5"><M n="add" c="text-sm" />Create<M n="expand_more" c="text-sm" /></button>
                         {convMenu && (<>
                           <div className="fixed inset-0 z-10" aria-hidden="true" onClick={() => setConvMenu(false)} />
                           <div className="absolute top-full right-0 mt-1.5 bg-white border border-slate-200 rounded-xl shadow-menu p-1 w-48 z-20">
@@ -336,7 +336,7 @@ export default function ChatsHub() {
                   </div>
                   {canManage && !sel.is_spam && (
                     <div className="relative">
-                      <button onClick={() => { setMore((v) => !v); setConvMenu(false); }} aria-label="More actions" aria-expanded={more} className="w-9 h-9 rounded-lg grid place-items-center text-ink-secondary border border-slate-200 bg-white hover:bg-slate-50 hover:text-ink-primary"><M n="more_vert" c="text-base" /></button>
+                      <button onClick={() => { setMore((v) => !v); setConvMenu(false); }} aria-label="More actions" aria-expanded={more} className="hit44 w-9 h-9 rounded-lg grid place-items-center text-ink-secondary border border-slate-200 bg-white hover:bg-slate-50 hover:text-ink-primary"><M n="more_vert" c="text-base" /></button>
                       {more && (<>
                         <div className="fixed inset-0 z-10" aria-hidden="true" onClick={() => setMore(false)} />
                         <div className="absolute top-full right-0 mt-1.5 bg-white border border-slate-200 rounded-xl shadow-menu p-1 w-56 z-20">
@@ -373,12 +373,12 @@ export default function ChatsHub() {
               {/* quick replies */}
               <div className="px-3 md:px-4 pt-2.5 flex items-center gap-1.5 overflow-x-auto md:flex-wrap border-t border-slate-200/80 bg-white">
                 <span className="text-xs font-medium text-ink-tertiary mr-0.5 flex-shrink-0">Quick replies</span>
-                {QUICK.map((q) => <button key={q} title={q} onClick={() => insertQuick(q)} className="flex-shrink-0 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 text-ink-secondary hover:text-ink-primary text-xs">{shortReply(q)}</button>)}
+                {QUICK.map((q) => <button key={q} title={q} onClick={() => insertQuick(q)} className="hit44 flex-shrink-0 px-2.5 min-h-8 py-1 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 text-ink-secondary hover:text-ink-primary text-xs">{shortReply(q)}</button>)}
               </div>
               <div className="p-3 md:p-4 pt-2 bg-white flex items-center gap-2">
                 {/* No channel can send images yet, so there is no attach button (it could only ever fail). */}
-                <input ref={composerRef} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === "Enter" && send()} className={`${fieldCls} flex-1 min-w-0 h-10`} placeholder="Message…" />
-                <button onClick={() => send()} disabled={!text.trim() || sending} className="h-10 px-4 rounded-xl bg-primary text-white text-xs font-semibold hover:bg-primary-container disabled:opacity-50 flex items-center gap-1.5"><span>{sending ? "Sending…" : "Send"}</span><M n="send" c="text-sm" /></button>
+                <input ref={composerRef} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === "Enter" && send()} className={`${fieldCls} flex-1 min-w-0`} placeholder="Message…" />
+                <button onClick={() => send()} disabled={!text.trim() || sending} className="hit44 h-9 px-4 rounded-xl bg-primary text-white text-xs font-semibold hover:bg-primary-container disabled:opacity-50 flex items-center gap-1.5"><span>{sending ? "Sending…" : "Send"}</span><M n="send" c="text-sm" /></button>
               </div>
             </>
           )}

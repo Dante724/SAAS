@@ -37,7 +37,7 @@ export default function BinScanField({ onBin, locationId, current, onClear, labe
         ) : null}
         <input value={code} onChange={(e) => setCode(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); resolve(); } }}
           aria-label="Scan a bin label" placeholder={current ? "Scan another bin" : "Scan a bin label"}
-          className="flex-1 min-w-0 bg-white border border-slate-200 rounded-lg text-xs px-2.5 py-1.5" />
+          className="flex-1 min-w-0 bg-white border border-slate-200 rounded-xl text-xs px-2.5 h-9" />
         <ScanButton title="Scan a bin with the camera" onScan={(c) => resolve(c)} />
       </div>
       {err && <div className="mt-1 text-xs text-rose-600">{err}</div>}

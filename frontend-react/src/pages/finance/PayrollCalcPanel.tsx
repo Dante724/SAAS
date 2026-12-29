@@ -114,7 +114,7 @@ export default function PayrollCalcPanel({ month, onMonth, headerAction }: { mon
   const set = (k: keyof PayrollFilters) => (e: React.ChangeEvent<HTMLSelectElement>) => setFilters((f) => ({ ...f, [k]: e.target.value }));
   const active = Object.values(filters).filter(Boolean).length;
   const total = (rows || []).reduce((s, r) => s + (r.computed_total || 0), 0);
-  const sel = "bg-white border border-slate-200 rounded-xl px-3 py-2 text-sm text-ink-primary outline-none focus:border-primary max-w-[11rem]";
+  const sel = "bg-white border border-slate-200 rounded-xl px-3 h-9 text-sm text-ink-primary outline-none focus:border-primary max-w-[11rem]";
 
   return (
     <div className="space-y-3">

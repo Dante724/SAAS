@@ -139,7 +139,7 @@ export default function ItemNumberBox({ label, kind, placeholder, value, onChang
     <div className="space-y-1.5">
       <label htmlFor="item-number" className="block text-xs font-medium text-ink-secondary">{label}<span className="text-rose-500"> *</span></label>
       {generate ? (
-        <div className="flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/70 pl-3 pr-1.5 text-sm text-ink-secondary">
+        <div className="flex h-9 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/70 pl-3 pr-1.5 text-sm text-ink-secondary">
           <M n="tag" c="text-base text-ink-tertiary" /><span className="min-w-0 flex-1 truncate">New number, given when you save</span>
           <button type="button" onClick={() => { focus.current = "input"; onGenerate(false); }} className="h-7 rounded-lg px-2 text-xs font-semibold text-primary hover:bg-white">Type one instead</button>
         </div>
@@ -156,14 +156,14 @@ export default function ItemNumberBox({ label, kind, placeholder, value, onChang
                 else if (e.key === "ArrowUp") { e.preventDefault(); setActive((i) => Math.max(i - 1, -1)); }
                 else if (e.key === "Enter") { e.preventDefault(); if (open && active >= 0 && items[active]) pick(items[active]); else close(); }
               }}
-              className="glass-input block h-10 w-full rounded-xl pl-3 pr-9 text-sm font-medium text-ink-primary" placeholder={placeholder || "Type or search"} />
+              className="glass-input block h-9 w-full rounded-xl pl-3 pr-9 text-sm font-medium text-ink-primary" placeholder={placeholder || "Type or search"} />
             <M n="expand_more" c="pointer-events-none absolute right-3 top-3 text-sm text-ink-tertiary" />
           </div>
           <ScanButton title={`Scan ${label}`} onScan={(code) => { settle.current = true; onChange(code); setOpen(false); }} />
           <button type="button" onClick={() => { setOpen(false); settle.current = false; onChange(""); onGenerate(true); }} title="No number on the item? Tekly gives it one"
-            className="h-10 w-full shrink-0 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-ink-primary hover:bg-slate-50 sm:w-auto">Generate</button>
+            className="h-9 w-full shrink-0 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-ink-primary hover:bg-slate-50 sm:w-auto">Generate</button>
           {open && (
-            <div className="absolute left-0 right-0 top-10 z-10 mt-1 max-h-72 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-clay-drawer">
+            <div className="absolute left-0 right-0 top-9 z-10 mt-1 max-h-72 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-clay-drawer">
               <div role="status" className="px-2.5 pb-1 pt-1 text-xs text-ink-tertiary">{status}</div>
               <div id="item-number-list" role="listbox" aria-label="Items">
                 {items.map((m, i) => (

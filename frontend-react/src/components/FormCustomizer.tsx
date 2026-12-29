@@ -117,15 +117,15 @@ export default function FormCustomizer({ form, typeId, title }: { form: FormKey;
         <button onClick={() => setAddAt(null)} className="text-ink-tertiary hover:text-ink-primary"><M n="close" c="text-sm" /></button></div>
       {sugg.length > 0 && <div className="flex flex-wrap gap-1.5">
         {sugg.map((s) => <button key={s.label} onClick={() => createField(s.label, s.field_type, s.options, at)}
-          className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-ink-secondary hover:border-primary hover:text-primary flex items-center gap-1"><M n="add" c="text-xs" />{s.label}</button>)}
+          className="hit44 px-2.5 min-h-8 py-1 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-ink-secondary hover:border-primary hover:text-primary flex items-center gap-1"><M n="add" c="text-xs" />{s.label}</button>)}
       </div>}
       {hidden.length > 0 && <div className="flex flex-wrap gap-1.5 items-center"><span className="text-xs text-ink-tertiary">Hidden:</span>
         {hidden.map((h) => <button key={h.ref} onClick={() => { const next = (items || []).filter((x) => x.ref !== h.ref); next.splice(Math.min(at, next.length), 0, { ...h, visible: true }); persist(next); setAddAt(null); setSel(h.ref); }}
-          className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-ink-tertiary hover:text-primary flex items-center gap-1"><M n="visibility" c="text-xs" />{h.label}</button>)}
+          className="hit44 px-2.5 min-h-8 py-1 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-ink-tertiary hover:text-primary flex items-center gap-1"><M n="visibility" c="text-xs" />{h.label}</button>)}
       </div>}
       <div className="flex gap-2">
-        <button onClick={() => blankField(at)} className="px-3 py-1.5 rounded-lg bg-primary text-white text-xs font-semibold">Blank field…</button>
-        <button onClick={() => addSection(at)} className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-ink-secondary">Section…</button>
+        <button onClick={() => blankField(at)} className="hit44 px-3 min-h-8 py-1 rounded-xl bg-primary text-white text-xs font-semibold">Blank field…</button>
+        <button onClick={() => addSection(at)} className="hit44 px-3 min-h-8 py-1 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-ink-secondary">Section…</button>
       </div>
     </div>
   ) : (
@@ -249,7 +249,7 @@ function FieldPanel({ it, dirs, form, onLabel, onField, onRequired, onHide, onDe
       {it.kind !== "system" && (
         <div><label className={lbl}>{it.kind === "header" ? "Section name" : "Label"}</label>
           <input value={label} onChange={(e) => setLabel(e.target.value)} onBlur={() => label.trim() && label !== it.label && onLabel(label.trim())}
-            onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} className="glass-input w-full rounded-lg px-3 py-2 text-sm font-semibold" /></div>
+            onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} className="glass-input h-9 w-full rounded-xl px-3 text-sm font-semibold" /></div>
       )}
       {it.kind !== "header" && it.requirable !== false && !(isBool && form !== "order") && (
         <div><label className={lbl}>Required</label>
@@ -262,15 +262,15 @@ function FieldPanel({ it, dirs, form, onLabel, onField, onRequired, onHide, onDe
       )}
       {it.kind === "custom" && f && (<>
         <div><label className={lbl}>Answer type</label>
-          <TeklySelect value={f.field_type} onChange={(e) => onField({ field_type: e.target.value })} className="glass-input w-full rounded-lg px-3 py-2 text-sm">
+          <TeklySelect value={f.field_type} onChange={(e) => onField({ field_type: e.target.value })} className="glass-input h-9 w-full rounded-xl px-3 text-sm">
             {TYPES.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</TeklySelect></div>
         {isChoice && (
           <div><label className={lbl}>Choices</label>
-            <TeklySelect value={f.directory_key || ""} onChange={(e) => onField({ directory_key: e.target.value || null })} className="glass-input w-full rounded-lg px-3 py-2 text-sm mb-2">
+            <TeklySelect value={f.directory_key || ""} onChange={(e) => onField({ directory_key: e.target.value || null })} className="glass-input h-9 w-full rounded-xl px-3 text-sm mb-2">
               <option value="">Type the choices here</option>
               {dirs.map((d) => <option key={d.key} value={d.key}>Use the “{d.name}” list</option>)}</TeklySelect>
             {!f.directory_key && <input value={opts} onChange={(e) => setOpts(e.target.value)} onBlur={() => onField({ options: opts.split(",").map((o) => o.trim()).filter(Boolean) })}
-              placeholder="Charger, Case, SIM card" className="glass-input w-full rounded-lg px-3 py-2 text-sm" />}
+              placeholder="Charger, Case, SIM card" className="glass-input h-9 w-full rounded-xl px-3 text-sm" />}
           </div>
         )}
         {form !== "product" && (
@@ -292,7 +292,7 @@ function FieldPanel({ it, dirs, form, onLabel, onField, onRequired, onHide, onDe
         {f.field_type !== "bool" && (
           <div><label className={lbl}>Hint inside the box</label>
             <input value={ph} onChange={(e) => setPh(e.target.value)} onBlur={() => ph !== (f.placeholder || "") && onField({ placeholder: ph || null })}
-              placeholder="If applicable" className="glass-input w-full rounded-lg px-3 py-2 text-sm" /></div>
+              placeholder="If applicable" className="glass-input h-9 w-full rounded-xl px-3 text-sm" /></div>
         )}
       </>)}
       {it.kind === "system" && <p className="text-xs text-ink-tertiary">{it.requirable === false

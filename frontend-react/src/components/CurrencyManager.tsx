@@ -15,7 +15,7 @@ type Cur = { id: string; code: string; symbol: string; position: string; rate: n
 type Base = { code: string; symbol: string; position: string };
 
 const lbl = "block text-sm font-medium text-ink-primary mb-1.5";
-const field = "glass-input w-full rounded-xl px-3 py-2 text-sm text-ink-primary disabled:opacity-50 disabled:bg-slate-50 disabled:cursor-not-allowed";
+const field = "glass-input h-9 w-full rounded-xl px-3 text-sm text-ink-primary disabled:opacity-50 disabled:bg-slate-50 disabled:cursor-not-allowed";
 // A value a role can't change is shown as plain text, not as a greyed box.
 const readOnly = "block px-3 py-2 text-sm text-ink-primary";
 

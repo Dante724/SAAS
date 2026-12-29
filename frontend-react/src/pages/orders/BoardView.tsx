@@ -86,7 +86,7 @@ export default function BoardView({ statuses, rows, countFor, norm, tags, onOpen
   return (
     <div>
       <div className="flex items-center gap-2 mb-3">
-        <button type="button" data-board-menu aria-expanded={gearOpen} aria-label="Board settings" title="Board settings" onClick={() => setGearOpen(!gearOpen)} className="w-8 h-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 flex items-center justify-center text-ink-secondary"><M n="settings" c="text-base" /></button>
+        <button type="button" data-board-menu aria-expanded={gearOpen} aria-label="Board settings" title="Board settings" onClick={() => setGearOpen(!gearOpen)} className="hit44 w-8 h-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 flex items-center justify-center text-ink-secondary"><M n="settings" c="text-base" /></button>
         <span className="text-xs font-semibold text-ink-secondary">Grouped by {groupBy === "tech" ? "technician" : "status"}</span>
         {hiddenTechs.length > 0 && <button type="button" onClick={() => setHiddenTechs([])} className="text-xs font-semibold text-primary hover:underline">Show all technicians</button>}
       </div>

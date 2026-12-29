@@ -92,7 +92,7 @@ export default function WalkinsView() {
         <form onSubmit={openByCode} className="flex items-center gap-2">
           <label htmlFor="walkin-code" className="sr-only">Customer's check-in code</label>
           <input id="walkin-code" value={code} onChange={(e) => setCode(e.target.value)} placeholder="Scan the customer's code"
-            className="glass-input h-9 w-56 rounded-xl px-3 py-2 text-sm" />
+            className="glass-input h-9 w-56 rounded-xl px-3 text-sm" />
           <button type="submit" className={btn}>Open</button>
         </form>
         <a href="/settings?section=public" className="text-xs font-semibold text-primary hover:underline flex items-center gap-1"><M n="qr_code_2" c="text-sm" />Check-in QR codes</a>

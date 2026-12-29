@@ -194,7 +194,7 @@ export default function MyEarnings() {
           <div className="inline-flex rounded-xl bg-slate-100 p-1" role="group" aria-label="Period">
             {([["this", "This month"], ["last", "Last month"], ["custom", "Custom"]] as [Preset, string][]).map(([v, l]) => (
               <button key={v} type="button" onClick={() => pick(v)} aria-pressed={preset === v}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${preset === v ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>{l}</button>
+                className={`hit44 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${preset === v ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>{l}</button>
             ))}
           </div>
           {preset === "custom" && (
@@ -217,7 +217,7 @@ export default function MyEarnings() {
         {err && !loading && (
           <div role="alert" className="rounded-2xl border border-rose-200 bg-rose-50 p-6 text-center">
             <p className="text-sm text-rose-700">{err}</p>
-            <button onClick={() => load(from, to)} className="mt-3 px-3.5 py-1.5 rounded-lg bg-white border border-rose-200 text-xs font-semibold text-rose-700 hover:bg-rose-100">Try again</button>
+            <button onClick={() => load(from, to)} className="hit44 mt-3 px-3.5 min-h-8 py-1 rounded-xl bg-white border border-rose-200 text-xs font-semibold text-rose-700 hover:bg-rose-100">Try again</button>
           </div>
         )}
         {data && <div className={loading ? "opacity-60 transition-opacity" : ""}><EarningsView data={data} /></div>}

@@ -5,7 +5,7 @@ import { buttonClass } from "../../components/Button";
 import TeklySelect from "../../components/TeklySelect";
 
 const NO_MONEY = "none";
-const FIELD = "glass-input rounded-xl px-3 py-2 text-sm";
+const FIELD = "glass-input h-9 rounded-xl px-3 text-sm";
 
 /** Add credit to a customer. It always asks which cashbox the money went into: without that the
  *  customer had credit no cashbox had received, and the drawer came up over at closing. */

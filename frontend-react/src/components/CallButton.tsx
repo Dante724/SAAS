@@ -38,7 +38,7 @@ export default function CallButton({ phone, clientId }: { phone?: string | null;
   // A quiet outline button, 32px tall, with an invisible hit area that reaches 44px for touch.
   return (
     <button type="button" onClick={call} disabled={busy} aria-label={`Call ${phone}`}
-      className="relative h-8 px-3 rounded-lg text-xs font-semibold border border-slate-200 bg-white text-ink-secondary hover:bg-slate-50 hover:text-ink-primary disabled:opacity-60 inline-flex items-center gap-1.5 after:absolute after:-inset-x-1 after:-inset-y-1.5 after:content-['']">
+      className="hit44 relative h-8 px-3 rounded-lg text-xs font-semibold border border-slate-200 bg-white text-ink-secondary hover:bg-slate-50 hover:text-ink-primary disabled:opacity-60 inline-flex items-center gap-1.5 after:absolute after:-inset-x-1 after:-inset-y-1.5 after:content-['']">
       <M n="call" c="text-sm" />{busy ? "Calling…" : "Call"}
     </button>
   );

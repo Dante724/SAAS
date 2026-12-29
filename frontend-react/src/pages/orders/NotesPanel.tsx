@@ -133,7 +133,7 @@ export default function NotesPanel({ orderId, onFlash }: { orderId: string; onFl
           <input ref={fileRef} type="file" multiple className="hidden" onChange={(e) => { attach(e.target.files); e.currentTarget.value = ""; }} />
           <button type="button" disabled={busy} onClick={() => fileRef.current?.click()}
             title={defaults.file === "client" ? "Files start shown to the customer" : "Files start private"}
-            className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-ink-secondary hover:bg-slate-50 flex items-center gap-1 disabled:opacity-50"><M n="attach_file" c="text-[14px]" />Attach</button>
+            className="hit44 px-2.5 min-h-8 py-1 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-ink-secondary hover:bg-slate-50 flex items-center gap-1 disabled:opacity-50"><M n="attach_file" c="text-[14px]" />Attach</button>
           <button type="button" onClick={post} disabled={busy || !text.trim()}
             className={buttonClass("primary", "sm", "ml-auto")}>Post</button>
         </div>

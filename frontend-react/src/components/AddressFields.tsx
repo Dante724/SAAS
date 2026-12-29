@@ -33,7 +33,7 @@ export default function AddressFields({ value, onChange, legacy, idPrefix = "add
 }) {
   const set = (k: keyof Address, v: string) => onChange({ ...value, [k]: v });
   const lbl = "block font-semibold text-ink-secondary mb-1";
-  const field = "glass-input w-full px-3 py-2 rounded-lg text-ink-primary text-xs";
+  const field = "glass-input h-9 w-full px-3 rounded-xl text-ink-primary text-xs";
   const id = (k: string) => `${idPrefix}-${k}`;
   const current = (value.addr_country || "").toUpperCase();
   const options = current && !COUNTRIES.includes(current) ? [current, ...COUNTRIES] : COUNTRIES;

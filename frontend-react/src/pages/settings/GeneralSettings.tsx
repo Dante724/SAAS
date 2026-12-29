@@ -22,7 +22,7 @@ type Opts = {
   docLangs: [string, string][];
 };
 
-const inp = "glass-input w-full rounded-xl px-3 py-2 text-sm text-ink-primary placeholder:text-ink-tertiary";
+const inp = "glass-input h-9 w-full rounded-xl px-3 text-sm text-ink-primary placeholder:text-ink-tertiary";
 /** The shop's Tekly account ID: read-only, with a copy button. Tekly support asks for it. */
 function AccountId({ value }: { value: string }) {
   const [copied, setCopied] = useState(false);
@@ -143,7 +143,7 @@ export default function GeneralSettings({ co, setCo, saved, onSave, opts }: {
           <Section title="On your paperwork" save={saveOf("paperwork")}>
             <div className="grid gap-4">
               <Field label="Registration or tax ID"><input value={co.company_details || ""} onChange={(e) => set("company_details", e.target.value)} placeholder="EIN 12-3456789" className={inp} /></Field>
-              <Field label="Note at the bottom of documents"><textarea value={co.company_note || ""} onChange={(e) => set("company_note", e.target.value)} rows={2} placeholder="90-day warranty on all repairs. Thank you for your business!" className={`${inp} resize-y`} /></Field>
+              <Field label="Note at the bottom of documents"><textarea value={co.company_note || ""} onChange={(e) => set("company_note", e.target.value)} rows={2} placeholder="90-day warranty on all repairs. Thank you for your business!" className={`${inp} resize-y !h-auto py-2`} /></Field>
             </div>
           </Section>
 

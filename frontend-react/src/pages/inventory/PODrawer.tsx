@@ -335,7 +335,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
                   return (
                     <div className="relative">
                       <button onClick={() => { if (editable2) setStatusMenu((v) => !v); }} disabled={busy}
-                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold border ${editable2 ? "hover:brightness-95" : "cursor-default"}`}
+                        className={`hit44 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold border ${editable2 ? "hover:brightness-95" : "cursor-default"}`}
                         style={wf ? { backgroundColor: wf.color + "22", color: wf.color, borderColor: wf.color + "55" } : undefined}>
                         {wf?.name || po.workflow_status || "Draft"}
                         {editable2 && <M n="expand_more" c="text-xs" />}
@@ -398,17 +398,17 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
         {/* edit action bar */}
         {editing && (<>
             <button onClick={saveEdit} disabled={busy} className={buttonClass("primary", "md")}><M n="check" c="text-sm" />{busy ? "Saving…" : "Save changes"}</button>
-            <button onClick={() => { setEditing(false); setEd(null); }} className="h-9 px-3.5 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50">Cancel</button>
+            <button onClick={() => { setEditing(false); setEd(null); }} className="hit44 h-9 px-3.5 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50">Cancel</button>
         </>)}
         {/* receive action bar */}
         {canReceive && !editing && (<>
             <div className="flex items-center gap-2">
               <button onClick={() => receive(false)} disabled={busy || toReceive === 0}
-                className="h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:bg-primary-container disabled:opacity-50 flex items-center gap-1.5">
+                className="hit44 h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:bg-primary-container disabled:opacity-50 flex items-center gap-1.5">
                 <M n="inventory" c="text-sm" />{busy ? "Receiving…" : `Receive ${toReceive || ""}`.trim()}
               </button>
               <button onClick={() => receive(true)} disabled={busy}
-                className="h-9 px-3.5 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50 disabled:opacity-50 flex items-center gap-1.5">
+                className="hit44 h-9 px-3.5 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50 disabled:opacity-50 flex items-center gap-1.5">
                 <M n="done_all" c="text-sm" />Receive all
               </button>
             </div>
@@ -418,7 +418,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
               <label className="flex items-center gap-2 text-xs text-ink-secondary" title="Shipping billed with this delivery is added to the cost of the products received now">
                 <span className="flex items-center gap-1"><M n="local_shipping" c="text-sm text-ink-tertiary" />Shipping on this delivery</span>
                 <input type="number" min={0} value={shipFreight} onChange={(e) => setShipFreight(e.target.value)}
-                  placeholder="0.00" className="glass-input rounded-xl px-3 py-2 w-28 text-right tabular-nums text-xs" />
+                  placeholder="0.00" className="glass-input h-9 rounded-xl px-3 w-28 text-right tabular-nums text-xs" />
               </label>
             </div>
         </>)}
@@ -430,7 +430,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
             <div className="space-y-4">
               <div className="grid grid-cols-2 gap-3 text-xs">
                 <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Supplier invoice #</label>
-                  <input value={ed.supplier_invoice_no} onChange={(e) => edSet({ supplier_invoice_no: e.target.value })} className="glass-input rounded-xl px-3 py-2 w-full" /></div>
+                  <input value={ed.supplier_invoice_no} onChange={(e) => edSet({ supplier_invoice_no: e.target.value })} className="glass-input h-9 rounded-xl px-3 w-full" /></div>
                 <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Invoice date</label>
                   <DateField value={ed.supplier_invoice_date} onChange={(v) => edSet({ supplier_invoice_date: v })} /></div>
                 <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Expected</label>
@@ -440,9 +440,9 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
 
               {/* editable lines */}
               <div className="rounded-2xl border border-slate-200/80 overflow-hidden">
-                <table className="w-full text-left text-xs">
+                <table className="stack-lines w-full text-left text-xs">
                   <thead>
-                    <tr className={theadRowClass}><th className="py-2 px-3">Product</th><th className="py-2 px-2 text-right w-16">Qty</th><th className="py-2 px-2 text-right w-24">Unit cost</th><th className="w-8" /></tr>
+                    <tr className={theadRowClass}><th className="py-2 px-3">Product</th><th className="py-2 px-2 text-right w-20">Qty</th><th className="py-2 px-2 text-right w-24">Unit cost</th><th className="w-8" /></tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {ed.lines.map((l: any, i: number) => (
@@ -451,18 +451,18 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
                           {(l.qty_received || 0) > 0 ? (
                             <span className="font-semibold text-ink-primary">{prodName(l.part_id)} <span className="text-xs text-ink-tertiary">· {l.qty_received} received, locked</span></span>
                           ) : (
-                            <TeklySelect value={l.part_id} onChange={(e) => { const p: any = pool.find((x) => x.id === e.target.value); edLine(i, { part_id: e.target.value, unit_cost: knownCost(p) }); }} className="glass-input rounded-xl px-3 py-2 w-full">
+                            <TeklySelect value={l.part_id} onChange={(e) => { const p: any = pool.find((x) => x.id === e.target.value); edLine(i, { part_id: e.target.value, unit_cost: knownCost(p) }); }} className="glass-input h-9 rounded-xl px-3 w-full">
                               <option value="">Select product…</option>{pool.map((p) => <option key={p.id} value={p.id}>{p.name}{p.sku ? ` · ${p.sku}` : ""}</option>)}
                             </TeklySelect>
                           )}
                         </td>
-                        <td className="py-2 px-2"><input type="number" min={0} value={l.qty_ordered} onChange={(e) => edLine(i, { qty_ordered: Math.max(0, Number(e.target.value) || 0) })} className="glass-input rounded-xl px-3 py-2 w-full text-right font-mono" /></td>
-                        <td className="py-2 px-2">{(canCost || !l.id)
+                        <td data-label="Qty" className="py-2 px-2"><input type="number" aria-label={`Quantity, line ${i + 1}`} min={0} value={l.qty_ordered} onChange={(e) => edLine(i, { qty_ordered: Math.max(0, Number(e.target.value) || 0) })} className="glass-input h-9 rounded-xl px-3 w-full text-right font-mono" /></td>
+                        <td data-label="Unit cost" className="py-2 px-2">{(canCost || !l.id)
                           /* A role that can't see prices still gets a cost box on a NEW line (added by
                              hand or brought in by paste) — matching New PO — so it can see and set the
                              cost it just pasted. An EXISTING line's cost stays hidden ("—"). */
-                          ? <input type="number" min={0} value={l.unit_cost ?? ""} placeholder="avg" title="Leave blank to use the product's average cost on receipt; type 0 for a free line" onChange={(e) => { const v = e.target.value; edLine(i, { unit_cost: v === "" ? "" : Math.max(0, Number(v) || 0) }); }} className="glass-input rounded-xl px-3 py-2 w-full text-right font-mono" />
-                          : <span className="block text-right text-ink-tertiary" title="You don't have permission to see or set prices">—</span>}</td>
+                          ? <input type="number" aria-label={`Unit cost, line ${i + 1}`} min={0} value={l.unit_cost ?? ""} placeholder="avg" title="Leave blank to use the product's average cost on receipt; type 0 for a free line" onChange={(e) => { const v = e.target.value; edLine(i, { unit_cost: v === "" ? "" : Math.max(0, Number(v) || 0) }); }} className="glass-input h-9 rounded-xl px-3 w-full text-right font-mono" />
+                          : <span className="block sm:text-right text-ink-tertiary" title="You don't have permission to see or set prices">—</span>}</td>
                         <td className="py-2 px-1 text-center">{(l.qty_received || 0) === 0 && <button aria-label="Remove line" onClick={() => edDelLine(i)} className="text-ink-tertiary hover:text-rose-600"><M n="close" c="text-sm" /></button>}</td>
                       </tr>
                     ))}
@@ -482,8 +482,8 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
                 {(ed.charges || []).length === 0 && <div className="text-xs text-ink-tertiary">No charges. Add freight/customs to include them in the PO total.</div>}
                 {(ed.charges || []).map((c: any, i: number) => (
                   <div key={i} className="flex items-center gap-2">
-                    <input value={c.label} onChange={(e) => edCharge(i, { label: e.target.value })} placeholder="Label" className="glass-input rounded-xl px-3 py-2 text-xs flex-1" />
-                    <input type="number" min={0} value={c.amount} onChange={(e) => edCharge(i, { amount: Number(e.target.value) || 0 })} className="glass-input rounded-xl px-3 py-2 text-xs w-28 text-right font-mono" />
+                    <input value={c.label} onChange={(e) => edCharge(i, { label: e.target.value })} placeholder="Label" className="glass-input h-9 rounded-xl px-3 text-xs flex-1" />
+                    <input type="number" min={0} value={c.amount} onChange={(e) => edCharge(i, { amount: Number(e.target.value) || 0 })} className="glass-input h-9 rounded-xl px-3 text-xs w-28 text-right font-mono" />
                     <button aria-label="Remove charge" onClick={() => edDelCharge(i)} className="text-ink-tertiary hover:text-rose-600"><M n="close" c="text-sm" /></button>
                   </div>
                 ))}
@@ -491,7 +491,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
                 {ed.charges_to_cost && (
                   <div className="flex items-center gap-2 pt-1 text-xs text-ink-secondary">
                     <span>Spread by</span>
-                    <TeklySelect value={ed.alloc_basis || "value"} onChange={(e) => edSet({ alloc_basis: e.target.value })} className="glass-input rounded-xl px-3 py-2 text-xs">
+                    <TeklySelect value={ed.alloc_basis || "value"} onChange={(e) => edSet({ alloc_basis: e.target.value })} className="glass-input h-9 rounded-xl px-3 text-xs">
                       <option value="value">Value (cost-weighted)</option>
                       <option value="qty">Quantity (per unit)</option>
                       <option value="weight">Weight (per kg)</option>
@@ -539,7 +539,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
               <div className="flex items-center gap-2 rounded-xl bg-slate-50 border border-slate-200 px-3 py-2.5">
                 <M n="edit_note" c="text-base text-ink-tertiary" />
                 <span className="text-xs text-ink-secondary flex-1">This PO is a draft. Edit it freely, then mark it as ordered to start receiving.</span>
-                <button onClick={() => setStatus("ordered")} disabled={busy} className="h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:bg-primary-container disabled:opacity-50">Mark as ordered</button>
+                <button onClick={() => setStatus("ordered")} disabled={busy} className="hit44 h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:bg-primary-container disabled:opacity-50">Mark as ordered</button>
               </div>
             ) : null}
 
@@ -548,7 +548,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
               <div className="flex items-center gap-2 rounded-xl bg-blue-50/60 border border-blue-100 px-3 py-2">
                 <M n="barcode_scanner" c="text-base text-primary" />
                 <input value={scan} onChange={(e) => setScan(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") onScan(scan); }}
-                  placeholder="Scan or type a barcode / SKU to add 1 to receive" className="glass-input rounded-xl px-3 py-2 text-xs flex-1 font-mono" />
+                  placeholder="Scan or type a barcode / SKU to add 1 to receive" className="glass-input h-9 rounded-xl px-3 text-xs flex-1 font-mono" />
               </div>
             )}
             {canReceive && binsOn && (
@@ -560,7 +560,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
 
             {/* lines + receive */}
             <div className="rounded-2xl border border-slate-200/80 overflow-hidden">
-              <table className="w-full text-left text-xs">
+              <table className="stack-lines w-full text-left text-xs">
                 <thead>
                   <tr className={theadRowClass}><th className="py-2.5 px-3">Product</th><th className="py-2.5 px-3 text-right">Ordered</th>
                     <th className="py-2.5 px-3 text-right">Received</th><th className="py-2.5 px-3 text-right">Unit cost</th>
@@ -580,21 +580,21 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
                                 onChange={(v) => setLineBin((m) => ({ ...m, [l.id]: v }))} auto={recvBin ? `${recvBin.name} (as above)` : undefined} /></div>
                             </div>
                           )}</td>
-                        <td className="py-2.5 px-3 text-right tabular-nums">{l.qty_ordered}</td>
-                        <td className="py-2.5 px-3 text-right tabular-nums">{l.qty_received || 0}{remain > 0 && (l.qty_received || 0) > 0 ? <span className="text-xs text-amber-600"> · {remain} left</span> : null}</td>
-                        <td className="py-2.5 px-3 text-right tabular-nums">{!canCost
+                        <td data-label="Ordered" className="py-2.5 px-3 text-right tabular-nums">{l.qty_ordered}</td>
+                        <td data-label="Received" className="py-2.5 px-3 text-right tabular-nums">{l.qty_received || 0}{remain > 0 && (l.qty_received || 0) > 0 ? <span className="text-xs text-amber-600"> · {remain} left</span> : null}</td>
+                        <td data-label="Unit cost" className="py-2.5 px-3 text-right tabular-nums">{!canCost
                           /* No price permission: the cost is redacted server-side (arrives null), which
                              must read as "—", not "avg". "avg" means a truly blank line to a role that
                              CAN see prices. */
                           ? <span className="text-ink-tertiary" title="You don't have permission to see prices">—</span>
                           : l.unit_cost == null ? <span className="text-ink-tertiary" title="No cost set — the average cost is used on receipt">avg</span> : money(l.unit_cost)}</td>
-                        {canReceive && <td className="py-2.5 px-3 text-right">
+                        {canReceive && <td data-label="Receive now" className="py-2.5 px-3 text-right">
                           {l.serialized
                             ? <span className="tabular-nums font-semibold text-ink-primary" title="One per scanned serial">{(serials[l.id] || []).length}</span>
                             : <input type="number" min={0} max={remain} value={recv[l.id] ?? 0}
                                 onChange={(e) => { setErr(null); setRecv({ ...recv, [l.id]: Math.max(0, Math.min(remain, Number(e.target.value) || 0)) }); }}
                                 disabled={remain === 0} aria-label={`Receive now: ${l.part || "line"}`}
-                                className="glass-input rounded-xl px-3 py-2 w-20 text-right tabular-nums disabled:opacity-40" />}
+                                className="glass-input h-9 rounded-xl px-3 w-20 max-sm:w-full text-right tabular-nums disabled:opacity-40" />}
                         </td>}
                       </tr>
                       {scanRow && (
@@ -643,7 +643,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
                       <div className="flex-1">
                         <label className="block text-xs font-semibold text-ink-tertiary mb-1 flex items-center gap-1"><M n="paid" c="text-sm text-primary" />Freight bill arrived late?</label>
                         <input type="number" min={0} value={freight} onChange={(e) => setFreight(e.target.value)} placeholder="Shipping / customs amount"
-                          className="glass-input rounded-xl px-3 py-2 text-xs w-full tabular-nums" />
+                          className="glass-input h-9 rounded-xl px-3 text-xs w-full tabular-nums" />
                       </div>
                       <button onClick={addFreightRecost} disabled={busy || !freight} className={buttonClass("primary", "md")}>Add &amp; recost stock</button>
                     </div>
@@ -669,9 +669,9 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
                   <div className="flex-1">
                     <label className="block text-xs font-semibold text-ink-tertiary mb-1">Supplier invoice total</label>
                     <input type="number" min={0} value={inv} onChange={(e) => setInv(e.target.value)} placeholder="What they billed you"
-                      className="glass-input rounded-xl px-3 py-2 text-xs w-full tabular-nums" />
+                      className="glass-input h-9 rounded-xl px-3 text-xs w-full tabular-nums" />
                   </div>
-                  <button onClick={saveInvoice} disabled={busy} className="h-9 px-3.5 rounded-xl bg-slate-100 text-ink-primary text-xs font-semibold hover:bg-slate-200 disabled:opacity-50">Save</button>
+                  <button onClick={saveInvoice} disabled={busy} className="hit44 h-9 px-3.5 rounded-xl bg-slate-100 text-ink-primary text-xs font-semibold hover:bg-slate-200 disabled:opacity-50">Save</button>
                 </div>
                 <div className="flex items-center gap-2 pt-1">
                   {po.supplier_invoice_file ? (

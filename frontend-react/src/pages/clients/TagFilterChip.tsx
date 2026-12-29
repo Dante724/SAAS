@@ -25,7 +25,7 @@ export default function TagFilterChip({ value, onChange }: { value: string | nul
     );
   }
   return (
-    <label className={`${chip} glass-input pl-3 pr-2 text-ink-secondary cursor-pointer`}>
+    <label className={`${chip} glass-input h-9 rounded-xl pl-3 pr-2 text-ink-secondary cursor-pointer`}>
       <M n="sell" c="text-sm text-ink-tertiary" />
       <TeklySelect aria-label="Filter by tag" value="" onChange={(e) => onChange(e.target.value || null)} className="bg-transparent text-xs font-semibold outline-none cursor-pointer pr-1">
         <option value="">Tag</option>
