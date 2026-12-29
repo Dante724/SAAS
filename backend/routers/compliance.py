@@ -198,12 +198,28 @@ async def gdpr_erase(
     from backend.services import portal_links
     await portal_links.revoke_all(db, cl.id)   # old portal links must stop showing their history
     await _erase_related(db, current.org_id, client_id)
+    from sqlalchemy import delete as _delete
+
+    from backend.db import asset_numbers
+    from backend.models import AssetMovement
+    from backend.services import asset_merge
     scrubbed = 0
-    for d in (await db.execute(select(Device).where(Device.client_id == client_id))).scalars().all():
-        for f in ("serial", "vin", "hin", "imei", "passcode_enc", "color"):
-            if hasattr(d, f) and getattr(d, f):
+    items = (await db.execute(select(Device).where(
+        Device.client_id == client_id, Device.org_id == current.org_id))).scalars().all()
+    erased = [d.id for d in items]
+    # The numbers go first: each item is then given a fresh one, which says nothing about the person.
+    await asset_numbers.forget(db, items)
+    for d in items:
+        for f in ("serial", "vin", "hin", "imei", "passcode_enc", "color", "watch_out"):
+            if getattr(d, f):
                 setattr(d, f, None)
                 scrubbed += 1
+    await db.flush()
+    if erased:
+        await db.execute(_delete(AssetMovement).where(
+            AssetMovement.asset_id.in_(erased), AssetMovement.event_type.in_(("number", "merge", "owner")))
+            .execution_options(synchronize_session=False))
+    await asset_merge.forget(db, current.org_id, client_id)
     # Build 144cs: an erasure implicitly withdraws all consent — log it.
     for ch in ("email", "phone", "marketing"):
         db.add(ConsentLog(org_id=current.org_id, client_id=client_id, channel=ch,

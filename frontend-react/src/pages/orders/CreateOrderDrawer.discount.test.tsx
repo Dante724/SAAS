@@ -36,6 +36,7 @@ afterEach(() => vi.unstubAllGlobals());
 async function twoLines(client: { id: string; name: string } | null) {
   const u = userEvent.setup();
   render(<MemoryRouter><CreateOrderDrawer prefillClient={client} onClose={() => {}} onCreated={() => {}} /></MemoryRouter>);
+  await u.click(screen.getByRole("button", { name: "Generate" }));   // an item always has a number
   await u.click(await screen.findByRole("button", { name: /Next: services and products/ }));
   await u.click(screen.getByRole("button", { name: "Add a line of your own" }));
   await u.click(screen.getByRole("button", { name: "Add a line of your own" }));
@@ -80,6 +81,7 @@ describe("CreateOrderDrawer total with the customer's discount", () => {
   it("a price box selects its '0' on focus so a typed 45 reads 45, not 450", async () => {
     const u = userEvent.setup();
     render(<MemoryRouter><CreateOrderDrawer prefillClient={null} onClose={() => {}} onCreated={() => {}} /></MemoryRouter>);
+    await u.click(screen.getByRole("button", { name: "Generate" }));   // an item always has a number
     await u.click(await screen.findByRole("button", { name: /Next: services and products/ }));
     await u.click(screen.getByRole("button", { name: "Add a line of your own" }));
     const price = screen.getByRole("spinbutton") as HTMLInputElement;

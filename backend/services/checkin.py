@@ -356,6 +356,8 @@ async def convert(db: AsyncSession, c: Checkin, *, actor=None) -> dict:
                 setattr(dev, kind, value)
             elif value:
                 dev.custom_data = {kind or "serial": value}
+            from backend.db.asset_numbers import set_aside_taken
+            await set_aside_taken(db, dev)
             db.add(dev)
             await db.flush()
         data = dict(dev.custom_data or {})

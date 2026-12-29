@@ -36,6 +36,7 @@ async def test_h31_default_labels_have_a_saved_size(client, tenant, db):
     for t in labels:
         assert t.page_w_mm and t.page_h_mm, f"{t.name} has no saved label size (would print on A4)"
         assert float(t.page_w_mm) < 210.0 and float(t.page_h_mm) < 297.0, f"{t.name} is A4-sized"
+        assert not t.margin_mm, f"{t.name}: a page margin pushes the barcode onto a second label"
 
 
 # ── H-36: the captured signature is an OPT-IN {Customer Signature} variable ──

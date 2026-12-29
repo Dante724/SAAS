@@ -77,7 +77,8 @@ async def find_by_code(db, org_id: str, code: str, *, active_only: bool = True) 
     q = select(Part).where(Part.org_id == org_id, matches_code(org_id, code))
     if active_only:
         q = q.where(Part.active == True)  # noqa: E712
-    return (await db.execute(q)).scalars().first()
+    # a product in use before an archived one that had the same code
+    return (await db.execute(q.order_by(Part.active.desc()))).scalars().first()
 
 
 async def barcode_owner(db, org_id: str, code: str, *, exclude_part_id: Optional[str] = None,

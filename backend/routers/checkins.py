@@ -140,7 +140,7 @@ async def waiting_count(location_id: Optional[str] = None, db: AsyncSession = De
     return {"waiting": int((await db.execute(q)).scalar() or 0)}
 
 
-@router.get("/by-code/{code}")
+@router.get("/by-code/{code:path}")
 async def by_code(code: str, db: AsyncSession = Depends(get_db),
                   current: Employee = Depends(get_current_employee)):
     """Open a check-in from the QR on the customer's phone (counter scanner or Tekly Go). A code
