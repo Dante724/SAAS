@@ -81,6 +81,7 @@ class TaskPatch(BaseModel):
     due_at: Optional[str] = None
     client_id: Optional[str] = None
     order_id: Optional[str] = None
+    location_id: Optional[str] = None   # move the task to a location (empty string unlinks); scoped by role
     require_checklist_done: Optional[bool] = None   # per-task gate override (null = inherit org default)
     recurrence: Optional[dict] = None       # set/replace the repeat rule; null clears it (stops repeating)
     recurrence_scope: Optional[str] = None  # this | this_and_following (default) — which occurrences a rule change touches
@@ -200,6 +201,17 @@ async def linked_orders(db: AsyncSession, current: Employee, order_ids) -> dict:
 
 async def order_number(db: AsyncSession, current: Employee, order_id) -> Optional[str]:
     return ((await linked_orders(db, current, [order_id])).get(order_id) or (None,))[0]
+
+
+async def check_location(db: AsyncSession, current: Employee, location_id: Optional[str]) -> None:
+    """A task may be tied only to a location the caller's role includes (reuses scoping.may_use_location).
+    No location is always fine (shop-wide). This is the write-side of the location visibility filter."""
+    if not location_id:
+        return
+    from backend.services import scoping
+    role = await scoping.role_for(db, current)
+    if not scoping.may_use_location(role, location_id):
+        raise HTTPException(403, "Your role doesn't include this location. Pick one of your locations.")
 
 
 async def check_order_link(db: AsyncSession, current: Employee, order_id: str) -> None:
@@ -440,6 +452,7 @@ async def prepare_create(db: AsyncSession, current: Employee, data: TaskIn) -> t
     await check_assign(db, current, ids)
     if data.order_id:
         await check_order_link(db, current, data.order_id)
+    await check_location(db, current, data.location_id)
     return ids, primary
 
 
@@ -502,12 +515,14 @@ async def update(db: AsyncSession, current: Employee, t: Task, data: TaskPatch) 
     prev_people = task_people(t)
     if data.order_id and data.order_id != t.order_id:
         await check_order_link(db, current, data.order_id)
+    if data.location_id and data.location_id != t.location_id:
+        await check_location(db, current, data.location_id)
 
-    for f in ("title", "description", "priority", "assigned_to_id", "client_id", "order_id"):
+    for f in ("title", "description", "priority", "assigned_to_id", "client_id", "order_id", "location_id"):
         v = getattr(data, f)
         if v is not None:
             # an empty link means "unlink" (the job picker's Change → clear)
-            setattr(t, f, (v or None) if f in ("assigned_to_id", "client_id", "order_id") else v)
+            setattr(t, f, (v or None) if f in ("assigned_to_id", "client_id", "order_id", "location_id") else v)
     # Rich description wins over any plain `description` sent alongside it: set the canonical doc and
     # regenerate the shadow. Sending description_doc=null clears the rich doc (plain description kept).
     if doc_sent:

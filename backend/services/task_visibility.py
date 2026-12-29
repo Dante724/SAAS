@@ -78,6 +78,20 @@ async def sees_all(db, employee) -> bool:
 
 
 async def visibility_conds(db, employee) -> list:
-    """Extra WHERE conditions limiting a task query to what `employee` may see ([] for managers).
-    Always combine with Task.org_id == employee.org_id."""
-    return [] if await sees_all(db, employee) else [visible_sql(employee.id)]
+    """Extra WHERE conditions limiting a task query to what `employee` may see. Always combine with
+    Task.org_id == employee.org_id.
+
+    Two layers, both applied:
+      - Location scope (reused from the role): a task tied to a location the role doesn't include is
+        hidden; a task with no location is shop-wide. This binds managers too — a branch manager
+        sees only their branch's located tasks.
+      - Assignment: a non-manager sees only tasks assigned to them, made by them, or unassigned."""
+    from backend.services import scoping
+    conds = []
+    role = await scoping.role_for(db, employee)
+    allowed = scoping.allowed_locations(role)
+    if allowed is not None:
+        conds.append(or_(Task.location_id.is_(None), Task.location_id.in_(allowed)))
+    if not await sees_all(db, employee):
+        conds.append(visible_sql(employee.id))
+    return conds
