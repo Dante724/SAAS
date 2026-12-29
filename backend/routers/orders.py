@@ -32,6 +32,7 @@ from backend.services import industry as _ind
 from backend.services.auth import assert_perm, get_current_employee, has_perm, require_perm, record_scope
 from backend.services.batching import names_by_id, rows_by
 from backend.services.numbering import next_number
+from backend.services.valuation import cost_or_blank
 from backend.services.dates import now_utc, wall_now_for
 from backend.services.money import Pct, Qty  # NUMERIC input bounds (N3)
 
@@ -4276,12 +4277,23 @@ async def create_po_from_order(
             if not order.is_estimate:
                 l.pending_stock = short   # nothing was taken from stock for it yet: owed on arrival
             created_parts.append({"id": part.id, "name": part.name})
-        needed.append((part_id, short, l.cost_price or 0.0, l.description))
+        else:
+            part = (await db.execute(select(Part).where(
+                Part.id == part_id, Part.org_id == current.org_id))).scalar_one_or_none()
+        # B6: price the PO line from the PRODUCT's own known cost first (its moving average, then its
+        # list cost), and only then the job line's cost — and only if that is above 0. The job line's
+        # cost_price is a blend of units already drawn from stock, so it under-prices the units still
+        # to buy (an average of 15 showed up as 11.67, or 5 when all were added at once); and a job
+        # line cost of 0 can't be told from "never set", so it must not make the order line free. A
+        # never-priced part with no job cost stays a BLANK line (received at its average on arrival),
+        # never 0, so a work order can't raise a purchase order that books stock in free.
+        job_cost = float(l.cost_price) if (l.cost_price or 0) > 0 else None
+        needed.append((part_id, short, cost_or_blank(part) or job_cost, l.description))
 
     if not needed:
         raise HTTPException(400, "Nothing to order — all parts on this work order are in stock")
 
-    total = sum(qty * cost for _, qty, cost, _ in needed)
+    total = sum(qty * (cost or 0) for _, qty, cost, _ in needed)
     po = PurchaseOrder(
         supplier_id=supplier.id, location_id=order.location_id,
         org_id=current.org_id, po_number=await next_number(db, current.org_id, "po"),
