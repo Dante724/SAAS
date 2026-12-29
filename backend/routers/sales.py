@@ -2304,6 +2304,17 @@ async def _counted_once(db, st: Stocktake, line, unit) -> bool:
                                serial_key=key, serialized_item_id=unit.id, created_at=now_utc())
 
 
+async def _uses_bins(db, st: Stocktake) -> bool:
+    """Bins mean something to this count: the shop's setting is on, or it was started by bin."""
+    from backend.services import bin_picks
+    return bool(st.by_bin or st.bin_id or await bin_picks.enabled(db, st.org_id))
+
+
+async def _bin_by_name(db, st: Stocktake, name: str):
+    from backend.routers.bins import find_by_name
+    return await find_by_name(db, st.org_id, name, location_id=st.location_id, warehouse_id=st.warehouse_id)
+
+
 def _in_scope(st: Stocktake, part: Part) -> bool:
     return not st.category_id or part.category_id == st.category_id
 
@@ -2322,8 +2333,9 @@ async def scan_count(
     stock) or, with `register_unknown`, registered as a new product and flagged on the
     count sheet so someone reviews it before posting.
 
-    ii144c: a bin label answers {"bin": {...}} — the screen counts the next scans in that bin. A
-    unit's serial counts once however often it is scanned; a blind count adds one per scan.
+    ii144c: a bin label, or a bin's typed name, answers {"bin": {...}}: the screen counts the next
+    scans in that bin. A unit's serial counts once however often it is scanned; a blind count adds
+    one per scan.
     """
     st = await _load_open_stocktake(db, current, st_id)
     code = data.code.strip()
@@ -2331,10 +2343,15 @@ async def scan_count(
         raise HTTPException(422, "Scan or type a code")
 
     from backend.routers.bins import find_by_code as _bin_by_code
-    from backend.services import bin_picks
+    uses_bins = await _uses_bins(db, st)
     b = await _bin_by_code(db, current.org_id, code, names=False)
-    if b and not (st.by_bin or st.bin_id or await bin_picks.enabled(db, current.org_id)):
+    if b and not uses_bins:
         raise HTTPException(409, f"“{code}” isn't a product code")   # setting off: never a new product either
+    part = unit = None
+    if not b:
+        part, unit = await _find_for_count(db, current.org_id, code)
+        if not part and uses_bins:
+            b = await _bin_by_name(db, st, code)      # a product's own code wins over a bin's name
     if b:
         if b.location_id != st.location_id:
             raise HTTPException(409, f"Bin '{b.name}' is at another location")
@@ -2345,7 +2362,6 @@ async def scan_count(
             await db.commit()
         return {"ok": True, "bin": {"id": b.id, "name": b.name}, "by_bin": bool(st.by_bin)}
 
-    part, unit = await _find_for_count(db, current.org_id, code)
     is_unknown = False
     if not part:
         if not data.register_unknown:
@@ -2489,6 +2505,7 @@ async def import_counts(
     only some lines filled in is a partial count. A `bin_field` column puts each row in its bin."""
     from backend.routers.bins import find_by_code as _bin_by_code
     st = await _load_open_stocktake(db, current, st_id)
+    uses_bins = await _uses_bins(db, st)
     applied = 0
     errors: list[dict] = []
     seen_lines: set = set()
@@ -2526,6 +2543,10 @@ async def import_counts(
         part, unit = await _find_for_count(db, current.org_id, code)
         created = False
         if not part:
+            if await _bin_by_code(db, current.org_id, code, names=False) or (uses_bins and await _bin_by_name(db, st, code)):
+                errors.append({"row": i + 1, "error": f"“{code}” is a bin, not a product" if uses_bins
+                               else f"“{code}” isn't a product code"})
+                continue
             if not data.register_unknown:
                 errors.append({"row": i + 1, "error": f"Unknown code “{code}”"})
                 continue
