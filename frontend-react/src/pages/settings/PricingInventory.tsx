@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { useMe } from "../../context/Me";
 import { money } from "../orders/types";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
@@ -227,8 +228,14 @@ export function InventoryPage({ warehouses, currency, onAdd, onEdit, onDelete }:
   const [msg, setMsg] = useState<string | null>(null);
   const [patterns, setPatterns] = useState(false);
   const [failed, setFailed] = useState(false);   // same rule as Pricing: no blanks to save
+  const { can } = useMe();
+  const canSettings = can("can_manage_settings");   // the PO approval limit is the owner's control
+  // H-37: the approval gate is on when a limit is set (>0). Local toggle so it can be switched off
+  // (→ limit 0, no gate anywhere) and back on without losing the field.
+  const [reqApproval, setReqApproval] = useState(false);
   const load = () => { setFailed(false); api.get<any>("/staff/inventory-settings").then((r) => { setC(r || {}); setOrig(JSON.stringify(r || {})); }).catch(() => setFailed(true)); };
   useEffect(() => { load(); }, []);
+  useEffect(() => { setReqApproval(Number(c?.po_approval_threshold) > 0); }, [orig]);
   const set = (k: string, v: any) => setC((s: any) => ({ ...s, [k]: v }));
   const dirty = !!c && JSON.stringify(c) !== orig;
   async function save() {
@@ -360,12 +367,24 @@ export function InventoryPage({ warehouses, currency, onAdd, onEdit, onDelete }:
           </div>
         </Card>
 
+        {canSettings && (
         <Card title="Purchasing">
-          <Field label="Purchase orders over this need approval" hint="0 = no approval needed">
-            <div className="relative max-w-[200px]"><span className="absolute left-3 top-2.5 text-sm text-ink-tertiary">{currency || "$"}</span>
-              <input type="number" min={0} value={c.po_approval_threshold ?? 0} onChange={(e) => set("po_approval_threshold", Number(e.target.value))} className={`${inp} pl-8`} /></div>
-          </Field>
+          <div className="flex items-center gap-3 py-1">
+            <span className="min-w-0"><span className="block text-sm text-ink-primary">Require approval for large purchase orders</span>
+              <span className="block text-xs text-ink-tertiary">Off, anyone who can buy places any order. On, a manager approves orders at or above your limit.</span></span>
+            <span className="ml-auto"><Switch label="Require approval for large purchase orders" on={reqApproval}
+              onChange={(v) => { setReqApproval(v); if (!v) set("po_approval_threshold", 0); else if (!(Number(c.po_approval_threshold) > 0)) set("po_approval_threshold", 1000); }} /></span>
+          </div>
+          {reqApproval && (
+            <div className="pt-3 mt-1 border-t border-slate-100">
+              <Field label="Approval needed at or above" hint="An order this size or larger needs a manager with the “Approve purchase orders” permission.">
+                <div className="relative max-w-[200px]"><span className="absolute left-3 top-2.5 text-sm text-ink-tertiary">{currency || "$"}</span>
+                  <input type="number" min={0} value={c.po_approval_threshold ?? 0} onChange={(e) => set("po_approval_threshold", Number(e.target.value))} className={`${inp} pl-8`} /></div>
+              </Field>
+            </div>
+          )}
         </Card>
+        )}
       </>)}
 
       {c && <SaveBar dirty={dirty} busy={busy} onSave={save} onDiscard={() => setC(JSON.parse(orig || "{}"))} />}
