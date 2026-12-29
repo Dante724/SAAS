@@ -1614,6 +1614,7 @@ async def _create_order(data: OrderIn, db: AsyncSession, current: Employee):
         await _assert_line_ref(db, current.org_id, li)
         if _hide_cost or _fixed_cost:
             li.cost_price = await _catalog_cost(db, current.org_id, li.kind, li.ref_id)
+        await _apply_line_price_right(db, current, li)   # H-01: edit-price right at create too
         await _apply_client_discount(db, current.org_id, data.client_id, li, allowed_pts=_allowed_pts)
         await _auto_apply_tax(db, current.org_id, li, data.location_id)   # launch B4: lines on a new job were never taxed
         await _guard_discount_approval(db, current.org_id, _perms_create, li.discount, li.discount_type, is_owner=_unlimited,
@@ -5768,6 +5769,28 @@ async def _catalog_price(db, org_id, kind, ref_id) -> float:
     p = (await db.execute(select(Part).where(Part.id == ref_id, Part.org_id == org_id))).scalar_one_or_none()
     return float(((p.repair_price or 0) or p.sell_price or 0) if p else 0)
 
+async def _apply_line_price_right(db, current, li) -> None:
+    """H-01 (Orderry parity): pricing a catalog product/service line away from its catalog price
+    needs the 'edit sale price' right — when the line is ADDED, not only when it is edited
+    (update_line enforces the same right). Without it a technician could sell an 1,800 part for 1.
+
+    The owner and roles holding the right set any price. A line left at its catalog price (the
+    default the drawer shows) always goes through. A role that can SEE prices but can't edit them
+    is refused, as on edit; one that can't even see prices never typed a price, so it silently
+    takes the catalog price (as the no-view branch already does elsewhere)."""
+    if not li.ref_id or li.kind not in ("service", "product"):
+        return
+    if await has_perm(db, current, "can_edit_sale_price_no_approval"):
+        return
+    cat = await _catalog_price(db, current.org_id, li.kind, li.ref_id)
+    if abs(float(li.unit_price or 0) - cat) <= 0.005:
+        return
+    from backend.services.auth import permission_refused
+    if await has_perm(db, current, "can_view_item_prices"):
+        raise permission_refused("can_edit_sale_price_no_approval")
+    li.unit_price = cat
+
+
 async def _catalog_warranty(db, org_id, kind, ref_id) -> int:
     """G2 — a picked product/service carries its catalog warranty onto the job line, so the
     warranty starts when the job closes. Custom lines have none unless typed in."""
@@ -5872,6 +5895,8 @@ async def _add_line(order_id: str, data: LineIn, db: AsyncSession, current: Empl
     # Someone who can't see item prices picked without one: a catalog item is billed at its price.
     if data.ref_id and data.kind in ("service", "product") and not await has_perm(db, current, "can_view_item_prices"):
         data.unit_price = await _catalog_price(db, current.org_id, data.kind, data.ref_id)
+    # H-01: setting the price away from the catalog needs the edit-price right, at add time too.
+    await _apply_line_price_right(db, current, data)
 
     # Build 126 (Orderry parity): a custom line can be saved to the catalog as a reusable
     # service or product, or kept as a one-off for this order only. When saving, we create
@@ -6206,16 +6231,6 @@ async def _unwind_out_of_reach(db, order, part_id, location_id) -> HTTPException
                               f"who works at {where}, to do this.")
 
 
-def _can_override_reservation(perms, current) -> bool:
-    """Admin-override is opt-in (default-deny), unlike the rest of the default-allow catalog:
-    only the owner (no role) or a role with can_override_reservation explicitly enabled may
-    consume stock reserved for another job."""
-    if perms.get("can_override_reservation") is True:
-        return True
-    # {} is the owner (_order_perms); a roleless invitee's perms are all False (launch B10).
-    return not getattr(current, "role_id", None) and "can_override_reservation" not in perms
-
-
 async def _resolve_variant_part(db, org_id, configured, device):
     """144db — device-aware job-kit slot. Given the configured fallback part and the WO's device,
     return the in-category part that FITS the device, preferring one with stock. No device, no
@@ -6293,7 +6308,10 @@ async def _maybe_deduct(db, order, line, qty, perms, current, *, picks=None, ser
                                         order_id=order.id, qty=qty)
         want = max(min(qty, max(p["free"], 0) + p["own"]), 0)
     else:
-        allow_override = _can_override_reservation(perms, current)
+        # H-11: the owner can always take reserved goods (Orderry). has_perm is owner-aware
+        # (auth.is_shop_owner), so an owner carrying an explicit role is no longer refused the way
+        # the role-map-only check refused them; roles still need can_override_reservation ticked.
+        allow_override = await has_perm(db, current, "can_override_reservation")
     g = {"take": 0, "pending": 0, "blocked": 0}
     if want > 0:
         g = await _rsv.guard_and_draw(

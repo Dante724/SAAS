@@ -1208,6 +1208,13 @@ async def write_off(pid: str, data: WriteOffIn, db: AsyncSession = Depends(get_d
             serial_log.record(db, si, "written_off", ref_type="product_write_off",
                               label=(getattr(data, "reason", None) or "Written off"), actor_id=current.id)
             done.append(si)
+        # H-10: don't take units reserved for a job (the till already blocks this).
+        from backend.services import stock_rows as _sr
+        _free = await _sr.free(db, p.id, data.location_id)
+        if len(done) > _free + 1e-9:
+            raise HTTPException(
+                409, f"Can't write off {len(done)} of “{p.name}” — only {max(_free, 0):g} are free; "
+                     f"the rest are reserved for a job. Release the hold first.")
         # one write-off path (services/stock_writeoff): out of the unit's own bin and its own cost
         # layer, logged as an outflow (it was +qty here)
         from backend.services import stock_writeoff
@@ -1234,7 +1241,7 @@ async def write_off(pid: str, data: WriteOffIn, db: AsyncSession = Depends(get_d
     # the movement logged as an outflow (it was +qty here)
     from backend.services import stock_writeoff
     out = await stock_writeoff.write_off(db, part=p, location_id=data.location_id, qty=qty,
-                                         created_by_id=current.id)
+                                         created_by_id=current.id, respect_reservations=True)
     await db.commit()
     return {"ok": True, "qty": qty, "method": "FEFO" if p.expiry_tracking else "FIFO",
             "qty_available": out["qty_available"]}

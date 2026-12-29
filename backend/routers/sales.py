@@ -38,14 +38,11 @@ st_router = APIRouter(prefix="/api/stocktake", tags=["stocktake"])
 
 async def _can_override_reservation(db, current) -> bool:
     """144at — opt-in (default-deny) override: owner, or a role with can_override_reservation
-    explicitly on, may consume stock reserved for a job."""
-    if not getattr(current, "role_id", None):
-        from backend.services.auth import is_shop_owner
-        return await is_shop_owner(db, current)   # no role isn't the owner (launch B10)
-    from backend.models import Role
-    role = (await db.execute(select(Role).where(Role.id == current.role_id))).scalar_one_or_none()
-    from backend.services.permissions import role_allows
-    return bool(role and role_allows(role, "can_override_reservation"))
+    explicitly on, may consume stock reserved for a job. H-11: routed through has_perm so an owner
+    carrying an explicit role (which never ticks this opt-in right) can still always take reserved
+    goods, as Orderry allows."""
+    from backend.services.auth import has_perm
+    return await has_perm(db, current, "can_override_reservation")
 
 
 # ─────────────────────────────── SALES ───────────────────────────────
@@ -1815,6 +1812,34 @@ async def post_stocktake(
     # first so a sale can't land between reading and adjusting.
     held = {pid: await stock_rows.rows(db, pid, st.location_id, lock=True)
             for pid in sorted({l.part_id for l in lines})}
+
+    def _on_shelf(l) -> float:
+        line_bin = l.bin_id or st.bin_id
+        if line_bin:
+            target = [r for r in held[l.part_id] if r.bin_id == line_bin]
+        elif st.by_bin:
+            target = [r for r in held[l.part_id] if r.bin_id is None]
+        else:
+            target = held[l.part_id]
+        return sum(max(float(r.qty_available or 0), 0) for r in target)
+
+    # H-09: re-base against the current book any line that ANOTHER stock take has re-stated since
+    # this one began. A sale or write-off between count and post is a real movement the variance
+    # (count − book-at-count) correctly absorbs; but another count doesn't move stock, it RESTATES
+    # the book, so applying this count's variance on top double-counts — two counts of 20 against a
+    # book of 25 dropped stock to 15 instead of 20. For those lines we set the shelf to the counted
+    # number (Orderry's rule), which is also idempotent: re-posting changes nothing.
+    rival_parts: set = set()
+    if lines:
+        rival_parts = set((await db.execute(select(StockMovement.part_id).where(
+            StockMovement.org_id == current.org_id, StockMovement.location_id == st.location_id,
+            StockMovement.ref_type == "stocktake", StockMovement.ref_id != st.id,
+            StockMovement.created_at >= st.created_at,
+            StockMovement.part_id.in_({l.part_id for l in lines})))).scalars().all())
+    for l in lines:
+        if l.part_id in rival_parts and l.counted_qty is not None:
+            l.variance = round((l.counted_qty or 0) - _on_shelf(l), 3)
+
     # Audit INV-01: a shortage is applied to the book as it is now, so stock that left after the
     # count can leave less on the shelf than the count says is missing (counted 3 of 5, then 4
     # written off: −2 against 1). That count no longer describes the shelf — taking it would drive
@@ -1824,14 +1849,7 @@ async def post_stocktake(
     for l in lines:
         if not l.variance or l.variance > 0:
             continue
-        line_bin = l.bin_id or st.bin_id
-        if line_bin:
-            target = [r for r in held[l.part_id] if r.bin_id == line_bin]
-        elif st.by_bin:
-            target = [r for r in held[l.part_id] if r.bin_id is None]
-        else:
-            target = held[l.part_id]
-        on_shelf = sum(max(float(r.qty_available or 0), 0) for r in target)
+        on_shelf = _on_shelf(l)
         if -l.variance > on_shelf + 1e-9:
             stale.append((l, on_shelf))
     if stale:

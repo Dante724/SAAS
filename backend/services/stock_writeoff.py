@@ -64,15 +64,25 @@ async def write_off(db, *, part: Part, location_id: str, qty: float, created_by_
                     movement_type: str = "writeoff", ref_type: Optional[str] = "writeoff",
                     ref_id: Optional[str] = None, warehouse_id: Optional[str] = None,
                     bin_id: Optional[str] = None, batch_id: Optional[str] = None,
-                    whole_check: bool = True, picks: Optional[list] = None) -> dict:
+                    whole_check: bool = True, picks: Optional[list] = None,
+                    respect_reservations: bool = False) -> dict:
     """Write `qty` (> 0) of `part` off at `location_id`. Returns {qty, cost, qty_available}.
     `picks` are the bins a person chose (services/bin_picks): exactly those, or 409.
-    `whole_check=False` lets an archive clear out a fractional count left by older data."""
+    `whole_check=False` lets an archive clear out a fractional count left by older data.
+    `respect_reservations` (H-10): a write-off can't take units reserved for a job — only free
+    stock (on-hand minus holds) may be written off. The till already enforces this; a write-off
+    used to ignore holds and take reserved units out from under a job."""
     qty = float(qty)
     if qty <= _EPS:
         raise HTTPException(422, "Provide a positive quantity to write off")
     if whole_check:
         stock_rows.check_whole(part, qty)
+    if respect_reservations:
+        free = await stock_rows.free(db, part.id, location_id)
+        if qty > free + _EPS:
+            raise HTTPException(
+                409, f"Can't write off {qty:g} of “{part.name}” — only {max(free, 0):g} are free; "
+                     f"the rest are reserved for a job. Release the hold first.")
     try:
         from backend.services import bin_picks
         picks = await bin_picks.settle(db, part.org_id, part, picks, location_id, qty)
@@ -98,7 +108,7 @@ async def write_off(db, *, part: Part, location_id: str, qty: float, created_by_
 async def write_off_units(db, *, part: Part, location_id: str, serials, created_by_id: Optional[str] = None,
                           movement_type: str = "writeoff", ref_type: Optional[str] = "writeoff",
                           ref_id: Optional[str] = None, warehouse_id: Optional[str] = None,
-                          label: Optional[str] = None) -> dict:
+                          label: Optional[str] = None, respect_reservations: bool = False) -> dict:
     """QA F2 — write off named units of a serialized product at `location_id`: each comes out of its
     own bin and cost layer and is marked written off, so the units always match the stock count."""
     from backend.models import SerializedItem
@@ -116,6 +126,12 @@ async def write_off_units(db, *, part: Part, location_id: str, serials, created_
         if u is None:
             raise HTTPException(409, f"{sn} isn't in stock here")
         units.append(u)
+    if respect_reservations:
+        free = await stock_rows.free(db, part.id, location_id)
+        if len(units) > free + _EPS:
+            raise HTTPException(
+                409, f"Can't write off {len(units):g} of “{part.name}” — only {max(free, 0):g} are "
+                     f"free; the rest are reserved for a job. Release the hold first.")
     cost, out = 0.0, None
     for u in units:
         out = await write_off(db, part=part, location_id=location_id, qty=1, created_by_id=created_by_id,
