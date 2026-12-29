@@ -70,6 +70,8 @@ async def test_transfer_rate_snapshot_keeps_8dp(client, db):
     await client.post("/api/finance/currencies", headers=H, json={"code": sec, "rate": VND})
     till = await C.account(client, H, "Till")
     fx = await C.account(client, H, "Dong box", currency_code=sec)
+    await client.post("/api/cash/transactions",
+                      json={"account_id": fx, "txn_type": "income", "amount": 1_000_000}, headers=H)  # H-21: fund source
     r = await client.post("/api/cash/transfer", headers=H, json={
         "from_account_id": fx, "to_account_id": till, "amount": 1_000_000})
     assert r.status_code == 201, r.text
