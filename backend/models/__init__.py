@@ -2120,7 +2120,9 @@ class Task(OrgScoped, Base):
     # Recurrence: {freq: daily|weekly|monthly|every_n, interval, weekday?, day?, anchor:isodate}.
     recurrence_rule: Mapped[Optional[dict]] = mapped_column(_jsonb())
     recurrence_series_id: Mapped[Optional[str]] = mapped_column(String, index=True)  # shared by every instance of a series
-    require_checklist_done: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())  # gate Done on a finished checklist
+    # Gate Done on a finished checklist. Null = inherit Organisation.require_checklist_done_default;
+    # True/False = explicit per-task override.
+    require_checklist_done: Mapped[Optional[bool]] = mapped_column(Boolean)
     assigned_to_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"), index=True)
     assignee_ids: Mapped[Optional[list]] = mapped_column(JSON, default=list)  # 144ex: multiple technicians (primary owner stays assigned_to_id)
     created_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"), index=True)

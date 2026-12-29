@@ -967,6 +967,7 @@ async def get_company(
         # Settings › Finance › Invoices reads these back (QA 12-13 bug 16: they looked unsaved).
         "auto_draft_invoice_on_close": bool(getattr(org, "auto_draft_invoice_on_close", False)),
         "default_invoice_display": getattr(org, "default_invoice_display", None) or "detailed",
+        "require_checklist_done_default": bool(getattr(org, "require_checklist_done_default", False)),
     }
     if not admin:
         for k in ("account_id", "company_note", "payment_provider", "require_mfa", "max_sessions_per_login"):
@@ -1018,6 +1019,7 @@ class CompanyIn(BaseModel):
     book_show_employee_step: Optional[bool] = None      # 144dr: online appointment employee-pick step
     auto_draft_invoice_on_close: Optional[bool] = None  # 144dr: auto-draft an invoice when a WO closes
     default_invoice_display: Optional[str] = None       # 144dr: detailed|simplified|one_line
+    require_checklist_done_default: Optional[bool] = None  # Tasks: block Done until the checklist is finished
 
 
 @router.put("/company")
@@ -1109,6 +1111,8 @@ async def update_company(
             payload.pop(k)                       # as below
     if payload.get("part_arrived_alerts", True) is None:
         payload.pop("part_arrived_alerts")       # an empty value changes nothing (the column is NOT NULL)
+    if payload.get("require_checklist_done_default", True) is None:
+        payload.pop("require_checklist_done_default")   # NOT NULL column: an empty value changes nothing
     if payload.get("part_arrived_alerts") is False and org.part_arrived_alerts:
         from backend.services import part_arrivals
         await part_arrivals.clear_all(db, org.id, current.id)

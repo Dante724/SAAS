@@ -28,8 +28,9 @@ def upgrade() -> None:
     op.add_column("tasks", sa.Column("description_doc", _jsonb(), nullable=True))
     op.add_column("tasks", sa.Column("recurrence_rule", _jsonb(), nullable=True))
     op.add_column("tasks", sa.Column("recurrence_series_id", sa.String(), nullable=True))
-    op.add_column("tasks", sa.Column("require_checklist_done", sa.Boolean(),
-                                     nullable=False, server_default=sa.false()))
+    # Null = inherit the org default; True/False = explicit per-task override. No server_default so
+    # existing rows read as "inherit", not "explicitly off".
+    op.add_column("tasks", sa.Column("require_checklist_done", sa.Boolean(), nullable=True))
     op.create_index("ix_tasks_recurrence_series_id", "tasks", ["recurrence_series_id"])
 
     # organisations: the org default for the completion gate

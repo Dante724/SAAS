@@ -521,3 +521,59 @@ async def add_comment(
 ):
     await core.comment(db, current, await _load(db, current, task_id), data.body)
     return {"ok": True}
+
+
+# ── checklist items ────────────────────────────────────────────────────────────
+class ChecklistItemIn(BaseModel):
+    text: str = Field(min_length=1, max_length=500)
+
+
+class ChecklistItemPatch(BaseModel):
+    text: Optional[str] = Field(default=None, max_length=500)
+    done: Optional[bool] = None
+
+
+@router.get("/{task_id}/checklist")
+async def list_checklist(
+    task_id: str,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    t = await _load(db, current, task_id)
+    return {"items": [core.ser_checklist_item(i) for i in await core.list_checklist(db, t)]}
+
+
+@router.post("/{task_id}/checklist", status_code=201)
+async def add_checklist_item(
+    task_id: str, data: ChecklistItemIn,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    t = await _load(db, current, task_id)
+    await core.check_may_change(db, current, t)
+    i = await core.add_checklist_item(db, current, t, data.text)
+    return core.ser_checklist_item(i)
+
+
+@router.patch("/{task_id}/checklist/{item_id}")
+async def update_checklist_item(
+    task_id: str, item_id: str, data: ChecklistItemPatch,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    t = await _load(db, current, task_id)
+    await core.check_may_change(db, current, t)
+    i = await core.set_checklist_item(db, current, t, item_id, done=data.done, text=data.text)
+    return core.ser_checklist_item(i)
+
+
+@router.delete("/{task_id}/checklist/{item_id}")
+async def delete_checklist_item(
+    task_id: str, item_id: str,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    t = await _load(db, current, task_id)
+    await core.check_may_change(db, current, t)
+    await core.delete_checklist_item(db, current, t, item_id)
+    return {"ok": True}

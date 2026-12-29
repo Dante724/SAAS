@@ -57,7 +57,7 @@ def test_existing_rows_upgrade_without_backfill_or_rewrite(tmp_path):
     assert rows["t2"][1] is None and rows["t2"][2] == 0
     # server_default materialised on existing rows
     assert rows["t1"][4] is None                     # recurrence_series_id null
-    assert rows["t1"][5] in (0, False)               # require_checklist_done defaulted false
+    assert rows["t1"][5] is None                     # require_checklist_done null = inherit org default
     # org default materialised
     org_default = con.execute("SELECT require_checklist_done_default FROM organisations WHERE id='orgA'").fetchone()[0]
     assert org_default in (0, False)

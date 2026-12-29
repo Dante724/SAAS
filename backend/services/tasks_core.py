@@ -22,7 +22,7 @@ from typing import Optional, Union
 
 from fastapi import HTTPException
 from pydantic import BaseModel, field_validator
-from sqlalchemy import select
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.models import (
@@ -58,6 +58,7 @@ class TaskIn(BaseModel):
     lead_id: Optional[str] = None
     location_id: Optional[str] = None
     parent_task_id: Optional[str] = None
+    require_checklist_done: Optional[bool] = None   # per-task gate override (null = inherit org default)
 
     @field_validator("priority", mode="before")
     @classmethod
@@ -76,6 +77,7 @@ class TaskPatch(BaseModel):
     due_at: Optional[str] = None
     client_id: Optional[str] = None
     order_id: Optional[str] = None
+    require_checklist_done: Optional[bool] = None   # per-task gate override (null = inherit org default)
 
     @field_validator("priority", mode="before")
     @classmethod
@@ -114,6 +116,23 @@ async def names(db: AsyncSession, org_id: str) -> dict:
         Employee.org_id == org_id))).scalars().all()}
 
 
+async def checklist_counts(db: AsyncSession, task_ids) -> dict:
+    """task id → {"done": n, "total": m} for the tasks that have checklist items, in one grouped
+    query. Tasks with no items are absent (the serializer shows null, not 0/0, so the UI can tell
+    "no checklist" from "nothing ticked yet")."""
+    from backend.models import TaskChecklistItem
+    ids = [i for i in task_ids if i]
+    if not ids:
+        return {}
+    rows = (await db.execute(
+        select(TaskChecklistItem.task_id,
+               func.count().label("total"),
+               func.sum(case((TaskChecklistItem.done.is_(True), 1), else_=0)).label("done"))
+        .where(TaskChecklistItem.task_id.in_(ids))
+        .group_by(TaskChecklistItem.task_id))).all()
+    return {tid: {"done": int(done or 0), "total": int(total)} for tid, total, done in rows}
+
+
 async def items(db: AsyncSession, current: Employee, rows) -> list[dict]:
     """List items for `rows` with names, job numbers and client names batch-loaded (a few queries
     whatever the row count). The one shape GET /api/tasks, GET /api/tasks/{id} and My day return.
@@ -121,14 +140,16 @@ async def items(db: AsyncSession, current: Employee, rows) -> list[dict]:
     who = await names(db, current.org_id)
     jobs = await linked_orders(db, current, [t.order_id for t in rows])
     clients = await client_names(db, current.org_id, rows, jobs)
+    counts = await checklist_counts(db, [t.id for t in rows])
     return [{**ser(t, who), "order_number": (jobs.get(t.order_id) or (None,))[0],
-             "client_name": clients.get(t.id)} for t in rows]
+             "client_name": clients.get(t.id), "checklist": counts.get(t.id)} for t in rows]
 
 
 async def shown(db: AsyncSession, current: Employee, t: Task) -> dict:
     """The shape a write answers with: the task, its people's names and its job number."""
     return {**ser(t, await names(db, current.org_id)),
-            "order_number": await order_number(db, current, t.order_id)}
+            "order_number": await order_number(db, current, t.order_id),
+            "checklist": (await checklist_counts(db, [t.id])).get(t.id)}
 
 
 def shown_client(t: Task, jobs: dict):
@@ -276,6 +297,28 @@ async def check_may_change(db: AsyncSession, current: Employee, t: Task) -> None
         raise HTTPException(403, "Only the person who made this task, its assignees or a manager can change it.")
 
 
+# ── completion gate (checklist) ────────────────────────────────────────────────────────────────
+async def _org_checklist_gate_default(db: AsyncSession, org_id: str) -> bool:
+    from backend.models import Organisation
+    val = (await db.execute(select(Organisation.require_checklist_done_default)
+                            .where(Organisation.id == org_id))).scalar_one_or_none()
+    return bool(val)
+
+
+async def checklist_blocks_done(db: AsyncSession, t: Task) -> bool:
+    """True when moving this task to Done must be refused: the gate is on (per-task override, else the
+    org default) and at least one checklist item is still unticked."""
+    from backend.models import TaskChecklistItem
+    gate = t.require_checklist_done
+    if gate is None:
+        gate = await _org_checklist_gate_default(db, t.org_id)
+    if not gate:
+        return False
+    unticked = (await db.execute(select(func.count()).select_from(TaskChecklistItem).where(
+        TaskChecklistItem.task_id == t.id, TaskChecklistItem.done.is_(False)))).scalar_one()
+    return unticked > 0
+
+
 # ── Tasks upgrade: the three new, sensitive abilities (all OPT_IN → off until granted) ─────────
 # Tasks themselves stay open to the creator/assignee/manager rule above; these gate the new
 # repeating-task setup, deleting someone else's comment, and flipping a note to customer-visible.
@@ -371,6 +414,7 @@ async def create(db: AsyncSession, current: Employee, data: TaskIn, ids: list, p
         order_id=data.order_id or None, client_id=data.client_id, lead_id=data.lead_id,
         location_id=data.location_id or current.location_id,
         parent_task_id=data.parent_task_id, priority=data.priority,
+        require_checklist_done=data.require_checklist_done,
         due_at=await parse_due(db, current, data.due_at),
         status="todo", source=source)
     db.add(t)
@@ -395,6 +439,7 @@ async def update(db: AsyncSession, current: Employee, t: Task, data: TaskPatch) 
     # Validate the rich description up front so a bad doc is a clean 422 with no partial write.
     doc_sent = "description_doc" in data.model_fields_set
     new_doc = coerce_doc(data.description_doc) if doc_sent else None
+    rcd_sent = "require_checklist_done" in data.model_fields_set
     new_people = list(data.assignee_ids or []) + ([data.assigned_to_id] if data.assigned_to_id else [])
     if new_people:
         await check_assign(db, current, [p for p in new_people if p not in (t.assignee_ids or []) and p != t.assigned_to_id])
@@ -415,6 +460,11 @@ async def update(db: AsyncSession, current: Employee, t: Task, data: TaskPatch) 
         t.description_doc = new_doc
         if new_doc is not None:
             t.description = doc_to_text(new_doc)
+    # The per-task completion-gate override (null = inherit the org default). Applied before the
+    # gate is checked below, so flipping the override off in the same PATCH that finishes the task
+    # lets it close.
+    if rcd_sent:
+        t.require_checklist_done = data.require_checklist_done
     if data.assignee_ids is not None:
         ids = list(dict.fromkeys(data.assignee_ids))
         # keep the primary owner inside the set (and default it if it fell out)
@@ -438,6 +488,11 @@ async def update(db: AsyncSession, current: Employee, t: Task, data: TaskPatch) 
         await rearm(db, current.org_id, [t.id])
     completed = False
     if data.status is not None:
+        # Completion gate: when the task (or the org default) requires a finished checklist, Done is
+        # refused while any item is unticked. A rejected move leaves no trace — no feed line, no
+        # audit — so the request rolls back cleanly.
+        if data.status == "done" and prev_status != "done" and await checklist_blocks_done(db, t):
+            raise HTTPException(422, "Finish the checklist before marking this task done.")
         t.status = data.status
         if data.status == "done" and (prev_status != "done" or not t.completed_at):
             t.completed_at = now_utc()
@@ -515,6 +570,95 @@ async def comment(db: AsyncSession, current: Employee, t: Task, body: str) -> No
     await notify(db, current, t, "changed")
     await db.commit()
     await send_pushes(db)
+
+
+# ── checklist items ────────────────────────────────────────────────────────────────────────────
+def ser_checklist_item(i) -> dict:
+    return {"id": i.id, "task_id": i.task_id, "text": i.text, "done": bool(i.done),
+            "done_by_id": i.done_by_id,
+            "done_at": i.done_at.isoformat() if i.done_at else None,
+            "sort_order": i.sort_order,
+            "created_at": i.created_at.isoformat() if i.created_at else None}
+
+
+async def list_checklist(db: AsyncSession, t: Task) -> list:
+    from backend.models import TaskChecklistItem
+    return (await db.execute(select(TaskChecklistItem).where(
+        TaskChecklistItem.task_id == t.id, TaskChecklistItem.org_id == t.org_id)
+        .order_by(TaskChecklistItem.sort_order, TaskChecklistItem.created_at,
+                  TaskChecklistItem.id))).scalars().all()
+
+
+async def _checklist_item(db: AsyncSession, t: Task, item_id: str):
+    from backend.models import TaskChecklistItem
+    i = (await db.execute(select(TaskChecklistItem).where(
+        TaskChecklistItem.id == item_id, TaskChecklistItem.task_id == t.id,
+        TaskChecklistItem.org_id == t.org_id))).scalar_one_or_none()
+    if i is None:
+        raise HTTPException(404, "Checklist item not found")
+    return i
+
+
+async def add_checklist_item(db: AsyncSession, current: Employee, t: Task, text: str):
+    """Append an item to the end of the task's checklist. The caller has already passed
+    check_may_change (same right as editing the task)."""
+    from backend.models import TaskChecklistItem
+    text = (text or "").strip()
+    if not text:
+        raise HTTPException(422, "A checklist item needs some text.")
+    if len(text) > 500:
+        raise HTTPException(422, "A checklist item can be at most 500 characters.")
+    top = (await db.execute(select(func.max(TaskChecklistItem.sort_order)).where(
+        TaskChecklistItem.task_id == t.id, TaskChecklistItem.org_id == t.org_id))).scalar_one()
+    i = TaskChecklistItem(org_id=t.org_id, task_id=t.id, text=text,
+                          sort_order=(top + 1) if top is not None else 0)
+    db.add(i)
+    await db.flush()
+    from backend.services import audit
+    await audit.record(db, org_id=t.org_id, actor_id=current.id, action="task.checklist.add",
+                       entity_type="task", entity_id=t.id, diff={"text": text})
+    await db.commit()
+    await db.refresh(i)
+    return i
+
+
+async def set_checklist_item(db: AsyncSession, current: Employee, t: Task, item_id: str,
+                             *, done: Optional[bool] = None, text: Optional[str] = None):
+    """Tick/untick or re-word an item. Ticking stamps who and when; unticking clears both."""
+    i = await _checklist_item(db, t, item_id)
+    diff = {}
+    if text is not None:
+        text = text.strip()
+        if not text:
+            raise HTTPException(422, "A checklist item needs some text.")
+        if len(text) > 500:
+            raise HTTPException(422, "A checklist item can be at most 500 characters.")
+        diff["text"] = [i.text, text]
+        i.text = text
+    if done is not None and bool(done) != bool(i.done):
+        diff["done"] = [bool(i.done), bool(done)]
+        i.done = bool(done)
+        if done:
+            i.done_by_id, i.done_at = current.id, now_utc()
+        else:
+            i.done_by_id, i.done_at = None, None
+    if diff:
+        from backend.services import audit
+        await audit.record(db, org_id=t.org_id, actor_id=current.id, action="task.checklist.edit",
+                           entity_type="task", entity_id=t.id, diff={"item": item_id, **diff})
+        await db.commit()
+        await db.refresh(i)
+    return i
+
+
+async def delete_checklist_item(db: AsyncSession, current: Employee, t: Task, item_id: str) -> None:
+    i = await _checklist_item(db, t, item_id)
+    text = i.text
+    await db.delete(i)
+    from backend.services import audit
+    await audit.record(db, org_id=t.org_id, actor_id=current.id, action="task.checklist.delete",
+                       entity_type="task", entity_id=t.id, diff={"text": text})
+    await db.commit()
 
 
 # ── webhooks ─────────────────────────────────────────────────────────────────

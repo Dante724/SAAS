@@ -209,6 +209,9 @@ DELETE /api/tasks/{task_id} [staff]  # inline tasks_core.check_may_change: assig
 PATCH /api/tasks/{task_id} [staff]  # inline tasks_core.check_may_change + tasks_core.check_assign + tasks_core.check_order_link
 POST /api/tasks/{task_id}/comments [staff]  # commenting on a task the caller can see (_load applies task visibility)
 POST /api/tasks/{task_id}/restore [staff]  # inline tasks_core.check_may_change (creator/assignee, or a manager), as delete
+POST /api/tasks/{task_id}/checklist [staff]  # inline tasks_core.check_may_change: assignee/author, or a manager (same right as editing the task)
+PATCH /api/tasks/{task_id}/checklist/{item_id} [staff]  # inline tasks_core.check_may_change, as above
+DELETE /api/tasks/{task_id}/checklist/{item_id} [staff]  # inline tasks_core.check_may_change, as above
 # tech
 POST /api/tech/notifications/dismiss-all [staff]  # self-service: the caller's own notifications
 POST /api/tech/notifications/read-all [staff]  # self-service: the caller's own notifications
