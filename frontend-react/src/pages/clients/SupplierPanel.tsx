@@ -5,6 +5,7 @@ import { api } from "../../api/client";
 import { Supplier, money } from "../inventory/types";
 import { loadFailed } from "../../lib/notice";
 import { buttonClass } from "../../components/Button";
+import { useMe } from "../../context/Me";
 
 /** Build 144am — the supplier facet of a Contact, reused inside the unified contact form
  * (ClientDrawer's "Supplier" tab) and by the standalone SupplierDrawer. It owns the
@@ -30,9 +31,16 @@ function parseCsv(text: string): string[][] {
 }
 
 export default function SupplierPanel({ supplierId, onSaved }: { supplierId: string; onSaved?: () => void }) {
+  const { can } = useMe();
+  // What we owe a supplier is supplier money (purchase-price OR finance). The itemised statement is
+  // the finance ledger (finance only); recording a payment needs the expenses right, same as /pay.
+  const canSupplierMoney = can("can_view_purchase_price") || can("can_view_finance");
+  const canLedger = can("can_view_finance");
+  const canPay = can("can_create_expenses");
   const [sub, setSub] = useState<"ledger" | "price">("ledger");
   const [f, setF] = useState<Supplier | null>(null);
   const [led, setLed] = useState<Ledger | null>(null);
+  const [ledErr, setLedErr] = useState(false);
   const [perf, setPerf] = useState<any>(null);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -45,7 +53,13 @@ export default function SupplierPanel({ supplierId, onSaved }: { supplierId: str
 
   function reloadBalance() {
     api.get<{ items: Supplier[] }>("/suppliers").then((r) => setF((r.items || []).find((s) => s.id === supplierId) || null)).catch(loadFailed("suppliers"));
-    api.get<Ledger>(`/suppliers/${supplierId}/ledger`).then(setLed).catch(() => setLed({ supplier_balance: 0, entries: [] }));
+    // The itemised statement needs the finance right. Without it, keep the balance unknown (null) and
+    // don't fetch the ledger (it would 403). With it, a failure is a real load error, flagged for the UI.
+    if (!canLedger) { setLed({ supplier_balance: null as any, entries: [] }); return; }
+    setLedErr(false);
+    api.get<Ledger>(`/suppliers/${supplierId}/ledger`)
+      .then((l) => { setLed(l); setLedErr(false); })
+      .catch(() => { setLed({ supplier_balance: null as any, entries: [] }); setLedErr(true); });
   }
   useEffect(() => {
     reloadBalance();
@@ -104,11 +118,23 @@ export default function SupplierPanel({ supplierId, onSaved }: { supplierId: str
           {perf && perf.total_pos > 0 && (
             <div className="rounded-2xl border border-slate-200/80 p-4 space-y-3">
               <span className="text-xs font-semibold text-ink-tertiary flex items-center gap-1.5"><M n="insights" c="text-sm text-primary" />Performance</span>
-              <div className="grid grid-cols-4 gap-2 text-center">
-                {[["Spend", money(perf.total_spend)], ["On-time", perf.on_time_pct == null ? "—" : `${perf.on_time_pct}%`], ["Open POs", String(perf.open_pos)], ["POs", String(perf.total_pos)]].map(([l, v]) => (
-                  <div key={l} className="rounded-xl bg-slate-50/70 py-2"><div className="text-sm font-semibold text-ink-primary">{v}</div><div className="text-xs text-ink-tertiary ">{l}</div></div>
-                ))}
-              </div>
+              {(() => {
+                // Spend is a money figure the viewer may not be allowed to see; drop the whole tile
+                // when it's missing (never show ₹0), and fit the grid to the tiles that remain.
+                const tiles: [string, string][] = [
+                  ...(perf.total_spend != null ? [["Spend", money(perf.total_spend)] as [string, string]] : []),
+                  ["On-time", perf.on_time_pct == null ? "—" : `${perf.on_time_pct}%`],
+                  ["Open POs", String(perf.open_pos)],
+                  ["POs", String(perf.total_pos)],
+                ];
+                return (
+                  <div className={`grid ${tiles.length === 4 ? "grid-cols-4" : "grid-cols-3"} gap-2 text-center`}>
+                    {tiles.map(([l, v]) => (
+                      <div key={l} className="rounded-xl bg-slate-50/70 py-2"><div className="text-sm font-semibold text-ink-primary">{v}</div><div className="text-xs text-ink-tertiary ">{l}</div></div>
+                    ))}
+                  </div>
+                );
+              })()}
               {perf.price_trend?.length > 0 && (
                 <div className="space-y-1">
                   <div className="text-xs font-semibold text-ink-tertiary">Price trend</div>
@@ -124,12 +150,13 @@ export default function SupplierPanel({ supplierId, onSaved }: { supplierId: str
             </div>
           )}
 
+          {canSupplierMoney && (
           <div className="rounded-2xl bg-slate-50/70 border border-slate-200/80 p-4">
             <div className="flex items-baseline justify-between mb-3">
               <span className="text-xs font-semibold text-ink-tertiary ">Statement: what we owe</span>
               <div className="flex items-center gap-2">
-                <span className="text-lg font-semibold text-ink-primary">{money(led?.supplier_balance ?? f.balance ?? 0)}</span>
-                <button onClick={() => setPaying((v) => !v)} className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold text-primary border border-primary/30 hover:bg-primary/10"><M n="payments" c="text-sm" />Record payment</button>
+                <span className="text-lg font-semibold text-ink-primary">{(() => { const b = led?.supplier_balance ?? f.balance; return b == null ? "—" : money(b); })()}</span>
+                {canPay && <button onClick={() => setPaying((v) => !v)} className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold text-primary border border-primary/30 hover:bg-primary/10"><M n="payments" c="text-sm" />Record payment</button>}
               </div>
             </div>
             {paying && (
@@ -142,7 +169,9 @@ export default function SupplierPanel({ supplierId, onSaved }: { supplierId: str
                 <button onClick={paySupplier} disabled={busy} className={buttonClass("primary", "sm")}>{busy ? "…" : "Pay"}</button>
               </div>
             )}
-            {!led ? <div className="text-xs text-ink-tertiary py-4">Loading…</div>
+            {!canLedger ? null
+              : !led ? <div className="text-xs text-ink-tertiary py-4">Loading…</div>
+              : ledErr ? <div className="text-xs text-ink-tertiary py-4">Couldn't load the statement. Try again.</div>
               : led.entries.length === 0 ? <div className="text-xs text-ink-tertiary py-4">Nothing here yet. Bills and returns from this supplier show up here.</div>
                 : <div className="divide-y divide-slate-100">
                   {led.entries.map((e) => (
@@ -154,6 +183,7 @@ export default function SupplierPanel({ supplierId, onSaved }: { supplierId: str
                   ))}
                 </div>}
           </div>
+          )}
         </>
       )}
 

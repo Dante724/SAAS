@@ -29,6 +29,7 @@ from backend.models import (
     Supplier,
 )
 from backend.services.auth import get_current_employee, require_perm
+from backend.services.redact import can_see_costs
 from backend.services.currency import group_amount
 from backend.services.money import q2
 from backend.services.dates import shop_today
@@ -37,14 +38,17 @@ from backend.core.spreadsheet import MAX_IMPORT_ROWS
 router = APIRouter(prefix="/api/suppliers", tags=["inventory"])
 
 
-def _ser(s: Supplier) -> dict:
-    return {"id": s.id, "name": s.name, "contact_name": s.contact_name,
-            "phone": s.phone, "email": s.email, "lead_days": s.lead_days,
-            "balance": float(s.balance or 0), "currency": s.currency,
-            # Build 144am — the unified Contact this supplier mirrors, so the UI can open
-            # the one contact form (with the Client/Supplier role switch) instead of a
-            # separate supplier sheet.
-            "client_id": s.client_id}
+def _ser(s: Supplier, money: bool = True) -> dict:
+    d = {"id": s.id, "name": s.name, "contact_name": s.contact_name,
+         "phone": s.phone, "email": s.email, "lead_days": s.lead_days,
+         "currency": s.currency,
+         # Build 144am — the unified Contact this supplier mirrors, so the UI can open
+         # the one contact form (with the Client/Supplier role switch) instead of a
+         # separate supplier sheet.
+         "client_id": s.client_id}
+    if money:                           # what the shop owes: price OR finance right (redact.py)
+        d["balance"] = float(s.balance or 0)
+    return d
 
 
 @router.get("")
@@ -61,7 +65,9 @@ async def list_suppliers(
         q = q.where(sm.contact_match([Supplier.name, Supplier.contact_name], Supplier.phone,
                                      Supplier.email, search))
     rows = (await db.execute(q.order_by(Supplier.name))).scalars().all()
-    return {"items": [_ser(s) for s in rows]}
+    from backend.services.redact import can_see_supplier_money
+    money = await can_see_supplier_money(db, current)
+    return {"items": [_ser(s, money) for s in rows]}
 
 
 @router.get("/{supplier_id}/ledger")
@@ -336,10 +342,15 @@ async def supplier_performance(
                               "latest": q2(latest),
                               "change_pct": round(100 * (latest - first) / first, 1)})
         trend.sort(key=lambda t: abs(t["change_pct"]), reverse=True)
-    return {"total_pos": total, "received_pos": len(received), "open_pos": len(open_pos),
-            "total_spend": spend, "on_time_pct": on_time_pct, "on_time_n": len(dated),
-            "last_order_at": last_order.isoformat() if last_order else None,
-            "balance": float(s.balance or 0), "price_trend": trend[:6]}
+    # Spend, the balance owed and the price trend are cost figures, so they need the purchase-price
+    # right — the same the product and PO views require. Delivery and order counts stay for everyone
+    # who can open the supplier page.
+    out = {"total_pos": total, "received_pos": len(received), "open_pos": len(open_pos),
+           "on_time_pct": on_time_pct, "on_time_n": len(dated),
+           "last_order_at": last_order.isoformat() if last_order else None}
+    if await can_see_costs(db, current):
+        out.update({"total_spend": spend, "balance": float(s.balance or 0), "price_trend": trend[:6]})
+    return out
 
 
 class SupplierIn(BaseModel):
@@ -401,7 +412,8 @@ async def update_supplier(
         if v is not None:
             setattr(s, k, v)
     await db.commit()
-    return _ser(s)
+    from backend.services.redact import can_see_supplier_money
+    return _ser(s, await can_see_supplier_money(db, current))
 
 
 @router.delete("/{supplier_id}")
