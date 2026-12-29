@@ -1551,7 +1551,7 @@ export function BulkAdjustModal({ items, onClose, onDone }: { items: Product[]; 
   // figures onto the screen or clear the wrong attempt. locRef always holds the current location.
   const locRef = useRef(locId); locRef.current = locId;
   const alive = useRef(true);
-  useEffect(() => () => { alive.current = false; }, []);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   // Only the locations this person can actually use — a location they can't reach would just read 0
   // here and refuse the save, so it is left out of the list entirely.
   useEffect(() => { api.get<any>("/staff/locations?reachable=1").then((r) => { const it = r.items || r || []; setLocations(it); if (it[0]) setLocId(it[0].id); }).catch(loadFailed("locations")); }, []);
