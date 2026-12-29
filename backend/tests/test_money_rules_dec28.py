@@ -75,8 +75,7 @@ async def test_the_drawer_at_the_shop_is_told_from_a_company_wide_safe(client, t
 
 async def test_a_deleted_transfer_is_out_of_the_count_again(client, tenant):
     till, safe = await _acct(client, tenant, "Till"), await _acct(client, tenant, "Safe")
-    await _income(client, tenant, till, 100)   # H-21: a transfer can't overdraw; fund the till first
-    shift = await _open(client, tenant, 100)    # (before the shift, so this income isn't in its expected cash)
+    shift = await _open(client, tenant, 100)
     await _move_cash(client, tenant, till, safe, 40)
     items = (await client.get(f"/api/cash/transactions?account_id={till}", headers=tenant)).json()["items"]
     tid = next(t["id"] for t in items if t["txn_type"] == "transfer")
