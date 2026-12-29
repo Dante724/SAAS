@@ -59,6 +59,7 @@ CATALOG = {
         ("can_manage_inventory", "Manage inventory (stock, POs, receiving)"),
         ("can_export_products", "Export products"),               # F15 (p1d01 stored it)
         ("can_create_purchase_orders", "Create purchase orders"),
+        ("can_approve_purchase_orders", "Approve purchase orders over the spend limit"),
         ("can_reserve_stock", "Reserve stock for a job"),
         ("can_override_reservation", "Use stock reserved for another job (admin override)"),
         ("can_receive_inventory_alerts", "Receive low-stock & job-unblocked alerts"),
@@ -246,6 +247,10 @@ LATER_FOLLOWS: dict[str, tuple[str, ...]] = {
     # migration: a role with no value yet follows that right (role_allows), so nobody gains or loses
     # anything, and a new role gets it from that right unless the editor sends it.
     "can_manage_campaigns": ("can_manage_settings",),
+    # H-37, migration poapp01: approving a purchase order over the spend-approval limit was the
+    # "Manage company settings" manager's job, so a role with no value for it follows that right —
+    # today's managers keep the ability, nobody gains it, and it is now a right of its own.
+    "can_approve_purchase_orders": ("can_manage_settings",),
 }
 
 # e1a1 (PR E): the two read rights for chats and inquiries. Each is ON when ANY of today's codes
