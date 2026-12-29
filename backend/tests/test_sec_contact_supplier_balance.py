@@ -40,9 +40,11 @@ async def _seed(client, tenant, db):
 
 def _base_perms():
     # client info + export + delete + asset-info + record-payment so a role can reach every exit
-    # under test (list, CSV, merge preview, the asset page, posting a balance movement).
+    # under test (list, CSV, merge preview, the asset page, posting a balance movement). Correcting a
+    # supplier's balance settles their bill, so it needs the right to record expenses too.
     return {"can_view_client_info": True, "can_export_clients": True, "can_delete_clients": True,
-            "can_view_asset_info": True, "can_make_client_payments": True}
+            "can_view_asset_info": True, "can_make_client_payments": True,
+            "can_create_expenses": True}
 
 
 async def _roles(client, db, org):
