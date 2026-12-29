@@ -2171,6 +2171,14 @@ async def get_order(
             | ((_CLE.ref_type == "order") & (_CLE.ref_id == order.id))))).scalar() or 0)
         data["client_held_here"] = q2(max(0.0, -own))
         data["client_credit_free"] = await _free(db, current.org_id, order.client_id)
+    if order.client_id and await has_perm(db, current, "can_view_client_info"):
+        from backend.services.ledger import supplier_net as _sup_net
+        from backend.services.redact import can_see_supplier_money
+        _net = await _sup_net(db, order.client_id)             # owed to them as a supplier: not credit
+        if _net and not await can_see_supplier_money(db, current):
+            # supplier money is hidden from this role: only the customer's side of the balance shows
+            data["client"]["balance"], _net = q2(data["client"]["balance"] - _net), 0.0
+        data["client_supplier_net"] = _net
     if data["payment_due"] and float(order.written_off or 0) > 0:
         # A dropped job's unpaid balance is written off: the job isn't owed, even while an issued
         # invoice keeps its balance until the shop credits it.
@@ -4685,13 +4693,17 @@ async def _archive_order(db, current, order_id, reason, do_refund):
 
     # What was paid from the customer's balance is credit again (the charge is zeroed below), so it
     # comes off what the job was paid too: a restored job showed as paid by credit already given back.
+    # So does an overpayment that became credit and paid something else: this job no longer holds it.
+    # That one is its own method, as it was never paid from the balance (ledger.credit_paid).
     from backend.services.invoice_money import refund_payments
     from backend.services.ledger import credit_paid
     from backend.services.order_money import net_paid
-    _credit_back = min(await credit_paid(db, order.id), await net_paid(db, order.id))
-    if _credit_back > 0:
-        await refund_payments(db, order, _credit_back, method="balance", received_by_id=current.id,
-                              reference="Back to the customer's balance: job deleted")
+    _left = await net_paid(db, order.id)
+    _credit_back = max(0.0, min(await credit_paid(db, order.id), _left))
+    for _amt, _how, _why in ((_credit_back, "balance", "Back to the customer's balance: job deleted"),
+                             (q2(_left - _credit_back), "moved_credit", "Already spent as credit: job deleted")):
+        if _amt > 0:
+            await refund_payments(db, order, _amt, method=_how, received_by_id=current.id, reference=_why)
 
     order.archived = True
     order.archive_reason = reason
@@ -4873,6 +4885,8 @@ async def _restore_order(db, current, order_id):
     order.archive_reason = None
     order.archived_at = None
     order.archived_by_id = None
+    from backend.services.order_money import resync_write_off
+    await resync_write_off(db, order, current.id)     # a dropped job still owes nothing once its money went back
     from backend.routers.feed import log_system_event
     from backend.services.audit import record as _audit
     await _audit(db, org_id=current.org_id, actor_id=current.id, action="order.restore",
@@ -5677,8 +5691,9 @@ async def rounded_total(db, org_id: str, total):
     return round_to_step(total, ROUNDING_STEP) if on else total
 
 
-async def _recalc_order(db, order):
-    """Recompute an order's labour/parts/total from its lines, and its unsent invoices with it."""
+async def _recalc_order(db, order, current=None):
+    """Recompute an order's labour/parts/total from its lines, and its unsent invoices with it.
+    ``current``: whoever adds or raises a line; on a dropped job that writes off more money."""
     prev_total = float(order.total or 0)
     lines = (await db.execute(select(OrderLine).where(OrderLine.order_id == order.id))).scalars().all()
     labour = msum(l.total for l in lines if l.line_type == "labour")
@@ -5699,6 +5714,21 @@ async def _recalc_order(db, order):
     order.tax = order_tax(lines)
     from backend.services.invoice_money import sync_order_invoices
     await sync_order_invoices(db, order, prev_total)
+    if not order.archived:
+        # lines changed on a job already dropped (unused parts taken off, say): the write-off follows
+        # its bill, whichever way the line changed. No-op for any other job.
+        from backend.services.order_money import resync_write_off
+        was = q2(float(order.written_off or 0))
+        await resync_write_off(db, order)
+        now = q2(float(order.written_off or 0))
+        if now > was and current is not None and not await has_perm(db, current, "can_view_finance"):
+            raise HTTPException(403, "This job was dropped, so adding to it writes off more money. "
+                                     "A manager with finance access has to do it.")     # as dropping it
+        if now != was:
+            from backend.services.audit import record as _audit_wo
+            await _audit_wo(db, org_id=order.org_id, actor_id=db.info.get("actor_id"), action="order.write_off",
+                            entity_type="order", entity_id=order.id,
+                            diff={"amount": now, "previous": was, "reason": "lines changed"})
 
 
 def _all_codes():
@@ -6105,7 +6135,7 @@ async def _add_line(order_id: str, data: LineIn, db: AsyncSession, current: Empl
             await _audit_line(db, current, order_id, nl, "order.line_add")
             made.append(nl.id)
         await _respread_kit(db, order_id, group_id)
-        await _recalc_order(db, order)
+        await _recalc_order(db, order, current)
         await db.commit()
         return {"ok": True, "bundle": bundle.name, "lines_created": len(made), "bundle_group_id": group_id}
 
@@ -6152,7 +6182,7 @@ async def _add_line(order_id: str, data: LineIn, db: AsyncSession, current: Empl
                                     picks=bin_picks.merged(data.bins, data.bin_id, data.qty),
                                     serial_number=data.serial_number)
             await _audit_line(db, current, order_id, existing, "order.line_update", before=_before)
-            await _recalc_order(db, order)
+            await _recalc_order(db, order, current)
             await db.commit()
             return {"ok": True, "line_id": existing.id, "merged": True,
                     "updated_at": await _saved_version(db, order)}   # N6: the drawer's next If-Match
@@ -6213,7 +6243,7 @@ async def _add_line(order_id: str, data: LineIn, db: AsyncSession, current: Empl
         await _respread_kit(db, order_id, kit_group.bundle_group_id, actor=current,
                             change=f"Added {data.description}")
     await _audit_line(db, current, order_id, line, "order.line_add")
-    await _recalc_order(db, order)
+    await _recalc_order(db, order, current)
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "order", order.id, f"Added {data.kind or data.line_type}: {data.description}")
     await _log_amount_change(db, current.org_id, order, _prev_total)
@@ -6237,9 +6267,15 @@ async def _reverse_fulfillment(db, order, part_id, qty, *, ref_type="order", ref
     if not part_id or qty <= 0:
         return 0.0
     if capped:
+        from backend.models import SerializedItem as _Unit
         from backend.services.job_returns import returned_qty, still_held
-        if await returned_qty(db, order.id, part_id) > 1e-9:
-            qty = min(qty, await still_held(db, order.id, part_id))
+        # units the shop bought back from the customer (conversion._left_with_customer) came in on
+        # that purchase: the job can't put them on the shelf a second time
+        bought = (await db.execute(select(func.count(_Unit.id)).where(
+            _Unit.org_id == order.org_id, _Unit.order_id == order.id, _Unit.part_id == part_id,
+            _Unit.status == "sold"))).scalar() or 0
+        if bought or await returned_qty(db, order.id, part_id) > 1e-9:
+            qty = min(qty, await still_held(db, order.id, part_id) - bought)
             if qty <= 1e-9:
                 return 0.0
     # Return stock to the location it was actually deducted from (recorded on the "use"
@@ -6644,7 +6680,7 @@ async def update_kit(
         _prev_total = float(order.total or 0)
         await db.flush()
         await _respread_kit(db, order_id, group_id)
-        await _recalc_order(db, order)
+        await _recalc_order(db, order, current)
         await _audit(db, org_id=current.org_id, actor_id=current.id, action="order.kit_price_override",
                      entity_type="order", entity_id=order.id,
                      diff={"kit": name, "group_id": group_id, "price": [before, new], "reason": reason[:500]})
@@ -6844,7 +6880,7 @@ async def update_line(
     await _audit_line(db, current, order_id, line, "order.line_update", before=_before)
     from backend.routers.engage import recap_redemptions
     await recap_redemptions(db, current.org_id, order, current.id)   # FIN-03: no redemption the job doesn't need
-    await _recalc_order(db, order)
+    await _recalc_order(db, order, current)
     await db.commit()
     resp = {"ok": True, "total": line.total, "order_total": order.total,
             "updated_at": await _saved_version(db, order)}   # N6: the drawer's next If-Match
@@ -6912,7 +6948,7 @@ async def delete_line(
         await _respread_kit(db, order_id, _kit, actor=current, change=f"Removed {line.description}")
     from backend.routers.engage import recap_redemptions
     await recap_redemptions(db, current.org_id, order, current.id)   # FIN-03: no redemption the job doesn't need
-    await _recalc_order(db, order)
+    await _recalc_order(db, order, current)
     await _log_amount_change(db, current.org_id, order, _prev_total)
     await db.commit()
     return {"ok": True, "order_total": order.total}

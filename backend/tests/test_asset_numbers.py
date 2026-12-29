@@ -449,7 +449,10 @@ async def _archive_item(client, h, aid):
 async def test_archiving_an_item_frees_its_number(client, tenant, db):
     cid = await _person(client, tenant, "Arch")
     old = await _item(client, tenant, cid, hin=HIN)
-    given = (await _job(client, tenant, cid, asset_generate=True)).json()["device"]
+    job = (await _job(client, tenant, cid, asset_generate=True)).json()
+    given = job["device"]
+    r = await client.patch(f"/api/orders/{job['id']}/status", headers=tenant, json={"status": "dropped", "reason": "Changed mind"})
+    assert r.status_code == 200, r.text                    # an item on an open job can't be archived
     for a in (old, given):
         await _archive_item(client, tenant, a["id"])
     # typed on a job: a new item, not the archived one

@@ -658,7 +658,7 @@ async def get_asset(
         .order_by(desc(Order.created_at))
     )).scalars().all()
     owner = None
-    client_balance = None
+    client_balance, client_supplier_net = None, 0.0
     if d.owner_type == "client" and d.client_id:
         c = (await db.execute(select(Client).where(Client.id == d.client_id))).scalar_one_or_none()
         owner = c.name if c else None
@@ -678,11 +678,18 @@ async def get_asset(
                     client_balance = None
                 else:
                     client_balance = float(c.balance or 0)
+                    if client_balance:
+                        from backend.services.ledger import supplier_net
+                        client_supplier_net = await supplier_net(db, c.id)
     elif d.owner_type == "company":
         owner = "Company"
     res = _ser(d, len(orders), owner)
     await _hide_cost(db, current, res)
+    from backend.services.auth import has_perm
+    if not await has_perm(db, current, "can_view_client_info"):     # hidden on the contact too
+        client_balance, client_supplier_net = None, 0.0
     res["client_balance"] = client_balance      # build 126: show the owner's balance inline
+    res["client_supplier_net"] = client_supplier_net
     res["history"] = [{
         "id": o.id, "order_number": o.order_number, "status": o.status,
         "total": o.total, "created_at": o.created_at.isoformat() if o.created_at else None,
@@ -905,6 +912,8 @@ async def write_off_asset(
         raise HTTPException(404, "Asset not found")
     if d.asset_status == "written_off":
         raise HTTPException(409, "Already written off")
+    from backend.services.conversion import assert_not_on_open_job
+    await assert_not_on_open_job(db, current.org_id, asset_id, estimates=False)
     prev = d.asset_status
     d.asset_status = "written_off"
     await _log_asset(db, current.org_id, asset_id, "writeoff",

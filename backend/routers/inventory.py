@@ -2121,25 +2121,33 @@ async def group_pos(
         raise HTTPException(422, "All purchase orders must be from the same supplier")
     if any(p.status in ("received", "partial", "cancelled", "grouped") for p in pos):
         raise HTTPException(409, "Only fully-open purchase orders can be grouped")
-    # B6: key by product AND cost so a blank cost (NULL) stays apart from a typed 0 — lines are summed
-    # only when both match. A blank line keeps its NULL (received at the average later, never a silent
-    # 0); in the order total a blank counts as 0, the same as the create and reconcile paths.
+    from backend.services.po_charges import charge_rows
+    modes = {bool(p.charges_to_cost) for p in pos if charge_rows(p.charges)}
+    if len(modes) > 1:
+        raise HTTPException(409, "These purchase orders book their charges differently (one adds them to the "
+                                 "product cost, one as an expense). Make them the same, then group.")
+    # (product, cost, job) -> qty: a different cost stays its own line, as merging does. B6: a blank
+    # cost (NULL) stays apart from a typed 0 and is received at the average later, never a silent 0.
     merged: dict = {}
     for p in pos:
         for ln in (await db.execute(select(POLine).where(POLine.po_id == p.id))).scalars().all():
-            k = (ln.part_id, None if ln.unit_cost is None else round(float(ln.unit_cost), 4))
-            if k in merged:
-                merged[k][0] += ln.qty_ordered
-            else:
-                merged[k] = [ln.qty_ordered, ln.unit_cost]
-    total = sum(q * (c or 0) for q, c in merged.values())
+            cost = None if ln.unit_cost is None else round(float(ln.unit_cost), 4)
+            k = (ln.part_id, cost, ln.reserved_order_id or p.source_order_id)
+            merged[k] = merged.get(k, 0) + ln.qty_ordered
     newpo = PurchaseOrder(supplier_id=pos[0].supplier_id, location_id=pos[0].location_id,
                           org_id=current.org_id, po_number=await next_number(db, current.org_id, "po"),
-                          status="ordered", workflow_status="po_ordered", total=total, ordered_at=now_utc())
+                          status="ordered", workflow_status="po_ordered", total=0, ordered_at=now_utc(),
+                          on_credit=any(p.on_credit for p in pos))   # never lose that the supplier is still owed
     db.add(newpo)
     await db.flush()
-    for (pid, _ck), (q, c) in merged.items():
-        db.add(POLine(po_id=newpo.id, part_id=pid, qty_ordered=q, unit_cost=c))
+    lines = [POLine(po_id=newpo.id, part_id=pid, qty_ordered=q, unit_cost=c, reserved_order_id=job)
+             for (pid, c, job), q in merged.items()]
+    db.add_all(lines)
+    newpo.charges = [{**c, "label": f"{c.get('label') or 'Charge'} ({p.po_number})"}
+                     for p in pos for c in charge_rows(p.charges)] or None
+    if modes:
+        newpo.charges_to_cost = modes.pop()
+    _po_retotal(newpo, lines)
     for p in pos:
         p.status = "grouped"
     await db.commit()

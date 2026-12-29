@@ -13,7 +13,8 @@ import { useMe } from "../../context/Me";
  * returns as a running statement), and a price-list import that reuses the backend's
  * column-mapping engine with a dry-run preview before it rewrites any cost basis. */
 type Entry = { id: string; entry_type: string; amount: number; note?: string; created_at: string };
-type Ledger = { supplier_balance: number; entries: Entry[] };
+type Ledger = { supplier_balance: number | null;   // null: hidden from this role
+  entries: Entry[] };
 type Field = "" | "sku" | "barcode" | "name" | "cost_price" | "sell_price";
 type ImportResult = { dry_run: boolean; updated: number; created: number; skipped: number; errors: { row: number; error: string }[] };
 

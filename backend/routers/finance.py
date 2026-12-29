@@ -194,6 +194,10 @@ async def _invoice_detail(db, inv) -> dict:
     from backend.models import Client
     from backend.services.invoicing import display_lines, invoice_orders
     out = _ser_invoice(inv)
+    from backend.services.order_money import deletion_marks
+    marks = await deletion_marks(db, inv.org_id, inv.payments)
+    for row in out["payments"]:
+        row.update(marks.get(row["id"], {}))
     out["lines"] = await display_lines(db, inv)
     out["orders"] = [{"id": o.id, "order_number": o.order_number,
                       "complaint": getattr(o, "complaint", None),
@@ -767,11 +771,11 @@ async def _record_payment(invoice_id: str, data: "PaymentIn", db: AsyncSession, 
     if data.method == "balance":
         # Paid out of credit the client already holds: no money moves (without credit it used to
         # erase debt, B3). The credit is spent below (spend_credit) so it can't pay twice.
-        from backend.services.ledger import available_credit
+        from backend.services.ledger import available_credit, owed_as_supplier
         credit = await available_credit(db, current.org_id, inv.client_id, inv.order_id)
         if float(applied) > credit + 0.005:
             raise HTTPException(400, f"This customer has only {group_amount(credit)} of credit to pay from. "
-                                     "Take the rest in cash or by card.")
+                                     "Take the rest in cash or by card." + await owed_as_supplier(db, inv.client_id))
     # When the money came in: today by default; an earlier day is a retroactive cash entry.
     paid_at, retro = now_utc(), False
     if data.paid_at:

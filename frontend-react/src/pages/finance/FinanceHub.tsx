@@ -26,7 +26,7 @@ import { theadRowClass } from "../../components/Table";
 type Tab = "cashboxes" | "overview" | "pnl" | "expenses" | "reconcile" | "balances" | "refunds" | "payroll";
 type Account = { id: string; name?: string; balance?: number; payment_option?: string; is_virtual?: boolean; currency_code?: string | null; currency_symbol?: string | null };
 type Unconverted = { code: string; symbol: string; amount: number };
-type Balance = { id: string; name?: string; phone?: string; balance?: number };
+type Balance = { id: string; name?: string; phone?: string; balance?: number; supplier_net?: number };
 
 // P2-07: a note the P&L marks on one of its lines ("†" on Net revenue when sale income was
 // moved to another category by hand).
@@ -439,7 +439,7 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
                   <tr key={b.id} className="hover:bg-blue-50/30">
                     <td className="py-2.5 px-4 font-semibold text-ink-primary">{b.name}</td>
                     <td className="py-2.5 px-4 tabular-nums">{b.phone || "—"}</td>
-                    {(() => { const bv = balanceView(b.balance); return <td className={`py-2.5 px-4 text-right tabular-nums font-semibold ${bv.className}`}>{bv.label} {money(bv.amount)}</td>; })()}
+                    {(() => { const bv = balanceView(b.balance, b.supplier_net); return <td className={`py-2.5 px-4 text-right tabular-nums font-semibold ${bv.className}`}>{bv.label} {money(bv.amount)}</td>; })()}
                   </tr>
                 ))}
               </tbody>

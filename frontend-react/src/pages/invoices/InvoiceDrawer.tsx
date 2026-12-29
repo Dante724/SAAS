@@ -107,11 +107,11 @@ export default function InvoiceDrawer({ id, onClose, onChanged }: { id: string; 
           </ul>
           <ol aria-label="Statement" className="border-t border-slate-200 bg-slate-50/60 py-1">
             <li data-row="total" className={`${rowCls} font-semibold text-ink-primary`}><span>Total</span><span className="tabular-nums">{cash(inv.total)}</span></li>
-            {rowsBalance ? pays.map((p, i) => (
+            {rowsBalance ? pays.filter((p) => p.method !== "moved_credit").map((p, i) => (   // moved credit: no money moved
               <li key={p.id || i} data-row="payment" className={rowCls}>
-                <span className="min-w-0 text-ink-secondary"><span className="text-ink-primary">{KIND_LABEL[p.kind || "payment"] || humanize(p.kind)}</span> · {humanize(p.method)} · {fmtDate(p.paid_at)}
+                <span className={`min-w-0 ${p.cancelled ? "text-ink-tertiary line-through" : "text-ink-secondary"}`}><span className={p.cancelled ? "" : "text-ink-primary"}>{KIND_LABEL[p.kind || "payment"] || humanize(p.kind)}</span> · {humanize(p.method)} · {fmtDate(p.paid_at)}
                   {p.reference ? <span className="block text-xs text-ink-tertiary truncate">{p.reference}</span> : null}</span>
-                <span className="tabular-nums text-ink-secondary whitespace-nowrap">{p.kind === "refund" ? "+" : "−"} {cash(p.amount)}</span>
+                <span className={`tabular-nums whitespace-nowrap ${p.cancelled ? "text-ink-tertiary line-through" : "text-ink-secondary"}`}>{p.kind === "refund" ? "+" : "−"} {cash(p.amount)}</span>
               </li>
             )) : (inv.amount_paid || 0) !== 0 && (
               <li data-row="payment" className={rowCls}><span className="text-ink-secondary">Paid</span><span className="tabular-nums text-ink-secondary whitespace-nowrap">− {cash(inv.amount_paid)}</span></li>

@@ -76,7 +76,7 @@ type Line = { id: string; kind?: string; line_type?: string; description?: strin
 type Detail = Order & {
   complaint?: string; tech_notes?: string; conclusion?: string;   // diagnosis ("Manager notes") is no longer shown here: team notes replaced it
   warranty_until?: string | null; due_at?: string | null;
-  client_held_here?: number; client_credit_free?: number;   // QA L6: the client's credit this open job holds; what's free
+  client_held_here?: number; client_credit_free?: number; client_supplier_net?: number;   // QA L6: the client's credit this open job holds; what's free
   manager?: { id?: string; name?: string } | null;
   assigned_to?: { id?: string; name?: string } | null;
   client?: { id?: string; name?: string; phone?: string; email?: string; balance?: number; watch_out?: string | null } | null;
@@ -355,7 +355,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   }
   async function del() {
     // Archiving refunds any payments taken on the job, so say so before asking for the reason.
-    const reason = await promptDialog(`Any payments on ${woNum} are refunded. You can find it later under Archived.`,
+    const reason = await promptDialog(`Any payments on ${woNum} are refunded and its parts go back in stock. If a part was really used up, write it off in Inventory afterwards. You can find it later under Archived.`,
       { title: `Archive ${woNum}?`, confirmLabel: "Archive and refund", placeholder: "Customer cancelled" });
     if (!reason) return;
     try { await api.post(`/orders/${order.id}/archive`, { reason, refund: true }); onChanged?.(); onClose(); }
@@ -743,7 +743,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                       // QA L6: money taken on an open job sits on the customer's account until the job
                       // is billed at close, so a reopened, paid job read "Credit ₹7,328". Split it into
                       // what this job prepaid, what other open jobs hold, and credit that's really free.
-                      const bal = Number(c.balance) || 0;
+                      const bal = (Number(c.balance) || 0) - (Number(d.client_supplier_net) || 0);   // what we owe them as a supplier isn't credit
                       if (bal > 0.004) return <span className="text-xs font-semibold text-rose-600">Owes {money(bal)}</span>;
                       const credit = bal < 0 ? -bal : 0;
                       if (credit <= 0.004) return <span className="text-xs font-semibold text-emerald-600 flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500" /> Nothing owed</span>;
@@ -2318,8 +2318,8 @@ export function InvoicesTab({ orderId, total, writtenOff = 0, nothingDone = fals
           <div className="p-3 space-y-2">
             {data.payments.map((p) => (
               <div key={p.id} className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
-                <div className="flex items-center gap-2.5"><M n={p.kind === "refund" ? "undo" : p.method === "cash" ? "payments" : "contactless"} c={`text-sm ${p.kind === "refund" ? "text-rose-600" : "text-emerald-600"}`} /><div><p className="font-semibold text-ink-primary">{payLabel(p.kind, p.method)}</p></div></div>
-                <span className={`tabular-nums font-semibold ${p.kind === "refund" ? "text-rose-600" : "text-ink-primary"}`}>{p.kind === "refund" ? "−" : ""}{money(p.amount)}</span>
+                <div className="flex items-center gap-2.5"><M n={p.kind === "refund" ? "undo" : p.method === "cash" ? "payments" : "contactless"} c={`text-sm ${p.kind === "refund" ? "text-rose-600" : "text-emerald-600"}`} /><div><p className={`font-semibold ${p.cancelled ? "text-ink-tertiary" : "text-ink-primary"}`}>{p.cancelled ? <s>{payLabel(p.kind, p.method)}</s> : payLabel(p.kind, p.method)}{p.job_deleted ? ", job deleted" : ""}{p.cancelled && <span className="sr-only"> (no longer counts, job deleted)</span>}</p></div></div>
+                <span className={`tabular-nums font-semibold ${p.kind === "refund" ? "text-rose-600" : p.cancelled ? "text-ink-tertiary line-through" : "text-ink-primary"}`}>{p.kind === "refund" ? "−" : ""}{money(p.amount)}</span>
               </div>
             ))}
           </div>

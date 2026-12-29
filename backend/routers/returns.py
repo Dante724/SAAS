@@ -300,7 +300,8 @@ async def _returned_units(db, current, part, li, order=None, *, sold_ids=None) -
     # Re-review N1: with no job, only a unit this shop SOLD can come back. A unit allocated to a job
     # is still held by that job (its stock already left the shelf on the job, and comes back when the
     # line is removed), so taking it back without the job put a phantom unit on the shelf.
-    statuses = ("sold", "allocated_to_order") if order is not None else ("sold",)
+    # A job's unit marked sold is one the shop bought back since: that job has nothing to return.
+    statuses = ("allocated_to_order",) if order is not None else ("sold",)
     units = []
     for sn in named:
         u = (await db.execute(select(SerializedItem).where(
