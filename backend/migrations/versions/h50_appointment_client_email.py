@@ -5,13 +5,13 @@ job made from it had no email. The column lets the booking carry phone + email t
 created/linked at convert time (appointments._appointment_to_order).
 
 Revision ID: h50
-Revises: bq01
+Revises: br01
 """
 import sqlalchemy as sa
 from alembic import op
 
 revision = "h50"
-down_revision = "bq01"
+down_revision = "br01"
 branch_labels = None
 depends_on = None
 
