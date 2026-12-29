@@ -43,6 +43,8 @@ type PODetail = {
   expected_at?: string | null; ordered_at?: string | null; received_at?: string | null;
   subtotal?: number; charges_total?: number; total?: number; editable?: boolean;
   lines: Line[]; supplier?: { id: string; name?: string; balance?: number };
+  // H-37 — spend-approval state (only meaningful when the limit is on)
+  approval?: { limit: number; over: boolean; needs: boolean; pending: boolean; requested_by?: string | null; can_approve: boolean };
 };
 
 // A bare shop date as-is; a timestamp in the viewer's clock. Always "Oct 29, 2026".
@@ -231,6 +233,16 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
       const r = await api.post<any>(`/inventory/po/${po.id}/status`, { status });
       flash(`Status: ${humanize(r.status)}`); onChanged(); load();
     } catch (e: any) { fail(e.message || "Couldn't change status"); } finally { setBusy(false); }
+  }
+
+  // H-37 — decline a PO that was parked over the spend-approval limit; it stays a draft.
+  async function rejectPo() {
+    if (!po) return;
+    setBusy(true);
+    try {
+      await api.post(`/inventory/po/${po.id}/reject`, {});
+      flash("Approval declined — the order is back to draft."); onChanged(); load();
+    } catch (e: any) { fail(e.message || "Couldn't decline this"); } finally { setBusy(false); }
   }
 
   // 144an — manual, configurable workflow stage (Orderry parity). Independent of receipt state.
@@ -501,14 +513,33 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
               ))}
             </div>
 
-            {/* draft prompt — receiving opens once the PO is placed */}
-            {st === "draft" && (
+            {/* draft prompt — receiving opens once the PO is placed. H-37: an over-limit draft
+                needs a manager's approval before it can be ordered. */}
+            {st === "draft" && po.approval?.needs ? (
+              po.approval.can_approve ? (
+                <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2.5">
+                  <div className="flex items-start gap-2">
+                    <M n="gavel" c="text-base text-amber-700 mt-0.5" />
+                    <span className="text-xs text-ink-secondary flex-1">This order is {money(po.total || 0)} — at or above your {money(po.approval.limit)} approval limit. Approve it to place the order.</span>
+                  </div>
+                  <div className="mt-2.5 flex items-center gap-2">
+                    <button onClick={() => setStatus("ordered")} disabled={busy} className="h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:bg-primary-container disabled:opacity-50">Approve &amp; order</button>
+                    <button onClick={rejectPo} disabled={busy} className="h-9 px-3.5 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50 disabled:opacity-50">Decline</button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex items-start gap-2 rounded-xl bg-amber-50 border border-amber-200 px-3 py-2.5">
+                  <M n="hourglass_empty" c="text-base text-amber-700 mt-0.5" />
+                  <span className="text-xs text-ink-secondary flex-1">This order is {money(po.total || 0)} — at or above the {money(po.approval.limit)} approval limit{po.approval.pending ? " and has been sent for approval" : ""}. A manager with the “Approve purchase orders” permission must approve it before it can be ordered.</span>
+                </div>
+              )
+            ) : st === "draft" ? (
               <div className="flex items-center gap-2 rounded-xl bg-slate-50 border border-slate-200 px-3 py-2.5">
                 <M n="edit_note" c="text-base text-ink-tertiary" />
                 <span className="text-xs text-ink-secondary flex-1">This PO is a draft. Edit it freely, then mark it as ordered to start receiving.</span>
                 <button onClick={() => setStatus("ordered")} disabled={busy} className="hit44 h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:bg-primary-container disabled:opacity-50">Mark as ordered</button>
               </div>
-            )}
+            ) : null}
 
             {/* barcode receiving */}
             {canReceive && (

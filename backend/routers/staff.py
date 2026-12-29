@@ -3,7 +3,7 @@ import re
 from datetime import date
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -798,12 +798,20 @@ def _ser_location(ln) -> dict:
 
 @router.get("/locations")
 async def list_locations(
+    reachable: bool = Query(False, description="Only locations this person can reach in inventory"),
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
     from backend.models import Location
     rows = (await db.execute(select(Location).where(Location.org_id == current.org_id)
             .order_by(Location.created_at, Location.id))).scalars().all()
+    if reachable:
+        # The bulk-adjust drawer asks for this: leave out locations a limited person can't use, so the
+        # list never offers one that would only read 0 and refuse the save. An unrestricted role keeps all.
+        from backend.services import warehouses as _wh
+        r = await _wh.reach(db, current)
+        if r is not None:
+            rows = [ln for ln in rows if r.touches(ln.id)]
     return {"items": [_ser_location(ln) for ln in rows]}
 
 
@@ -1180,6 +1188,15 @@ async def update_inventory_settings(
     if not org:
         raise HTTPException(404, "Company not found")
     p = data.model_dump(exclude_unset=True)
+    # H-37 — the PO spend-approval limit is the owner's control, not a stockroom setting. A role with
+    # can_manage_inventory may edit the rest, but only a manager (can_manage_settings) may change the
+    # limit. Checked on a real change, so saving the page with the limit untouched still works.
+    limit_before = float(org.po_approval_threshold or 0)
+    limit_changed = "po_approval_threshold" in p and float(p["po_approval_threshold"] or 0) != limit_before
+    if limit_changed:
+        from backend.services.auth import has_perm
+        if not await has_perm(db, current, "can_manage_settings"):
+            raise HTTPException(403, "Only a manager can change the purchase-order approval limit.")
     if "unique_identifier" in p and p["unique_identifier"] not in ("name", "sku", "barcode", "code"):
         raise HTTPException(422, "unique_identifier must be name|sku|barcode|code")
     if "po_to_job" in p and p["po_to_job"] not in ("auto", "manual"):
@@ -1207,6 +1224,12 @@ async def update_inventory_settings(
     }
     for k, v in p.items():
         setattr(org, mapping[k], v)
+    if limit_changed:
+        # Owner rule — every action is logged: record the PO spend-approval limit change (H-37).
+        await audit.record(db, org_id=current.org_id, actor_id=current.id,
+                           action="settings.po_approval_limit", entity_type="organisation",
+                           entity_id=current.org_id,
+                           diff={"from": limit_before, "to": float(p["po_approval_threshold"] or 0)})
     await db.commit()
     return {"ok": True}
 
