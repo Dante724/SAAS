@@ -1123,7 +1123,7 @@ async def _rep_labor_efficiency(db, org, df, dt, **kw):
     over 100% means the tech beat the estimate. This is the aggregate behind the inline delta."""
     from backend.models import TimeEntry
     from backend.services.payroll import _line_splits
-    from backend.services.labour import entry_seconds, is_job_actual
+    from backend.services.labour import entry_seconds, is_job_actual, load_live
     emps = {e.id: e.name for e in (await db.execute(
         select(Employee).where(Employee.org_id == org))).scalars().all()}
     # Booked hours credited per technician (co_technicians → single tech → order assignee).
@@ -1141,6 +1141,7 @@ async def _rep_labor_efficiency(db, org, df, dt, **kw):
     te = (await db.execute(select(TimeEntry).where(
         TimeEntry.org_id == org, TimeEntry.started_at >= df, TimeEntry.started_at < dt,
         *_te_at_branch(org, kw)))).scalars().all()
+    await load_live(db, te)
     actual: dict = {}
     for e in te:
         if is_job_actual(e):

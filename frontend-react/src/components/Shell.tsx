@@ -1,3 +1,5 @@
+import { buttonClass } from "./Button";
+import { clockName, isJob, liveSec, pauseJob, startJob, useJobClock, type ClockEntry } from "../lib/jobClock";
 import { ReactNode, useEffect, useRef, useState } from "react";
 import TeklySelect from "./TeklySelect";
 import DeviceList from "./DeviceList";
@@ -755,61 +757,79 @@ function ScanBox() {
 
 function TimeClockChip({ me }: { me: any }) {
   const [shift, setShift] = useState<any>(null);   // {elapsed_sec, open} | null
-  const [job, setJob] = useState<any>(null);       // {duration_sec, order_number, category} | null
-  const [tick, setTick] = useState(0);
+  const [shiftAt, setShiftAt] = useState(0);
+  const [, setTick] = useState(0);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const attendance = me?.clock_attendance_enabled;
   const woClock = me?.clock_wo_enabled;
+  const { clock, load: loadJobs, since } = useJobClock(!!woClock);
   const load = () => {
-    if (attendance) api.get<any>("/timeclock/shift/active").then((r) => setShift(r.shift || null)).catch(() => { /* silent: background clock poll; the next tick retries */ });
-    if (woClock) api.get<any>("/timeclock/active").then((r) => setJob(r.active || null)).catch(() => { /* silent: background clock poll; the next tick retries */ });
+    if (attendance) api.get<any>("/timeclock/shift/active").then((r) => { setShift(r.shift || null); setShiftAt(Date.now()); }).catch(() => { /* silent: background clock poll; the next tick retries */ });
+    void loadJobs();
   };
   useVisibleInterval(load, 30000);
   useEffect(() => { const id = setInterval(() => setTick((t) => t + 1), 1000); return () => clearInterval(id); }, []);
-  // base elapsed + local ticks since last fetch (approx live display)
-  const shiftSec = shift?.open ? (shift.elapsed_sec || 0) + tick : 0;
-  const jobSec = job?.running !== false && job ? (job.duration_sec || 0) + tick : 0;
-  async function clockIn() { setBusy(true); try { await api.post("/timeclock/shift/clock-in", {}); load(); } catch (e: any) { await alertDialog(e.message); } finally { setBusy(false); } }
-  async function clockOut() { setBusy(true); try { await api.post("/timeclock/shift/clock-out", {}); setShift(null); load(); } catch (e: any) { await alertDialog(e.message); } finally { setBusy(false); } }
-  // Job/labour clock on/off. A general timer (no WO) uses category "other"; job/task
-  // timers are started from a work order or task and stopped from here or there.
-  async function startJob() { setBusy(true); try { await api.post("/timeclock/start", { category: "other", note: "General" }); load(); } catch (e: any) { await alertDialog(e.message); } finally { setBusy(false); } }
-  async function stopJob() { setBusy(true); try { await api.post("/timeclock/stop", {}); setJob(null); load(); } catch (e: any) { await alertDialog(e.message); } finally { setBusy(false); } }
+  const running = clock?.running || [], paused = clock?.paused || [];
+  const job = running[0] || null;
+  const shiftSec = shift?.open ? (shift.elapsed_sec || 0) + (Date.now() - shiftAt) / 1000 : 0;
+  const secOf = (e: ClockEntry) => liveSec(e, { running }, since());
+  async function run(fn: () => Promise<unknown>) { setBusy(true); try { await fn(); load(); } catch (e: any) { await alertDialog(e.message); } finally { setBusy(false); } }
+  const clockIn = () => run(() => api.post("/timeclock/shift/clock-in", {}));
+  const clockOut = () => run(() => api.post("/timeclock/shift/clock-out", {}));
+  // Job/labour clock. A general timer (no WO) uses category "other"; job and task timers are
+  // started from a work order or task, and paused or resumed from there or here.
+  const startGeneral = () => run(() => api.post("/timeclock/start", { category: "other", note: "General" }));
+  const stopGeneral = (e: ClockEntry) => run(() => api.post(`/timeclock/entries/${e.id}/stop`, {}));
+  const resume = (e: ClockEntry) => run(() => startJob({ order_id: e.order_id, order_line_id: e.order_line_id, task_id: e.task_id }, clockName(e)));
   const onShift = !!shift?.open;
   // What the running job is called — so the chip answers "which job am I on?"
-  const jobName = job ? (job.order_number || job.task_title || (job.category === "task" ? "Task" : "General")) : null;
-  const running = onShift || !!job;
+  const jobName = job ? clockName(job) : null;
+  const allNames = running.map(clockName).join(", ");
+  const on = onShift || !!job;
   // Idle reads as an action ("Clock in"), not a dead 00:00:00; running reads as a
   // status (what you're timing + live elapsed).
   return (
     <div className="relative">
-      <button onClick={() => setOpen((o) => !o)} title={jobName ? `Timing: ${jobName}` : t("Time clock")} aria-label={running ? (jobName ? `Timing: ${jobName}` : t("Time clock")) : t("Clock in")}
-        className={`flex items-center gap-1.5 h-8 px-2.5 rounded-lg border text-xs font-semibold shadow-xs max-w-[220px] ${running ? "bg-emerald-50 border-emerald-200 text-emerald-700" : "bg-white border-slate-200 text-ink-secondary hover:text-ink-primary"}`}>
-        {running
+      <button onClick={() => setOpen((o) => !o)} title={jobName ? `Timing: ${allNames}` : t("Time clock")} aria-label={on ? (jobName ? `Timing: ${allNames}` : t("Time clock")) : t("Clock in")}
+        className={`flex items-center gap-1.5 h-8 px-2.5 rounded-lg border text-xs font-semibold shadow-xs max-w-[220px] ${on ? "bg-emerald-50 border-emerald-200 text-emerald-700" : "bg-white border-slate-200 text-ink-secondary hover:text-ink-primary"}`}>
+        {on
           ? <>
               <span className="w-1.5 h-1.5 rounded-full shrink-0 bg-emerald-500" />
               {jobName && <span className="hidden sm:inline truncate max-w-[96px]">{jobName}</span>}
-              <span className="tabular-nums shrink-0">{job ? fmtHMS(jobSec) : fmtHMS(shiftSec)}</span>
+              {running.length > 1 && <><span className="hidden sm:inline shrink-0">+{running.length - 1}</span><span className="sm:hidden shrink-0">{running.length} jobs</span></>}
+              <span className="tabular-nums shrink-0">{fmtHMS(job ? secOf(job) : shiftSec)}</span>
             </>
           : <><M n="play_arrow" c="text-sm" /><span className="hidden sm:inline">{t("Clock in")}</span></>}
       </button>
       {open && (
         <>
           <div className="fixed inset-0 z-40" aria-hidden="true" onClick={() => setOpen(false)} />
-          <div className="absolute right-0 mt-2 w-64 bg-white rounded-xl border border-slate-200 shadow-drawer z-50 p-3 space-y-3">
+          <div className="absolute right-0 mt-2 w-72 bg-white rounded-xl border border-slate-200 shadow-drawer z-50 p-3 space-y-3">
             {woClock && (
               <div className="rounded-lg bg-slate-50 border border-slate-200 p-2.5">
                 <div className="text-xs font-semibold text-ink-tertiary mb-1">Job timer</div>
-                {job ? (
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm font-semibold text-emerald-700 truncate mr-2">{jobName} · <span className="tabular-nums">{fmtHMS(jobSec)}</span></span>
-                    <button onClick={stopJob} disabled={busy} className="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-xs font-semibold disabled:opacity-60">Stop</button>
-                  </div>
-                ) : (
+                {[...running, ...paused].map((e, i) => {
+                  const live = i < running.length;
+                  return (
+                    <div key={e.id} className="flex items-center justify-between gap-2 py-1">
+                      <span className="min-w-0">
+                        <span className={`flex text-sm font-semibold ${live ? "text-emerald-700" : "text-ink-primary"}`}>
+                          <span className="truncate">{clockName(e)}</span><span className="shrink-0 whitespace-pre tabular-nums"> · {fmtHMS(live ? secOf(e) : e.day_sec ?? e.duration_sec)}</span>
+                        </span>
+                        <span className="block text-xs text-ink-tertiary">{live ? "Running" : "Paused"}</span>
+                      </span>
+                      {!live ? <button onClick={() => resume(e)} disabled={busy} aria-label={`Resume ${clockName(e)}`} className={buttonClass("secondary", "sm")}>Resume</button>
+                        : isJob(e) ? <button onClick={() => run(() => pauseJob(e.id))} disabled={busy} aria-label={`Pause ${clockName(e)}`} className={buttonClass("success", "sm")}>Pause</button>
+                        : <button onClick={() => stopGeneral(e)} disabled={busy} className={buttonClass("success", "sm")}>Stop</button>}
+                    </div>
+                  );
+                })}
+                {running.filter(isJob).length > 1 && <div className="mt-1 text-xs text-ink-tertiary">Time is split evenly between the running jobs.</div>}
+                {!running.length && (
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs text-ink-tertiary">Not running</span>
-                    <button onClick={startJob} disabled={busy} className="px-2.5 py-1 rounded-lg bg-primary text-white text-xs font-semibold disabled:opacity-60">Start</button>
+                    <span className="text-xs text-ink-tertiary">{paused.length ? "Something else" : "Not running"}</span>
+                    <button onClick={startGeneral} disabled={busy} className={buttonClass("primary", "sm")}>Start</button>
                   </div>
                 )}
               </div>

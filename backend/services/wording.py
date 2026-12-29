@@ -90,6 +90,9 @@ def time_entry_audit_text(action: Optional[str], field: Optional[str], old: Opti
     to 1 Sep, 09:30"… The stored values are str() of what changed (bools, datetimes, keys)."""
     if field == "needs_review":
         return "Marked for review" if new == "True" else "Confirmed"
+    if field == "duration_sec":
+        mins = [round(int(v or 0) / 60) for v in (old, new)]
+        return f"Shared time changed from {mins[0]} min to {mins[1]} min"
     if action == "create":
         if new and "→" in new:
             start, end = (_when(p) or p for p in new.split("→", 1))
