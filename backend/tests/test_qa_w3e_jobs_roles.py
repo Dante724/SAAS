@@ -110,6 +110,7 @@ LATER |= {"can_manage_currencies"}   # F10 (p1c01): manage currencies and rates,
 LATER |= {"can_merge_products"}      # P2-05 (rv03_merge_products): merge products, off for technicians
 LATER |= {"can_view_invoices_tab"}   # QA 18 Dec 2026: the job's Invoices tab, off for new technician roles
 LATER |= {"can_manage_campaigns"}    # owner 24 Dec 2026: run marketing campaigns, off for technicians
+LATER |= {"can_approve_purchase_orders"}   # H-37 (poapp01): approve over-limit POs, off for technicians
 
 
 def _then(perms: dict) -> dict:
