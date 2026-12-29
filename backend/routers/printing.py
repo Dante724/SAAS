@@ -175,8 +175,12 @@ async def print_purchase_order(
     lines = (await db.execute(select(POLine, Part.name, Part.sku)
         .join(Part, POLine.part_id == Part.id)
         .where(POLine.po_id == po_id))).all()
-    rows = [[name, sku or "", f"{ln.qty_ordered:g}", f"{float(ln.unit_cost or 0):.2f}",
-             f"{float((ln.qty_ordered or 0) * (ln.unit_cost or 0)):.2f}"] for ln, name, sku in lines]
+    # B6 #6: a blank line has no agreed price — leave its unit cost and line total empty on the
+    # printed PO, never 0.00, so the supplier doesn't read it as a free item. (A typed 0 shows 0.00.)
+    rows = [[name, sku or "", f"{ln.qty_ordered:g}",
+             "" if ln.unit_cost is None else f"{float(ln.unit_cost):.2f}",
+             "" if ln.unit_cost is None else f"{float((ln.qty_ordered or 0) * ln.unit_cost):.2f}"]
+            for ln, name, sku in lines]
     # Build 144al — show optional charges (shipping/transit/custom) as their own rows,
     # and the grand total (line subtotal + charges).
     subtotal = sum(float((ln.qty_ordered or 0) * (ln.unit_cost or 0)) for ln, _n, _s in lines)

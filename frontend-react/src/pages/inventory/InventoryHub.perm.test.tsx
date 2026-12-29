@@ -6,6 +6,9 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../components/Shell", () => ({ M: ({ n }: { n: string }) => <i data-icon={n} />, default: ({ children }: any) => <div>{children}</div> }));
+// cameraScan pulls the optional @zxing camera libs; nothing here scans, so stub it out so the module
+// graph resolves without those deps installed.
+vi.mock("../../lib/cameraScan", () => ({ nativeDetector: async () => null, startCameraScan: async () => () => {} }));
 const state = vi.hoisted(() => ({ me: null as any }));
 vi.mock("../../context/Me", async (orig) => {
   const real: any = await orig();
@@ -65,6 +68,32 @@ describe("Inventory → Stock without Manage inventory", () => {
     expect(screen.getByRole("button", { name: /^Stock posting$/ })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Purchase orders" }));
     expect(await screen.findByRole("button", { name: /New purchase order/ })).toBeInTheDocument();
+  });
+});
+
+describe("PO list total follows the purchase-price right", () => {
+  const PO = { id: "po1", po_number: "PO-1", supplier_id: null, expected_at: null, total: 500, status: "draft" };
+  const withPO = (me: any) => {
+    state.me = me;
+    vi.stubGlobal("fetch", vi.fn(async (url: string) =>
+      url === "/api/inventory/po" ? reply({ items: [PO] }) : reply({ items: [] })));
+    return render(<MemoryRouter initialEntries={["/inventory"]}><InventoryHub /></MemoryRouter>);
+  };
+  const NO_PRICE = { is_owner: false, permissions: { can_manage_inventory: true, can_create_purchase_orders: true, can_view_purchase_price: false } };
+  const PRICES = { is_owner: false, permissions: { can_manage_inventory: true, can_create_purchase_orders: true, can_view_purchase_price: true } };
+
+  it("hides the total (shows —, not ₹0) for a role without the price right", async () => {
+    withPO(NO_PRICE);
+    fireEvent.click(await screen.findByRole("button", { name: "Purchase orders" }));
+    const row = (await screen.findByText("PO-1")).closest("tr")!;
+    expect(within(row).queryByText(/500/)).toBeNull();     // the total is not shown
+    expect(within(row).queryByText(/0\.00|₹0|\$0/)).toBeNull();   // and never a zero
+  });
+  it("shows the total for a role with the price right", async () => {
+    withPO(PRICES);
+    fireEvent.click(await screen.findByRole("button", { name: "Purchase orders" }));
+    const row = (await screen.findByText("PO-1")).closest("tr")!;
+    expect(within(row).getByText(/500/)).toBeInTheDocument();
   });
 });
 

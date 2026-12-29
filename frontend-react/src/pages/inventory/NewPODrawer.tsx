@@ -9,14 +9,15 @@ import { Product, Supplier, money } from "./types";
 import PasteImport, { ImportedLine } from "./PasteImport";
 import { useMe } from "../../context/Me";
 import { loadFailed } from "../../lib/notice";
-import { FIELD_LABELS, FIELD_ORDER, fileToGrid, gridToRows, mapByHeader, type PasteField } from "./pasteMap";
+import { FIELD_LABELS, FIELD_ORDER, fileToGrid, gridToRows, mapByHeader, knownCost, postingCost, type PasteField } from "./pasteMap";
 import { theadRowClass } from "../../components/Table";
 
 /** Create a purchase order: supplier + location + line items → POST /inventory/po.
  * This is the entry point that was missing — the toolbar button used to open the
  * product form, so a PO could never actually be raised from the app. */
 type Loc = { id: string; name: string };
-type Row = { part_id: string; qty: number; cost: number };
+// cost "" = blank (use the product's average cost on receipt, never silently 0); a typed 0 is a free line (B6).
+type Row = { part_id: string; qty: number; cost: number | "" };
 
 export default function NewPODrawer({ products, onClose, onCreated }:
   { products: Product[]; onClose: () => void; onCreated: () => void }) {
@@ -26,7 +27,7 @@ export default function NewPODrawer({ products, onClose, onCreated }:
   const [locId, setLocId] = useState("");
   const [onCredit, setOnCredit] = useState(true);
   const [expected, setExpected] = useState("");
-  const [rows, setRows] = useState<Row[]>([{ part_id: "", qty: 1, cost: 0 }]);
+  const [rows, setRows] = useState<Row[]>([{ part_id: "", qty: 1, cost: "" }]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [pool, setPool] = useState<Product[]>(products);
@@ -50,25 +51,27 @@ export default function NewPODrawer({ products, onClose, onCreated }:
   // 13b: imported lines fill the empty first row, then append; new products join the picker.
   function addImported(lines: ImportedLine[]) {
     setPool((xs) => [...xs, ...lines.filter((l) => l.created && !xs.some((x) => x.id === l.part_id)).map((l) => ({ id: l.part_id, name: l.name, cost_price: l.cost } as any))]);
-    setRows((rs) => [...rs.filter((r) => r.part_id), ...lines.map((l) => ({ part_id: l.part_id, qty: l.qty, cost: l.cost }))]);
+    setRows((rs) => [...rs.filter((r) => r.part_id), ...lines.map((l): Row => ({ part_id: l.part_id, qty: l.qty, cost: l.cost ?? "" }))]);
     setPasting(false);
   }
   const setRow = (i: number, patch: Partial<Row>) => setRows((rs) => rs.map((r, j) => j === i ? { ...r, ...patch } : r));
-  const addRow = () => setRows((rs) => [...rs, { part_id: "", qty: 1, cost: 0 }]);
+  const addRow = () => setRows((rs) => [...rs, { part_id: "", qty: 1, cost: "" }]);
   const delRow = (i: number) => setRows((rs) => rs.filter((_, j) => j !== i));
   const total = rows.reduce((n, r) => n + (r.qty > 0 ? r.qty : 0) * (r.cost || 0), 0);
 
-  // when a product is chosen, prefill its cost if we have one
+  // when a product is chosen, prefill a real cost if the product has one; otherwise leave the line
+  // blank (never 0) so a never-priced product — or one whose cost is hidden from the role — is not
+  // saved and received as free (B6).
   function pickPart(i: number, pid: string) {
     const p = pool.find((x) => x.id === pid) as any;
-    setRow(i, { part_id: pid, cost: (p && (p.cost_price ?? p.avg_cost)) || rows[i].cost || 0 });
+    setRow(i, { part_id: pid, cost: knownCost(p) });
   }
 
   async function save(draft = false) {
     setErr(null);
     if (!supplierId) return setErr("Pick a supplier");
     if (!locId) return setErr("Pick a location");
-    const lines = rows.filter((r) => r.part_id && r.qty > 0).map((r) => ({ part_id: r.part_id, qty_ordered: r.qty, unit_cost: r.cost || 0 }));
+    const lines = rows.filter((r) => r.part_id && r.qty > 0).map((r) => ({ part_id: r.part_id, qty_ordered: r.qty, unit_cost: (r.cost === "" || r.cost == null) ? null : Number(r.cost) }));
     if (lines.length === 0) return setErr("Add at least one product line");
     setBusy(true);
     try {
@@ -102,15 +105,18 @@ export default function NewPODrawer({ products, onClose, onCreated }:
     if (!lines.length) return setErr("No lines with a product and a quantity — check the column mapping.");
     setBusy(true); setErr(null);
     try {
-      const r = await api.post<any>("/inventory/postings/preview", { rows: lines.map((x) => ({ code: x.code || null, mpn: x.mpn || null, name: x.name || null, qty: x.qty, purchase_price: x.purchase_price || null })) });
+      const r = await api.post<any>("/inventory/postings/preview", { rows: lines.map((x) => ({ code: x.code || null, mpn: x.mpn || null, name: x.name || null, qty: x.qty, purchase_price: postingCost(x.purchase_price) })) });
       const found: Row[] = []; const missing: string[] = [];
       (r.rows || []).forEach((m: any, i: number) => {
         if (m.match_status === "matched" && m.part_id) {
           const p = pool.find((x) => x.id === m.part_id) as any;
-          found.push({ part_id: m.part_id, qty: lines[i].qty, cost: lines[i].purchase_price || (p && (p.cost_price ?? p.avg_cost)) || 0 });
+          // the typed sheet cost wins (a deliberate 0 stays 0); a blank sheet cell falls back to the
+          // product's known cost, else stays blank — never a silent 0.
+          const typed = postingCost(lines[i].purchase_price);
+          found.push({ part_id: m.part_id, qty: lines[i].qty, cost: typed !== null ? typed : knownCost(p) });
         } else missing.push(lines[i].name || lines[i].code || lines[i].mpn);
       });
-      setRows((rs) => [...rs.filter((x) => x.part_id), ...found].length ? [...rs.filter((x) => x.part_id), ...found] : [{ part_id: "", qty: 1, cost: 0 }]);
+      setRows((rs) => [...rs.filter((x) => x.part_id), ...found].length ? [...rs.filter((x) => x.part_id), ...found] : [{ part_id: "", qty: 1, cost: "" }]);
       setUnmatched(missing); setSheet(null);
     } catch (e: any) { setErr(e.message || "Couldn't match the lines"); }
     finally { setBusy(false); }
@@ -132,12 +138,15 @@ export default function NewPODrawer({ products, onClose, onCreated }:
     const name = prodName.trim();
     if (!name) return;
     setProdBusy(true);
+    // a blank cost makes a product with no cost yet and a blank line (received at the average, never
+    // a silent 0); a typed 0 makes a free line on purpose.
+    const pc: number | "" = prodCost.trim() === "" ? "" : Math.max(0, Number(prodCost) || 0);
     try {
-      const p = await api.post<any>("/inventory/parts", { name, cost_price: Number(prodCost) || 0 });
-      const created: any = { id: p.id || p.part?.id, name: p.name || name, cost_price: Number(prodCost) || 0 };
+      const p = await api.post<any>("/inventory/parts", { name, ...(pc === "" ? {} : { cost_price: pc }) });
+      const created: any = { id: p.id || p.part?.id, name: p.name || name, cost_price: pc === "" ? null : pc };
       setPool((xs) => [...xs, created]);
       // drop it into the first empty line
-      setRows((rs) => { const i = rs.findIndex((r) => !r.part_id); const j = i >= 0 ? i : rs.length; const base = i >= 0 ? rs : [...rs, { part_id: "", qty: 1, cost: 0 }]; return base.map((r, k) => k === j ? { ...r, part_id: created.id, cost: created.cost_price || 0 } : r); });
+      setRows((rs) => { const i = rs.findIndex((r) => !r.part_id); const j = i >= 0 ? i : rs.length; const base: Row[] = i >= 0 ? rs : [...rs, { part_id: "", qty: 1, cost: "" }]; return base.map((r, k) => k === j ? { ...r, part_id: created.id, cost: pc } : r); });
       setNewProd(false); setProdName(""); setProdCost("");
     } catch (e: any) { setErr(e.message || "Couldn't add product"); } finally { setProdBusy(false); }
   }
@@ -148,6 +157,11 @@ export default function NewPODrawer({ products, onClose, onCreated }:
   return (
     <Drawer title="New purchase order" label="New purchase order" onClose={onClose}
       footer={<>
+          {/* A refusal sits above the buttons in full width, so it wraps and is never hidden or
+              scrolled out of view at the foot of a long form. */}
+          {err && <div role="alert" className="w-full flex items-start gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
+            <M n="error" c="text-sm mt-px shrink-0" /><span className="min-w-0">{err}</span>
+          </div>}
           <button onClick={() => save(false)} disabled={busy} className="h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:bg-primary-container disabled:opacity-50 flex items-center gap-1.5"><M n="check" c="text-sm" />{busy ? "Creating…" : "Create and order"}</button>
           <button onClick={() => save(true)} disabled={busy} className="h-9 px-3.5 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50 disabled:opacity-50">Save as draft</button>
           <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
@@ -194,7 +208,7 @@ export default function NewPODrawer({ products, onClose, onCreated }:
                       </TeklySelect>
                     </td>
                     <td className="py-2 px-2"><input type="number" min={1} value={r.qty} onChange={(e) => setRow(i, { qty: Math.max(1, Number(e.target.value) || 1) })} className="glass-input rounded-xl px-2 py-1.5 text-xs w-full text-right font-mono" /></td>
-                    <td className="py-2 px-2"><input type="number" min={0} value={r.cost} onChange={(e) => setRow(i, { cost: Math.max(0, Number(e.target.value) || 0) })} className="glass-input rounded-xl px-2 py-1.5 text-xs w-full text-right font-mono" /></td>
+                    <td className="py-2 px-2"><input type="number" min={0} value={r.cost ?? ""} placeholder="avg" title="Leave blank to use the product's average cost on receipt; type 0 for a free line" onChange={(e) => { const v = e.target.value; setRow(i, { cost: v === "" ? "" : Math.max(0, Number(v) || 0) }); }} className="glass-input rounded-xl px-2 py-1.5 text-xs w-full text-right font-mono" /></td>
                     <td className="py-2 px-2 text-right tabular-nums text-ink-primary">{money((r.qty > 0 ? r.qty : 0) * (r.cost || 0))}</td>
                     <td className="py-2 px-1 text-center">{rows.length > 1 && <button aria-label="Remove line" onClick={() => delRow(i)} className="text-ink-tertiary hover:text-rose-600"><M n="close" c="text-sm" /></button>}</td>
                   </tr>
@@ -244,7 +258,6 @@ export default function NewPODrawer({ products, onClose, onCreated }:
               {unmatched.length} line{unmatched.length === 1 ? " isn't" : "s aren't"} in your catalog yet: {unmatched.slice(0, 8).join(", ")}{unmatched.length > 8 ? "…" : ""}. Add {unmatched.length === 1 ? "it" : "them"} with New product, or import products first.
             </div>
           )}
-          {err && <div className="text-xs text-rose-600 font-semibold">{err}</div>}
     </Drawer>
   );
 }
