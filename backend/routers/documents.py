@@ -1284,9 +1284,12 @@ async def _resolve(db, org_id, order: Order, current=None, *, itemised: bool = F
     def _fmt_dt(d):   # H-29: datetimes on the shop's clock too
         return _wall(d).strftime("%Y-%m-%d %H:%M") if d else "—"
 
-    # H-36: the customer's captured e-signature on the paper copy. The latest signature taken for
-    # this order (its online approve/decline flow) prints as the image above the signature line,
-    # with the signer's name and date; without one the blank line to sign by hand stays.
+    # H-36: an OPTIONAL {Customer Signature} variable that prints the customer's captured
+    # e-signature (from the online approve/decline flow) with the signer's name and date. It is
+    # off by default and appears only where a shop deliberately adds the variable to a template:
+    # Orderry's documented e-signature is on the public page / event feed, not a printed-template
+    # variable, so this is a Tekly opt-in feature, not verified parity. {Sign Here} stays the blank
+    # hand-signing line it always was.
     from backend.models import DocumentSignature as _DocSig
     from backend.services import images as _images
     _sig = (await db.execute(select(_DocSig).where(_DocSig.org_id == org_id, _DocSig.order_id == order.id)
@@ -1305,8 +1308,9 @@ async def _resolve(db, org_id, order: Order, current=None, *, itemised: bool = F
             f'{_esc(_sig_name) or "Signed"} · {_esc(_sig_when)}</div></div>')
     else:
         captured_sig = ""
-    # The signature line: the captured signature when the customer has signed, else a blank line.
-    sign_here = captured_sig or _Html(
+    # {Sign Here}: the blank hand-signing line, unchanged (never auto-filled with the e-signature —
+    # that is the opt-in {Customer Signature} variable above).
+    sign_here = _Html(
                  '<div style="margin-top:24px;">'
                  '<div style="border-bottom:1px solid #333;width:260px;height:28px;"></div>'
                  '<div style="font-size:11px;color:#555;margin-top:3px;">Signature / Date</div></div>')

@@ -38,9 +38,12 @@ async def test_h31_default_labels_have_a_saved_size(client, tenant, db):
         assert float(t.page_w_mm) < 210.0 and float(t.page_h_mm) < 297.0, f"{t.name} is A4-sized"
 
 
-# ── H-36: a captured customer signature appears on the printout ──────────────
+# ── H-36: the captured signature is an OPT-IN {Customer Signature} variable ──
+# Owner decision: Orderry parity is unproven (no template signature variable; e-signature lives on
+# the public page), so this is off by default — it prints only where a shop adds the variable, and
+# {Sign Here} stays the blank hand-signing line.
 @pytest.mark.asyncio
-async def test_h36_captured_signature_prints(client, tenant, db):
+async def test_h36_customer_signature_is_opt_in(client, tenant, db):
     from backend.models import DocumentSignature
     cid = (await client.post("/api/clients", json={"name": "C", "phone": "+15559"}, headers=tenant)).json()["id"]
     oid = (await client.post("/api/orders", json={"client_id": cid}, headers=tenant)).json()["id"]
@@ -52,13 +55,21 @@ async def test_h36_captured_signature_prints(client, tenant, db):
                              doc_total=0.0, revision=1))
     await db.commit()
 
+    # Opted in: the variable renders the captured signature + signer name.
     r = await client.post("/api/documents/print-view", headers=tenant,
                           json={"body_html": "SIG=[{Customer Signature}]",
                                 "doc_type": "work_order", "order_id": oid})
     assert r.status_code == 200, r.text
-    html = r.json()["html"]
-    assert "data:image/png;base64," in html, "captured signature image not rendered on the printout"
-    assert "Pat Customer" in html, "signer name not shown with the signature"
+    assert "data:image/png;base64," in r.json()["html"], "opt-in signature variable did not render"
+    assert "Pat Customer" in r.json()["html"], "signer name not shown with the signature"
+
+    # Default behaviour: {Sign Here} stays the blank line and never leaks the e-signature.
+    r2 = await client.post("/api/documents/print-view", headers=tenant,
+                           json={"body_html": "<div>{Sign Here}</div>",
+                                 "doc_type": "work_order", "order_id": oid})
+    assert r2.status_code == 200, r2.text
+    assert "data:image/png;base64," not in r2.json()["html"], "{Sign Here} must not auto-fill the signature"
+    assert "Signature / Date" in r2.json()["html"]
 
 
 # ── H-32: invoice/credit-note PDFs carry the shop's logo and brand colour ────
