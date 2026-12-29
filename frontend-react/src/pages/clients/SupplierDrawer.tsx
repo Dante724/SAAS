@@ -7,6 +7,7 @@ import { api } from "../../api/client";
 import { Supplier, money } from "../inventory/types";
 import { loadFailed } from "../../lib/notice";
 import { buttonClass } from "../../components/Button";
+import { useMe } from "../../context/Me";
 
 /** Phase 1 E — supplier detail: an editable header, a Balance ledger (bills we owe /
  * returns as a running statement), and a price-list import that reuses the backend's
@@ -30,15 +31,30 @@ function parseCsv(text: string): string[][] {
 }
 
 export default function SupplierDrawer({ supplier, onClose, onSaved }: { supplier: Supplier; onClose: () => void; onSaved: () => void }) {
+  const { can } = useMe();
+  // What we owe a supplier is supplier money (purchase-price OR finance); the itemised statement is
+  // the finance ledger (finance only).
+  const canSupplierMoney = can("can_view_purchase_price") || can("can_view_finance");
+  const canLedger = can("can_view_finance");
   const [tab, setTab] = useState<"ledger" | "price">("ledger");
   const [f, setF] = useState<Supplier>(supplier);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [led, setLed] = useState<Ledger | null>(null);
+  const [ledErr, setLedErr] = useState(false);
 
   const [perf, setPerf] = useState<any>(null);
   useEffect(() => {
-    api.get<Ledger>(`/suppliers/${supplier.id}/ledger`).then(setLed).catch(() => setLed({ supplier_balance: supplier.balance ?? 0, entries: [] }));
+    // Only the finance right loads the ledger; without it keep the balance unknown (null, shows "—")
+    // and don't fetch. With it, a failure is a real load error the statement area reports.
+    if (canLedger) {
+      setLedErr(false);
+      api.get<Ledger>(`/suppliers/${supplier.id}/ledger`)
+        .then((l) => { setLed(l); setLedErr(false); })
+        .catch(() => { setLed({ supplier_balance: (supplier.balance ?? null) as any, entries: [] }); setLedErr(true); });
+    } else {
+      setLed({ supplier_balance: (supplier.balance ?? null) as any, entries: [] });
+    }
     api.get<any>(`/suppliers/${supplier.id}/performance`).then(setPerf).catch(loadFailed("supplier details"));
   }, [supplier.id]);
   const flash = (m: string) => { setToast(m); setTimeout(() => setToast(null), 1800); };
@@ -56,7 +72,7 @@ export default function SupplierDrawer({ supplier, onClose, onSaved }: { supplie
   const lbl = "block text-xs font-semibold  text-ink-tertiary mb-1";
 
   return (
-    <Drawer title={f.name || "Supplier"} sub={<>Supplier · balance {money(led?.supplier_balance ?? f.balance ?? 0)}</>} label="Supplier" onClose={onClose}
+    <Drawer title={f.name || "Supplier"} sub={<>Supplier · balance {(() => { const b = led?.supplier_balance ?? f.balance; return b == null ? "—" : money(b); })()}</>} label="Supplier" onClose={onClose}
       tabs={<Tabs look="underline" label="Supplier sections" value={tab} onChange={setTab}
         tabs={[{ id: "ledger", label: "Balance & details" }, { id: "price", label: "Price list" }]} />}>
           {tab === "ledger" && (
@@ -74,11 +90,22 @@ export default function SupplierDrawer({ supplier, onClose, onSaved }: { supplie
               {perf && perf.total_pos > 0 && (
                 <div className="rounded-2xl border border-slate-200/80 p-4 space-y-3">
                   <span className="text-xs font-semibold text-ink-tertiary flex items-center gap-1.5"><M n="insights" c="text-sm text-primary" />Performance</span>
-                  <div className="grid grid-cols-4 gap-2 text-center">
-                    {[["Spend", money(perf.total_spend)], ["On-time", perf.on_time_pct == null ? "—" : `${perf.on_time_pct}%`], ["Open POs", String(perf.open_pos)], ["POs", String(perf.total_pos)]].map(([l, v]) => (
-                      <div key={l} className="rounded-xl bg-slate-50/70 py-2"><div className="text-sm font-semibold text-ink-primary">{v}</div><div className="text-xs text-ink-tertiary ">{l}</div></div>
-                    ))}
-                  </div>
+                  {(() => {
+                    // Drop the Spend tile when the figure is withheld (never ₹0) and size the grid to fit.
+                    const tiles: [string, string][] = [
+                      ...(perf.total_spend != null ? [["Spend", money(perf.total_spend)] as [string, string]] : []),
+                      ["On-time", perf.on_time_pct == null ? "—" : `${perf.on_time_pct}%`],
+                      ["Open POs", String(perf.open_pos)],
+                      ["POs", String(perf.total_pos)],
+                    ];
+                    return (
+                      <div className={`grid ${tiles.length === 4 ? "grid-cols-4" : "grid-cols-3"} gap-2 text-center`}>
+                        {tiles.map(([l, v]) => (
+                          <div key={l} className="rounded-xl bg-slate-50/70 py-2"><div className="text-sm font-semibold text-ink-primary">{v}</div><div className="text-xs text-ink-tertiary ">{l}</div></div>
+                        ))}
+                      </div>
+                    );
+                  })()}
                   {perf.price_trend?.length > 0 && (
                     <div className="space-y-1">
                       <div className="text-xs font-semibold text-ink-tertiary">Price trend</div>
@@ -94,12 +121,15 @@ export default function SupplierDrawer({ supplier, onClose, onSaved }: { supplie
                 </div>
               )}
 
+              {canSupplierMoney && (
               <div className="rounded-2xl bg-slate-50/70 border border-slate-200/80 p-4">
                 <div className="flex items-baseline justify-between mb-3">
                   <span className="text-xs font-semibold text-ink-tertiary ">Statement</span>
-                  <span className="text-lg font-semibold text-ink-primary">{money(led?.supplier_balance ?? 0)}</span>
+                  <span className="text-lg font-semibold text-ink-primary">{led?.supplier_balance == null ? "—" : money(led.supplier_balance)}</span>
                 </div>
-                {!led ? <div className="text-xs text-ink-tertiary py-4">Loading…</div>
+                {!canLedger ? null
+                  : !led ? <div className="text-xs text-ink-tertiary py-4">Loading…</div>
+                  : ledErr ? <div className="text-xs text-ink-tertiary py-4">Couldn't load the statement. Try again.</div>
                   : led.entries.length === 0 ? <div className="text-xs text-ink-tertiary py-4">Nothing here yet. Bills and returns from this supplier show up here.</div>
                     : <div className="divide-y divide-slate-100">
                       {led.entries.map((e) => (
@@ -111,6 +141,7 @@ export default function SupplierDrawer({ supplier, onClose, onSaved }: { supplie
                       ))}
                     </div>}
               </div>
+              )}
             </>
           )}
 

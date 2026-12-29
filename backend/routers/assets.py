@@ -476,7 +476,22 @@ async def get_asset(
     if d.owner_type == "client" and d.client_id:
         c = (await db.execute(select(Client).where(Client.id == d.client_id))).scalar_one_or_none()
         owner = c.name if c else None
-        client_balance = float(c.balance or 0) if c else None
+        if c is not None:
+            # The owner's balance is contact info (hidden without can_view_client_info), and when the
+            # owner is a supplier it is supplier money (price OR finance). Null it — AssetDrawer shows
+            # "Not available" — rather than leak it to a role with neither right.
+            from backend.models import Supplier
+            from backend.services.auth import has_perm
+            from backend.services.redact import can_see_supplier_money
+            if not await has_perm(db, current, "can_view_client_info"):
+                client_balance = None
+            else:
+                is_supplier = (await db.execute(select(Supplier.id).where(
+                    Supplier.org_id == current.org_id, Supplier.client_id == c.id))).first() is not None
+                if is_supplier and not await can_see_supplier_money(db, current):
+                    client_balance = None
+                else:
+                    client_balance = float(c.balance or 0)
     elif d.owner_type == "company":
         owner = "Company"
     res = _ser(d, len(orders), owner)

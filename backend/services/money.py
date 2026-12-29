@@ -136,12 +136,7 @@ if __name__ == "__main__":
     demo()
 
 
-class Overdrawn(Exception):
-    """add_to_column was asked to move a balance below its `floor` and refused (H-21). The
-    caller maps this to a user-facing 4xx — the ledger service stays framework-free."""
-
-
-async def add_to_column(db, obj, attr: str, delta, *, round_to=q2, floor=None) -> float:
+async def add_to_column(db, obj, attr: str, delta, *, round_to=q2) -> float:
     """Atomically add `delta` to a running balance column and return the new value.
 
     `obj.balance = obj.balance + x` is read-modify-write: two requests touching the same till,
@@ -149,32 +144,19 @@ async def add_to_column(db, obj, attr: str, delta, *, round_to=q2, floor=None) -
     `UPDATE … SET col = col + :delta` serialises on the row (Postgres row lock; SQLite writes are
     serial), then the object is refreshed so callers see the committed-to value. Objects not yet
     in the database are just updated in memory. Pass round_to=None for non-money columns
-    (stock quantities).
-
-    H-21: pass ``floor`` (e.g. 0.0) to refuse the move when it would take the column below it —
-    the guard rides on the same conditional UPDATE, so two concurrent withdrawals can't both pass
-    a read-then-check and overdraw a cashbox. A refusal raises :class:`Overdrawn` and writes
-    nothing (``+ 1e-9`` absorbs cent-rounding so an exact-to-zero withdrawal is allowed)."""
+    (stock quantities)."""
     from sqlalchemy import func, inspect, update
     st = inspect(obj)
     rnd = round_to or (lambda v: v)
-    d = rnd(delta)
     if st.pending or st.transient:
-        new = rnd(float(getattr(obj, attr) or 0) + float(delta))
-        if floor is not None and new < floor - 1e-9:
-            raise Overdrawn()
-        setattr(obj, attr, new)
+        setattr(obj, attr, rnd(float(getattr(obj, attr) or 0) + float(delta)))
         return getattr(obj, attr)
     model = type(obj)
     col = getattr(model, attr)
-    stmt = update(model).where(model.id == obj.id)
-    if floor is not None:
-        stmt = stmt.where(func.coalesce(col, 0) + d >= floor - 1e-9)
     # skip_activity: a running balance; what moved it (a payment, a transaction) is recorded.
-    res = await db.execute(stmt.values({attr: func.coalesce(col, 0) + d})
-                           .execution_options(synchronize_session=False, skip_activity=True))
-    if floor is not None and res.rowcount != 1:
-        raise Overdrawn()
+    await db.execute(update(model).where(model.id == obj.id)
+                     .values({attr: func.coalesce(col, 0) + rnd(delta)})
+                     .execution_options(synchronize_session=False, skip_activity=True))
     await db.refresh(obj, attribute_names=[attr])
     return getattr(obj, attr)
 

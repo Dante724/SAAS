@@ -227,7 +227,7 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
                 </div>
               </div>
               <div className={`${sectionCard} p-4 space-y-3`}>
-                {!infoHidden && <div><span className={LABEL}>Account balance</span>
+                {!infoHidden && c.balance != null && <div><span className={LABEL}>Account balance</span>
                   <div className="text-xl font-semibold tabular-nums text-ink-primary">{money(balanceView(bal).amount)} <span className={`text-xs font-semibold ${balanceView(bal).className}`}>({balanceView(bal).label})</span></div></div>}
                 <div className="flex flex-wrap items-center gap-2">
                   {can("can_create_tickets") && <button aria-label="New work order" onClick={() => setNewWO("order")} className={GHOST}><M n="add" c="text-sm" />Work order</button>}
@@ -436,7 +436,7 @@ function LoyaltyTab({ clientId }: { clientId: string }) {
             ? <><div className="text-lg font-semibold tabular-nums text-ink-primary">{Math.round(loy.points || 0)}</div><div className="text-xs text-ink-tertiary">{`${Math.round(loy.lifetime_points || 0)} lifetime · ${loy.tier || "Standard"}`}</div></>
             : <div className="text-sm text-ink-tertiary mt-1">Loyalty isn't set up for this shop.</div>}
         </div>
-        {!bal.hidden && <div className={`${sectionCard} p-3 flex flex-col`}><div className={LABEL}>Account balance</div>
+        {!bal.hidden && bal.balance != null && <div className={`${sectionCard} p-3 flex flex-col`}><div className={LABEL}>Account balance</div>
           <div className="text-lg font-semibold tabular-nums text-ink-primary">{money(bv.amount, sym)} <span className={`text-xs font-semibold ${bv.className}`}>({bv.label})</span></div>
           {canCredit && (creditOpen ? (
             <div className="mt-2"><AddCredit clientId={clientId} onCancel={() => setCreditOpen(false)} onAdded={() => { setCreditOpen(false); reload(); }} /></div>
