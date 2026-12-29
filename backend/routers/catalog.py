@@ -319,10 +319,14 @@ async def add_service_commission(
 ):
     from decimal import Decimal
     from backend.models import CommissionRule
+    from backend.services.payroll_views import assert_not_self_commission
     s = (await db.execute(select(Service).where(
         Service.id == service_id, Service.org_id == current.org_id))).scalar_one_or_none()
     if not s:
         raise HTTPException(404, "Service not found")
+    # B-07: the 'special commissions' right lets a manager write service rules, but not one that
+    # pays them (nor an all-staff rule, which pays them too) — only the owner may.
+    await assert_not_self_commission(db, current, data.employee_id)
     r = CommissionRule(
         org_id=current.org_id, name=f"{s.name} commission", event="labor_performed",
         rule_level="service", service_id=service_id, employee_id=data.employee_id,
@@ -341,11 +345,14 @@ async def delete_service_commission(
     current: Employee = Depends(require_perm("can_config_exceptional_commissions")),
 ):
     from backend.models import CommissionRule
+    from backend.services.payroll_views import assert_not_self_commission
     r = (await db.execute(select(CommissionRule).where(
         CommissionRule.id == rule_id, CommissionRule.org_id == current.org_id,
         CommissionRule.service_id == service_id))).scalar_one_or_none()
     if not r:
         raise HTTPException(404, "Commission rule not found")
+    # B-07: removing a rule that pays you is the same self-deal as writing one.
+    await assert_not_self_commission(db, current, r.employee_id)
     await db.delete(r)
     await db.commit()
     return {"ok": True}

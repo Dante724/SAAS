@@ -30,7 +30,8 @@ async def test_over_threshold_needs_manager(client, tenant, db):
                      name="Buyer", email="buyer@appr.test", password_hash=hash_password("pw-buyer-123"), active=True)
     db.add(buyer)
     await db.commit()
-    sid = (await client.post("/api/suppliers", json={"name": "Acme"}, headers=tenant)).json()["id"]
+    # H-16: emailing a PO needs the supplier's email on file (this test is about the approval gate)
+    sid = (await client.post("/api/suppliers", json={"name": "Acme", "email": "acme@appr.test"}, headers=tenant)).json()["id"]
     loc = (await client.get("/api/staff/locations", headers=tenant)).json()["items"][0]["id"]
 
     big = await _po(client, tenant, sid, loc, 250)     # > 100

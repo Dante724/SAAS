@@ -670,6 +670,9 @@ async def delete_sale(
                        diff={"sale_number": sale.sale_number, "total": float(sale.total or 0), "reason": reason})
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "sale", sale.id, f"Sale {sale.sale_number} deleted: {reason}")
+    # H-22 — a voided sale claws back the commission it paid the seller.
+    from backend.services.payroll import CommissionEngine
+    await CommissionEngine(db, current.org_id).reverse_for_sale(sale)
     await db.commit()
     return {"ok": True, "id": sale.id, "voided_at": sale.voided_at.isoformat()}
 
@@ -884,6 +887,9 @@ async def _create_sale(data: SaleIn, db: AsyncSession, current: Employee):
     await log_system_event(db, current.org_id, "sale", sale.id,
                            f"Sale {sale.sale_number}: {len(data.lines)} line(s), total {group_amount(sale.total)}")
     await db.commit()
+    # H-22 — pay the seller commission on this counter sale (product_sold rules), like a work order.
+    from backend.services.payroll import CommissionEngine
+    await CommissionEngine(db, current.org_id).accrue_for_sale(sale)
     redeemed = {k: priced[k] for k in ("coupon", "gift_card", "loyalty") if priced[k]}
     return {"id": sale.id, "sale_number": sale.sale_number, "total": sale.total, "tax": sale.tax,
             "total_cost": sale.total_cost, "profit": q2(sale.total - (sale.tax or 0) - sale.total_cost),   # tax is owed on, not earned

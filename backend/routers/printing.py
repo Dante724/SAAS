@@ -389,6 +389,7 @@ async def print_settlement_act(
 @router.get("/payroll-statement/{employee_id}")
 async def print_payroll_statement(
     employee_id: str,
+    month: Optional[str] = None,
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
     db: AsyncSession = Depends(get_db),
@@ -397,6 +398,11 @@ async def print_payroll_statement(
     """Build 97 — the payslip. Every accrual and deduction over a period, with the
     running total that says what the employee is owed. Uses the same document layout as
     the stock papers, so it reads as one consistent family of documents.
+
+    H-35: pass `month` (YYYY-MM) to scope the slip to exactly the month shown on the payroll
+    screen — same shop-day window and same running balance, so a December slip no longer lists a
+    November bonus. `date_from`/`date_to` are the older explicit-range form (kept for callers that
+    use it); with neither, the whole history prints (the original behaviour).
 
     Access is restricted: an employee can print their own statement, and anyone who can
     manage payroll can print anyone's. Payroll figures aren't something to leak sideways.
@@ -419,37 +425,53 @@ async def print_payroll_statement(
         from backend.services.payroll_views import assert_payroll_scope
         await assert_payroll_scope(db, current, employee_id)
 
-    q = select(EmployeeBalanceLedger).where(
-        EmployeeBalanceLedger.org_id == current.org_id,
-        EmployeeBalanceLedger.employee_id == employee_id)
-    if date_from:
-        q = q.where(EmployeeBalanceLedger.created_at >= _dt.fromisoformat(date_from))
-    if date_to:
-        q = q.where(EmployeeBalanceLedger.created_at <= _dt.fromisoformat(date_to))
-    rows = (await db.execute(q.order_by(EmployeeBalanceLedger.created_at))).scalars().all()
-
-    running = 0.0
-    body_rows = []
-    earned = deducted = 0.0
-    for e in rows:
-        amt = float(e.amount or 0)
-        running += amt
-        if amt >= 0:
-            earned += amt
-        else:
-            deducted += amt
-        body_rows.append([
-            e.created_at.strftime("%Y-%m-%d") if e.created_at else "",
-            (e.entry_type or "").replace("_", " "),
-            e.event or "", e.note or "",
-            f"{amt:+.2f}", f"{running:.2f}"])
+    if month:
+        # H-35 — scope to the month shown on screen, over the same shop-day window the payroll
+        # calculation uses, so the printed balance matches the screen's.
+        from backend.services.dates import shop_tzname
+        from backend.services.payroll_views import month_bounds, payslip_rows
+        try:
+            ps, pe = month_bounds(month)
+        except (ValueError, TypeError):
+            raise HTTPException(422, "month must be YYYY-MM")
+        data = await payslip_rows(db, current.org_id, employee_id, ps=ps, pe=pe,
+                                  tzname=await shop_tzname(db, current.org_id))
+        period_label = month
+        rows_data, earned, deducted, running = (data["rows"], data["earned"], data["deducted"], data["running"])
+        body_rows = [[r["date"], r["type"], r["event"], r["note"], f"{r['amount']:+.2f}", f"{r['running']:.2f}"]
+                     for r in rows_data]
+    else:
+        q = select(EmployeeBalanceLedger).where(
+            EmployeeBalanceLedger.org_id == current.org_id,
+            EmployeeBalanceLedger.employee_id == employee_id)
+        if date_from:
+            q = q.where(EmployeeBalanceLedger.created_at >= _dt.fromisoformat(date_from))
+        if date_to:
+            q = q.where(EmployeeBalanceLedger.created_at <= _dt.fromisoformat(date_to))
+        rows = (await db.execute(q.order_by(EmployeeBalanceLedger.created_at))).scalars().all()
+        running = 0.0
+        body_rows = []
+        earned = deducted = 0.0
+        for e in rows:
+            amt = float(e.amount or 0)
+            running += amt
+            if amt >= 0:
+                earned += amt
+            else:
+                deducted += amt
+            body_rows.append([
+                e.created_at.strftime("%Y-%m-%d") if e.created_at else "",
+                (e.entry_type or "").replace("_", " "),
+                e.event or "", e.note or "",
+                f"{amt:+.2f}", f"{running:.2f}"])
+        period_label = f"{date_from or 'start'} → {date_to or 'now'}"
 
     pdf = await asyncio.to_thread(
         printing.render_document,
         title="Payroll statement", org_name=await _org_name(db, current.org_id), lang=await _org_lang(db, current.org_id),
         number=emp.name,
         meta=[("Employee", emp.name),
-              ("Period", f"{date_from or 'start'} → {date_to or 'now'}"),
+              ("Period", period_label),
               ("Earned", f"{earned:.2f}"),
               ("Deductions", f"{deducted:.2f}"),
               ("Balance owed", f"{running:.2f}")],

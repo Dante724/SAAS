@@ -2131,6 +2131,14 @@ async def send_po(
             raise HTTPException(403, f"PO total {group_amount(po.total)} is over the approval limit "
                                      f"of {group_amount(thr)} — a manager must send it.")
     sup = (await db.execute(select(Supplier).where(Supplier.id == po.supplier_id))).scalar_one_or_none()
+    # H-16 — don't claim a PO was sent when there is nowhere to send it. Each channel needs the
+    # supplier's own address for it; without one the send is refused (nothing is logged, and the
+    # drawer never shows a false "Sent").
+    contact = (sup.email if data.channel == "email" else sup.phone) if sup else None
+    if not (contact or "").strip():
+        where = "email" if data.channel == "email" else "phone number"
+        raise HTTPException(422, f"The supplier has no {where} on file — add one before you send "
+                                 f"this purchase order by {data.channel}.")
     nlines = (await db.execute(select(func.count()).select_from(POLine).where(POLine.po_id == po.id))).scalar() or 0
     from backend.services.currency import org_formatter
     body = f"Purchase order {po.po_number}: {nlines} item(s), total {org_formatter(org)(po.total)}."
@@ -2154,7 +2162,10 @@ async def send_po(
     from backend.services.po_links import notify_po_change
     await notify_po_change(db, current.org_id, po, "sent to the supplier", actor_id=current.id)
     await db.commit()
-    return {"ok": True, "channel": data.channel, "po_number": po.po_number, "logged": logged}
+    # `delivered` is the honest result: it went to the supplier's thread (stubbed provider, as every
+    # channel). It is never True without a recorded message, so the caller can't show a false "Sent".
+    return {"ok": True, "channel": data.channel, "po_number": po.po_number,
+            "logged": logged, "delivered": logged, "to": contact}
 
 
 @router.post("/po/{po_id}/cancel")
