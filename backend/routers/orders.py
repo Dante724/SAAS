@@ -7,7 +7,7 @@ from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator, model_validator
-from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy import and_, case, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -32,6 +32,7 @@ from backend.services import industry as _ind
 from backend.services.auth import assert_perm, get_current_employee, has_perm, require_perm, record_scope
 from backend.services.batching import names_by_id, rows_by
 from backend.services.numbering import next_number
+from backend.services.valuation import cost_or_blank
 from backend.services.dates import now_utc, wall_now_for
 from backend.services.money import Pct, Qty  # NUMERIC input bounds (N3)
 
@@ -1666,6 +1667,15 @@ async def _create_order(data: OrderIn, db: AsyncSession, current: Employee):
     from backend.services.auth import check_location_access
     await check_location_access(db, current, data.location_id)
 
+    # H-64: "Only own contacts" limits which customer a job may be raised for (Orderry rule), not
+    # only which contacts a role can open directly — otherwise raising a job for a customer they
+    # can't see leaks that customer's name and phone on the new job. An unmanaged walk-in is still
+    # allowed (the creator becomes its manager); only another person's customer is refused. No-op
+    # for owners/full scope.
+    if data.client_id:
+        from backend.services.scoping import require_pickable_client
+        await require_pickable_client(db, current, data.client_id)
+
     # Fields the work-order form requires at intake (Settings → Forms → Customize).
     from backend.routers.forms import missing_at_intake
     _missing = await missing_at_intake(db, current.org_id, data.type_id, data)
@@ -1696,6 +1706,7 @@ async def _create_order(data: OrderIn, db: AsyncSession, current: Employee):
         await _assert_line_ref(db, current.org_id, li)
         if _hide_cost or _fixed_cost:
             li.cost_price = await _catalog_cost(db, current.org_id, li.kind, li.ref_id)
+        await _apply_line_price_right(db, current, li)   # H-01: edit-price right at create too
         await _apply_client_discount(db, current.org_id, data.client_id, li, allowed_pts=_allowed_pts)
         await _auto_apply_tax(db, current.org_id, li, data.location_id)   # launch B4: lines on a new job were never taxed
         await _guard_discount_approval(db, current.org_id, _perms_create, li.discount, li.discount_type, is_owner=_unlimited,
@@ -3651,10 +3662,8 @@ async def order_labor(
     line_desc = {l.id: l.description for l in (await db.execute(select(OrderLine).where(
         OrderLine.order_id == order_id))).scalars().all()}
 
-    def _sec(e):  # live seconds for a still-running entry
-        if e.ended_at:
-            return int(e.duration_sec or 0)
-        return max(0, int((now_utc() - e.started_at).total_seconds())) if e.started_at else 0
+    from backend.services.labour import entry_seconds as _sec, load_live
+    await load_live(db, entries)      # live seconds for the still-running ones
 
     total = sum(_sec(e) for e in entries)
     running = any(e.ended_at is None for e in entries)
@@ -3681,7 +3690,7 @@ async def order_labor(
             "entries": [{"id": e.id, "employee_id": e.employee_id, "employee_name": emp_names.get(e.employee_id, "—"),
                          "category": e.category, "order_line_id": getattr(e, "order_line_id", None),
                          "line_description": line_desc.get(getattr(e, "order_line_id", None)),
-                         "duration_sec": _sec(e), "running": e.ended_at is None,
+                         "duration_sec": _sec(e), "running": e.ended_at is None, "shared": bool(e.shared),
                          "started_at": e.started_at.isoformat() if e.started_at else None,
                          "ended_at": e.ended_at.isoformat() if e.ended_at else None} for e in entries]}
 
@@ -4360,12 +4369,23 @@ async def create_po_from_order(
             if not order.is_estimate:
                 l.pending_stock = short   # nothing was taken from stock for it yet: owed on arrival
             created_parts.append({"id": part.id, "name": part.name})
-        needed.append((part_id, short, l.cost_price or 0.0, l.description))
+        else:
+            part = (await db.execute(select(Part).where(
+                Part.id == part_id, Part.org_id == current.org_id))).scalar_one_or_none()
+        # B6: price the PO line from the PRODUCT's own known cost first (its moving average, then its
+        # list cost), and only then the job line's cost — and only if that is above 0. The job line's
+        # cost_price is a blend of units already drawn from stock, so it under-prices the units still
+        # to buy (an average of 15 showed up as 11.67, or 5 when all were added at once); and a job
+        # line cost of 0 can't be told from "never set", so it must not make the order line free. A
+        # never-priced part with no job cost stays a BLANK line (received at its average on arrival),
+        # never 0, so a work order can't raise a purchase order that books stock in free.
+        job_cost = float(l.cost_price) if (l.cost_price or 0) > 0 else None
+        needed.append((part_id, short, cost_or_blank(part) or job_cost, l.description))
 
     if not needed:
         raise HTTPException(400, "Nothing to order — all parts on this work order are in stock")
 
-    total = sum(qty * cost for _, qty, cost, _ in needed)
+    total = sum(qty * (cost or 0) for _, qty, cost, _ in needed)
     po = PurchaseOrder(
         supplier_id=supplier.id, location_id=order.location_id,
         org_id=current.org_id, po_number=await next_number(db, current.org_id, "po"),
@@ -5629,6 +5649,10 @@ async def _stop_job_timers(db, order, bill: bool = True) -> None:
     # their next logged entry begins if one was entered inside the time it ran (not "now": both
     # were paid), flagged for review. One person at a time, in id order, so two closes can't
     # deadlock. It doesn't emit or bill: that stays here.
+    # Nobody can resume a job that is closed.
+    await db.execute(update(TimeEntry).where(
+        TimeEntry.org_id == order.org_id, TimeEntry.order_id == order.id,
+        TimeEntry.paused == True).values(paused=False))  # noqa: E712
     for e in sorted(running, key=lambda x: (x.employee_id, x.id)):
         await stop_clipped(db, e)
         e.note = ((e.note + " · ") if e.note else "") + "Stopped when the job closed"
@@ -5845,6 +5869,28 @@ async def _catalog_price(db, org_id, kind, ref_id) -> float:
     p = (await db.execute(select(Part).where(Part.id == ref_id, Part.org_id == org_id))).scalar_one_or_none()
     return float(((p.repair_price or 0) or p.sell_price or 0) if p else 0)
 
+async def _apply_line_price_right(db, current, li) -> None:
+    """H-01 (Orderry parity): pricing a catalog product/service line away from its catalog price
+    needs the 'edit sale price' right — when the line is ADDED, not only when it is edited
+    (update_line enforces the same right). Without it a technician could sell an 1,800 part for 1.
+
+    The owner and roles holding the right set any price. A line left at its catalog price (the
+    default the drawer shows) always goes through. A role that can SEE prices but can't edit them
+    is refused, as on edit; one that can't even see prices never typed a price, so it silently
+    takes the catalog price (as the no-view branch already does elsewhere)."""
+    if not li.ref_id or li.kind not in ("service", "product"):
+        return
+    if await has_perm(db, current, "can_edit_sale_price_no_approval"):
+        return
+    cat = await _catalog_price(db, current.org_id, li.kind, li.ref_id)
+    if abs(float(li.unit_price or 0) - cat) <= 0.005:
+        return
+    from backend.services.auth import permission_refused
+    if await has_perm(db, current, "can_view_item_prices"):
+        raise permission_refused("can_edit_sale_price_no_approval")
+    li.unit_price = cat
+
+
 async def _catalog_warranty(db, org_id, kind, ref_id) -> int:
     """G2 — a picked product/service carries its catalog warranty onto the job line, so the
     warranty starts when the job closes. Custom lines have none unless typed in."""
@@ -5949,6 +5995,8 @@ async def _add_line(order_id: str, data: LineIn, db: AsyncSession, current: Empl
     # Someone who can't see item prices picked without one: a catalog item is billed at its price.
     if data.ref_id and data.kind in ("service", "product") and not await has_perm(db, current, "can_view_item_prices"):
         data.unit_price = await _catalog_price(db, current.org_id, data.kind, data.ref_id)
+    # H-01: setting the price away from the catalog needs the edit-price right, at add time too.
+    await _apply_line_price_right(db, current, data)
 
     # Build 126 (Orderry parity): a custom line can be saved to the catalog as a reusable
     # service or product, or kept as a one-off for this order only. When saving, we create
@@ -6283,16 +6331,6 @@ async def _unwind_out_of_reach(db, order, part_id, location_id) -> HTTPException
                               f"who works at {where}, to do this.")
 
 
-def _can_override_reservation(perms, current) -> bool:
-    """Admin-override is opt-in (default-deny), unlike the rest of the default-allow catalog:
-    only the owner (no role) or a role with can_override_reservation explicitly enabled may
-    consume stock reserved for another job."""
-    if perms.get("can_override_reservation") is True:
-        return True
-    # {} is the owner (_order_perms); a roleless invitee's perms are all False (launch B10).
-    return not getattr(current, "role_id", None) and "can_override_reservation" not in perms
-
-
 async def _resolve_variant_part(db, org_id, configured, device):
     """144db — device-aware job-kit slot. Given the configured fallback part and the WO's device,
     return the in-category part that FITS the device, preferring one with stock. No device, no
@@ -6370,7 +6408,13 @@ async def _maybe_deduct(db, order, line, qty, perms, current, *, picks=None, ser
                                         order_id=order.id, qty=qty)
         want = max(min(qty, max(p["free"], 0) + p["own"]), 0)
     else:
-        allow_override = _can_override_reservation(perms, current)
+        # H-11: the owner can always take reserved goods (Orderry). has_perm is owner-aware
+        # (auth.is_shop_owner), so an owner carrying an explicit role is no longer refused the way
+        # the role-map-only check refused them; roles still need can_override_reservation ticked.
+        # A non-employee actor (the public recommendation-approve path passes a customer shim with
+        # no org_id) never overrides a hold — and must not reach the org-scoped has_perm lookup.
+        allow_override = bool(getattr(current, "org_id", None)) \
+            and await has_perm(db, current, "can_override_reservation")
     g = {"take": 0, "pending": 0, "blocked": 0}
     if want > 0:
         g = await _rsv.guard_and_draw(

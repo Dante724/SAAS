@@ -223,6 +223,8 @@ export default function ClientsHub() {
     finally { setBulkBusy(false); }
   }
   const canExport = can("can_export_clients"), canDelete = can("can_delete_clients");
+  // Supplier money (what we owe) is visible with the purchase-price OR the finance right.
+  const canSupplierMoney = can("can_view_purchase_price") || can("can_view_finance");
 
   const clientColDefs: ColumnDef<Client>[] = [
     { key: "sel", label: <input type="checkbox" aria-label="Select all" checked={allSel} onChange={toggleAll} />, width: 40, resizable: false, draggable: false,
@@ -231,7 +233,7 @@ export default function ClientsHub() {
     { key: "phone", label: "Phone", width: 130, render: (c) => <span className="tabular-nums whitespace-nowrap">{c.phone || "—"}</span> },
     { key: "email", label: "Email", width: 180, render: (c) => <span className="block truncate text-ink-tertiary" title={c.email || undefined}>{c.email || "—"}</span> },
     { key: "tier", label: "Tier", width: 90, render: (c) => <TierPill tier={c.loyalty_tier} /> },
-    { key: "balance", label: "Balance", sortField: "balance", num: true, width: 110, render: (c) => <span className="font-semibold text-ink-primary">{money(c.balance ?? 0)}</span> },
+    { key: "balance", label: "Balance", sortField: "balance", num: true, width: 110, render: (c) => <span className="font-semibold text-ink-primary">{c.balance == null ? "—" : money(c.balance)}</span> },
     { key: "assets", label: term.assets, num: true, width: 90, render: (c) => <span className="font-semibold text-ink-primary">{c.devices?.length ?? 0}</span> },
     { key: "orders", label: "Orders", sortField: "order_count", num: true, width: 90, render: (c) => <span className="font-semibold text-ink-primary">{c.order_count ?? 0}</span> },
     { key: "actions", label: <span className="sr-only">Actions</span>, width: 56, resizable: false, draggable: false, render: (c) => <span onClick={(e) => e.stopPropagation()}><MoreMenu label={`More actions for ${c.name || "contact"}`} items={[
@@ -249,7 +251,8 @@ export default function ClientsHub() {
     { key: "phone", label: "Phone", width: 130, render: (s) => <span className="tabular-nums">{s.phone || "—"}</span> },
     { key: "email", label: "Email", width: 180, render: (s) => <span className="block truncate text-ink-tertiary" title={s.email || undefined}>{s.email || "—"}</span> },
     { key: "lead_days", label: "Lead days", sortField: "lead_days", num: true, width: 100, render: (s) => s.lead_days ?? "—" },
-    { key: "balance", label: "Balance", sortField: "balance", num: true, width: 110, render: (s) => <span className="font-semibold text-ink-primary">{money(s.balance ?? 0)}</span> },
+    // Balance here is supplier money — only for a viewer with the purchase-price or finance right.
+    ...(canSupplierMoney ? [{ key: "balance", label: "Balance", sortField: "balance", num: true, width: 110, render: (s: Supplier) => <span className="font-semibold text-ink-primary">{s.balance == null ? "—" : money(s.balance)}</span> } as ColumnDef<Supplier>] : []),
   ];
   const sSort = useClientSort<Supplier>({ field: "name", dir: "asc" });
   const sColPrefs = useColumnPrefs("suppliers-list", supplierColDefs);
@@ -407,9 +410,11 @@ export default function ClientsHub() {
   );
 }
 
-/* Combined balance after a merge: what they owe, their credit, or nothing at all. */
+/* Combined balance after a merge: what they owe, their credit, or nothing at all. A null total means
+ * a supplier balance was withheld from this viewer, so it can't be summed — show a neutral dash. */
 export function balanceText(b?: number | null): string {
-  const v = Math.round((b ?? 0) * 100) / 100;
+  if (b == null) return "—";
+  const v = Math.round(b * 100) / 100;
   if (v > 0) return `${money(v)} owed`;
   if (v < 0) return `${money(-v)} credit`;
   return "Nothing owed";

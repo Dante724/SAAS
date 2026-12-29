@@ -1,7 +1,7 @@
 import asyncio
 import re
 from datetime import date
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
@@ -51,6 +51,7 @@ class EmployeeIn(BaseModel):
     hourly_basis: Optional[str] = None    # labour|attendance (null = labour)
     track_job_hours: bool = True          # show the work-order labour timer
     track_attendance: bool = True         # show the shop clock-in / clock-out
+    clock_job_switch: Optional[Literal["pause", "several", "ask"]] = None   # null = the shop's setting
     # build 144k: general-info fields
     position: Optional[str] = None        # job title
     hired_at: Optional[str] = None        # YYYY-MM-DD
@@ -73,6 +74,7 @@ class EmployeeUpdate(BaseModel):
     hourly_basis: Optional[str] = None
     track_job_hours: Optional[bool] = None
     track_attendance: Optional[bool] = None
+    clock_job_switch: Optional[Literal["pause", "several", "ask"]] = None
     position: Optional[str] = None
     hired_at: Optional[str] = None
     tax_id: Optional[str] = None
@@ -140,6 +142,7 @@ async def list_employees(
              "commission_labour": pay(e, e.commission_labour), "commission_parts": pay(e, e.commission_parts),
              "weekly_hours": hr(e, e.weekly_hours), "hourly_basis": hr(e, e.hourly_basis or "labour"),
              "track_job_hours": hr(e, e.track_job_hours), "track_attendance": hr(e, e.track_attendance),
+             "clock_job_switch": hr(e, e.clock_job_switch),
              "position": e.position,
              "hired_at": hr(e, e.hired_at.isoformat() if e.hired_at else None),
              "tax_id": pay(e, e.tax_id), "public_name": e.public_name, "note": contact(e, e.note),
@@ -351,6 +354,7 @@ async def create_employee(
         weekly_hours=data.weekly_hours,
         hourly_basis=data.hourly_basis if data.hourly_basis in ("labour", "attendance") else "labour",
         track_job_hours=data.track_job_hours, track_attendance=data.track_attendance,
+        clock_job_switch=data.clock_job_switch,
         position=data.position, tax_id=data.tax_id, public_name=data.public_name,
         note=data.note, hired_at=_parse_date(data.hired_at),
     )
@@ -947,6 +951,8 @@ async def get_company(
         "clock_wo_enabled": org.clock_wo_enabled if org.clock_wo_enabled is not None else True,
         "clock_attendance_enabled": org.clock_attendance_enabled if org.clock_attendance_enabled is not None else True,
         "clock_labour_billing": bool(getattr(org, "clock_labour_billing", False)),
+        "clock_job_switch": org.clock_job_switch or "pause",
+        "clock_max_jobs": org.clock_max_jobs or 2,
         "part_arrived_alerts": org.part_arrived_alerts,
         "require_mfa": bool(getattr(org, "require_mfa", False)),
         "max_sessions_per_login": getattr(org, "max_sessions_per_login", None),
@@ -995,6 +1001,8 @@ class CompanyIn(BaseModel):
     clock_wo_enabled: Optional[bool] = None            # build 144x: WO/job/task timer master switch
     clock_attendance_enabled: Optional[bool] = None    # build 144x: shop attendance master switch
     clock_labour_billing: Optional[bool] = None        # build 144y: bill labour from tracked time
+    clock_job_switch: Optional[Literal["pause", "several", "ask"]] = None   # br01: when someone starts another job
+    clock_max_jobs: Optional[int] = Field(None, ge=2, le=5)                 # br01: most jobs at once
     part_arrived_alerts: Optional[bool] = None          # P3-05: "Part arrived" alerts on/off
     require_mfa: Optional[bool] = None                  # build 144cd: org-wide mandatory 2FA
     max_sessions_per_login: Optional[int] = None        # devices one login may use at once (null = no limit)
@@ -1088,6 +1096,9 @@ async def update_company(
         raise problem(422, f"{payload['currency']} isn't the symbol for {org.currency_code}.",
                       "currency contradicts currency_code", field="currency")
     old_tz = org.timezone
+    for k in ("clock_job_switch", "clock_max_jobs"):
+        if payload.get(k, True) is None:
+            payload.pop(k)                       # as below
     if payload.get("part_arrived_alerts", True) is None:
         payload.pop("part_arrived_alerts")       # an empty value changes nothing (the column is NOT NULL)
     if payload.get("part_arrived_alerts") is False and org.part_arrived_alerts:

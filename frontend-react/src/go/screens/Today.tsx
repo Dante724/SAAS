@@ -4,7 +4,7 @@
 //   Owner: the same board with counts per stage at the top.
 import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { AlertTriangle, ChevronRight, Clock3, Pause, PhoneIncoming, RefreshCw, Timer } from "lucide-react";
+import { AlertTriangle, ChevronRight, Clock3, PhoneIncoming, RefreshCw, Timer } from "lucide-react";
 import { api } from "../../api/client";
 import { useMe } from "../../context/Me";
 import { Empty, GoButton, Group, IconButton, Page, QuietRow, Section, SkeletonRows, StatusDot } from "../components/ui";
@@ -12,9 +12,9 @@ import { useOnChange, useStatuses, type StatusMeta } from "../lib/useGo";
 import { inferRole, savedRole, type GoRole } from "../lib/role";
 import { hm, utc } from "../lib/time";
 import { PRIORITY_LABEL, mergeBuckets, sortQueue } from "../lib/queue";
-import { useTick, type ActiveEntry } from "../lib/useJobTimer";
-import { haptic } from "../lib/scanner";
-import { announceChange, useToast } from "../lib/useGo";
+import type { ClockEntry } from "../../lib/jobClock";
+import JobClockRows from "../components/JobClockRows";
+import { useTick } from "../lib/useJobTimer";
 import { mixesStatuses, rowDetail, rowTitle, rowWhen } from "../lib/rows";
 
 export type JobCard = {
@@ -94,16 +94,14 @@ export default function Today() {
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // technician: today's job time and the running timer
-  const [work, setWork] = useState<{ today_seconds: number; active: ActiveEntry; at: number } | null>(null);
-  const [pausing, setPausing] = useState(false);
-  const toast = useToast();
+  const [work, setWork] = useState<{ today_seconds: number; active: ClockEntry | null; at: number } | null>(null);
   const [tick, setTick] = useState(0);
 
   const load = useCallback(async () => {
     setBusy(true); setErr(null); setTick((t) => t + 1);
     try {
       if (role === "tech") {
-        api.get<{ today_seconds: number; active: ActiveEntry }>("/timeclock/my-work")
+        api.get<{ today_seconds: number; active: ClockEntry | null }>("/timeclock/my-work")
           .then((w) => setWork({ ...w, at: Date.now() })).catch(() => setWork(null));
         setDash(await api.get<Dash>("/tech/dashboard"));
       }
@@ -122,14 +120,6 @@ export default function Today() {
 
   useTick(!!work?.active);
   const since = work?.active ? Math.max(0, (Date.now() - work.at) / 1000) : 0;
-  async function pause() {
-    if (!navigator.onLine) { toast({ title: "You're offline", body: "The timer needs a connection.", tone: "warn" }); return; }
-    setPausing(true);
-    try { await api.post("/timeclock/stop", {}); haptic(); toast({ title: "Timer paused" }); announceChange("jobs"); }
-    catch (e: any) { toast({ title: "Couldn't pause the timer", body: e?.message, tone: "error" }); }
-    finally { setPausing(false); }
-  }
-
   const first = me?.name?.split(" ")[0];
   const greeting = (() => { const h = new Date().getHours(); return h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening"; })();
   const refresh = (
@@ -163,16 +153,7 @@ export default function Today() {
               </div>
             ) : null}
           </Group>
-          {running && (
-            <div className="mb-6 flex items-center gap-3 rounded-xl border-[0.5px] border-blue-200 bg-blue-50 px-4 py-2.5" role="status">
-              <Timer size={20} className="text-blue-700 shrink-0" />
-              <Link to={running.order_id ? `/job/${encodeURIComponent(running.order_id)}` : "/clock"} className="min-w-0 flex-1">
-                <span className="block font-semibold text-blue-900 truncate">Working on {running.order_number || running.task_title || "a job"}</span>
-                <span className="block text-go-sub tabular-nums text-blue-900/80">{hm((running.duration_sec || 0) + since)}</span>
-              </Link>
-              <GoButton onClick={async () => { await pause(); load(); }} disabled={pausing} className="shrink-0"><Pause size={16} />Pause</GoButton>
-            </div>
-          )}
+          <JobClockRows onChange={load} />
           <Section title="My queue" count={queue.length}>
             {queue.length ? <List jobs={queue} byKey={byKey} activeId={activeId} overdueIds={overdueIds} />
               : <QuietRow>Nothing waiting. Jobs assigned to you show up here, most urgent first.</QuietRow>}

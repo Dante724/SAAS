@@ -339,7 +339,7 @@ export default function Job() {
           {roleAddsItems && <button onClick={() => setOpen("items")} disabled={isClosed} className={action}><Plus size={20} />Item</button>}
           {timer.onThis
             ? <button onClick={timer.pause} disabled={timer.busy} className={`${action} !border-blue-200 !bg-blue-50 !text-blue-800`}><Pause size={20} />Pause</button>
-            : <button onClick={() => timer.start(order.order_number)} disabled={me?.clock_wo_enabled === false || isClosed || timer.busy} className={action}><Timer size={20} />{timer.otherJob ? "Switch" : "Start"}</button>}
+            : <button onClick={() => timer.start(order.order_number)} disabled={me?.clock_wo_enabled === false || isClosed || timer.busy} className={action}><Timer size={20} />Start</button>}
         </div>
         <input ref={fileRef} type="file" accept="image/*" capture="environment" multiple hidden onChange={(e) => onPhotos(e.target.files)} />
         {me?.clock_wo_enabled !== false && (timer.onThis || timer.totalSec > 0 || timer.otherJob) && (
@@ -347,8 +347,8 @@ export default function Job() {
             <Timer size={18} className={timer.onThis ? "text-blue-700" : "text-ink-tertiary"} />
             <div className="min-w-0 flex-1 text-go-body">
               {timer.onThis
-                ? <><span className="font-semibold text-blue-900">Timer running</span> <span className="tabular-nums text-blue-900">{hm(timer.runningSec)}</span></>
-                : timer.otherJob ? <span className="text-ink-secondary">Your timer is on {timer.otherJob.order_number || timer.otherJob.task_title || "another job"}</span>
+                ? <><span className="font-semibold text-blue-900">Timer running</span> <span className="tabular-nums text-blue-900">{hm(timer.runningSec)}</span>{timer.sharing && <span className="block text-go-sub text-blue-900/80">Split with your other running job</span>}</>
+                : timer.otherJob ? <span className="text-ink-secondary">Your timer is on {timer.otherJob}</span>
                 : <span className="text-ink-secondary">Not running</span>}
               {timer.totalSec > 0 && <span className="block text-go-sub text-ink-secondary">Worked on this job: <span className="tabular-nums">{hm(timer.totalSec)}</span></span>}
             </div>

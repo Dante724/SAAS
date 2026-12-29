@@ -5,7 +5,87 @@
 export type PasteField = "code" | "mpn" | "name" | "qty" | "cost" | "markup" | "type" | "serials" | "ignore";
 // product_type (16a): the sheet's "Type" cell — serialized / expiry-tracked; only shapes new products.
 // serials: one cell per line, comma / semicolon / newline separated (only set when a column maps to it)
-export type PostRow = { code: string; mpn: string; name: string; qty: number; purchase_price: number; markup_pct: number; product_type?: string; serials?: string; bin_id?: string };
+// purchase_price is "" when nobody has typed a cost (blank) — kept apart from a typed 0 (free stock
+// entered on purpose), so an untouched row defaults to the product's last known cost on the server
+// instead of silently booking free stock (blocker B-01 follow-up).
+export type PostRow = { code: string; mpn: string; name: string; qty: number; purchase_price: number | ""; markup_pct: number; product_type?: string; serials?: string; bin_id?: string };
+
+// ── Blocker B-01 follow-up: a blank cost is not a free one ───────────────────
+// A blank cost ("") is sent as null so the server falls back to the product's last known cost (or
+// refuses a brand-new product); a typed 0 is sent as 0 (free stock on purpose). Never `Number(x) ||
+// null`, which turns a deliberate 0 into a blank and silently books free stock. These live here, in
+// the pure module, so the posting screen and its test share them with no UI/network dependencies.
+export const postingCost = (v: number | "" | null | undefined): number | null =>
+  v === "" || v === null || v === undefined ? null : Number(v);
+
+// Picking a product on a purchase-order line prefills its cost ONLY when there is a real one to
+// prefill — the first positive of cost_price / avg_cost. A product with no cost yet (0 or unset),
+// or one whose cost is hidden from a role that can't see prices (undefined), leaves the line BLANK
+// ("") so it is never saved — and received — at a silent 0. A deliberate free line is a typed 0.
+export const knownCost = (p?: { cost_price?: number | null; avg_cost?: number | null } | null): number | "" => {
+  for (const v of [p?.cost_price, p?.avg_cost]) {
+    const n = Number(v);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return "";
+};
+
+export type CostCand = { id: string; last_cost?: number | null; has_last_cost?: boolean };
+// `purchase_price` is the cost the person TYPED (read from the entered row, never from the preview
+// response — a role that can't see prices has it stripped there). last_cost / has_last_cost are the
+// matched product's; candidates carry their own, so a blank row follows the product now chosen.
+export type CostRow = {
+  purchase_price: number | "" | null | undefined;
+  last_cost?: number | null; has_last_cost?: boolean;
+  chosen?: string; part_id?: string | null; candidates?: CostCand[];
+};
+// The last cost (and whether one exists) of the product this row is actually set to: the matched
+// part, the chosen candidate for an "unsure" row, or none for a new product. has_last_cost is a
+// yes/no that survives cost redaction; cost is the amount (undefined when the role can't see it).
+const chosenLast = (r: CostRow): { has: boolean; cost: number | null | undefined } => {
+  if (!r.chosen || r.chosen === "__new__") return { has: false, cost: undefined };   // new product
+  if (r.part_id && r.chosen === r.part_id) return { has: !!r.has_last_cost, cost: r.last_cost };
+  const c = r.candidates?.find((x) => x.id === r.chosen);
+  if (c) return { has: !!c.has_last_cost, cost: c.last_cost };
+  return { has: !!r.has_last_cost, cost: r.last_cost };
+};
+// The cost the review shows will really be booked: the typed cost, else the chosen product's last
+// cost. Null when the role can't see the amount (show the "last cost" wording without a number) or
+// when there's nothing to fall back on.
+export const bookedCost = (r: CostRow): number | null => {
+  const typed = postingCost(r.purchase_price);
+  return typed !== null ? typed : (chosenLast(r).cost ?? null);
+};
+// Why that cost: "typed" (entered, incl. 0), "last_cost" (blank → the chosen product's last known
+// cost, warn), or "needed" (nothing to fall back on — the commit refuses it until a cost is set).
+export const costSource = (r: CostRow): "typed" | "last_cost" | "needed" => {
+  if (postingCost(r.purchase_price) !== null) return "typed";
+  return chosenLast(r).has ? "last_cost" : "needed";
+};
+
+// ── B-01 follow-up: never guess the product for a similar ("unsure") name ────
+// The review used to preselect an unsure row's first candidate, so stock booked onto the wrong
+// product (a new "QA Free thing" landed on "QA Wire"). Now an unsure name starts with nothing
+// chosen and must be picked; only an exact match chooses itself, and a genuinely new name is new.
+// "" = nothing chosen yet (blocks posting; never creates a product). These are pure so both the
+// stock-posting screen and the purchase-order import share them with their tests.
+export type MatchStatus = "matched" | "unsure" | "new";
+// What a row is set to when the review first opens.
+// B1: an exact match ALWAYS wins — even over a kept "" (left unchosen) or a kept "__new__". So
+// re-reviewing after creating a product with the same name snaps onto that product instead of
+// booking a duplicate. A real earlier pick (an "unsure" row the user actually chose) still survives
+// Back → edit → review; an empty kept choice never wins, because "" means "not decided", not a pick.
+export const initialChoice = (
+  status: MatchStatus, partId: string | null | undefined, keptChosen?: string,
+): string => (status === "matched" && partId) ? partId
+  : keptChosen ? keptChosen            // only a non-empty kept choice ("" and undefined fall through)
+  : status === "new" ? "__new__"
+  : "";
+// Any row with nothing chosen blocks the post and must never create a product — not just "unsure"
+// rows (B1: a "matched" row that was left empty must not slip through as a new product either).
+export const needsChoice = (r: { chosen: string }): boolean => !r.chosen;
+// Only "__new__" creates a product. An unchosen row ("") is neither new nor matched.
+export const isNewChoice = (chosen: string): boolean => chosen === "__new__";
 
 export const FIELD_LABELS: Record<PasteField, string> = {
   code: "Code / SKU", mpn: "MPN", name: "Name", qty: "Qty", cost: "Cost", markup: "Markup %", type: "Product type", serials: "Serials", ignore: "Ignore",
@@ -118,7 +198,7 @@ export function heuristicMap(grid: string[][]): PasteField[] {
 
 export function gridToRows(grid: string[][], map: PasteField[]): PostRow[] {
   return grid.map((cells) => {
-    const row: PostRow = { code: "", mpn: "", name: "", qty: 1, purchase_price: 0, markup_pct: 0 };
+    const row: PostRow = { code: "", mpn: "", name: "", qty: 1, purchase_price: "", markup_pct: 0 };
     map.forEach((f, c) => {
       const v = (cells[c] ?? "").trim(); if (f === "ignore" || !v) return;
       if (f === "code") row.code = v;

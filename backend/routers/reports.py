@@ -1018,15 +1018,86 @@ def _activity_conds(org, kw) -> list:
     return [or_(*allowed)]
 
 
+# M-96: the Activity log must also show role, staff, settings and money changes. Those never reach
+# the feed (EventFeedItem is work orders, customers and stock); they are in the audit log. Pull
+# exactly those from AuditLog and merge, so the feed's human sentences (and their record scope) are
+# untouched. Everything else in the audit log is a feed event under another name, so it is left out
+# to avoid showing each change twice.
+_AUDIT_SURFACE_ENTITIES = frozenset({
+    "role", "roles", "employee", "employees", "invite", "invites",
+    "organisation", "organisations", "account", "accounts",
+    "transaction", "transactions", "payment", "payments",
+    "cash_shift", "cash_shifts", "tax", "taxes", "currency", "currencies",
+    "terminal", "terminals", "price_type", "price_types",
+    "membership_plan", "membership_plans", "webhook", "webhooks",
+    "sso_config", "sso_configs", "email_connection", "email_connections",
+})
+_AUDIT_SURFACE_PREFIXES = (
+    "role.", "staff.", "employee.", "settings.", "org.", "organisation.",
+    "integration.", "webhook.", "sso.", "email.", "account.", "transaction.",
+    "currency.", "tax.", "payroll.", "terminal.", "mfa.", "membership",
+)
+
+
 async def _rep_activity_log(db, org, df, dt, **kw):
     # Text only: the row's photo or file never leaves the database for this report (PERF-05).
-    rows = (await db.execute(select(
-        EventFeedItem.created_at, EventFeedItem.entity_type, EventFeedItem.body).where(
-        EventFeedItem.org_id == org, EventFeedItem.created_at >= df, EventFeedItem.created_at <= dt,
-        *_activity_conds(org, kw))
+    from sqlalchemy import and_, or_
+
+    from backend.models import ApiKey, AuditLog, Organisation
+    from backend.services import activity_text
+    from backend.services.activity_view import (
+        PAY_RIGHT, SCOPED_VIEWERS_SEE_SHOP_WIDE, viewer_locations)
+    from backend.services.auth import has_perm
+
+    viewer = kw.get("viewer")
+    lid = kw.get("location_id")
+
+    # 1) the feed rows (work orders, customers, stock) — kept exactly as before.
+    feed_conds = [EventFeedItem.org_id == org, EventFeedItem.created_at >= df,
+                  EventFeedItem.created_at <= dt, *_activity_conds(org, kw)]
+    if lid:   # M-96: the branch filter actually narrows the list now (order-based rows at that branch)
+        feed_conds.append(EventFeedItem.entity_id.in_(
+            select(Order.id).where(Order.org_id == org, Order.location_id == lid)))
+    feed = (await db.execute(select(
+        EventFeedItem.created_at, EventFeedItem.entity_type, EventFeedItem.body).where(*feed_conds)
         .order_by(EventFeedItem.created_at.desc()).limit(500))).all()
+
+    # 2) role / staff / settings / money changes from the audit log, same location scope and pay
+    #    redaction as the Activity API (services/activity_view).
+    can_pay = await has_perm(db, viewer, PAY_RIGHT) if viewer is not None else True
+    aq = select(AuditLog).where(
+        AuditLog.org_id == org, AuditLog.created_at >= df, AuditLog.created_at <= dt,
+        or_(AuditLog.entity_type.in_(_AUDIT_SURFACE_ENTITIES),
+            *[AuditLog.action.like(p + "%") for p in _AUDIT_SURFACE_PREFIXES]))
+    locs = await viewer_locations(db, viewer) if viewer is not None else None
+    if locs is not None:
+        shop_wide = AuditLog.location_id.is_(None)
+        if not SCOPED_VIEWERS_SEE_SHOP_WIDE:
+            shop_wide = and_(shop_wide, AuditLog.actor_id == viewer.id)
+        aq = aq.where(or_(AuditLog.location_id.in_(locs or [""]), shop_wide))
+    if lid:
+        aq = aq.where(AuditLog.location_id == lid)
+    arows = (await db.execute(aq.order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+                              .limit(500))).scalars().all()
+
+    people = {i for r in arows for i in (r.actor_id, r.approver_id) if i}
+    names = dict((await db.execute(select(Employee.id, Employee.name).where(
+        Employee.org_id == org, Employee.id.in_(sorted(people))))).all()) if people else {}
+    key_ids = {r.api_key_id for r in arows if r.api_key_id}
+    key_names = dict((await db.execute(select(ApiKey.id, ApiKey.name).where(
+        ApiKey.org_id == org, ApiKey.id.in_(sorted(key_ids))))).all()) if key_ids else {}
+    currency = (await db.execute(select(Organisation.currency_code).where(
+        Organisation.id == org))).scalar_one_or_none() if arows else None
+
+    merged = [(r.created_at, r.entity_type or "—", r.body or "") for r in feed]
+    for r in arows:
+        pay_keys = r.pay_keys or []
+        hidden = bool(pay_keys) and not can_pay
+        merged.append((r.created_at, activity_text.entity_label(r.entity_type),
+                       activity_text.render(r, names, can_pay, currency, key_names, pay_hidden=hidden)))
+    merged.sort(key=lambda x: (x[0] is not None, x[0]), reverse=True)
     cols = ["When", "Entity", "Event"]
-    data = [[_local(r.created_at, kw), r.entity_type or "—", r.body or ""] for r in rows]
+    data = [[_local(c, kw), e, b] for c, e, b in merged[:500]]
     return cols, data
 
 
@@ -1123,7 +1194,7 @@ async def _rep_labor_efficiency(db, org, df, dt, **kw):
     over 100% means the tech beat the estimate. This is the aggregate behind the inline delta."""
     from backend.models import TimeEntry
     from backend.services.payroll import _line_splits
-    from backend.services.labour import entry_seconds, is_job_actual
+    from backend.services.labour import entry_seconds, is_job_actual, load_live
     emps = {e.id: e.name for e in (await db.execute(
         select(Employee).where(Employee.org_id == org))).scalars().all()}
     # Booked hours credited per technician (co_technicians → single tech → order assignee).
@@ -1141,6 +1212,7 @@ async def _rep_labor_efficiency(db, org, df, dt, **kw):
     te = (await db.execute(select(TimeEntry).where(
         TimeEntry.org_id == org, TimeEntry.started_at >= df, TimeEntry.started_at < dt,
         *_te_at_branch(org, kw)))).scalars().all()
+    await load_live(db, te)
     actual: dict = {}
     for e in te:
         if is_job_actual(e):
@@ -1598,7 +1670,8 @@ async def _builder_kw(db, current, report_key: str, location_id, role_id, employ
         from backend.services import scoping
         from backend.services.auth import has_perm
         kw.update(access=await scoping.scope_for(db, current),
-                  may_leads=await has_perm(db, current, "can_view_leads"))
+                  may_leads=await has_perm(db, current, "can_view_leads"),
+                  viewer=current)   # M-96: audit-log location scope + pay redaction need the viewer
     if report_key in PAYROLL_REPORTS:
         from backend.services.payroll_views import assert_payroll_scope, payroll_scope_ids
         if employee_id:
@@ -2264,6 +2337,12 @@ async def total_profit_csv(
     fields = [("Sales", "revenue"), ("Tax", "tax"), ("Parts cost", "cogs"),
               ("Labour cost", "labour_cost"), ("Commission", "commission"), ("Profit", "profit"),
               ("Written off", "written_off")]
+    # The JSON route leans on the cost-redaction middleware to drop cogs/profit; CSV isn't JSON, so the
+    # middleware never runs. Drop the cost and profit columns here for a role without the price right.
+    from backend.services.redact import can_see_costs
+    if not await can_see_costs(db, current):
+        cost_cols = {"cogs", "labour_cost", "commission", "profit", "written_off"}
+        fields = [(label, key) for label, key in fields if key not in cost_cols]
     fields = [(label, key) for label, key in fields if any(key in r for r in out["rows"]) or not out["rows"]]
     buf = io.StringIO()
     w = csv.writer(buf)

@@ -3,21 +3,24 @@ import TeklySelect from "../../components/TeklySelect";
 import { M } from "../../components/Shell";
 import { api } from "../../api/client";
 import { money } from "./types";
-import { analyzePaste, gridToRows, loadRememberedMap, saveRememberedMap, FIELD_LABELS, FIELD_ORDER } from "./pasteMap";
+import { analyzePaste, gridToRows, loadRememberedMap, saveRememberedMap, postingCost, initialChoice, needsChoice, isNewChoice, FIELD_LABELS, FIELD_ORDER } from "./pasteMap";
 import type { PasteField, PostRow } from "./pasteMap";
 import { buttonClass } from "../../components/Button";
 
 /** 13b — paste a supplier's sheet into a purchase order. Same pipeline as stock postings:
  * columns are detected (and fixable), each row is matched to the catalog by SKU / barcode /
  * code / MPN / name, and rows with no match can be created as new products in one go. */
-export type ImportedLine = { part_id: string; name: string; qty: number; cost: number; created: boolean };
+// cost is null when the paste left the price blank — never 0, which would book the goods as free
+// (B-01/B6). A deliberate 0 (a free line) stays 0. On receipt a null line takes the last/avg cost or
+// is refused.
+export type ImportedLine = { part_id: string; name: string; qty: number; cost: number | null; created: boolean };
 type Cand = { id: string; name: string; sku?: string };
 type Review = PostRow & { match_status: "matched" | "unsure" | "new"; part_id: string | null; part_name?: string | null; sku?: string | null; candidates?: Cand[]; chosen: string; include: boolean };
 
 // A supplier's code is theirs, not our SKU: a new product never takes it as its SKU. A GTIN-looking
 // code (8/12/13/14 digits) is the barcode on the box; anything else is kept as the part number.
 const GTIN = /^\d{8}$|^\d{12,14}$/;
-export function newProductBody(x: { name?: string; code?: string; mpn?: string; product_type?: string; purchase_price?: number }) {
+export function newProductBody(x: { name?: string; code?: string; mpn?: string; product_type?: string; purchase_price?: number | "" }) {
   const code = (x.code || "").trim(), mpn = (x.mpn || "").trim();
   return {
     new_name: (x.name || code || mpn).trim(), new_sku: null,
@@ -51,9 +54,11 @@ export default function PasteImport({ onAdd, onClose, canCreate }: { onAdd: (lin
     try {
       const r = await api.post<any>("/inventory/postings/preview", { rows: rows.map((x) => ({
         code: x.code || null, mpn: x.mpn || null, name: x.name || null, qty: Number(x.qty),
-        purchase_price: Number(x.purchase_price) || null, product_type: x.product_type || null })) });
+        purchase_price: postingCost(x.purchase_price), product_type: x.product_type || null })) });
+      // A similar ("unsure") name starts with nothing chosen — never guess the product. Only an exact
+      // match chooses itself; a genuinely new name is "__new__".
       setReview((r.rows || []).map((rr: any, i: number) => ({ ...rows[i], ...rr,
-        chosen: rr.match_status === "matched" ? rr.part_id : (rr.candidates?.[0]?.id || "__new__"), include: true })));
+        chosen: initialChoice(rr.match_status, rr.part_id), include: true })));
     } catch (e: any) { setErr(e.message || "Couldn't match the rows"); } finally { setBusy(false); }
   }
   function readPaste() {
@@ -67,12 +72,16 @@ export default function PasteImport({ onAdd, onClose, canCreate }: { onAdd: (lin
     next[col] = field;
     setMap(next); saveRememberedMap(next); match(grid, next);
   }
-  const isNew = (r: Review) => !r.chosen || r.chosen === "__new__";
+  const isNew = (r: Review) => isNewChoice(r.chosen);
   const picked = (review || []).filter((r) => r.include);
   const newCount = picked.filter(isNew).length;
+  // A ticked similar-name row must have a product chosen before it can join the order. A row left
+  // unticked (include=false) never blocks.
+  const needChoice = picked.filter(needsChoice);
 
   async function add() {
     if (!picked.length) { setErr("Tick at least one row."); return; }
+    if (needChoice.length) { setErr(`${needChoice.length} ticked row${needChoice.length === 1 ? " still needs" : "s still need"} a product chosen.`); return; }
     if (newCount && !canCreate) { setErr("Your role can't create products. Untick the new rows or pick an existing product."); return; }
     setBusy(true); setErr(null);
     try {
@@ -80,7 +89,7 @@ export default function PasteImport({ onAdd, onClose, canCreate }: { onAdd: (lin
         ? newProductBody(x)
         : { part_id: x.chosen }) });
       onAdd((r.rows || []).map((o: any, i: number) => ({ part_id: o.part_id, name: o.name, created: !!o.created,
-        qty: Number(picked[i].qty) > 0 ? Number(picked[i].qty) : 1, cost: Number(picked[i].purchase_price) || 0 })));
+        qty: Number(picked[i].qty) > 0 ? Number(picked[i].qty) : 1, cost: postingCost(picked[i].purchase_price) })));
     } catch (e: any) { setErr(e.message || "Couldn't add the rows"); setBusy(false); }
   }
 
@@ -115,13 +124,14 @@ export default function PasteImport({ onAdd, onClose, canCreate }: { onAdd: (lin
             <div key={i} className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 bg-white ${r.include ? "border-slate-200" : "border-slate-100 opacity-60"}`}>
               <input type="checkbox" checked={r.include} aria-label={`Include ${r.name || r.code}`} onChange={(e) => setReview(review.map((x, j) => j === i ? { ...x, include: e.target.checked } : x))} />
               {(() => {
-                const unsure = r.match_status === "unsure" && !isNew(r);
-                return <span className={`text-xs font-semibold px-1.5 py-0.5 rounded border ${unsure ? "bg-amber-50 text-amber-800 border-amber-200" : "bg-slate-50 text-ink-secondary border-slate-200"}`}>{isNew(r) ? "new" : unsure ? "check" : "match"}</span>;
+                const unsure = needsChoice(r);   // similar name, nothing picked yet
+                return <span className={`text-xs font-semibold px-1.5 py-0.5 rounded border ${unsure ? "bg-amber-50 text-amber-800 border-amber-200" : "bg-slate-50 text-ink-secondary border-slate-200"}`}>{isNew(r) ? "new" : unsure ? "Not sure" : "match"}</span>;
               })()}
               <div className="flex-1 min-w-0">
                 <div className="text-xs font-semibold text-ink-primary truncate">{r.name || r.code || r.mpn}</div>
                 {r.candidates && r.candidates.length > 0 ? (
                   <TeklySelect value={r.chosen} aria-label={`Product for ${r.name || r.code}`} onChange={(e) => setReview(review.map((x, j) => j === i ? { ...x, chosen: e.target.value } : x))} className={`${fld} mt-1 w-full py-1`}>
+                    <option value="">Choose a product</option>
                     {r.candidates.map((c) => <option key={c.id} value={c.id}>{c.name}{c.sku ? ` (${c.sku})` : ""}</option>)}
                     <option value="__new__">+ Create new: {r.name || r.code}</option>
                   </TeklySelect>
@@ -133,14 +143,14 @@ export default function PasteImport({ onAdd, onClose, canCreate }: { onAdd: (lin
                 ) : <div className="text-xs text-ink-tertiary truncate">{`Will be created${r.code ? ` · supplier code ${r.code}` : ""}`}</div>}
               </div>
               <span className="text-xs text-ink-tertiary tabular-nums">×{r.qty}</span>
-              <span className="text-xs text-ink-secondary tabular-nums w-14 text-right">{money(r.purchase_price || 0)}</span>
+              <span className="text-xs text-ink-secondary tabular-nums w-14 text-right">{r.purchase_price === "" || r.purchase_price == null ? <span className="text-ink-tertiary" title="No cost typed — the average cost is used on receipt">avg</span> : money(r.purchase_price)}</span>
             </div>
           ))}
           <div className="flex items-center justify-between pt-1">
-            <span className="text-xs text-ink-secondary">{newCount > 0 ? `${newCount} new product${newCount === 1 ? "" : "s"} will be added to the catalog.` : "Every row matches the catalog."}</span>
+            <span className="text-xs text-ink-secondary">{needChoice.length ? `${needChoice.length} ticked row${needChoice.length === 1 ? " needs" : "s need"} a product chosen.` : newCount > 0 ? `${newCount} new product${newCount === 1 ? "" : "s"} will be added to the catalog.` : "Every row matches the catalog."}</span>
             <div className="flex gap-2">
               <button type="button" onClick={() => { setReview(null); setGrid(null); setMap(null); }} className="px-3 py-1.5 rounded-lg border border-slate-200 text-ink-secondary text-xs font-semibold bg-white">Back</button>
-              <button type="button" onClick={add} disabled={busy || !picked.length} className={buttonClass("primary", "sm")}>{busy ? "Adding…" : `Add ${picked.length} line${picked.length === 1 ? "" : "s"}`}</button>
+              <button type="button" onClick={add} disabled={busy || !picked.length || needChoice.length > 0} title={needChoice.length ? "Choose a product for every ticked unsure row first" : undefined} className={buttonClass("primary", "sm")}>{busy ? "Adding…" : `Add ${picked.length} line${picked.length === 1 ? "" : "s"}`}</button>
             </div>
           </div>
         </div>

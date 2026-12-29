@@ -101,7 +101,7 @@ def test_sense_agent_money_uses_shop_format():
 
 
 @pytest.mark.asyncio
-async def test_po_message_to_supplier_shows_shop_money(client, db):
+async def test_po_message_to_supplier_leaves_out_the_total(client, db):
     H, org, _ = await _shop(client, db)
     sid = (await client.post("/api/suppliers", json={"name": "Acme", "email": "acme@example.com"},
                              headers=H)).json()["id"]
@@ -112,7 +112,9 @@ async def test_po_message_to_supplier_shows_shop_money(client, db):
     r = await client.post(f"/api/inventory/po/{po['po_id']}/send", headers=H, json={"channel": "email"})
     assert r.status_code == 200 and r.json()["logged"], r.text
     bodies = (await db.execute(select(InboxMessage.body).where(InboxMessage.org_id == org.id))).scalars().all()
-    assert any("total $1,200." in b for b in bodies), bodies
+    # The saved copy is readable by staff without the purchase-price right, so it carries no money.
+    assert any("item(s)" in b for b in bodies), bodies
+    assert not any("1,200" in b or "1200" in b or "total" in b.lower() for b in bodies), bodies
 
 
 @pytest.mark.asyncio
