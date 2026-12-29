@@ -204,24 +204,43 @@ async def build_credit_note_pdf(db: AsyncSession, cn: CreditNote, *, org_name: s
     """A plain PDF of the credit note (the /print endpoint), in the same layout as invoices."""
     from backend.models import Client, Organisation
     from backend.services import printing
-    currency = (await db.execute(select(Organisation.currency_code).where(
-        Organisation.id == cn.org_id))).scalar_one_or_none()
+    from backend.services.dates import shop_tzname, utc_to_wall
+    org = (await db.execute(select(Organisation).where(Organisation.id == cn.org_id))).scalar_one_or_none()
+    currency = (org.currency_code if org else None)
     client = (await db.execute(select(Client).where(Client.id == cn.client_id))).scalar_one_or_none() \
         if cn.client_id else None
     inv = (await db.execute(select(Invoice).where(Invoice.id == cn.invoice_id))).scalar_one_or_none() \
         if cn.invoice_id else None
+    tz = await shop_tzname(db, cn.org_id)
+    # H-32: the credit note carries the same shop address / GSTIN, logo and brand colour as the
+    # invoice — before it had none of these and looked like a different document.
+    if inv is not None:
+        from backend.services.invoicing import _seller
+        header_lines, seller_meta = await _seller(db, org, inv)
+    else:
+        header_lines = [str(x) for x in (getattr(org, "company_address", None), getattr(org, "company_phone", None),
+                        getattr(org, "company_email", None), getattr(org, "company_details", None)) if x]
+        seller_meta = []
     rows = [[l.description or "", f"{float(l.qty or 0):g}", f"{d2(l.unit_price or 0)}",
              f"{float(l.tax_rate or 0):g}%", f"{d2(l.total or 0)}"] for l in cn.lines]
     rows.append(["", "", "", "Subtotal", f"{d2(cn.subtotal or 0)}"])
     rows.append(["", "", "", "Tax", f"{d2(cn.tax_total or 0)}"])
-    meta = [("Customer", client.name if client else None),
+
+    def _day(dt):
+        if not dt:
+            return None
+        return (dt if dt.time() == dt.min.time() else utc_to_wall(dt, tz)).strftime("%Y-%m-%d")
+    meta = seller_meta + [("Customer", client.name if client else None),
             ("Credits invoice", inv.invoice_number if inv else None),
-            ("Issued", cn.issued_at.strftime("%Y-%m-%d") if cn.issued_at else None),
+            ("Issued", _day(cn.issued_at)),
             ("Status", (cn.status or "draft").title()),
             ("Currency", currency),
             ("Reason", cn.reason or None)]
+    _logo = getattr(org, "logo_data", None) if org else None
+    _brand = (getattr(org, "brand_primary_color", None)
+              if org and getattr(org, "doc_brand_color_on", False) else None)
     return printing.render_document(
         title="Credit note", org_name=org_name, lang=lang, number=cn.number or "Draft",
-        meta=[m for m in meta if m[1]],
+        meta=[m for m in meta if m[1]], header_lines=header_lines,
         headers=["Description", "Qty", "Unit", "Tax", "Total"], rows=rows,
-        totals=["", "", "", "Total", f"{d2(cn.total or 0)}"])
+        totals=["", "", "", "Total", f"{d2(cn.total or 0)}"], tz=tz, logo=_logo, brand_color=_brand)

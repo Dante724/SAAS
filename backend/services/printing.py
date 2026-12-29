@@ -82,31 +82,70 @@ def _t(phrase: str, lang: str) -> str:
     return _DOC_PHRASES.get(phrase, {}).get(lang, phrase)
 
 
+def _logo_image(logo: Optional[str]):
+    """An org logo (data URL or bare base64) as a ReportLab Image sized to a ~18mm-high header
+    mark, keeping its aspect ratio. Returns None for anything missing or unreadable, so a bad logo
+    never breaks the print (H-32)."""
+    if not logo or not isinstance(logo, str):
+        return None
+    try:
+        import base64
+        from reportlab.lib.utils import ImageReader
+        from reportlab.platypus import Image as _Image
+        raw = logo.split(",", 1)[1] if logo.startswith("data:") and "," in logo else logo
+        data = base64.b64decode(raw, validate=False)
+        reader = ImageReader(io.BytesIO(data))
+        iw, ih = reader.getSize()
+        if not iw or not ih:
+            return None
+        h = 18 * mm
+        w = min(60 * mm, h * (iw / ih))
+        return _Image(io.BytesIO(data), width=w, height=w * (ih / iw))
+    except Exception:  # noqa: BLE001 — any decode/format problem: print without the logo
+        return None
+
+
 def render_document(*, title: str, org_name: str, number: Optional[str],
                     meta: list[tuple], headers: list[str], rows: list[list],
                     totals: Optional[list] = None, footer: Optional[str] = None,
                     lang: str = "en", header_lines: Optional[list[str]] = None,
-                    tz: Optional[str] = None) -> bytes:
+                    tz: Optional[str] = None, logo: Optional[str] = None,
+                    brand_color: Optional[str] = None) -> bytes:
     """One layout for every stock document — they differ only in their columns, so
     giving each its own renderer would just be four ways to drift apart.
 
     ``lang`` translates the common document vocabulary (title words and column headers)
     into the org's document language so printed invoices/estimates read in that language.
-    """
+    ``logo`` / ``brand_color`` (H-32) put the shop's logo and brand colour on the invoice and
+    credit-note PDFs so they match the shop's other documents instead of a fixed plain layout."""
     title = _t(title, lang)
     headers = [_t(h, lang) for h in headers]
     buf = io.BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=A4, topMargin=18 * mm, bottomMargin=18 * mm,
                             leftMargin=16 * mm, rightMargin=16 * mm, title=title)
     ss = _styles()
+    _accent = None
+    if brand_color and isinstance(brand_color, str) and brand_color.startswith("#") and len(brand_color) in (4, 7):
+        try:
+            _accent = colors.HexColor(brand_color)
+        except Exception:  # noqa: BLE001 — a bad colour just falls back to the default ink
+            _accent = None
+    title_style = ss["Title"]
+    if _accent is not None:
+        title_style = ParagraphStyle(name="BrandTitle", parent=ss["Title"], textColor=_accent)
     story = []
 
+    mark = _logo_image(logo)
+    if mark is not None:
+        mark.hAlign = "LEFT"
+        story.append(mark)
+        story.append(Spacer(1, 4))
     # Paragraph() parses its text as markup (<img src=...>, <link>, <font>...). Everything here
     # is data — supplier names, notes, references — so escape it to plain text.
     story.append(Paragraph(_x(org_name or ""), ss["Small"]))
     for line in header_lines or []:   # the issuer's address / contact lines
         story.append(Paragraph(_x(str(line)), ss["Small"]))
-    story.append(Paragraph(_x(f"{title}{f' — {number}' if number else ''}"), ss["Title"]))
+    story.append(Paragraph(_x(f"{title}{f' — {number}' if number else ''}"), title_style))
     story.append(Spacer(1, 4))
 
     if meta:

@@ -380,13 +380,13 @@ async def adjust_stock(
             out = await stock_writeoff.write_off_units(
                 db, part=part, location_id=data.location_id, serials=data.serials, created_by_id=current.id,
                 movement_type=data.movement_type, ref_type=data.movement_type,
-                warehouse_id=_w.id if _w else None, label=data.note)
+                warehouse_id=_w.id if _w else None, label=data.note, respect_reservations=True)
         else:
             out = await stock_writeoff.write_off(
                 db, part=part, location_id=data.location_id, qty=abs(data.qty), created_by_id=current.id,
                 movement_type=data.movement_type, ref_type=data.movement_type,
                 warehouse_id=_w.id if _w else None,
-                picks=bin_picks.merged(data.bins, data.bin_id, abs(data.qty)))
+                picks=bin_picks.merged(data.bins, data.bin_id, abs(data.qty)), respect_reservations=True)
         await db.commit()
         return {"ok": True, "qty_available": out["qty_available"]}
 
