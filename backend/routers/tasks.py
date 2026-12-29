@@ -502,15 +502,31 @@ async def task_feed(
         EventFeedItem.org_id == current.org_id, EventFeedItem.entity_type == "task",
         EventFeedItem.entity_id == task_id)
         .order_by(EventFeedItem.created_at.desc()))).scalars().all()
-    return {"items": [{
-        "id": f.id, "body": f.body, "kind": f.item_type,
+    return {"items": [_ser_feed(f) for f in rows]}
+
+
+def _ser_feed(f) -> dict:
+    """A feed row for the task drawer. A removed comment is a tombstone: its text and any media
+    are dropped (never sent again), but the author and time stay so the feed still reads sensibly;
+    a corrected comment carries `edited` so the UI can show the "· edited" marker."""
+    removed = f.deleted_at is not None
+    return {
+        "id": f.id, "kind": f.item_type,
+        "body": None if removed else f.body,
         "author_id": f.author_id, "author_name": f.author_name,
         "created_at": f.created_at.isoformat() if f.created_at else None,
-    } for f in rows]}
+        "visibility": f.visibility,
+        "customer_visible": f.visibility == "client",
+        "edited": bool(f.edited_at) and not removed,
+        "edited_at": f.edited_at.isoformat() if (f.edited_at and not removed) else None,
+        "deleted": removed,
+        "deleted_at": f.deleted_at.isoformat() if removed else None,
+    }
 
 
 class CommentIn(BaseModel):
     body: str
+    visibility: Optional[str] = None   # private (default, internal note) | client (customer can see)
 
 
 @router.post("/{task_id}/comments", status_code=201)
@@ -519,7 +535,41 @@ async def add_comment(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
-    await core.comment(db, current, await _load(db, current, task_id), data.body)
+    i = await core.comment(db, current, await _load(db, current, task_id), data.body,
+                           visibility=data.visibility or "private")
+    return _ser_feed(i)
+
+
+class FeedItemPatch(BaseModel):
+    body: Optional[str] = None
+    visibility: Optional[str] = None
+
+
+@router.patch("/{task_id}/feed/{item_id}")
+async def edit_feed_item(
+    task_id: str, item_id: str, data: FeedItemPatch,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    """Correct a comment's text (author only) or change who can see it. The customer-visible
+    toggle is gated by can_make_task_comment_customer_visible."""
+    t = await _load(db, current, task_id)
+    await core.check_may_change(db, current, t)
+    i = await core.edit_feed_item(db, current, t, item_id, body=data.body, visibility=data.visibility)
+    return _ser_feed(i)
+
+
+@router.delete("/{task_id}/feed/{item_id}")
+async def delete_feed_item(
+    task_id: str, item_id: str,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    """Remove a comment (soft-delete tombstone). Your own, or someone else's with
+    can_delete_others_comments."""
+    t = await _load(db, current, task_id)
+    await core.check_may_change(db, current, t)
+    await core.delete_feed_item(db, current, t, item_id)
     return {"ok": True}
 
 

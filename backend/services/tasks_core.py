@@ -347,11 +347,13 @@ async def load(db: AsyncSession, current: Employee, task_id: str) -> Task:
 
 # ── side effects ─────────────────────────────────────────────────────────────
 async def feed(db: AsyncSession, current: Employee, t: Task, body: str,
-               kind: str = "system") -> None:
+               kind: str = "system", visibility: str = "private"):
     from backend.models import EventFeedItem
-    db.add(EventFeedItem(org_id=current.org_id, entity_type="task", entity_id=t.id,
-                         item_type=kind, body=body,
-                         author_id=current.id, author_name=current.name))
+    i = EventFeedItem(org_id=current.org_id, entity_type="task", entity_id=t.id,
+                      item_type=kind, body=body, visibility=visibility,
+                      author_id=current.id, author_name=current.name)
+    db.add(i)
+    return i
 
 
 async def notify(db: AsyncSession, current: Employee, t: Task, event: str,
@@ -565,11 +567,80 @@ async def restore(db: AsyncSession, current: Employee, t: Task) -> Task:
     return t
 
 
-async def comment(db: AsyncSession, current: Employee, t: Task, body: str) -> None:
-    await feed(db, current, t, body, kind="comment")
+async def comment(db: AsyncSession, current: Employee, t: Task, body: str,
+                  visibility: str = "private") -> None:
+    if visibility not in ("private", "client"):
+        raise HTTPException(422, "A note is either private or customer-visible.")
+    # Making a note customer-visible is a sensitive, OPT-IN right (off until granted).
+    if visibility == "client" and not await may_make_customer_visible(db, current):
+        raise HTTPException(403, "Your role can't make a note customer-visible.")
+    i = await feed(db, current, t, body, kind="comment", visibility=visibility)
     await notify(db, current, t, "changed")
     await db.commit()
     await send_pushes(db)
+    await db.refresh(i)
+    return i
+
+
+# ── editing / removing a comment ─────────────────────────────────────────────────────────────
+async def _feed_comment(db: AsyncSession, t: Task, item_id: str):
+    """A comment on this task (org- and task-scoped). 404 when it isn't there; 422 when the row is
+    a system line or other non-comment (those are the record of what happened and can't be touched)."""
+    from backend.models import EventFeedItem
+    i = (await db.execute(select(EventFeedItem).where(
+        EventFeedItem.id == item_id, EventFeedItem.org_id == t.org_id,
+        EventFeedItem.entity_type == "task", EventFeedItem.entity_id == t.id))).scalar_one_or_none()
+    if i is None:
+        raise HTTPException(404, "Comment not found")
+    if i.item_type != "comment":
+        raise HTTPException(422, "Only comments can be edited or removed.")
+    return i
+
+
+async def edit_feed_item(db: AsyncSession, current: Employee, t: Task, item_id: str,
+                         *, body: Optional[str] = None, visibility: Optional[str] = None):
+    """Correct a comment's text (author only) and/or change who can see it. Turning a note
+    customer-visible needs can_make_task_comment_customer_visible; turning it back does not."""
+    i = await _feed_comment(db, t, item_id)
+    if i.deleted_at is not None:
+        raise HTTPException(409, "This comment was removed.")
+    diff = {}
+    if body is not None:
+        if i.author_id != current.id:
+            raise HTTPException(403, "Only the person who wrote a comment can edit it.")
+        if body != i.body:
+            diff["body"] = True
+            i.body = body
+            i.edited_at = now_utc()
+    if visibility is not None:
+        if visibility not in ("private", "client"):
+            raise HTTPException(422, "A note is either private or customer-visible.")
+        if visibility != i.visibility:
+            if visibility == "client" and not await may_make_customer_visible(db, current):
+                raise HTTPException(403, "Your role can't make a note customer-visible.")
+            diff["visibility"] = [i.visibility, visibility]
+            i.visibility = visibility
+    if diff:
+        from backend.services import audit
+        await audit.record(db, org_id=t.org_id, actor_id=current.id, action="task.comment.edit",
+                           entity_type="task", entity_id=t.id, diff={"item": item_id, **diff})
+        await db.commit()
+        await db.refresh(i)
+    return i
+
+
+async def delete_feed_item(db: AsyncSession, current: Employee, t: Task, item_id: str) -> None:
+    """Soft-delete a comment: a tombstone keeps the author and time but the API drops the text.
+    The author may remove their own; removing someone else's needs can_delete_others_comments."""
+    i = await _feed_comment(db, t, item_id)
+    if i.author_id != current.id and not await may_delete_others_comments(db, current):
+        raise HTTPException(403, "Your role can't remove other people's comments.")
+    if i.deleted_at is None:
+        i.deleted_at = now_utc()
+        from backend.services import audit
+        await audit.record(db, org_id=t.org_id, actor_id=current.id, action="task.comment.delete",
+                           entity_type="task", entity_id=t.id, diff={"item": item_id})
+        await db.commit()
 
 
 # ── checklist items ────────────────────────────────────────────────────────────────────────────
