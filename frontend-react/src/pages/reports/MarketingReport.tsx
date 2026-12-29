@@ -22,7 +22,7 @@ type Spend = { id: string; month: string; source: string; campaign: string | nul
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 // The shop's day, not the browser's: the report must include today's jobs wherever it is opened.
 const firstOfMonth = () => { const d = shopTodayDate(); return iso(new Date(d.getFullYear(), d.getMonth(), 1)); };
-const inp = "glass-input rounded-lg px-2.5 py-1.5 text-xs";
+const inp = "glass-input h-9 rounded-xl px-2.5 text-xs";
 const num = "py-2.5 px-4 text-right tabular-nums";
 
 export function profitCell(c: { profit?: number | null }) {
@@ -65,7 +65,7 @@ export default function MarketingReport({ locs }: { locs: { id: string; name: st
     <div className="space-y-4">
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm p-3.5 flex items-center gap-2 flex-wrap text-xs">
         {mayAddSpend && <button type="button" onClick={() => setSpendOpen(true)}
-          className={buttonClass("primary", "sm")}><M n="add" c="text-sm" />Add spend</button>}
+          className={buttonClass("primary", "md")}><M n="add" c="text-sm" />Add spend</button>}
         <div className="ml-auto flex items-center gap-2 flex-wrap">
           {locs.length > 1 && (
             <TeklySelect aria-label="Location" value={locId} onChange={(e) => setLocId(e.target.value)} className={inp}>

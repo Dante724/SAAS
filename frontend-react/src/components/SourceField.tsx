@@ -14,7 +14,7 @@ export type Marketing = { source: string | null; campaign: string | null; medium
 export type SourceEntity = "order" | "client" | "lead" | "sale";
 
 const EMPTY: Marketing = { source: null, campaign: null, medium: null };
-const field = "glass-input rounded-lg px-2.5 py-1.5 text-xs w-full";
+const field = "glass-input h-9 rounded-xl px-2.5 text-xs w-full";
 export const NO_RIGHT = "Needs the Create work orders right";
 
 // "Show medium" is a shop setting: read once per page load.

@@ -51,6 +51,7 @@ def redact(obj: Any) -> Any:
         if PO_KEY in obj:
             for k in PO_COST_KEYS:
                 out.pop(k, None)
+            out.pop("charges", None)       # the freight/handling lines, each an {label, amount} at cost
             if isinstance(out.get("match"), dict):
                 out["match"] = {k: v for k, v in out["match"].items() if k not in PO_MATCH_COST_KEYS}
             if isinstance(out.get("supplier"), dict):
@@ -70,3 +71,11 @@ def drop_cost_fields(payload: dict) -> dict:
 async def can_see_costs(db, employee) -> bool:
     from backend.services.auth import has_perm
     return await has_perm(db, employee, COST_PERM)
+
+
+async def can_see_supplier_money(db, employee) -> bool:
+    """A supplier balance (what the shop owes) is visible with EITHER the purchase-price right OR the
+    finance right — a buyer sees it as spend, a bookkeeper as a payable. A role with neither (e.g. a
+    front-desk role) does not. The supplier ledger route is already gated on finance separately."""
+    from backend.services.auth import has_perm
+    return await has_perm(db, employee, COST_PERM) or await has_perm(db, employee, "can_view_finance")

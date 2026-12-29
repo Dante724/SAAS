@@ -7,7 +7,7 @@ from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator, model_validator
-from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy import and_, case, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -203,6 +203,8 @@ class OrderIn(BaseModel):
     asset_imei: Optional[str] = None
     asset_vin: Optional[str] = None
     asset_hin: Optional[str] = None
+    asset_generate: bool = False         # the item has no number of its own: give it a shop number
+    asset_new_owner: bool = False        # the item on file changed hands: this job's client owns it now
     asset_brand: Optional[str] = None
     asset_image: Optional[str] = None   # 144dc: photo for the inline-created asset (data URL)
     asset_model: Optional[str] = None
@@ -454,7 +456,7 @@ def _serialize_order(o: Order, now_wall: Optional[datetime] = None) -> dict:
     row = _serialize_order_scalars(o, now_wall)
     row.update({
         "signature": o.signature,   # J1: the drawer shows the in-shop signature (detail view only)
-        "device": {"id": o.device.id, "brand": o.device.brand, "model": o.device.model, "serial": o.device.serial, "imei": o.device.imei, "vin": o.device.vin, "hin": o.device.hin, "asset_type": o.device.asset_type, "asset_label": _ind.asset_label(getattr(o.device, "template_key", None)), "image_data": getattr(o.device, "image_data", None), "watch_out": getattr(o.device, "watch_out", None), "custom_data": _asset_custom(o.device.custom_data), "has_passcode": _asset_has_passcode(o.device)} if o.device else None,
+        "device": {"id": o.device.id, "brand": o.device.brand, "model": o.device.model, "serial": o.device.serial, "imei": o.device.imei, "vin": o.device.vin, "hin": o.device.hin, "is_generated_serial": bool(o.device.is_generated_serial), "asset_type": o.device.asset_type, "asset_label": _ind.asset_label(getattr(o.device, "template_key", None)), "image_data": getattr(o.device, "image_data", None), "watch_out": getattr(o.device, "watch_out", None), "custom_data": _asset_custom(o.device.custom_data), "has_passcode": _asset_has_passcode(o.device)} if o.device else None,
         "lines": [{"id": l.id, "line_type": l.line_type, "kind": l.kind, "description": l.description,
                    "qty": l.qty, "unit_price": l.unit_price, "cost_price": l.cost_price,
                    "discount": l.discount, "discount_type": l.discount_type, "discount_paid_by": l.discount_paid_by,
@@ -591,6 +593,10 @@ def _order_search_clause(s: str, org_id: str):
         code = sm.code_match(col, s)
         if code is not None:
             conds.append(code)
+    from backend.db import asset_numbers
+    old = asset_numbers.matches(org_id, s, old_only=True)      # numbers it used to have
+    if old is not None:
+        conds.append(old)
     devices = union(*[select(Device.id).where(Device.org_id == org_id, c) for c in conds])
     jobs.append(select(job.id).where(job.org_id == org_id, job.device_id.in_(devices)))
     return Order.id.in_(union(*jobs))
@@ -1563,7 +1569,84 @@ async def create_order(
     return result
 
 
+async def _item_on_file(data: OrderIn, db: AsyncSession, current: Employee) -> None:
+    """One number, one item: a typed number the shop already knows means that item, so the job goes on
+    it (with its history) instead of a copy. An item brings its owner when the job has no client. A
+    number that is another client's item is refused by name, unless the item was picked on purpose."""
+    from backend.db import asset_numbers
+    from backend.models import Device
+    from backend.services import identifiers as ids
+    typed = {k: v for k in ("serial", "imei", "vin", "hin") if (v := getattr(data, f"asset_{k}"))}
+    item = None
+    if data.device_id:
+        item = (await db.execute(select(Device).where(
+            Device.id == data.device_id, Device.org_id == current.org_id))).scalar_one_or_none()
+        if item is None:
+            raise HTTPException(404, "Asset not found")
+        if item.converted_to_part_id:
+            raise HTTPException(409, "This item became a product, so it can't go on a job. Add it as a new item.")
+    elif typed:
+        item = await asset_numbers.holder(db, current.org_id, *(ids.normalize(k, v) for k, v in typed.items()))
+    if item is None:
+        return
+    from backend.services import scoping
+    if item.client_id:      # the item brings its owner, so it must be one this person may see
+        owner_row = (await db.execute(select(Client).where(
+            Client.id == item.client_id, Client.org_id == current.org_id))).scalar_one_or_none()
+        if owner_row is not None and not await scoping.can_view_client(db, current, owner_row):
+            raise scoping.forbid(scoping.OUT_OF_SCOPE_CLIENT)
+    if data.client_id and not item.client_id and item.owner_type == "client":
+        item.client_id = data.client_id        # came in with a walk-in: now it has an owner
+    if data.client_id and item.client_id != data.client_id:
+        if data.asset_new_owner:
+            await assert_perm(db, current, "can_manage_inventory")
+            from backend.routers.assets import change_owner
+            await change_owner(db, current, item, data.client_id)
+        elif not data.device_id:
+            owner = (await db.execute(select(Client.name).where(
+                Client.id == item.client_id, Client.org_id == current.org_id))).scalar_one_or_none() if item.client_id else None
+            name = " ".join(x for x in (item.brand, item.model) if x) or "an item"
+            raise HTTPException(409, {
+                "code": "number_taken", "asset_id": item.id,
+                "message": f"That number is already on file: {name}, {f'owned by {owner}' if owner else 'a company item'}. "
+                           "Pick it from the list to use it on this job."})
+    data.client_id = data.client_id or item.client_id
+    if item.asset_status == asset_numbers.ARCHIVED:      # it's back in the shop: in the lists again too
+        from backend.routers.assets import _log_asset
+        item.asset_status = "in_use"
+        await _log_asset(db, current.org_id, item.id, "restored", from_zone=asset_numbers.ARCHIVED, to_zone="in_use",
+                         note="Back in for a job", by=current.id)
+    if not data.device_id:       # found by its number: what was typed fills in what the item is missing
+        from backend.models import AssetNumber
+        its = set((await db.execute(select(AssetNumber.key).where(AssetNumber.device_id == item.id))).scalars())
+        for k, v in typed.items():
+            has, key = getattr(item, k), ids.number_key(ids.normalize(k, v))
+            if k == "serial" and item.is_generated_serial and key and key not in its:
+                item.serial = v          # its real serial, at last
+            elif has and key and key not in its and key != ids.number_key(has):
+                raise HTTPException(409, {
+                    "code": "number_mismatch", "asset_id": item.id,
+                    "message": f"This item is on file with {asset_numbers.LABELS[k]} {has}, not {v}. "
+                               "Check the number, or correct it on the item first."})
+        for f, v in (("brand", data.asset_brand), ("model", data.asset_model), ("color", data.asset_color),
+                     ("condition", data.asset_condition), *typed.items()):
+            if v and not getattr(item, f):
+                setattr(item, f, v)
+        extra = {k: v for k, v in (data.asset_custom_data or {}).items()
+                 if v not in (None, "", []) and (item.custom_data or {}).get(k) in (None, "", [])}
+        if extra:
+            from backend.routers.assets import absorb_custom_passcode
+            item.custom_data = {**(item.custom_data or {}), **extra}
+            absorb_custom_passcode(item)
+        if data.asset_image and not item.image_data:
+            from backend.services import media as _media_svc
+            item.image_data = await _media_svc.inline_photo(data.asset_image)
+    await asset_numbers.ensure_number(db, item)
+    data.device_id = item.id
+
+
 async def _create_order(data: OrderIn, db: AsyncSession, current: Employee):
+    await _item_on_file(data, db, current)
     # Build 144df: location is optional from the client — default to the org's
     # first active location, creating a "Main" one if the org has none yet, so a
     # fresh shop can raise its first work order without a setup dead-end.
@@ -1583,6 +1666,15 @@ async def _create_order(data: OrderIn, db: AsyncSession, current: Employee):
     # Item 2: role location-scope enforcement (no-op for unscoped roles/owners).
     from backend.services.auth import check_location_access
     await check_location_access(db, current, data.location_id)
+
+    # H-64: "Only own contacts" limits which customer a job may be raised for (Orderry rule), not
+    # only which contacts a role can open directly — otherwise raising a job for a customer they
+    # can't see leaks that customer's name and phone on the new job. An unmanaged walk-in is still
+    # allowed (the creator becomes its manager); only another person's customer is refused. No-op
+    # for owners/full scope.
+    if data.client_id:
+        from backend.services.scoping import require_pickable_client
+        await require_pickable_client(db, current, data.client_id)
 
     # Fields the work-order form requires at intake (Settings → Forms → Customize).
     from backend.routers.forms import missing_at_intake
@@ -1614,6 +1706,7 @@ async def _create_order(data: OrderIn, db: AsyncSession, current: Employee):
         await _assert_line_ref(db, current.org_id, li)
         if _hide_cost or _fixed_cost:
             li.cost_price = await _catalog_cost(db, current.org_id, li.kind, li.ref_id)
+        await _apply_line_price_right(db, current, li)   # H-01: edit-price right at create too
         await _apply_client_discount(db, current.org_id, data.client_id, li, allowed_pts=_allowed_pts)
         await _auto_apply_tax(db, current.org_id, li, data.location_id)   # launch B4: lines on a new job were never taxed
         await _guard_discount_approval(db, current.org_id, _perms_create, li.discount, li.discount_type, is_owner=_unlimited,
@@ -1659,7 +1752,7 @@ async def _create_order(data: OrderIn, db: AsyncSession, current: Employee):
 
     # Auto-create an asset (device) if asset details given and no device_id
     device_id = data.device_id
-    if not device_id and (data.asset_serial or data.asset_imei or data.asset_vin or data.asset_hin or data.asset_brand or data.asset_model or data.asset_image or data.asset_color or data.asset_condition) and data.client_id:
+    if not device_id and (data.asset_serial or data.asset_imei or data.asset_vin or data.asset_hin or data.asset_brand or data.asset_model or data.asset_image or data.asset_color or data.asset_condition or data.asset_generate):
         from backend.models import Device
         from backend.services import media as _media_svc
         new_asset = Device(
@@ -1813,7 +1906,8 @@ async def _create_order(data: OrderIn, db: AsyncSession, current: Employee):
                  selectinload(Order.comments), selectinload(Order.status_logs))
     )
     created = result.scalar_one()
-    return _serialize_order(created, (await wall_now_for(db, current.org_id))(created.location_id))
+    row = _serialize_order(created, (await wall_now_for(db, current.org_id))(created.location_id))
+    return row if await has_perm(db, current, "can_view_client_info") else _hide_client_contact(row)
 
 @router.get("/board")
 async def board(
@@ -2079,7 +2173,12 @@ async def get_order(
         data["client_credit_free"] = await _free(db, current.org_id, order.client_id)
     if order.client_id and await has_perm(db, current, "can_view_client_info"):
         from backend.services.ledger import supplier_net as _sup_net
-        data["client_supplier_net"] = await _sup_net(db, order.client_id)   # owed to them as a supplier: not credit
+        from backend.services.redact import can_see_supplier_money
+        _net = await _sup_net(db, order.client_id)             # owed to them as a supplier: not credit
+        if _net and not await can_see_supplier_money(db, current):
+            # supplier money is hidden from this role: only the customer's side of the balance shows
+            data["client"]["balance"], _net = q2(data["client"]["balance"] - _net), 0.0
+        data["client_supplier_net"] = _net
     if data["payment_due"] and float(order.written_off or 0) > 0:
         # A dropped job's unpaid balance is written off: the job isn't owed, even while an issued
         # invoice keeps its balance until the shop credits it.
@@ -3571,10 +3670,8 @@ async def order_labor(
     line_desc = {l.id: l.description for l in (await db.execute(select(OrderLine).where(
         OrderLine.order_id == order_id))).scalars().all()}
 
-    def _sec(e):  # live seconds for a still-running entry
-        if e.ended_at:
-            return int(e.duration_sec or 0)
-        return max(0, int((now_utc() - e.started_at).total_seconds())) if e.started_at else 0
+    from backend.services.labour import entry_seconds as _sec, load_live
+    await load_live(db, entries)      # live seconds for the still-running ones
 
     total = sum(_sec(e) for e in entries)
     running = any(e.ended_at is None for e in entries)
@@ -3601,7 +3698,7 @@ async def order_labor(
             "entries": [{"id": e.id, "employee_id": e.employee_id, "employee_name": emp_names.get(e.employee_id, "—"),
                          "category": e.category, "order_line_id": getattr(e, "order_line_id", None),
                          "line_description": line_desc.get(getattr(e, "order_line_id", None)),
-                         "duration_sec": _sec(e), "running": e.ended_at is None,
+                         "duration_sec": _sec(e), "running": e.ended_at is None, "shared": bool(e.shared),
                          "started_at": e.started_at.isoformat() if e.started_at else None,
                          "ended_at": e.ended_at.isoformat() if e.ended_at else None} for e in entries]}
 
@@ -5285,10 +5382,15 @@ async def set_order_code(
         raise HTTPException(404, "Order not found")
     await _guard_order_access(db, current, order)   # SEC-06: a job the caller may act on,
     await _guard_editable(db, order, current)          # and one still open to edits
-    want = (data.barcode or "").strip()[:100]
+    want = (data.barcode or "").strip().upper()     # a scan is looked up in capitals
     if not want:
         order.barcode = await unique_order_code(db)   # never leave a WO codeless
     else:
+        if len(want) > 40 or not (want.isascii() and want.isprintable()):
+            raise HTTPException(422, "Use up to 40 plain letters, digits and symbols, so the code can be scanned")
+        if (await db.execute(select(Order.id).where(Order.org_id == current.org_id, Order.order_number == want,
+                                                    Order.id != order.id))).first():
+            raise HTTPException(409, "That is another work order's number")
         # skip_tenant_filter: barcodes are unique across every shop (uq_orders_barcode); only the
         # fact of a clash is read, never the other order.
         clash = (await db.execute(select(Order.id).where(
@@ -5561,6 +5663,10 @@ async def _stop_job_timers(db, order, bill: bool = True) -> None:
     # their next logged entry begins if one was entered inside the time it ran (not "now": both
     # were paid), flagged for review. One person at a time, in id order, so two closes can't
     # deadlock. It doesn't emit or bill: that stays here.
+    # Nobody can resume a job that is closed.
+    await db.execute(update(TimeEntry).where(
+        TimeEntry.org_id == order.org_id, TimeEntry.order_id == order.id,
+        TimeEntry.paused == True).values(paused=False))  # noqa: E712
     for e in sorted(running, key=lambda x: (x.employee_id, x.id)):
         await stop_clipped(db, e)
         e.note = ((e.note + " · ") if e.note else "") + "Stopped when the job closed"
@@ -5793,6 +5899,28 @@ async def _catalog_price(db, org_id, kind, ref_id) -> float:
     p = (await db.execute(select(Part).where(Part.id == ref_id, Part.org_id == org_id))).scalar_one_or_none()
     return float(((p.repair_price or 0) or p.sell_price or 0) if p else 0)
 
+async def _apply_line_price_right(db, current, li) -> None:
+    """H-01 (Orderry parity): pricing a catalog product/service line away from its catalog price
+    needs the 'edit sale price' right — when the line is ADDED, not only when it is edited
+    (update_line enforces the same right). Without it a technician could sell an 1,800 part for 1.
+
+    The owner and roles holding the right set any price. A line left at its catalog price (the
+    default the drawer shows) always goes through. A role that can SEE prices but can't edit them
+    is refused, as on edit; one that can't even see prices never typed a price, so it silently
+    takes the catalog price (as the no-view branch already does elsewhere)."""
+    if not li.ref_id or li.kind not in ("service", "product"):
+        return
+    if await has_perm(db, current, "can_edit_sale_price_no_approval"):
+        return
+    cat = await _catalog_price(db, current.org_id, li.kind, li.ref_id)
+    if abs(float(li.unit_price or 0) - cat) <= 0.005:
+        return
+    from backend.services.auth import permission_refused
+    if await has_perm(db, current, "can_view_item_prices"):
+        raise permission_refused("can_edit_sale_price_no_approval")
+    li.unit_price = cat
+
+
 async def _catalog_warranty(db, org_id, kind, ref_id) -> int:
     """G2 — a picked product/service carries its catalog warranty onto the job line, so the
     warranty starts when the job closes. Custom lines have none unless typed in."""
@@ -5897,6 +6025,8 @@ async def _add_line(order_id: str, data: LineIn, db: AsyncSession, current: Empl
     # Someone who can't see item prices picked without one: a catalog item is billed at its price.
     if data.ref_id and data.kind in ("service", "product") and not await has_perm(db, current, "can_view_item_prices"):
         data.unit_price = await _catalog_price(db, current.org_id, data.kind, data.ref_id)
+    # H-01: setting the price away from the catalog needs the edit-price right, at add time too.
+    await _apply_line_price_right(db, current, data)
 
     # Build 126 (Orderry parity): a custom line can be saved to the catalog as a reusable
     # service or product, or kept as a one-off for this order only. When saving, we create
@@ -6237,16 +6367,6 @@ async def _unwind_out_of_reach(db, order, part_id, location_id) -> HTTPException
                               f"who works at {where}, to do this.")
 
 
-def _can_override_reservation(perms, current) -> bool:
-    """Admin-override is opt-in (default-deny), unlike the rest of the default-allow catalog:
-    only the owner (no role) or a role with can_override_reservation explicitly enabled may
-    consume stock reserved for another job."""
-    if perms.get("can_override_reservation") is True:
-        return True
-    # {} is the owner (_order_perms); a roleless invitee's perms are all False (launch B10).
-    return not getattr(current, "role_id", None) and "can_override_reservation" not in perms
-
-
 async def _resolve_variant_part(db, org_id, configured, device):
     """144db — device-aware job-kit slot. Given the configured fallback part and the WO's device,
     return the in-category part that FITS the device, preferring one with stock. No device, no
@@ -6324,7 +6444,13 @@ async def _maybe_deduct(db, order, line, qty, perms, current, *, picks=None, ser
                                         order_id=order.id, qty=qty)
         want = max(min(qty, max(p["free"], 0) + p["own"]), 0)
     else:
-        allow_override = _can_override_reservation(perms, current)
+        # H-11: the owner can always take reserved goods (Orderry). has_perm is owner-aware
+        # (auth.is_shop_owner), so an owner carrying an explicit role is no longer refused the way
+        # the role-map-only check refused them; roles still need can_override_reservation ticked.
+        # A non-employee actor (the public recommendation-approve path passes a customer shim with
+        # no org_id) never overrides a hold — and must not reach the org-scoped has_perm lookup.
+        allow_override = bool(getattr(current, "org_id", None)) \
+            and await has_perm(db, current, "can_override_reservation")
     g = {"take": 0, "pending": 0, "blocked": 0}
     if want > 0:
         g = await _rsv.guard_and_draw(

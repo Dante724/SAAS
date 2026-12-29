@@ -46,7 +46,7 @@ export default function JobPicker({ value, onChange, className = "" }: {
       <input value={q} onChange={(e) => { setQ(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)}
         autoFocus={editing} onKeyDown={(e) => { if (e.key === "Escape") { setQ(""); setOpen(false); setEditing(false); } }}
         aria-label="Find a job" placeholder="Job number or customer name"
-        className="glass-input w-full py-2 px-3 text-xs rounded-xl" />
+        className="glass-input h-9 w-full px-3 text-xs rounded-xl" />
       {open && q.trim() && (
         <ul role="listbox" className="absolute z-30 mt-1 w-full max-h-56 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-lg">
           {hits.length === 0 && <li className="px-3 py-2 text-xs text-ink-tertiary">No jobs match.</li>}

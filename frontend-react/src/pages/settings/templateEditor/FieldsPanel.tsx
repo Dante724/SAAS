@@ -28,7 +28,7 @@ export default function FieldsPanel({ groups, onPick, onDragField, title = "Fiel
     <section aria-label={title} className="flex flex-col min-h-0">
       <div className="px-2.5 pt-2.5 pb-1.5">
         <div className="text-xs font-semibold text-ink-secondary mb-1.5">{title}</div>
-        <label className="flex items-center gap-1.5 px-2 h-8 rounded-lg border border-slate-200 bg-white focus-within:border-primary">
+        <label className="hit44 flex items-center gap-1.5 px-2 h-8 rounded-lg border border-slate-200 bg-white focus-within:border-primary">
           <Search size={14} className="text-ink-tertiary" aria-hidden />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search fields" aria-label="Search fields" className="flex-1 bg-transparent text-xs text-ink-primary outline-none" />
         </label>

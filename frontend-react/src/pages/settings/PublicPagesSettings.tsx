@@ -22,7 +22,7 @@ const ACCENTS = ["#3b6fe0", "#185FA5", "#7F77DD", "#1D9E75", "#0F6E56", "#D85A30
 const SLOTS: [number, string][] = [[15, "15 minutes"], [30, "30 minutes"], [45, "45 minutes"], [60, "1 hour"], [90, "1.5 hours"], [120, "2 hours"]];
 const LEADS: [number, string][] = [[0, "Any time"], [60, "1 hour"], [120, "2 hours"], [240, "4 hours"], [1440, "1 day"], [2880, "2 days"]];
 const WINDOWS: [number, string][] = [[7, "1 week"], [14, "2 weeks"], [30, "1 month"], [60, "2 months"], [90, "3 months"]];
-const inp = "glass-input w-full rounded-xl px-3 py-2 text-sm text-ink-primary";
+const inp = "glass-input h-9 w-full rounded-xl px-3 text-sm text-ink-primary";
 
 // A settings card. Defined here (not inside the page) so typing in it doesn't remount it.
 // `control` is the card's own on/off switch, shown beside the title.
@@ -172,8 +172,8 @@ export default function PublicPagesSettings({ shopName, logo, StatusPicker }: { 
                   <input value={slug} onChange={(e) => setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""))} onBlur={saveSlug} onKeyDown={(e) => e.key === "Enter" && saveSlug()}
                     aria-label="Booking link name" className="flex-1 min-w-0 bg-transparent py-2.5 pr-3 text-sm font-medium text-ink-primary outline-none" />
                 </div>
-                <button onClick={() => { navigator.clipboard?.writeText(url); flash("Link copied"); }} className="px-3 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-ink-secondary hover:bg-slate-50 inline-flex items-center gap-1"><M n="content_copy" c="text-sm" />Copy</button>
-                <a href={url} target="_blank" rel="noreferrer" className="px-3 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-ink-secondary hover:bg-slate-50 inline-flex items-center gap-1"><M n="open_in_new" c="text-sm" />Open</a>
+                <button onClick={() => { navigator.clipboard?.writeText(url); flash("Link copied"); }} className="hit44 px-3 min-h-9 py-1 rounded-xl border border-slate-200 text-xs font-semibold text-ink-secondary hover:bg-slate-50 inline-flex items-center gap-1"><M n="content_copy" c="text-sm" />Copy</button>
+                <a href={url} target="_blank" rel="noreferrer" className="hit44 px-3 min-h-9 py-1 rounded-xl border border-slate-200 text-xs font-semibold text-ink-secondary hover:bg-slate-50 inline-flex items-center gap-1"><M n="open_in_new" c="text-sm" />Open</a>
               </div>
               <div className="grid sm:grid-cols-3 gap-3 mb-2">
                 {pick("appointment_time_slot", "Visit length", SLOTS)}
@@ -181,10 +181,10 @@ export default function PublicPagesSettings({ shopName, logo, StatusPicker }: { 
                 {pick("appointment_window_days", "Book up to", WINDOWS, "How far ahead")}
               </div>
               {sw("book_show_employee_step", "Let customers choose a technician", "Off: you assign someone later.", "booking")}
-              <label className="flex flex-wrap items-center gap-3 py-3 border-t border-slate-100" onMouseEnter={() => setPage("booking")}>
+              <label className="hit44 flex flex-wrap items-center gap-3 py-3 border-t border-slate-100" onMouseEnter={() => setPage("booking")}>
                 <span className="min-w-0"><span className="block text-sm text-ink-primary">How your team's names appear</span><span className="block text-xs text-ink-tertiary">On the booking page and in customer messages. Custom uses each person's “Name on documents” in Team.</span></span>
                 <TeklySelect value={cfg.public_employee_name || "full"} onChange={(e) => save({ public_employee_name: e.target.value })} aria-label="How your team's names appear"
-                  className="ml-auto glass-input rounded-xl px-3 py-2 text-sm">
+                  className="ml-auto glass-input h-9 rounded-xl px-3 text-sm">
                   <option value="full">Full name</option>
                   <option value="first_initial">First name and initial</option>
                   <option value="first">First name only</option>
@@ -228,7 +228,7 @@ export default function PublicPagesSettings({ shopName, logo, StatusPicker }: { 
           <div className="inline-flex rounded-xl bg-slate-100 p-1 mb-3">
             {([["booking", "Booking"], ["tracking", "Tracking"], ["estimate", "Estimate"]] as [typeof page, string][]).map(([v, l]) => (
               <button key={v} onClick={() => setPage(v)} aria-pressed={page === v}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${page === v ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>{l}</button>
+                className={`hit44 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${page === v ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>{l}</button>
             ))}
           </div>
           <div className="rounded-[34px] border-[7px] border-slate-800 bg-white overflow-hidden mx-auto w-[260px] shadow-clay-card">

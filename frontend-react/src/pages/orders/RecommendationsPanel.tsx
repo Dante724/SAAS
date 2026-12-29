@@ -50,7 +50,7 @@ function Segmented({ label, value, onChange, options }: {
       <span className="inline-flex h-9 items-center gap-0.5 rounded-xl bg-slate-100 p-0.5">
         {options.map((o) => (
           <button key={o.v} type="button" role="radio" aria-checked={value === o.v} onClick={() => onChange(o.v)}
-            className={`inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-[10px] px-2.5 text-xs font-medium transition ${value === o.v ? "bg-white text-ink-primary shadow-sm ring-1 ring-slate-200/70" : "text-ink-secondary hover:text-ink-primary"}`}>
+            className={`hit44 inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-[10px] px-2.5 text-xs font-medium transition ${value === o.v ? "bg-white text-ink-primary shadow-sm ring-1 ring-slate-200/70" : "text-ink-secondary hover:text-ink-primary"}`}>
             {o.dot && <span className={`h-1.5 w-1.5 rounded-full ${o.dot}`} />}{o.t}
           </button>
         ))}
@@ -109,12 +109,12 @@ export default function RecommendationsPanel({ orderId, items, onFlash, onChange
         <div className="flex items-center gap-2">
           <Gate perm="can_recommend">
             {!form && <button onClick={() => setForm({ title: "", price: "", qty: "1", kind: "service", urgency: "", note: "", photo: null, item: "" })}
-              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:brightness-110"><M n="add" c="text-sm" />Add</button>}
+              className="hit44 inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:brightness-110"><M n="add" c="text-sm" />Add</button>}
           </Gate>
           {drafts.length > 1 && (
             <Gate perm="can_publish_recommend">
               <button disabled={busy} onClick={() => call(() => api.post(`/orders/${orderId}/recommendations/publish-all`, {}), (r) => flashDelivery(onFlash, r?.delivery, `${Array.isArray(r?.published) ? r.published.length : (r?.published ?? drafts.length)} shown on the customer's tracking page`))}
-                className="h-9 px-3.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-ink-primary hover:bg-slate-50">Send all {drafts.length}</button>
+                className="hit44 h-9 px-3.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-ink-primary hover:bg-slate-50">Send all {drafts.length}</button>
             </Gate>
           )}
         </div>
@@ -229,18 +229,18 @@ export default function RecommendationsPanel({ orderId, items, onFlash, onChange
                     )}
                     {r.status === "draft" && can("can_publish_recommend") && (
                       <button disabled={busy} onClick={() => call(() => api.post(`/orders/${orderId}/recommendations/${r.id}/publish`, {}), (res) => flashDelivery(onFlash, res?.delivery, "Shown on the customer's tracking page"))}
-                        className="h-8 rounded-lg bg-primary px-2.5 text-xs font-semibold text-white hover:brightness-110">Send to customer</button>
+                        className="hit44 h-8 rounded-lg bg-primary px-2.5 text-xs font-semibold text-white hover:brightness-110">Send to customer</button>
                     )}
                     {r.status === "sent" && can("can_publish_recommend") && (
                       <button disabled={busy} onClick={() => call(() => api.post(`/orders/${orderId}/recommendations/${r.id}/unpublish`, {}), "Taken back to draft")}
-                        className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-ink-secondary hover:bg-slate-50">Unsend</button>
+                        className="hit44 h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-ink-secondary hover:bg-slate-50">Unsend</button>
                     )}
                     {(r.status === "sent" || r.status === "declined" || r.status === "draft") && can("can_approve_rec_for_customer") && (
                       <button disabled={busy} onClick={async () => {
                         const name = await promptDialog("Who said yes? (the customer's name)", { title: "Customer said yes", confirmLabel: `Add ${money(total)} to the job` });
                         if (name === null) return;
                         await call(() => api.post(`/orders/${orderId}/recommendations/${r.id}/approve-for-customer`, { how: "phone", customer_name: name || null }), `${r.title} added to the job`);
-                      }} className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-ink-primary hover:bg-slate-50">Customer said yes</button>
+                      }} className="hit44 h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-ink-primary hover:bg-slate-50">Customer said yes</button>
                     )}
                     {r.status !== "approved" && can("can_recommend") && (
                       <button disabled={busy} aria-label={`Delete ${r.title}`} onClick={async () => {

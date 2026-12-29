@@ -110,7 +110,7 @@ export default function InvoicesHub() {
     ...(einv ? [{ key: "einvoice", label: "E-invoice", width: 140, resizable: false, render: (i: Invoice) => (
       <span onClick={(e) => e.stopPropagation()}>
         {(!i.einvoice_status || i.einvoice_status === "none") ? (
-          <button onClick={() => issueEinvoice(i.id)} disabled={!!issuingId} className="h-8 px-3 rounded-xl border border-slate-200 bg-white text-ink-secondary text-xs font-semibold hover:bg-slate-50 disabled:opacity-50">{issuingId === i.id ? "Issuing…" : "Issue e-invoice"}</button>
+          <button onClick={() => issueEinvoice(i.id)} disabled={!!issuingId} className="hit44 h-8 px-3 rounded-xl border border-slate-200 bg-white text-ink-secondary text-xs font-semibold hover:bg-slate-50 disabled:opacity-50">{issuingId === i.id ? "Issuing…" : "Issue e-invoice"}</button>
         ) : (
           <span className="flex items-center gap-1.5">
             <Badge tone={i.einvoice_status === "cleared" ? "success" : i.einvoice_status === "rejected" ? "danger" : "neutral"} size="sm">{humanize(i.einvoice_status)}</Badge>
@@ -285,10 +285,10 @@ function NewInvoiceDrawer({ onClose, onCreated }: { onClose: () => void; onCreat
         <span className={labelCls}>Display on the invoice</span>
         <div role="radiogroup" aria-label="Display on the invoice" className="grid grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1">
           {DISPLAY_MODES.map((m) => <button key={m.key} type="button" role="radio" aria-checked={mode === m.key} title={m.hint} onClick={() => setMode(m.key)}
-            className={`px-2 py-1.5 rounded-lg text-xs font-semibold ${mode === m.key ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>{m.label}</button>)}
+            className={`hit44 px-2 py-1.5 rounded-lg text-xs font-semibold ${mode === m.key ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>{m.label}</button>)}
         </div>
       </div>
-      <div><label htmlFor="ni-comment" className={labelCls}>Comment</label><textarea id="ni-comment" value={comment} onChange={(e) => setComment(e.target.value)} rows={2} className={inputCls} /></div>
+      <div><label htmlFor="ni-comment" className={labelCls}>Comment</label><textarea id="ni-comment" value={comment} onChange={(e) => setComment(e.target.value)} rows={2} className={`${inputCls} !h-auto py-2`} /></div>
     </Drawer>
   );
 }

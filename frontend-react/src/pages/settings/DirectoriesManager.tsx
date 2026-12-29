@@ -203,7 +203,7 @@ function ListEditor({ dir, onChanged, onDelete }: { dir: Dir; onChanged: () => v
       <div className="p-5 space-y-3">
         <div className="flex gap-2">
           <input value={nv} onChange={(e) => setNv(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") add(); }} placeholder="Add an option and press Enter" aria-label="New option"
-            className="glass-input flex-1 rounded-xl px-3 py-2 text-sm" />
+            className="glass-input h-9 flex-1 rounded-xl px-3 text-sm" />
           <button onClick={add} disabled={!nv.trim()} className={buttonClass("primary", "md")}>Add</button>
         </div>
         <div className="flex flex-wrap items-center gap-3 text-xs font-semibold">
@@ -213,15 +213,15 @@ function ListEditor({ dir, onChanged, onDelete }: { dir: Dir; onChanged: () => v
           {active.length > 1 && (
             <span className="ml-auto inline-flex rounded-lg bg-slate-100 p-0.5">
               {([["mine", "Your order"], ["used", "Most used"]] as ["mine" | "used", string][]).map(([v, l]) => (
-                <button key={v} onClick={() => setSortBy(v)} aria-pressed={sortBy === v} className={`px-2.5 py-1 rounded-md ${sortBy === v ? "bg-white text-ink-primary shadow-sm" : "text-ink-tertiary"}`}>{l}</button>
+                <button key={v} onClick={() => setSortBy(v)} aria-pressed={sortBy === v} className={`hit44 px-2.5 py-1 rounded-md ${sortBy === v ? "bg-white text-ink-primary shadow-sm" : "text-ink-tertiary"}`}>{l}</button>
               ))}
             </span>
           )}
         </div>
         {more && (
           <div className="flex flex-wrap gap-2">
-            <TeklySelect value={np} onChange={(e) => setNp(e.target.value)} aria-label="Put it under" className="glass-input rounded-xl px-3 py-2 text-sm"><option value="">Top level</option>{active.map((i) => <option key={i.id} value={i.id}>Under {i.value}</option>)}</TeklySelect>
-            <TeklySelect value={nl} onChange={(e) => setNl(e.target.value)} aria-label="Location" className="glass-input rounded-xl px-3 py-2 text-sm"><option value="">All locations</option>{locs.map((l) => <option key={l.id} value={l.id}>{l.name} only</option>)}</TeklySelect>
+            <TeklySelect value={np} onChange={(e) => setNp(e.target.value)} aria-label="Put it under" className="glass-input h-9 rounded-xl px-3 text-sm"><option value="">Top level</option>{active.map((i) => <option key={i.id} value={i.id}>Under {i.value}</option>)}</TeklySelect>
+            <TeklySelect value={nl} onChange={(e) => setNl(e.target.value)} aria-label="Location" className="glass-input h-9 rounded-xl px-3 text-sm"><option value="">All locations</option>{locs.map((l) => <option key={l.id} value={l.id}>{l.name} only</option>)}</TeklySelect>
           </div>
         )}
         {paste !== null && (
@@ -232,7 +232,7 @@ function ListEditor({ dir, onChanged, onDelete }: { dir: Dir; onChanged: () => v
         )}
         {active.length > 8 && (
           <div className="relative"><M n="search" c="absolute left-3 top-2.5 text-ink-tertiary text-base" />
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find an option" aria-label="Find an option" className="w-full bg-slate-50 border border-transparent focus:border-slate-200 focus:bg-white rounded-xl pl-9 pr-3 py-2 text-sm outline-none" /></div>
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find an option" aria-label="Find an option" className="w-full bg-slate-50 border border-transparent focus:border-slate-200 focus:bg-white rounded-xl pl-9 pr-3 h-9 text-sm outline-none" /></div>
         )}
 
         <div className="rounded-xl border border-slate-200/80 divide-y divide-slate-100 overflow-hidden">

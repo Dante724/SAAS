@@ -81,7 +81,7 @@ function PointRow({ p, types, canEdit, onSaved, onFlash }: { p: Point; types: Jo
     try { await navigator.clipboard.writeText(p.url || window.location.origin + p.path); onFlash("Link copied"); } catch { onFlash(p.url || p.path); }
   }
   const item = "w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-ink-primary hover:bg-slate-50 text-left";
-  const inp = "glass-input rounded-xl px-3 py-2 text-sm";
+  const inp = "glass-input h-9 rounded-xl px-3 text-sm";
 
   return (
     <div className={p.active ? "" : "bg-slate-50/60"}>
@@ -96,7 +96,7 @@ function PointRow({ p, types, canEdit, onSaved, onFlash }: { p: Point; types: Jo
         <button onClick={poster} className={buttonClass("secondary", "md")}><M n="print" c="text-sm" />Print poster</button>
         <div ref={menuRef} className="relative">
           <button type="button" aria-label={`More for ${p.name}`} aria-haspopup="menu" aria-expanded={menu} onClick={(e) => { setMenuUp(window.innerHeight - e.currentTarget.getBoundingClientRect().bottom < 220); setMenu((m) => !m); }}
-            className="h-9 w-9 rounded-xl border border-slate-200 bg-white grid place-items-center text-ink-secondary hover:bg-slate-50"><M n="more_horiz" c="text-base" /></button>
+            className="hit44 h-9 w-9 rounded-xl border border-slate-200 bg-white grid place-items-center text-ink-secondary hover:bg-slate-50"><M n="more_horiz" c="text-base" /></button>
           {menu && (
             <div role="menu" className={`absolute right-0 ${menuUp ? "bottom-full mb-1.5" : "top-full mt-1.5"} z-40 w-52 bg-raised rounded-xl border border-slate-200/80 shadow-clay-card p-1`}>
               <button role="menuitem" className={item} onClick={() => { setMenu(false); openAuthedDoc(`/api/checkins/points/${p.id}/qr.svg`).catch(() => onFlash("Couldn't download the QR")); }}><M n="download" c="text-base text-ink-tertiary" />Download QR</button>
@@ -131,7 +131,7 @@ function PointRow({ p, types, canEdit, onSaved, onFlash }: { p: Point; types: Jo
                 {types.map((t) => {
                   const on = f.job_type_ids.includes(t.id);
                   return (
-                    <label key={t.id} className={`cursor-pointer h-8 px-3 rounded-full border text-xs font-semibold flex items-center gap-1.5 transition ${on ? "border-primary bg-primary/5 text-primary" : "border-slate-200 text-ink-secondary hover:bg-slate-50"} ${!canEdit ? "pointer-events-none opacity-60" : ""}`}>
+                    <label key={t.id} className={`hit44 cursor-pointer h-8 px-3 rounded-full border text-xs font-semibold flex items-center gap-1.5 transition ${on ? "border-primary bg-primary/5 text-primary" : "border-slate-200 text-ink-secondary hover:bg-slate-50"} ${!canEdit ? "pointer-events-none opacity-60" : ""}`}>
                       <input type="checkbox" className="sr-only" disabled={!canEdit} checked={on}
                         onChange={(e) => set({ job_type_ids: e.target.checked ? [...f.job_type_ids, t.id] : f.job_type_ids.filter((x) => x !== t.id) })} />
                       {on && <M n="check" c="text-sm" />}{t.name}
@@ -196,17 +196,17 @@ export default function CheckinPointsSettings() {
           <h2 className="text-base font-semibold text-ink-primary">Self check-in</h2>
           <p className="mt-0.5 text-sm text-ink-tertiary">Customers scan a QR at the door, key box or counter and check themselves in. Check-ins appear in Inquiries › Walk-ins.</p>
         </div>
-        {canEdit && <button onClick={() => setAdd({ location_id: locs[0]?.id || "", name: "", mode: "walk_in" })} className="h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:opacity-90 flex-shrink-0 flex items-center gap-1.5"><M n="add" c="text-sm" />Add check-in point</button>}
+        {canEdit && <button onClick={() => setAdd({ location_id: locs[0]?.id || "", name: "", mode: "walk_in" })} className="hit44 h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:opacity-90 flex-shrink-0 flex items-center gap-1.5"><M n="add" c="text-sm" />Add check-in point</button>}
       </div>
       {msg && <p role="status" className="text-xs text-ink-secondary">{msg}</p>}
       {add && (
         <div className="rounded-2xl border border-slate-200 bg-white p-4 flex flex-wrap items-end gap-2 text-xs">
           <div><label htmlFor="new-pt-loc" className="block text-sm font-medium text-ink-primary mb-1.5">Location</label>
-            <TeklySelect id="new-pt-loc" value={add.location_id} onChange={(e) => setAdd({ ...add, location_id: e.target.value })} className="glass-input rounded-xl px-3 py-2 text-sm">{locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>
+            <TeklySelect id="new-pt-loc" value={add.location_id} onChange={(e) => setAdd({ ...add, location_id: e.target.value })} className="glass-input h-9 rounded-xl px-3 text-sm">{locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>
           <div><label htmlFor="new-pt-name" className="block text-sm font-medium text-ink-primary mb-1.5">Name</label>
-            <input id="new-pt-name" value={add.name} onChange={(e) => setAdd({ ...add, name: e.target.value })} placeholder="Key box" className="glass-input rounded-xl px-3 py-2 text-sm" /></div>
+            <input id="new-pt-name" value={add.name} onChange={(e) => setAdd({ ...add, name: e.target.value })} placeholder="Key box" className="glass-input h-9 rounded-xl px-3 text-sm" /></div>
           <div><label htmlFor="new-pt-mode" className="block text-sm font-medium text-ink-primary mb-1.5">How it works</label>
-            <TeklySelect id="new-pt-mode" value={add.mode} onChange={(e) => setAdd({ ...add, mode: e.target.value as Point["mode"] })} className="glass-input rounded-xl px-3 py-2 text-sm">{MODES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</TeklySelect></div>
+            <TeklySelect id="new-pt-mode" value={add.mode} onChange={(e) => setAdd({ ...add, mode: e.target.value as Point["mode"] })} className="glass-input h-9 rounded-xl px-3 text-sm">{MODES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</TeklySelect></div>
           <button onClick={create} disabled={!add.name.trim()} className={buttonClass("primary", "md")}>Add</button>
           <button onClick={() => setAdd(null)} className="h-9 px-3.5 rounded-xl text-xs font-semibold text-ink-secondary hover:bg-slate-100">Cancel</button>
         </div>

@@ -184,12 +184,12 @@ export function CustomView() {
           <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm p-3.5 space-y-3">
             <div className="flex items-center gap-2 flex-wrap">
               <span className="text-xs font-semibold text-ink-tertiary">Source</span>
-              <TeklySelect value={src} onChange={(e) => pickSource(e.target.value)} className="glass-input px-2.5 py-1.5 rounded-lg text-xs">
+              <TeklySelect value={src} onChange={(e) => pickSource(e.target.value)} className="glass-input h-9 px-2.5 rounded-xl text-xs">
                 <option value="">Choose data…</option>
                 {sources && Object.entries(sources).map(([k, s]) => <option key={k} value={k}>{s.label}</option>)}
               </TeklySelect>
               {meta?.has_location && locs.length > 1 && (
-                <TeklySelect value={locId} onChange={(e) => setLocId(e.target.value)} className="glass-input px-2.5 py-1.5 rounded-lg text-xs">
+                <TeklySelect value={locId} onChange={(e) => setLocId(e.target.value)} className="glass-input h-9 px-2.5 rounded-xl text-xs">
                   <option value="">All locations</option>
                   {locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
                 </TeklySelect>
@@ -214,7 +214,7 @@ export function CustomView() {
                     {fieldsOf.map((f) => {
                       const on = cols.includes(f.key);
                       return <button key={f.key} onClick={() => setCols((c) => on ? c.filter((k) => k !== f.key) : [...c, f.key])}
-                        className={`px-2.5 py-1 rounded-full text-xs font-semibold border ${on ? "bg-blue-50 text-primary border-blue-200" : "bg-white text-ink-secondary border-slate-200 hover:bg-slate-50"}`}>{f.label}</button>;
+                        className={`hit44 px-2.5 py-1 rounded-full text-xs font-semibold border ${on ? "bg-blue-50 text-primary border-blue-200" : "bg-white text-ink-secondary border-slate-200 hover:bg-slate-50"}`}>{f.label}</button>;
                     })}
                   </div>
                   {cols.length === 0 && <p className="mt-1.5 text-xs text-ink-tertiary flex items-center gap-1"><M n="info" c="text-xs" />No columns selected — the report will show all of them.</p>}
@@ -227,15 +227,15 @@ export function CustomView() {
                   <button onClick={() => setFilters((f) => [...f, { field: fieldsOf[0]?.key || "", op: "eq", value: "" }])} className="text-xs font-semibold text-primary hover:underline">+ Add</button></div>
                 {filters.map((flt, i) => (
                   <div key={i} className="flex items-center gap-1.5 mt-1.5">
-                    <TeklySelect value={flt.field} onChange={(e) => setFilters((fs) => fs.map((x, j) => j === i ? { ...x, field: e.target.value, op: OPS_FOR(fType(e.target.value))[0][0] } : x))} className="glass-input px-2.5 py-1.5 rounded-lg text-xs min-w-[130px]">
+                    <TeklySelect value={flt.field} onChange={(e) => setFilters((fs) => fs.map((x, j) => j === i ? { ...x, field: e.target.value, op: OPS_FOR(fType(e.target.value))[0][0] } : x))} className="glass-input h-9 px-2.5 rounded-xl text-xs min-w-[130px]">
                       {fieldsOf.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
                     </TeklySelect>
-                    <TeklySelect value={flt.op} onChange={(e) => setFilters((fs) => fs.map((x, j) => j === i ? { ...x, op: e.target.value } : x))} className="glass-input px-2.5 py-1.5 rounded-lg text-xs min-w-[110px]">
+                    <TeklySelect value={flt.op} onChange={(e) => setFilters((fs) => fs.map((x, j) => j === i ? { ...x, op: e.target.value } : x))} className="glass-input h-9 px-2.5 rounded-xl text-xs min-w-[110px]">
                       {OPS_FOR(fType(flt.field)).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
                     </TeklySelect>
                     {fType(flt.field) === "date"
                       ? <DateField className="w-40" value={flt.value} onChange={(d) => setFilters((fs) => fs.map((x, j) => j === i ? { ...x, value: d } : x))} label="Filter date" />
-                      : <input value={flt.value} onChange={(e) => setFilters((fs) => fs.map((x, j) => j === i ? { ...x, value: e.target.value } : x))} placeholder="value" className="glass-input px-2.5 py-1.5 rounded-lg text-xs w-32" />}
+                      : <input value={flt.value} onChange={(e) => setFilters((fs) => fs.map((x, j) => j === i ? { ...x, value: e.target.value } : x))} placeholder="value" className="glass-input h-9 px-2.5 rounded-xl text-xs w-32" />}
                     <button aria-label="Remove filter" onClick={() => setFilters((fs) => fs.filter((_, j) => j !== i))} className="p-1 rounded-md text-ink-tertiary hover:text-rose-500 hover:bg-rose-50 shrink-0"><M n="close" c="text-sm" /></button>
                   </div>
                 ))}
@@ -245,7 +245,7 @@ export function CustomView() {
               <div className="rounded-xl bg-slate-50/70 border border-slate-200/70 p-3 flex flex-wrap items-start gap-x-6 gap-y-3">
                 <div className="min-w-[160px]">
                   <span className="block text-xs font-semibold text-ink-tertiary mb-1.5">Group by</span>
-                  <TeklySelect value={groupBy} onChange={(e) => setGroupBy(e.target.value)} className="glass-input px-2.5 py-1.5 rounded-lg text-xs w-full">
+                  <TeklySelect value={groupBy} onChange={(e) => setGroupBy(e.target.value)} className="glass-input h-9 px-2.5 rounded-xl text-xs w-full">
                     <option value="">— none (list rows) —</option>
                     {fieldsOf.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
                   </TeklySelect>
@@ -259,11 +259,11 @@ export function CustomView() {
                     <div className="space-y-1.5">
                       {aggs.map((a, i) => (
                         <div key={i} className="flex items-center gap-1.5">
-                          <TeklySelect value={a.fn} onChange={(e) => setAggs((as) => as.map((x, j) => j === i ? { ...x, fn: e.target.value } : x))} className="glass-input px-2.5 py-1.5 rounded-lg text-xs min-w-[110px]">
+                          <TeklySelect value={a.fn} onChange={(e) => setAggs((as) => as.map((x, j) => j === i ? { ...x, fn: e.target.value } : x))} className="glass-input h-9 px-2.5 rounded-xl text-xs min-w-[110px]">
                             <option value="count">Count</option><option value="sum">Sum</option><option value="avg">Average</option>
                           </TeklySelect>
                           {a.fn !== "count" && (
-                            <TeklySelect value={a.field} onChange={(e) => setAggs((as) => as.map((x, j) => j === i ? { ...x, field: e.target.value } : x))} className="glass-input px-2.5 py-1.5 rounded-lg text-xs min-w-[130px]">
+                            <TeklySelect value={a.field} onChange={(e) => setAggs((as) => as.map((x, j) => j === i ? { ...x, field: e.target.value } : x))} className="glass-input h-9 px-2.5 rounded-xl text-xs min-w-[130px]">
                               <option value="">field…</option>
                               {numFields.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
                             </TeklySelect>
@@ -279,7 +279,7 @@ export function CustomView() {
               {/* actions */}
               <div className="flex items-center gap-2 flex-wrap pt-1 border-t border-slate-100">
                 <button disabled={busy} onClick={run} className={buttonClass("primary", "sm")}>Run</button>
-                <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Report name" className="glass-input px-2.5 py-1.5 rounded-lg text-xs w-44" />
+                <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Report name" className="glass-input h-9 px-2.5 rounded-xl text-xs w-44" />
                 <button disabled={busy} onClick={save} className={buttonClass("secondary", "sm")}>{curId ? "Update" : "Save"}</button>
                 {res && <ExportMenu onExport={exportRes} />}
                 {curId && <button disabled={busy} onClick={del} className={buttonClass("danger", "sm", "ml-auto")}>Delete</button>}
@@ -680,7 +680,7 @@ function ReportsPage() {
                 <h3 className="text-sm font-semibold text-ink-primary">{result?.title ? laborText(result.title) : "Select a report"}</h3>
                 <div className="ml-auto flex items-center gap-2 flex-wrap text-xs">
                   {locs.length > 1 && (
-                    <TeklySelect value={locId} onChange={(e) => { setLocId(e.target.value); remember(active, filters, e.target.value); }} className="glass-input h-9 px-2.5 py-0 rounded-lg">
+                    <TeklySelect value={locId} onChange={(e) => { setLocId(e.target.value); remember(active, filters, e.target.value); }} className="glass-input h-9 px-2.5 rounded-xl">
                       <option value="">All locations</option>
                       {locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
                     </TeklySelect>
@@ -694,7 +694,7 @@ function ReportsPage() {
               {active && (REPORT_FILTERS[active] || []).length > 0 && (
                 <div className="flex items-center gap-2 flex-wrap text-xs" aria-label="Report filters">
                   {REPORT_FILTERS[active].includes("movement") && (
-                    <TeklySelect aria-label="Stock movement" value={filters.movement} onChange={(e) => changeFilter({ movement: e.target.value as ReportFilters["movement"] })} className="glass-input px-2.5 py-1.5 rounded-lg">
+                    <TeklySelect aria-label="Stock movement" value={filters.movement} onChange={(e) => changeFilter({ movement: e.target.value as ReportFilters["movement"] })} className="glass-input h-9 px-2.5 rounded-xl">
                       <option value="with">Products that moved</option>
                       <option value="without">Products that didn't move</option>
                       <option value="all">All products</option>
@@ -707,13 +707,13 @@ function ReportsPage() {
                     </label>
                   )}
                   {REPORT_FILTERS[active].includes("status") && dropStatuses.length > 1 && (
-                    <TeklySelect aria-label="Status" value={filters.status} onChange={(e) => changeFilter({ status: e.target.value })} className="glass-input px-2.5 py-1.5 rounded-lg">
+                    <TeklySelect aria-label="Status" value={filters.status} onChange={(e) => changeFilter({ status: e.target.value })} className="glass-input h-9 px-2.5 rounded-xl">
                       <option value="">Any dropped status</option>
                       {dropStatuses.map((st) => <option key={st.key} value={st.key}>{st.name}</option>)}
                     </TeklySelect>
                   )}
                   {REPORT_FILTERS[active].includes("typeId") && woTypes.length > 0 && (
-                    <TeklySelect aria-label="Work order type" value={filters.typeId} onChange={(e) => changeFilter({ typeId: e.target.value })} className="glass-input px-2.5 py-1.5 rounded-lg">
+                    <TeklySelect aria-label="Work order type" value={filters.typeId} onChange={(e) => changeFilter({ typeId: e.target.value })} className="glass-input h-9 px-2.5 rounded-xl">
                       <option value="">Any work order type</option>
                       {woTypes.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
                     </TeklySelect>
@@ -726,11 +726,11 @@ function ReportsPage() {
               <div className="flex items-center gap-2 flex-wrap">
                 {result && can(EXPORT_PERMS[active || ""]) && <ExportMenu onExport={download} busy={exporting} />}
                 {presets.map(([label, fn]) => (
-                  <button key={label} onClick={() => applyPreset(fn)} className="px-2.5 py-1 rounded-lg text-xs font-semibold text-ink-secondary bg-slate-100 hover:bg-blue-50 hover:text-primary transition-colors">{label}</button>
+                  <button key={label} onClick={() => applyPreset(fn)} className="hit44 px-2.5 min-h-8 py-1 rounded-xl text-xs font-semibold text-ink-secondary bg-slate-100 hover:bg-blue-50 hover:text-primary transition-colors">{label}</button>
                 ))}
                 {result && (
                   <div className="ml-auto flex items-center gap-2">
-                    <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search rows…" aria-label="Search report rows" className="glass-input px-2.5 py-1.5 rounded-lg text-xs w-40" />
+                    <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search rows…" aria-label="Search report rows" className="glass-input h-9 px-2.5 rounded-xl text-xs w-40" />
                   </div>
                 )}
               </div>
@@ -740,7 +740,7 @@ function ReportsPage() {
                 <div className="flex items-center gap-2 mb-3">
                   <h4 className="text-xs font-semibold text-ink-primary ">Chart</h4>
                   {numericIdxs.length > 1 && (
-                    <TeklySelect value={activeChartCol} onChange={(e) => setChartCol(Number(e.target.value))} className="glass-input px-2 py-1 rounded-lg text-xs">
+                    <TeklySelect value={activeChartCol} onChange={(e) => setChartCol(Number(e.target.value))} className="glass-input h-9 px-2 rounded-xl text-xs">
                       {numericIdxs.map((i) => <option key={i} value={i}>{colLabel(cols[i])}</option>)}
                     </TeklySelect>
                   )}
@@ -851,7 +851,7 @@ function FleetAnalytics() {
       <div className="flex items-center gap-2">
         <span className="text-xs font-semibold text-ink-tertiary">Period</span>
         <div className="flex bg-slate-100 rounded-lg p-0.5 border border-slate-200/60">
-          {[7, 30, 90].map((d) => <button key={d} type="button" onClick={() => setDays(d)} className={`px-3 py-1 rounded-md text-xs font-semibold ${days === d ? "bg-white text-primary shadow-xs" : "text-ink-secondary"}`}>{d}d</button>)}
+          {[7, 30, 90].map((d) => <button key={d} type="button" onClick={() => setDays(d)} className={`hit44 px-3 py-1 rounded-md text-xs font-semibold ${days === d ? "bg-white text-primary shadow-xs" : "text-ink-secondary"}`}>{d}d</button>)}
         </div>
       </div>
 

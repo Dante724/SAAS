@@ -80,7 +80,7 @@ export default function MergeProductsDialog({ products, onClose, onMerged }: {
             <legend className="text-xs font-semibold text-ink-tertiary mb-1.5">Keep</legend>
             <div className="space-y-1">
               {products.map((x) => (
-                <label key={x.id} className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border cursor-pointer ${keep === x.id ? "border-primary/40 bg-primary/5" : "border-slate-200 hover:bg-slate-50"}`}>
+                <label key={x.id} className={`hit44 flex items-center gap-2 px-2.5 py-1.5 rounded-lg border cursor-pointer ${keep === x.id ? "border-primary/40 bg-primary/5" : "border-slate-200 hover:bg-slate-50"}`}>
                   <input type="radio" name="keep" checked={keep === x.id} onChange={() => setKeep(x.id)} disabled={busy} className="accent-primary" />
                   <span className="font-semibold text-ink-primary">{x.name}</span>
                   {x.sku && <span className="text-ink-tertiary font-mono">{x.sku}</span>}

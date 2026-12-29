@@ -57,7 +57,7 @@ export default function DenomCountModal({
                 <span className="text-ink-tertiary text-xs">×</span>
                 <input type="number" min={0} inputMode="numeric" value={counts[key] || ""}
                   onChange={(e) => setCounts({ ...counts, [key]: e.target.value })}
-                  placeholder="0" className="glass-input w-16 py-1.5 px-2 text-xs tabular-nums font-semibold rounded-lg text-center" />
+                  placeholder="0" className="glass-input h-9 w-16 px-2 text-xs tabular-nums font-semibold rounded-xl text-center" />
                 <span className="ml-auto text-xs tabular-nums font-semibold text-ink-primary">{n ? money(d * n, sym) : <span className="text-ink-placeholder">—</span>}</span>
               </div>
             );

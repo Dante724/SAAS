@@ -35,7 +35,7 @@ from backend.models import (
 )
 from backend.services import bin_picks
 from backend.services.auth import get_current_employee, require_perm
-from backend.services import serial_log, stock_rows
+from backend.services import serial_log, stock_rows, stock_posting
 from backend.services.batching import names_by_id, rows_by
 from backend.services.numbering import next_number
 from backend.services.money import add_to_column, claim_status, q2
@@ -516,6 +516,7 @@ async def change_status(
         packed = await _packed_from(db, t)
         if prev == "ready":
             # the units were set aside (taken off the shelf) at "ready": put them back
+            await stock_posting.lock_parts(db, sorted({l.part_id for l in lines if l.part_id}))
             await _lock_rows(db, lines, t.from_location_id)
             for l in lines:
                 units = await _box_units(db, current.org_id, l.serial_ids, lock=True)
@@ -539,6 +540,7 @@ async def change_status(
                     _point_units(units, landed)
         elif prev in ("in_transit", "received"):
             back = data.return_location_id
+            await stock_posting.lock_parts(db, sorted({l.part_id for l in lines if l.part_id}))
             await _lock_rows(db, lines, t.from_location_id, back)
             for l in lines:
                 units = await _box_units(db, current.org_id, l.serial_ids, lock=True)
@@ -566,6 +568,9 @@ async def change_status(
         # transfers can't grab the same units) and are counted ONCE — not also held as reserved,
         # which used to count them twice (10 on hand, 3 boxed → only 4 left reservable). Units
         # other jobs have reserved can't be boxed.
+        # Take the product locks first (id order), THEN the stock rows — the same order a bulk adjust,
+        # write-off and supplier return use, so none of them can deadlock against this one.
+        await stock_posting.lock_parts(db, sorted({l.part_id for l in lines if l.part_id}))
         await _lock_rows(db, lines, t.from_location_id)
         parts = await _parts(db, current.org_id, lines)
         by_id = {l.id: l for l in lines}
@@ -643,6 +648,7 @@ async def change_status(
         # Build 93: credit the destination with what *actually arrived*, not what was
         # shipped. If nobody verified the lines, the shipped quantity stands — but a
         # confirmed shortage must not silently reappear as stock at the far end.
+        await stock_posting.lock_parts(db, sorted({l.part_id for l in lines if l.part_id}))
         await _lock_rows(db, lines, t.from_location_id, t.to_location_id)
         parts = await _parts(db, current.org_id, lines)
         for l in lines:
@@ -780,7 +786,8 @@ async def _receive_line(db, org_id: str, tid: str, r: ReceiveLine) -> StockTrans
     if not part_id and r.code:
         from backend.services import product_codes
         part_id = (await db.execute(select(Part.id).where(
-            Part.org_id == org_id, product_codes.matches_code(org_id, r.code.strip())))).scalars().first()
+            Part.org_id == org_id, product_codes.matches_code(org_id, r.code.strip()))
+            .order_by(Part.active.desc()))).scalars().first()
     if not part_id:
         raise HTTPException(422, "Say which line arrived: line_id, part_id or code")
     found = (await db.execute(q.where(StockTransferLine.part_id == part_id))).scalars().all()
@@ -835,7 +842,8 @@ async def scan_transfer_line(
     code = data.code.strip()
     from backend.services import product_codes
     part = (await db.execute(select(Part).where(
-        Part.org_id == current.org_id, product_codes.matches_code(current.org_id, code)))).scalars().first()
+        Part.org_id == current.org_id, product_codes.matches_code(current.org_id, code))
+        .order_by(Part.active.desc()))).scalars().first()
     unit = None
     if not part:      # QA F2: a phone's IMEI says which unit goes in the box
         from backend.services.serial_intake import matches as _sn_matches

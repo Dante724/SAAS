@@ -1,9 +1,9 @@
 import asyncio
 import re
 from datetime import date
-from typing import Optional
+from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -51,6 +51,7 @@ class EmployeeIn(BaseModel):
     hourly_basis: Optional[str] = None    # labour|attendance (null = labour)
     track_job_hours: bool = True          # show the work-order labour timer
     track_attendance: bool = True         # show the shop clock-in / clock-out
+    clock_job_switch: Optional[Literal["pause", "several", "ask"]] = None   # null = the shop's setting
     # build 144k: general-info fields
     position: Optional[str] = None        # job title
     hired_at: Optional[str] = None        # YYYY-MM-DD
@@ -73,6 +74,7 @@ class EmployeeUpdate(BaseModel):
     hourly_basis: Optional[str] = None
     track_job_hours: Optional[bool] = None
     track_attendance: Optional[bool] = None
+    clock_job_switch: Optional[Literal["pause", "several", "ask"]] = None
     position: Optional[str] = None
     hired_at: Optional[str] = None
     tax_id: Optional[str] = None
@@ -140,6 +142,7 @@ async def list_employees(
              "commission_labour": pay(e, e.commission_labour), "commission_parts": pay(e, e.commission_parts),
              "weekly_hours": hr(e, e.weekly_hours), "hourly_basis": hr(e, e.hourly_basis or "labour"),
              "track_job_hours": hr(e, e.track_job_hours), "track_attendance": hr(e, e.track_attendance),
+             "clock_job_switch": hr(e, e.clock_job_switch),
              "position": e.position,
              "hired_at": hr(e, e.hired_at.isoformat() if e.hired_at else None),
              "tax_id": pay(e, e.tax_id), "public_name": e.public_name, "note": contact(e, e.note),
@@ -351,6 +354,7 @@ async def create_employee(
         weekly_hours=data.weekly_hours,
         hourly_basis=data.hourly_basis if data.hourly_basis in ("labour", "attendance") else "labour",
         track_job_hours=data.track_job_hours, track_attendance=data.track_attendance,
+        clock_job_switch=data.clock_job_switch,
         position=data.position, tax_id=data.tax_id, public_name=data.public_name,
         note=data.note, hired_at=_parse_date(data.hired_at),
     )
@@ -794,12 +798,20 @@ def _ser_location(ln) -> dict:
 
 @router.get("/locations")
 async def list_locations(
+    reachable: bool = Query(False, description="Only locations this person can reach in inventory"),
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
     from backend.models import Location
     rows = (await db.execute(select(Location).where(Location.org_id == current.org_id)
             .order_by(Location.created_at, Location.id))).scalars().all()
+    if reachable:
+        # The bulk-adjust drawer asks for this: leave out locations a limited person can't use, so the
+        # list never offers one that would only read 0 and refuse the save. An unrestricted role keeps all.
+        from backend.services import warehouses as _wh
+        r = await _wh.reach(db, current)
+        if r is not None:
+            rows = [ln for ln in rows if r.touches(ln.id)]
     return {"items": [_ser_location(ln) for ln in rows]}
 
 
@@ -947,6 +959,8 @@ async def get_company(
         "clock_wo_enabled": org.clock_wo_enabled if org.clock_wo_enabled is not None else True,
         "clock_attendance_enabled": org.clock_attendance_enabled if org.clock_attendance_enabled is not None else True,
         "clock_labour_billing": bool(getattr(org, "clock_labour_billing", False)),
+        "clock_job_switch": org.clock_job_switch or "pause",
+        "clock_max_jobs": org.clock_max_jobs or 2,
         "part_arrived_alerts": org.part_arrived_alerts,
         "require_mfa": bool(getattr(org, "require_mfa", False)),
         "max_sessions_per_login": getattr(org, "max_sessions_per_login", None),
@@ -995,6 +1009,8 @@ class CompanyIn(BaseModel):
     clock_wo_enabled: Optional[bool] = None            # build 144x: WO/job/task timer master switch
     clock_attendance_enabled: Optional[bool] = None    # build 144x: shop attendance master switch
     clock_labour_billing: Optional[bool] = None        # build 144y: bill labour from tracked time
+    clock_job_switch: Optional[Literal["pause", "several", "ask"]] = None   # br01: when someone starts another job
+    clock_max_jobs: Optional[int] = Field(None, ge=2, le=5)                 # br01: most jobs at once
     part_arrived_alerts: Optional[bool] = None          # P3-05: "Part arrived" alerts on/off
     require_mfa: Optional[bool] = None                  # build 144cd: org-wide mandatory 2FA
     max_sessions_per_login: Optional[int] = None        # devices one login may use at once (null = no limit)
@@ -1088,6 +1104,9 @@ async def update_company(
         raise problem(422, f"{payload['currency']} isn't the symbol for {org.currency_code}.",
                       "currency contradicts currency_code", field="currency")
     old_tz = org.timezone
+    for k in ("clock_job_switch", "clock_max_jobs"):
+        if payload.get(k, True) is None:
+            payload.pop(k)                       # as below
     if payload.get("part_arrived_alerts", True) is None:
         payload.pop("part_arrived_alerts")       # an empty value changes nothing (the column is NOT NULL)
     if payload.get("part_arrived_alerts") is False and org.part_arrived_alerts:
@@ -1132,6 +1151,7 @@ async def get_inventory_settings(
         "reservation_max_days": org.inv_reservation_max_days if org.inv_reservation_max_days is not None else 14,
         "product_serial_template": org.inv_product_serial_template or "",
         "asset_serial_template": org.inv_asset_serial_template or "",
+        "asset_sticker_auto": org.inv_asset_sticker_auto is not False,
         "sku_template": org.inv_sku_template or "",
         "bin_template": org.inv_bin_template or "",
         "barcode_prefix": org.inv_barcode_prefix or "20",
@@ -1149,6 +1169,7 @@ class InventorySettingsIn(BaseModel):
     reservation_max_days: Optional[int] = Field(None, ge=0, le=3650)
     product_serial_template: Optional[str] = None
     asset_serial_template: Optional[str] = None
+    asset_sticker_auto: Optional[bool] = None    # print a sticker at intake for items Tekly numbers
     sku_template: Optional[str] = None       # ii144a: empty = SKUs stay as typed
     bin_template: Optional[str] = None
     barcode_prefix: Optional[str] = None     # GS1 in-store 20–29
@@ -1169,6 +1190,15 @@ async def update_inventory_settings(
     if not org:
         raise HTTPException(404, "Company not found")
     p = data.model_dump(exclude_unset=True)
+    # H-37 — the PO spend-approval limit is the owner's control, not a stockroom setting. A role with
+    # can_manage_inventory may edit the rest, but only a manager (can_manage_settings) may change the
+    # limit. Checked on a real change, so saving the page with the limit untouched still works.
+    limit_before = float(org.po_approval_threshold or 0)
+    limit_changed = "po_approval_threshold" in p and float(p["po_approval_threshold"] or 0) != limit_before
+    if limit_changed:
+        from backend.services.auth import has_perm
+        if not await has_perm(db, current, "can_manage_settings"):
+            raise HTTPException(403, "Only a manager can change the purchase-order approval limit.")
     if "unique_identifier" in p and p["unique_identifier"] not in ("name", "sku", "barcode", "code"):
         raise HTTPException(422, "unique_identifier must be name|sku|barcode|code")
     if "po_to_job" in p and p["po_to_job"] not in ("auto", "manual"):
@@ -1190,12 +1220,19 @@ async def update_inventory_settings(
         "enable_bins": "inv_enable_bins", "unique_identifier": "inv_unique_identifier",
         "enable_reservations": "inv_enable_reservations", "reservation_max_days": "inv_reservation_max_days",
         "product_serial_template": "inv_product_serial_template", "asset_serial_template": "inv_asset_serial_template",
+        "asset_sticker_auto": "inv_asset_sticker_auto",
         "sku_template": "inv_sku_template", "bin_template": "inv_bin_template", "barcode_prefix": "inv_barcode_prefix",
         "default_product_type": "inv_default_product_type", "default_vehicle_type": "inv_default_vehicle_type",
         "po_approval_threshold": "po_approval_threshold",
     }
     for k, v in p.items():
         setattr(org, mapping[k], v)
+    if limit_changed:
+        # Owner rule — every action is logged: record the PO spend-approval limit change (H-37).
+        await audit.record(db, org_id=current.org_id, actor_id=current.id,
+                           action="settings.po_approval_limit", entity_type="organisation",
+                           entity_id=current.org_id,
+                           diff={"from": limit_before, "to": float(p["po_approval_threshold"] or 0)})
     await db.commit()
     return {"ok": True}
 

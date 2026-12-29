@@ -468,6 +468,25 @@ async def require_client(db, current, client_id: Optional[str]):
     return c
 
 
+async def require_pickable_client(db, current, client_id: Optional[str]):
+    """H-64: the client an own-contacts role may pick when *creating* an order or lead. Like
+    Orderry's "Only own clients" and our own `lead_visible`, an unmanaged contact (manager_id
+    None) is fair game and the creator becomes its manager; only a contact already managed by
+    someone else is refused — so a walk-in a technician books in is allowed, but reaching into
+    another person's customer is not."""
+    from fastapi import HTTPException
+    c = None
+    if client_id:
+        c = (await db.execute(select(Client).where(
+            Client.id == client_id, Client.org_id == current.org_id))).scalar_one_or_none()
+    if c is None:
+        raise HTTPException(404, "Contact not found")
+    scope = await scope_for(db, current)
+    if scope.own_contacts and c.manager_id not in (scope.employee_id, None):
+        raise forbid(OUT_OF_SCOPE_CLIENT)
+    return c
+
+
 async def invoice_visible(db, current, inv, *, write: bool = False) -> bool:
     """Reads, payments and sending need one billed job in scope; changing or cancelling needs all of
     them (owner call E5). An invoice with no job follows contact scope."""

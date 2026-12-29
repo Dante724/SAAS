@@ -9,7 +9,7 @@ import { buttonClass } from "../../components/Button";
 type Kind = { key: string; label: string; days: number | null };
 type Data = { kinds: Kind[]; min_days: number; max_days: number };
 
-const field = "glass-input w-28 px-3 py-2 rounded-lg text-xs tabular-nums";
+const field = "glass-input h-9 w-28 px-3 rounded-xl text-xs tabular-nums";
 
 export default function RetentionCard({ Card }: { Card: (p: { title: string; children: any }) => any }) {
   const [data, setData] = useState<Data | null>(null);

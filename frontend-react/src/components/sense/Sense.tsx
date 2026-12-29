@@ -132,7 +132,7 @@ export function DeferredWork({ orderId, onFlash, onChanged }: { orderId: string;
           <span className="font-semibold text-ink-primary truncate">{i.title}</span>
           {i.unit_price != null && <span className="tabular-nums text-ink-tertiary">{money(i.unit_price)}</span>}
           <span className="text-xs text-ink-tertiary truncate">· said "not now" on {i.from_order_number}</span>
-          <button type="button" onClick={() => add(i)} className="ml-auto flex-shrink-0 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-ink-secondary hover:border-primary/40 hover:text-primary">Add as draft</button>
+          <button type="button" onClick={() => add(i)} className="hit44 ml-auto flex-shrink-0 rounded-xl border border-slate-200 px-2.5 min-h-8 py-1 text-xs font-semibold text-ink-secondary hover:border-primary/40 hover:text-primary">Add as draft</button>
         </div>
       ))}
     </div>
@@ -267,7 +267,7 @@ function AgentControls({ s, busy, save }: { s: SenseSettings; busy: boolean; sav
                   </SettingRow>
                   <SettingRow label="Send by" htmlFor={`sense-agent-${r.k}-channel`}>
                     <TeklySelect id={`sense-agent-${r.k}-channel`} aria-label={`${r.label} channel`} value={c.channel} disabled={busy} onChange={(e) => save({ agents: { [r.k]: { channel: e.target.value } } })}
-                      className="glass-input rounded-xl px-3 py-2 text-sm">
+                      className="glass-input h-9 rounded-xl px-3 text-sm">
                       {r.k !== "win_back" && <option value="sms">Text</option>}<option value="email">Email</option></TeklySelect>
                   </SettingRow>
                 </div>
@@ -300,7 +300,7 @@ function BriefControls({ s, busy, save }: { s: SenseSettings; busy: boolean; sav
       <div className="divide-y divide-slate-200/70">
         <SettingRow label="Send at" htmlFor="sense-brief-hour">
           <TeklySelect id="sense-brief-hour" aria-label="Brief send time" value={b.hour} disabled={busy} onChange={(e) => save({ brief: { hour: Number(e.target.value) } })}
-            className="glass-input rounded-xl px-3 py-2 text-sm">{HOURS.map((h) => <option key={h} value={h}>{hourLabel(h)}</option>)}</TeklySelect>
+            className="glass-input h-9 rounded-xl px-3 text-sm">{HOURS.map((h) => <option key={h} value={h}>{hourLabel(h)}</option>)}</TeklySelect>
         </SettingRow>
         <SettingRow label="Email" help="Send the brief by email too">
           <Switch size="sm" on={b.email} label="Email" onChange={() => save({ brief: { email: !b.email } })} />
@@ -314,7 +314,7 @@ function BriefControls({ s, busy, save }: { s: SenseSettings; busy: boolean; sav
           {others.length ? (
             <div className="flex flex-wrap gap-1.5">
               {others.map((p) => (
-                <label key={p.id} className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs ${b.recipients.includes(p.id) ? "border-primary/40 bg-white text-ink-primary" : "border-slate-200 bg-white text-ink-secondary"}`}>
+                <label key={p.id} className={`hit44 flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs ${b.recipients.includes(p.id) ? "border-primary/40 bg-white text-ink-primary" : "border-slate-200 bg-white text-ink-secondary"}`}>
                   <input type="checkbox" checked={b.recipients.includes(p.id)} disabled={busy} onChange={() => toggle(p.id)} className="accent-primary" /> {p.name}
                 </label>
               ))}
@@ -506,7 +506,7 @@ export function ServiceDue({ orderId, onFlash, onChanged }: { orderId: string; o
           <span className="font-semibold text-ink-primary truncate">{i.description}</span>
           {i.unit_price != null && <span className="tabular-nums text-ink-tertiary">{money(i.unit_price)}</span>}
           <span className="text-xs text-ink-tertiary truncate">· last done {ago(i.last_done_days_ago)} ago, usually every {ago(i.every_days)}{i.due_in_days < 0 ? " — overdue" : ""}</span>
-          <button type="button" onClick={() => add(i)} className="ml-auto flex-shrink-0 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-ink-secondary hover:border-primary/40 hover:text-primary">Add as draft</button>
+          <button type="button" onClick={() => add(i)} className="hit44 ml-auto flex-shrink-0 rounded-xl border border-slate-200 px-2.5 min-h-8 py-1 text-xs font-semibold text-ink-secondary hover:border-primary/40 hover:text-primary">Add as draft</button>
         </div>
       ))}
     </div>
@@ -615,8 +615,8 @@ export function AgentDraftsCard() {
         <h3 className="text-sm font-semibold text-ink-primary flex items-center gap-1.5"><Spark /> Messages waiting for your OK</h3>
         <span className="text-xs font-semibold bg-blue-50 text-primary rounded-full px-1.5 py-0.5 leading-none">{items.length}</span>
         <div className="ml-auto flex gap-1.5">
-          <button disabled={busy} onClick={() => act("approve", items.map((d) => d.id))} className="rounded-lg bg-primary px-2.5 py-1 text-xs font-semibold text-white disabled:opacity-50">Send all</button>
-          <button disabled={busy} onClick={() => act("discard", items.map((d) => d.id))} className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-ink-secondary disabled:opacity-50">Discard all</button>
+          <button disabled={busy} onClick={() => act("approve", items.map((d) => d.id))} className="hit44 rounded-xl bg-primary px-2.5 min-h-8 py-1 text-xs font-semibold text-white disabled:opacity-50">Send all</button>
+          <button disabled={busy} onClick={() => act("discard", items.map((d) => d.id))} className="hit44 rounded-xl border border-slate-200 px-2.5 min-h-8 py-1 text-xs font-semibold text-ink-secondary disabled:opacity-50">Discard all</button>
         </div>
       </div>
       <ul className="space-y-1.5">

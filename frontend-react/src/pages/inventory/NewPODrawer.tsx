@@ -151,7 +151,7 @@ export default function NewPODrawer({ products, onClose, onCreated }:
     } catch (e: any) { setErr(e.message || "Couldn't add product"); } finally { setProdBusy(false); }
   }
 
-  const fld = "glass-input rounded-xl px-3 py-2 text-xs w-full";
+  const fld = "glass-input h-9 rounded-xl px-3 text-xs w-full";
   const lbl = "block text-xs font-semibold text-ink-tertiary mb-1";
 
   return (
@@ -162,8 +162,8 @@ export default function NewPODrawer({ products, onClose, onCreated }:
           {err && <div role="alert" className="w-full flex items-start gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
             <M n="error" c="text-sm mt-px shrink-0" /><span className="min-w-0">{err}</span>
           </div>}
-          <button onClick={() => save(false)} disabled={busy} className="h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:bg-primary-container disabled:opacity-50 flex items-center gap-1.5"><M n="check" c="text-sm" />{busy ? "Creating…" : "Create and order"}</button>
-          <button onClick={() => save(true)} disabled={busy} className="h-9 px-3.5 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50 disabled:opacity-50">Save as draft</button>
+          <button onClick={() => save(false)} disabled={busy} className="hit44 h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:bg-primary-container disabled:opacity-50 flex items-center gap-1.5"><M n="check" c="text-sm" />{busy ? "Creating…" : "Create and order"}</button>
+          <button onClick={() => save(true)} disabled={busy} className="hit44 h-9 px-3.5 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50 disabled:opacity-50">Save as draft</button>
           <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
           <span className="ml-auto text-sm font-semibold text-ink-primary tabular-nums">Total {money(total)}</span>
       </>}>
@@ -194,22 +194,22 @@ export default function NewPODrawer({ products, onClose, onCreated }:
           </div>
 
           <div className="rounded-2xl border border-slate-200/80 overflow-hidden">
-            <table className="w-full text-left text-xs">
+            <table className="stack-lines w-full text-left text-xs">
               <thead>
-                <tr className={theadRowClass}><th className="py-2.5 px-3">Product</th><th className="py-2.5 px-2 text-right w-16">Qty</th><th className="py-2.5 px-2 text-right w-24">Unit cost</th><th className="py-2.5 px-2 text-right w-24">Total</th><th className="w-8" /></tr>
+                <tr className={theadRowClass}><th className="py-2.5 px-3">Product</th><th className="py-2.5 px-2 text-right w-20">Qty</th><th className="py-2.5 px-2 text-right w-24">Unit cost</th><th className="py-2.5 px-2 text-right w-24">Total</th><th className="w-8" /></tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {rows.map((r, i) => (
                   <tr key={i}>
                     <td className="py-2 px-3">
-                      <TeklySelect value={r.part_id} onChange={(e) => pickPart(i, e.target.value)} className="glass-input rounded-xl px-2 py-1.5 text-xs w-full">
+                      <TeklySelect value={r.part_id} onChange={(e) => pickPart(i, e.target.value)} className="glass-input h-9 rounded-xl px-2 text-xs w-full">
                         <option value="">Select product…</option>
                         {pool.map((p) => <option key={p.id} value={p.id}>{p.name}{p.sku ? ` · ${p.sku}` : ""}</option>)}
                       </TeklySelect>
                     </td>
-                    <td className="py-2 px-2"><input type="number" min={1} value={r.qty} onChange={(e) => setRow(i, { qty: Math.max(1, Number(e.target.value) || 1) })} className="glass-input rounded-xl px-2 py-1.5 text-xs w-full text-right font-mono" /></td>
-                    <td className="py-2 px-2"><input type="number" min={0} value={r.cost ?? ""} placeholder="avg" title="Leave blank to use the product's average cost on receipt; type 0 for a free line" onChange={(e) => { const v = e.target.value; setRow(i, { cost: v === "" ? "" : Math.max(0, Number(v) || 0) }); }} className="glass-input rounded-xl px-2 py-1.5 text-xs w-full text-right font-mono" /></td>
-                    <td className="py-2 px-2 text-right tabular-nums text-ink-primary">{money((r.qty > 0 ? r.qty : 0) * (r.cost || 0))}</td>
+                    <td data-label="Qty" className="py-2 px-2"><input type="number" aria-label={`Quantity, line ${i + 1}`} min={1} value={r.qty} onChange={(e) => setRow(i, { qty: Math.max(1, Number(e.target.value) || 1) })} className="glass-input h-9 rounded-xl px-2 text-xs w-full text-right font-mono" /></td>
+                    <td data-label="Unit cost" className="py-2 px-2"><input type="number" aria-label={`Unit cost, line ${i + 1}`} min={0} value={r.cost ?? ""} placeholder="avg" title="Leave blank to use the product's average cost on receipt; type 0 for a free line" onChange={(e) => { const v = e.target.value; setRow(i, { cost: v === "" ? "" : Math.max(0, Number(v) || 0) }); }} className="glass-input h-9 rounded-xl px-2 text-xs w-full text-right font-mono" /></td>
+                    <td data-label="Total" className="py-2 px-2 text-right tabular-nums text-ink-primary">{money((r.qty > 0 ? r.qty : 0) * (r.cost || 0))}</td>
                     <td className="py-2 px-1 text-center">{rows.length > 1 && <button aria-label="Remove line" onClick={() => delRow(i)} className="text-ink-tertiary hover:text-rose-600"><M n="close" c="text-sm" /></button>}</td>
                   </tr>
                 ))}
@@ -240,7 +240,7 @@ export default function NewPODrawer({ products, onClose, onCreated }:
               <div className="flex gap-2 overflow-x-auto pb-1">
                 {sheet.headers.map((h, c) => (
                   <div key={h} className="shrink-0 w-32">
-                    <TeklySelect aria-label={`Field for ${h}`} value={sheet.map[c]} onChange={(e) => remapSheet(c, e.target.value as PasteField)} className="glass-input rounded-lg px-2 py-1.5 text-xs w-full">
+                    <TeklySelect aria-label={`Field for ${h}`} value={sheet.map[c]} onChange={(e) => remapSheet(c, e.target.value as PasteField)} className="glass-input h-9 rounded-xl px-2 text-xs w-full">
                       {FIELD_ORDER.map((f) => <option key={f} value={f}>{FIELD_LABELS[f]}</option>)}
                     </TeklySelect>
                     <div className="text-xs text-ink-tertiary mt-1 px-1 truncate" title={h}>{h}</div>
@@ -249,7 +249,7 @@ export default function NewPODrawer({ products, onClose, onCreated }:
               </div>
               <div className="flex items-center gap-2">
                 <button onClick={matchSheet} disabled={busy} className={buttonClass("primary", "sm")}>{busy ? "Matching…" : "Add matching lines"}</button>
-                <button onClick={() => setSheet(null)} className="px-3 py-1.5 rounded-lg border border-slate-200 text-ink-secondary text-xs font-semibold">Cancel</button>
+                <button onClick={() => setSheet(null)} className="hit44 px-3 min-h-8 py-1 rounded-xl border border-slate-200 text-ink-secondary text-xs font-semibold">Cancel</button>
               </div>
             </div>
           )}

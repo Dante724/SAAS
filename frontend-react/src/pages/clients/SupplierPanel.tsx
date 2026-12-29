@@ -5,6 +5,7 @@ import { api } from "../../api/client";
 import { Supplier, money } from "../inventory/types";
 import { loadFailed } from "../../lib/notice";
 import { buttonClass } from "../../components/Button";
+import { useMe } from "../../context/Me";
 
 /** Build 144am — the supplier facet of a Contact, reused inside the unified contact form
  * (ClientDrawer's "Supplier" tab) and by the standalone SupplierDrawer. It owns the
@@ -31,9 +32,16 @@ function parseCsv(text: string): string[][] {
 }
 
 export default function SupplierPanel({ supplierId, onSaved }: { supplierId: string; onSaved?: () => void }) {
+  const { can } = useMe();
+  // What we owe a supplier is supplier money (purchase-price OR finance). The itemised statement is
+  // the finance ledger (finance only); recording a payment needs the expenses right, same as /pay.
+  const canSupplierMoney = can("can_view_purchase_price") || can("can_view_finance");
+  const canLedger = can("can_view_finance");
+  const canPay = can("can_create_expenses");
   const [sub, setSub] = useState<"ledger" | "price">("ledger");
   const [f, setF] = useState<Supplier | null>(null);
   const [led, setLed] = useState<Ledger | null>(null);
+  const [ledErr, setLedErr] = useState(false);
   const [perf, setPerf] = useState<any>(null);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -46,7 +54,13 @@ export default function SupplierPanel({ supplierId, onSaved }: { supplierId: str
 
   function reloadBalance() {
     api.get<{ items: Supplier[] }>("/suppliers").then((r) => setF((r.items || []).find((s) => s.id === supplierId) || null)).catch(loadFailed("suppliers"));
-    api.get<Ledger>(`/suppliers/${supplierId}/ledger`).then(setLed).catch(() => setLed({ supplier_balance: null, entries: [] }));
+    // The itemised statement needs the finance right. Without it, keep the balance unknown (null) and
+    // don't fetch the ledger (it would 403). With it, a failure is a real load error, flagged for the UI.
+    if (!canLedger) { setLed({ supplier_balance: null as any, entries: [] }); return; }
+    setLedErr(false);
+    api.get<Ledger>(`/suppliers/${supplierId}/ledger`)
+      .then((l) => { setLed(l); setLedErr(false); })
+      .catch(() => { setLed({ supplier_balance: null as any, entries: [] }); setLedErr(true); });
   }
   useEffect(() => {
     reloadBalance();
@@ -76,7 +90,7 @@ export default function SupplierPanel({ supplierId, onSaved }: { supplierId: str
     } catch (e: any) { flash(e.message || "Couldn't save"); } finally { setBusy(false); }
   }
 
-  const fld = "glass-input rounded-lg px-3 py-2 text-sm w-full";
+  const fld = "glass-input h-9 rounded-xl px-3 text-sm w-full";
   const lbl = "block text-xs font-semibold  text-ink-tertiary mb-1";
 
   if (!f) return <div className="text-xs text-ink-tertiary py-4">Loading supplier…</div>;
@@ -85,7 +99,7 @@ export default function SupplierPanel({ supplierId, onSaved }: { supplierId: str
     <div className="space-y-5 relative">
       <div className="flex gap-1">
         {(["ledger", "price"] as const).map((t) => (
-          <button key={t} onClick={() => setSub(t)} className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${sub === t ? "bg-primary text-white" : "text-ink-secondary hover:bg-slate-100"}`}>
+          <button key={t} onClick={() => setSub(t)} className={`hit44 px-3 min-h-8 py-1 rounded-xl text-xs font-semibold ${sub === t ? "bg-primary text-white" : "text-ink-secondary hover:bg-slate-100"}`}>
             {t === "ledger" ? "Balance & terms" : "Price list"}</button>
         ))}
       </div>
@@ -105,11 +119,23 @@ export default function SupplierPanel({ supplierId, onSaved }: { supplierId: str
           {perf && perf.total_pos > 0 && (
             <div className="rounded-2xl border border-slate-200/80 p-4 space-y-3">
               <span className="text-xs font-semibold text-ink-tertiary flex items-center gap-1.5"><M n="insights" c="text-sm text-primary" />Performance</span>
-              <div className="grid grid-cols-4 gap-2 text-center">
-                {[["Spend", money(perf.total_spend)], ["On-time", perf.on_time_pct == null ? "—" : `${perf.on_time_pct}%`], ["Open POs", String(perf.open_pos)], ["POs", String(perf.total_pos)]].map(([l, v]) => (
-                  <div key={l} className="rounded-xl bg-slate-50/70 py-2"><div className="text-sm font-semibold text-ink-primary">{v}</div><div className="text-xs text-ink-tertiary ">{l}</div></div>
-                ))}
-              </div>
+              {(() => {
+                // Spend is a money figure the viewer may not be allowed to see; drop the whole tile
+                // when it's missing (never show ₹0), and fit the grid to the tiles that remain.
+                const tiles: [string, string][] = [
+                  ...(perf.total_spend != null ? [["Spend", money(perf.total_spend)] as [string, string]] : []),
+                  ["On-time", perf.on_time_pct == null ? "—" : `${perf.on_time_pct}%`],
+                  ["Open POs", String(perf.open_pos)],
+                  ["POs", String(perf.total_pos)],
+                ];
+                return (
+                  <div className={`grid ${tiles.length === 4 ? "grid-cols-4" : "grid-cols-3"} gap-2 text-center`}>
+                    {tiles.map(([l, v]) => (
+                      <div key={l} className="rounded-xl bg-slate-50/70 py-2"><div className="text-sm font-semibold text-ink-primary">{v}</div><div className="text-xs text-ink-tertiary ">{l}</div></div>
+                    ))}
+                  </div>
+                );
+              })()}
               {perf.price_trend?.length > 0 && (
                 <div className="space-y-1">
                   <div className="text-xs font-semibold text-ink-tertiary">Price trend</div>
@@ -125,25 +151,28 @@ export default function SupplierPanel({ supplierId, onSaved }: { supplierId: str
             </div>
           )}
 
+          {canSupplierMoney && (
           <div className="rounded-2xl bg-slate-50/70 border border-slate-200/80 p-4">
             <div className="flex items-baseline justify-between mb-3">
               <span className="text-xs font-semibold text-ink-tertiary ">Statement: what we owe</span>
               <div className="flex items-center gap-2">
-                <span className="text-lg font-semibold text-ink-primary">{(led?.supplier_balance ?? f.balance) == null ? "—" : money((led?.supplier_balance ?? f.balance) as number)}</span>
-                <button onClick={() => setPaying((v) => !v)} className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold text-primary border border-primary/30 hover:bg-primary/10"><M n="payments" c="text-sm" />Record payment</button>
+                <span className="text-lg font-semibold text-ink-primary">{(() => { const b = led?.supplier_balance ?? f.balance; return b == null ? "—" : money(b); })()}</span>
+                {canPay && <button onClick={() => setPaying((v) => !v)} className="hit44 flex items-center gap-1 px-2.5 min-h-8 py-1 rounded-xl text-xs font-semibold text-primary border border-primary/30 hover:bg-primary/10"><M n="payments" c="text-sm" />Record payment</button>}
               </div>
             </div>
             {paying && (
               <div className="flex items-end gap-2 mb-3 rounded-xl border border-slate-200/80 bg-white/70 p-2.5">
-                <div><label className={lbl}>Amount</label><input type="number" min={0} value={payAmt || ""} onChange={(e) => setPayAmt(Math.max(0, Number(e.target.value)))} className="glass-input rounded-lg px-2 py-1 text-xs w-24 text-right font-mono" /></div>
+                <div><label className={lbl}>Amount</label><input type="number" min={0} value={payAmt || ""} onChange={(e) => setPayAmt(Math.max(0, Number(e.target.value)))} className="glass-input h-9 rounded-xl px-2 text-xs w-24 text-right font-mono" /></div>
                 <div className="flex-1"><label className={lbl}>From account</label>
-                  <TeklySelect value={payAcct} onChange={(e) => setPayAcct(e.target.value)} className="glass-input rounded-lg px-2 py-1 text-xs w-full">
+                  <TeklySelect value={payAcct} onChange={(e) => setPayAcct(e.target.value)} className="glass-input h-9 rounded-xl px-2 text-xs w-full">
                     {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
                   </TeklySelect></div>
                 <button onClick={paySupplier} disabled={busy} className={buttonClass("primary", "sm")}>{busy ? "…" : "Pay"}</button>
               </div>
             )}
-            {!led ? <div className="text-xs text-ink-tertiary py-4">Loading…</div>
+            {!canLedger ? null
+              : !led ? <div className="text-xs text-ink-tertiary py-4">Loading…</div>
+              : ledErr ? <div className="text-xs text-ink-tertiary py-4">Couldn't load the statement. Try again.</div>
               : led.entries.length === 0 ? <div className="text-xs text-ink-tertiary py-4">Nothing here yet. Bills and returns from this supplier show up here.</div>
                 : <div className="divide-y divide-slate-100">
                   {led.entries.map((e) => (
@@ -155,6 +184,7 @@ export default function SupplierPanel({ supplierId, onSaved }: { supplierId: str
                   ))}
                 </div>}
           </div>
+          )}
         </>
       )}
 
@@ -216,7 +246,7 @@ function PriceListTab({ supplierId, onDone }: { supplierId: string; onDone: (m: 
         <label className={lbl}>Price list (CSV)</label>
         <textarea value={raw} onChange={(e) => setRaw(e.target.value)} rows={5} placeholder="sku,name,cost&#10;OF-77,Oil filter,4.20" className="glass-input rounded-lg px-3 py-2 text-xs w-full font-mono" />
       </div>
-      <button onClick={analyze} disabled={!raw.trim()} className="px-3 py-2 rounded-lg bg-slate-100 text-ink-primary text-xs font-semibold hover:bg-slate-200 disabled:opacity-50">Read columns</button>
+      <button onClick={analyze} disabled={!raw.trim()} className="hit44 px-3 min-h-9 py-1 rounded-xl bg-slate-100 text-ink-primary text-xs font-semibold hover:bg-slate-200 disabled:opacity-50">Read columns</button>
 
       {rows && (
         <>
@@ -226,7 +256,7 @@ function PriceListTab({ supplierId, onDone }: { supplierId: string; onDone: (m: 
               <div key={i} className="flex items-center gap-2 text-xs">
                 <span className="tabular-nums text-ink-secondary flex-1 truncate">{h || `col ${i + 1}`}</span>
                 <span className="text-ink-tertiary">→</span>
-                <TeklySelect value={map[i] || ""} onChange={(e) => setMap({ ...map, [i]: e.target.value as Field })} className="glass-input rounded-lg px-2 py-1 text-xs">
+                <TeklySelect value={map[i] || ""} onChange={(e) => setMap({ ...map, [i]: e.target.value as Field })} className="glass-input h-9 rounded-xl px-2 text-xs">
                   {opts.map((o) => <option key={o} value={o}>{o === "" ? "— ignore —" : o}</option>)}
                 </TeklySelect>
               </div>
@@ -240,8 +270,8 @@ function PriceListTab({ supplierId, onDone }: { supplierId: string; onDone: (m: 
             <label className="flex items-center gap-1 cursor-pointer ml-auto"><input type="checkbox" checked={createMissing} onChange={(e) => setCreateMissing(e.target.checked)} />Create missing products</label>
           </div>
           <div className="flex gap-2">
-            <button onClick={() => run(true)} disabled={busy} className="px-3 py-2 rounded-lg bg-slate-100 text-ink-primary text-xs font-semibold hover:bg-slate-200 disabled:opacity-50">{busy ? "…" : "Preview"}</button>
-            <button onClick={() => run(false)} disabled={busy || !res} className="px-3 py-2 rounded-lg bg-primary text-white text-xs font-semibold hover:bg-primary-container disabled:opacity-50">Apply import</button>
+            <button onClick={() => run(true)} disabled={busy} className="hit44 px-3 min-h-9 py-1 rounded-xl bg-slate-100 text-ink-primary text-xs font-semibold hover:bg-slate-200 disabled:opacity-50">{busy ? "…" : "Preview"}</button>
+            <button onClick={() => run(false)} disabled={busy || !res} className="hit44 px-3 min-h-9 py-1 rounded-xl bg-primary text-white text-xs font-semibold hover:bg-primary-container disabled:opacity-50">Apply import</button>
           </div>
           {res && (
             <div className="rounded-xl bg-slate-50/70 border border-slate-200/80 p-3 text-xs space-y-1">

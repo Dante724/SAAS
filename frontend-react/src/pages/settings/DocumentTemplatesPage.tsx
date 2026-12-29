@@ -110,7 +110,7 @@ export default function DocumentTemplatesPage({ templates, onOpen, onChanged, on
       <div>
         <h2 className="text-base font-semibold text-ink-primary">Documents you print</h2>
         <p className="text-xs text-ink-tertiary">Receipts, estimates, invoices and labels. Each preview is filled with your latest job so you see exactly what customers get.</p>
-        <button aria-label="New template" onClick={() => onOpen(null)} className="mt-3 inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:opacity-90"><M n="add" c="text-sm" />Template</button>
+        <button aria-label="New template" onClick={() => onOpen(null)} className="hit44 mt-3 inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:opacity-90"><M n="add" c="text-sm" />Template</button>
       </div>
 
       <PrintSetupCard />
@@ -147,7 +147,7 @@ export default function DocumentTemplatesPage({ templates, onOpen, onChanged, on
           </div>
           <div className="flex flex-wrap gap-2">
             {blocks.map((b) => (
-              <button key={b.id} onClick={() => onOpen(b)} className="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs text-ink-primary hover:border-slate-300"><M n="dashboard" c="text-sm text-ink-tertiary" />{b.name}</button>
+              <button key={b.id} onClick={() => onOpen(b)} className="hit44 inline-flex items-center gap-2 px-3 min-h-9 py-1 rounded-xl border border-slate-200 bg-white text-xs text-ink-primary hover:border-slate-300"><M n="dashboard" c="text-sm text-ink-tertiary" />{b.name}</button>
             ))}
           </div>
         </section>

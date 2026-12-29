@@ -87,7 +87,7 @@ export function TeamPage({ team, roles, invites, rules, catalog, payLabel, onEdi
         <div className="inline-flex flex-wrap max-w-full rounded-xl bg-slate-100 p-1">
           {tabs.map(([id, label, n]) => (
             <button key={id} onClick={() => setTab(id)} aria-pressed={tab === id}
-              className={`px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${tab === id ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>
+              className={`hit44 px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${tab === id ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>
               {label}{n != null && <span className="hidden sm:inline ml-1.5 text-ink-tertiary font-normal">{n}</span>}
             </button>
           ))}
@@ -108,10 +108,10 @@ export function TeamPage({ team, roles, invites, rules, catalog, payLabel, onEdi
             <div className="relative flex-1">
               <M n="search" c="absolute left-3 top-2.5 text-base text-ink-tertiary pointer-events-none" />
               <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by name, email, role…" aria-label="Search people"
-                className="w-full bg-slate-50 border border-transparent focus:border-slate-200 focus:bg-white rounded-xl pl-9 pr-3 py-2 text-sm outline-none" />
+                className="w-full bg-slate-50 border border-transparent focus:border-slate-200 focus:bg-white rounded-xl pl-9 pr-3 h-9 text-sm outline-none" />
             </div>
             {blocked > 0 && (
-              <button onClick={() => setShowBlocked((v) => !v)} aria-pressed={showBlocked} className={`px-3 py-2 rounded-xl text-xs font-semibold ${showBlocked ? "bg-slate-100 text-ink-primary" : "text-ink-tertiary hover:text-ink-secondary"}`}>{showBlocked ? "Hide" : "Show"} blocked ({blocked})</button>
+              <button onClick={() => setShowBlocked((v) => !v)} aria-pressed={showBlocked} className={`hit44 px-3 py-2 rounded-xl text-xs font-semibold ${showBlocked ? "bg-slate-100 text-ink-primary" : "text-ink-tertiary hover:text-ink-secondary"}`}>{showBlocked ? "Hide" : "Show"} blocked ({blocked})</button>
             )}
           </div>
 
@@ -267,7 +267,7 @@ export function TaskCommissionCard({ onFlash }: { onFlash: (m: string) => void }
       </div>
       <span className="sm:w-64 flex-shrink-0">
         <TeklySelect value={mode || "split"} onChange={(e) => save(e.target.value)} disabled={off} aria-label="When a task has several people" aria-describedby={reason ? "task-commission-why" : undefined}
-          className="glass-input w-full h-9 py-2 px-3 text-xs rounded-xl">
+          className="glass-input h-9 w-full px-3 text-xs rounded-xl">
           {(allowed || TASK_COMMISSION_MODES.map(([v]) => v)).map((v) => <option key={v} value={v}>{TASK_COMMISSION_MODES.find(([k]) => k === v)?.[1] || v.replace(/_/g, " ")}</option>)}
         </TeklySelect>
       </span>
@@ -281,7 +281,7 @@ export function Choice({ value, set, options, disabled }: { value: string; set: 
     <div className="inline-flex flex-wrap max-w-full gap-0.5 rounded-xl bg-slate-100 p-1">
       {options.map(([v, l]) => (
         <button key={v} type="button" onClick={() => set(v)} aria-pressed={value === v} disabled={disabled}
-          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors disabled:opacity-60 ${value === v ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>{l}</button>
+          className={`hit44 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors disabled:opacity-60 ${value === v ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>{l}</button>
       ))}
     </div>
   );
@@ -515,7 +515,7 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, follows = 
           <div className="mt-4 inline-flex rounded-xl bg-slate-100 p-1">
             {([["can", "What they can do"], ["sees", "What they see"], ["home", "Their home screen"]] as [typeof tab, string][]).map(([id, l]) => (
               <button key={id} onClick={() => setTab(id)} aria-pressed={tab === id}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${tab === id ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>{l}</button>
+                className={`hit44 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${tab === id ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>{l}</button>
             ))}
           </div>
         </div>
@@ -551,7 +551,7 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, follows = 
               <div className="relative flex-1">
                 <M n="search" c="absolute left-3 top-2.5 text-base text-ink-tertiary pointer-events-none" />
                 <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a permission…" aria-label="Find a permission"
-                  className="w-full bg-slate-50 border border-transparent focus:border-slate-200 focus:bg-white rounded-xl pl-9 pr-3 py-2 text-sm outline-none" />
+                  className="w-full bg-slate-50 border border-transparent focus:border-slate-200 focus:bg-white rounded-xl pl-9 pr-3 h-9 text-sm outline-none" />
               </div>
               <button type="button" onClick={() => grantAll(all, true)} className="px-3 py-2 rounded-xl text-xs font-semibold text-ink-secondary hover:bg-slate-100 whitespace-nowrap">Allow all</button>
               <button type="button" onClick={() => grantAll(all, false)} className="px-3 py-2 rounded-xl text-xs font-semibold text-ink-secondary hover:bg-slate-100 whitespace-nowrap">Allow none</button>
@@ -590,7 +590,7 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, follows = 
                               <div className="flex items-center gap-1.5">
                                 <input type="number" min={0} max={100} step={1} inputMode="decimal" value={maxPct} onChange={(e) => setMaxPct(e.target.value)}
                                   placeholder="Shop default" aria-label={limits.max_discount_pct.label} disabled={levelOf(k) === "no"}
-                                  className="w-28 bg-white border border-slate-200 rounded-xl px-3 py-2 text-sm outline-none focus:border-primary tabular-nums disabled:opacity-60 disabled:bg-slate-50" />
+                                  className="w-28 bg-white border border-slate-200 rounded-xl px-3 h-9 text-sm outline-none focus:border-primary tabular-nums disabled:opacity-60 disabled:bg-slate-50" />
                                 <span className="text-xs text-ink-secondary">%</span>
                               </div>
                             </div>
@@ -648,7 +648,7 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, follows = 
               <Row title="Pay history" hint="How far back they can see payroll. Leave empty for all of it.">
                 <div className="flex items-center gap-2">
                   <input type="number" min={0} value={payrollDays} onChange={(e) => setPayrollDays(e.target.value)} placeholder="All" aria-label="Days of pay history"
-                    className="w-24 bg-white border border-slate-200 rounded-xl px-3 py-2 text-sm outline-none focus:border-primary" />
+                    className="w-24 bg-white border border-slate-200 rounded-xl px-3 h-9 text-sm outline-none focus:border-primary" />
                   <span className="text-xs text-ink-secondary">days</span>
                 </div>
               </Row>
@@ -657,7 +657,7 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, follows = 
                   <div className="flex flex-wrap gap-1.5">
                     {statuses.map((s) => { const on = hiddenStatuses.includes(s.key); return (
                       <button key={s.key} type="button" onClick={() => setHiddenStatuses((h) => (on ? h.filter((k) => k !== s.key) : [...h, s.key]))} aria-pressed={on}
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs border ${on ? "bg-rose-50 border-rose-200 text-rose-700" : "border-slate-200 text-ink-secondary hover:border-slate-300"}`}>
+                        className={`hit44 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs border ${on ? "bg-rose-50 border-rose-200 text-rose-700" : "border-slate-200 text-ink-secondary hover:border-slate-300"}`}>
                         {on ? <M n="visibility_off" c="text-xs" /> : <span className="w-2 h-2 rounded-full" style={{ background: s.color }} />}{s.name}
                       </button>
                     ); })}
@@ -732,7 +732,7 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, follows = 
             <div>
               <Row title="Opens on" hint="Where someone with this role lands when they open the app.">
                 <TeklySelect value={homeRoute} onChange={(e) => setHomeRoute(e.target.value)} aria-label="Landing page"
-                  className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-sm outline-none focus:border-primary">
+                  className="w-full bg-white border border-slate-200 rounded-xl px-3 h-9 text-sm outline-none focus:border-primary">
                   {LANDING_PAGES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
                 </TeklySelect>
               </Row>
@@ -740,7 +740,7 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, follows = 
                 <div className="flex flex-wrap gap-1.5">
                   {FEED_SIGNALS.map(([key, label]) => { const on = feedSources.includes(key); return (
                     <button key={key} type="button" onClick={() => setFeedSources((s) => (on ? s.filter((k) => k !== key) : [...s, key]))} aria-pressed={on}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs border ${on ? "bg-white border-primary/40 text-ink-primary shadow-sm" : "border-slate-200 text-ink-secondary hover:border-slate-300"}`}>
+                      className={`hit44 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs border ${on ? "bg-white border-primary/40 text-ink-primary shadow-sm" : "border-slate-200 text-ink-secondary hover:border-slate-300"}`}>
                       {on && <M n="check" c="text-xs text-primary" />}{label}
                     </button>
                   ); })}
@@ -786,7 +786,7 @@ export function DeviceLimitCard({ onFlash }: { onFlash: (m: string) => void }) {
             they pick a device to sign out before they can sign in somewhere new. The phone app counts as a device.</p>
         </div>
         <TeklySelect id="device-limit" value={value ?? ""} disabled={value === null || busy} onChange={(e) => save(e.target.value)}
-          className="glass-input rounded-xl px-3 py-2 text-sm font-semibold text-ink-primary">
+          className="glass-input h-9 rounded-xl px-3 text-sm font-semibold text-ink-primary">
           {LIMITS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
         </TeklySelect>
       </div>

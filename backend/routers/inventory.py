@@ -307,6 +307,15 @@ async def adjust_stock(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_manage_inventory")),
 ):
+    return await _do_adjust(part_id, data, db, current)
+
+
+async def _do_adjust(part_id: str, data: StockAdjust, db: AsyncSession, current: Employee,
+                     *, commit: bool = True):
+    """Core of one stock adjustment, shared by the /adjust route and bulk-adjust. With commit=False
+    the caller owns the transaction: bulk-adjust applies every row and commits once, so a refused
+    row rolls the whole batch back instead of leaving earlier rows saved (and a re-press can't
+    double-count)."""
     _guard_qty(data.qty)
     # Receive and write-off are a positive count of units moving in the named direction (a negative
     # "receive" used to take stock out, and a negative write-off put it back in). A correction
@@ -363,7 +372,8 @@ async def adjust_stock(
             movement_type=data.movement_type, warehouse_id=_w.id if _w else None,
             cost_known=data.unit_cost is not None, serials=serials or None, bin_id=into, loose=loose)
         warnings = serial_intake.take_warnings(db)
-        await db.commit()
+        if commit:
+            await db.commit()
         return {"ok": True, "qty_available": (await stock_rows.totals(db, part_id, data.location_id))[0],
                 "warnings": warnings}
     if data.movement_type == "writeoff" or (data.movement_type in ("receive", "adjust") and data.qty < 0):
@@ -380,14 +390,15 @@ async def adjust_stock(
             out = await stock_writeoff.write_off_units(
                 db, part=part, location_id=data.location_id, serials=data.serials, created_by_id=current.id,
                 movement_type=data.movement_type, ref_type=data.movement_type,
-                warehouse_id=_w.id if _w else None, label=data.note)
+                warehouse_id=_w.id if _w else None, label=data.note, respect_reservations=True)
         else:
             out = await stock_writeoff.write_off(
                 db, part=part, location_id=data.location_id, qty=abs(data.qty), created_by_id=current.id,
                 movement_type=data.movement_type, ref_type=data.movement_type,
                 warehouse_id=_w.id if _w else None,
-                picks=bin_picks.merged(data.bins, data.bin_id, abs(data.qty)))
-        await db.commit()
+                picks=bin_picks.merged(data.bins, data.bin_id, abs(data.qty)), respect_reservations=True)
+        if commit:
+            await db.commit()
         return {"ok": True, "qty_available": out["qty_available"]}
 
     movement = StockMovement(
@@ -397,7 +408,8 @@ async def adjust_stock(
         warehouse_id=_w.id if _w else None,
     )
     db.add(movement)
-    await db.commit()
+    if commit:
+        await db.commit()
     return {"ok": True, "qty_available": (await stock_rows.totals(db, part_id, data.location_id))[0]}
 
 
@@ -439,6 +451,8 @@ async def scan_adjust(
             serials, qty = [unit.serial_number], 1.0
     if not part:
         raise HTTPException(404, "No part matches that code")
+    if not part.active and (data.movement_type == "receive" or qty > 0 and data.movement_type == "adjust"):
+        raise HTTPException(409, f"{part.name} is archived. Restore it before adding stock.")
     out = await adjust_stock(part.id, StockAdjust(
         location_id=data.location_id, qty=qty, unit_cost=data.unit_cost,
         movement_type=data.movement_type, note=data.note, serials=serials), db, current)
@@ -1048,7 +1062,8 @@ async def extract_posting(
 class BulkAdjustRow(BaseModel):
     part_id: str
     set_qty: Optional[Qty] = None      # set absolute on-hand at the location
-    delta: Optional[float] = None        # or add/subtract this much
+    delta: Optional[Qty] = None        # or add/subtract this much (bounded like set_qty: a barcode
+                                       # typed as an amount is refused with a hint, not a 500)
     note: Optional[str] = None
 
 
@@ -1060,41 +1075,143 @@ class BulkAdjustIn(BaseModel):
 @router.post("/parts/bulk-adjust")
 async def bulk_adjust(
     data: BulkAdjustIn,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_manage_inventory")),
 ):
     """ShopMonkey-style bulk quantity adjustment across selected parts. Each row either
-    sets an absolute on-hand (`set_qty`) or applies a `delta`; one `adjust` movement each."""
+    sets an absolute on-hand (`set_qty`) or applies a `delta`; one `adjust` movement per product."""
     if not data.location_id:
         raise HTTPException(422, "Warehouse is required")
     if not data.rows:
         raise HTTPException(422, "No rows to adjust")
-    adjusted = 0
-    for r in data.rows:
-        if r.set_qty is None and r.delta is None:
-            raise HTTPException(422, "Each row needs set_qty or delta")
-        part = (await db.execute(select(Part).where(
-            Part.id == r.part_id, Part.org_id == current.org_id))).scalar_one_or_none()
-        if not part:
-            raise HTTPException(404, f"Part {r.part_id} not found")
-        if r.delta is not None:
-            delta = float(r.delta)
-        else:
-            cur = (await db.execute(select(func.coalesce(func.sum(StockLevel.qty_available), 0))
-                                    .where(StockLevel.part_id == r.part_id,
-                                           StockLevel.location_id == data.location_id))).scalar() or 0
-            delta = float(r.set_qty) - float(cur)
-        if delta == 0:
-            continue
-        # A count down is a write-off of the difference (never below zero, logged negative); a
-        # count up is an adjustment in. The single adjust endpoint only takes positive quantities.
-        await adjust_stock(r.part_id, StockAdjust(
-            location_id=data.location_id, qty=abs(delta),
-            movement_type="adjust" if delta > 0 else "writeoff",
-            note=r.note or "Bulk adjust"), db, current)
-        adjusted += 1
-    await db.commit()
-    return {"ok": True, "adjusted": adjusted}
+    from backend.services import warehouses as _wh
+    from backend.services.idempotency import run_once
+
+    async def _apply():
+        # Lock the products, then their stock rows, both ordered by (part_id, id), BEFORE reading any
+        # quantity. Two bulk adjusts (or a bulk adjust beside a till sale, write-off, return or transfer)
+        # that touch the same products in a different row order would otherwise take the row locks in
+        # opposite orders and deadlock (Postgres aborts one with a 500); and two people setting the same
+        # products to an absolute on-hand would each read the old count and overwrite instead of
+        # serialising. Locking up front in a fixed order removes both. Only the rows this person can
+        # reach are locked, read and set, so the count shown, the count locked and the count saved agree.
+        part_ids = sorted({r.part_id for r in data.rows if r.part_id})
+        await stock_posting.lock_parts(db, part_ids)
+        reach = await _wh.reach(db, current)
+        rc = _wh.reach_clause(reach)
+        if part_ids:
+            lock_q = select(StockLevel.id).where(
+                StockLevel.part_id.in_(part_ids),
+                StockLevel.location_id == data.location_id)
+            if rc is not None:
+                lock_q = lock_q.where(rc)
+            await db.execute(lock_q.order_by(StockLevel.part_id, StockLevel.id).with_for_update())
+
+        # Read the on-hand at this location AFTER locking, and keep a running count per product so a
+        # "Set to" resolves against what it will actually be, not a stale read: the same product listed
+        # twice (set 9, then set 9) ends at 9, not 13, and a set-then-delta on one product composes.
+        parts: dict[str, Part] = {}
+        running: dict[str, float] = {}
+        start: dict[str, float] = {}
+        for pid in part_ids:
+            part = (await db.execute(select(Part).where(
+                Part.id == pid, Part.org_id == current.org_id))).scalar_one_or_none()
+            if not part:
+                raise HTTPException(404, f"Part {pid} not found")
+            parts[pid] = part
+            sum_q = select(func.coalesce(func.sum(StockLevel.qty_available), 0)).where(
+                StockLevel.part_id == pid, StockLevel.location_id == data.location_id)
+            if rc is not None:
+                sum_q = sum_q.where(rc)
+            cur = float((await db.execute(sum_q)).scalar() or 0)
+            running[pid] = start[pid] = cur
+
+        # Resolve every row against the running count, in the order sent, collecting a per-product note.
+        notes: dict[str, Optional[str]] = {}
+        for r in data.rows:
+            if r.set_qty is None and r.delta is None:
+                raise HTTPException(422, "Each row needs set_qty or delta")
+            if r.delta is not None:
+                running[r.part_id] = running[r.part_id] + float(r.delta)
+            else:
+                running[r.part_id] = float(r.set_qty)
+            if r.note:
+                notes[r.part_id] = r.note
+
+        # All or nothing. Net each product to one change, collect anything that can't be saved, and
+        # refuse the whole batch before a single write — so a refused row never leaves earlier rows
+        # saved, and a re-press can't double-count (that path is also guarded by the Idempotency-Key).
+        plan: list[tuple] = []           # (part, net_delta, note) per changed product
+        need_cost: list[str] = []        # products counted up with no cost to fall back on
+        for pid in part_ids:             # id order = lock order, so the writes keep it too
+            # Round the net to 4 places so tiny float residue (0.1 + 0.2 − 0.3) nets to exactly nothing
+            # instead of a 1e-17 "change" that the scale step then rejects with a 500.
+            delta = round(running[pid] - start[pid], 4)
+            if delta == 0:
+                continue
+            part = parts[pid]
+            # A net past the single-movement limit (several huge rows summed, or a barcode typed as a
+            # quantity) is refused clearly here, before it reaches the quantity field and 500s.
+            if abs(delta) > MAX_STOCK_QTY:
+                raise HTTPException(422, f"“{part.name}”: a change of {delta:,g} is out of range "
+                                         f"(max {MAX_STOCK_QTY:,}). Check the amounts — a barcode or "
+                                         "serial number typed as a quantity does this.")
+            # A count up books stock in and must have a cost; a never-priced product can't be priced
+            # here (no cost box), so refuse the batch and name it rather than booking it in at 0 (B6).
+            if delta > 0 and not (part.avg_cost or part.cost_price):
+                need_cost.append(part.name)
+            plan.append((part, delta, notes.get(pid)))
+        if need_cost:
+            names = ", ".join(f"“{n}”" for n in need_cost)
+            raise HTTPException(422, "These products have no cost yet, so a bulk count-up can't price them: "
+                                     f"{names}. Receive or adjust each one on its own, where you can enter a "
+                                     "unit cost, then run the bulk adjust again.")
+        # Apply in ONE transaction (commit=False per product, one commit at the end). Any failure here
+        # raises and the session rolls back, so nothing is saved — never a partial batch.
+        for part, delta, note in plan:
+            # A count down is a write-off of the difference (never below zero, logged negative); a
+            # count up is an adjustment in. The single adjust path only takes positive quantities.
+            await _do_adjust(part.id, StockAdjust(
+                location_id=data.location_id, qty=abs(delta),
+                movement_type="adjust" if delta > 0 else "writeoff",
+                note=note or "Bulk adjust"), db, current, commit=False)
+        await db.commit()
+        return {"ok": True, "adjusted": len(plan)}
+
+    # Idempotency-Key (when the client sends one): a lost reply that the person retries replays the
+    # first answer instead of applying the batch twice. Without the header this just runs _apply once.
+    return await run_once(db, current.org_id, request, "inventory.bulk_adjust", data.model_dump(), _apply)
+
+
+@router.get("/stock-at")
+async def stock_at_location(
+    location_id: str,
+    part_ids: str = Query(""),
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_manage_inventory")),
+):
+    """On-hand AT one location for the given products (comma-separated ids). The bulk-adjust screen
+    reads this so it shows and sets the quantity at the chosen location — not the all-locations total,
+    which made "Set to" send an unchanged product's grand total to one location and invent stock."""
+    ids = [p for p in (part_ids or "").split(",") if p]
+    if not location_id or not ids:
+        return {"levels": {}}
+    from backend.services import warehouses as _wh
+    r = await _wh.reach(db, current)
+    # A location this person can't use at all is a 403, not a silent empty list — the drawer leaves
+    # such locations out, so a direct ask for one is a mistake it should hear about.
+    if r is not None and not r.touches(location_id):
+        raise HTTPException(403, "You can't use this location.")
+    rc = _wh.reach_clause(r)                                # only the rows this person can reach, so
+    q = (select(StockLevel.part_id, func.coalesce(func.sum(StockLevel.qty_available), 0))   # the count
+         .where(StockLevel.org_id == current.org_id,        # shown here matches the product stock view
+                StockLevel.part_id.in_(ids),                # and what a "Set to" will actually change.
+                StockLevel.location_id == location_id))
+    if rc is not None:
+        q = q.where(rc)
+    rows = (await db.execute(q.group_by(StockLevel.part_id))).all()
+    return {"levels": {pid: float(q) for pid, q in rows}}
 
 
 @router.get("/to-order")
@@ -1331,6 +1448,7 @@ async def part_stock(
 from datetime import datetime, timedelta
 
 from backend.models import (
+    ApprovalRequest,
     Organisation,
     POLine,
     PurchaseOrder,
@@ -1660,7 +1778,7 @@ async def list_pos(
 async def create_po(
     data: POIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_manage_inventory")),
+    current: Employee = Depends(require_perm("can_create_purchase_orders")),  # H-06: not just "manage inventory"
 ):
     # Build 144aa (QA hardening): only accept line items for this org's own parts,
     # so a crafted request can't attach another tenant's part_id to a PO.
@@ -1774,6 +1892,20 @@ async def get_po(
         Part.serialized == True))).scalars().all()) if lines else set()  # noqa: E712
     for ln in out["lines"]:
         ln["serialized"] = ln["part_id"] in serialized
+    # H-37 — approval state for the drawer: the limit, whether this PO is over it and still to be
+    # placed, whether it's parked for approval, and whether the viewer may approve/reject.
+    thr = await _po_limit(db, current.org_id)
+    over = bool(thr) and float(po.total or 0) > thr
+    pending = await _po_pending_request(db, current.org_id, po.id) if over else None
+    from backend.services.auth import has_perm
+    out["approval"] = {
+        "limit": thr,
+        "over": over,
+        "needs": over and (po.status or "").lower() == "draft",
+        "pending": bool(pending),
+        "requested_by": pending.requested_by_id if pending else None,
+        "can_approve": await has_perm(db, current, "can_approve_purchase_orders"),
+    }
     return out
 
 
@@ -2113,6 +2245,55 @@ class SendPOIn(BaseModel):
     channel: str = "email"          # email|sms|whatsapp
 
 
+# ── H-37: PO spend-approval limit (Build 144ah; owner 29 Dec 2026 — optional, OFF by default) ──
+# The limit is the owner's control: blank / 0 = no gate at all (the small-shop default, so no
+# approval wording appears anywhere). When set, a PO whose total is at/over it can only be PLACED
+# (sent to the supplier or marked ordered) by someone holding "Approve purchase orders"
+# (can_approve_purchase_orders). A role without that right is never dead-ended: the over-limit PO
+# is parked as a pending approval request a manager can approve (place it) or reject (send back).
+# Receiving can't slip past either — a draft PO can't be received at all, and reaching "ordered"
+# always runs this gate.
+
+async def _po_limit(db, org_id) -> float:
+    org = (await db.execute(select(Organisation.po_approval_threshold).where(
+        Organisation.id == org_id))).scalar_one_or_none()
+    return float(org or 0)
+
+
+async def _po_pending_request(db, org_id, po_id):
+    return (await db.execute(select(ApprovalRequest).where(
+        ApprovalRequest.org_id == org_id, ApprovalRequest.ref_type == "purchase_order",
+        ApprovalRequest.ref_id == po_id, ApprovalRequest.status == "pending"))).scalars().first()
+
+
+async def _guard_po_placement(db, current, po: PurchaseOrder) -> None:
+    """Called before a PO is placed (send / mark ordered). If it is over the limit and the caller
+    lacks the approval right, park it as a pending approval request and refuse — with a plain
+    message, not a dead-end. The owner and anyone with can_approve_purchase_orders pass straight
+    through (a roleless invitee is not a manager — launch B10)."""
+    thr = await _po_limit(db, current.org_id)
+    if not thr or float(po.total or 0) <= thr:
+        return
+    from backend.services.auth import has_perm
+    if await has_perm(db, current, "can_approve_purchase_orders"):
+        return
+    if not await _po_pending_request(db, current.org_id, po.id):
+        db.add(ApprovalRequest(org_id=current.org_id, kind="po", amount=po.total,
+                               ref_type="purchase_order", ref_id=po.id, requested_by_id=current.id,
+                               reason=f"Purchase order {po.po_number} is over the {group_amount(thr)} "
+                                      "approval limit"))
+        await db.commit()
+    # The PO total and the limit are cost figures — keep both out of the refusal for a role that
+    # can't see purchase prices (parity H-06 redaction); it still learns the PO is parked for approval.
+    from backend.services.redact import can_see_costs
+    tail = ("it's been sent for approval. A manager with the \u201cApprove purchase orders\u201d "
+            "permission can approve it.")
+    if await can_see_costs(db, current):
+        raise HTTPException(403, f"Purchase order {po.po_number} ({group_amount(po.total)}) is over the "
+                                 f"{group_amount(thr)} approval limit — {tail}")
+    raise HTTPException(403, f"Purchase order {po.po_number} is over the approval limit — {tail}")
+
+
 @router.post("/po/{po_id}/send")
 async def send_po(
     po_id: str,
@@ -2129,19 +2310,21 @@ async def send_po(
           .where(PurchaseOrder.id == po_id, Supplier.org_id == current.org_id))).scalar_one_or_none()
     if not po:
         raise HTTPException(404, "Purchase order not found")
-    # Build 144ah — spend-approval gate: a PO over the org threshold can only be sent by a
-    # manager (a role NOT denied can_manage_settings). Deny-wins, consistent with the rest of RBAC.
-    org = (await db.execute(select(Organisation).where(Organisation.id == current.org_id))).scalar_one_or_none()
-    thr = (org.po_approval_threshold if org else None) or 0
-    if thr and float(po.total or 0) > thr:
-        from backend.services.auth import has_perm   # a roleless invitee is not a manager (launch B10)
-        if not await has_perm(db, current, "can_manage_settings"):
-            raise HTTPException(403, f"PO total {group_amount(po.total)} is over the approval limit "
-                                     f"of {group_amount(thr)} — a manager must send it.")
+    # H-37 — sending a PO to the supplier places it, so it runs the spend-approval gate.
+    await _guard_po_placement(db, current, po)
     sup = (await db.execute(select(Supplier).where(Supplier.id == po.supplier_id))).scalar_one_or_none()
+    # H-16 — don't claim a PO was sent when there is nowhere to send it. Each channel needs the
+    # supplier's own address for it; without one the send is refused (nothing is logged, and the
+    # drawer never shows a false "Sent").
+    contact = (sup.email if data.channel == "email" else sup.phone) if sup else None
+    if not (contact or "").strip():
+        where = "email" if data.channel == "email" else "phone number"
+        raise HTTPException(422, f"The supplier has no {where} on file — add one before you send "
+                                 f"this purchase order by {data.channel}.")
     nlines = (await db.execute(select(func.count()).select_from(POLine).where(POLine.po_id == po.id))).scalar() or 0
-    from backend.services.currency import org_formatter
-    body = f"Purchase order {po.po_number}: {nlines} item(s), total {org_formatter(org)(po.total)}."
+    # The message to the supplier states the item count only — the PO total is a cost figure and is
+    # kept out of the thread, which staff without the purchase-price right can read.
+    body = f"Purchase order {po.po_number}: {nlines} item(s)."
     logged = False
     if sup and sup.client_id:
         from backend.models import InboxMessage, InboxThread
@@ -2162,7 +2345,10 @@ async def send_po(
     from backend.services.po_links import notify_po_change
     await notify_po_change(db, current.org_id, po, "sent to the supplier", actor_id=current.id)
     await db.commit()
-    return {"ok": True, "channel": data.channel, "po_number": po.po_number, "logged": logged}
+    # `delivered` is the honest result: it went to the supplier's thread (stubbed provider, as every
+    # channel). It is never True without a recorded message, so the caller can't show a false "Sent".
+    return {"ok": True, "channel": data.channel, "po_number": po.po_number,
+            "logged": logged, "delivered": logged, "to": contact}
 
 
 @router.post("/po/{po_id}/cancel")
@@ -2225,13 +2411,66 @@ async def set_po_status(
     else:  # ordered
         if cur != "draft":
             raise HTTPException(409, f"Can't move a {cur.replace('_', ' ')} purchase order to ordered")
+        # H-37 — marking a PO ordered places it, so it runs the spend-approval gate like Send does.
+        # For a caller with the approval right this is also the "Approve" action on an over-limit
+        # PO: it resolves any parked request and records the approval in the activity log.
+        await _guard_po_placement(db, current, po)
+        thr = await _po_limit(db, current.org_id)
+        over = bool(thr) and float(po.total or 0) > thr
+        req = await _po_pending_request(db, current.org_id, po.id) if over else None
         po.status = "ordered"
         po.ordered_at = po.ordered_at or now_utc()
         if (po.workflow_status or "po_draft") == "po_draft":
             po.workflow_status = await _resolve_received_workflow(db, current.org_id, "po_ordered") or po.workflow_status
+        if over:
+            if req:
+                req.status = "approved"
+                req.decided_by_id = current.id
+                req.decided_at = now_utc()
+            from backend.services.audit import record as _audit
+            await _audit(db, org_id=current.org_id, actor_id=current.id, action="po.approve",
+                         entity_type="purchase_order", entity_id=po.id,
+                         diff={"po_number": po.po_number, "total": float(po.total or 0)})
     from backend.services.po_links import notify_po_change
     await notify_po_change(db, current.org_id, po, "marked ordered" if po.status == "ordered" else f"back to {po.status.replace('_', ' ')}",
                            actor_id=current.id)
+    await db.commit()
+    return {"ok": True, "status": po.status}
+
+
+class PORejectIn(BaseModel):
+    reason: Optional[str] = None
+
+
+@router.post("/po/{po_id}/reject")
+async def reject_po(
+    po_id: str,
+    data: PORejectIn,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_approve_purchase_orders")),
+):
+    """H-37 — reject a purchase order that was parked for approval (over the spend limit). The PO
+    stays a draft so it can be edited down and re-submitted; the parked request is closed and the
+    decision recorded in the activity log. Approving is the other half: a holder of this right
+    marks the PO ordered (set_po_status), which places it and resolves the request."""
+    po = await _load_po_scoped(db, current.org_id, po_id)
+    if not po:
+        raise HTTPException(404, "Purchase order not found")
+    req = await _po_pending_request(db, current.org_id, po.id)
+    if not req:
+        raise HTTPException(409, "This purchase order isn't waiting for approval")
+    req.status = "rejected"
+    req.decided_by_id = current.id
+    req.decided_at = now_utc()
+    if (data.reason or "").strip():
+        req.reason = data.reason.strip()
+    from backend.services.audit import record as _audit
+    await _audit(db, org_id=current.org_id, actor_id=current.id, action="po.reject",
+                 entity_type="purchase_order", entity_id=po.id,
+                 diff={"po_number": po.po_number, "total": float(po.total or 0)},
+                 reason=(data.reason or "").strip() or None)
+    from backend.services.po_links import notify_po_change
+    await notify_po_change(db, current.org_id, po, "sent back — approval was declined", actor_id=current.id)
     await db.commit()
     return {"ok": True, "status": po.status}
 
@@ -3002,11 +3241,11 @@ async def purchasing_cockpit(
             below_min.append({"id": p.id, "name": p.name, "sku": p.sku, "available": avail,
                               "min_stock": p.min_stock, "suggested_qty": max((p.min_stock or 0) * 2 - avail, 1)})
 
-    from backend.services.redact import can_see_costs
+    from backend.services.redact import can_see_supplier_money
     balances = [{"id": s.id, "name": s.name, "client_id": s.client_id, "balance": float(s.balance or 0)}
                 for s in (await db.execute(select(Supplier).where(
                     Supplier.org_id == current.org_id, Supplier.balance != 0))).scalars().all()] \
-        if await can_see_costs(db, current) else []
+        if await can_see_supplier_money(db, current) else []
     balances.sort(key=lambda b: b["balance"], reverse=True)
 
     buckets = {
@@ -3209,11 +3448,11 @@ async def list_suppliers(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
-    from backend.services.redact import can_see_costs
-    show = await can_see_costs(db, current)
     rows = (await db.execute(select(Supplier).where(Supplier.org_id == current.org_id))).scalars().all()
+    from backend.services.redact import can_see_supplier_money
+    show_bal = await can_see_supplier_money(db, current)
     return {"items": [{"id": s.id, "name": s.name, "phone": s.phone, "email": s.email,
-                       "balance": s.balance if show else None, "currency": s.currency} for s in rows]}
+                       **({"balance": s.balance} if show_bal else {}), "currency": s.currency} for s in rows]}
 
 
 @router.get("/movements")

@@ -595,10 +595,24 @@ async def test_grouped_orders_keep_each_cost_and_charge(client, tenant, db):
 
 async def test_the_purchasing_screen_hides_supplier_debt_with_the_costs(client, tenant, db):
     await _owe_supplier(client, tenant, db)
-    clerk = await _clerk(client, tenant, db, can_manage_inventory=True, can_view_purchase_price=False)
+    clerk = await _clerk(client, tenant, db, can_manage_inventory=True, can_view_purchase_price=False,
+                         can_view_finance=False)
     path = "/api/inventory/purchasing/cockpit"
     assert (await client.get(path, headers=tenant)).json()["buckets"]["supplier_balances"]
     assert (await client.get(path, headers=clerk)).json()["buckets"]["supplier_balances"] == []
+
+
+async def test_a_role_without_supplier_money_sees_only_the_customers_side(client, tenant, db):
+    cid, _ = await _owe_supplier(client, tenant, db)
+    oid, _ = await _job_for(client, tenant, cid, 50)
+    clerk = await _clerk(client, tenant, db, can_view_client_info=True, can_view_purchase_price=False,
+                         can_view_finance=False)
+    mine = (await client.get(f"/api/orders/{oid}", headers=tenant)).json()
+    assert (mine["client"]["balance"], mine["client_supplier_net"]) == (-500, -500)
+    seen = (await client.get(f"/api/orders/{oid}", headers=clerk)).json()
+    assert (seen["client"]["balance"], seen["client_supplier_net"]) == (0, 0)
+    contact = (await client.get(f"/api/clients/{cid}", headers=clerk)).json()
+    assert contact.get("balance") is None and not contact.get("supplier_net")
 
 
 async def test_a_deleted_jobs_payments_are_crossed_out(client, tenant, db):

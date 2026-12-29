@@ -161,7 +161,7 @@ export default function CustomerMessages({ rules, templates, statusesFor, shopNa
     <div className="inline-flex rounded-xl bg-slate-100 p-1">
       {opts.map(([v, l]) => (
         <button key={v} onClick={() => set(v)} aria-pressed={value === v}
-          className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${value === v ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>{l}</button>
+          className={`hit44 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${value === v ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>{l}</button>
       ))}
     </div>
   );
@@ -261,7 +261,7 @@ export default function CustomerMessages({ rules, templates, statusesFor, shopNa
               </div>
               <div className="divide-y divide-slate-100">{rows.map((r) => <RowView key={r.id} row={r} />)}</div>
               {canAdd && (
-                <button onClick={() => addForStatus(m.key)} className="w-full flex items-center gap-2 px-4 py-3 border-t border-slate-100 text-xs font-semibold text-primary hover:bg-slate-50">
+                <button onClick={() => addForStatus(m.key)} className="hit44 w-full flex items-center gap-2 px-4 py-3 border-t border-slate-100 text-xs font-semibold text-primary hover:bg-slate-50">
                   <M n="add" c="text-sm" />Message for another status
                 </button>
               )}
@@ -326,13 +326,13 @@ function ReminderQuickAdd({ rules, onChanged, flash }: { rules: Rule[]; onChange
       ))}
       {open ? (
         <span className="flex items-center gap-1.5">
-          <TeklySelect value={ch} onChange={(e) => setCh(e.target.value)} aria-label="Send by" className="glass-input rounded-xl px-3 py-2 text-sm"><option value="sms">Text</option><option value="email">Email</option></TeklySelect>
-          <TeklySelect value={off} onChange={(e) => setOff(Number(e.target.value))} aria-label="How long before" className="glass-input rounded-xl px-3 py-2 text-sm">
+          <TeklySelect value={ch} onChange={(e) => setCh(e.target.value)} aria-label="Send by" className="glass-input h-9 rounded-xl px-3 text-sm"><option value="sms">Text</option><option value="email">Email</option></TeklySelect>
+          <TeklySelect value={off} onChange={(e) => setOff(Number(e.target.value))} aria-label="How long before" className="glass-input h-9 rounded-xl px-3 text-sm">
             {[[60, "1 hour"], [180, "3 hours"], [1440, "1 day"], [2880, "2 days"]].map(([v, l]) => <option key={v} value={v}>{l} before</option>)}
           </TeklySelect>
           <button onClick={add} className={buttonClass("primary", "md")}>Add</button>
         </span>
-      ) : <button onClick={() => setOpen(true)} className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:opacity-90"><M n="add" c="text-sm" />Add reminder</button>}
+      ) : <button onClick={() => setOpen(true)} className="hit44 inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:opacity-90"><M n="add" c="text-sm" />Add reminder</button>}
     </div>
   );
 }
@@ -417,7 +417,7 @@ function MessageEditor({ row, rt, channels, rules, templates, shopName, flash, s
             <div className="inline-flex rounded-xl bg-slate-100 p-1">
               {channels.map(([k, l, icon]) => (
                 <button key={k} onClick={() => setCh(k)} aria-pressed={ch === k}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${ch === k ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>
+                  className={`hit44 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${ch === k ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>
                   <M n={icon} c="text-sm" />{l}{ruleFor(k)?.active && <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />}
                 </button>
               ))}
@@ -441,7 +441,7 @@ function MessageEditor({ row, rt, channels, rules, templates, shopName, flash, s
               {ch === "email" && (
                 <label className="block">
                   <span className="block text-sm font-medium text-ink-primary mb-1.5">Subject</span>
-                  <input value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Update on your repair" className="glass-input w-full rounded-xl px-3 py-2 text-sm" />
+                  <input value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Update on your repair" className="glass-input h-9 w-full rounded-xl px-3 text-sm" />
                 </label>
               )}
               <label className="block">
@@ -453,7 +453,7 @@ function MessageEditor({ row, rt, channels, rules, templates, shopName, flash, s
               </label>
               <div className="flex flex-wrap gap-1.5">
                 {CHIPS.map(([t, l]) => (
-                  <button key={t} type="button" onClick={() => insert(t)} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 text-xs text-ink-secondary hover:border-primary/40 hover:text-primary"><M n="add" c="text-xs" />{l}</button>
+                  <button key={t} type="button" onClick={() => insert(t)} className="hit44 inline-flex items-center gap-1 px-2.5 min-h-8 py-1 rounded-xl border border-slate-200 text-xs text-ink-secondary hover:border-primary/40 hover:text-primary"><M n="add" c="text-xs" />{l}</button>
                 ))}
               </div>
               {!body.trim() && <button type="button" onClick={() => setBody(suggestedBody(row))} className="text-xs font-semibold text-primary hover:underline">Start from a friendlier message</button>}
@@ -464,7 +464,7 @@ function MessageEditor({ row, rt, channels, rules, templates, shopName, flash, s
                 <div className="inline-flex rounded-xl bg-slate-100 p-1">
                   {([[0, "Right away"], [15, "After 15 min"], [60, "After 1 hour"]] as [number, string][]).map(([v, l]) => (
                     <button key={v} type="button" onClick={() => setDelay(v)} aria-pressed={delay === v}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${delay === v ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary"}`}>{l}</button>
+                      className={`hit44 px-3 py-1.5 rounded-lg text-xs font-semibold ${delay === v ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary"}`}>{l}</button>
                   ))}
                   {![0, 15, 60].includes(delay) && <span className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-white text-ink-primary shadow-sm">After {delay} min</span>}
                 </div>

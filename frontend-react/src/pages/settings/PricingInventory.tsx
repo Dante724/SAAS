@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { useMe } from "../../context/Me";
 import { money } from "../orders/types";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
@@ -14,7 +15,7 @@ import { ErrorState } from "../../components/EmptyState";
    (/pricing/types, /pricing/defaults, /staff/inventory-settings, /settings/warehouses);
    adding or editing a price level / warehouse still opens the hub's editor drawer. */
 
-const inp = "glass-input w-full rounded-xl px-3 py-2 text-sm text-ink-primary";
+const inp = "glass-input h-9 w-full rounded-xl px-3 text-sm text-ink-primary";
 const addBtn = buttonClass("primary", "md");
 
 // `actions` sit under the title on the left, main action first.
@@ -45,7 +46,7 @@ function Seg({ value, set, opts }: { value: string; set: (v: string) => void; op
     <div className="inline-flex rounded-xl bg-slate-100 p-1">
       {opts.map(([v, l]) => (
         <button key={v} type="button" onClick={() => set(v)} aria-pressed={value === v}
-          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${value === v ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>{l}</button>
+          className={`hit44 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${value === v ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>{l}</button>
       ))}
     </div>
   );
@@ -152,7 +153,7 @@ export function PricingPage({ types, currency, onAdd, onEdit, onDelete, tiers }:
           <div className="flex items-center gap-2 mb-3">
             <span className="text-xs text-ink-secondary">Part costs</span>
             <span className="relative"><span className="absolute left-3 top-2 text-sm text-ink-tertiary">{cur}</span>
-              <input type="number" min={0} value={cost} onChange={(e) => setCost(e.target.value)} aria-label="Part cost" className="glass-input w-28 rounded-xl pl-7 pr-3 py-2 text-sm" /></span>
+              <input type="number" min={0} value={cost} onChange={(e) => setCost(e.target.value)} aria-label="Part cost" className="glass-input h-9 w-28 rounded-xl pl-7 pr-3 text-sm" /></span>
           </div>
           <div className="rounded-xl border border-slate-100 divide-y divide-slate-100">
             {list.map((t) => {
@@ -227,8 +228,14 @@ export function InventoryPage({ warehouses, currency, onAdd, onEdit, onDelete }:
   const [msg, setMsg] = useState<string | null>(null);
   const [patterns, setPatterns] = useState(false);
   const [failed, setFailed] = useState(false);   // same rule as Pricing: no blanks to save
+  const { can } = useMe();
+  const canSettings = can("can_manage_settings");   // the PO approval limit is the owner's control
+  // H-37: the approval gate is on when a limit is set (>0). Local toggle so it can be switched off
+  // (→ limit 0, no gate anywhere) and back on without losing the field.
+  const [reqApproval, setReqApproval] = useState(false);
   const load = () => { setFailed(false); api.get<any>("/staff/inventory-settings").then((r) => { setC(r || {}); setOrig(JSON.stringify(r || {})); }).catch(() => setFailed(true)); };
   useEffect(() => { load(); }, []);
+  useEffect(() => { setReqApproval(Number(c?.po_approval_threshold) > 0); }, [orig]);
   const set = (k: string, v: any) => setC((s: any) => ({ ...s, [k]: v }));
   const dirty = !!c && JSON.stringify(c) !== orig;
   async function save() {
@@ -236,7 +243,7 @@ export function InventoryPage({ warehouses, currency, onAdd, onEdit, onDelete }:
     const body = { enable_bins: !!c.enable_bins, enable_reservations: !!c.enable_reservations, reservation_max_days: Number(c.reservation_max_days) || 0,
       unique_identifier: c.unique_identifier || "name", default_product_type: c.default_product_type || "default",
       product_serial_template: c.product_serial_template || null, default_vehicle_type: c.default_vehicle_type || "Car",
-      asset_serial_template: c.asset_serial_template || null, po_approval_threshold: Number(c.po_approval_threshold) || 0,
+      asset_serial_template: c.asset_serial_template || null, asset_sticker_auto: c.asset_sticker_auto !== false, po_approval_threshold: Number(c.po_approval_threshold) || 0,
       sku_template: c.sku_template || null, bin_template: c.bin_template || null, barcode_prefix: c.barcode_prefix || "20",
       po_to_job: c.po_to_job === "manual" ? "manual" : "auto" };
     try { await api.put("/staff/inventory-settings", body); setOrig(JSON.stringify(c)); setMsg("Saved"); setTimeout(() => setMsg(null), 1800); }
@@ -352,17 +359,32 @@ export function InventoryPage({ warehouses, currency, onAdd, onEdit, onDelete }:
         <Card title="Customers' items" hint="Defaults when an item is checked in without these details.">
           <div className="grid sm:grid-cols-2 gap-3">
             <Field label="Default item type"><input value={c.default_vehicle_type || "Car"} onChange={(e) => set("default_vehicle_type", e.target.value)} className={inp} /></Field>
-            <Field label="Serial number pattern" hint="For items checked in without a serial. {T} = first letters of the item type.">
+            <Field label="Item number pattern" hint="For items with no number of their own. Never used twice. {T} = first letters of the item type.">
               <input value={c.asset_serial_template || ""} onChange={(e) => set("asset_serial_template", e.target.value)} placeholder="{T}-{C:6}" maxLength={40} className={`${inp} font-mono`} /></Field>
+            <label className="sm:col-span-2 flex cursor-pointer items-center gap-2.5 text-sm text-ink-secondary">
+              <input type="checkbox" checked={c.asset_sticker_auto !== false} onChange={(e) => set("asset_sticker_auto", e.target.checked)} className="accent-primary" />
+              Print a sticker when an item gets its number</label>
           </div>
         </Card>
 
+        {canSettings && (
         <Card title="Purchasing">
-          <Field label="Purchase orders over this need approval" hint="0 = no approval needed">
-            <div className="relative max-w-[200px]"><span className="absolute left-3 top-2.5 text-sm text-ink-tertiary">{currency || "$"}</span>
-              <input type="number" min={0} value={c.po_approval_threshold ?? 0} onChange={(e) => set("po_approval_threshold", Number(e.target.value))} className={`${inp} pl-8`} /></div>
-          </Field>
+          <div className="flex items-center gap-3 py-1">
+            <span className="min-w-0"><span className="block text-sm text-ink-primary">Require approval for large purchase orders</span>
+              <span className="block text-xs text-ink-tertiary">Off, anyone who can buy places any order. On, a manager approves orders at or above your limit.</span></span>
+            <span className="ml-auto"><Switch label="Require approval for large purchase orders" on={reqApproval}
+              onChange={(v) => { setReqApproval(v); if (!v) set("po_approval_threshold", 0); else if (!(Number(c.po_approval_threshold) > 0)) set("po_approval_threshold", 1000); }} /></span>
+          </div>
+          {reqApproval && (
+            <div className="pt-3 mt-1 border-t border-slate-100">
+              <Field label="Approval needed at or above" hint="An order this size or larger needs a manager with the “Approve purchase orders” permission.">
+                <div className="relative max-w-[200px]"><span className="absolute left-3 top-2.5 text-sm text-ink-tertiary">{currency || "$"}</span>
+                  <input type="number" min={0} value={c.po_approval_threshold ?? 0} onChange={(e) => set("po_approval_threshold", Number(e.target.value))} className={`${inp} pl-8`} /></div>
+              </Field>
+            </div>
+          )}
         </Card>
+        )}
       </>)}
 
       {c && <SaveBar dirty={dirty} busy={busy} onSave={save} onDiscard={() => setC(JSON.parse(orig || "{}"))} />}

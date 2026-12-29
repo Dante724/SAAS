@@ -50,7 +50,7 @@ export default function MembershipsView({ q = "" }: { q?: string }) {
             const on = view === v.k;
             return (
               <button key={v.k} onClick={() => setView(v.k)} aria-pressed={on}
-                className={`h-8 px-3 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 ${on ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>
+                className={`hit44 h-8 px-3 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 ${on ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>
                 {v.label}{n ? <span className={`tabular-nums ${(v.k === "unpaid" || v.k === "paused") ? "text-amber-700" : "text-ink-tertiary"}`}>{n}</span> : null}
               </button>
             );
@@ -64,7 +64,7 @@ export default function MembershipsView({ q = "" }: { q?: string }) {
           <div className="p-10 text-center">
             <div className="text-sm font-semibold text-ink-primary">{view === "all" ? "No members yet" : "Nothing here"}</div>
             <div className="mt-1 text-xs text-ink-tertiary">{view === "all" ? "Sell a plan from a customer's page, one of their assets, or at checkout." : "All caught up."}</div>
-            {view === "all" && <a href="/catalog?tab=plans" className="mt-4 inline-flex h-9 px-3.5 rounded-xl bg-primary text-white hover:bg-primary-container text-xs font-semibold items-center">Set up plans</a>}
+            {view === "all" && <a href="/catalog?tab=plans" className="hit44 mt-4 inline-flex h-9 px-3.5 rounded-xl bg-primary text-white hover:bg-primary-container text-xs font-semibold items-center">Set up plans</a>}
           </div>
         )}
         {data?.items.map((m) => (
@@ -171,7 +171,7 @@ export function MembershipDrawer({ id, onClose, onChanged }: { id: string; onClo
                 {m.refund_if_cancelled_now ? ` Ending today suggests a ${money(m.refund_if_cancelled_now)} refund (unused time, less what the plan already gave).` : ""}</div>
               <div className="flex flex-wrap gap-2">
                 <button disabled={busy} onClick={() => cancel(false)} className={btn}>Don't renew</button>
-                <button disabled={busy} onClick={() => cancel(true)} className="h-9 px-3.5 rounded-xl bg-rose-600 text-white text-xs font-semibold">End today</button>
+                <button disabled={busy} onClick={() => cancel(true)} className="hit44 h-9 px-3.5 rounded-xl bg-rose-600 text-white text-xs font-semibold">End today</button>
                 <button onClick={() => setAsking(false)} className="h-9 px-3 text-xs font-semibold text-ink-tertiary">Keep it</button>
               </div>
             </div>

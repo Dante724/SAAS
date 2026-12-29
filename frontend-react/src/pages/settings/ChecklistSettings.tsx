@@ -123,7 +123,7 @@ export function ChecklistList({ templates, onOpen, onNew, onChanged, onFlash }: 
       <div>
         <h2 className="text-base font-semibold text-ink-primary">Checklists</h2>
         <p className="text-xs text-ink-tertiary">Steps your team works through on a job. Customers see the checks you choose on their tracking page.</p>
-        <button aria-label="New checklist" onClick={() => onNew()} className="mt-3 inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:opacity-90"><M n="add" c="text-sm" />Checklist</button>
+        <button aria-label="New checklist" onClick={() => onNew()} className="hit44 mt-3 inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:opacity-90"><M n="add" c="text-sm" />Checklist</button>
       </div>
 
       {templates == null && <div className="bg-white rounded-2xl border border-slate-200/90 p-5 text-xs text-ink-tertiary">Loading checklists…</div>}
@@ -226,7 +226,7 @@ export function ChecklistEditor({ tpl, onClose, onSaved }: { tpl: any | null; on
 
   const Toggle = ({ on, onClick, icon, label }: { on: boolean; onClick: () => void; icon: string; label: string }) => (
     <button type="button" onClick={onClick} aria-pressed={on}
-      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border transition-colors ${on ? "bg-primary/10 text-primary border-primary/30" : "border-slate-200 text-ink-tertiary hover:text-ink-secondary hover:border-slate-300"}`}>
+      className={`hit44 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border transition-colors ${on ? "bg-primary/10 text-primary border-primary/30" : "border-slate-200 text-ink-tertiary hover:text-ink-secondary hover:border-slate-300"}`}>
       <M n={icon} c="text-sm" />{label}
     </button>
   );
@@ -253,7 +253,7 @@ export function ChecklistEditor({ tpl, onClose, onSaved }: { tpl: any | null; on
             <div className="inline-flex rounded-xl bg-slate-100 p-1">
               {([["all", "All job types"], ["selected", "Some job types"]] as [string, string][]).map(([v, l]) => (
                 <button key={v} type="button" onClick={() => setScope(v)} aria-pressed={scope === v}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${scope === v ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>{l}</button>
+                  className={`hit44 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${scope === v ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>{l}</button>
               ))}
             </div>
             {scope === "selected" && (
@@ -304,21 +304,21 @@ export function ChecklistEditor({ tpl, onClose, onSaved }: { tpl: any | null; on
                           <button aria-label="Remove check" onClick={() => delItem(si, ii)} className="w-6 h-6 grid place-items-center text-ink-tertiary hover:text-rose-600"><M n="close" c="text-sm" /></button>
                         </span>
                         <button aria-label="Check settings" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : key)}
-                          className={`w-7 h-7 rounded-lg grid place-items-center flex-shrink-0 ${isOpen ? "bg-white text-primary shadow-sm" : "text-ink-tertiary hover:bg-slate-100"}`}><M n="tune" c="text-[15px]" /></button>
+                          className={`hit44 w-7 h-7 rounded-lg grid place-items-center flex-shrink-0 ${isOpen ? "bg-white text-primary shadow-sm" : "text-ink-tertiary hover:bg-slate-100"}`}><M n="tune" c="text-[15px]" /></button>
                       </div>
                       {isOpen && (
                         <div className="px-3 pb-3 pt-1 space-y-3">
                           <div className="flex flex-wrap gap-1.5">
                             {KINDS.map((x) => (
                               <button key={x.k} type="button" onClick={() => upItem(si, ii, { field_kind: x.k })} aria-pressed={it.field_kind === x.k}
-                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs border transition-colors ${it.field_kind === x.k ? "bg-white border-primary/40 text-ink-primary shadow-sm font-semibold" : "border-slate-200 text-ink-secondary hover:border-slate-300"}`}>
+                                className={`hit44 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs border transition-colors ${it.field_kind === x.k ? "bg-white border-primary/40 text-ink-primary shadow-sm font-semibold" : "border-slate-200 text-ink-secondary hover:border-slate-300"}`}>
                                 <M n={x.icon} c="text-sm" />{x.label}
                               </button>
                             ))}
                           </div>
                           {hasOptions(it.field_kind) && (
                             <input value={it.options} onChange={(e) => upItem(si, ii, { options: e.target.value })} placeholder="Choices, separated by commas: Perfect, Scratched, Cracked" aria-label="Choices"
-                              className="glass-input w-full rounded-xl px-3 py-2 text-sm text-ink-primary" />
+                              className="glass-input h-9 w-full rounded-xl px-3 text-sm text-ink-primary" />
                           )}
                           <div className="flex flex-wrap gap-1.5">
                             <Toggle on={it.required} onClick={() => upItem(si, ii, { required: !it.required })} icon="priority_high" label="Must be filled in" />

@@ -6,7 +6,6 @@ import { sectionCard } from "../../components/Section";
 import { Avatar } from "./look";
 import { M } from "../../components/Shell";
 import DateField from "../../components/DateField";
-import ScanButton from "../../components/ScanButton";
 import { api, idempotencyKey } from "../../api/client";
 import { autoPrintForJob } from "../../lib/autoPrint";
 import AutoPrintPicker from "../../components/AutoPrintPicker";
@@ -23,7 +22,8 @@ import { useCurrencies, type CurItem } from "../../hooks/useCurrencies";
 import { useTerminology } from "../../lib/useTerminology";
 import { identifierFields } from "../../lib/assetIdentifiers";
 import { useMe, hasFeature } from "../../context/Me";
-import IdentifyHint, { type IdMatch } from "../../components/IdentifyHint";
+import ItemNumberBox, { itemNumber, type ItemMatch } from "../../components/ItemNumberBox";
+import { autoPrintSticker } from "../../lib/itemSticker";
 import NameSuggestInput from "../../components/NameSuggestInput";
 import { loadFailed } from "../../lib/notice";
 import { JobSuggestions } from "../../components/sense/Sense";
@@ -77,18 +77,25 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   const [moreOpen, setMoreOpen] = useState(false);
   // J3: the device's unlock code, so the bench can test it. Stored locked on the device.
   const [passcode, setPasscode] = useState(""); const [showPass, setShowPass] = useState(false);
-  // An existing device picked from the "Seen before" card — the order attaches to it instead of
-  // creating a duplicate asset.
-  const [deviceId, setDeviceId] = useState<string | null>(null);
+  // An item the shop already has, picked in the number box: the job goes on it, with its history.
+  const [item, setItem] = useState<ItemMatch | null>(null);
+  const deviceId = item?.id || null;
+  const [generate, setGenerate] = useState(false);   // no number of its own: the server gives it one
+  const [newOwner, setNewOwner] = useState(false);
+  const [itemsClient, setItemsClient] = useState(false);   // the customer was filled in by the item
   // Field order / visibility / required for this work-order type (Settings → Forms → Customize).
   type LayoutItem = { ref: string; kind: string; key: string; label: string; visible: boolean; required: boolean; require?: "" | "intake" | "close"; field?: any };
   const [layout, setLayout] = useState<LayoutItem[] | null>(null);
-  function pickExisting(m: IdMatch) {
-    setDeviceId(m.id);
-    if (m.brand) setBrand(m.brand);
-    if (m.model) setModel(m.model);
-    if (m.color) setColor(m.color);
-    if (!client && m.client) setClient({ id: m.client.id, name: m.client.name, phone: m.client.phone });
+  function pickExisting(m: ItemMatch) {
+    const chosen = itemsClient ? null : client;    // a customer staff chose is kept
+    clearItem(); setItem(m);
+    setBrand(m.brand || ""); setModel(m.model || "");
+    if (!chosen && m.client) { setClient({ id: m.client.id, name: m.client.name, phone: m.client.phone || undefined }); setItemsClient(true); }
+  }
+  function clearItem() {
+    if (itemsClient) { setClient(null); setItemsClient(false); }
+    setItem(null); setNewOwner(false); setGenerate(false); setBrand(""); setModel("");
+    setSerial(""); setImei(""); setVin(""); setHin(""); setColor(""); setCondition(""); setAssetCustom({});
   }
   const [assetCustom, setAssetCustom] = useState<Record<string, any>>({});
   const [lines, setLines] = useState<LineDraft[]>([]);
@@ -195,6 +202,8 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
         scheduled_for: scheduled || null,
         duration_min: duration || 60,
         device_id: deviceId,
+        ...(item && newOwner && client ? { asset_new_owner: true } : {}),
+        ...(!item && generate ? { asset_generate: true } : {}),
         asset_brand: brand || null, asset_model: model || null, asset_serial: serial || null,
         asset_imei: imei || null, asset_vin: vin || null, asset_hin: hin || null,
         asset_color: color || null, asset_condition: condition || null,
@@ -211,16 +220,20 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
         await api.postOnce(`/orders/${created.id}/lines`, lineBody(b), k);
       }
       jobKey.current = idempotencyKey(); bundleKeys.current = {};   // done: the next job gets fresh keys
-      if (!estimate) void autoPrintForJob(created.id);   // label templates set to print on new jobs
+      if (!estimate) {
+        // label templates set to print on new jobs, then the sticker of an item Tekly just numbered
+        const numbered = created.device?.is_generated_serial && !(item && itemNumber(item));
+        void autoPrintForJob(created.id).then(() => { if (numbered) void autoPrintSticker(created.device.id); });
+      }
       onCreated();
       if (!reopen) onClose();
-      else { setClient(null); setQ(""); setComplaint(""); setBrand(""); setModel(""); setSerial(""); setImei(""); setVin(""); setHin(""); setColor(""); setCondition(""); setPasscode(""); setShowPass(false); setMoreOpen(false); setDeviceId(null); setLines([]); setWoCustom({}); setAssetCustom({}); setStep(1); }
+      else { setClient(null); setQ(""); setComplaint(""); clearItem(); setIntakePhotos([]); setPasscode(""); setShowPass(false); setMoreOpen(false); setLines([]); setWoCustom({}); setStep(1); }
       return created;
     } catch (e: any) { setErr(e.message || "Couldn't create it. Check the fields and try again."); } finally { setBusy(false); }
   }
 
   const lbl = "block text-xs font-medium text-ink-secondary";
-  const inp = "glass-input block w-full h-10 px-3.5 rounded-xl text-sm font-medium text-ink-primary";
+  const inp = "glass-input h-9 block w-full px-3.5 rounded-xl text-sm font-medium text-ink-primary";
 
   // Identifier fields are template-driven: a phone shows IMEI/Serial, a vehicle VIN,
   // a vessel HIN — never a fixed set. Primary shows up top; the rest live under "+ More details".
@@ -230,6 +243,14 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   const idFields = identifierFields(idRule?.allowed, idRule?.primary);
   const primaryId = idFields[0];
   const moreIds = idFields.slice(1);
+  // Another group can use another kind of number: what was typed moves with the box.
+  const shownKind = useRef(primaryId.kind);
+  useEffect(() => {
+    const was = shownKind.current;
+    if (was === primaryId.kind) return;
+    shownKind.current = primaryId.kind;
+    if (idState[was][0] && !idState[primaryId.kind][0]) { idState[primaryId.kind][1](idState[was][0]); idState[was][1](""); }
+  }, [primaryId.kind]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const reqKeys = new Set((layout || []).filter((i) => i.kind === "system" && i.visible && i.required).map((i) => i.key));
   const closeKeys = new Set((layout || []).filter((i) => i.kind === "system" && i.visible && i.require === "close").map((i) => i.key));
@@ -239,8 +260,14 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
     const filled: Record<string, boolean> = {
       client: !!client, complaint: !!complaint.trim(), manager: !!managerId, assignee: !!assigneeId,
       scheduled_for: !!scheduled, priority: true,
-      asset: !!(deviceId || brand || model || serial || imei || vin || hin),
+      asset: !!(deviceId || generate || brand || model || serial || imei || vin || hin),
     };
+    // An item on the form always has a number: its own, or one Tekly gives. Shops that don't
+    // track items hide this part of the form (Customize form).
+    const showsItem = !layout || layout.some((i) => i.kind === "system" && i.key === "asset" && i.visible);
+    if (showsItem && !(deviceId || generate || [serial, imei, vin, hin].some((v) => v.trim()))) {
+      return `Enter the ${primaryId.label === "VIN" || primaryId.label === "HIN" || primaryId.label === "IMEI" ? primaryId.label : primaryId.label.toLowerCase()}, or tap Generate if it has none`;
+    }
     const empty = (v: any) => v === undefined || v === null || (Array.isArray(v) ? !v.length : String(v).trim() === "");
     const miss = (layout || []).filter((i) => i.visible && i.required && (i.kind === "system" ? !filled[i.key]
       : i.kind === "custom" && i.field && i.field.field_type !== "bool" && isVisible(i.field, woCustom) && empty(woCustom[i.key])));
@@ -257,7 +284,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
                   <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2.5">
                     <Avatar name={client.name} size={36} />
                     <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold text-ink-primary">{client.name}</span><span className="block text-xs text-ink-tertiary tabular-nums">{client.phone || "No phone"}</span></span>
-                    <button type="button" className="h-8 rounded-lg px-2.5 text-xs font-semibold text-primary hover:bg-white" onClick={() => { setClient(null); setQ(""); }}>Change</button>
+                    <button type="button" className="h-8 rounded-lg px-2.5 text-xs font-semibold text-primary hover:bg-white" onClick={() => { setClient(null); setQ(""); setNewOwner(false); setItemsClient(false); }}>Change</button>
                   </div>
                 ) : (
                   <div className="flex items-center gap-2">
@@ -265,7 +292,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
                       <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-ink-tertiary"><M n="search" c="text-base" /></div>
                       <input value={q} onChange={(e) => { setQ(e.target.value); setCOpen(true); }} onFocus={() => setCOpen(true)} onClick={() => setCOpen(true)}
                         onKeyDown={(e) => { if (e.key === "Escape" && cOpen) { e.stopPropagation(); setCOpen(false); } }} role="combobox" aria-expanded={cOpen} autoComplete="off"
-                        className="glass-input block w-full h-10 pl-10 pr-4 rounded-xl text-sm font-medium text-ink-primary" placeholder="Search by name, phone or email (leave empty for a walk-in)" />
+                        className="glass-input h-9 block w-full pl-10 pr-4 rounded-xl text-sm font-medium text-ink-primary" placeholder="Search by name, phone or email (leave empty for a walk-in)" />
                       {cOpen && (<>
                         <div className="fixed inset-0 z-[9]" aria-hidden="true" onClick={() => setCOpen(false)} />
                         <div className="absolute z-10 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-clay-drawer p-1.5 max-h-72 overflow-y-auto">
@@ -276,7 +303,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
                         </div>
                       </>)}
                     </div>
-                    <button aria-label="New customer" type="button" onClick={() => setNewClient(true)} title="New customer" className="h-10 flex-shrink-0 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-ink-primary shadow-[0_1px_2px_rgba(15,23,42,0.04)] hover:bg-slate-50 flex items-center gap-1.5"><M n="person_add" c="text-base text-ink-tertiary" />New customer</button>
+                    <button aria-label="New customer" type="button" onClick={() => setNewClient(true)} title="New customer" className="hit44 h-9 flex-shrink-0 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-ink-primary shadow-[0_1px_2px_rgba(15,23,42,0.04)] hover:bg-slate-50 flex items-center gap-1.5"><M n="person_add" c="text-base text-ink-tertiary" />New customer</button>
                   </div>
                 )}
               </div>
@@ -315,7 +342,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
     ),
     complaint: (
 <><div className="space-y-1.5"><label className={lbl}>What the customer reported{star("complaint")}</label>
-                <textarea value={complaint} onChange={(e) => setComplaint(e.target.value)} rows={3} className={`${inp} h-auto py-2.5 resize-none leading-relaxed`} placeholder="Screen cracked after a drop, touch still works" /></div></>
+                <textarea value={complaint} onChange={(e) => setComplaint(e.target.value)} rows={3} className={`${inp} resize-none leading-relaxed !h-auto py-2`} placeholder="Screen cracked after a drop, touch still works" /></div></>
     ),
     asset: (
 <><div className="space-y-3.5">
@@ -342,32 +369,34 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
                     {annoPhoto && <PhotoAnnotator src={annoPhoto.url} onSave={(d) => saveMarkup(annoPhoto.id, d)} onClose={() => setAnnoPhoto(null)} />}
                   </div>
                   <div className="sm:col-span-8 space-y-3">
+                    <ItemNumberBox label={primaryId.label} kind={primaryId.kind} placeholder={primaryId.placeholder}
+                      value={idState[primaryId.kind][0]} onChange={idState[primaryId.kind][1]} client={client}
+                      picked={item} onPick={pickExisting} onClear={clearItem} generate={generate} onGenerate={setGenerate}
+                      newOwner={newOwner} onNewOwner={setNewOwner} />
+                    {!item && (<>
                     <div className="grid grid-cols-2 gap-3">
                       <div className="space-y-1"><label className="block text-xs font-medium text-ink-secondary">Group</label>
-                        <div className="relative"><TeklySelect value={group} onChange={(e) => setGroup(e.target.value)} className="glass-input block w-full h-10 px-3 text-sm font-medium text-ink-primary rounded-xl appearance-none bg-none">{(term.groups.length ? term.groups.map((g) => g.label) : ["Device", "Vehicle", "Equipment"]).map((g) => <option key={g}>{g}</option>)}</TeklySelect><M n="expand_more" c="absolute right-3 top-3 text-ink-tertiary pointer-events-none text-sm" /></div></div>
-                      <div className="space-y-1"><label className="block text-xs font-medium text-ink-secondary">Brand</label><NameSuggestInput field="brand" group={group} template={term.key} value={brand} onChange={setBrand} className="glass-input block w-full h-10 px-3 text-sm font-medium text-ink-primary rounded-xl" placeholder="Samsung" /></div>
+                        <div className="relative"><TeklySelect value={group} onChange={(e) => setGroup(e.target.value)} className="glass-input h-9 block w-full px-3 text-sm font-medium text-ink-primary rounded-xl appearance-none bg-none">{(term.groups.length ? term.groups.map((g) => g.label) : ["Device", "Vehicle", "Equipment"]).map((g) => <option key={g}>{g}</option>)}</TeklySelect><M n="expand_more" c="absolute right-3 top-3 text-ink-tertiary pointer-events-none text-sm" /></div></div>
+                      <div className="space-y-1"><label className="block text-xs font-medium text-ink-secondary">Brand</label><NameSuggestInput field="brand" group={group} template={term.key} value={brand} onChange={setBrand} className="glass-input h-9 block w-full px-3 text-sm font-medium text-ink-primary rounded-xl" placeholder="Samsung" /></div>
                     </div>
-                    <div className="grid grid-cols-2 gap-3">
-                      <div className="space-y-1"><label className="block text-xs font-medium text-ink-secondary">Model</label><NameSuggestInput field="model" brand={brand} group={group} template={term.key} value={model} onChange={setModel} className="glass-input block w-full h-10 px-3 text-sm font-medium text-ink-primary rounded-xl" placeholder="Galaxy S24 Ultra" /></div>
-                      <div className="space-y-1"><label className="block text-xs font-medium text-ink-secondary">{primaryId.label}</label>
-                        <div className="flex items-center space-x-1.5"><input value={idState[primaryId.kind][0]} onChange={(e) => { idState[primaryId.kind][1](e.target.value); setDeviceId(null); }} className="glass-input font-mono block w-full h-10 px-3 text-sm font-medium text-ink-primary rounded-xl" placeholder={primaryId.placeholder} /><ScanButton title={`Scan ${primaryId.label}`} onScan={(code) => { idState[primaryId.kind][1](code); setDeviceId(null); }} /></div></div>
+                    <div className="space-y-3">
+                      <div className="space-y-1"><label className="block text-xs font-medium text-ink-secondary">Model</label><NameSuggestInput field="model" brand={brand} group={group} template={term.key} value={model} onChange={setModel} className="glass-input h-9 block w-full px-3 text-sm font-medium text-ink-primary rounded-xl" placeholder="Galaxy S24 Ultra" /></div>
                     </div>
-                    <IdentifyHint value={idState[primaryId.kind][0]} kind={primaryId.kind} clientId={client?.id} usingId={deviceId}
-                      onUse={pickExisting} onUndo={() => setDeviceId(null)} />
+                    </>)}
                     <div className="space-y-1">
                       <label htmlFor="intake-passcode" className="block text-xs font-semibold text-ink-tertiary">Device passcode <span className="font-normal">(optional)</span></label>
                       <div className="flex items-center space-x-1.5">
                         <input id="intake-passcode" type={showPass ? "text" : "password"} autoComplete="off" value={passcode} onChange={(e) => setPasscode(e.target.value)}
-                          className="glass-input font-mono block w-full py-2 px-3 text-xs font-semibold text-ink-primary rounded-lg" placeholder="So the technician can test it" />
+                          className="glass-input h-9 font-mono block w-full px-3 text-xs font-semibold text-ink-primary rounded-xl" placeholder="So the technician can test it" />
                         <button type="button" onClick={() => setShowPass((v) => !v)} aria-label={showPass ? "Hide passcode" : "Show passcode"} title={showPass ? "Hide" : "Show"}
-                          className="shrink-0 w-8 h-8 rounded-lg border border-slate-200 text-ink-tertiary hover:text-ink-primary hover:bg-slate-50 grid place-items-center"><M n={showPass ? "visibility_off" : "visibility"} c="text-sm" /></button>
+                          className="hit44 shrink-0 w-9 h-9 rounded-xl border border-slate-200 text-ink-tertiary hover:text-ink-primary hover:bg-slate-50 grid place-items-center"><M n={showPass ? "visibility_off" : "visibility"} c="text-sm" /></button>
                       </div>
                       <p className="text-xs text-ink-tertiary">Kept locked on the {term.asset.toLowerCase()}. Only staff who are allowed can see it.</p>
                     </div>
                   </div>
                 </div>
 
-                {!moreOpen ? (
+                {item ? null : !moreOpen ? (
                   <button type="button" onClick={() => setMoreOpen(true)} className="flex items-center gap-1 text-xs font-semibold text-primary hover:underline transition-colors">
                     <M n="add" c="text-sm" />More details
                   </button>
@@ -379,20 +408,20 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
                     </div>
                     <div className="grid grid-cols-2 gap-3">
                       <div className="space-y-1"><label className="block text-xs font-medium text-ink-secondary">Condition</label>
-                        <div className="relative"><TeklySelect value={condition} onChange={(e) => setCondition(e.target.value)} className="glass-input block w-full h-10 px-3 text-sm font-medium text-ink-primary rounded-xl appearance-none bg-none"><option value="">—</option>{["New", "Good", "Fair", "Poor", "For parts"].map((c) => <option key={c} value={c}>{c}</option>)}</TeklySelect><M n="expand_more" c="absolute right-3 top-3 text-ink-tertiary pointer-events-none text-sm" /></div></div>
-                      <div className="space-y-1"><label className="block text-xs font-medium text-ink-secondary">Color</label><input value={color} onChange={(e) => setColor(e.target.value)} className="glass-input block w-full h-10 px-3 text-sm font-medium text-ink-primary rounded-xl" placeholder="Titanium Black" /></div>
+                        <div className="relative"><TeklySelect value={condition} onChange={(e) => setCondition(e.target.value)} className="glass-input h-9 block w-full px-3 text-sm font-medium text-ink-primary rounded-xl appearance-none bg-none"><option value="">—</option>{["New", "Good", "Fair", "Poor", "For parts"].map((c) => <option key={c} value={c}>{c}</option>)}</TeklySelect><M n="expand_more" c="absolute right-3 top-3 text-ink-tertiary pointer-events-none text-sm" /></div></div>
+                      <div className="space-y-1"><label className="block text-xs font-medium text-ink-secondary">Color</label><input value={color} onChange={(e) => setColor(e.target.value)} className="glass-input h-9 block w-full px-3 text-sm font-medium text-ink-primary rounded-xl" placeholder="Titanium Black" /></div>
                     </div>
                     {moreIds.length > 0 && (
                       <div className="grid grid-cols-2 gap-3">
                         {moreIds.map((f) => (
-                          <div key={f.kind} className="space-y-1"><label className="block text-xs font-medium text-ink-secondary">{f.label}</label><input value={idState[f.kind][0]} onChange={(e) => idState[f.kind][1](e.target.value)} className="glass-input tabular-nums block w-full h-10 px-3 text-sm font-medium text-ink-primary rounded-xl" placeholder={f.placeholder} /></div>
+                          <div key={f.kind} className="space-y-1"><label className="block text-xs font-medium text-ink-secondary">{f.label}</label><input value={idState[f.kind][0]} onChange={(e) => idState[f.kind][1](e.target.value)} className="glass-input h-9 tabular-nums block w-full px-3 text-sm font-medium text-ink-primary rounded-xl" placeholder={f.placeholder} /></div>
                         ))}
                       </div>
                     )}
                   </div>
                 )}
               </div>
-              <CustomFields entity="device" value={assetCustom} onChange={setAssetCustom} creating inputSize="sm" /></>
+              {!item && <CustomFields entity="device" value={assetCustom} onChange={setAssetCustom} creating inputSize="sm" />}</>
     ),
   };
 
@@ -512,7 +541,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
                 <div className="flex flex-wrap items-center gap-2">
                   {(woTypes.length ? woTypes.map((t) => ({ t: t.name, dot: "", color: t.color })) : TYPES.map((x) => ({ ...x, color: null }))).map((tp) => (
                     <button key={tp.t} type="button" onClick={() => setType(tp.t)}
-                      className={`h-9 px-3.5 rounded-xl text-sm font-medium flex items-center gap-2 border transition-all ${type === tp.t ? "border-primary/40 bg-primary/[0.06] text-primary ring-1 ring-primary/20" : "border-slate-200 bg-white text-ink-secondary hover:border-slate-300 hover:text-ink-primary"}`}>
+                      className={`hit44 h-9 px-3.5 rounded-xl text-sm font-medium flex items-center gap-2 border transition-all ${type === tp.t ? "border-primary/40 bg-primary/[0.06] text-primary ring-1 ring-primary/20" : "border-slate-200 bg-white text-ink-secondary hover:border-slate-300 hover:text-ink-primary"}`}>
                       <span className={`w-2 h-2 rounded-full ${type === tp.t ? "bg-primary" : "bg-slate-300"}`} /><span>{tp.t}</span>
                     </button>
                   ))}
@@ -532,7 +561,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
               <div role="group" aria-label="Show in search" className="inline-flex items-center gap-0.5 rounded-xl bg-slate-100 p-0.5">
                 {([["all", "All"], ["service", "Services"], ["product", "Products"]] as const).map(([k, l]) => (
                   <button key={k} type="button" aria-pressed={pickType === k} onClick={() => setPickType(k)}
-                    className={`h-7 px-3 text-xs rounded-[10px] font-medium transition ${pickType === k ? "bg-white text-ink-primary shadow-sm ring-1 ring-slate-200/70" : "text-ink-secondary hover:text-ink-primary"}`}>{l}</button>
+                    className={`hit44 h-7 px-3 text-xs rounded-[10px] font-medium transition ${pickType === k ? "bg-white text-ink-primary shadow-sm ring-1 ring-slate-200/70" : "text-ink-secondary hover:text-ink-primary"}`}>{l}</button>
                 ))}
               </div>
               <div className="flex items-center justify-between mb-1.5">
@@ -561,7 +590,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
                         <span className="block text-xs text-ink-tertiary">{l.kind === "product" ? "Product" : l.kind === "bundle" ? "Kit" : "Service"}</span></div>
                     </div>
                     <div className="flex items-center space-x-3">
-                      <input type="number" value={l.price} onFocus={selectOnFocus} onChange={(e) => setLines((ls) => ls.map((x) => x.id === l.id ? { ...x, price: Number(e.target.value) } : x))} className="glass-input w-28 h-9 px-2.5 text-sm font-medium tabular-nums text-ink-primary rounded-xl text-right" />
+                      <input type="number" value={l.price} onFocus={selectOnFocus} onChange={(e) => setLines((ls) => ls.map((x) => x.id === l.id ? { ...x, price: Number(e.target.value) } : x))} className="glass-input h-9 w-28 px-2.5 text-sm font-medium tabular-nums text-ink-primary rounded-xl text-right" />
                       <button aria-label="Delete" type="button" onClick={() => setLines((ls) => ls.filter((x) => x.id !== l.id))} className="text-ink-tertiary hover:text-rose-600 p-1 transition-colors"><M n="delete" c="text-base" /></button>
                     </div>
                   </div>
@@ -575,7 +604,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
                 {multiCurrency && (
                   <div className="flex items-center justify-between pb-2 mb-1 border-b border-slate-200">
                     <span className="text-xs font-medium text-ink-secondary">Document currency</span>
-                    <TeklySelect value={curCode} onChange={(e) => setCurCode(e.target.value)} className="glass-input py-1 px-2 text-xs font-semibold text-ink-primary rounded-lg">
+                    <TeklySelect value={curCode} onChange={(e) => setCurCode(e.target.value)} className="glass-input h-9 px-2 text-xs font-semibold text-ink-primary rounded-xl">
                       <option value="">Customer default</option>{curOpts.map(([c, l]) => <option key={c} value={c}>{l}</option>)}
                     </TeklySelect>
                   </div>

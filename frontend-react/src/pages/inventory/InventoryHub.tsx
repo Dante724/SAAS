@@ -3,6 +3,7 @@ import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
 import Dialog from "../../components/Dialog";
 import Drawer from "../../components/Drawer";
+import { Field, fieldClass } from "../../components/Field";
 import { useEffect, useState, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import Shell, { M } from "../../components/Shell";
@@ -290,12 +291,17 @@ export default function InventoryHub() {
       .catch(() => { if (live) setPHits(null); });
     return () => { live = false; };
   }, [dpq]);
-  // deep-open from a scan (?open=<part id>): open the product drawer, then clear the param
+  // deep-open from a scan (?open=<part id>, or ?tab=bins&open=<bin id>), also when already on this page; then clear the params
   const [sp, setSp] = useSearchParams();
+  const openParam = sp.get("open"), tabParam = sp.get("tab");
+  const [scannedBin, setScannedBin] = useState<string | null>(null);
   useEffect(() => {
-    const id = sp.get("open");
-    if (id) { setTab("stock"); setDrawer({ kind: "product", id }); setSp((p) => { p.delete("open"); return p; }, { replace: true }); }
-  }, []); // eslint-disable-line
+    if (!openParam && tabParam !== "bins") return;
+    if (tabParam === "bins") { setTab("bins"); setScannedBin(openParam); }
+    else { setTab("stock"); setDrawer({ kind: "product", id: openParam! }); }
+    setSp((p) => { p.delete("open"); p.delete("tab"); return p; }, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openParam, tabParam]);
   // Category + warehouse filter options
   useEffect(() => {
     const flat: { id: string; name: string; depth: number }[] = [];
@@ -646,17 +652,17 @@ export default function InventoryHub() {
           </div>
           {/* Phase 2 — saved views: quick switch between named filter combos (reuses availability/category/warehouse) */}
           <div className="flex items-center gap-2 mb-4 flex-wrap text-xs">
-            <button onClick={() => { setAvail("all"); setCat(""); setWh(""); setBin(""); }} className={`h-8 px-3 rounded-lg border font-semibold ${avail === "all" && !cat && !wh && !bin ? "bg-primary/10 text-primary border-primary/40" : "bg-white text-ink-secondary border-slate-200 hover:bg-slate-50"}`}>All stock</button>
+            <button onClick={() => { setAvail("all"); setCat(""); setWh(""); setBin(""); }} className={`hit44 h-8 px-3 rounded-lg border font-semibold ${avail === "all" && !cat && !wh && !bin ? "bg-primary/10 text-primary border-primary/40" : "bg-white text-ink-secondary border-slate-200 hover:bg-slate-50"}`}>All stock</button>
             {savedViews.map((v) => (
               <span key={v.name} className={`group inline-flex items-center rounded-full border font-semibold ${viewActive(v) ? "bg-primary/10 text-primary border-primary/40" : "bg-white text-ink-secondary border-slate-200 hover:bg-slate-50"}`}>
                 <button onClick={() => applyView(v)} className="pl-3 pr-1.5 py-1.5">{v.name}</button>
                 <button aria-label="Delete view" onClick={() => deleteView(v.name)} title="Delete view" className="pr-2 pl-0.5 py-1.5 text-ink-tertiary hover:text-rose-600"><M n="close" c="text-xs" /></button>
               </span>
             ))}
-            <button onClick={saveCurrentView} className="h-8 px-2.5 rounded-lg border border-dashed border-slate-300 text-ink-tertiary hover:text-primary hover:border-primary/40 font-semibold flex items-center gap-1"><M n="bookmark_add" c="text-sm" />Save view</button>
+            <button onClick={saveCurrentView} className="hit44 h-8 px-2.5 rounded-lg border border-dashed border-slate-300 text-ink-tertiary hover:text-primary hover:border-primary/40 font-semibold flex items-center gap-1"><M n="bookmark_add" c="text-sm" />Save view</button>
             <div className="ml-auto inline-flex items-center gap-0.5 bg-white border border-slate-200 rounded-lg p-0.5" title="Row density">
-              <button aria-label="Comfortable" onClick={() => setDens("comfortable")} className={`p-1.5 rounded-md ${density === "comfortable" ? "bg-primary/10 text-primary" : "text-ink-tertiary hover:text-ink-secondary"}`} title="Comfortable"><M n="density_medium" c="text-base" /></button>
-              <button aria-label="Compact" onClick={() => setDens("compact")} className={`p-1.5 rounded-md ${density === "compact" ? "bg-primary/10 text-primary" : "text-ink-tertiary hover:text-ink-secondary"}`} title="Compact"><M n="density_small" c="text-base" /></button>
+              <button aria-label="Comfortable" onClick={() => setDens("comfortable")} className={`hit44 h-8 w-8 grid place-items-center rounded-md ${density === "comfortable" ? "bg-primary/10 text-primary" : "text-ink-tertiary hover:text-ink-secondary"}`} title="Comfortable"><M n="density_medium" c="text-base" /></button>
+              <button aria-label="Compact" onClick={() => setDens("compact")} className={`hit44 h-8 w-8 grid place-items-center rounded-md ${density === "compact" ? "bg-primary/10 text-primary" : "text-ink-tertiary hover:text-ink-secondary"}`} title="Compact"><M n="density_small" c="text-base" /></button>
             </div>
           </div>
           {mergedMsg && (
@@ -859,7 +865,7 @@ export default function InventoryHub() {
           </>
         )}
 
-        {tab === "bins" && <BinsPanel />}
+        {tab === "bins" && <BinsPanel scanned={scannedBin} />}
       </div>
 
       {labelDlg && (
@@ -871,12 +877,12 @@ export default function InventoryHub() {
           <div>
             <p className="text-xs text-ink-tertiary mb-3">{labelSelCount} {labelMode === "asset" ? "asset" : "product"}{labelSelCount === 1 ? "" : "s"} selected. Each prints at the template's exact label size.</p>
             <label className="block text-xs font-semibold text-ink-tertiary mb-1">Label template</label>
-            <TeklySelect value={labelTplId} onChange={(e) => setLabelTplId(e.target.value)} className="w-full glass-input rounded-xl px-3 py-2 text-xs mb-3">
+            <TeklySelect value={labelTplId} onChange={(e) => setLabelTplId(e.target.value)} className="w-full glass-input h-9 rounded-xl px-3 text-xs mb-3">
               {labelTpls.length === 0 && <option value="">No label templates. Create one in Settings.</option>}
               {labelTpls.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
             </TeklySelect>
             <label className="block text-xs font-semibold text-ink-tertiary mb-1">Copies each</label>
-            <input type="number" min={1} max={500} value={labelCopies} onChange={(e) => setLabelCopies(Math.max(1, +e.target.value || 1))} className="w-full glass-input rounded-xl px-3 py-2 text-xs" />
+            <input type="number" min={1} max={500} value={labelCopies} onChange={(e) => setLabelCopies(Math.max(1, +e.target.value || 1))} className="w-full glass-input h-9 rounded-xl px-3 text-xs" />
             {labelErr && <div role="alert" className="mt-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{labelErr}</div>}
           </div>
         </Dialog>
@@ -1002,9 +1008,9 @@ function ActionModal({ kind, products, preselected, onClose, onDone }:
           {kind === "transfer" ? (
             <div className="grid grid-cols-2 gap-3">
               <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">From location</label>
-                <TeklySelect value={fromLoc} onChange={(e) => setFromLoc(e.target.value)} className="w-full glass-input rounded-xl px-3 py-2 text-xs">{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>
+                <TeklySelect value={fromLoc} onChange={(e) => setFromLoc(e.target.value)} className="w-full glass-input h-9 rounded-xl px-3 text-xs">{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>
               <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">To location</label>
-                <TeklySelect value={toLoc} onChange={(e) => { setToLoc(e.target.value); setIntoBin(""); }} className="w-full glass-input rounded-xl px-3 py-2 text-xs">{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>
+                <TeklySelect value={toLoc} onChange={(e) => { setToLoc(e.target.value); setIntoBin(""); }} className="w-full glass-input h-9 rounded-xl px-3 text-xs">{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>
               {intoBins.length > 0 && (
                 <div className="col-start-2"><label htmlFor="transfer-into-bin" className="block text-xs font-semibold text-ink-tertiary mb-1">Into bin</label>
                   <BinSelect id="transfer-into-bin" aria-label="Into bin" bins={intoBins} value={intoBin} onChange={setIntoBin} /></div>
@@ -1013,9 +1019,9 @@ function ActionModal({ kind, products, preselected, onClose, onDone }:
           ) : (
             <div className="grid grid-cols-2 gap-3">
               <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Location</label>
-                <TeklySelect value={fromLoc} onChange={(e) => setFromLoc(e.target.value)} className="w-full glass-input rounded-xl px-3 py-2 text-xs">{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>
+                <TeklySelect value={fromLoc} onChange={(e) => setFromLoc(e.target.value)} className="w-full glass-input h-9 rounded-xl px-3 text-xs">{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>
               <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Reason</label>
-                <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Damaged / lost / expired" className="w-full glass-input rounded-xl px-3 py-2 text-xs" /></div>
+                <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Damaged / lost / expired" className="w-full glass-input h-9 rounded-xl px-3 text-xs" /></div>
             </div>
           )}
           <div>
@@ -1025,11 +1031,11 @@ function ActionModal({ kind, products, preselected, onClose, onDone }:
               {lines.map((l, i) => (
                 <div key={l.key}>
                 <div className="flex items-center gap-2">
-                  <TeklySelect value={l.part_id} onChange={(e) => setLines(lines.map((x, j) => j === i ? { ...x, part_id: e.target.value, serials: [], bins: undefined } : x))} className="flex-1 min-w-0 glass-input rounded-xl px-3 py-2 text-xs">
+                  <TeklySelect value={l.part_id} onChange={(e) => setLines(lines.map((x, j) => j === i ? { ...x, part_id: e.target.value, serials: [], bins: undefined } : x))} className="flex-1 min-w-0 glass-input h-9 rounded-xl px-3 text-xs">
                     <option value="">Select product…</option>
                     {products.map((p) => <option key={p.id} value={p.id}>{p.name}{p.sku ? ` (${p.sku})` : ""}</option>)}
                   </TeklySelect>
-                  <input type="number" min={0} value={l.qty} onChange={(e) => setLine(i, "qty", Number(e.target.value))} className="w-20 glass-input rounded-xl px-3 py-2 text-xs text-right" />
+                  <input type="number" min={0} value={l.qty} onChange={(e) => setLine(i, "qty", Number(e.target.value))} className="w-20 glass-input h-9 rounded-xl px-3 text-xs text-right" />
                   <button aria-label="Remove line" onClick={() => rmLine(i)} className="w-8 h-8 rounded-lg hover:bg-rose-50 text-ink-tertiary hover:text-rose-600 flex items-center justify-center"><M n="delete" c="text-sm" /></button>
                 </div>
                 {l.part_id && isSerialized(l.part_id) && (
@@ -1149,7 +1155,7 @@ export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCr
     <Drawer title="Reorder" label="Reorder" onClose={onClose} flush
       tabs={<div className="pt-3 flex gap-1.5">
           {(["forecast", "min"] as const).map((m) => (
-            <button key={m} onClick={() => setMode(m)} className={`px-3 py-1 rounded-lg text-xs ${mode === m ? "bg-blue-50 text-primary font-semibold" : "text-ink-secondary hover:text-ink-primary font-semibold"}`}>{m === "forecast" ? "Velocity forecast" : "Reorder list"}</button>
+            <button key={m} onClick={() => setMode(m)} className={`hit44 px-3 min-h-8 py-1 rounded-xl text-xs ${mode === m ? "bg-blue-50 text-primary font-semibold" : "text-ink-secondary hover:text-ink-primary font-semibold"}`}>{m === "forecast" ? "Velocity forecast" : "Reorder list"}</button>
           ))}
       </div>}
       footer={<>
@@ -1297,7 +1303,7 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
     api.get<any>("/staff/locations").then((r) => { const it = r.items || r || []; setLocations(it); if (it[0]) setLocId(it[0].id); }).catch(loadFailed("locations"));
     api.get<any>("/suppliers").then((r) => setSuppliers(r.items || [])).catch(loadFailed("suppliers"));
   }, []);
-  const fld = "glass-input rounded-xl px-3 py-2 text-xs";
+  const fld = "glass-input h-9 rounded-xl px-3 text-xs";
   const lbl2 = "block text-xs font-semibold text-ink-tertiary  mb-1";
   const setRow = (i: number, k: keyof PostRow, v: any) => setRows(rows.map((r, j) => j === i ? { ...r, [k]: v } : r));
 
@@ -1419,7 +1425,7 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
       footer={<>
           {!review
             ? <button onClick={doPreview} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Matching…" : "Review and match"}</button>
-            : <button onClick={doCommit} disabled={busy || (!genSerials && needSerials.length > 0) || badSerials.length > 0 || needCost.length > 0 || needChoice.length > 0} title={postBlock || undefined} className="h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold disabled:opacity-60">{busy ? "Posting…" : "Post stock"}</button>}
+            : <button onClick={doCommit} disabled={busy || (!genSerials && needSerials.length > 0) || badSerials.length > 0 || needCost.length > 0 || needChoice.length > 0} title={postBlock || undefined} className="hit44 h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold disabled:opacity-60">{busy ? "Posting…" : "Post stock"}</button>}
           <button onClick={review ? backToEdit : onClose} className={buttonClass("secondary", "md")}>{review ? "Back" : "Cancel"}</button>
           {postBlock && !busy && <span className="text-xs text-amber-700 font-medium self-center">{postBlock}</span>}
       </>}>
@@ -1447,7 +1453,7 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
             {pasteOpen && (
               <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3">
                 <p className="text-xs text-ink-tertiary mb-2">Paste tab- or comma-separated rows, with or without a header row. Columns are matched for you and you can fix the mapping after.</p>
-                <textarea value={pasteText} onChange={(e) => setPasteText(e.target.value)} rows={4} placeholder={"SCR-IP13\tiPhone 13 Screen\t10\t60\t40\nBAT-GS22\t\t5\t14\t50"} className={`${fld} w-full tabular-nums text-xs`} />
+                <textarea value={pasteText} onChange={(e) => setPasteText(e.target.value)} rows={4} placeholder={"SCR-IP13\tiPhone 13 Screen\t10\t60\t40\nBAT-GS22\t\t5\t14\t50"} className={`${fld} w-full tabular-nums text-xs !h-auto py-2`} />
                 <div className="flex justify-end mt-2"><button onClick={applyPaste} className={buttonClass("primary", "sm")}>Fill {pasteText.split(/\r?\n/).filter((x) => x.trim()).length || 0} rows</button></div>
               </div>
             )}
@@ -1482,7 +1488,7 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
                 </div>
               ))}
             </div>
-            <div><label className={lbl2}>Note / reference</label><textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} className={`${fld} w-full`} /></div>
+            <div><label className={lbl2}>Note / reference</label><textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} className={`${fld} w-full !h-auto py-2`} /></div>
           </>) : (<>
             <p className="text-xs text-ink-secondary">Confirm each row before stock moves. {newCount > 0 && <b className="text-primary">{newCount} new product{newCount === 1 ? "" : "s"} will be created.</b>}</p>
             {needSerials.length > 0 && !genSerials && (
@@ -1503,7 +1509,7 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
                     <div className="flex-1 min-w-0">
                       <div className="text-xs font-semibold text-ink-primary truncate">{r.part_name || r.name || r.code || r.mpn || ""}</div>
                       {(r.candidates && r.candidates.length > 0) ? (
-                        <TeklySelect value={r.chosen} aria-label={`Product for ${r.name || r.code || r.mpn || "this row"}`} onChange={(e) => setReviewRow(i, { chosen: e.target.value })} className="mt-1 glass-input rounded-xl text-xs px-2 py-1 w-full">
+                        <TeklySelect value={r.chosen} aria-label={`Product for ${r.name || r.code || r.mpn || "this row"}`} onChange={(e) => setReviewRow(i, { chosen: e.target.value })} className="mt-1 glass-input h-9 rounded-xl text-xs px-2 w-full">
                           <option value="">Choose a product</option>
                           {r.candidates.map((c) => <option key={c.id} value={c.id}>{c.name}{c.sku ? ` (${c.sku})` : ""}</option>)}
                           <option value="__new__">+ Create new: {r.name || r.code}</option>
@@ -1513,7 +1519,7 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
                       )}
                     </div>
                     {isNew ? (
-                      <TeklySelect value={r.ptype} onChange={(e) => setReviewRow(i, { ptype: e.target.value as PType })} aria-label="Product type" className="glass-input rounded-xl text-xs px-2 py-1">
+                      <TeklySelect value={r.ptype} onChange={(e) => setReviewRow(i, { ptype: e.target.value as PType })} aria-label="Product type" className="glass-input h-9 rounded-xl text-xs px-2">
                         <option value="standard">Standard</option><option value="serialized">Serial-tracked</option><option value="expiry">Expiry-tracked</option>
                       </TeklySelect>
                     ) : (ser || exp) && <span className="text-xs font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-ink-secondary">{ser ? "Serial-tracked" : "Expiry-tracked"}</span>}
@@ -1563,50 +1569,142 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
 }
 
 /* ── Bulk quantity adjust across selected parts (ShopMonkey-style) ─────────── */
-function BulkAdjustModal({ items, onClose, onDone }: { items: Product[]; onClose: () => void; onDone: () => void }) {
+export function BulkAdjustModal({ items, onClose, onDone }: { items: Product[]; onClose: () => void; onDone: () => void }) {
   const [locations, setLocations] = useState<{ id: string; name: string }[]>([]);
   const [locId, setLocId] = useState("");
   const [mode, setMode] = useState<"set" | "delta">("set");
-  const [vals, setVals] = useState<Record<string, number>>({});
+  // An empty box means "leave this product alone", so it is "" — NOT 0. Number("") is 0, which would
+  // make a cleared "Set to" box write off the whole stock; only a typed 0 is a real zero.
+  const [vals, setVals] = useState<Record<string, number | "">>({});
   const [note, setNote] = useState("");
+  // On-hand AT the chosen location (not p.qty_available, which totals every location). Without this a
+  // "Set to" sent an unchanged product's grand total to one location and invented stock there.
+  const [onHand, setOnHand] = useState<Record<string, number>>({});
+  const [loadingStock, setLoadingStock] = useState(false);   // the on-hand read is in flight…
+  const [stockErr, setStockErr] = useState<string | null>(null);   // …or it failed
+  const [reload, setReload] = useState(0);                   // "Try again" bumps this to refetch
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
-  useEffect(() => { api.get<any>("/staff/locations").then((r) => { const it = r.items || r || []; setLocations(it); if (it[0]) setLocId(it[0].id); }).catch(loadFailed("locations")); }, []);
-  const fld = "glass-input rounded-xl px-3 py-2 text-xs";
-  const lbl2 = "block text-xs font-semibold text-ink-tertiary  mb-1";
+  // One Idempotency-Key per attempt: kept while the same unchanged batch is retried (a lost reply),
+  // and remade whenever the person changes the location, mode or a quantity. NOT on a note edit —
+  // the note is not a stock change, so renewing the key there would let a lost-reply retry double-count.
+  const idem = useRef(idempotencyKey());
+  // After a failure with no clear answer (lost connection, timeout, 5xx) the attempt is "unsure": the
+  // server may or may not have saved it. While unsure we hold the SAME key, so re-applying the SAME
+  // rows replays that one attempt (adds once) and a DIFFERENT number trips the "different request"
+  // guard. A working On-hand reload clears it, since the shown number is then the truth.
+  const unsure = useRef(false);
+  // Guards against a late async result: a stock-at reload (or a save's success) that arrives after the
+  // person switched location or closed the drawer must be ignored, so it can't drop another location's
+  // figures onto the screen or clear the wrong attempt. locRef always holds the current location.
+  const locRef = useRef(locId); locRef.current = locId;
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  // Only the locations this person can actually use — a location they can't reach would just read 0
+  // here and refuse the save, so it is left out of the list entirely.
+  useEffect(() => { api.get<any>("/staff/locations?reachable=1").then((r) => { const it = r.items || r || []; setLocations(it); if (it[0]) setLocId(it[0].id); }).catch(loadFailed("locations")); }, []);
+  // Load — and refresh on every location change — the on-hand at that location for these products.
+  // Clear the old location's numbers and typed quantities at once, so a slow or failed read can never
+  // leave the previous location's figures (or real-looking zeros) on screen while a new one loads.
+  useEffect(() => {
+    if (!locId) { setOnHand({}); setLoadingStock(false); setStockErr(null); return; }
+    let live = true;
+    setOnHand({}); setVals({}); setLoadingStock(true); setStockErr(null);
+    api.get<any>(`/inventory/stock-at?location_id=${encodeURIComponent(locId)}&part_ids=${items.map((p) => p.id).join(",")}`)
+      .then((r) => { if (!live) return; setOnHand(r.levels || {}); setLoadingStock(false); idem.current = idempotencyKey(); unsure.current = false; })
+      .catch(() => { if (!live) return; setStockErr("Couldn't load the on-hand for this location."); setLoadingStock(false); });
+    return () => { live = false; };
+  }, [locId, reload]);
+  const modeClass = (on: boolean) => `hit44 flex-1 h-9 rounded-xl border px-3 text-xs font-semibold whitespace-nowrap transition-colors ${on ? "border-primary bg-primary/5 text-primary" : "border-slate-200 text-ink-secondary hover:bg-slate-50"}`;
+  const ready = !!locId && !loadingStock && !stockErr;  // on-hand is loaded — safe to show and edit
+  const here = (id: string) => onHand[id] ?? 0;         // on-hand at the chosen location
+  // A change starts a new attempt — UNLESS the last attempt is unsure, when the key must hold so that
+  // re-applying the same rows replays it (adds once) rather than counting as a fresh adjustment.
+  const touch = () => { if (!unsure.current) idem.current = idempotencyKey(); };
   async function save() {
-    const rows = items.map((p) => ({ part_id: p.id, ...(mode === "set" ? { set_qty: vals[p.id] ?? (p.qty_available ?? 0) } : { delta: vals[p.id] || 0 }), note: note || null }))
-      .filter((r) => mode === "set" ? true : (r as any).delta !== 0);
-    if (!rows.length) { setErr("Nothing to adjust."); return; }
+    // Send ONLY the rows the person actually changed. An empty box is left out (leave the product
+    // alone); in "Set to", a value equal to the current on-hand is a no-op; a zero delta is a no-op.
+    // Sending unchanged rows is what let "Set to" rewrite other locations' stock.
+    const rows: { part_id: string; set_qty?: number; delta?: number; note: string | null }[] = [];
+    for (const p of items) {
+      const v = vals[p.id];
+      if (v === undefined || v === "") continue;        // empty = leave this product alone
+      // "Set to" a negative number is not a write-off of more than on-hand — it's simply invalid.
+      if (mode === "set" && (v as number) < 0) { setErr("The quantity can't be below 0."); return; }
+      if (mode === "set") { if (v !== here(p.id)) rows.push({ part_id: p.id, set_qty: v, note: note || null }); }
+      else if (v !== 0) { rows.push({ part_id: p.id, delta: v, note: note || null }); }
+    }
+    if (!rows.length) { setErr("Nothing to adjust. No quantities changed."); return; }
     setBusy(true); setErr(null);
-    try { await api.post("/inventory/parts/bulk-adjust", { location_id: locId, rows }); onDone(); }
-    catch (e: any) { setErr(e.message || "Could not adjust"); setBusy(false); }
+    const at = locId;   // the location this attempt is for; a later switch must ignore its late results
+    // A reload that lands after the person switched location (or closed the drawer) must be dropped —
+    // otherwise the old location's figures overwrite the new one's. Returns false when ignored, so the
+    // unsure flag is never cleared by a stale answer.
+    const reloadOnHand = () => api.get<any>(`/inventory/stock-at?location_id=${encodeURIComponent(at)}&part_ids=${items.map((p) => p.id).join(",")}`)
+      .then((r) => { if (!alive.current || locRef.current !== at) return false; setOnHand(r.levels || {}); return true; })
+      .catch(() => false);
+    try {
+      await api.postOnce("/inventory/parts/bulk-adjust", { location_id: at, rows }, idem.current);
+      // Ignore a save that only comes back after a location switch or close — don't yank the drawer shut
+      // on a different location; the adjustment at `at` still went through.
+      if (alive.current && locRef.current === at) onDone(); else setBusy(false);
+    }
+    catch (e: any) {
+      const m = e?.message || "";
+      const st = typeof e?.status === "number" ? e.status : -1;
+      if (/idempotency|different request/i.test(m)) {
+        // Same key, a DIFFERENT request body (a changed number re-applied while unsure): the earlier
+        // attempt may already have saved. A clear 4xx — tell them to check, and refresh. Once the reload
+        // has shown the truth, stop being unsure and take a fresh key, so the next change isn't refused
+        // with this same message forever; if the reload fails, stay unsure and keep the key.
+        setErr("This may already have gone through. Check the stock at this location, then start again if it still needs changing.");
+        setBusy(false);
+        reloadOnHand().then((ok) => { if (ok) { unsure.current = false; idem.current = idempotencyKey(); } });
+      } else if (st === 0 || st >= 500) {
+        // No clear answer (lost connection, timeout, 5xx): the server may or may not have saved. Stay
+        // UNSURE and keep the key, so re-applying the SAME rows replays the one attempt rather than
+        // adding again. Reload On hand (keeping what they typed and this message); a working reload
+        // shows the truth and clears unsure, so the next edit is a fresh change against the real number.
+        unsure.current = true;
+        setErr("The connection dropped, so this may already have been saved. Check On hand before you try again.");
+        setBusy(false);
+        reloadOnHand().then((ok) => { if (ok) unsure.current = false; });
+      } else {
+        // A clear refusal (4xx): its own message, key unchanged.
+        setErr(m || "Could not adjust");
+        setBusy(false);
+      }
+    }
   }
   return (
     <Drawer title={<>Adjust quantity of {items.length} product{items.length === 1 ? "" : "s"}</>} label="Adjust quantity" onClose={onClose}
       footer={<>
-        <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Adjusting…" : "Apply adjustments"}</button><button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
+        <button onClick={save} disabled={busy || !ready} className={buttonClass("primary", "md")}>{busy ? "Adjusting…" : "Apply adjustments"}</button><button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
       </>}>
           {err && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
-          <div className="grid grid-cols-2 gap-3">
-            <div><label className={lbl2}>Location</label><TeklySelect value={locId} onChange={(e) => setLocId(e.target.value)} className={`${fld} w-full`}>{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>
-            <div><label className={lbl2}>Mode</label>
-              <div className="flex gap-1.5">
-                <button onClick={() => setMode("set")} className={`flex-1 rounded-lg border px-2 py-2 text-xs font-semibold ${mode === "set" ? "border-primary bg-primary/5 text-primary" : "border-slate-200 text-ink-secondary"}`}>Set to</button>
-                <button onClick={() => setMode("delta")} className={`flex-1 rounded-lg border px-2 py-2 text-xs font-semibold ${mode === "delta" ? "border-primary bg-primary/5 text-primary" : "border-slate-200 text-ink-secondary"}`}>Add / subtract</button>
+          {stockErr && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2 flex items-center justify-between gap-3"><span>{stockErr}</span><button onClick={() => setReload((n) => n + 1)} className={buttonClass("secondary", "sm")}>Try again</button></div>}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Field label="Location" htmlFor="bulk-adjust-location"><TeklySelect id="bulk-adjust-location" value={locId} onChange={(e) => setLocId(e.target.value)} className={fieldClass()}>{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></Field>
+            <Field label="Mode">
+              <div className="flex gap-2" role="group" aria-label="Mode">
+                <button type="button" aria-pressed={mode === "set"} onClick={() => { setMode("set"); setVals({}); touch(); }} className={modeClass(mode === "set")}>Set to</button>
+                <button type="button" aria-pressed={mode === "delta"} onClick={() => { setMode("delta"); setVals({}); touch(); }} className={modeClass(mode === "delta")}>Add / subtract</button>
               </div>
-            </div>
+            </Field>
           </div>
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-2 text-xs font-semibold text-ink-tertiary px-1"><span className="flex-1">Product</span><span className="w-16 text-right">On hand</span><span className="w-20 text-right">{mode === "set" ? "New qty" : "± Delta"}</span></div>
+          <div className="space-y-2">
+            <div className="flex items-center gap-3 text-xs font-semibold text-ink-secondary"><span className="flex-1">Product</span><span className="w-14 text-right">On hand</span><span className="w-20 sm:w-24 pr-3 text-right">{mode === "set" ? "New qty" : "± Delta"}</span></div>
             {items.map((p) => (
-              <div key={p.id} className="flex items-center gap-2">
-                <span className="flex-1 text-xs font-semibold text-ink-primary truncate">{p.name}{p.sku ? <span className="text-ink-tertiary font-normal"> · {p.sku}</span> : null}</span>
-                <span className="w-16 text-right text-xs tabular-nums text-ink-tertiary">{p.qty_available ?? 0}</span>
-                <input type="number" value={vals[p.id] ?? (mode === "set" ? (p.qty_available ?? 0) : 0)} onChange={(e) => setVals({ ...vals, [p.id]: Number(e.target.value) })} className={`${fld} w-20 text-right`} />
+              <div key={p.id} className="flex items-center gap-3">
+                <span className="flex-1 min-w-0"><span className="block text-sm font-semibold text-ink-primary break-words">{p.name}</span>{p.sku ? <span className="block text-xs text-ink-tertiary break-words">{p.sku}</span> : null}</span>
+                <span className="w-14 text-right text-sm tabular-nums text-ink-secondary">{ready ? here(p.id) : "—"}</span>
+                <input type="number" disabled={!ready} aria-label={`${mode === "set" ? "New quantity" : "Change"} for ${p.name}`}
+                  value={!ready ? "" : (vals[p.id] ?? (mode === "set" ? here(p.id) : 0))}
+                  onChange={(e) => { const raw = e.target.value; setVals({ ...vals, [p.id]: raw === "" ? "" : Number(raw) }); touch(); }}
+                  className={fieldClass("w-20 sm:w-24 text-right tabular-nums disabled:bg-slate-50")} />
               </div>
             ))}
           </div>
-          <div><label className={lbl2}>Reason / note</label><input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Recount, correction…" className={`${fld} w-full`} /></div>
+          <Field label="Reason / note" htmlFor="bulk-adjust-note"><input id="bulk-adjust-note" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Recount, correction…" className={fieldClass()} /></Field>
     </Drawer>
   );
 }
@@ -1650,7 +1748,7 @@ function PartsToOrderModal({ onClose, onCreated }: { onClose: () => void; onCrea
               <span className="font-semibold text-ink-primary">{summary.parts} product{summary.parts === 1 ? "" : "s"} short</span>
               <span className="text-ink-tertiary">{summary.jobs_waiting} job{summary.jobs_waiting === 1 ? "" : "s"} waiting</span>
               <div className="ml-auto flex items-center gap-2"><span className="text-xs text-ink-tertiary">Order into</span>
-                <TeklySelect value={locId} onChange={(e) => setLocId(e.target.value)} className="glass-input rounded-xl px-3 py-2 text-xs">{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>
+                <TeklySelect value={locId} onChange={(e) => setLocId(e.target.value)} className="glass-input h-9 rounded-xl px-3 text-xs">{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>
             </div>
           )}
           {rows == null && <p className="text-xs text-ink-tertiary">Loading…</p>}

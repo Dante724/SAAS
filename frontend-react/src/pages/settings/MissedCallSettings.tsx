@@ -15,7 +15,7 @@ type Emp = { id: string; name: string };
 const DEFAULTS: MissedSettings = { enabled: true, config: { merge_hours: 24, sla_minutes: 30, notify: true, fallback_employee_id: null } };
 const tidy = (r: any): MissedSettings => ({ enabled: r?.enabled ?? DEFAULTS.enabled, config: { ...DEFAULTS.config, ...(r?.config || {}) } });
 const hint = "text-xs text-ink-tertiary leading-relaxed";
-const field = "glass-input rounded-xl px-3 py-2 text-sm text-ink-primary disabled:opacity-60";
+const field = "glass-input h-9 rounded-xl px-3 text-sm text-ink-primary disabled:opacity-60";
 
 export default function MissedCallSettings() {
   const [s, setS] = useState<MissedSettings | null>(null);

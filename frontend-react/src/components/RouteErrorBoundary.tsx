@@ -47,9 +47,9 @@ export class ErrorBoundary extends Component<Props, State> {
           )}
           <div className="mt-4 flex items-center justify-center gap-2">
             <button type="button" onClick={() => window.location.reload()}
-              className="px-3.5 py-2 rounded-lg bg-primary text-white text-xs font-semibold hover:bg-primary-container">Reload</button>
+              className="hit44 px-3.5 min-h-9 py-1 rounded-xl bg-primary text-white text-xs font-semibold hover:bg-primary-container">Reload</button>
             <button type="button" onClick={() => window.history.back()}
-              className="px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-ink-secondary text-xs font-semibold hover:bg-slate-50">Go back</button>
+              className="hit44 px-3.5 min-h-9 py-1 rounded-xl border border-slate-200 bg-white text-ink-secondary text-xs font-semibold hover:bg-slate-50">Go back</button>
             <a href="/" className="px-3.5 py-2 rounded-lg text-ink-secondary text-xs font-semibold hover:bg-slate-50">Home</a>
           </div>
           {!stale && <SupportLine />}

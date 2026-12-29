@@ -33,7 +33,7 @@ function Btn({ on, label, onClick, children, disabled }: { on?: boolean; label: 
   return (
     <button type="button" aria-label={label} title={label} aria-pressed={on} disabled={disabled}
       onMouseDown={(e) => e.preventDefault()} onClick={onClick}
-      className={`w-8 h-8 rounded-lg grid place-items-center transition-colors disabled:opacity-40 ${on ? "bg-primary/10 text-primary" : "text-ink-secondary hover:bg-slate-100 hover:text-ink-primary"}`}>
+      className={`hit44 w-8 h-8 rounded-lg grid place-items-center transition-colors disabled:opacity-40 ${on ? "bg-primary/10 text-primary" : "text-ink-secondary hover:bg-slate-100 hover:text-ink-primary"}`}>
       {children}
     </button>
   );
@@ -54,7 +54,7 @@ function UrlPop({ label, icon, placeholder, onApply, extra }: { label: string; i
         <form className="absolute left-0 top-9 z-30 w-72 bg-white border border-slate-200 rounded-xl shadow-drawer p-2 space-y-2"
           onSubmit={(e) => { e.preventDefault(); if (v.trim()) onApply(v.trim()); setV(""); setOpen(false); }}>
           <input autoFocus value={v} onChange={(e) => setV(e.target.value)} placeholder={placeholder} aria-label={label}
-            className="glass-input w-full rounded-lg px-2.5 py-1.5 text-xs" />
+            className="glass-input h-9 w-full rounded-xl px-2.5 text-xs" />
           <div className="flex items-center gap-2">
             <button type="submit" className={buttonClass("primary", "sm")}>Add</button>
             {extra?.(() => setOpen(false))}

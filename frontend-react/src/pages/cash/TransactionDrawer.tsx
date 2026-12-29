@@ -128,7 +128,7 @@ export default function TransactionDrawer({ txnId, sym, onClose, onSaved }: { tx
             {tags.map((g) => {
               const on = form.tag_ids.includes(g.id);
               return <button key={g.id} type="button" aria-pressed={on} disabled={!t.editable} onClick={() => toggleTag(g.id)}
-                className={`h-7 px-2.5 rounded-lg border text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:text-ink-disabled ${on ? "border-primary bg-blue-50 text-primary" : "border-slate-200 bg-white text-ink-secondary hover:bg-slate-50"}`}>{g.name}</button>;
+                className={`hit44 h-7 px-2.5 rounded-lg border text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:text-ink-disabled ${on ? "border-primary bg-blue-50 text-primary" : "border-slate-200 bg-white text-ink-secondary hover:bg-slate-50"}`}>{g.name}</button>;
             })}
           </div>
         </div>

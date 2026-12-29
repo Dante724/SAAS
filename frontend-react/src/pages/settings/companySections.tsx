@@ -1,5 +1,6 @@
 import { useId, useState, type ReactNode } from "react";
 import Button from "../../components/Button";
+import { Select } from "../../components/Field";
 import Switch from "../../components/Switch";
 import { M } from "../../components/Shell";
 
@@ -22,10 +23,15 @@ const SECTIONS = {
   attendance: ["clock_attendance_enabled"],
   twoStep: ["require_mfa"],
   // Job defaults
-  time: ["clock_wo_enabled", "clock_labour_billing"],
+  time: ["clock_wo_enabled", "clock_job_switch", "clock_max_jobs", "clock_labour_billing"],
   parts: ["part_arrived_alerts"],
   visibility: ["default_comment_visibility", "default_file_visibility"],
 } as const;
+export const JOB_SWITCH = [
+  ["pause", "Pause the previous job", "One job runs at a time."],
+  ["several", "Run several at once", "Time is split evenly between the jobs."],
+  ["ask", "Ask each time", "They pick: pause the first, or run both."],
+] as const;
 type SecKey = keyof typeof SECTIONS;
 const snap = (co: any, keys: readonly string[]) => JSON.stringify(keys.map((k) => co?.[k] ?? null));
 const pick = (co: any, keys: readonly string[]) => Object.fromEntries(keys.map((k) => [k, co?.[k]]));
@@ -100,6 +106,36 @@ export function useCompanySections({ co, setCo, saved, onSave }: CompanyProps) {
     </div>
   );
 
+  // What starting another job does to the one already running.
+  const jobSwitch = () => {
+    const v = co?.clock_job_switch || "pause";
+    const q = "When someone starts another job";
+    return (
+      <div className="py-3 border-t border-slate-100">
+        <span className="block text-sm text-ink-primary">{q}</span>
+        <div role="radiogroup" aria-label={q} className="mt-2 grid grid-cols-1 sm:grid-cols-3 gap-2">
+          {JOB_SWITCH.map(([key, label, hint]) => (
+            <button key={key} type="button" role="radio" aria-checked={v === key} onClick={() => set("clock_job_switch", key)}
+              className={`text-left rounded-xl border p-3 transition-colors ${v === key ? "border-primary bg-primary/5" : "border-slate-200 hover:bg-slate-50"}`}>
+              <span className={`block text-sm font-semibold ${v === key ? "text-primary" : "text-ink-primary"}`}>{label}</span>
+              <span className="block text-xs text-ink-tertiary mt-0.5">{hint}</span>
+            </button>
+          ))}
+        </div>
+        {v !== "pause" && (
+          <div className="mt-3 flex items-center gap-3">
+            <label htmlFor="clock-max-jobs" className="min-w-0"><span className="block text-sm text-ink-primary">Most jobs at once</span><span className="block text-xs text-ink-tertiary">Starting one more pauses the oldest.</span></label>
+            <span className="ml-auto w-20 flex-shrink-0">
+              <Select id="clock-max-jobs" value={String(co?.clock_max_jobs || 2)} onChange={(e: any) => set("clock_max_jobs", Number(e.target.value))}>
+                {[2, 3, 4, 5].map((n) => <option key={n} value={n}>{n}</option>)}
+              </Select>
+            </span>
+          </div>
+        )}
+      </div>
+    );
+  };
+
   // Private / Shown to customer, for the defaults on new comments and files.
   const visibility = (k: string, label: string) => {
     const v = co?.[k] === "public" ? "public" : "private";
@@ -109,7 +145,7 @@ export function useCompanySections({ co, setCo, saved, onSave }: CompanyProps) {
         <div role="radiogroup" aria-label={label} className="ml-auto inline-flex rounded-lg bg-slate-100 p-0.5 flex-shrink-0">
           {([["private", "Private", "lock"], ["public", "Shown to customer", "visibility"]] as const).map(([val, text, icon]) => (
             <button key={val} type="button" role="radio" aria-checked={v === val} onClick={() => set(k, val)}
-              className={`px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1 transition-colors ${v === val ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>
+              className={`hit44 px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1 transition-colors ${v === val ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>
               <M n={icon} c="text-sm" />{text}
             </button>
           ))}
@@ -118,5 +154,5 @@ export function useCompanySections({ co, setCo, saved, onSave }: CompanyProps) {
     );
   };
 
-  return { set, saveOf, sw, visibility };
+  return { set, saveOf, sw, jobSwitch, visibility };
 }

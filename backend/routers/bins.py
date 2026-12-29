@@ -57,11 +57,28 @@ async def find_by_code(db, org_id: str, code: str, *, names: bool = True) -> Opt
     if not code:
         return None
     base = select(StorageBin).where(StorageBin.org_id == org_id, StorageBin.active == True)  # noqa: E712
-    b = (await db.execute(base.where(StorageBin.barcode.in_({code, code.upper()})))).scalars().first()
+    b = (await db.execute(base.where(func.upper(StorageBin.barcode) == code.upper()))).scalars().first()
     if b or not names:
         return b
     named = (await db.execute(base.where(func.lower(StorageBin.name) == code.lower()).limit(2))).scalars().all()
     return named[0] if len(named) == 1 else None
+
+
+async def find_by_name(db, org_id: str, name: str, *, location_id: str, warehouse_id: Optional[str] = None) -> Optional[StorageBin]:
+    """The bin a typed name means to someone working at `location_id`: the one there (in
+    `warehouse_id` when two warehouses there share the name), else a bin of that name elsewhere, so
+    the caller can say it's at another location. None when the name fits no bin, or several here."""
+    name = (name or "").strip()
+    if not name:
+        return None
+    named = (await db.execute(select(StorageBin).where(
+        StorageBin.org_id == org_id, StorageBin.active == True,  # noqa: E712
+        func.lower(StorageBin.name) == name.lower()).order_by(StorageBin.created_at))).scalars().all()
+    here = [b for b in named if b.location_id == location_id]
+    if len(here) > 1:
+        here = [b for b in here if b.warehouse_id == warehouse_id]
+        return here[0] if len(here) == 1 else None
+    return (here or named or [None])[0]
 
 
 @router.get("")

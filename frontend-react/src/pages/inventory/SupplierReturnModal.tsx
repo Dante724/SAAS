@@ -94,7 +94,7 @@ export default function SupplierReturnModal({ products, preselected, onClose, on
   }
 
   const label = "block text-xs font-semibold text-ink-tertiary mb-1";
-  const sel = "w-full glass-input rounded-xl px-3 py-2 text-xs";
+  const sel = "w-full glass-input h-9 rounded-xl px-3 text-xs";
   return (
     <Drawer label="New return to supplier" title="New return to supplier" onClose={onClose}
       sub="Stock goes back to the supplier. Customer returns are made on the sale."
@@ -148,11 +148,11 @@ export default function SupplierReturnModal({ products, preselected, onClose, on
           {lines.map((l, i) => (
             <div key={l.key}>
               <div className="flex items-center gap-2">
-                <TeklySelect aria-label={`Product ${i + 1}`} value={l.part_id} onChange={(e) => setLine(i, { part_id: e.target.value, serials: [], bins: undefined })} className="flex-1 min-w-0 glass-input rounded-xl px-3 py-2 text-xs">
+                <TeklySelect aria-label={`Product ${i + 1}`} value={l.part_id} onChange={(e) => setLine(i, { part_id: e.target.value, serials: [], bins: undefined })} className="flex-1 min-w-0 glass-input h-9 rounded-xl px-3 text-xs">
                   <option value="">Select product…</option>
                   {products.map((p) => <option key={p.id} value={p.id}>{p.name}{p.sku ? ` (${p.sku})` : ""}</option>)}
                 </TeklySelect>
-                <input type="number" min={1} aria-label={`Quantity ${i + 1}`} value={l.qty} onChange={(e) => setLine(i, { qty: Number(e.target.value) })} className="w-20 glass-input rounded-xl px-3 py-2 text-xs text-right" />
+                <input type="number" min={1} aria-label={`Quantity ${i + 1}`} value={l.qty} onChange={(e) => setLine(i, { qty: Number(e.target.value) })} className="w-20 glass-input h-9 rounded-xl px-3 text-xs text-right" />
                 <button type="button" aria-label="Remove line" onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))} className="w-8 h-8 rounded-lg hover:bg-rose-50 text-ink-tertiary hover:text-rose-600 flex items-center justify-center"><M n="delete" c="text-sm" /></button>
               </div>
               {l.part_id && isSerialized(l.part_id) && (
@@ -169,7 +169,7 @@ export default function SupplierReturnModal({ products, preselected, onClose, on
       </div>
 
       <div><label htmlFor="sr-note" className={label}>Note</label>
-        <textarea id="sr-note" value={f.note} onChange={(e) => set({ note: e.target.value })} rows={2} placeholder="RMA number, courier, anything the supplier asked for" className={sel} /></div>
+        <textarea id="sr-note" value={f.note} onChange={(e) => set({ note: e.target.value })} rows={2} placeholder="RMA number, courier, anything the supplier asked for" className={`${sel} !h-auto py-2`} /></div>
     </Drawer>
   );
 }

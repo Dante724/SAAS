@@ -28,10 +28,15 @@ describe("payroll-only role and Finance", () => {
   it("sees no Payroll tab when the plan has no payroll", () => {
     expect(financeTabs(only("can_view_payroll", "can_manage_payroll"), false)).toEqual([]);
   });
-  it("a finance role keeps every tab it had", () => {
-    expect(financeTabs(only("can_view_finance", "can_view_cashbox", "can_view_payroll", "can_manage_payroll"), true)).toEqual(
+  it("a finance role with the profit right keeps every tab it had", () => {
+    expect(financeTabs(only("can_view_finance", "can_see_profit", "can_view_cashbox", "can_view_payroll", "can_manage_payroll"), true)).toEqual(
       ["cashboxes", "overview", "pnl", "expenses", "reconcile", "balances", "refunds", "payroll"]);
     expect(financeTabs(only("can_view_finance"), true)).not.toContain("cashboxes");
+  });
+  // 392: Profit & loss needs the profit right (GET /finance/pnl is can_see_profit).
+  it("drops Profit & loss without the profit right", () => {
+    expect(financeTabs(only("can_view_finance"), true)).not.toContain("pnl");
+    expect(financeTabs(only("can_view_finance", "can_see_profit"), true)).toContain("pnl");
   });
   // QA 21 Dec 2026 (H1): a Manager-based role with the Payroll group off kept Manage payroll
   // (it sat under Administration) and, with the finance right, saw everyone's pay.

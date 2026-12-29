@@ -223,6 +223,8 @@ export default function ClientsHub() {
     finally { setBulkBusy(false); }
   }
   const canExport = can("can_export_clients"), canDelete = can("can_delete_clients");
+  // Supplier money (what we owe) is visible with the purchase-price OR the finance right.
+  const canSupplierMoney = can("can_view_purchase_price") || can("can_view_finance");
 
   const clientColDefs: ColumnDef<Client>[] = [
     { key: "sel", label: <input type="checkbox" aria-label="Select all" checked={allSel} onChange={toggleAll} />, width: 40, resizable: false, draggable: false,
@@ -231,7 +233,7 @@ export default function ClientsHub() {
     { key: "phone", label: "Phone", width: 130, render: (c) => <span className="tabular-nums whitespace-nowrap">{c.phone || "—"}</span> },
     { key: "email", label: "Email", width: 180, render: (c) => <span className="block truncate text-ink-tertiary" title={c.email || undefined}>{c.email || "—"}</span> },
     { key: "tier", label: "Tier", width: 90, render: (c) => <TierPill tier={c.loyalty_tier} /> },
-    { key: "balance", label: "Balance", sortField: "balance", num: true, width: 110, render: (c) => <span className="font-semibold text-ink-primary">{money(c.balance ?? 0)}</span> },
+    { key: "balance", label: "Balance", sortField: "balance", num: true, width: 110, render: (c) => <span className="font-semibold text-ink-primary">{c.balance == null ? "—" : money(c.balance)}</span> },
     { key: "assets", label: term.assets, num: true, width: 90, render: (c) => <span className="font-semibold text-ink-primary">{c.devices?.length ?? 0}</span> },
     { key: "orders", label: "Orders", sortField: "order_count", num: true, width: 90, render: (c) => <span className="font-semibold text-ink-primary">{c.order_count ?? 0}</span> },
     { key: "actions", label: <span className="sr-only">Actions</span>, width: 56, resizable: false, draggable: false, render: (c) => <span onClick={(e) => e.stopPropagation()}><MoreMenu label={`More actions for ${c.name || "contact"}`} items={[
@@ -249,7 +251,8 @@ export default function ClientsHub() {
     { key: "phone", label: "Phone", width: 130, render: (s) => <span className="tabular-nums">{s.phone || "—"}</span> },
     { key: "email", label: "Email", width: 180, render: (s) => <span className="block truncate text-ink-tertiary" title={s.email || undefined}>{s.email || "—"}</span> },
     { key: "lead_days", label: "Lead days", sortField: "lead_days", num: true, width: 100, render: (s) => s.lead_days ?? "—" },
-    { key: "balance", label: "Balance", sortField: "balance", num: true, width: 110, render: (s) => <span className="font-semibold text-ink-primary">{s.balance == null ? "—" : money(s.balance)}</span> },
+    // Balance here is supplier money — only for a viewer with the purchase-price or finance right.
+    ...(canSupplierMoney ? [{ key: "balance", label: "Balance", sortField: "balance", num: true, width: 110, render: (s: Supplier) => <span className="font-semibold text-ink-primary">{s.balance == null ? "—" : money(s.balance)}</span> } as ColumnDef<Supplier>] : []),
   ];
   const sSort = useClientSort<Supplier>({ field: "name", dir: "asc" });
   const sColPrefs = useColumnPrefs("suppliers-list", supplierColDefs);
@@ -286,7 +289,7 @@ export default function ClientsHub() {
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
               {tab === "clients" && canDelete && <button onClick={() => setShowDeleted(true)} className={`${btnGhost} bg-white`} title="Contacts deleted in the last 30 days"><M n="history" c="text-sm" />Recently deleted</button>}
               {tab === "clients" && <TagFilterChip value={tagId} onChange={(id) => { setTagId(id); clearSel(); }} />}
-              <div className="relative w-full sm:w-72"><M n="search" c="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-tertiary text-sm pointer-events-none" /><input value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search contacts" className="glass-input w-full h-9 rounded-xl pl-8 pr-3 py-2 text-sm text-ink-primary" placeholder="Search name, phone or email…" /></div>
+              <div className="relative w-full sm:w-72"><M n="search" c="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-tertiary text-sm pointer-events-none" /><input value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search contacts" className="glass-input h-9 w-full rounded-xl pl-8 pr-3 text-sm text-ink-primary" placeholder="Search name, phone or email…" /></div>
             </div>
           </div>
 
@@ -297,7 +300,7 @@ export default function ClientsHub() {
               <M n="check_circle" c="text-sm text-emerald-600" />
               <span className="text-emerald-800">Merged {merged.count} contact{merged.count === 1 ? "" : "s"} into {merged.targetName}.</span>
               <div className="flex-1" />
-              <button onClick={undoMerge} disabled={bulkBusy} className="px-3 py-1.5 rounded-lg bg-white border border-emerald-300 text-emerald-700 hover:bg-emerald-50 disabled:opacity-50 flex items-center gap-1"><M n="history" c="text-sm" />Undo</button>
+              <button onClick={undoMerge} disabled={bulkBusy} className="hit44 px-3 py-1.5 rounded-lg bg-white border border-emerald-300 text-emerald-700 hover:bg-emerald-50 disabled:opacity-50 flex items-center gap-1"><M n="history" c="text-sm" />Undo</button>
               <button aria-label="Close" onClick={() => setMerged(null)} className="px-2 py-1.5 rounded-lg hover:bg-emerald-100 text-emerald-700"><M n="close" c="text-sm" /></button>
             </div>
           )}
@@ -307,7 +310,7 @@ export default function ClientsHub() {
               <M n="check_circle" c="text-sm text-emerald-600" />
               <span className="text-emerald-800">{deletedText(deleted.names)} You can restore {deleted.ids.length === 1 ? "it" : "them"} for 30 days.</span>
               <div className="flex-1" />
-              <button onClick={undoDelete} disabled={bulkBusy} className="px-3 py-1.5 rounded-lg bg-white border border-emerald-300 text-emerald-700 hover:bg-emerald-50 disabled:opacity-50 flex items-center gap-1"><M n="history" c="text-sm" />Undo</button>
+              <button onClick={undoDelete} disabled={bulkBusy} className="hit44 px-3 py-1.5 rounded-lg bg-white border border-emerald-300 text-emerald-700 hover:bg-emerald-50 disabled:opacity-50 flex items-center gap-1"><M n="history" c="text-sm" />Undo</button>
               <button aria-label="Close" onClick={() => setDeleted(null)} className="px-2 py-1.5 rounded-lg hover:bg-emerald-100 text-emerald-700"><M n="close" c="text-sm" /></button>
             </div>
           )}
@@ -407,9 +410,11 @@ export default function ClientsHub() {
   );
 }
 
-/* Combined balance after a merge: what they owe, their credit, or nothing at all. */
+/* Combined balance after a merge: what they owe, their credit, or nothing at all. A null total means
+ * a supplier balance was withheld from this viewer, so it can't be summed — show a neutral dash. */
 export function balanceText(b?: number | null): string {
-  const v = Math.round((b ?? 0) * 100) / 100;
+  if (b == null) return "—";
+  const v = Math.round(b * 100) / 100;
   if (v > 0) return `${money(v)} owed`;
   if (v < 0) return `${money(-v)} credit`;
   return "Nothing owed";
@@ -483,7 +488,7 @@ function NewSupplierDrawer({ onClose, onCreated }: { onClose: () => void; onCrea
           {[["name", "Supplier name *"], ["contact_name", "Contact person"], ["phone", "Phone"], ["email", "Email"], ["lead_days", "Lead time (days)"]].map(([k, l]) => (
             <div key={k}>
               <label className="block text-xs font-semibold text-ink-tertiary mb-1">{l}</label>
-              <input value={f[k]} onChange={set(k)} type={k === "lead_days" ? "number" : "text"} className="w-full bg-white border border-slate-200 rounded-lg text-sm px-3 py-2 focus:outline-none focus:ring-1 focus:ring-primary" />
+              <input value={f[k]} onChange={set(k)} type={k === "lead_days" ? "number" : "text"} className="w-full bg-white border border-slate-200 rounded-xl text-sm px-3 h-9 focus:outline-none focus:ring-1 focus:ring-primary" />
             </div>
           ))}
     </Drawer>

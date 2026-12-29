@@ -57,7 +57,7 @@ export default function NewAccountDrawer({ edit, onClose, onSaved }: Props) {
 
   const Seg = ({ opts, value, onChange }: { opts: [string, string][]; value: string; onChange: (v: string) => void }) => (
     <div className="inline-flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200/60">
-      {opts.map(([v, label]) => <button key={v} type="button" onClick={() => onChange(v)} className={`px-3.5 py-1.5 rounded-md text-xs font-semibold ${value === v ? "bg-white text-ink-primary shadow-xs" : "text-ink-tertiary hover:text-ink-primary"}`}>{label}</button>)}
+      {opts.map(([v, label]) => <button key={v} type="button" onClick={() => onChange(v)} className={`hit44 px-3.5 py-1.5 rounded-md text-xs font-semibold ${value === v ? "bg-white text-ink-primary shadow-xs" : "text-ink-tertiary hover:text-ink-primary"}`}>{label}</button>)}
     </div>
   );
   const Check = ({ v, set, label }: { v: boolean; set: (b: boolean) => void; label: string }) => (
@@ -75,11 +75,11 @@ export default function NewAccountDrawer({ edit, onClose, onSaved }: Props) {
         <div className="space-y-5 text-xs">
           {tab === "general" ? (<>
             <div className="flex items-center gap-1.5 flex-wrap">
-              {ICONS.map((ic) => <button key={ic} type="button" aria-label={`Select icon ${ic}`} onClick={() => setIcon(ic)} className={`w-8 h-8 rounded-lg border flex items-center justify-center ${icon === ic ? "border-primary bg-blue-50 text-primary" : "border-slate-200 text-ink-tertiary hover:bg-slate-50"}`}><M n={ic} c="text-base" /></button>)}
+              {ICONS.map((ic) => <button key={ic} type="button" aria-label={`Select icon ${ic}`} onClick={() => setIcon(ic)} className={`hit44 w-8 h-8 rounded-lg border flex items-center justify-center ${icon === ic ? "border-primary bg-blue-50 text-primary" : "border-slate-200 text-ink-tertiary hover:bg-slate-50"}`}><M n={ic} c="text-base" /></button>)}
             </div>
-            <div><label className="block font-semibold text-ink-secondary mb-1">Title <span className="text-rose-500">*</span></label><input autoFocus value={name} onChange={(e) => setName(e.target.value)} className="glass-input w-full px-3 py-2.5 rounded-lg text-sm font-semibold text-ink-primary" placeholder="e.g. Main Register" /></div>
+            <div><label className="block font-semibold text-ink-secondary mb-1">Title <span className="text-rose-500">*</span></label><input autoFocus value={name} onChange={(e) => setName(e.target.value)} className="glass-input h-9 w-full px-3 rounded-xl text-sm font-semibold text-ink-primary" placeholder="e.g. Main Register" /></div>
             <div><label className="block font-semibold text-ink-secondary mb-1">Currency <span className="text-rose-500">*</span></label>
-              <TeklySelect value={currency} onChange={(e) => setCurrency(e.target.value)} disabled={!!edit} className="glass-input w-full px-3 py-2.5 rounded-lg text-sm font-semibold text-ink-primary appearance-none disabled:opacity-60">{curOpts.map(([c, l]) => <option key={c} value={c}>{l}</option>)}</TeklySelect>
+              <TeklySelect value={currency} onChange={(e) => setCurrency(e.target.value)} disabled={!!edit} className="glass-input h-9 w-full px-3 rounded-xl text-sm font-semibold text-ink-primary appearance-none disabled:opacity-60">{curOpts.map(([c, l]) => <option key={c} value={c}>{l}</option>)}</TeklySelect>
               {edit && <p className="text-xs text-ink-tertiary mt-1">Currency is locked after creation.</p>}</div>
             <div><label className="block font-semibold text-ink-secondary mb-1.5">Type</label><Seg opts={[["company", "Company account"], ["location", "Location account"]]} value={type} onChange={(v) => setType(v as any)} /></div>
             <Check v={virtual} set={setVirtual} label="Virtual account" />
@@ -88,8 +88,8 @@ export default function NewAccountDrawer({ edit, onClose, onSaved }: Props) {
               <Check v={fees} set={setFees} label="Include transaction fees" />
               {fees && (
                 <div className="grid grid-cols-2 gap-3 pl-6">
-                  <div><label className="block font-semibold text-ink-secondary mb-1">Percentage fee (%)</label><input type="number" value={feePct} onChange={(e) => setFeePct(e.target.value)} className="glass-input w-full px-3 py-2 rounded-lg text-xs font-mono font-semibold" /></div>
-                  <div><label className="block font-semibold text-ink-secondary mb-1">Flat fee ({currency})</label><input type="number" value={feeFixed} onChange={(e) => setFeeFixed(e.target.value)} className="glass-input w-full px-3 py-2 rounded-lg text-xs font-mono font-semibold" /></div>
+                  <div><label className="block font-semibold text-ink-secondary mb-1">Percentage fee (%)</label><input type="number" value={feePct} onChange={(e) => setFeePct(e.target.value)} className="glass-input h-9 w-full px-3 rounded-xl text-xs font-mono font-semibold" /></div>
+                  <div><label className="block font-semibold text-ink-secondary mb-1">Flat fee ({currency})</label><input type="number" value={feeFixed} onChange={(e) => setFeeFixed(e.target.value)} className="glass-input h-9 w-full px-3 rounded-xl text-xs font-mono font-semibold" /></div>
                 </div>
               )}
             </div>
