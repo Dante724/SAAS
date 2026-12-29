@@ -500,6 +500,69 @@ class CommissionEngine:
                 note=f"Creation commission for {order.order_number}")
         await self.db.commit()
 
+    async def accrue_for_sale(self, sale) -> None:
+        """H-22 — a counter (POS) sale pays the seller commission on each product line, using the
+        same `product_sold` rules (and exceptional product→category→profile priority, and per-employee
+        coefficient) that work orders use. Called once a sale is created; idempotent on the line key,
+        so a retried create never double-pays. A counter sale always deducts stock, so the event is
+        always `product_sold` (never the no-deduction variant)."""
+        from backend.models import SaleLine
+        seller = sale.seller_id
+        if not seller:
+            await self.db.commit()
+            return
+        lines = (await self.db.execute(select(SaleLine).where(SaleLine.sale_id == sale.id))).scalars().all()
+        for line in lines:
+            if line.kind != "product" or not line.ref_id:
+                continue
+            line_total = _money(line.total)          # after the line discount, before tax (tax is stored apart)
+            margin = _money(line_total - _money(line.cost_price) * _money(line.qty))
+            category = await self._part_category(line.ref_id)
+            rules = self._resolve_exceptional(
+                await self._rules_for("product_sold", seller, category, order=None), line)
+            if not rules:
+                continue
+            coeff = await self._employee_coeff(seller, part_id=line.ref_id, category=category)
+            for r in rules:
+                amt = _money(self.compute_amount(r, line_total=line_total, margin=margin) * coeff)
+                await self._accrue_once(
+                    employee_id=seller, amount=amt, event="product_sold", rule_id=r.id,
+                    ref_type="sale_line", ref_id=line.id,
+                    base_key=f"product_sold:sale:{line.id}:{r.id}:{seller}",
+                    note=f"Counter sale {sale.sale_number}")
+        await self.db.commit()
+
+    async def reverse_for_sale(self, sale) -> None:
+        """A deleted/voided counter sale claws back the open net of the commission it paid, in the
+        same accrual group (so a later restore could re-accrue). Nothing already paid is touched."""
+        from backend.models import SaleLine
+        line_ids = (await self.db.execute(select(SaleLine.id).where(SaleLine.sale_id == sale.id))).scalars().all()
+        if not line_ids:
+            await self.db.commit()
+            return
+        rows = (await self.db.execute(select(EmployeeBalanceLedger).where(
+            EmployeeBalanceLedger.org_id == self.org_id,
+            EmployeeBalanceLedger.entry_type.in_(("commission", "clawback")),
+            EmployeeBalanceLedger.accrual_key.isnot(None),
+            EmployeeBalanceLedger.ref_id.in_(line_ids))
+            .order_by(EmployeeBalanceLedger.created_at))).scalars().all()
+        groups: dict[str, list] = {}
+        for e in rows:
+            groups.setdefault(e.accrual_key, []).append(e)
+        for key, entries in groups.items():
+            first = next((e for e in entries if e.entry_type == "commission"), None)
+            if first is None:
+                continue
+            net, _, n_rows = await self._group_state(key)
+            if net == 0 or (net > 0) != (_money(first.amount) > 0):
+                continue
+            await self._post(
+                employee_id=first.employee_id, entry_type="clawback", amount=-_money(net),
+                event=first.event, rule_id=first.rule_id, ref_type="sale_void", ref_id=sale.id,
+                idempotency_key=f"sale-void:{key}@{n_rows}", accrual_key=key,
+                note=f"Sale {sale.sale_number} deleted")
+        await self.db.commit()
+
     async def clawback_for_order_reopen(self, order: Order):
         """Order left a closed state: reverse what is still open of every commission earned by
         working or closing it. Creation commission is not tied to closing, so it stays; the

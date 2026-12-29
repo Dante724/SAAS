@@ -13,7 +13,7 @@ import { api, downloadAuthed, getLocationScope, idempotencyKey, openAuthedDoc } 
 import { missingBarcodesMessage } from "../../lib/barcodes";
 import { shrinkImageFile } from "../../lib/files";
 import { Product, Supplier, PO, Service, Bundle, Asset, currencySymbol, money } from "./types";
-import { analyzePaste, gridToRows, mergeRemap, loadRememberedMap, saveRememberedMap, fileToGrid, mapByHeader, splitSerials, FIELD_LABELS, FIELD_ORDER } from "./pasteMap";
+import { analyzePaste, gridToRows, mergeRemap, loadRememberedMap, saveRememberedMap, fileToGrid, mapByHeader, splitSerials, postingCost, bookedCost, costSource, initialChoice, needsChoice, isNewChoice, FIELD_LABELS, FIELD_ORDER } from "./pasteMap";
 import type { PasteField, PostRow } from "./pasteMap";
 import InventoryDrawer, { DrawerKind } from "./InventoryDrawer";
 import PODrawer from "./PODrawer";
@@ -434,6 +434,7 @@ export default function InventoryHub() {
   }
   const canExportProducts = can("can_export_products"), canArchiveProducts = can("can_delete_products");
   const canMergeProducts = can("can_merge_products"), canCreatePOs = can("can_create_purchase_orders");
+  const canCost = can("can_view_purchase_price");   // PO totals are prices — a no-price role sees "—"
   // Owner rule (22 Dec 2026, like Orderry): what a role can't do is left out, not greyed.
   // Stock postings, write-offs, the reorder lists and every bulk action but Print labels need
   // "Manage inventory" on the server (/catalog/products/bulk, /inventory/parts/bulk-adjust,
@@ -813,7 +814,7 @@ export default function InventoryHub() {
                       <td className={`py-3.5 ${canCreatePOs ? "pl-2" : "pl-5"} px-3 font-mono font-semibold text-primary`}>{po.po_number || po.id}</td>
                       <td className="py-3.5 px-3 font-semibold text-ink-primary">{supName[po.supplier_id || ""] || <span className="text-ink-tertiary font-normal">—</span>}</td>
                       <td className="py-3.5 px-3 text-ink-secondary">{po.expected_at ? fmtDay(po.expected_at) : <span className="text-ink-tertiary">—</span>}</td>
-                      <td className="py-3.5 px-3 text-right tabular-nums font-semibold text-ink-primary">{money(po.total)}</td>
+                      <td className="py-3.5 px-3 text-right tabular-nums font-semibold text-ink-primary">{canCost ? money(po.total) : <span className="text-ink-tertiary font-normal">—</span>}</td>
                       <td className="py-3.5 px-3 text-center"><span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold border ${cls}`}>{sentence(st)}</span></td>
                       <td className="py-3.5 pr-5 pl-2 text-right" onClick={(e) => e.stopPropagation()}><button aria-label="Print / PDF" onClick={() => openAuthedDoc(`/print/purchase-order/${po.id}`).catch(() => alertDialog("Couldn't open the PO PDF. Try again."))} title="Print / PDF" className="p-1.5 rounded-lg text-ink-tertiary hover:text-primary hover:bg-slate-100 align-middle"><M n="print" c="text-sm" /></button></td>
                     </tr>
@@ -1248,10 +1249,11 @@ export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCr
 type PType = "standard" | "serialized" | "expiry";
 type ReviewRow = Omit<PostRow, "serials"> & {
   match_status: "matched" | "unsure" | "new"; part_id: string | null; part_name?: string | null; sku?: string | null;
-  candidates?: { id: string; name: string; sku?: string; serialized?: boolean; expiry_tracking?: boolean }[]; chosen: string;
+  candidates?: { id: string; name: string; sku?: string; serialized?: boolean; expiry_tracking?: boolean; last_cost?: number | null; has_last_cost?: boolean }[]; chosen: string;
   serialized?: boolean; expiry_tracking?: boolean; ptype: PType;          // 16a: type for a new product
   serials: string[]; serialState?: { blocked: number; checking: boolean }; expiry_date?: string;
   bin_id?: string;                                  // this row's own bin; none = the posting's
+  last_cost?: number | null;                        // the matched product's last known cost (blank → this)
   src?: PostRow;                                    // the typed row it came from
 };
 // Is this review row serial-tracked, given what the user picked? (a match keeps its own type)
@@ -1267,15 +1269,21 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
   const [putBin, setPutBin] = useState<ScannedBin | null>(null);    // ii144c: put the delivery away into a bin
   const binsOn = useBinsEnabled();
   const bins = useLocationBins(locId, binsOn);
-  const blank = (): PostRow => ({ code: "", mpn: "", name: "", qty: 1, purchase_price: 0, markup_pct: 0 });
+  const blank = (): PostRow => ({ code: "", mpn: "", name: "", qty: 1, purchase_price: "", markup_pct: 0 });
   const [rows, setRows] = useState<PostRow[]>([blank()]);
   const [review, setReview] = useState<ReviewRow[] | null>(null);
-  const [kept, setKept] = useState<Record<string, { serials: string[]; ptype: PType; expiry_date?: string }>>({});
-  const rowKey = (r: { code?: string | null; mpn?: string | null; name?: string | null }) => [r.code || "", r.mpn || "", r.name || ""].join("|").toLowerCase();
+  // B2: keyed by the source ROW object, not by code/MPN/name — two rows that share all three used
+  // to collide here (the last one won), so after Back they swapped products. Identity keeps them apart.
+  type Kept = { serials: string[]; ptype: PType; expiry_date?: string; chosen: string };
+  const [kept, setKept] = useState<Map<PostRow, Kept>>(new Map());
   const backToEdit = () => {
-    if (review) setKept(Object.fromEntries(review.map((r) => [rowKey(r), { serials: r.serials, ptype: r.ptype, expiry_date: r.expiry_date }])));
-    // The bin stays on the typed row, so removing or adding another row can't move or lose it.
-    if (review) setRows(rows.map((x) => { const r = review.find((v) => v.src === x); return r ? { ...x, bin_id: r.bin_id } : x; }));
+    if (review) {
+      // The bin stays on the typed row, so removing or adding another row can't move or lose it.
+      const nextRows = rows.map((x) => { const r = review.find((v) => v.src === x); return r ? { ...x, bin_id: r.bin_id } : x; });
+      const km = new Map<PostRow, Kept>();
+      review.forEach((r) => { const i = r.src ? rows.indexOf(r.src) : -1; if (i >= 0) km.set(nextRows[i], { serials: r.serials, ptype: r.ptype, expiry_date: r.expiry_date, chosen: r.chosen }); });
+      setKept(km); setRows(nextRows);
+    }
     setReview(null);
   };
   const [pasteOpen, setPasteOpen] = useState(false); const [pasteText, setPasteText] = useState("");
@@ -1335,7 +1343,7 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
     try {
       const fd = new FormData(); fd.append("file", await shrinkImageFile(f));
       const r = await api.postForm<any>("/inventory/postings/extract", fd);
-      const rws: PostRow[] = (r.rows || []).map((x: any) => ({ code: x.code || "", mpn: x.mpn || "", name: x.name || "", qty: Number(x.qty) || 1, purchase_price: Number(x.purchase_price) || 0, markup_pct: 0 }));
+      const rws: PostRow[] = (r.rows || []).map((x: any) => ({ code: x.code || "", mpn: x.mpn || "", name: x.name || "", qty: Number(x.qty) || 1, purchase_price: x.purchase_price ? Number(x.purchase_price) : "", markup_pct: 0 }));
       if (rws.length) { setRows(rws); setMapCols(null); setDataGrid(null); setInfo(`Read ${rws.length} line${rws.length === 1 ? "" : "s"} from the file. Check each one before posting.`); }
       else setInfo(r.note || "Nothing detected in that file. Paste or type the rows instead.");
     } catch (e: any) { setErr(e.message || "Could not read file"); }
@@ -1346,13 +1354,20 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
     if (!clean.length) { setErr("Add at least one row (code, MPN or name + qty)."); return; }
     setBusy(true); setErr(null);
     try {
-      const r = await api.post<any>("/inventory/postings/preview", { rows: clean.map((x) => ({ code: x.code || null, mpn: x.mpn || null, name: x.name || null, qty: Number(x.qty), purchase_price: Number(x.purchase_price) || null, markup_pct: x.markup_pct ? Number(x.markup_pct) : null, product_type: x.product_type || null, ...(splitSerials(x.serials).length ? { serials: splitSerials(x.serials) } : {}) })) });
+      const r = await api.post<any>("/inventory/postings/preview", { rows: clean.map((x) => ({ code: x.code || null, mpn: x.mpn || null, name: x.name || null, qty: Number(x.qty), purchase_price: postingCost(x.purchase_price), markup_pct: x.markup_pct ? Number(x.markup_pct) : null, product_type: x.product_type || null, ...(splitSerials(x.serials).length ? { serials: splitSerials(x.serials) } : {}) })) });
       // Back → edit → review again keeps what was scanned and chosen for the same row.
       setReview((r.rows || []).map((rr: any) => {
-        const k = kept[rowKey(rr)];
         const src = clean[rr.index ?? -1];
+        const k = src ? kept.get(src) : undefined;
         return { ...rr, src, bin_id: src?.bin_id, ptype: (k?.ptype || rr.product_type || "standard") as PType, serials: k?.serials?.length ? k.serials : (rr.serials?.length ? rr.serials : splitSerials(clean[rr.index ?? -1]?.serials)),
-          expiry_date: k?.expiry_date, chosen: rr.match_status === "matched" ? rr.part_id : (rr.candidates?.[0]?.id || "__new__") };
+          // B-01 follow-up: the cost the person typed, read from the row they entered — the preview
+          // response strips it for a role that can't see prices, which would wrongly block posting.
+          purchase_price: src?.purchase_price ?? "",
+          // A similar ("unsure") name starts with nothing chosen — the user must pick. Only an exact
+          // match chooses itself, and a genuinely new name is "__new__". A kept choice (unchanged row,
+          // back→edit→review) wins so the pick survives a round trip.
+          expiry_date: k?.expiry_date,
+          chosen: initialChoice(rr.match_status, rr.part_id, k?.chosen) };
       }));
     } catch (e: any) { setErr(e.message || "Could not match rows"); } finally { setBusy(false); }
   }
@@ -1365,32 +1380,49 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
   // 16b: serial-tracked rows need one good serial per unit before stock can move.
   const needSerials = (review || []).filter((r) => rowSerialized(r) && (r.serials.length !== unitsOf(r) || unitsOf(r) !== Number(r.qty)));
   const badSerials = (review || []).filter((r) => rowSerialized(r) && (r.serialState?.blocked || r.serialState?.checking));
+  // B-01 follow-up: a new product with no cost to fall back on can't be posted — enter a cost, or 0 for free stock.
+  // A similar-name row must have a product chosen before it can post — never guess, never auto-create.
+  const needChoice = (review || []).filter(needsChoice);
+  // Cost is only "needed" once a product is settled; an unchosen row is covered by needChoice instead.
+  const needCost = (review || []).filter((r) => !needsChoice(r) && costSource(r) === "needed");
   async function doCommit() {
     if (!review) return;
     if (needSerials.length && !genSerials) { setErr(`${needSerials.length} row${needSerials.length === 1 ? " still needs" : "s still need"} a serial for each unit.`); return; }
     if (badSerials.length) { setErr("Fix the serials marked in red first."); return; }
+    if (needCost.length) { setErr(`${needCost.length} row${needCost.length === 1 ? " needs" : "s need"} a cost. Type it, or 0 for free stock.`); return; }
+    if (needChoice.length) { setErr(`${needChoice.length} row${needChoice.length === 1 ? " still needs" : "s still need"} a product chosen.`); return; }
     setBusy(true); setErr(null);
     try {
       const body = {
         location_id: locId, supplier_id: supplierId || null, note: note || null, bin_id: putBin?.id || null, generate_serials: genSerials,
-        rows: review.map((r) => r.chosen && r.chosen !== "__new__"
-          ? { part_id: r.chosen, qty: Number(r.qty), purchase_price: Number(r.purchase_price) || null, markup_pct: r.markup_pct ? Number(r.markup_pct) : null, ...extras(r) }
-          : { new_name: (r.name || r.code || r.mpn || "").trim(), new_sku: r.code || null, new_mpn: r.mpn || null, new_type: r.ptype, qty: Number(r.qty), purchase_price: Number(r.purchase_price) || null, markup_pct: r.markup_pct ? Number(r.markup_pct) : null, ...extras(r) }),
+        // B1: only an explicit "__new__" creates a product. A real part id posts onto that product;
+        // an empty choice can't reach here (needChoice blocks it) and must never fall through to new_name.
+        rows: review.map((r) => isNewChoice(r.chosen)
+          ? { new_name: (r.name || r.code || r.mpn || "").trim(), new_sku: r.code || null, new_mpn: r.mpn || null, new_type: r.ptype, qty: Number(r.qty), purchase_price: postingCost(r.purchase_price), markup_pct: r.markup_pct ? Number(r.markup_pct) : null, ...extras(r) }
+          : { part_id: r.chosen, qty: Number(r.qty), purchase_price: postingCost(r.purchase_price), markup_pct: r.markup_pct ? Number(r.markup_pct) : null, ...extras(r) }),
       };
       await api.postOnce("/inventory/postings/commit", body, commitKey.current);   // a retry posts the stock once
       onDone();
     } catch (e: any) { setErr(e.message || "Could not post"); setBusy(false); }
   }
   const stBadge = (s: string) => s === "matched" ? "bg-emerald-50 text-emerald-700" : s === "unsure" ? "bg-amber-50 text-amber-700" : "bg-blue-50 text-primary";
-  const newCount = review?.filter((r) => !r.chosen || r.chosen === "__new__").length || 0;
+  const newCount = review?.filter((r) => isNewChoice(r.chosen)).length || 0;
+  // B4: why "Post stock" is greyed, shown on screen (not just a hover title) so a phone sees it too.
+  const plural = (n: number) => (n === 1 ? "" : "s");
+  const postBlock = !review ? "" :
+    needChoice.length ? `Choose a product for ${needChoice.length} row${plural(needChoice.length)} first.` :
+    (needSerials.length && !genSerials) ? `Enter a serial for each unit on ${needSerials.length} row${plural(needSerials.length)}.` :
+    badSerials.length ? "Fix the serials marked in red first." :
+    needCost.length ? `Enter a cost for ${needCost.length} row${plural(needCost.length)} (0 for free stock).` : "";
 
   return (
     <Drawer title={review ? "Review stock posting" : "New stock posting"} label={review ? "Review stock posting" : "New stock posting"} onClose={onClose}
       footer={<>
           {!review
             ? <button onClick={doPreview} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Matching…" : "Review and match"}</button>
-            : <button onClick={doCommit} disabled={busy || (!genSerials && needSerials.length > 0) || badSerials.length > 0} title={needSerials.length && !genSerials ? "Enter a serial for each unit first" : undefined} className="h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold disabled:opacity-60">{busy ? "Posting…" : "Post stock"}</button>}
+            : <button onClick={doCommit} disabled={busy || (!genSerials && needSerials.length > 0) || badSerials.length > 0 || needCost.length > 0 || needChoice.length > 0} title={postBlock || undefined} className="h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold disabled:opacity-60">{busy ? "Posting…" : "Post stock"}</button>}
           <button onClick={review ? backToEdit : onClose} className={buttonClass("secondary", "md")}>{review ? "Back" : "Cancel"}</button>
+          {postBlock && !busy && <span className="text-xs text-amber-700 font-medium self-center">{postBlock}</span>}
       </>}>
           {err && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
           {info && <div className="rounded-lg bg-blue-50 border border-blue-200 text-primary text-xs px-3 py-2">{info}</div>}
@@ -1444,7 +1476,7 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
                   <input value={r.mpn} onChange={(e) => setRow(i, "mpn", e.target.value)} placeholder="MPN" aria-label="MPN" className={`${fld} w-24 min-w-0`} />
                   <input value={r.name} onChange={(e) => setRow(i, "name", e.target.value)} placeholder="Product name (if new)" className={`${fld} flex-1`} />
                   <input type="number" min={0} value={r.qty} onChange={(e) => setRow(i, "qty", Number(e.target.value))} className={`${fld} w-12 text-right`} />
-                  <input type="number" min={0} value={r.purchase_price} onChange={(e) => setRow(i, "purchase_price", Number(e.target.value))} className={`${fld} w-16 text-right`} />
+                  <input type="number" min={0} value={r.purchase_price} placeholder="avg" title="Leave blank to use the product's average cost; type 0 for free stock" onChange={(e) => setRow(i, "purchase_price", e.target.value === "" ? "" : Number(e.target.value))} className={`${fld} w-16 text-right`} />
                   <input type="number" min={0} value={r.markup_pct} onChange={(e) => setRow(i, "markup_pct", Number(e.target.value))} className={`${fld} w-12 text-right`} />
                   <button aria-label="Remove line" onClick={() => { setRows(rows.filter((_, j) => j !== i)); clearMap(); }} className="w-8 h-8 rounded-lg hover:bg-rose-50 text-ink-tertiary hover:text-rose-600 flex items-center justify-center"><M n="delete" c="text-sm" /></button>
                   {r.serials !== undefined && <input value={r.serials} onChange={(e) => setRow(i, "serials", e.target.value)} placeholder="Serials, comma-separated" aria-label="Serial numbers" className={`${fld} basis-full text-xs font-mono`} />}
@@ -1462,16 +1494,18 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
             <label className="flex items-center gap-2 text-xs text-ink-secondary"><input type="checkbox" checked={genSerials} onChange={(e) => setGenSerials(e.target.checked)} />Generate the missing serial numbers for me</label>
             <div className="space-y-1.5">
               {review.map((r, i) => {
-                const ser = rowSerialized(r), exp = rowExpiry(r), isNew = !r.chosen || r.chosen === "__new__";
+                const ser = rowSerialized(r), exp = rowExpiry(r), isNew = isNewChoice(r.chosen);
+                const unchosen = needsChoice(r);   // similar name, no product picked yet
                 const units = unitsOf(r), missing = ser ? Math.max(0, units - r.serials.length) : 0;
                 return (
                 <div key={i} className="border border-slate-100 rounded-lg px-2.5 py-2 space-y-2">
                   <div className="flex items-center gap-2">
-                    <span className={`text-xs font-semibold  px-1.5 py-0.5 rounded ${stBadge(isNew ? "new" : "matched")}`}>{isNew ? "new" : "match"}</span>
+                    <span className={`text-xs font-semibold  px-1.5 py-0.5 rounded ${stBadge(isNew ? "new" : unchosen ? "unsure" : "matched")}`}>{isNew ? "new" : unchosen ? "Not sure" : "match"}</span>
                     <div className="flex-1 min-w-0">
                       <div className="text-xs font-semibold text-ink-primary truncate">{r.part_name || r.name || r.code || r.mpn || ""}</div>
                       {(r.candidates && r.candidates.length > 0) ? (
-                        <TeklySelect value={r.chosen} onChange={(e) => setReviewRow(i, { chosen: e.target.value })} className="mt-1 glass-input rounded-xl text-xs px-2 py-1 w-full">
+                        <TeklySelect value={r.chosen} aria-label={`Product for ${r.name || r.code || r.mpn || "this row"}`} onChange={(e) => setReviewRow(i, { chosen: e.target.value })} className="mt-1 glass-input rounded-xl text-xs px-2 py-1 w-full">
+                          <option value="">Choose a product</option>
                           {r.candidates.map((c) => <option key={c.id} value={c.id}>{c.name}{c.sku ? ` (${c.sku})` : ""}</option>)}
                           <option value="__new__">+ Create new: {r.name || r.code}</option>
                         </TeklySelect>
@@ -1485,7 +1519,14 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
                       </TeklySelect>
                     ) : (ser || exp) && <span className="text-xs font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-ink-secondary">{ser ? "Serial-tracked" : "Expiry-tracked"}</span>}
                     <span className="text-xs text-ink-tertiary">×{r.qty}</span>
-                    <span className="text-xs tabular-nums text-ink-secondary w-14 text-right">{money(r.purchase_price || 0)}</span>
+                    {(() => {
+                      if (unchosen) return <span className="text-xs text-ink-tertiary w-24 text-right" title="Choose a product first.">—</span>;
+                      const src = costSource(r), booked = bookedCost(r);
+                      if (src === "needed") return <span className="text-xs font-semibold text-rose-700 w-24 text-right" title="A new product with no earlier cost. Enter one, or 0 for free stock.">Enter a cost</span>;
+                      if (src === "last_cost") return <span className="text-xs tabular-nums w-24 text-right text-amber-700" title="No cost entered, so the product's average cost will be used.">
+                        {booked != null ? <>{money(booked)}<span className="font-semibold"> · avg</span></> : "Average cost"}</span>;
+                      return <span className="text-xs tabular-nums w-24 text-right text-ink-secondary">{booked != null ? money(booked) : "—"}</span>;
+                    })()}
                   </div>
                   {bins.length > 0 && (
                     <div className="flex items-center gap-2 text-xs">
@@ -1683,7 +1724,11 @@ function PartsToOrderModal({ onClose, onCreated }: { onClose: () => void; onCrea
     setBusy(g.sid); setErr(null);
     try {
       await api.post("/inventory/po", { supplier_id: g.sid, location_id: locId, draft: true, on_credit: true,
-        lines: g.rows.map((r) => ({ part_id: r.part_id, qty_ordered: Math.ceil(r.shortfall), unit_cost: r.unit_cost || 0 })) });
+        // B6 #1: only send a cost we actually know is positive. A never-priced product — or any product
+        // when a role can't see prices (the cost field is redacted to undefined) — is left blank, so the
+        // server books it at the product's own average on receipt instead of coercing it to 0 (free).
+        lines: g.rows.map((r) => ({ part_id: r.part_id, qty_ordered: Math.ceil(r.shortfall),
+          ...(typeof r.unit_cost === "number" && r.unit_cost > 0 ? { unit_cost: r.unit_cost } : {}) })) });
       onCreated();
     } catch (e: any) { setErr(e.message || "Could not create PO"); setBusy(""); }
   }

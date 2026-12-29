@@ -161,11 +161,17 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
   // Manual stock adjust (receive / write-off / correction) — backend: POST /inventory/parts/:id/adjust
   const [locs, setLocs] = useState<LocLite[]>([]);
   const [adjOpen, setAdjOpen] = useState(false);
+  // A refusal shows inline by the Apply button (not the drawer-foot toast, which a taller footer
+  // hides on a phone), red and announced to screen readers; it clears on the next try or a change.
+  const [adjErr, setAdjErr] = useState<string | null>(null);
   const [adjLoc, setAdjLoc] = useState(""); const [adjQty, setAdjQty] = useState(""); const [adjType, setAdjType] = useState("receive"); const [adjNote, setAdjNote] = useState(""); const [adjBusy, setAdjBusy] = useState(false);
   const [adjSerials, setAdjSerials] = useState<string[]>([]);   // QA F2: serialized stock comes in with a serial per unit
   const binsOn = useBinsEnabled();
   const adjBins = useLocationBins(adjLoc, binsOn && adjOpen);
   const [adjBin, setAdjBin] = useState("");                     // stock coming in: "" = the default bin
+  // B-01 hole: an item with no saved cost needs one to be received/corrected up. Price-visible staff
+  // get an optional box (blank = average, 0 = free); others get a message they can act on.
+  const [adjCost, setAdjCost] = useState<number | "">("");
   const [adjReload, setAdjReload] = useState(0);      // look at the shelves again after a refusal
   const [adjPicked, setAdjPicked] = useState<PickedLine>();     // stock going out: the bins it leaves
   const flash = (m: string) => { setToast(m); setTimeout(() => setToast(null), 2000); };
@@ -258,20 +264,31 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
   const adjOut = adjType === "writeoff" || Number(adjQty) < 0;
   const adjTakes = binsOn && adjOut && !p.serialized && Number(adjQty) !== 0;   // which bins it leaves
   async function submitAdjust() {
-    if (!adjLoc || !adjQty) { flash("Pick a location and quantity"); return; }
+    setAdjErr(null);
+    if (!adjLoc || !adjQty) { setAdjErr("Pick a location and quantity"); return; }
     const wrong = adjTakes && binsProblem([{ name: p.name || "this product", bins: adjPicked }]);
-    if (wrong) { flash(wrong); return; }
+    if (wrong) { setAdjErr(wrong); return; }
     const withSerials = adjNeedsSerials;
-    if (withSerials && adjSerials.length !== Number(adjQty)) { flash(`Scan the IMEI / serial of each unit: ${adjSerials.length} of ${Number(adjQty)} done`); return; }
+    if (withSerials && adjSerials.length !== Number(adjQty)) { setAdjErr(`Scan the IMEI / serial of each unit: ${adjSerials.length} of ${Number(adjQty)} done`); return; }
     setAdjBusy(true);
     try {
       await api.post(`/inventory/parts/${id}/adjust`, { location_id: adjLoc, qty: Number(adjQty), movement_type: adjType, note: adjNote || null,
+        ...(seeCost && !adjOut && adjCost !== "" ? { unit_cost: Number(adjCost) } : {}),
         ...(withSerials ? { serials: adjSerials } : {}), ...(adjTakes && adjPicked ? { bins: adjPicked.picks } : {}),
         ...(!adjOut && adjBin ? { bin_id: adjBin } : {}) });
       flash("Stock adjusted");
-      setAdjOpen(false); setAdjQty(""); setAdjNote(""); setAdjSerials([]); setAdjBin(""); setAdjPicked(undefined);
+      setAdjOpen(false); setAdjQty(""); setAdjNote(""); setAdjSerials([]); setAdjBin(""); setAdjCost(""); setAdjPicked(undefined);
       setStock(null); setMoves(null); setBatches(null);   // refetch affected tabs
-    } catch (e: any) { flash(e.message || "Couldn't adjust the stock"); if (binsChanged(e)) setAdjReload((n) => n + 1); } finally { setAdjBusy(false); }
+    } catch (e: any) {
+      // 383: a refusal shows in the drawer's red message block (setAdjErr), not a toast hidden behind
+      // the footer. 390: a missing saved cost gets the "enter a unit cost" wording, and a no-price role
+      // is told to ask someone who can set prices instead.
+      const m = e.message || "";
+      setAdjErr(/no earlier cost/i.test(m)
+        ? (seeCost ? "No saved cost yet. Enter a unit cost (0 for free stock)." : "No price set for this item yet, so it can't be received. Ask someone who can set prices to add one first.")
+        : (m || "Couldn't adjust the stock"));
+      if (binsChanged(e)) setAdjReload((n) => n + 1);
+    } finally { setAdjBusy(false); }
   }
 
   const set = (k: string, v: any) => setP((s: any) => ({ ...s, [k]: v }));
@@ -537,20 +554,26 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
           {kind === "product" && ptab === "stock" && (<>
             <div className="flex items-center justify-between mb-3">
               <span className="text-xs font-semibold text-ink-tertiary">{binsOn ? "Stock by location and bin" : "Stock by location"}</span>
-              {canStock && <button type="button" onClick={() => setAdjOpen((o) => !o)} className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-50 text-primary border border-blue-100 text-xs font-semibold hover:bg-blue-100 transition-colors"><M n={adjOpen ? "close" : "tune"} c="text-sm" />{adjOpen ? "Cancel" : "Adjust stock"}</button>}
+              {canStock && <button type="button" onClick={() => { setAdjErr(null); setAdjOpen((o) => !o); }} className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-50 text-primary border border-blue-100 text-xs font-semibold hover:bg-blue-100 transition-colors"><M n={adjOpen ? "close" : "tune"} c="text-sm" />{adjOpen ? "Cancel" : "Adjust stock"}</button>}
             </div>
             {adjOpen && canStock && (
               <div className="mb-3 rounded-2xl bg-slate-50/70 border border-slate-200/80 p-3.5 space-y-3">
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1"><label className="block text-xs font-semibold text-ink-tertiary">Location</label>
-                    <div className="relative"><TeklySelect value={adjLoc} onChange={(e) => { setAdjLoc(e.target.value); setAdjBin(""); }} className="glass-input bg-none block w-full h-9 px-3 pr-8 text-sm font-semibold text-ink-primary rounded-xl appearance-none">{locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect><M n="expand_more" c="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-tertiary pointer-events-none text-sm" /></div></div>
+                    <div className="relative"><TeklySelect value={adjLoc} onChange={(e) => { setAdjErr(null); setAdjLoc(e.target.value); setAdjBin(""); }} className="glass-input bg-none block w-full h-9 px-3 pr-8 text-sm font-semibold text-ink-primary rounded-xl appearance-none">{locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect><M n="expand_more" c="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-tertiary pointer-events-none text-sm" /></div></div>
                   <div className="space-y-1"><label className="block text-xs font-semibold text-ink-tertiary">Type</label>
-                    <div className="relative"><TeklySelect value={adjType} onChange={(e) => setAdjType(e.target.value)} className="glass-input bg-none block w-full h-9 px-3 pr-8 text-sm font-semibold text-ink-primary rounded-xl appearance-none"><option value="receive">Receive (+)</option><option value="writeoff">Write off (damaged or lost)</option><option value="adjust">Correction</option></TeklySelect><M n="expand_more" c="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-tertiary pointer-events-none text-sm" /></div></div>
+                    <div className="relative"><TeklySelect value={adjType} onChange={(e) => { setAdjErr(null); setAdjType(e.target.value); }} className="glass-input bg-none block w-full h-9 px-3 pr-8 text-sm font-semibold text-ink-primary rounded-xl appearance-none"><option value="receive">Receive (+)</option><option value="writeoff">Write off (damaged or lost)</option><option value="adjust">Correction</option></TeklySelect><M n="expand_more" c="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-tertiary pointer-events-none text-sm" /></div></div>
                 </div>
                 <div className="grid grid-cols-2 gap-3">
-                  <div className="space-y-1"><label className="block text-xs font-semibold text-ink-tertiary">Quantity</label><input type="number" value={adjQty} onChange={(e) => setAdjQty(e.target.value)} className="glass-input font-mono block w-full h-9 px-3 text-sm font-semibold text-ink-primary rounded-xl" placeholder="0" /></div>
+                  <div className="space-y-1"><label className="block text-xs font-semibold text-ink-tertiary">Quantity</label><input type="number" value={adjQty} onChange={(e) => { setAdjErr(null); setAdjQty(e.target.value); }} className="glass-input font-mono block w-full h-9 px-3 text-sm font-semibold text-ink-primary rounded-xl" placeholder="0" /></div>
                   <div className="space-y-1"><label className="block text-xs font-semibold text-ink-tertiary">Note</label><input value={adjNote} onChange={(e) => setAdjNote(e.target.value)} className="glass-input block w-full h-9 px-3 text-sm font-semibold text-ink-primary rounded-xl" placeholder="Reason (optional)" /></div>
                 </div>
+                {seeCost && !adjOut && (
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1"><label className="block text-xs font-semibold text-ink-tertiary">Unit cost (optional)</label>
+                      <input type="number" min={0} value={adjCost} onChange={(e) => setAdjCost(e.target.value === "" ? "" : Math.max(0, Number(e.target.value) || 0))} className="glass-input font-mono block w-full h-9 px-3 text-sm font-semibold text-ink-primary rounded-xl" placeholder="avg" title="Blank uses the product's average cost; 0 = free stock. Needed only for an item with no saved cost yet." /></div>
+                  </div>
+                )}
                 {!adjOut && adjBins.length > 0 && (
                   <div className="space-y-1"><label htmlFor="adjust-into-bin" className="block text-xs font-semibold text-ink-tertiary">Into bin</label>
                     <BinSelect id="adjust-into-bin" aria-label="Into bin" bins={adjBins} value={adjBin} onChange={setAdjBin} /></div>
@@ -565,6 +588,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
                       ? <UnitSerials partId={id || ""} need={Math.floor(Number(adjQty))} value={adjSerials} onChange={setAdjSerials} label={p.name} showBins={binsOn} />
                       : <SerialEntry value={adjSerials} onChange={setAdjSerials} target={Math.floor(Number(adjQty))} partId={id} />}</div>
                 )}
+                {adjErr && <div role="alert" className="flex items-start gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700"><M n="error" c="text-sm mt-px shrink-0" /><span className="min-w-0">{adjErr}</span></div>}
                 <div className="flex justify-end"><button type="button" onClick={submitAdjust} disabled={adjBusy} className={buttonClass("primary", "md")}>{adjBusy ? "Saving…" : "Apply adjustment"}</button></div>
               </div>
             )}
@@ -792,7 +816,9 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
             );
           })()}
         </div>
-        {toast && <div className="absolute bottom-20 left-1/2 -translate-x-1/2 bg-ink-primary text-white text-xs font-semibold px-4 py-2 rounded-xl shadow-clay-drawer z-20">{toast}</div>}
+        {/* Info/success toast: sticks to the bottom of the scrolling body, which ends where the footer
+            begins, so it floats just above the footer at any footer height instead of hiding behind it. */}
+        {toast && <div className="sticky bottom-3 mx-auto w-fit max-w-[90%] bg-ink-primary text-white text-xs font-semibold px-4 py-2 rounded-xl shadow-clay-drawer text-center z-20">{toast}</div>}
     </Drawer>
       {moveRow && id && moveRow.location_id && <MoveStockDialog partId={id} partName={p.name || "product"} locationId={moveRow.location_id} fromBinId={moveRow.bin_id || null}
         fromLabel={moveRow.bin ? rowLabel(moveRow) : `${moveRow.location} (no bin)`} max={moveRow.available}

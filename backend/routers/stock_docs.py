@@ -124,10 +124,12 @@ async def _stock_rows(db: AsyncSession, part_id: str, warehouse) -> list[StockLe
 
 async def _take_stock(db: AsyncSession, part_id: str, warehouse, qty: float, *,
                       doc: str, bin_id: Optional[str] = None, picks: Optional[list] = None,
-                      spare: Optional[dict] = None) -> list:
+                      spare: Optional[dict] = None, layer_cost: Optional[dict] = None) -> list:
     """Take the stock off the shelf and its cost layers; returns [(bin, qty), …] actually drawn.
     `picks` are the bins a person chose (`bin_picks`): exactly those, or 409. `bin_id` is only where to
-    start (a serial unit's own bin, the bin a corrected line used)."""
+    start (a serial unit's own bin, the bin a corrected line used). When `layer_cost` (a dict) is
+    passed, it is filled with {"units", "cost"}: the units actually drawn from cost layers and what
+    those specific units cost — so a return can credit what was paid, not the moving average (H-04)."""
     if picks or spare:
         part = (await db.execute(select(Part).where(Part.id == part_id))).scalar_one()
         picks = await bin_picks.settle(db, warehouse.org_id, part, picks, warehouse.location_id, qty, spare=spare,
@@ -135,7 +137,7 @@ async def _take_stock(db: AsyncSession, part_id: str, warehouse, qty: float, *,
     if picks:
         drawn = await bin_picks.draw(db, warehouse.org_id, part, warehouse.location_id, picks,
                                      rows=await _stock_rows(db, part_id, warehouse), warehouse_id=warehouse.id)
-        await _deplete_batches_fefo(db, part_id, warehouse, qty)
+        await _deplete_batches_fefo(db, part_id, warehouse, qty, layer_cost=layer_cost)
         return drawn
     if bin_id:
         await stock_rows.check_bin(db, warehouse.org_id, warehouse.location_id, bin_id)
@@ -151,21 +153,26 @@ async def _take_stock(db: AsyncSession, part_id: str, warehouse, qty: float, *,
         name = (await db.execute(select(Part.name).where(Part.id == part_id))).scalar_one_or_none()
         raise HTTPException(
             409, f"Only {e.have:g} of “{name}” in this warehouse — can't {doc} {qty:g}.")
-    await _deplete_batches_fefo(db, part_id, warehouse, qty)
+    await _deplete_batches_fefo(db, part_id, warehouse, qty, layer_cost=layer_cost)
     return stock_rows.per_bin(drawn)
 
 
-async def _deplete_batches_fefo(db: AsyncSession, part_id: str, warehouse, qty: float) -> None:
+async def _deplete_batches_fefo(db: AsyncSession, part_id: str, warehouse, qty: float, *,
+                                layer_cost: Optional[dict] = None) -> None:
     """First-Expired-First-Out batch depletion: the layers with the nearest expiry go first, so the
     expiration report doesn't keep flagging stock that has already left.
 
     Audit INV-02: through the one layer service (`stock_consume`) — the warehouse's layers plus the
     location's untagged ones (older data; they were never drained before), locked and read fresh
     (two documents at once each wrote qty_remaining from what they read). Units no layer covers
-    (stock from before cost layers) need nothing more: the caller already took them off the shelf."""
+    (stock from before cost layers) need nothing more: the caller already took them off the shelf.
+    `layer_cost`, when passed, is filled with the units drawn and their cost (H-04)."""
     from backend.services import stock_consume
-    await stock_consume._consume_layers(db, warehouse.org_id, part_id, qty, warehouse.location_id,
-                                        fefo=True, warehouse_id=warehouse.id)
+    units, cost = await stock_consume._consume_layers(db, warehouse.org_id, part_id, qty, warehouse.location_id,
+                                                      fefo=True, warehouse_id=warehouse.id)
+    if layer_cost is not None:
+        layer_cost["units"] = units
+        layer_cost["cost"] = cost
 
 
 async def _restore_batches(db: AsyncSession, part_id: str, warehouse, qty: float) -> None:
@@ -253,6 +260,48 @@ async def _cost(db: AsyncSession, part_id: str, given: Optional[float]) -> Decim
     return asked
 
 
+async def _assert_free(db: AsyncSession, part: Part, w, qty: float, *, doc: str) -> None:
+    """H-10: a write-off or return to supplier may only take FREE stock — on-hand minus what is
+    held for jobs. Taking reserved units out from under a job (the till already blocks this) left
+    the job short and the shelf showing more reserved than it held. Release the hold first."""
+    available, reserved = await stock_rows.totals(db, part.id, w.location_id)
+    free = available - reserved
+    # Only block the genuinely-reserved band (free < qty <= on-hand). An over-draw past on-hand
+    # falls through to the normal not-enough-stock refusal downstream.
+    if float(qty) > free + 1e-9 and float(qty) <= available + 1e-9:
+        raise HTTPException(
+            409, f"Can't {doc} {float(qty):g} of “{part.name}” — only {max(free, 0):g} are free; "
+                 f"the rest are reserved for a job. Release the hold first.")
+
+
+async def _return_credit(db: AsyncSession, part_id: str, given: Optional[float], qty: float,
+                         layer_cost: dict) -> Decimal:
+    """H-04 — a supplier return credits the ORIGINAL purchase price of the units returned: the
+    actual cost drawn from their FIFO/FEFO cost layers (two lots bought at 100 and 200 credit 100
+    and 200, not the 150 moving average). Units no layer covers (stock from before cost layers)
+    fall back to the recorded cost. An explicit unit_cost may lower the credit (a supplier who
+    gives back less), never inflate it past what was paid (B-04); an untracked-cost product keeps
+    whatever credit was agreed."""
+    from backend.services.stock_posting import known_cost
+    p = (await db.execute(select(Part).where(Part.id == part_id))).scalar_one_or_none()
+    recorded = Decimal(str(await known_cost(db, p) if p else 0))
+    q = Decimal(str(qty))
+    drawn_units = Decimal(str(layer_cost.get("units", 0)))
+    drawn_cost = Decimal(str(layer_cost.get("cost", 0)))
+    uncovered = max(q - drawn_units, Decimal("0"))
+    actual_total = drawn_cost + uncovered * recorded
+    per_unit = (actual_total / q) if q > 0 else recorded
+    if given is None:
+        return per_unit.quantize(Decimal("0.0001"))
+    asked = Decimal(str(given))
+    # Cap at what was actually paid for these units (B-04); an untracked product (no cost known)
+    # keeps the agreed credit.
+    if per_unit > 0 and asked > per_unit + Decimal("0.01"):
+        raise HTTPException(422, f"A return can credit at most what was paid "
+                                 f"({per_unit:.2f}) per unit, not {asked:.2f}.")
+    return asked
+
+
 # ══ Build 87: returns to supplier ════════════════════════════════════════════
 class ReturnIn(BaseModel):
     supplier_id: Optional[str] = None
@@ -264,16 +313,20 @@ class ReturnIn(BaseModel):
     lines: list[DocLine]
 
 
-def _ser_return(r: PurchaseReturn, lines: list[PurchaseReturnLine]) -> dict:
-    return {"id": r.id, "number": r.number, "warehouse_id": r.warehouse_id,
-            "supplier_id": r.supplier_id, "settlement": r.settlement,
-            "account_id": r.account_id, "total": float(r.total or 0),
-            "status": r.status, "paid": r.paid, "note": r.note,
-            "created_at": r.created_at.isoformat() if r.created_at else None,
-            "lines": [{"id": ln.id, "part_id": ln.part_id, "qty": ln.qty,
-                       "unit_cost": float(ln.unit_cost or 0),
-                       "total": float(ln.total or 0),
-                       "serialized_item_id": ln.serialized_item_id} for ln in lines]}
+def _ser_return(r: PurchaseReturn, lines: list[PurchaseReturnLine], costs: bool = True) -> dict:
+    # A return is valued at supplier cost, so its totals are cost — hidden from a role without the
+    # purchase-price right (the middleware already drops unit_cost; "total" it can't judge in general).
+    d = {"id": r.id, "number": r.number, "warehouse_id": r.warehouse_id,
+         "supplier_id": r.supplier_id, "settlement": r.settlement,
+         "account_id": r.account_id,
+         "status": r.status, "paid": r.paid, "note": r.note,
+         "created_at": r.created_at.isoformat() if r.created_at else None,
+         "lines": [{"id": ln.id, "part_id": ln.part_id, "qty": ln.qty,
+                    **({"unit_cost": float(ln.unit_cost or 0), "total": float(ln.total or 0)} if costs else {}),
+                    "serialized_item_id": ln.serialized_item_id} for ln in lines]}
+    if costs:
+        d["total"] = float(r.total or 0)
+    return d
 
 
 @router.get("/returns")
@@ -292,7 +345,9 @@ async def list_returns(
     rows = (await db.execute(q.order_by(PurchaseReturn.created_at.desc()).limit(200))).scalars().all()
     rows = await _reachable_docs(db, current, rows)      # SEC-04
     lines = await rows_by(db, PurchaseReturnLine, PurchaseReturnLine.return_id, [r.id for r in rows])
-    return {"items": [_ser_return(r, lines.get(r.id, [])) for r in rows]}
+    from backend.services.redact import can_see_costs
+    costs = await can_see_costs(db, current)
+    return {"items": [_ser_return(r, lines.get(r.id, []), costs) for r in rows]}
 
 
 @router.post("/returns", status_code=201)
@@ -366,10 +421,15 @@ async def _create_return(data: ReturnIn, db: AsyncSession, current: Employee):
                 raise HTTPException(422, f"Return “{part.name}” one unit per line, naming its IMEI / serial")
             if unit is not None and (unit.status != "in_stock" or unit.location_id != w.location_id):
                 raise HTTPException(409, f"{unit.serial_number} isn't in stock here")
-        cost = await _cost(db, ln.part_id, ln.unit_cost)
+        await _assert_free(db, part, w, ln.qty, doc="return")   # H-10: don't take job-reserved units
+        # H-04: draw first, capturing the cost of the units actually drawn from their layers, so the
+        # credit is the original purchase price of those units, not the product's moving average.
+        drawn_cost: dict = {}
         drawn = await _take_stock(db, ln.part_id, w, ln.qty, doc="return",
                                   bin_id=unit.bin_id if unit else None, picks=_picks(ln, unit),
-                                  spare=None if unit else bin_picks.chosen_in(data.lines[at + 1:], ln.part_id))
+                                  spare=None if unit else bin_picks.chosen_in(data.lines[at + 1:], ln.part_id),
+                                  layer_cost=drawn_cost)
+        cost = await _return_credit(db, ln.part_id, ln.unit_cost, ln.qty, drawn_cost)
         if unit is not None:
             unit.status = "written_off"
             serial_log.record(db, unit, "returned", ref_type="purchase_return", ref_id=doc.id,
@@ -408,7 +468,8 @@ async def _create_return(data: ReturnIn, db: AsyncSession, current: Employee):
     await db.refresh(doc)
     lines = (await db.execute(select(PurchaseReturnLine).where(
         PurchaseReturnLine.return_id == doc.id))).scalars().all()
-    return _ser_return(doc, lines)
+    from backend.services.redact import can_see_costs
+    return _ser_return(doc, lines, await can_see_costs(db, current))
 
 
 @router.delete("/returns/{return_id}")
@@ -573,6 +634,7 @@ async def _create_write_off(data: WriteOffIn, db: AsyncSession, current: Employe
                 raise HTTPException(422, f"Write off “{part.name}” one unit per line, naming its IMEI / serial")
             if unit is not None and (unit.status != "in_stock" or unit.location_id != w.location_id):
                 raise HTTPException(409, f"{unit.serial_number} isn't in stock here")
+        await _assert_free(db, part, w, ln.qty, doc="write off")   # H-10: don't take job-reserved units
         cost = await _cost(db, ln.part_id, ln.unit_cost)
         drawn = await _take_stock(db, ln.part_id, w, ln.qty, doc="write off",
                                   bin_id=unit.bin_id if unit else None, picks=_picks(ln, unit),

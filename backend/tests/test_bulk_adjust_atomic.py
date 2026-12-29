@@ -89,3 +89,20 @@ async def test_a_valid_batch_still_applies_in_one_go(client, tenant, db):
     assert r.status_code == 200, r.text
     assert r.json()["adjusted"] == 2
     assert await _qty(db, a) == 4.0 and await _qty(db, b) == 6.0
+
+
+async def test_a_count_down_into_held_stock_saves_none_of_the_batch(client, tenant, db):
+    from backend.tests.test_h10_reservation_protection import _reserve_all_to_estimate
+    loc = await _loc(client, tenant)
+    a = await _part(client, tenant, "Free A", "HD-A", cost_price=2)
+    held = await _part(client, tenant, "Held", "HD-H", cost_price=2)
+    c = await _part(client, tenant, "Free C", "HD-C", cost_price=2)
+    ok = await client.post("/api/inventory/parts/bulk-adjust", json={"location_id": loc, "rows": [
+        {"part_id": p, "delta": 5} for p in (a, held, c)]}, headers=tenant)
+    assert ok.status_code == 200, ok.text
+    await _reserve_all_to_estimate(client, tenant, loc, held, 4)      # 4 of 5 held for a job, 1 free
+    r = await client.post("/api/inventory/parts/bulk-adjust", json={"location_id": loc, "rows": [
+        {"part_id": a, "delta": -1}, {"part_id": held, "delta": -2}, {"part_id": c, "delta": -1}]}, headers=tenant)
+    assert r.status_code == 409, r.text
+    assert "Held" in r.text and "reserved" in r.text
+    assert [await _qty(db, p) for p in (a, held, c)] == [5.0, 5.0, 5.0]

@@ -139,6 +139,40 @@ async def test_po_receive_refuses_a_blank_cost_line_with_no_prior_cost(client, d
     assert not await _batches(db, pid)
 
 
+async def _no_price_receiver(client, db, H):
+    """A token for a role that may manage inventory but cannot see purchase prices."""
+    from backend.models import Employee, Role
+    from backend.services.auth import hash_password
+    org = (await client.get("/api/auth/me", headers=H)).json()["org_id"]
+    role = Role(org_id=org, name=f"NP {uuid.uuid4().hex[:4]}", perms_explicit=True,
+                permissions={"can_manage_inventory": True, "can_view_purchase_price": False})
+    db.add(role)
+    await db.flush()
+    email = f"np-{uuid.uuid4().hex[:6]}@test.dev"
+    db.add(Employee(org_id=org, name="No price", email=email,
+                    password_hash=hash_password("pw-test-12345"), active=True, role_id=role.id))
+    await db.commit()
+    tok = (await client.post("/api/auth/token", data={"username": email, "password": "pw-test-12345"})).json()
+    return {"Authorization": f"Bearer {tok['access_token']}"}
+
+
+async def test_po_receive_blank_cost_message_fits_the_viewer(client, db):
+    # The refusal must be actionable for whoever hits it. Someone who can see prices is told they may
+    # enter 0 on purpose; a role with no cost box (sees "—") is instead pointed at someone who can
+    # price it — the same wording as Scan to stock — never asked to "enter 0" it can't type (383).
+    H, loc = await _setup(client)
+    sid = await _supplier(client, H)
+    pid = await _product(client, H, "POmystery role")          # never priced
+    po_id = await _po(client, H, loc, sid, {"part_id": pid, "qty_ordered": 2})
+    r = await _receive_all(client, H, po_id)
+    assert r.status_code == 422 and "enter 0 on purpose" in r.text, r.text
+    NP = await _no_price_receiver(client, db, H)
+    r2 = await _receive_all(client, NP, po_id)
+    assert r2.status_code == 422, r2.text
+    assert "set prices" in r2.text and "enter 0 on purpose" not in r2.text, r2.text
+    assert not await _batches(db, pid)                          # nothing booked either way
+
+
 async def test_po_receive_blank_cost_line_takes_the_last_known_cost(client, db):
     H, loc = await _setup(client)
     sid = await _supplier(client, H)

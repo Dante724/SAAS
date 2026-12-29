@@ -96,9 +96,33 @@ def _hide_client_info(row: dict) -> dict:
     return row
 
 
-def _ser_client(c: Client, supplier=None, order_count=None, *, show_info: bool = True) -> dict:
+async def _supplier_linked_ids(db: AsyncSession, org_id: str, client_ids) -> set:
+    """The contact ids that back a supplier — one query, not one per row. A contact's own balance
+    mirrors the supplier debt, so it is supplier money and follows the price-OR-finance rule."""
+    client_ids = [cid for cid in client_ids if cid]
+    if not client_ids:
+        return set()
+    from backend.models import Supplier
+    rows = await db.execute(select(Supplier.client_id).where(
+        Supplier.org_id == org_id, Supplier.client_id.in_(client_ids)))
+    return {cid for (cid,) in rows if cid}
+
+
+def _hide_supplier_money(row: dict) -> dict:
+    """Null a supplier-linked contact's balance (and the supplier facet's) for a viewer without the
+    price-OR-finance right. Null — not 0 — so the UI shows a dash, never a wrong ₹0."""
+    row["balance"] = None
+    if row.get("supplier"):
+        row["supplier"] = {**row["supplier"], "balance": None}
+    return row
+
+
+def _ser_client(c: Client, supplier=None, order_count=None, *, show_info: bool = True,
+                hide_money: bool = False) -> dict:
     row = _ser_client_full(c, supplier, order_count)
-    return row if show_info else _hide_client_info(row)
+    if not show_info:
+        return _hide_client_info(row)
+    return _hide_supplier_money(row) if hide_money else row
 
 
 def _ser_client_full(c: Client, supplier=None, order_count=None) -> dict:
@@ -202,9 +226,13 @@ async def list_clients(
     counts = dict((await db.execute(select(Order.client_id, func.count()).where(
         Order.client_id.in_(ids)).group_by(Order.client_id))).all()) if ids else {}
     from backend.services.auth import has_perm
+    from backend.services.redact import can_see_supplier_money
     show = await has_perm(db, current, CLIENT_INFO_PERM)
-    return {"total": total, "items": [_ser_client(c, order_count=counts.get(c.id, 0), show_info=show)
-                                      for c in clients],
+    linked = set() if await can_see_supplier_money(db, current) else \
+        await _supplier_linked_ids(db, current.org_id, ids)
+    return {"total": total,
+            "items": [_ser_client(c, order_count=counts.get(c.id, 0), show_info=show,
+                                  hide_money=c.id in linked) for c in clients],
             "skip": skip, "limit": limit}
 
 async def _guard_duplicates(db: AsyncSession, org, client_type: Optional[str], *, phone=None,
@@ -460,8 +488,11 @@ async def get_client(
     n_orders = (await db.execute(select(func.count()).select_from(Order).where(
         Order.client_id == client.id, Order.org_id == current.org_id))).scalar_one()
     from backend.services.auth import has_perm
+    from backend.services.redact import can_see_supplier_money
+    hide_money = mirror is not None and not await can_see_supplier_money(db, current)
     return _ser_client(client, supplier=mirror, order_count=n_orders,
-                       show_info=await has_perm(db, current, CLIENT_INFO_PERM))
+                       show_info=await has_perm(db, current, CLIENT_INFO_PERM),
+                       hide_money=hide_money)
 
 @router.post("/{client_id}/portal-link")
 async def issue_portal_link(
@@ -1178,13 +1209,24 @@ async def merge_clients_preview(
         working.update(got)
         fills += [{"field": f, "value": v, "from": s.name} for f, v in got.items()]
 
+    # A supplier-linked party's balance is supplier money. For a viewer without the price-OR-finance
+    # right, null each such balance; if any party is hidden the summed result is unknowable too, so
+    # null it rather than leak the hidden figures through the total.
+    from backend.services.redact import can_see_supplier_money
+    linked = set() if await can_see_supplier_money(db, current) else \
+        await _supplier_linked_ids(db, current.org_id, [target.id, *sids])
+
+    def _bal(party):
+        return None if party.id in linked else float(party.balance or 0)
+
     src_balance = sum(float(s.balance or 0) for s in sources)
+    any_hidden = bool(linked)
     return {
-        "target": {"id": target.id, "name": target.name, "balance": float(target.balance or 0)},
-        "sources": [{"id": s.id, "name": s.name, "balance": float(s.balance or 0)} for s in sources],
+        "target": {"id": target.id, "name": target.name, "balance": _bal(target)},
+        "sources": [{"id": s.id, "name": s.name, "balance": _bal(s)} for s in sources],
         "moved": moved,
         "field_fills": fills,
-        "result_balance": float(target.balance or 0) + src_balance,
+        "result_balance": None if any_hidden else float(target.balance or 0) + src_balance,
     }
 
 
@@ -1351,13 +1393,19 @@ async def _export_rows(db: AsyncSession, current: Employee, ids: Optional[list])
         q = q.where(Client.id.in_(ids))
     q = scoping.scope_clients(q, role, current)
     rows = (await db.execute(q)).scalars().all()
+    # Supplier-linked contacts: their balance is supplier money — blank it in the export for a viewer
+    # without the price-OR-finance right. Ordinary customers export as before.
+    from backend.services.redact import can_see_supplier_money
+    linked = set() if await can_see_supplier_money(db, current) else \
+        await _supplier_linked_ids(db, current.org_id, [c.id for c in rows])
 
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(["name", "phone", "email", "address", "source", "balance", "notes"])
     for c in rows:
+        bal = "" if c.id in linked else (c.balance or 0)
         w.writerow(safe_row([c.name, c.phone or "", c.email or "", c.address or "",
-                             c.source or "", c.balance or 0, c.notes or ""]))
+                             c.source or "", bal, c.notes or ""]))
     # F17: every client export is logged and tells the owner (the selection and the whole list)
     await logged_export(db, current, action="client.export", entity_type="client",
                         what="selected contacts" if ids is not None else "contacts",
@@ -1419,6 +1467,15 @@ async def client_balance(
         Client.id == client_id, Client.org_id == current.org_id))).scalar_one_or_none()
     if not c:
         raise HTTPException(404, "Contact not found")
+    # A supplier-linked contact's balance and ledger are supplier money (price OR finance). A viewer
+    # with neither right keeps the contact page but sees no balance and no entries here.
+    from backend.services.redact import can_see_supplier_money
+    if not await can_see_supplier_money(db, current) and \
+            await _supplier_linked_ids(db, current.org_id, [client_id]):
+        from backend.services import currency as _cur
+        cur = (await _cur.rate_for_code(db, current.org_id, c.currency_code) if c.currency_code
+               else await _cur.resolve_for_client(db, current.org_id, None))
+        return {"balance": None, "currency": cur, "entries": []}
     rows = (await db.execute(select(ClientLedgerEntry).where(
         ClientLedgerEntry.client_id == client_id)
         .order_by(ClientLedgerEntry.created_at.desc()).limit(200))).scalars().all()
@@ -1504,8 +1561,16 @@ async def move_balance(
     key, the same movement again within a few seconds is refused as a double click."""
     from backend.routers.cash import _keyed
     from backend.services.idempotency import run_once
-    return await run_once(db, current.org_id, request, "clients.balance", {"client_id": client_id, "body": data},
-                          lambda: _move_balance(client_id, data, db, current, keyed=_keyed(request)))
+    from backend.services.redact import can_see_supplier_money
+    res = await run_once(db, current.org_id, request, "clients.balance", {"client_id": client_id, "body": data},
+                         lambda: _move_balance(client_id, data, db, current, keyed=_keyed(request)))
+    # The returned balance is supplier money for a supplier-linked contact. Null it for a viewer
+    # without the price-OR-finance right — here, so an idempotent replay of a stored result is gated
+    # by the caller's rights too, not by who first recorded the movement.
+    if res.get("balance") is not None and await _supplier_linked_ids(db, current.org_id, [client_id]) \
+            and not await can_see_supplier_money(db, current):
+        res = {**res, "balance": None}
+    return res
 
 
 async def _move_balance(client_id: str, data: BalanceMoveIn, db: AsyncSession, current: Employee, *,

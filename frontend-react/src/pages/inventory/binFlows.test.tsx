@@ -74,7 +74,15 @@ beforeEach(() => {
       lines: [{ id: "tl", part_id: "p1", part_name: "Screen", qty: 2, serials: [], bins: [{ bin_id: "s2", bin: "Shelf 2", qty: 2 }], to_bin_id: into }] });
     if (p === "/inventory/po/po1") return reply({ id: "po1", po_number: "PO-1", status: "ordered", location_id: "L1", subtotal: 20, total: 20,
       lines: [{ id: "pl", part_id: "p1", part: "Screen", qty_ordered: 2, qty_received: 0, unit_cost: 10 }] });
-    if (p === "/inventory/postings/preview") return reply({ rows: body.rows.map((r: any, index: number) => ({ ...r, index, match_status: "matched", part_id: "p1", part_name: r.name || "Screen", sku: "SCR", candidates: [] })) });
+    // The real preview tells each row whether the product has a last/avg cost to fall back on, so a
+    // blank-cost row needn't block the post (B-01). Without it every blank row would read as "needs a
+    // cost" and the "Post stock" button would stay greyed.
+    if (p === "/inventory/postings/preview") return reply({ rows: body.rows.map((r: any, index: number) => {
+      // Code "AMB" = a similar ("unsure") name with two candidates the user must choose between.
+      if ((r.code || r.name) === "AMB") return { ...r, index, match_status: "unsure", part_id: null, part_name: "AMB", sku: null,
+        candidates: [{ id: "pa", name: "Screen A", sku: "SCA", has_last_cost: true, last_cost: 10 }, { id: "pb", name: "Screen B", sku: "SCB", has_last_cost: true, last_cost: 20 }] };
+      return { ...r, index, match_status: "matched", part_id: "p1", part_name: r.name || "Screen", sku: "SCR", candidates: [], has_last_cost: true, last_cost: 10 };
+    }) });
     if (method === "POST") return reply({ ok: true, line_id: "x", status: "received" });
     return reply({ items: [] });
   }));
@@ -453,5 +461,42 @@ describe("stock list", () => {
     await screen.findAllByLabelText("Bin for Screen");
     await userEvent.click(screen.getByRole("button", { name: "Post stock" }));
     await waitFor(() => expect(sent("/inventory/postings/commit")?.rows.map((r: any) => r.bin_id)).toEqual(["s2", undefined]));
+  });
+  it("stock posting: an unsure row left unchosen shows the reason on screen and blocks the post (B4)", async () => {
+    hub();
+    await screen.findByLabelText("Bin");
+    await userEvent.click(screen.getByRole("button", { name: /Actions/ }));
+    await userEvent.click(await screen.findByRole("button", { name: /Stock posting/ }));
+    const dlg = await screen.findByRole("dialog");
+    fireEvent.change(within(dlg).getAllByLabelText("Code or SKU")[0], { target: { value: "AMB" } });
+    fireEvent.change(within(dlg).getAllByRole("spinbutton")[0], { target: { value: "1" } });
+    await userEvent.click(screen.getByRole("button", { name: "Review and match" }));
+    // Not a hover title: the reason is visible text, so a phone shows it too.
+    expect(await screen.findByText("Choose a product for 1 row first.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Post stock" })).toBeDisabled();
+    // Leaving it unchosen must never post a duplicate: nothing is sent.
+    await userEvent.click(screen.getByRole("button", { name: "Post stock" }));
+    expect(sent("/inventory/postings/commit")).toBeUndefined();
+  });
+  it("stock posting: two unsure rows keep their own product after Back, never swapping (B2)", async () => {
+    hub();
+    await screen.findByLabelText("Bin");
+    await userEvent.click(screen.getByRole("button", { name: /Actions/ }));
+    await userEvent.click(await screen.findByRole("button", { name: /Stock posting/ }));
+    const dlg = await screen.findByRole("dialog");
+    await userEvent.click(within(dlg).getByRole("button", { name: "+ Add row" }));
+    for (const el of within(dlg).getAllByLabelText("Code or SKU")) fireEvent.change(el, { target: { value: "AMB" } });
+    for (const el of within(dlg).getAllByRole("spinbutton")) fireEvent.change(el, { target: { value: "1" } });
+    await userEvent.click(screen.getByRole("button", { name: "Review and match" }));
+    let picks = await screen.findAllByLabelText("Product for AMB");
+    fireEvent.change(picks[0], { target: { value: "pa" } });
+    fireEvent.change(picks[1], { target: { value: "pb" } });
+    await userEvent.click(screen.getByRole("button", { name: "Back" }));
+    await userEvent.click(screen.getByRole("button", { name: "Review and match" }));
+    picks = await screen.findAllByLabelText("Product for AMB");
+    expect((picks[0] as HTMLSelectElement).value).toBe("pa");   // not swapped onto row 1
+    expect((picks[1] as HTMLSelectElement).value).toBe("pb");
+    await userEvent.click(screen.getByRole("button", { name: "Post stock" }));
+    await waitFor(() => expect(sent("/inventory/postings/commit")?.rows.map((r: any) => r.part_id)).toEqual(["pa", "pb"]));
   });
 });
