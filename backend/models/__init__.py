@@ -1084,6 +1084,9 @@ class Appointment(OrgScoped, Base):
     note: Mapped[Optional[str]] = mapped_column(Text)
     order_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("orders.id"), index=True)  # Build 85: appointment → work order
     client_phone: Mapped[Optional[str]] = mapped_column(String(40))                   # Build 85: public appointments
+    # H-50: the email the online visitor typed, kept structured (not buried in `note`) so the
+    # client made/linked when the booking converts carries it (appointments._appointment_to_order).
+    client_email: Mapped[Optional[str]] = mapped_column(String(200))
     # mk02 (P3-07): where an online booking came from (utm tags on the link); passed to the client
     # and the job made from it, never overwriting theirs (services/marketing_source)
     source: Mapped[Optional[str]] = mapped_column(String(100))

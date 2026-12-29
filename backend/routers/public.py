@@ -1795,6 +1795,10 @@ async def create_public_appointment(slug: str, data: PublicAppointmentIn, reques
     b = Appointment(org_id=org.id, location_id=loc.id if loc else None,
                 source=tags["source"], campaign=tags["campaign"], medium=tags["medium"],
                 client_id=client_id, client_name=data.name.strip(),
+                # H-50: keep the typed phone + email structured so the job made from this booking
+                # can create/link a client with both (not lose them inside `note`).
+                client_phone=(data.phone or "").strip()[:40] or None,
+                client_email=(data.email or "").strip()[:200] or None,
                 service_id=data.service_id, employee_id=emp_id,
                 scheduled_for=start, duration_min=dur,
                 note=" | ".join(p for p in [data.note or None, _booking_id_note(org, data.identifier),
