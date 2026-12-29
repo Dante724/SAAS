@@ -252,6 +252,9 @@ class Organisation(Base):
     # optional: when on, stopping a job timer on an order adds/updates a labour line
     # priced by tracked time × the employee's billable rate (Orderry "time → service").
     clock_labour_billing: Mapped[bool] = mapped_column(Boolean, default=False)
+    # br01: when someone starts another job: pause (the previous one) | several (at once) | ask
+    clock_job_switch: Mapped[str] = mapped_column(String(8), default="pause", server_default="pause")
+    clock_max_jobs: Mapped[int] = mapped_column(Integer, default=2, server_default="2")   # most jobs at once
     part_arrived_alerts: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))  # P3-05: "Part arrived" on/off (services/part_arrivals)
     # ── Public pages / online appointment config (Orderry "Public pages") ──
     appointment_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -445,6 +448,7 @@ class Employee(OrgScoped, Base):
     # build 144j: which time clocks are visible to this employee. Both on by default.
     track_job_hours: Mapped[bool] = mapped_column(Boolean, default=True)      # work-order labour timer
     track_attendance: Mapped[bool] = mapped_column(Boolean, default=True)     # shop clock-in / clock-out
+    clock_job_switch: Mapped[Optional[str]] = mapped_column(String(8))        # br01: pause|several|ask (null = the shop's)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     hired_at: Mapped[Optional[date]] = mapped_column(Date)
     # build 144k: richer employee profile (Orderry General tab)
@@ -2877,13 +2881,15 @@ TIME_REQUEST_REASONS = ("manual", "self_edit", "api")
 class TimeEntry(OrgScoped, Base):
     """A span of labor time, tracked against a work order (or non-job time when
     order_id is null). Rates are snapshotted at start so later raises don't
-    rewrite history. At most one 'running' entry per employee at a time."""
+    rewrite history. One 'running' entry per employee, unless the shop lets people work on
+    several jobs at once: those entries are `shared`, and their time is split evenly."""
     __tablename__ = "time_entries"
     __table_args__ = (
-        # Audit DB-04 / LAB-05: one running timer per person, whatever the writer.
+        # Audit DB-04 / LAB-05: one running timer per person, whatever the writer (br01: except
+        # timers started side by side on purpose, which are `shared`).
         Index("uq_time_entries_running_employee", "employee_id", unique=True,
-              sqlite_where=text("state = 'running' AND ended_at IS NULL"),
-              postgresql_where=text("state = 'running' AND ended_at IS NULL")),
+              sqlite_where=text("state = 'running' AND ended_at IS NULL AND NOT shared"),
+              postgresql_where=text("state = 'running' AND ended_at IS NULL AND NOT shared")),
         CheckConstraint(_one_of("state", ("running", "stopped", "approved", "void")), name="state_valid"),
         CheckConstraint(_one_of("category", ("job", "task", "break", "admin", "other")), name="category_valid"),
         CheckConstraint(_one_of("source", ("timer", "manual")), name="source_valid"),
@@ -2915,6 +2921,10 @@ class TimeEntry(OrgScoped, Base):
     gps_lng: Mapped[Optional[float]] = mapped_column(Float)
     source: Mapped[str] = mapped_column(String(10), default="timer")  # timer|manual
     state: Mapped[str] = mapped_column(String(10), default="running")  # running|stopped|approved|void
+    # br01: ran beside another job of the same person, so duration_sec is this job's even share
+    shared: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    # br01: stopped by Pause or by starting another job; offered as Resume until picked up again
+    paused: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     needs_review: Mapped[bool] = mapped_column(Boolean, default=False)
     # 144az — a tech can flag their own entry as disputed (wrong hours); a manager resolves it.
     disputed: Mapped[bool] = mapped_column(Boolean, default=False)

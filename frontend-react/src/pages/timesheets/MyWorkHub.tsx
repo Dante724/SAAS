@@ -5,6 +5,7 @@ import Shell, { M } from "../../components/Shell";
 import EmptyState from "../../components/EmptyState";
 import { api } from "../../api/client";
 import { promptDialog } from "../../lib/dialog";
+import { clockName, isJob, pauseJob, startJob, useClockChanged, type ClockEntry } from "../../lib/jobClock";
 import { fmtServerTime } from "../../lib/serverTime";
 import BayChecklist from "./BayChecklist";
 import { autoPrintIfClosed } from "../../lib/autoPrint";
@@ -22,10 +23,9 @@ type BayOrder = {
   checklist_done: number; checklist_total: number;
   client?: string | null; device?: string | null; lines: MyLine[];
 };
-type Active = { id: string; order_number?: string; order_line_id?: string | null; duration_sec?: number } | null;
 // `orders` holds the first jobs only (most urgent first); `orders_total` counts them all.
-type Work = { today_seconds: number; week_seconds: number; active: Active; lines: MyLine[]; orders: BayOrder[]; orders_total?: number };
-type Entry = { id: string; order_number?: string; line_description?: string; category?: string; duration_min?: number; started_at?: string; state?: string; disputed?: boolean; dispute_note?: string };
+type Work = { today_seconds: number; week_seconds: number; running?: ClockEntry[]; paused?: ClockEntry[]; lines: MyLine[]; orders: BayOrder[]; orders_total?: number };
+type Entry = { id: string; order_number?: string; line_description?: string; category?: string; duration_min?: number; started_at?: string; state?: string; shared?: boolean; disputed?: boolean; dispute_note?: string };
 
 const hm = (s: number) => { const m = Math.floor((s || 0) / 60); return `${Math.floor(m / 60)}h ${m % 60}m`; };
 const hmMin = (min?: number) => { const m = Math.round(min || 0); return `${Math.floor(m / 60)}h ${m % 60}m`; };
@@ -51,13 +51,21 @@ export default function MyWorkHub() {
     } catch (e: any) { fail(e.message || "Could not load"); }
   }, []);
   useEffect(() => { load(); }, [load]);
+  useClockChanged(load);     // also paused or resumed from the clock at the top
 
   async function clockIn(l: MyLine) {
-    try { await api.post(`/timeclock/start?switch=true`, { order_id: l.order_id, order_line_id: l.line_id, category: "job" }); setFlash(`Clocked into ${l.description || "line"}`); load(); }
+    try { const m = await startJob({ order_id: l.order_id, order_line_id: l.line_id }, l.order_number || l.description || "the job"); if (m) setFlash(m); }
     catch (e: any) { fail(e.message || "Could not start"); }
   }
-  async function stop() {
-    try { await api.post(`/timeclock/stop`, {}); setFlash("Timer stopped"); load(); }
+  async function resume(e: ClockEntry) {
+    try { const m = await startJob({ order_id: e.order_id, order_line_id: e.order_line_id, task_id: e.task_id }, clockName(e)); if (m) setFlash(m); }
+    catch (err: any) { fail(err.message || "Could not start"); }
+  }
+  async function stop(e: ClockEntry) {
+    try {
+      if (isJob(e)) await pauseJob(e.id); else { await api.post(`/timeclock/entries/${e.id}/stop`, {}); load(); }
+      setFlash(isJob(e) ? `Paused ${clockName(e)}` : "Timer stopped");
+    }
     catch (e: any) { fail(e.message || "Could not stop"); }
   }
   async function advance(o: BayOrder) {
@@ -89,12 +97,19 @@ export default function MyWorkHub() {
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div className={`${card} p-4`}>
             <div className="text-xs font-semibold text-ink-tertiary">On the clock</div>
-            {w?.active ? (
-              <div className="mt-1 flex items-center justify-between">
-                <span className="flex items-center gap-1.5 text-sm font-semibold text-emerald-700"><span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />{w.active.order_number || "running"}</span>
-                <button onClick={stop} className={buttonClass("success", "sm")}>Stop</button>
+            {(w?.running || []).map((e) => (
+              <div key={e.id} className="mt-1 flex items-center justify-between gap-2">
+                <span className="min-w-0 flex items-center gap-1.5 text-sm font-semibold text-emerald-700"><span className="shrink-0 w-2 h-2 rounded-full bg-emerald-500 animate-pulse" /><span className="truncate">{clockName(e)}</span></span>
+                <button onClick={() => stop(e)} className={buttonClass("success", "sm")}>{isJob(e) ? "Pause" : "Stop"}</button>
               </div>
-            ) : <div className="mt-1 text-sm text-ink-tertiary">Not clocked in</div>}
+            ))}
+            {!w?.running?.length && <div className="mt-1 text-sm text-ink-tertiary">Not clocked in</div>}
+            {(w?.paused || []).map((e) => (
+              <div key={e.id} className="mt-1 flex items-center justify-between gap-2">
+                <span className="min-w-0 truncate text-sm text-ink-secondary">{clockName(e)} · Paused</span>
+                <button onClick={() => resume(e)} className={buttonClass("secondary", "sm")}>Resume</button>
+              </div>
+            ))}
           </div>
           <div className={`${card} p-4`}><div className="text-xs font-semibold text-ink-tertiary">Today</div><div className="mt-1 text-xl font-semibold tabular-nums text-ink-primary">{hm(w?.today_seconds || 0)}</div></div>
           <div className={`${card} p-4`}><div className="text-xs font-semibold text-ink-tertiary">This week</div><div className="mt-1 text-xl font-semibold tabular-nums text-ink-primary">{hm(w?.week_seconds || 0)}</div></div>
@@ -176,7 +191,7 @@ export default function MyWorkHub() {
                   <div className="flex items-center justify-between">
                     <div className="min-w-0">
                       <div className="text-xs font-semibold text-ink-primary truncate">{e.order_number || e.category || "time"}{e.line_description ? ` · ${e.line_description}` : ""}</div>
-                      <div className="text-xs text-ink-tertiary tabular-nums">{hmMin(e.duration_min)} · {humanize(e.state)}{e.disputed ? " · Disputed" : ""}</div>
+                      <div className="text-xs text-ink-tertiary tabular-nums">{hmMin(e.duration_min)}{e.shared ? " · Shared time" : ""} · {humanize(e.state)}{e.disputed ? " · Disputed" : ""}</div>
                     </div>
                     <div className="flex items-center gap-2 flex-none">
                       <button onClick={() => showAudit(e.id)} className="text-xs font-semibold text-ink-secondary hover:text-primary">History</button>
