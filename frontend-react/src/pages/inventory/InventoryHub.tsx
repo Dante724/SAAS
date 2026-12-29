@@ -3,6 +3,7 @@ import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
 import Dialog from "../../components/Dialog";
 import Drawer from "../../components/Drawer";
+import { Field, fieldClass } from "../../components/Field";
 import { useEffect, useState, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import Shell, { M } from "../../components/Shell";
@@ -1567,8 +1568,7 @@ export function BulkAdjustModal({ items, onClose, onDone }: { items: Product[]; 
       .catch(() => { if (!live) return; setStockErr("Couldn't load the on-hand for this location."); setLoadingStock(false); });
     return () => { live = false; };
   }, [locId, reload]);
-  const fld = "glass-input rounded-xl px-3 py-2 text-xs";
-  const lbl2 = "block text-xs font-semibold text-ink-tertiary  mb-1";
+  const modeClass = (on: boolean) => `hit44 flex-1 h-9 rounded-xl border px-3 text-xs font-semibold whitespace-nowrap transition-colors ${on ? "border-primary bg-primary/5 text-primary" : "border-slate-200 text-ink-secondary hover:bg-slate-50"}`;
   const ready = !!locId && !loadingStock && !stockErr;  // on-hand is loaded — safe to show and edit
   const here = (id: string) => onHand[id] ?? 0;         // on-hand at the chosen location
   // A change starts a new attempt — UNLESS the last attempt is unsure, when the key must hold so that
@@ -1636,29 +1636,29 @@ export function BulkAdjustModal({ items, onClose, onDone }: { items: Product[]; 
       </>}>
           {err && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
           {stockErr && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2 flex items-center justify-between gap-3"><span>{stockErr}</span><button onClick={() => setReload((n) => n + 1)} className={buttonClass("secondary", "sm")}>Try again</button></div>}
-          <div className="grid grid-cols-2 gap-3">
-            <div><label className={lbl2}>Location</label><TeklySelect value={locId} onChange={(e) => setLocId(e.target.value)} className={`${fld} w-full`}>{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>
-            <div><label className={lbl2}>Mode</label>
-              <div className="flex gap-1.5">
-                <button onClick={() => { setMode("set"); setVals({}); touch(); }} className={`flex-1 rounded-lg border px-2 py-2 text-xs font-semibold ${mode === "set" ? "border-primary bg-primary/5 text-primary" : "border-slate-200 text-ink-secondary"}`}>Set to</button>
-                <button onClick={() => { setMode("delta"); setVals({}); touch(); }} className={`flex-1 rounded-lg border px-2 py-2 text-xs font-semibold ${mode === "delta" ? "border-primary bg-primary/5 text-primary" : "border-slate-200 text-ink-secondary"}`}>Add / subtract</button>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Field label="Location" htmlFor="bulk-adjust-location"><TeklySelect id="bulk-adjust-location" value={locId} onChange={(e) => setLocId(e.target.value)} className={fieldClass()}>{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></Field>
+            <Field label="Mode">
+              <div className="flex gap-2" role="group" aria-label="Mode">
+                <button type="button" aria-pressed={mode === "set"} onClick={() => { setMode("set"); setVals({}); touch(); }} className={modeClass(mode === "set")}>Set to</button>
+                <button type="button" aria-pressed={mode === "delta"} onClick={() => { setMode("delta"); setVals({}); touch(); }} className={modeClass(mode === "delta")}>Add / subtract</button>
               </div>
-            </div>
+            </Field>
           </div>
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-2 text-xs font-semibold text-ink-tertiary px-1"><span className="flex-1">Product</span><span className="w-16 text-right">On hand</span><span className="w-20 text-right">{mode === "set" ? "New qty" : "± Delta"}</span></div>
+          <div className="space-y-2">
+            <div className="flex items-center gap-3 text-xs font-semibold text-ink-secondary"><span className="flex-1">Product</span><span className="w-14 text-right">On hand</span><span className="w-20 sm:w-24 pr-3 text-right">{mode === "set" ? "New qty" : "± Delta"}</span></div>
             {items.map((p) => (
-              <div key={p.id} className="flex items-center gap-2">
-                <span className="flex-1 text-xs font-semibold text-ink-primary truncate">{p.name}{p.sku ? <span className="text-ink-tertiary font-normal"> · {p.sku}</span> : null}</span>
-                <span className="w-16 text-right text-xs tabular-nums text-ink-tertiary">{ready ? here(p.id) : "—"}</span>
-                <input type="number" disabled={!ready}
+              <div key={p.id} className="flex items-center gap-3">
+                <span className="flex-1 min-w-0"><span className="block text-sm font-semibold text-ink-primary break-words">{p.name}</span>{p.sku ? <span className="block text-xs text-ink-tertiary break-words">{p.sku}</span> : null}</span>
+                <span className="w-14 text-right text-sm tabular-nums text-ink-secondary">{ready ? here(p.id) : "—"}</span>
+                <input type="number" disabled={!ready} aria-label={`${mode === "set" ? "New quantity" : "Change"} for ${p.name}`}
                   value={!ready ? "" : (vals[p.id] ?? (mode === "set" ? here(p.id) : 0))}
                   onChange={(e) => { const raw = e.target.value; setVals({ ...vals, [p.id]: raw === "" ? "" : Number(raw) }); touch(); }}
-                  className={`${fld} w-20 text-right disabled:opacity-50 disabled:bg-slate-50`} />
+                  className={fieldClass("w-20 sm:w-24 text-right tabular-nums disabled:bg-slate-50")} />
               </div>
             ))}
           </div>
-          <div><label className={lbl2}>Reason / note</label><input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Recount, correction…" className={`${fld} w-full`} /></div>
+          <Field label="Reason / note" htmlFor="bulk-adjust-note"><input id="bulk-adjust-note" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Recount, correction…" className={fieldClass()} /></Field>
     </Drawer>
   );
 }
