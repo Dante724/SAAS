@@ -37,8 +37,12 @@ from sqlalchemy.orm import Mapped, Session, mapped_column, relationship, validat
 def _jsonb():
     """A JSON column stored as real ``jsonb`` on Postgres and generic JSON on SQLite. Used for the
     Tasks-upgrade rich-text/recurrence columns (a deliberate, documented deviation from the house
-    generic-JSON convention; every other JSON column here stays generic ``JSON``)."""
-    return JSON().with_variant(JSONB(astext_type=Text()), "postgresql")
+    generic-JSON convention; every other JSON column here stays generic ``JSON``).
+
+    none_as_null: a Python ``None`` is stored as SQL NULL, never the JSON value ``null`` — so
+    ``IS NULL`` / ``IS NOT NULL`` mean "no doc / no rule" (e.g. the Repeating filter and the
+    description_doc overlap both rely on this)."""
+    return JSON(none_as_null=True).with_variant(JSONB(astext_type=Text(), none_as_null=True), "postgresql")
 
 from backend.core.client_source import current_client
 from backend.db.database import Base

@@ -75,6 +75,7 @@ async def list_tasks(
     client_id: Optional[str] = None,
     mine: bool = False,
     overdue: bool = False,
+    repeating: bool = False,
     q: Optional[str] = Query(None, max_length=200),
     assignee: Optional[str] = None,
     priority: Optional[str] = None,
@@ -109,6 +110,8 @@ async def list_tasks(
         cond.append(Task.client_id == client_id)
     if overdue:
         cond += [Task.completed_at.is_(None), Task.status.notin_(TASK_CLOSED), Task.due_at < now_utc()]
+    if repeating:
+        cond.append(Task.recurrence_rule.is_not(None))   # the live occurrence of an active series
     if mine or (assignee or "").strip().lower() == "me":
         cond.append(involves_sql(current.id))
     elif assignee and assignee.strip():
@@ -470,12 +473,15 @@ async def update_task(
 @router.delete("/{task_id}")
 async def delete_task(
     task_id: str,
+    recurrence_scope: str = Query("this_and_following"),
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
     """Soft delete: the task leaves every list but keeps its feed, timer time and payroll
-    links; POST /{id}/restore brings it back."""
-    await core.delete(db, current, await _load(db, current, task_id))
+    links; POST /{id}/restore brings it back. For a repeating task, recurrence_scope=this keeps
+    the series running (spawns the next occurrence first); this_and_following (default) ends it."""
+    await core.delete(db, current, await _load(db, current, task_id),
+                      recurrence_scope=recurrence_scope)
     return {"ok": True}
 
 

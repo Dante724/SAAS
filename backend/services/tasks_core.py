@@ -34,8 +34,11 @@ from backend.models import (
     Task,
     normalise_task_priority,
 )
+import uuid as _uuid
+
 from backend.services.auth import has_perm
 from backend.services.dates import now_utc, parse_date, parse_dt, range_edge, shop_tzname, wall_to_utc
+from backend.services import task_recurrence as recur
 from backend.services.task_doc import coerce_doc, doc_to_text
 from backend.services.task_visibility import visibility_conds
 
@@ -59,6 +62,7 @@ class TaskIn(BaseModel):
     location_id: Optional[str] = None
     parent_task_id: Optional[str] = None
     require_checklist_done: Optional[bool] = None   # per-task gate override (null = inherit org default)
+    recurrence: Optional[dict] = None   # {freq, interval} — makes this a repeating series (needs a due date)
 
     @field_validator("priority", mode="before")
     @classmethod
@@ -78,6 +82,8 @@ class TaskPatch(BaseModel):
     client_id: Optional[str] = None
     order_id: Optional[str] = None
     require_checklist_done: Optional[bool] = None   # per-task gate override (null = inherit org default)
+    recurrence: Optional[dict] = None       # set/replace the repeat rule; null clears it (stops repeating)
+    recurrence_scope: Optional[str] = None  # this | this_and_following (default) — which occurrences a rule change touches
 
     @field_validator("priority", mode="before")
     @classmethod
@@ -92,6 +98,8 @@ def ser(t: Task, names: dict | None = None) -> dict:
     return {
         "id": t.id, "title": t.title, "description": t.description,
         "description_doc": t.description_doc,
+        "recurrence": t.recurrence_rule,
+        "recurrence_series_id": t.recurrence_series_id,
         "status": t.status,
         "priority": normalise_task_priority(t.priority),
         "assigned_to_id": t.assigned_to_id, "assignee_name": names.get(t.assigned_to_id),
@@ -319,6 +327,38 @@ async def checklist_blocks_done(db: AsyncSession, t: Task) -> bool:
     return unticked > 0
 
 
+# ── recurrence: spawn the next occurrence ────────────────────────────────────────────────────────
+async def spawn_next_occurrence(db: AsyncSession, current: Employee, t: Task, *,
+                                from_due: Optional[datetime], rule: dict) -> Task:
+    """Create the series' next occurrence: a fresh todo whose due date is anchored to `from_due`
+    (the scheduled date, never completed_at, so the series doesn't drift). It carries the title,
+    rich description, priority, assignees, links and the rule, and copies the checklist reset to
+    unticked. The caller commits. The caller must first hand off the rule (clear it on `t`) so a
+    repeated completion spawns nothing."""
+    from backend.models import TaskChecklistItem
+    nd = recur.next_due(from_due, rule)
+    n = Task(org_id=t.org_id, title=t.title, description=t.description,
+             description_doc=t.description_doc, assigned_to_id=t.assigned_to_id,
+             assignee_ids=list(t.assignee_ids or []), created_by_id=t.created_by_id,
+             order_id=t.order_id, client_id=t.client_id, lead_id=t.lead_id,
+             location_id=t.location_id, parent_task_id=t.parent_task_id,
+             priority=t.priority, require_checklist_done=t.require_checklist_done,
+             recurrence_rule=rule, recurrence_series_id=t.recurrence_series_id,
+             due_at=nd, status="todo", source=t.source)
+    db.add(n)
+    await db.flush()
+    src = (await db.execute(select(TaskChecklistItem).where(
+        TaskChecklistItem.task_id == t.id, TaskChecklistItem.org_id == t.org_id)
+        .order_by(TaskChecklistItem.sort_order, TaskChecklistItem.created_at,
+                  TaskChecklistItem.id))).scalars().all()
+    for it in src:
+        db.add(TaskChecklistItem(org_id=t.org_id, task_id=n.id, text=it.text, sort_order=it.sort_order))
+    await feed(db, current, n, "Repeating task created")
+    await notify(db, current, n, "assigned", recipients=list(n.assignee_ids or []))
+    await emit_created(db, n)
+    return n
+
+
 # ── Tasks upgrade: the three new, sensitive abilities (all OPT_IN → off until granted) ─────────
 # Tasks themselves stay open to the creator/assignee/manager rule above; these gate the new
 # repeating-task setup, deleting someone else's comment, and flipping a note to customer-visible.
@@ -410,6 +450,18 @@ async def create(db: AsyncSession, current: Employee, data: TaskIn, ids: list, p
     # plain-text shadow from it. A legacy plain description is kept untouched (no doc, no backfill).
     doc = coerce_doc(data.description_doc)
     description = doc_to_text(doc) if doc is not None else data.description
+    due_at = await parse_due(db, current, data.due_at)
+    # A repeating task is a sensitive, OPT-IN setup (can_edit_task_recurrence) and needs a due date
+    # to repeat from (the schedule anchor).
+    rule, series_id = None, None
+    if data.recurrence is not None:
+        if not await may_edit_recurrence(db, current):
+            raise HTTPException(403, "Your role can't set up repeating tasks.")
+        rule = recur.validate_rule(data.recurrence)
+        if due_at is None:
+            raise HTTPException(422, {"field": "recurrence",
+                                      "reason": "A repeating task needs a due date to repeat from."})
+        series_id = _uuid.uuid4().hex
     t = Task(
         org_id=current.org_id, title=data.title, description=description, description_doc=doc,
         assigned_to_id=primary, assignee_ids=ids, created_by_id=current.id,
@@ -417,8 +469,8 @@ async def create(db: AsyncSession, current: Employee, data: TaskIn, ids: list, p
         location_id=data.location_id or current.location_id,
         parent_task_id=data.parent_task_id, priority=data.priority,
         require_checklist_done=data.require_checklist_done,
-        due_at=await parse_due(db, current, data.due_at),
-        status="todo", source=source)
+        recurrence_rule=rule, recurrence_series_id=series_id,
+        due_at=due_at, status="todo", source=source)
     db.add(t)
     await db.flush()
     await feed(db, current, t, f"Task created: {t.title}")
@@ -488,6 +540,30 @@ async def update(db: AsyncSession, current: Employee, t: Task, data: TaskPatch) 
     if data.due_at is not None and set_due(t, await parse_due(db, current, data.due_at)):
         from backend.services.task_alerts import rearm
         await rearm(db, current.org_id, [t.id])
+    # Recurrence: set / change / clear the repeat rule. A sensitive, OPT-IN change
+    # (can_edit_task_recurrence). "this and following" (default) changes the series from here on;
+    # past (completed) occurrences keep their own rows. Clearing it (null) stops the series.
+    if "recurrence" in data.model_fields_set:
+        if not await may_edit_recurrence(db, current):
+            raise HTTPException(403, "Your role can't change repeating tasks.")
+        scope = data.recurrence_scope or "this_and_following"
+        before = t.recurrence_rule
+        if data.recurrence is None:
+            t.recurrence_rule = None
+        else:
+            new_rule = recur.validate_rule(data.recurrence)
+            if t.due_at is None:
+                raise HTTPException(422, {"field": "recurrence",
+                                          "reason": "A repeating task needs a due date to repeat from."})
+            t.recurrence_rule = new_rule
+            if not t.recurrence_series_id:
+                t.recurrence_series_id = _uuid.uuid4().hex
+        from backend.services import audit
+        action = "task.recurrence.deleted" if data.recurrence is None else (
+            "task.recurrence.updated" if before else "task.recurrence.created")
+        await audit.record(db, org_id=t.org_id, actor_id=current.id, action=action,
+                           entity_type="task", entity_id=t.id,
+                           diff={"scope": scope, "rule": [before, t.recurrence_rule]})
     completed = False
     if data.status is not None:
         # Completion gate: when the task (or the org default) requires a finished checklist, Done is
@@ -516,6 +592,15 @@ async def update(db: AsyncSession, current: Employee, t: Task, data: TaskPatch) 
             # pays the people assigned then, under <key>@n, so each nets exactly one payout)
             await unpay(db, current, t, "reopened" if data.status != "cancelled" else "cancelled")
 
+    # A repeating task spawns its successor the moment it is completed. Clearing the rule on this
+    # (now completed) row first is the idempotency guard: reopening and completing again finds no
+    # rule and spawns nothing. A completion blocked by the checklist gate raised above, so nothing
+    # is spawned for a task that didn't actually close.
+    if completed and t.recurrence_rule is not None:
+        rule_for_spawn, anchor = t.recurrence_rule, t.due_at
+        t.recurrence_rule = None
+        await spawn_next_occurrence(db, current, t, from_due=anchor, rule=rule_for_spawn)
+
     if data.assigned_to_id is not None and data.assigned_to_id != prev_assignee:
         await feed(db, current, t, "Assignee changed")
     # Alerts: people who were just added hear "assigned" (once, never again on later edits);
@@ -540,10 +625,22 @@ async def complete(db: AsyncSession, current: Employee, t: Task) -> Task:
     return await update(db, current, t, TaskPatch(status="done"))
 
 
-async def delete(db: AsyncSession, current: Employee, t: Task) -> None:
-    """Soft delete: the task leaves every list but keeps its feed, timer time and payroll links."""
+async def delete(db: AsyncSession, current: Employee, t: Task,
+                 recurrence_scope: str = "this_and_following") -> None:
+    """Soft delete: the task leaves every list but keeps its feed, timer time and payroll links.
+
+    For a repeating task, `recurrence_scope` says what happens to the series:
+      this_and_following (default)  the whole series stops here (just remove this occurrence).
+      this                          keep the series: spawn the next occurrence first, then remove
+                                    this one (skip this occurrence). Needs can_edit_task_recurrence."""
     await check_may_change(db, current, t)
     if t.archived_at is None:
+        if t.recurrence_rule is not None and recurrence_scope == "this":
+            if not await may_edit_recurrence(db, current):
+                raise HTTPException(403, "Your role can't change repeating tasks.")
+            rule, anchor = t.recurrence_rule, t.due_at
+            t.recurrence_rule = None
+            await spawn_next_occurrence(db, current, t, from_due=anchor, rule=rule)
         t.archived_at = now_utc()
         await feed(db, current, t, "Task deleted")
         if t.status == "done":
