@@ -1584,6 +1584,13 @@ async def _create_order(data: OrderIn, db: AsyncSession, current: Employee):
     from backend.services.auth import check_location_access
     await check_location_access(db, current, data.location_id)
 
+    # H-64: "Only own contacts" limits which customer a job may be raised for (Orderry rule), not
+    # only which contacts a role can open directly — otherwise raising a job for a customer they
+    # can't see leaks that customer's name and phone on the new job. No-op for owners/full scope.
+    if data.client_id:
+        from backend.services.scoping import require_client
+        await require_client(db, current, data.client_id)
+
     # Fields the work-order form requires at intake (Settings → Forms → Customize).
     from backend.routers.forms import missing_at_intake
     _missing = await missing_at_intake(db, current.org_id, data.type_id, data)

@@ -1901,6 +1901,11 @@ function answerText(kind: string, v: any): string {
 }
 // readOnly (a role without Edit work orders): the checklists and their answers as plain text.
 function ChecklistsTab({ orderId, typeId, readOnly = false }: { orderId: string; typeId?: string; readOnly?: boolean }) {
+  const { can } = useMe();
+  // H-44 (owner rule, 22 Dec): hide what the role can't do. Applying and removing a checklist each
+  // match the right the server enforces (can_create_checklist / can_delete_checklist).
+  const mayApply = !readOnly && can("can_create_checklist");
+  const mayRemove = !readOnly && can("can_delete_checklist");
   const [cls, setCls] = useState<any[] | null>(null);
   const [templates, setTemplates] = useState<any[]>([]);
   const [pick, setPick] = useState("");
@@ -1957,7 +1962,7 @@ function ChecklistsTab({ orderId, typeId, readOnly = false }: { orderId: string;
   return (
     <div className="space-y-5">
       {/* Apply a template */}
-      {!readOnly && <Section title="Apply a checklist" icon="fact_check">
+      {mayApply && <Section title="Apply a checklist" icon="fact_check">
         {templates.length ? (
           <div className="flex flex-wrap items-center gap-2">
             <TeklySelect value={pick} onChange={(e) => setPick(e.target.value)} aria-label="Checklist template" className={`${houseInput} flex-1 min-w-[200px]`}>
@@ -1981,7 +1986,7 @@ function ChecklistsTab({ orderId, typeId, readOnly = false }: { orderId: string;
           <div key={c.id} className={`${sectionCard} p-4 space-y-3.5`}>
             <div className="flex items-center justify-between border-b border-slate-100 pb-2">
               <div className="flex items-center gap-2.5 min-w-0"><ProgressRing pct={pct} size={28} label={false} /><div className="min-w-0"><h4 className="text-sm font-semibold text-ink-primary truncate">{c.title || c.name || "Checklist"}</h4><p className="text-xs text-ink-tertiary tabular-nums">{done} of {items.length} done</p></div></div>
-              <div className="flex items-center gap-2"><span className={`text-xs font-semibold tabular-nums ${pct === 100 ? "text-emerald-700" : "text-ink-tertiary"}`}>{pct}%</span>{!readOnly && <button aria-label="Remove" onClick={() => removeCl(c.id)} title="Remove" className="w-7 h-7 rounded-lg grid place-items-center text-ink-tertiary hover:text-rose-600 hover:bg-rose-50"><M n="delete" c="text-sm" /></button>}</div>
+              <div className="flex items-center gap-2"><span className={`text-xs font-semibold tabular-nums ${pct === 100 ? "text-emerald-700" : "text-ink-tertiary"}`}>{pct}%</span>{mayRemove && <button aria-label="Remove" onClick={() => removeCl(c.id)} title="Remove" className="w-7 h-7 rounded-lg grid place-items-center text-ink-tertiary hover:text-rose-600 hover:bg-rose-50"><M n="delete" c="text-sm" /></button>}</div>
             </div>
             <div className="space-y-2 text-xs font-medium text-ink-primary">
               {items.map((i: any) => {

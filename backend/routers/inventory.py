@@ -1660,7 +1660,7 @@ async def list_pos(
 async def create_po(
     data: POIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_manage_inventory")),
+    current: Employee = Depends(require_perm("can_create_purchase_orders")),  # H-06: not just "manage inventory"
 ):
     # Build 144aa (QA hardening): only accept line items for this org's own parts,
     # so a crafted request can't attach another tenant's part_id to a PO.

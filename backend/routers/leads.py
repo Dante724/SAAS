@@ -195,6 +195,10 @@ async def create_lead(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_create_tickets")),
 ):
+    # H-64: "Only own contacts" limits which customer an inquiry may be raised for, like jobs.
+    if data.client_id:
+        from backend.services.scoping import require_client
+        await require_client(db, current, data.client_id)
     lead, created = await svc.create_lead(db, current.org_id, data.model_dump(), actor=current,
                                           idempotency_key=idempotency_key or data.idempotency_key)
     if not created:
