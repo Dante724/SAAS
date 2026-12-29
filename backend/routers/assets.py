@@ -687,9 +687,12 @@ class WriteOffIn(BaseModel):
 async def write_off_asset(
     asset_id: str, data: WriteOffIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_manage_inventory")),
+    current: Employee = Depends(require_perm("can_write_off_assets")),
 ):
-    """Mark an asset written off (damaged/lost/scrapped), logging the event."""
+    """Mark an asset written off (damaged/lost/scrapped), logging the event.
+
+    Orderry parity (article 9145981): write-off is its own right, "Can write-off assets", split
+    out of broad inventory management."""
     d = (await db.execute(select(Device).where(
         Device.id == asset_id, Device.org_id == current.org_id))).scalar_one_or_none()
     if not d:
@@ -700,6 +703,11 @@ async def write_off_asset(
     d.asset_status = "written_off"
     await _log_asset(db, current.org_id, asset_id, "writeoff",
                      from_zone=prev, to_zone="written_off", note=data.note, by=current.id)
+    # Activity log: a curated business-level entry for the write-off (owner rule: log every action).
+    from backend.services import audit
+    await audit.record(db, org_id=current.org_id, actor_id=current.id, action="asset.write_off",
+                       entity_type="asset", entity_id=asset_id,
+                       diff={"asset_status": [prev, "written_off"]}, reason=data.note)
     await db.commit()
     return {"ok": True}
 

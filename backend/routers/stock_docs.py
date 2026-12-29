@@ -535,7 +535,7 @@ def _ser_wo(d: WriteOff, lines: list[WriteOffLine]) -> dict:
 async def list_write_offs(
     warehouse_id: Optional[str] = None,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_view_write_offs")),
 ):
     q = select(WriteOff).where(WriteOff.org_id == current.org_id)
     if warehouse_id:
@@ -562,12 +562,12 @@ async def list_write_offs(
     return {"items": out}
 
 
-@router.post("/write-offs", status_code=201)
+@router.post("/write-offs", status_code=201)   # Orderry parity (9145981): can_create_write_offs
 async def create_write_off(
     data: WriteOffIn,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_manage_inventory")),
+    current: Employee = Depends(require_perm("can_create_write_offs")),
 ):
     """A retry with the same Idempotency-Key gets the first answer back instead of moving the
     stock again."""
@@ -636,6 +636,12 @@ async def _create_write_off(data: WriteOffIn, db: AsyncSession, current: Employe
                 ref_type="write_off", ref_id=doc.id))
 
     doc.total_cost = total
+    # Activity log: a curated business-level entry (owner rule: log every action).
+    from backend.services import audit
+    await audit.record(db, org_id=current.org_id, actor_id=current.id, action="write_off.created",
+                       entity_type="write_off", entity_id=doc.id,
+                       diff={"total_cost": [None, str(q2(total))], "lines": [None, len(data.lines)]},
+                       reason=data.reason)
     await db.commit()
     await db.refresh(doc)
     lines = (await db.execute(select(WriteOffLine).where(
@@ -657,10 +663,10 @@ class WriteOffLinePatch(BaseModel):
 
 
 @router.patch("/write-offs/{doc_id}/lines/{line_id}")
-async def edit_write_off_line(
+async def edit_write_off_line(   # Orderry parity (9145981): can_edit_write_offs
     doc_id: str, line_id: str, data: WriteOffLinePatch,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_manage_inventory")),
+    current: Employee = Depends(require_perm("can_edit_write_offs")),
 ):
     """Correct a write-off after the fact. Changing the quantity settles the difference
     against stock, so the books stay true rather than needing a compensating entry.
@@ -718,14 +724,16 @@ async def edit_write_off_line(
     return _ser_wo(doc, lines)
 
 
-@router.delete("/write-offs/{doc_id}")
+@router.delete("/write-offs/{doc_id}")   # Orderry parity (9145981): can_delete_write_offs
 async def delete_write_off(
     doc_id: str,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_manage_inventory")),
+    current: Employee = Depends(require_perm("can_delete_write_offs")),
 ):
     """Deleting a write-off **restores the stock** — that's the whole point of making
-    it a document. The document is kept as reverted rather than erased."""
+    it a document. The document is kept as reverted rather than erased.
+
+    Orderry parity (article 9145981): gated by its own "Can delete write-offs" right."""
     doc = (await db.execute(select(WriteOff).where(
         WriteOff.id == doc_id, WriteOff.org_id == current.org_id))).scalar_one_or_none()
     if not doc:
@@ -754,6 +762,11 @@ async def delete_write_off(
         if unit is not None:
             serial_log.record(db, unit, "restored", ref_type="write_off", ref_id=doc.id,
                               label="Write-off reverted", actor_id=current.id)
+    # Activity log: record the reversal (owner rule: log every action; deleting restores stock).
+    from backend.services import audit
+    await audit.record(db, org_id=current.org_id, actor_id=current.id, action="write_off.reverted",
+                       entity_type="write_off", entity_id=doc.id,
+                       diff={"status": [None, "reverted"]})
     await db.commit()
     return {"ok": True, "stock_restored": True}
 
@@ -769,7 +782,7 @@ async def write_off_suggestions(
     warehouse_id: Optional[str] = None,
     within_days: int = 0,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_view_write_offs")),
 ):
     """Batches that are expired (or expiring within `within_days`) and still have stock —
     a ready-made write-off list. This is the actionable other half of the expiration

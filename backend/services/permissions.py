@@ -36,6 +36,7 @@ CATALOG = {
         ("can_create_clients", "Create and edit contacts (incl. from outbound calls)"),
         ("can_view_client_info", "View the contact info"),
         ("can_view_asset_info", "View the asset info"),
+        ("can_write_off_assets", "Write off assets"),             # Orderry parity (article 9145981)
         ("can_view_item_prices", "View prices of labors, services, products"),
         ("can_view_invoices_tab", "View the Invoices and payments tab"),
         ("can_edit_closed_ticket", "Edit closed work orders"),
@@ -62,6 +63,14 @@ CATALOG = {
         ("can_reserve_stock", "Reserve stock for a job"),
         ("can_override_reservation", "Use stock reserved for another job (admin override)"),
         ("can_receive_inventory_alerts", "Receive low-stock & job-unblocked alerts"),
+    ],
+    # Orderry parity (article 9145981): stock write-offs are their own permission group, split out
+    # of "Manage inventory" so a role can handle stock without being able to destroy it.
+    "Write-offs": [
+        ("can_view_write_offs", "View write-offs"),
+        ("can_create_write_offs", "Create write-offs"),
+        ("can_edit_write_offs", "Edit write-offs"),
+        ("can_delete_write_offs", "Delete write-offs (restores the stock)"),
     ],
     "Catalog": [
         ("can_view_labors", "View labors, services, categories"),
@@ -246,6 +255,15 @@ LATER_FOLLOWS: dict[str, tuple[str, ...]] = {
     # migration: a role with no value yet follows that right (role_allows), so nobody gains or loses
     # anything, and a new role gets it from that right unless the editor sends it.
     "can_manage_campaigns": ("can_manage_settings",),
+    # Orderry parity (article 9145981), migration h51_writeoff_rights: asset write-off and the stock
+    # write-off group were all gated by "Manage inventory". Each new right is written on every role
+    # from can_manage_inventory, so nobody who writes off stock or assets today loses it; new lower
+    # (Specialist/Partner) roles get them OFF (the optional-off default, _NOT_FOR_STAFF).
+    "can_write_off_assets": ("can_manage_inventory",),
+    "can_view_write_offs": ("can_manage_inventory",),
+    "can_create_write_offs": ("can_manage_inventory",),
+    "can_edit_write_offs": ("can_manage_inventory",),
+    "can_delete_write_offs": ("can_manage_inventory",),
 }
 
 # e1a1 (PR E): the two read rights for chats and inquiries. Each is ON when ANY of today's codes
@@ -306,9 +324,15 @@ _NOT_FOR_STAFF = {
     # these as distinct rights — "Can create new product", "Can edit products" (name/price/stock
     # control), "Can create purchase orders" — so the desk owns the catalog while the bench keeps
     # can_manage_inventory (receiving/transfers/stock counts) and can_add_products (parts on a job).
-    # Asset write-offs and supplier creation still ride can_manage_inventory (see PR flag).
+    # Write-offs (asset + stock) are now their own rights too (h51); supplier creation still rides
+    # can_manage_inventory (flagged separately, out of scope here).
     "can_create_products": False, "can_edit_products": False,
     "can_create_purchase_orders": False,
+    # Orderry parity (article 9145981): write-off is its own right, OFF for the bench by default
+    # (our template choice, not documented Orderry role defaults). Stock handling stays via
+    # can_manage_inventory; destroying stock/assets is the desk's call.
+    "can_write_off_assets": False, "can_view_write_offs": False, "can_create_write_offs": False,
+    "can_edit_write_offs": False, "can_delete_write_offs": False,
     "can_refund_card_payments": False, "can_manage_terminals": False,
     "can_view_purchase_price": False, "can_see_profit": False, "can_set_cost_price": False,
     "can_see_asset_cost": False,
