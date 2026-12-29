@@ -29,8 +29,16 @@ from sqlalchemy import (
     false,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, Session, mapped_column, relationship, validates
+
+
+def _jsonb():
+    """A JSON column stored as real ``jsonb`` on Postgres and generic JSON on SQLite. Used for the
+    Tasks-upgrade rich-text/recurrence columns (a deliberate, documented deviation from the house
+    generic-JSON convention; every other JSON column here stays generic ``JSON``)."""
+    return JSON().with_variant(JSONB(astext_type=Text()), "postgresql")
 
 from backend.core.client_source import current_client
 from backend.db.database import Base
@@ -186,6 +194,8 @@ class Organisation(Base):
     default_due_days: Mapped[int] = mapped_column(Integer, default=0)
     default_comment_visibility: Mapped[str] = mapped_column(String(10), default="private")
     default_file_visibility: Mapped[str] = mapped_column(String(10), default="private")
+    # Tasks upgrade: org default for the task completion gate (per-task override via Task.require_checklist_done).
+    require_checklist_done_default: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     # How staff names show on the booking page, portal and customer messages:
     # full | first | first_initial | custom (custom = Employee.public_name, falling back to the full name).
     public_employee_name: Mapped[str] = mapped_column(String(16), default="full", server_default="full")
@@ -2103,7 +2113,14 @@ class Task(OrgScoped, Base):
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
     title: Mapped[str] = mapped_column(String(500))
-    description: Mapped[Optional[str]] = mapped_column(Text)
+    description: Mapped[Optional[str]] = mapped_column(Text)   # plain-text shadow of description_doc (search + notifications)
+    # Tasks upgrade: canonical rich description (ProseMirror/TipTap JSON). Null = legacy plain
+    # `description` only (lazy-migrated to a doc on first rich edit). services/task_doc validates it.
+    description_doc: Mapped[Optional[dict]] = mapped_column(_jsonb())
+    # Recurrence: {freq: daily|weekly|monthly|every_n, interval, weekday?, day?, anchor:isodate}.
+    recurrence_rule: Mapped[Optional[dict]] = mapped_column(_jsonb())
+    recurrence_series_id: Mapped[Optional[str]] = mapped_column(String, index=True)  # shared by every instance of a series
+    require_checklist_done: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())  # gate Done on a finished checklist
     assigned_to_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"), index=True)
     assignee_ids: Mapped[Optional[list]] = mapped_column(JSON, default=list)  # 144ex: multiple technicians (primary owner stays assigned_to_id)
     created_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"), index=True)
@@ -2138,6 +2155,35 @@ class Task(OrgScoped, Base):
     overdue_alerted_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     assigned_employee: Mapped[Optional["Employee"]] = relationship(back_populates="tasks", foreign_keys=[assigned_to_id])
     order: Mapped[Optional["Order"]] = relationship(back_populates="tasks")
+
+
+class TaskChecklistItem(OrgScoped, Base):
+    """Tasks upgrade — an ordered, tickable checklist item on a task ("3 of 5 done"). Distinct from
+    subtasks (which are whole Task rows via parent_task_id). Items on a recurring series' template
+    task are the copy source for each new instance (reset to undone)."""
+    __tablename__ = "task_checklist_items"
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    task_id: Mapped[str] = mapped_column(String, ForeignKey("tasks.id", ondelete="CASCADE"), index=True)
+    text: Mapped[str] = mapped_column(String(500))
+    done: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    done_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
+    done_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+
+
+class TaskTemplate(OrgScoped, Base):
+    """Tasks upgrade — a personal task template (title + rich description). Ownership-scoped to the
+    employee who made it; no catalogue permission. "Apply" replaces the task's title + doc."""
+    __tablename__ = "task_templates"
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    owner_employee_id: Mapped[str] = mapped_column(String, ForeignKey("employees.id"), index=True)
+    title: Mapped[str] = mapped_column(String(256))
+    description_doc: Mapped[Optional[dict]] = mapped_column(_jsonb())
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+
 
 class NotificationTemplate(OrgScoped, Base):
     __tablename__ = "notification_templates"
@@ -2391,6 +2437,10 @@ class EventFeedItem(OrgScoped, Base):
     author_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
     author_name: Mapped[Optional[str]] = mapped_column(String(200))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+    # Tasks upgrade: a comment the author corrected shows "· edited"; a soft-deleted one shows a
+    # "comment removed" tombstone (body/media dropped in the API, author + timestamp kept).
+    edited_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
 
 
 class Recommendation(OrgScoped, Base):

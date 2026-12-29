@@ -36,6 +36,7 @@ from backend.models import (
 )
 from backend.services.auth import has_perm
 from backend.services.dates import now_utc, parse_date, parse_dt, range_edge, shop_tzname, wall_to_utc
+from backend.services.task_doc import coerce_doc, doc_to_text
 from backend.services.task_visibility import visibility_conds
 
 log = logging.getLogger("tekly.tasks")
@@ -47,6 +48,7 @@ STATUSES = list(TASK_STATUSES)   # todo|in_progress|done|cancelled
 class TaskIn(BaseModel):
     title: str
     description: Optional[str] = None
+    description_doc: Optional[dict] = None   # canonical rich text (ProseMirror JSON); shadow -> description
     assigned_to_id: Optional[str] = None
     assignee_ids: Optional[list[str]] = None   # 144ex: multiple technicians
     priority: Union[int, str] = 0              # 0-3, or the legacy normal/high/urgent
@@ -66,6 +68,7 @@ class TaskIn(BaseModel):
 class TaskPatch(BaseModel):
     title: Optional[str] = None
     description: Optional[str] = None
+    description_doc: Optional[dict] = None   # sending it (even null) sets/clears the rich doc
     status: Optional[str] = None
     priority: Optional[Union[int, str]] = None   # 0-3, or the legacy normal/high/urgent
     assigned_to_id: Optional[str] = None
@@ -86,6 +89,7 @@ def ser(t: Task, names: dict | None = None) -> dict:
                    and t.due_at < now_utc())
     return {
         "id": t.id, "title": t.title, "description": t.description,
+        "description_doc": t.description_doc,
         "status": t.status,
         "priority": normalise_task_priority(t.priority),
         "assigned_to_id": t.assigned_to_id, "assignee_name": names.get(t.assigned_to_id),
@@ -357,8 +361,12 @@ async def prepare_create(db: AsyncSession, current: Employee, data: TaskIn) -> t
 async def create(db: AsyncSession, current: Employee, data: TaskIn, ids: list, primary,
                  source: str = "manual") -> Task:
     """Insert the task, write its feed line, alert its people, queue its webhooks and commit."""
+    # Rich description is canonical when sent: validate first (422 before any write), then derive the
+    # plain-text shadow from it. A legacy plain description is kept untouched (no doc, no backfill).
+    doc = coerce_doc(data.description_doc)
+    description = doc_to_text(doc) if doc is not None else data.description
     t = Task(
-        org_id=current.org_id, title=data.title, description=data.description,
+        org_id=current.org_id, title=data.title, description=description, description_doc=doc,
         assigned_to_id=primary, assignee_ids=ids, created_by_id=current.id,
         order_id=data.order_id or None, client_id=data.client_id, lead_id=data.lead_id,
         location_id=data.location_id or current.location_id,
@@ -384,6 +392,9 @@ async def update(db: AsyncSession, current: Employee, t: Task, data: TaskPatch) 
         raise HTTPException(409, "This task was deleted. Restore it before changing it.")
     if data.status is not None and data.status not in STATUSES:
         raise HTTPException(422, f"status must be one of {STATUSES}")
+    # Validate the rich description up front so a bad doc is a clean 422 with no partial write.
+    doc_sent = "description_doc" in data.model_fields_set
+    new_doc = coerce_doc(data.description_doc) if doc_sent else None
     new_people = list(data.assignee_ids or []) + ([data.assigned_to_id] if data.assigned_to_id else [])
     if new_people:
         await check_assign(db, current, [p for p in new_people if p not in (t.assignee_ids or []) and p != t.assigned_to_id])
@@ -398,6 +409,12 @@ async def update(db: AsyncSession, current: Employee, t: Task, data: TaskPatch) 
         if v is not None:
             # an empty link means "unlink" (the job picker's Change → clear)
             setattr(t, f, (v or None) if f in ("assigned_to_id", "client_id", "order_id") else v)
+    # Rich description wins over any plain `description` sent alongside it: set the canonical doc and
+    # regenerate the shadow. Sending description_doc=null clears the rich doc (plain description kept).
+    if doc_sent:
+        t.description_doc = new_doc
+        if new_doc is not None:
+            t.description = doc_to_text(new_doc)
     if data.assignee_ids is not None:
         ids = list(dict.fromkeys(data.assignee_ids))
         # keep the primary owner inside the set (and default it if it fell out)
@@ -523,6 +540,7 @@ def webhook_data(t: Task) -> dict:
     integration that needs it reads the task with tasks:read."""
     data = task_data(t)
     data.pop("description", None)
+    data.pop("description_doc", None)
     return data
 
 
