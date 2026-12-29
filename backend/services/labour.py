@@ -5,17 +5,70 @@ Labour-efficiency report can never drift apart. Actual = JOB time entries (not b
 live-aware for a still-running timer, excluding voided entries.
 """
 
-from sqlalchemy import select
+from datetime import timedelta
+
+from sqlalchemy import or_, select
 
 from backend.models import TimeEntry
 from backend.services.dates import now_utc
 
+AUTO_STOP_HOURS = 12          # a timer left running longer than this is force-stopped + flagged
 
-def entry_seconds(e) -> int:
-    """Clocked seconds for one entry; counts a still-running timer up to now."""
+
+def entry_seconds(e, now=None) -> int:
+    """Clocked seconds for one entry; counts a still-running timer up to now. A running timer that
+    shares its time with another needs load_live() first, which works out its share."""
     if e.ended_at:
         return int(e.duration_sec or 0)
-    return max(0, int((now_utc() - e.started_at).total_seconds())) if e.started_at else 0
+    live = getattr(e, "_live_sec", None)
+    if live is not None:
+        return live
+    return max(0, int(((now or now_utc()) - e.started_at).total_seconds())) if e.started_at else 0
+
+
+# ── several jobs at once ──
+# A person's time on several jobs at once is split evenly, moment by moment: two jobs over one hour
+# are 30 minutes each. The share is worked out from the entries' own start and end times, so the
+# parts never add up to more than the real time, after an edit or a void too.
+
+def span(e, now) -> tuple:
+    """(start, end) of an entry; a running one ends now, or at the 12 h limit it will be stopped at."""
+    return e.started_at, e.ended_at or max(e.started_at, min(now, e.started_at + timedelta(hours=AUTO_STOP_HOURS)))
+
+
+def shared_seconds(e, others, now) -> int:
+    """This entry's even share of its own time. `others`: the person's other shared entries."""
+    lo, hi = span(e, now)
+    spans = [s for s in (span(o, now) for o in others if o.id != e.id) if s[0] < hi and s[1] > lo]
+    cuts = sorted({lo, hi, *(t for s in spans for t in s if lo < t < hi)})
+    total = 0.0
+    for a, b in zip(cuts, cuts[1:]):
+        n = 1 + sum(1 for s in spans if s[0] <= a and s[1] >= b)
+        total += (b - a).total_seconds() / n
+    return max(0, int(total + 1e-6))      # the shares of one hour stay one hour despite float noise
+
+
+async def shared_entries(db, org_id, employee_ids, lo, hi) -> list:
+    """The people's shared entries (not voided) that touch [lo, hi]."""
+    return list((await db.execute(select(TimeEntry).where(
+        TimeEntry.org_id == org_id, TimeEntry.employee_id.in_(list(employee_ids)),
+        TimeEntry.shared == True, TimeEntry.state != "void", TimeEntry.started_at < hi,  # noqa: E712
+        or_(TimeEntry.ended_at.is_(None), TimeEntry.ended_at > lo)))).scalars().all())
+
+
+async def load_live(db, entries) -> None:
+    """Work out the running shared entries' seconds up to now, for entry_seconds()."""
+    now = now_utc()
+    live = [e for e in entries if e.ended_at is None and e.shared and e.state != "void"]
+    if not live:
+        return
+    others = await shared_entries(db, live[0].org_id, {e.employee_id for e in live},
+                                  min(e.started_at for e in live), now)
+    by_emp: dict = {}
+    for o in others:
+        by_emp.setdefault(o.employee_id, []).append(o)
+    for e in live:
+        e._live_sec = shared_seconds(e, by_emp.get(e.employee_id, []), now)
 
 
 def is_job_actual(e) -> bool:
@@ -26,6 +79,7 @@ async def line_actual_seconds(db, order_id) -> dict:
     """{order_line_id: seconds} of JOB clocked time per line for one order (live-aware)."""
     rows = (await db.execute(select(TimeEntry).where(
         TimeEntry.order_id == order_id))).scalars().all()
+    await load_live(db, rows)
     out: dict = {}
     for e in rows:
         lid = getattr(e, "order_line_id", None)

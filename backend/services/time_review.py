@@ -102,7 +102,9 @@ async def flagged_time(db, org_id: str, employee_ids: Iterable[str], start: date
             who = names.get(e.employee_id) or "Unknown"
             creator = (names.get(e.created_by_id) or creators.get(e.created_by_id)) if e.created_by_id else None
             rr = e.review_reason
-            long_ = (e.duration_sec or 0) >= AUTO_STOP_HOURS * 3600
+            # shared time counts only its part, so a timer that ran 12 h is seen by its start and end
+            long_ = (e.duration_sec or 0) >= AUTO_STOP_HOURS * 3600 or bool(
+                e.shared and e.ended_at and too_long(e.started_at, e.ended_at))
             if rr == "manual":
                 why = f"{creator or who} added this time by hand{_quoted(e.request_reason)}"
                 if long_:

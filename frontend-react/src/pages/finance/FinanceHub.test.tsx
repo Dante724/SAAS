@@ -16,7 +16,7 @@ let payReply: Record<string, unknown> = {};   // what POST /payroll/runs/{id}/pa
 vi.mock("../../context/Me", async (orig) => {
   const real = await orig<any>();
   return { ...real, useMe: () => ({ ...real.useMe(), me: { ...(real.useMe().me || {}), currency_code: "INR" },
-    can: (c?: string) => payrollOnly ? ["can_view_payroll", "can_manage_payroll", "can_accrue_payroll"].includes(c || "") : (c === "can_accrue_payroll" ? canAccrue : c === "can_manage_payroll" ? canManage : true) }) };
+    can: (c?: string) => payrollOnly ? ["can_view_payroll", "can_manage_payroll", "can_accrue_payroll"].includes(c || "") : (c === "can_see_profit" ? !noProfitRight : c === "can_accrue_payroll" ? canAccrue : c === "can_manage_payroll" ? canManage : true) }) };
 });
 
 // The shop's timezone; null = not loaded yet (the browser's clock is used until then).
@@ -38,11 +38,13 @@ let deletes: string[] = [];
 let gets: string[] = [];
 let summaryHeld: Promise<void> | null = null;   // the Overview summary answers only when this resolves
 let profitPeriod: { date_from: string; date_to: string } | undefined = { date_from: "2026-12-01", date_to: "2026-12-16" };
+let hideProfit = false;   // a role without the profit right: the summary omits the profit figures
+let noProfitRight = false;   // can_see_profit is off: no Profit & loss tab, Sales/Expenses tiles adjust
 const reply = (status: number, body: unknown) => ({ ok: status < 400, status, statusText: "", headers: new Headers(), json: async () => body, text: async () => (typeof body === "string" ? body : JSON.stringify(body)) }) as Response;
 
 beforeEach(() => {
   posts = []; bodies = []; keys = []; failPost = false; runStatus = "accrued"; runPeriod = ["2020-10-01", "2020-10-31"]; tillBalance = 5000; tillSymbol = undefined; usdTill = false; shopTz = null; deletes = []; canAccrue = true; canManage = true; payrollOnly = false; payReply = {}; gets = [];
-  profitPeriod = { date_from: "2026-12-01", date_to: "2026-12-16" }; summaryHeld = null;
+  profitPeriod = { date_from: "2026-12-01", date_to: "2026-12-16" }; summaryHeld = null; hideProfit = false; noProfitRight = false;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === "DELETE") { deletes.push(url); return reply(200, { ok: true }); }
     if (init?.method === "POST") { posts.push(url); keys.push((init.headers as Record<string, string> | undefined)?.["Idempotency-Key"]); bodies.push(JSON.parse(String(init.body || "{}"))); return failPost ? reply(500, "boom") : reply(200, url.endsWith("/pay") ? payReply : {}); }
@@ -50,7 +52,7 @@ beforeEach(() => {
     if (url.startsWith("/api/payroll/pay-accounts")) return reply(200, { items: [{ id: "a1", name: "Main till" }] });
     if (url.startsWith("/api/payroll/runs")) return reply(200, { items: [{ id: "r1", employee_name: "Asha", period_start: runPeriod[0], period_end: runPeriod[1], status: runStatus, gross_total: 1000 }] });
     if (url.startsWith("/api/finance/reports/summary") && summaryHeld) await summaryHeld;
-    if (url.startsWith("/api/finance/reports/summary")) return reply(200, { total_revenue: 900, total_expenses: 700, profit_before_tax: 35, gross_profit: 35, profit_period: profitPeriod });
+    if (url.startsWith("/api/finance/reports/summary")) return reply(200, { total_revenue: 900, total_expenses: 700, ...(hideProfit ? {} : { profit_before_tax: 35, gross_profit: 35 }), profit_period: profitPeriod });
     if (url.startsWith("/api/cash/summary")) return reply(200, { accounts: [{ id: "a1", name: "Main till", balance: tillBalance, currency_symbol: tillSymbol },
       ...(usdTill ? [{ id: "a2", name: "USD till", balance: 100, currency_code: "USD", currency_symbol: "$" }] : [])] });
     return reply(200, { items: [] });
@@ -304,6 +306,41 @@ describe("FinanceHub payroll", () => {
     expect(await screen.findByText("Profit this month")).toBeTruthy();
     expect(await screen.findByText(/Dec 1 – Dec 16, 2026, as on Profit & loss/)).toBeTruthy();
     expect(screen.getByText("$35")).toBeTruthy();
+  });
+
+  // 392: a role without the profit right gets no profit figure from the server. The tile is dropped
+  // entirely — not shown as $0, NaN or an empty card.
+  it("hides the Profit tile when the summary carries no profit (no profit right)", async () => {
+    hideProfit = true;
+    render(<MemoryRouter><FinanceHub initialTab="overview" /></MemoryRouter>);
+    expect(await screen.findByText("Sales")).toBeTruthy();          // the Overview did load
+    expect(screen.queryByText("Profit this month")).toBeNull();     // but the profit tile is gone
+    expect(screen.queryByText(/NaN/)).toBeNull();                   // and nothing renders as NaN
+  });
+
+  // 392 B5: /finance/pnl needs can_see_profit. A finance role without it can't open Profit & loss,
+  // so the tab is left out and the Overview tiles that linked there adjust.
+  it("drops the Profit & loss tab for a role without the profit right", async () => {
+    noProfitRight = true; hideProfit = true;
+    render(<MemoryRouter><FinanceHub initialTab="overview" /></MemoryRouter>);
+    expect(await screen.findByText("Sales")).toBeTruthy();
+    expect((await screen.findAllByRole("tab")).map((t) => t.textContent)).not.toContain("Profit & loss");
+  });
+
+  it("without the profit right, Sales isn't clickable and Expenses opens the Expenses tab", async () => {
+    noProfitRight = true; hideProfit = true;
+    render(<MemoryRouter><FinanceHub initialTab="overview" /></MemoryRouter>);
+    // Sales has no tab to link to → rendered as static text, not a button.
+    const sales = (await screen.findByText("Sales")).closest("button, [role=button]");
+    expect(sales).toBeNull();
+    // Expenses links to the Expenses tab (one they can open), not Profit & loss. "Expenses" is also a
+    // tab label, so pick the KPI tile — the button that isn't a tab.
+    const expensesTile = screen.getAllByText("Expenses")
+      .map((e) => e.closest("button")).find((b) => b && b.getAttribute("role") !== "tab");
+    expect(expensesTile).toBeTruthy();
+    await userEvent.click(expensesTile!);
+    const active = (await screen.findAllByRole("tab")).find((t) => t.getAttribute("aria-selected") === "true");
+    expect(active?.textContent).toBe("Expenses");
   });
 
   // QA 2026-12-18 M2: Profit & loss took "this month" from the browser's clock while Overview uses

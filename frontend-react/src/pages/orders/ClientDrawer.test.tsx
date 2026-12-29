@@ -5,6 +5,9 @@ import { render, screen, fireEvent } from "@testing-library/react";
 import { MemoryRouter, Routes, Route, useLocation } from "react-router-dom";
 
 vi.mock("../../components/Shell", () => ({ M: ({ n }: { n: string }) => <i data-icon={n} />, default: ({ children }: any) => <div>{children}</div> }));
+// @zxing is an optional dep absent from this worktree's node_modules; stub the scanner so the drawer's
+// transitive import of it doesn't break test collection.
+vi.mock("../../lib/cameraScan", () => ({ nativeDetector: async () => null, startCameraScan: async () => () => {} }));
 vi.mock("./CreateOrderDrawer", () => ({ default: ({ isEstimate }: { isEstimate?: boolean }) => <div data-testid="create">{isEstimate ? "estimate" : "work order"}</div> }));
 vi.mock("../memberships/shared", () => ({ MembershipsCard: () => null }));
 vi.mock("../memberships/MembershipsView", () => ({ MembershipDrawer: () => null }));
@@ -31,6 +34,19 @@ function open(extra: Record<string, unknown> = {}) {
 afterEach(() => { vi.unstubAllGlobals(); denied = []; });
 
 describe("ClientDrawer", () => {
+  // 392 B3: a supplier-linked contact's balance is supplier money; the server sends null for a viewer
+  // without the right. The Info tab hides the Account balance figure instead of reading null as ₹0.
+  it("hides Account balance when it is withheld (null)", async () => {
+    open({ balance: null, is_supplier: true });
+    await screen.findByText("Ana Diaz");
+    expect(screen.queryByText("Account balance")).toBeNull();
+  });
+
+  it("shows Account balance for an ordinary contact", async () => {
+    open({ balance: 0 });
+    expect(await screen.findByText("Account balance")).toBeInTheDocument();
+  });
+
   it("says a contact was created from a call from created_from, not the lead source", async () => {
     open({ created_from: "call", source: "Yelp" });
     expect(await screen.findByText("Created from call")).toBeInTheDocument();

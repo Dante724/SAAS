@@ -380,13 +380,13 @@ async def adjust_stock(
             out = await stock_writeoff.write_off_units(
                 db, part=part, location_id=data.location_id, serials=data.serials, created_by_id=current.id,
                 movement_type=data.movement_type, ref_type=data.movement_type,
-                warehouse_id=_w.id if _w else None, label=data.note)
+                warehouse_id=_w.id if _w else None, label=data.note, respect_reservations=True)
         else:
             out = await stock_writeoff.write_off(
                 db, part=part, location_id=data.location_id, qty=abs(data.qty), created_by_id=current.id,
                 movement_type=data.movement_type, ref_type=data.movement_type,
                 warehouse_id=_w.id if _w else None,
-                picks=bin_picks.merged(data.bins, data.bin_id, abs(data.qty)))
+                picks=bin_picks.merged(data.bins, data.bin_id, abs(data.qty)), respect_reservations=True)
         await db.commit()
         return {"ok": True, "qty_available": out["qty_available"]}
 
@@ -1661,7 +1661,7 @@ async def list_pos(
 async def create_po(
     data: POIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_manage_inventory")),
+    current: Employee = Depends(require_perm("can_create_purchase_orders")),  # H-06: not just "manage inventory"
 ):
     # Build 144aa (QA hardening): only accept line items for this org's own parts,
     # so a crafted request can't attach another tenant's part_id to a PO.
@@ -2158,9 +2158,15 @@ async def _guard_po_placement(db, current, po: PurchaseOrder) -> None:
                                reason=f"Purchase order {po.po_number} is over the {group_amount(thr)} "
                                       "approval limit"))
         await db.commit()
-    raise HTTPException(403, f"Purchase order {po.po_number} ({group_amount(po.total)}) is over the "
-                             f"{group_amount(thr)} approval limit — it's been sent for approval. "
-                             "A manager with the \u201cApprove purchase orders\u201d permission can approve it.")
+    # The PO total and the limit are cost figures — keep both out of the refusal for a role that
+    # can't see purchase prices (parity H-06 redaction); it still learns the PO is parked for approval.
+    from backend.services.redact import can_see_costs
+    tail = ("it's been sent for approval. A manager with the \u201cApprove purchase orders\u201d "
+            "permission can approve it.")
+    if await can_see_costs(db, current):
+        raise HTTPException(403, f"Purchase order {po.po_number} ({group_amount(po.total)}) is over the "
+                                 f"{group_amount(thr)} approval limit — {tail}")
+    raise HTTPException(403, f"Purchase order {po.po_number} is over the approval limit — {tail}")
 
 
 @router.post("/po/{po_id}/send")
@@ -2181,7 +2187,6 @@ async def send_po(
         raise HTTPException(404, "Purchase order not found")
     # H-37 — sending a PO to the supplier places it, so it runs the spend-approval gate.
     await _guard_po_placement(db, current, po)
-    org = (await db.execute(select(Organisation).where(Organisation.id == current.org_id))).scalar_one_or_none()
     sup = (await db.execute(select(Supplier).where(Supplier.id == po.supplier_id))).scalar_one_or_none()
     # H-16 — don't claim a PO was sent when there is nowhere to send it. Each channel needs the
     # supplier's own address for it; without one the send is refused (nothing is logged, and the
@@ -2192,8 +2197,9 @@ async def send_po(
         raise HTTPException(422, f"The supplier has no {where} on file — add one before you send "
                                  f"this purchase order by {data.channel}.")
     nlines = (await db.execute(select(func.count()).select_from(POLine).where(POLine.po_id == po.id))).scalar() or 0
-    from backend.services.currency import org_formatter
-    body = f"Purchase order {po.po_number}: {nlines} item(s), total {org_formatter(org)(po.total)}."
+    # The message to the supplier states the item count only — the PO total is a cost figure and is
+    # kept out of the thread, which staff without the purchase-price right can read.
+    body = f"Purchase order {po.po_number}: {nlines} item(s)."
     logged = False
     if sup and sup.client_id:
         from backend.models import InboxMessage, InboxThread
@@ -3110,9 +3116,11 @@ async def purchasing_cockpit(
             below_min.append({"id": p.id, "name": p.name, "sku": p.sku, "available": avail,
                               "min_stock": p.min_stock, "suggested_qty": max((p.min_stock or 0) * 2 - avail, 1)})
 
+    from backend.services.redact import can_see_supplier_money
     balances = [{"id": s.id, "name": s.name, "client_id": s.client_id, "balance": float(s.balance or 0)}
                 for s in (await db.execute(select(Supplier).where(
-                    Supplier.org_id == current.org_id, Supplier.balance != 0))).scalars().all()]
+                    Supplier.org_id == current.org_id, Supplier.balance != 0))).scalars().all()] \
+        if await can_see_supplier_money(db, current) else []
     balances.sort(key=lambda b: b["balance"], reverse=True)
 
     buckets = {
@@ -3316,8 +3324,10 @@ async def list_suppliers(
     current: Employee = Depends(get_current_employee),
 ):
     rows = (await db.execute(select(Supplier).where(Supplier.org_id == current.org_id))).scalars().all()
+    from backend.services.redact import can_see_supplier_money
+    show_bal = await can_see_supplier_money(db, current)
     return {"items": [{"id": s.id, "name": s.name, "phone": s.phone, "email": s.email,
-                       "balance": s.balance, "currency": s.currency} for s in rows]}
+                       **({"balance": s.balance} if show_bal else {}), "currency": s.currency} for s in rows]}
 
 
 @router.get("/movements")

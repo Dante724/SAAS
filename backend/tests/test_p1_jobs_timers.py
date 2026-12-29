@@ -124,7 +124,7 @@ async def _running(db, emp_id):
 async def test_lab05_start_and_switch_take_the_employee_lock_before_checking(client, tenant, monkeypatch):
     from backend.routers import timeclock
     order: list = []
-    real_lock, real_running = timeclock._lock_employee, timeclock._running_for
+    real_lock, real_running = timeclock._lock_employee, timeclock._all_running
 
     async def lock(db, emp_id):
         order.append("lock")
@@ -134,7 +134,7 @@ async def test_lab05_start_and_switch_take_the_employee_lock_before_checking(cli
         order.append("check")
         return await real_running(db, org_id, emp_id)
     monkeypatch.setattr(timeclock, "_lock_employee", lock)
-    monkeypatch.setattr(timeclock, "_running_for", running)
+    monkeypatch.setattr(timeclock, "_all_running", running)
     r = await client.post("/api/timeclock/start", json={"category": "admin"}, headers=tenant)
     assert r.status_code == 201, r.text
     assert order[:2] == ["lock", "check"], order

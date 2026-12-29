@@ -38,14 +38,11 @@ st_router = APIRouter(prefix="/api/stocktake", tags=["stocktake"])
 
 async def _can_override_reservation(db, current) -> bool:
     """144at — opt-in (default-deny) override: owner, or a role with can_override_reservation
-    explicitly on, may consume stock reserved for a job."""
-    if not getattr(current, "role_id", None):
-        from backend.services.auth import is_shop_owner
-        return await is_shop_owner(db, current)   # no role isn't the owner (launch B10)
-    from backend.models import Role
-    role = (await db.execute(select(Role).where(Role.id == current.role_id))).scalar_one_or_none()
-    from backend.services.permissions import role_allows
-    return bool(role and role_allows(role, "can_override_reservation"))
+    explicitly on, may consume stock reserved for a job. H-11: routed through has_perm so an owner
+    carrying an explicit role (which never ticks this opt-in right) can still always take reserved
+    goods, as Orderry allows."""
+    from backend.services.auth import has_perm
+    return await has_perm(db, current, "can_override_reservation")
 
 
 # ─────────────────────────────── SALES ───────────────────────────────
@@ -338,13 +335,13 @@ async def _cash_tender_only(db: AsyncSession, org_id: str, account_id: str) -> N
         raise HTTPException(400, f"Cash received can only be entered on a cash payment, not on “{acc.name}”.")
 
 
-async def _check_payments(db, current, payments: list, due: float) -> tuple[list, float]:
+async def _check_payments(db, current, payments: list, due: float, location_id: str | None = None) -> tuple[list, float]:
     """Split payment, checked before anything is written: each part's cashbox is this shop's, one
-    this role may use and held in the shop's currency; cash handed over only on a cash part (its
-    change comes from that part alone); and the parts add up to exactly what is due.
-    Returns [(account, amount)] and the change to give."""
+    this role may use, in this branch (or company-wide) and held in the shop's currency; cash
+    handed over only on a cash part (its change comes from that part alone); and the parts add up
+    to exactly what is due. Returns [(account, amount)] and the change to give."""
     from backend.models import Account
-    from backend.routers.cash import _org_base_code
+    from backend.routers.cash import _org_base_code, assert_account_in_location
     from backend.services import refunds, scoping
     base = (await _org_base_code(db, current.org_id)).upper()
     parts, change = [], 0.0
@@ -360,6 +357,7 @@ async def _check_payments(db, current, payments: list, due: float) -> tuple[list
         if acc is None:
             raise HTTPException(404, "Cashbox not found")
         scoping.assert_account_allowed(db, acc.id)
+        assert_account_in_location(acc, location_id)      # H-56: this branch's (or a shared) cashbox
         if acc.currency_code and acc.currency_code.upper() != base:
             raise HTTPException(422, f"“{acc.name}” holds {acc.currency_code}, but this sale is in {base}. "
                                      f"Take the payment into a {base} account.")
@@ -733,7 +731,7 @@ async def _create_sale(data: SaleIn, db: AsyncSession, current: Employee):
     if data.payments:
         if data.account_id or data.cash_tendered is not None:
             raise HTTPException(422, "Send one account or a list of payments, not both.")
-        parts, split_change = await _check_payments(db, current, data.payments, pre["due"])
+        parts, split_change = await _check_payments(db, current, data.payments, pre["due"], loc_id)
     if data.account_id and data.cash_tendered is not None:
         await _cash_tender_only(db, current.org_id, data.account_id)
     if data.account_id and data.cash_tendered is not None and data.cash_tendered + 0.005 < pre["due"]:
@@ -873,12 +871,15 @@ async def _create_sale(data: SaleIn, db: AsyncSession, current: Employee):
         await _post_payments(db, current, sale, parts)
     elif data.account_id and priced["due"] > 0:
         from backend.models import Account
-        from backend.routers.cash import post_processing_fee, post_transaction
+        from backend.routers.cash import assert_account_in_location, post_processing_fee, post_transaction
+        pay_acc = (await db.execute(select(Account).where(
+            Account.id == data.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
+        if pay_acc is None:
+            raise HTTPException(404, "Cashbox not found")
+        assert_account_in_location(pay_acc, sale.location_id)   # H-56: this branch's (or a shared) cashbox
         await post_transaction(db, current.org_id, data.account_id, "income", priced["due"],
                                comment=f"Sale {sale.sale_number}", ref_type="sale",
                                ref_id=sale.id, employee_id=current.id)
-        pay_acc = (await db.execute(select(Account).where(
-            Account.id == data.account_id, Account.org_id == current.org_id))).scalar_one()
         await post_processing_fee(db, current.org_id, pay_acc, priced["due"], ref_type="sale",
                                   ref_id=sale.id, number=sale.sale_number, actor_id=current.id)
     sale.paid = bool(data.account_id) or bool(parts) or priced["due"] <= 0
@@ -1038,7 +1039,7 @@ async def _pay_sale(sale_id: str, data: SalePayIn, db: AsyncSession, current: Em
         if data.account_id or data.cash_tendered is not None:
             raise HTTPException(422, "Send one account or a list of payments, not both.")
         due = await sale_amount_due(db, sale)
-        parts, change = await _check_payments(db, current, data.payments, due)
+        parts, change = await _check_payments(db, current, data.payments, due, sale.location_id)
         await _post_payments(db, current, sale, parts)
         sale.paid = True
         from backend.routers.feed import log_system_event
@@ -1052,6 +1053,8 @@ async def _pay_sale(sale_id: str, data: SalePayIn, db: AsyncSession, current: Em
         Account.id == data.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
     if not acc:
         raise HTTPException(404, "Cashbox not found")
+    from backend.routers.cash import assert_account_in_location
+    assert_account_in_location(acc, sale.location_id)      # H-56: this branch's (or a shared) cashbox
     if data.cash_tendered is not None:
         await _cash_tender_only(db, current.org_id, acc.id)
     due = await sale_amount_due(db, sale)
@@ -1821,6 +1824,34 @@ async def post_stocktake(
     # first so a sale can't land between reading and adjusting.
     held = {pid: await stock_rows.rows(db, pid, st.location_id, lock=True)
             for pid in sorted({l.part_id for l in lines})}
+
+    def _on_shelf(l) -> float:
+        line_bin = l.bin_id or st.bin_id
+        if line_bin:
+            target = [r for r in held[l.part_id] if r.bin_id == line_bin]
+        elif st.by_bin:
+            target = [r for r in held[l.part_id] if r.bin_id is None]
+        else:
+            target = held[l.part_id]
+        return sum(max(float(r.qty_available or 0), 0) for r in target)
+
+    # H-09: re-base against the current book any line that ANOTHER stock take has re-stated since
+    # this one began. A sale or write-off between count and post is a real movement the variance
+    # (count − book-at-count) correctly absorbs; but another count doesn't move stock, it RESTATES
+    # the book, so applying this count's variance on top double-counts — two counts of 20 against a
+    # book of 25 dropped stock to 15 instead of 20. For those lines we set the shelf to the counted
+    # number (Orderry's rule), which is also idempotent: re-posting changes nothing.
+    rival_parts: set = set()
+    if lines:
+        rival_parts = set((await db.execute(select(StockMovement.part_id).where(
+            StockMovement.org_id == current.org_id, StockMovement.location_id == st.location_id,
+            StockMovement.ref_type == "stocktake", StockMovement.ref_id != st.id,
+            StockMovement.created_at >= st.created_at,
+            StockMovement.part_id.in_({l.part_id for l in lines})))).scalars().all())
+    for l in lines:
+        if l.part_id in rival_parts and l.counted_qty is not None:
+            l.variance = round((l.counted_qty or 0) - _on_shelf(l), 3)
+
     # Audit INV-01: a shortage is applied to the book as it is now, so stock that left after the
     # count can leave less on the shelf than the count says is missing (counted 3 of 5, then 4
     # written off: −2 against 1). That count no longer describes the shelf — taking it would drive
@@ -1830,14 +1861,7 @@ async def post_stocktake(
     for l in lines:
         if not l.variance or l.variance > 0:
             continue
-        line_bin = l.bin_id or st.bin_id
-        if line_bin:
-            target = [r for r in held[l.part_id] if r.bin_id == line_bin]
-        elif st.by_bin:
-            target = [r for r in held[l.part_id] if r.bin_id is None]
-        else:
-            target = held[l.part_id]
-        on_shelf = sum(max(float(r.qty_available or 0), 0) for r in target)
+        on_shelf = _on_shelf(l)
         if -l.variance > on_shelf + 1e-9:
             stale.append((l, on_shelf))
     if stale:
@@ -2616,16 +2640,26 @@ async def settlement_act(
             "is_unknown": ln.is_unknown, "serial_mismatch": ln.serial_mismatch,
         })
 
-    return {
+    # The whole act is a cost valuation, so a role without the purchase-price right keeps the counts
+    # and variances but not the money: per-line unit cost and value, and the surplus/shortage/net totals.
+    from backend.services.redact import can_see_costs
+    show_cost = await can_see_costs(db, current)
+    if not show_cost:
+        for ln in lines:
+            ln.pop("unit_cost", None)
+            ln.pop("value", None)
+    out = {
         "stocktake_id": st.id, "status": st.status, "kind": st.kind,
         "warehouse_id": st.warehouse_id,
         "created_at": st.created_at.isoformat() if st.created_at else None,
         "posted_at": st.posted_at.isoformat() if st.posted_at else None,
         "lines": lines,
-        "surplus_value": q2(surplus_val),
-        "shortage_value": q2(shortage_val),
-        "net_value": q2(surplus_val + shortage_val),
     }
+    if show_cost:
+        out["surplus_value"] = q2(surplus_val)
+        out["shortage_value"] = q2(shortage_val)
+        out["net_value"] = q2(surplus_val + shortage_val)
+    return out
 
 
 async def _load_open_stocktake(db: AsyncSession, current: Employee, st_id: str) -> Stocktake:

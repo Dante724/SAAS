@@ -48,7 +48,10 @@ export function dayRange(from?: string | null, to?: string | null): string {
 export function financeTabs(can: (code?: string) => boolean, payrollOn: boolean): Tab[] {
   const payroll: Tab[] = payrollOn && PAYROLL_PERMS.every((c) => can(c)) ? ["payroll"] : [];
   if (!can("can_view_finance")) return payroll;
-  return [...(can("can_view_cashbox") ? ["cashboxes" as Tab] : []), "overview", "pnl", "expenses", "reconcile", "balances", "refunds", ...payroll];
+  // Profit & loss needs the profit right (GET /finance/pnl is can_see_profit); a finance role without
+  // it would only get 403 and an empty tab, so leave the tab out for them.
+  return [...(can("can_view_cashbox") ? ["cashboxes" as Tab] : []), "overview",
+          ...(can("can_see_profit") ? ["pnl" as Tab] : []), "expenses", "reconcile", "balances", "refunds", ...payroll];
 }
 const TAB_LABEL: Record<Tab, string> = { cashboxes: "Cashboxes", overview: "Overview", pnl: "Profit & loss", expenses: "Expenses",
   reconcile: "Reconcile", balances: "Customer balances", refunds: "Refunds", payroll: "Payroll" };
@@ -247,13 +250,17 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
       onClick: () => setTab(can("can_view_cashbox") ? "cashboxes" : "balances") },
     // Sales and expenses are all time, profit is this month: each card says which, so sales minus
     // expenses isn't read as the profit.
-    { label: "Sales", value: money(fin?.total_revenue), hint: "All time, after returns and refunds", onClick: () => setTab("pnl") },
+    // Sales and Expenses explain themselves on Profit & loss. A role without the profit right can't
+    // open that tab, so Sales isn't clickable for them and Expenses jumps to the Expenses tab instead.
+    { label: "Sales", value: money(fin?.total_revenue), hint: "All time, after returns and refunds", onClick: can("can_see_profit") ? () => setTab("pnl") : undefined },
     { label: "Still owed to you", value: money(fin?.total_outstanding), onClick: () => navigate("/invoices") },
-    { label: "Expenses", value: money(fin?.total_expenses), hint: "All time", onClick: () => setTab("pnl") },
+    { label: "Expenses", value: money(fin?.total_expenses), hint: "All time", onClick: can("can_see_profit") ? () => setTab("pnl") : () => setTab("expenses") },
     // The P&L's profit (after cost of parts, expenses and fees) for this month so far, the days named.
-    { label: "Profit this month", value: money(profit), tone: (profit || 0) < 0 ? "bad" : undefined,
+    // A role without the profit right gets no profit from the server, so the whole tile is dropped —
+    // never a ₹0 or an empty card.
+    ...(profit != null ? [{ label: "Profit this month", value: money(profit), tone: profit < 0 ? "bad" : undefined,
       hint: fin?.profit_period ? `${dayRange(fin.profit_period.date_from, fin.profit_period.date_to)}, as on Profit & loss. Before tax.` : "Before tax",
-      onClick: () => setTab("pnl") },
+      onClick: () => setTab("pnl") } as SummaryStat] : []),
   ];
 
   return (

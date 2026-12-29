@@ -33,6 +33,61 @@ def redact_pay(values, pay_keys) -> object:
     return {k: (HIDDEN if k in pay_keys else v) for k, v in values.items()}
 
 
+# Audit snapshots of these entities are purchasing/stock documents, where a "total"/"amount" means
+# cost; for every other entity a total is sell-side (revenue) and stays visible.
+_COST_DOC_TYPES = frozenset({
+    "purchase_order", "po", "purchase_orders", "posting", "postings", "purchase_return",
+    "purchase_returns", "return", "returns", "write_off", "write_offs", "stocktake", "stocktakes",
+    "supplier", "suppliers", "part", "parts", "product", "products", "stock_movement", "stock_level",
+    # line- and batch-level rows of the same purchasing/stock documents (audit writes one row per
+    # table): each carries a product's own buying cost in total/amount/value/unit_cost, so a no-price
+    # role must not read them either. Supplier-owed money (client_ledger_entries) is deliberately NOT
+    # here — that is visible with the price OR the finance right and stays for a finance role. Sale /
+    # order / invoice lines are selling prices, not costs, and are not here.
+    "po_lines", "purchase_return_lines", "write_off_lines", "posting_lines",
+    "stocktake_lines", "stocktake_serials", "stock_transfer_lines", "stock_transfers",
+    "stock_item_batches", "stock_movements", "stock_levels",
+    # an asset↔product conversion snapshots the device's buying price in its metadata_json
+    "asset_product_conversions",
+})
+# The document money fields that reveal cost on a purchasing/stock snapshot (COST_KEYS are stripped
+# everywhere regardless; these are the extras that are only cost in that context).
+_DOC_MONEY = frozenset({
+    "subtotal", "total", "total_cost", "charges", "charges_total", "supplier_invoice_total",
+    "freight_capitalised", "shipment_freight", "amount", "value", "cost", "price_paid",
+    "net_value", "surplus_value", "shortage_value",
+})
+# Tables where only SOME money fields are product cost — the rest of the row is sell-side and stays.
+# Used instead of the whole _DOC_MONEY set, so e.g. a customer return keeps its refund amount and tax.
+_DOC_COST_FIELDS = {
+    "client_returns": frozenset({"cost"}),      # cost of the goods brought back; keep amount + tax
+}
+# Supplier-owed money. Visible with the purchase-price OR the finance right (owner rule), so it is
+# dropped only for a viewer who holds NEITHER. Keyed by the stored table/entity name.
+_SUPPLIER_MONEY = {
+    "supplier": frozenset({"balance"}),
+    "suppliers": frozenset({"balance"}),
+    "client_ledger_entries": frozenset({"amount"}),   # only when the ledger party is a supplier
+    "transaction": frozenset({"amount", "balance_after"}),   # only a supplier-payment transaction
+}
+
+
+def _strip_costs(obj, money_fields):
+    """Drop cost/margin fields (COST_KEYS) at any depth, plus the extra money fields named for this
+    row — document totals that mean cost here, a supplier balance, a supplier-ledger amount."""
+    from backend.services.redact import COST_KEYS
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            if k in COST_KEYS or k in money_fields:
+                continue
+            out[k] = _strip_costs(v, money_fields)
+        return out
+    if isinstance(obj, list):
+        return [_strip_costs(v, money_fields) for v in obj]
+    return obj
+
+
 def _cursor(created_at, row_id) -> str:
     raw = json.dumps([created_at.isoformat() if created_at else None, row_id])
     return base64.urlsafe_b64encode(raw.encode()).decode()
@@ -71,6 +126,9 @@ async def list_activity(db, viewer, *, entity_type=None, entity_id=None, action=
 
     org_id = viewer.org_id
     can_pay = await has_perm(db, viewer, PAY_RIGHT)
+    from backend.services.redact import can_see_costs, can_see_supplier_money
+    can_cost = await can_see_costs(db, viewer)
+    can_supplier = await can_see_supplier_money(db, viewer)   # price OR finance
     qy = select(AuditLog).where(AuditLog.org_id == org_id)
     locs = await viewer_locations(db, viewer)
     if locs is not None:
@@ -101,6 +159,17 @@ async def list_activity(db, viewer, *, entity_type=None, entity_id=None, action=
     more = len(rows) > limit
     rows = rows[:limit]
 
+    # Which contact-ledger rows belong to a supplier (so their amount follows the supplier-money rule,
+    # while a customer's ledger amount stays). Resolved once for the page, and only when it matters.
+    supplier_cids: set = set()
+    if not can_supplier:
+        from backend.models import Supplier
+        cids = {snap.get("client_id") for r in rows if r.entity_type == "client_ledger_entries"
+                for snap in [(r.after or r.before or {})] if isinstance(snap, dict) and snap.get("client_id")}
+        if cids:
+            supplier_cids = set((await db.execute(select(Supplier.client_id).where(
+                Supplier.org_id == org_id, Supplier.client_id.in_(cids)))).scalars().all())
+
     people = {i for r in rows for i in (r.actor_id, r.approver_id) if i}
     names = {i: n for i, n in (await db.execute(select(Employee.id, Employee.name).where(
         Employee.org_id == org_id, Employee.id.in_(sorted(people)))))} if people else {}
@@ -117,6 +186,33 @@ async def list_activity(db, viewer, *, entity_type=None, entity_id=None, action=
     for r in rows:
         pay_keys = r.pay_keys or []
         hidden = bool(pay_keys) and not can_pay
+        # A role without the purchase-price right must not read costs back out of an audit snapshot.
+        # COST_KEYS are stripped everywhere; a purchasing/stock document also loses its money totals
+        # (cost there), a named table loses only its cost field (keeping sell-side amounts), and a
+        # viewer with neither the price nor the finance right loses supplier-owed money too. A sell-side
+        # order/sale/invoice total is left alone.
+        if can_cost:
+            diff_v, before_v, after_v = r.diff, r.before, r.after
+        else:
+            fields = set(_DOC_MONEY) if r.entity_type in _COST_DOC_TYPES else set()
+            fields |= _DOC_COST_FIELDS.get(r.entity_type, frozenset())
+            if not can_supplier:
+                et = r.entity_type
+                snap = r.after or r.before or {}
+                diff = r.diff if isinstance(r.diff, dict) else {}
+                if et in ("supplier", "suppliers"):
+                    fields |= _SUPPLIER_MONEY["supplier"]
+                elif et == "client_ledger_entries":
+                    if isinstance(snap, dict) and snap.get("client_id") in supplier_cids:
+                        fields |= _SUPPLIER_MONEY["client_ledger_entries"]
+                elif et in ("transaction", "transactions"):
+                    # a cashbox transaction that is a supplier payment / its reversal is supplier money;
+                    # a customer payment (ref_type "client") is not and stays.
+                    if (isinstance(snap, dict) and snap.get("ref_type") == "supplier_payment") or "supplier_id" in diff:
+                        fields |= _SUPPLIER_MONEY["transaction"]
+            diff_v = _strip_costs(r.diff, fields)
+            before_v = _strip_costs(r.before, fields)
+            after_v = _strip_costs(r.after, fields)
         items.append({
             "id": r.id, "action": r.action, "entity_type": r.entity_type, "entity_id": r.entity_id,
             "actor_id": r.actor_id,
@@ -125,9 +221,9 @@ async def list_activity(db, viewer, *, entity_type=None, entity_id=None, action=
             "source": r.source, "source_detail": r.source_detail,
             "location_id": r.location_id, "location": loc_names.get(r.location_id),
             "subject": r.subject,
-            "diff": redact_pay(r.diff, pay_keys) if hidden else r.diff,
-            "before": redact_pay(r.before, pay_keys) if hidden else r.before,
-            "after": redact_pay(r.after, pay_keys) if hidden else r.after,
+            "diff": redact_pay(diff_v, pay_keys) if hidden else diff_v,
+            "before": redact_pay(before_v, pay_keys) if hidden else before_v,
+            "after": redact_pay(after_v, pay_keys) if hidden else after_v,
             "reason": r.reason, "approver_id": r.approver_id,
             "approver": names.get(r.approver_id) if r.approver_id else None,
             "pay_hidden": hidden,

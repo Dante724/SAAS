@@ -110,8 +110,8 @@ async def test_a_second_running_timer_is_refused_and_a_race_gets_409(client, db,
     from backend.routers import timeclock
 
     async def _none(*a, **k):
-        return None
-    monkeypatch.setattr(timeclock, "_running_for", _none)
+        return []
+    monkeypatch.setattr(timeclock, "_all_running", _none)
     r = await client.post("/api/timeclock/start", json={"category": "admin"}, headers=H)
     assert r.status_code == 409, r.text
     assert r.json()["detail"] == "You already have a timer running — stop it first."

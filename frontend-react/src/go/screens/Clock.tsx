@@ -2,26 +2,17 @@
 // company has it turned on. Clock actions need a connection — the server stamps the time, so a
 // queued clock-in replayed later would record the wrong time.
 import { useCallback, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
 import { Clock3 } from "lucide-react";
 import { api } from "../../api/client";
 import { useMe } from "../../context/Me";
 import { Card, Empty, GoButton, Page, PrimaryButton, SkeletonRows } from "../components/ui";
-import { useToast } from "../lib/useGo";
+import JobClockRows from "../components/JobClockRows";
+import { announceChange, useToast } from "../lib/useGo";
+import { useTick } from "../lib/useJobTimer";
 import { haptic } from "../lib/scanner";
 import { hm, utc } from "../lib/time";
 
 type Shift = { started_at: string; elapsed_sec: number } | null;
-type Entry = { order_id?: string | null; order_number?: string | null; task_title?: string | null; category: string; started_at: string; duration_sec: number } | null;
-
-function useTick(active: boolean) {
-  const [, set] = useState(0);
-  useEffect(() => {
-    if (!active) return;
-    const t = setInterval(() => set((n) => n + 1), 1000);
-    return () => clearInterval(t);
-  }, [active]);
-}
 
 export default function Clock() {
   const { me } = useMe();
@@ -29,31 +20,27 @@ export default function Clock() {
   const attendance = me?.clock_attendance_enabled !== false;
   const jobTimer = me?.clock_wo_enabled !== false;
   const [shift, setShift] = useState<Shift | undefined>(undefined);
-  const [entry, setEntry] = useState<Entry | undefined>(undefined);
   const [loadedAt, setLoadedAt] = useState(Date.now());
   const [busy, setBusy] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    const [s, e] = await Promise.all([
-      attendance ? api.get<{ shift: Shift }>("/timeclock/shift/active").then((r) => r.shift).catch(() => null) : Promise.resolve(null),
-      jobTimer ? api.get<{ active: Entry }>("/timeclock/active").then((r) => r.active).catch(() => null) : Promise.resolve(null),
-    ]);
-    setShift(s); setEntry(e); setLoadedAt(Date.now());
-  }, [attendance, jobTimer]);
+    setShift(attendance ? await api.get<{ shift: Shift }>("/timeclock/shift/active").then((r) => r.shift).catch(() => null) : null);
+    setLoadedAt(Date.now());
+  }, [attendance]);
   useEffect(() => { load(); }, [load]);
-  useTick(!!shift || !!entry);
+  useTick(!!shift);
   const since = (Date.now() - loadedAt) / 1000;
 
   async function act(key: string, path: string, body: unknown, done: string) {
     if (!navigator.onLine) { toast({ title: "You're offline", body: "Clocking needs a connection so the time is right.", tone: "warn" }); return; }
     setBusy(key);
-    try { await api.post(path, body); haptic(); toast({ title: done }); await load(); }
+    try { await api.post(path, body); haptic(); toast({ title: done }); announceChange("jobs"); await load(); }
     catch (e: any) { toast({ title: "Couldn't do that", body: e?.message, tone: "error" }); }
     finally { setBusy(null); }
   }
 
   const clock = (iso?: string) => utc(iso)?.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) ?? "";
-  const loading = shift === undefined || entry === undefined;
+  const loading = shift === undefined;
 
   return (
     <Page title="Clock" subtitle={me?.name}>
@@ -75,18 +62,10 @@ export default function Clock() {
       )}
 
       {!loading && jobTimer && (
-        <Card className="p-5">
-          <div className="min-w-0">
-            <p className="font-semibold text-ink-primary">Job timer</p>
-            <p className="text-go-sub text-ink-secondary truncate">
-              {entry ? <>Since {clock(entry.started_at)}{entry.order_id ? <> on <Link className="font-semibold text-primary" to={`/job/${encodeURIComponent(entry.order_id)}`}>{entry.order_number}</Link></> : entry.task_title ? ` on ${entry.task_title}` : ""}</> : "Not running"}
-            </p>
-          </div>
-          {entry && <p className="mt-4 text-go-display font-semibold leading-none tabular-nums tracking-tight text-ink-primary">{hm(entry.duration_sec + since)}</p>}
-          {entry
-            ? <GoButton main className="mt-5 w-full" disabled={!!busy} onClick={() => act("timer", "/timeclock/stop", {}, "Timer stopped")}>{busy === "timer" ? "Stopping…" : "Stop timer"}</GoButton>
-            : <p className="mt-4 text-go-sub text-ink-secondary">Start the timer from a job so the time lands on it.</p>}
-        </Card>
+        <>
+          <h2 className="mb-1.5 px-4 text-go-sub font-medium text-ink-tertiary">Job timer</h2>
+          <JobClockRows empty={<Card className="p-5"><p className="text-go-sub text-ink-secondary">Start the timer from a job so the time lands on it.</p></Card>} />
+        </>
       )}
     </Page>
   );

@@ -22,7 +22,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "poapp01"
-down_revision = "bq01"
+down_revision = "h50"   # chains after parity's head (was bq01; re-pointed on the parity merge to keep one linear head)
 branch_labels = None
 depends_on = None
 
