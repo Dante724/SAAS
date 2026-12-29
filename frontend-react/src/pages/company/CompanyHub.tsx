@@ -52,7 +52,7 @@ export function RowMenu({ items, label = "More actions" }: { items: RowMenuItem[
           const right = Math.max(8, window.innerWidth - r.right);
           setAt(r.bottom + 48 * items.length + 24 > window.innerHeight ? { bottom: window.innerHeight - r.top + 4, right } : { top: r.bottom + 4, right });
         }}
-        className={`w-8 h-8 -my-1.5 inline-grid place-items-center rounded-lg text-ink-tertiary hover:text-ink-primary hover:bg-slate-100 ${at ? "bg-slate-100 text-ink-primary" : ""}`}>
+        className={`hit44 w-8 h-8 -my-1.5 inline-grid place-items-center rounded-lg text-ink-tertiary hover:text-ink-primary hover:bg-slate-100 ${at ? "bg-slate-100 text-ink-primary" : ""}`}>
         <M n="more_vert" c="text-base" />
       </button>
       {at && createPortal(
@@ -240,7 +240,7 @@ function Dashboard() {
                         <span className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 ${feedTone[it.kind] || feedTone.info}`}><M n={it.icon} c="text-sm" /></span>
                         <button onClick={() => navigate(it.to)} className="flex-1 py-1 text-sm font-medium text-ink-primary text-left focus:outline-none">{it.title}</button>
                         <button onClick={() => navigate(it.to)}
-                          className={`shrink-0 inline-flex items-center gap-1 text-xs font-semibold rounded-full border px-2.5 py-1 ${feedTone[it.kind] || feedTone.info} hover:brightness-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40`}>
+                          className={`hit44 shrink-0 inline-flex items-center gap-1 text-xs font-semibold rounded-full border px-2.5 py-1 ${feedTone[it.kind] || feedTone.info} hover:brightness-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40`}>
                           <M n={a.icon} c="text-sm" />{a.label}
                         </button>
                       </div>

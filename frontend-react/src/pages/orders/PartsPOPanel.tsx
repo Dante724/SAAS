@@ -201,7 +201,7 @@ export default function PartsPOPanel({ orderId, lines, canBuy, isEstimate, onClo
                     <span className="text-xs text-ink-primary truncate flex-1">{l.description || "Part"}</span>
                     <span className="text-xs tabular-nums text-amber-700">{n(l.pending_stock || 0)} owed</span>
                     {canBuy && <button type="button" onClick={() => writeOff(l)} disabled={busy !== null}
-                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-ink-primary hover:bg-slate-50 disabled:opacity-50">{busy === `w${l.id}` ? "Using…" : "Use from stock"}</button>}
+                      className="hit44 px-2.5 min-h-8 py-1 rounded-xl border border-slate-200 text-xs font-semibold text-ink-primary hover:bg-slate-50 disabled:opacity-50">{busy === `w${l.id}` ? "Using…" : "Use from stock"}</button>}
                   </div>
                 ))}
               </div>
@@ -252,7 +252,7 @@ export default function PartsPOPanel({ orderId, lines, canBuy, isEstimate, onClo
                 <div className="flex items-center gap-2 text-xs font-semibold text-ink-primary"><M n="add_shopping_cart" c="text-sm text-primary" />Order parts from a supplier</div>
                 <div className="flex items-center gap-2">
                   <TeklySelect value={supplier} onChange={(e) => { setSupplier(e.target.value); setMsg(null); }} aria-label="Supplier"
-                    className="glass-input rounded-lg px-2.5 py-2 text-xs text-ink-primary flex-1 min-w-0">
+                    className="glass-input h-9 rounded-xl px-2.5 text-xs text-ink-primary flex-1 min-w-0">
                     <option value="">Choose a supplier</option>
                     {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                   </TeklySelect>
@@ -268,7 +268,7 @@ export default function PartsPOPanel({ orderId, lines, canBuy, isEstimate, onClo
                 <div className="flex items-center gap-1.5 flex-wrap">
                   {HOLD_PRESETS.map((d) => (
                     <button key={d} type="button" onClick={() => setHoldDays(d)} aria-pressed={holdDays === d}
-                      className={`px-2.5 py-1 rounded-full text-xs font-semibold border ${holdDays === d ? "bg-blue-50 text-primary border-blue-200" : "bg-white text-ink-secondary border-slate-200 hover:bg-slate-50"}`}>{d} days</button>
+                      className={`hit44 px-2.5 py-1 rounded-full text-xs font-semibold border ${holdDays === d ? "bg-blue-50 text-primary border-blue-200" : "bg-white text-ink-secondary border-slate-200 hover:bg-slate-50"}`}>{d} days</button>
                   ))}
                   <button type="button" onClick={reserve} disabled={busy !== null} className={buttonClass("secondary", "md", "ml-auto")}>{busy === "hold" ? "Holding…" : "Hold stock"}</button>
                 </div>

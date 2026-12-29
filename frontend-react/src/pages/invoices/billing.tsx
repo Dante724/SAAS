@@ -57,7 +57,7 @@ export const todayIso = () => {
 
 export const fmtDate = (iso?: string | null) => fmtDay(iso) || "—";
 
-export const inputCls = "w-full bg-white border border-slate-200 rounded-xl text-sm px-3 py-2 outline-none focus:border-primary focus:ring-2 focus:ring-primary/10";
+export const inputCls = "w-full bg-white border border-slate-200 rounded-xl text-sm px-3 h-9 outline-none focus:border-primary focus:ring-2 focus:ring-primary/10";
 export const labelCls = "block text-xs font-medium text-ink-secondary mb-1";
 
 /* Days an invoice is late: only once it has a due date in the past and still owes money.

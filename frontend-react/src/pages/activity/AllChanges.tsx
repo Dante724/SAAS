@@ -97,12 +97,12 @@ export default function AllChanges() {
           <div className="flex flex-wrap items-center gap-1.5">
             {PRESETS.map(([label, fn]) => (
               <button key={label} type="button" aria-pressed={presetOn(fn)} onClick={() => { const [s, e] = fn(); setTouched(true); setFrom(iso(s)); setTo(iso(e)); }}
-                className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors ${presetOn(fn) ? "bg-blue-50 text-primary" : "text-ink-secondary bg-slate-100 hover:bg-blue-50 hover:text-primary"}`}>{label}</button>
+                className={`hit44 px-2.5 min-h-8 py-1 rounded-xl text-xs font-semibold transition-colors ${presetOn(fn) ? "bg-blue-50 text-primary" : "text-ink-secondary bg-slate-100 hover:bg-blue-50 hover:text-primary"}`}>{label}</button>
             ))}
           </div>
           <div className="ml-auto flex flex-wrap items-center gap-2">
             {locs.length > 1 && (
-              <TeklySelect aria-label="Location" value={locId} onChange={(e) => setLocId(e.target.value)} className="glass-input px-2.5 py-1.5 rounded-lg">
+              <TeklySelect aria-label="Location" value={locId} onChange={(e) => setLocId(e.target.value)} className="glass-input h-9 px-2.5 rounded-xl">
                 <option value="">All locations</option>
                 {locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
               </TeklySelect>
@@ -110,7 +110,7 @@ export default function AllChanges() {
             <DateField mode="date" value={from} onChange={(v) => { setTouched(true); setFrom(v); }} className="w-36" label="From" />
             <span className="text-ink-tertiary">→</span>
             <DateField mode="date" value={to} onChange={(v) => { setTouched(true); setTo(v); }} className="w-36" label="To" />
-            <input value={q} onChange={(e) => { setQ(e.target.value); setShown(PAGE); }} placeholder="Search changes…" aria-label="Search changes" className="glass-input px-2.5 py-1.5 rounded-lg w-44" />
+            <input value={q} onChange={(e) => { setQ(e.target.value); setShown(PAGE); }} placeholder="Search changes…" aria-label="Search changes" className="glass-input h-9 px-2.5 rounded-xl w-44" />
           </div>
         </div>
       </div>

@@ -124,7 +124,7 @@ export default function LayoutGallery({ api, templates, onCreated, onBlank, onCl
         <div className="mt-4 flex items-center gap-2">
           <input value={describe} onChange={(e) => setDescribe(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") build(); }}
             placeholder="Or describe one, e.g. “invoice with logo, parts table, deposit line and signature”" aria-label="Describe a layout"
-            className="glass-input flex-1 rounded-xl px-3 py-2 text-sm" />
+            className="glass-input h-9 flex-1 rounded-xl px-3 text-sm" />
           <button type="button" onClick={build} disabled={!!busy || !describe.trim()} className={buttonClass("primary", "md")}>{busy === "describe" ? "Building…" : "Build it"}</button>
         </div>
         {err && <p className="mt-2 text-xs text-rose-700" role="alert">{err}</p>}

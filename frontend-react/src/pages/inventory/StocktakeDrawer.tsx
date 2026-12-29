@@ -152,7 +152,7 @@ export default function StocktakeDrawer({ id, onClose, onDone }:
           {!stId && <button onClick={start} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Starting…" : "Start count"}</button>}
           {stId && !posted && !posting && <button onClick={() => setPosting(true)} disabled={busy || !sheet} className={buttonClass("primary", "md")}>Post count…</button>}
           {stId && !posted && posting && <button onClick={post} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Posting…" : "Post and adjust stock"}</button>}
-          <button onClick={posting ? () => setPosting(false) : stId && !posted ? onDone : onClose} className="px-4 py-2 rounded-lg border border-slate-200 text-ink-secondary hover:bg-slate-100 font-semibold text-xs">{posting ? "Back" : posted ? "Close" : stId ? "Save draft and close" : "Cancel"}</button>
+          <button onClick={posting ? () => setPosting(false) : stId && !posted ? onDone : onClose} className="hit44 px-4 min-h-9 py-1 rounded-xl border border-slate-200 text-ink-secondary hover:bg-slate-100 font-semibold text-xs">{posting ? "Back" : posted ? "Close" : stId ? "Save draft and close" : "Cancel"}</button>
           {stId && !posted && !posting && <button onClick={discard} className="ml-auto px-3 py-2 rounded-lg text-rose-600 hover:bg-rose-50 font-semibold text-xs">Discard draft</button>}
       </>}>
           {err && <div role="alert" className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2 whitespace-pre-line">{err}</div>}
@@ -198,10 +198,10 @@ export default function StocktakeDrawer({ id, onClose, onDone }:
                       {!sheet?.bin_id && <button aria-label="Stop counting in this bin" onClick={() => setCurBin(null)} className="ml-0.5"><M n="close" c="text-sm" /></button>}</span>}
                   </div>
                   <div className="flex items-center gap-2">
-                    <input ref={scanRef} autoFocus value={scan} onChange={(e) => setScan(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") doScan(); }} placeholder="Scan…" aria-label="Code to count" className="flex-1 bg-white border border-slate-200 rounded-lg text-sm px-3 py-2" />
-                    {!sheet?.blind && <input type="number" min={1} value={scanQty} onChange={(e) => setScanQty(Math.max(1, +e.target.value || 1))} aria-label="Quantity per scan" className="w-16 bg-white border border-slate-200 rounded-lg text-sm px-2 py-2 text-right" title="Quantity per scan" />}
+                    <input ref={scanRef} autoFocus value={scan} onChange={(e) => setScan(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") doScan(); }} placeholder="Scan…" aria-label="Code to count" className="flex-1 bg-white border border-slate-200 rounded-xl text-sm px-3 h-9" />
+                    {!sheet?.blind && <input type="number" min={1} value={scanQty} onChange={(e) => setScanQty(Math.max(1, +e.target.value || 1))} aria-label="Quantity per scan" className="w-16 bg-white border border-slate-200 rounded-xl text-sm px-2 h-9 text-right" title="Quantity per scan" />}
                     <ScanButton title="Count with the camera" onScan={(c) => doScan(c)} />
-                    <button onClick={() => doScan()} className="px-3 py-2 rounded-lg bg-primary text-white font-semibold text-xs hover:bg-primary-container flex items-center gap-1"><M n="qr_code_scanner" c="text-sm" />Count</button>
+                    <button onClick={() => doScan()} className="hit44 px-3 min-h-9 py-1 rounded-xl bg-primary text-white font-semibold text-xs hover:bg-primary-container flex items-center gap-1"><M n="qr_code_scanner" c="text-sm" />Count</button>
                   </div>
                   <label className="flex items-center gap-2 text-xs text-ink-secondary"><input type="checkbox" checked={regUnknown} onChange={(e) => setRegUnknown(e.target.checked)} />Register unknown codes as new products</label>
                   {flash && <div className={`text-xs font-semibold ${flash.tone === "ok" ? "text-emerald-700" : "text-amber-700"}`}>{flash.text}</div>}

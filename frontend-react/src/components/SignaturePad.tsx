@@ -60,7 +60,7 @@ export default function SignaturePad({ title = "Customer signature", hint = "Ask
           onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerLeave={up} onPointerCancel={up}
           className="block h-[180px] w-full touch-none rounded-xl border-[1.5px] border-dashed border-primary/40 cursor-crosshair" />
         <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note (optional), e.g. Collected the phone" aria-label="Note"
-          className="glass-input w-full py-2 px-3 text-xs rounded-xl" />
+          className="glass-input h-9 w-full px-3 text-xs rounded-xl" />
     </Dialog>,
     document.body,
   );

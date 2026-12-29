@@ -93,7 +93,7 @@ export default function PasteImport({ onAdd, onClose, canCreate }: { onAdd: (lin
     } catch (e: any) { setErr(e.message || "Couldn't add the rows"); setBusy(false); }
   }
 
-  const fld = "glass-input rounded-lg px-2 py-1.5 text-xs";
+  const fld = "glass-input h-9 rounded-xl px-2 text-xs";
   return (
     <div className="rounded-2xl border border-slate-200 bg-slate-50/60 p-3 space-y-3">
       <div className="flex items-center justify-between">
@@ -103,7 +103,7 @@ export default function PasteImport({ onAdd, onClose, canCreate }: { onAdd: (lin
       {!review && (<>
         <p className="text-xs text-ink-tertiary">Paste rows from the supplier's sheet — SKU or barcode, name, quantity, cost. A header row is optional.</p>
         <textarea value={text} onChange={(e) => setText(e.target.value)} rows={4} aria-label="Pasted rows"
-          placeholder={"SKU\tName\tQty\tCost\nSCR-IP13\tiPhone 13 screen\t10\t60"} className={`${fld} w-full font-mono`} />
+          placeholder={"SKU\tName\tQty\tCost\nSCR-IP13\tiPhone 13 screen\t10\t60"} className={`${fld} w-full font-mono !h-auto py-2`} />
         <div className="flex justify-end"><button type="button" onClick={readPaste} disabled={busy || !text.trim()} className={buttonClass("primary", "sm")}>{busy ? "Matching…" : "Match to catalog"}</button></div>
       </>)}
       {map && grid && review && (
@@ -149,7 +149,7 @@ export default function PasteImport({ onAdd, onClose, canCreate }: { onAdd: (lin
           <div className="flex items-center justify-between pt-1">
             <span className="text-xs text-ink-secondary">{needChoice.length ? `${needChoice.length} ticked row${needChoice.length === 1 ? " needs" : "s need"} a product chosen.` : newCount > 0 ? `${newCount} new product${newCount === 1 ? "" : "s"} will be added to the catalog.` : "Every row matches the catalog."}</span>
             <div className="flex gap-2">
-              <button type="button" onClick={() => { setReview(null); setGrid(null); setMap(null); }} className="px-3 py-1.5 rounded-lg border border-slate-200 text-ink-secondary text-xs font-semibold bg-white">Back</button>
+              <button type="button" onClick={() => { setReview(null); setGrid(null); setMap(null); }} className="hit44 px-3 min-h-8 py-1 rounded-xl border border-slate-200 text-ink-secondary text-xs font-semibold bg-white">Back</button>
               <button type="button" onClick={add} disabled={busy || !picked.length || needChoice.length > 0} title={needChoice.length ? "Choose a product for every ticked unsure row first" : undefined} className={buttonClass("primary", "sm")}>{busy ? "Adding…" : `Add ${picked.length} line${picked.length === 1 ? "" : "s"}`}</button>
             </div>
           </div>

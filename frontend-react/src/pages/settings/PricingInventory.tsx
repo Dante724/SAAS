@@ -14,7 +14,7 @@ import { ErrorState } from "../../components/EmptyState";
    (/pricing/types, /pricing/defaults, /staff/inventory-settings, /settings/warehouses);
    adding or editing a price level / warehouse still opens the hub's editor drawer. */
 
-const inp = "glass-input w-full rounded-xl px-3 py-2 text-sm text-ink-primary";
+const inp = "glass-input h-9 w-full rounded-xl px-3 text-sm text-ink-primary";
 const addBtn = buttonClass("primary", "md");
 
 // `actions` sit under the title on the left, main action first.
@@ -45,7 +45,7 @@ function Seg({ value, set, opts }: { value: string; set: (v: string) => void; op
     <div className="inline-flex rounded-xl bg-slate-100 p-1">
       {opts.map(([v, l]) => (
         <button key={v} type="button" onClick={() => set(v)} aria-pressed={value === v}
-          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${value === v ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>{l}</button>
+          className={`hit44 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${value === v ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>{l}</button>
       ))}
     </div>
   );
@@ -152,7 +152,7 @@ export function PricingPage({ types, currency, onAdd, onEdit, onDelete, tiers }:
           <div className="flex items-center gap-2 mb-3">
             <span className="text-xs text-ink-secondary">Part costs</span>
             <span className="relative"><span className="absolute left-3 top-2 text-sm text-ink-tertiary">{cur}</span>
-              <input type="number" min={0} value={cost} onChange={(e) => setCost(e.target.value)} aria-label="Part cost" className="glass-input w-28 rounded-xl pl-7 pr-3 py-2 text-sm" /></span>
+              <input type="number" min={0} value={cost} onChange={(e) => setCost(e.target.value)} aria-label="Part cost" className="glass-input h-9 w-28 rounded-xl pl-7 pr-3 text-sm" /></span>
           </div>
           <div className="rounded-xl border border-slate-100 divide-y divide-slate-100">
             {list.map((t) => {

@@ -217,6 +217,17 @@ input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible { outlin
   .hit44 { position: relative; }
   .hit44::before { content: ""; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%); }
 }
+/* Line tables with boxes to fill in (purchase orders) don't fit a phone: there each row stacks,
+   product first, then the values side by side, each named by its data-label. */
+@media (max-width: 639px) {
+  .stack-lines thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .app-main table.stack-lines.stack-lines, .stack-lines tbody { display: block; min-width: 0 !important; }
+  .stack-lines tr { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px; padding: 12px; }
+  .stack-lines td { padding: 0; text-align: left; }
+  .app-main .stack-lines td:first-child { position: static !important; flex: 1 1 100%; min-width: 0; }
+  .stack-lines td[data-label] { flex: 1 1 0; min-width: 0; }
+  .stack-lines td[data-label]::before { content: attr(data-label); display: block; margin-bottom: 4px; @apply font-normal text-ink-tertiary; }
+}
 /* Tab strips scroll sideways when they don't fit, with no visible scrollbar. */
 .no-scrollbar { scrollbar-width: none; }
 .no-scrollbar::-webkit-scrollbar { display: none; }

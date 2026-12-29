@@ -220,7 +220,7 @@ export default function WorkOrdersHub() {
       action={<button onClick={clearFilters} className={buttonClass("secondary", "md")}>Clear filters</button>} />
   ) : (
     <EmptyState size="section" icon={<M n="build" c="text-lg" />} title="No work orders yet."
-      action={<Gate perm="can_create_tickets"><button onClick={() => setCreate("order")} className="h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold shadow-clay-sm hover:brightness-110 inline-flex items-center gap-1.5"><M n="add" c="text-sm" />Order</button></Gate>} />
+      action={<Gate perm="can_create_tickets"><button onClick={() => setCreate("order")} className="hit44 h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold shadow-clay-sm hover:brightness-110 inline-flex items-center gap-1.5"><M n="add" c="text-sm" />Order</button></Gate>} />
   );
   // Numbered pagination — table view only (board = kanban columns, scheduler = calendar).
   const woPages = Math.max(1, Math.ceil(total / WO_PAGE_SIZE));
@@ -326,18 +326,18 @@ export default function WorkOrdersHub() {
         {/* Toolbar: actions on the left (main one first), the view switch, then search and filters on the right. */}
         <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card p-4 space-y-3.5">
           <div className="flex flex-wrap items-center gap-2">
-            <Gate perm="can_create_tickets"><button onClick={() => setCreate("order")} className="h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold shadow-clay-sm hover:brightness-110 flex items-center gap-1.5 whitespace-nowrap transition-all"><M n="add" c="text-sm" />Order</button></Gate>
+            <Gate perm="can_create_tickets"><button onClick={() => setCreate("order")} className="hit44 h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold shadow-clay-sm hover:brightness-110 flex items-center gap-1.5 whitespace-nowrap transition-all"><M n="add" c="text-sm" />Order</button></Gate>
             <Gate perm="can_create_estimates"><button onClick={() => setCreate("estimate")} className={toolBtn}><M n="add" c="text-sm" />Estimate</button></Gate>
             <button data-wo-menu="views" aria-expanded={menu === "views"} aria-label="Saved views" title="Saved views" onClick={() => toggleMenu("views")} className={toolBtn}><M n="bookmark" c="text-sm" /><span className="hidden 2xl:inline">Saved views</span></button>
             <button onClick={openArchived} aria-label="Archived" title="Archived" className={toolBtn}><M n="inventory" c="text-sm" /><span className="hidden 2xl:inline">Archived</span></button>
             <div className="h-9 flex items-center bg-slate-100 p-0.5 rounded-xl border border-slate-200/70 text-xs flex-shrink-0" role="group" aria-label="View">
               {([["table", "table_rows", "Table"], ["board", "view_kanban", "Board"], ["scheduler", "calendar_month", "Scheduler"]] as const).map(([v, icon, label]) => (
                 <button key={v} onClick={() => setView(v)} aria-label={label} title={label} aria-pressed={view === v}
-                  className={`h-full px-2.5 rounded-lg font-semibold flex items-center gap-1 ${view === v ? "bg-white text-ink-primary shadow-xs" : "text-ink-tertiary hover:text-ink-primary"}`}><M n={icon} c="text-xs" /><span className="hidden 2xl:inline">{label}</span></button>
+                  className={`hit44 h-full px-2.5 rounded-lg font-semibold flex items-center gap-1 ${view === v ? "bg-white text-ink-primary shadow-xs" : "text-ink-tertiary hover:text-ink-primary"}`}><M n={icon} c="text-xs" /><span className="hidden 2xl:inline">{label}</span></button>
               ))}
             </div>
             <div className="ml-auto flex shrink-0 items-center gap-2">
-              <div className="relative w-56"><M n="search" c="absolute left-3 top-1/2 -translate-y-1/2 text-ink-tertiary text-sm pointer-events-none" /><input value={q} onChange={(e) => setQ(e.target.value)} className="glass-input w-full h-9 rounded-xl pl-9 pr-3 py-0 text-sm" aria-label="Search work orders" placeholder="Search work orders…" /></div>
+              <div className="relative w-56"><M n="search" c="absolute left-3 top-1/2 -translate-y-1/2 text-ink-tertiary text-sm pointer-events-none" /><input value={q} onChange={(e) => setQ(e.target.value)} className="glass-input h-9 w-full rounded-xl pl-9 pr-3 text-sm" aria-label="Search work orders" placeholder="Search work orders…" /></div>
               <button data-wo-menu="filter" aria-expanded={menu === "filter"} aria-label="Filter" title="Filter" onClick={() => toggleMenu("filter")} className={`${toolBtn} flex-shrink-0 ${activeFacets ? "!bg-primary/10 !text-primary !border-primary/30" : ""}`}><M n="filter_list" c="text-sm" /><span className="hidden xl:inline">Filter</span>{/* The count keeps its space (hidden at 0), so Search never shifts when a filter is applied. */}<span className={`ml-0.5 px-1.5 rounded-lg bg-primary text-white text-xs font-semibold tabular-nums ${activeFacets ? "" : "invisible"}`} aria-hidden={!activeFacets || undefined}>{activeFacets || 0}</span></button>
             </div>
           </div>
@@ -361,14 +361,14 @@ export default function WorkOrdersHub() {
               <div className="p-1.5 space-y-3">
                 <div className="flex items-center justify-between"><span className="text-xs font-semibold text-ink-tertiary">Filter work orders</span>{activeFacets ? <button onClick={() => { setFAssignee(""); setFPriority(""); setFScheduled(""); }} className="text-xs font-semibold text-primary">Clear</button> : null}</div>
                 <label className="block space-y-1"><span className="text-xs font-semibold text-ink-secondary">Technician</span>
-                  <TeklySelect value={fAssignee} onChange={(e) => setFAssignee(e.target.value)} className="glass-input w-full rounded-xl px-3 py-2 text-sm"><option value="">Any</option><option value="__none">Unassigned</option>{assignees.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</TeklySelect></label>
+                  <TeklySelect value={fAssignee} onChange={(e) => setFAssignee(e.target.value)} className="glass-input h-9 w-full rounded-xl px-3 text-sm"><option value="">Any</option><option value="__none">Unassigned</option>{assignees.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</TeklySelect></label>
                 {fAssignee && fAssignee !== "__none" && (
                   <JobLabelsButton pick={{ assignedToId: fAssignee }} label="Print QR labels for all their open jobs" className="text-xs font-semibold text-primary hover:underline text-left" />
                 )}
                 <label className="block space-y-1"><span className="text-xs font-semibold text-ink-secondary">Priority</span>
-                  <TeklySelect value={fPriority} onChange={(e) => setFPriority(e.target.value)} className="glass-input w-full rounded-xl px-3 py-2 text-sm"><option value="">Any</option><option value="0">Normal</option><option value="1">High</option><option value="2">Urgent</option><option value="urgent">High or urgent</option></TeklySelect></label>
+                  <TeklySelect value={fPriority} onChange={(e) => setFPriority(e.target.value)} className="glass-input h-9 w-full rounded-xl px-3 text-sm"><option value="">Any</option><option value="0">Normal</option><option value="1">High</option><option value="2">Urgent</option><option value="urgent">High or urgent</option></TeklySelect></label>
                 {view !== "scheduler" && <label className="block space-y-1"><span className="text-xs font-semibold text-ink-secondary">Scheduling</span>
-                  <TeklySelect value={fScheduled} onChange={(e) => setFScheduled(e.target.value as "" | "yes" | "no")} className="glass-input w-full rounded-xl px-3 py-2 text-sm"><option value="">Any</option><option value="yes">Scheduled</option><option value="no">Unscheduled</option></TeklySelect></label>}
+                  <TeklySelect value={fScheduled} onChange={(e) => setFScheduled(e.target.value as "" | "yes" | "no")} className="glass-input h-9 w-full rounded-xl px-3 text-sm"><option value="">Any</option><option value="yes">Scheduled</option><option value="no">Unscheduled</option></TeklySelect></label>}
               </div>
             </FloatingMenu>
           )}
@@ -379,7 +379,7 @@ export default function WorkOrdersHub() {
               const on = filter === c.k;
               return (
                 <button key={c.id} onClick={() => setFilter(c.k)} aria-pressed={on} disabled={view === "scheduler"}
-                  className={`px-3 py-1.5 rounded-lg text-xs inline-flex items-center gap-1.5 transition-colors ${on ? "font-medium bg-primary/10 text-primary ring-1 ring-inset ring-primary/20" : "font-medium bg-white text-ink-secondary ring-1 ring-inset ring-slate-200 hover:bg-slate-50 hover:text-ink-primary"}`}>
+                  className={`hit44 px-3 min-h-8 py-1 rounded-xl text-xs inline-flex items-center gap-1.5 transition-colors ${on ? "font-medium bg-primary/10 text-primary ring-1 ring-inset ring-primary/20" : "font-medium bg-white text-ink-secondary ring-1 ring-inset ring-slate-200 hover:bg-slate-50 hover:text-ink-primary"}`}>
                   {c.name}{" "}<span className={`tabular-nums ${on ? "text-primary/70" : "text-ink-tertiary"}`}>{c.n}</span>
                 </button>
               );
@@ -523,7 +523,7 @@ export default function WorkOrdersHub() {
                       <span className="font-medium tabular-nums text-ink-primary">{o.order_number || o.id?.slice(0, 8)}</span>
                       <span className="flex-1 text-ink-secondary truncate">{[o.client, o.archive_reason].filter(Boolean).join(" · ")}</span>
                       <span className="text-ink-tertiary capitalize">{stOf(o)?.name || (o.status || "").replace(/_/g, " ")}</span>
-                      {canArchive && <button onClick={() => restoreOne(o.id)} className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold text-primary border border-primary/30 hover:bg-primary/10"><M n="restore" c="text-sm" />Restore</button>}
+                      {canArchive && <button onClick={() => restoreOne(o.id)} className="hit44 flex items-center gap-1 px-2.5 min-h-8 py-1 rounded-xl text-xs font-semibold text-primary border border-primary/30 hover:bg-primary/10"><M n="restore" c="text-sm" />Restore</button>}
                     </div>
                   ))}
                 </div>

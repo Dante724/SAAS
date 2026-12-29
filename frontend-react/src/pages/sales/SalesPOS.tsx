@@ -480,14 +480,14 @@ export default function SalesPOS() {
         <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
           <div className="p-6 pb-3 flex flex-wrap items-center gap-3 flex-shrink-0">
             <div className="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-xs">
-              <button onClick={() => setMode("products")} className={`h-8 px-3 rounded-md font-semibold flex items-center gap-1.5 ${mode === "products" ? "bg-white text-ink-primary shadow-xs" : "text-ink-tertiary hover:text-ink-primary"}`}><M n="inventory_2" c="text-xs" />Products</button>
-              {can("can_sell_services") && <button onClick={() => setMode("services")} className={`h-8 px-3 rounded-md font-semibold flex items-center gap-1.5 ${mode === "services" ? "bg-white text-ink-primary shadow-xs" : "text-ink-tertiary hover:text-ink-primary"}`}><M n="build" c="text-xs" />Services</button>}
+              <button onClick={() => setMode("products")} className={`hit44 h-8 px-3 rounded-md font-semibold flex items-center gap-1.5 ${mode === "products" ? "bg-white text-ink-primary shadow-xs" : "text-ink-tertiary hover:text-ink-primary"}`}><M n="inventory_2" c="text-xs" />Products</button>
+              {can("can_sell_services") && <button onClick={() => setMode("services")} className={`hit44 h-8 px-3 rounded-md font-semibold flex items-center gap-1.5 ${mode === "services" ? "bg-white text-ink-primary shadow-xs" : "text-ink-tertiary hover:text-ink-primary"}`}><M n="build" c="text-xs" />Services</button>}
             </div>
             <div className="relative flex-1 min-w-[160px] max-w-md"><M n="search" c="absolute left-3 top-1/2 -translate-y-1/2 text-ink-tertiary text-sm pointer-events-none" /><input value={q} onChange={(e) => setQ(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); scan(q, true); } }} aria-label="Search or scan"
               className={`${inputCls} h-9 py-0 pl-9 transition-shadow ${miss ? "!border-rose-400 ring-2 ring-rose-400/30" : ""}`} placeholder={mode === "products" ? "Search or scan a barcode…" : `Search ${mode}…`} /></div>
             <ScanButton onScan={(c) => scan(c)} title="Scan barcode" />
-            <button onClick={() => setRecent((v) => !v)} aria-label="Recent sales" title="Recent sales" aria-expanded={recent} className={`h-9 px-3.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 ${recent ? "bg-primary/10 text-primary border-primary/30" : "bg-white text-ink-secondary border-slate-200 hover:bg-slate-50"}`}><M n="receipt_long" c="text-sm" /><span className="hidden sm:inline">Recent sales</span></button>
+            <button onClick={() => setRecent((v) => !v)} aria-label="Recent sales" title="Recent sales" aria-expanded={recent} className={`hit44 h-9 px-3.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 ${recent ? "bg-primary/10 text-primary border-primary/30" : "bg-white text-ink-secondary border-slate-200 hover:bg-slate-50"}`}><M n="receipt_long" c="text-sm" /><span className="hidden sm:inline">Recent sales</span></button>
           </div>
           {recent && (
             <div className="mx-6 mb-3 rounded-2xl border border-slate-200 bg-white max-h-72 overflow-y-auto flex-shrink-0">
@@ -502,9 +502,9 @@ export default function SalesPOS() {
                   const s = saleRows.current[r.id];
                   if (!s || s.voided_at) return null;
                   if (!s.paid) return <button onClick={() => { setPending({ id: s.id, number: s.sale_number, due: s.due || 0, fromCart: false }); setCartOpen(true); }} disabled={locked}
-                    className="h-8 px-3 rounded-xl border border-slate-200 text-xs font-semibold text-primary hover:bg-primary/5 disabled:opacity-50">Take payment</button>;
+                    className="hit44 h-8 px-3 rounded-xl border border-slate-200 text-xs font-semibold text-primary hover:bg-primary/5 disabled:opacity-50">Take payment</button>;
                   return can("can_create_returns") ? <button onClick={() => setReturnFor(s.id)} aria-label={`Return items from sale ${s.sale_number}`}
-                    className="h-8 px-3 rounded-xl border border-slate-200 text-xs font-semibold text-ink-secondary hover:bg-slate-50">Return items</button> : null;
+                    className="hit44 h-8 px-3 rounded-xl border border-slate-200 text-xs font-semibold text-ink-secondary hover:bg-slate-50">Return items</button> : null;
                 }} />
               {readerOk && <div className="border-t border-slate-100 p-2"><CardPaymentsList sales reloadKey={recentKey} /></div>}
             </div>
@@ -539,7 +539,7 @@ export default function SalesPOS() {
               )}
             </div>
           </div>
-          <button onClick={() => setCartOpen(true)} className="md:hidden m-3 mt-0 min-h-[48px] px-4 py-3 rounded-xl bg-primary text-white text-sm font-semibold flex items-center gap-2 flex-shrink-0">
+          <button onClick={() => setCartOpen(true)} className="hit44 md:hidden m-3 mt-0 min-h-[48px] px-4 py-3 rounded-xl bg-primary text-white text-sm font-semibold flex items-center gap-2 flex-shrink-0">
             <M n="shopping_cart" c="text-base" />Current sale{itemCount > 0 ? ` · ${itemCount} ${itemCount === 1 ? "item" : "items"}` : ""}<span className="ml-auto tabular-nums">{cash(pending ? pending.due : due)}</span>
           </button>
         </div>
@@ -570,7 +570,7 @@ export default function SalesPOS() {
                     </div>
                   </>)}
                 </div>
-                <button aria-label="New customer" onClick={() => setNewClient(true)} disabled={locked} title="New customer" className="w-9 h-9 flex-shrink-0 rounded-lg bg-white text-ink-secondary border border-slate-200 flex items-center justify-center hover:bg-slate-50 hover:text-primary disabled:opacity-50"><M n="person_add" c="text-base" /></button>
+                <button aria-label="New customer" onClick={() => setNewClient(true)} disabled={locked} title="New customer" className="hit44 w-9 h-9 flex-shrink-0 rounded-lg bg-white text-ink-secondary border border-slate-200 flex items-center justify-center hover:bg-slate-50 hover:text-primary disabled:opacity-50"><M n="person_add" c="text-base" /></button>
               </div>
             )}
           </div>
@@ -650,7 +650,7 @@ export default function SalesPOS() {
                 {payShort && <p role="alert" className="text-xs text-rose-700">{paySplitOn ? `Cash received is less than the cash part (${cash(payRest)}).` : "Cash received is less than the total."}</p>}
                 {mayTake && <button onClick={payPending} disabled={busy || !payAccount || payShort || payBad} className={buttonClass("primary", "lg", "w-full tabular-nums")}>Take payment {cash(pending.due)}</button>}
                 <div className="flex gap-2">
-                  {readerOk && pending.due > 0 && <button onClick={() => setReaderFor(pending)} disabled={busy} className="flex-1 h-9 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50 disabled:opacity-50 flex items-center justify-center gap-1.5"><M n="contactless" c="text-sm text-ink-tertiary" />Try the card again</button>}
+                  {readerOk && pending.due > 0 && <button onClick={() => setReaderFor(pending)} disabled={busy} className="hit44 flex-1 h-9 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50 disabled:opacity-50 flex items-center justify-center gap-1.5"><M n="contactless" c="text-sm text-ink-tertiary" />Try the card again</button>}
                   {can("can_delete_sales") && <button onClick={deletePending} disabled={busy} className={buttonClass("secondary", "md", "text-rose-700")}>Delete sale</button>}
                   {!pending.fromCart && <button onClick={() => setPending(null)} className="h-9 px-3 rounded-xl text-xs font-semibold text-ink-secondary hover:bg-slate-100">Not now</button>}
                 </div>
@@ -723,9 +723,9 @@ export default function SalesPOS() {
             {splitChange != null && !short && <div data-testid="change-due">{row("Change due", cash(splitChange), true)}</div>}
             {short && <p role="alert" className="text-xs text-rose-700">{splitOn ? `Cash received is less than the cash part (${cash(rest)}).` : "Cash received is less than the total."}</p>}
             {quoteErr && <p role="alert" className="text-xs text-rose-700">{quoteErr}</p>}
-            <button onClick={() => charge()} disabled={busy || !quote || blocked || short || splitBad} className="w-full h-11 rounded-xl bg-primary text-white text-sm font-semibold hover:bg-primary-container disabled:opacity-50 flex items-center justify-center gap-2 tabular-nums">{busy ? "Processing…" : cart.length === 0 ? (mayTake && accountId ? "Charge" : "Save sale") : quote ? (mayTake && accountId ? `Charge ${cash(quote.due)}` : `Save sale · ${cash(quote.due)} to pay`) : quoteErr ? "Can't price this sale" : "Pricing…"}</button>
+            <button onClick={() => charge()} disabled={busy || !quote || blocked || short || splitBad} className="hit44 w-full h-11 rounded-xl bg-primary text-white text-sm font-semibold hover:bg-primary-container disabled:opacity-50 flex items-center justify-center gap-2 tabular-nums">{busy ? "Processing…" : cart.length === 0 ? (mayTake && accountId ? "Charge" : "Save sale") : quote ? (mayTake && accountId ? `Charge ${cash(quote.due)}` : `Save sale · ${cash(quote.due)} to pay`) : quoteErr ? "Can't price this sale" : "Pricing…"}</button>
             {quote?.approval?.needed && !quote.approval.denied && <p className="text-xs text-ink-tertiary text-center">Needs a manager's PIN</p>}
-            {readerOk && <button onClick={() => charge(true)} disabled={busy || !quote || blocked || quote.due <= 0 || splitOn} title={splitOn ? "A split payment is taken at the counter. Charge the card part on your own terminal." : undefined} className="w-full h-9 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50 disabled:opacity-50 flex items-center justify-center gap-2"><M n="contactless" c="text-base text-ink-tertiary" />Charge on reader</button>}
+            {readerOk && <button onClick={() => charge(true)} disabled={busy || !quote || blocked || quote.due <= 0 || splitOn} title={splitOn ? "A split payment is taken at the counter. Charge the card part on your own terminal." : undefined} className="hit44 w-full h-9 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50 disabled:opacity-50 flex items-center justify-center gap-2"><M n="contactless" c="text-base text-ink-tertiary" />Charge on reader</button>}
             <div className="flex justify-center"><AutoPrintPicker event="sale" /></div>
             </>)}
           </div>
@@ -823,7 +823,7 @@ function ReceiptSheet({ saleId, change, paid = true, onClose, onFlash }: { saleI
           <div className="flex gap-2">
             <input value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="tel" placeholder="WhatsApp number with country code" aria-label="WhatsApp number" className={`${inputCls} min-w-0 flex-1`} />
             {waHref
-              ? <a href={waHref} target="_blank" rel="noopener noreferrer" onClick={onClose} className="flex-shrink-0 h-9 px-3.5 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50 flex items-center gap-1.5"><M n="chat" c="text-sm text-emerald-600" />WhatsApp</a>
+              ? <a href={waHref} target="_blank" rel="noopener noreferrer" onClick={onClose} className="hit44 flex-shrink-0 h-9 px-3.5 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50 flex items-center gap-1.5"><M n="chat" c="text-sm text-emerald-600" />WhatsApp</a>
               : <span className="flex-shrink-0 h-9 px-3.5 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold flex items-center gap-1.5 opacity-50" aria-disabled="true"><M n="chat" c="text-sm" />WhatsApp</span>}
           </div>
         </div>
@@ -900,7 +900,7 @@ export function ReturnSheet({ saleId, accounts, onClose, onDone }: { saleId: str
   return (
     <Dialog size="sm" z={70} title="Return items" onClose={onClose}
       sub={sale ? `Sale ${sale.sale_number} · ${cash(sale.total)}` : err || "Loading…"}
-      footer={sale ? <button onClick={submit} disabled={busy || !picked || (refund > 0 && !acct && !split)} className="w-full h-11 rounded-xl bg-primary text-white text-sm font-semibold hover:bg-primary-container disabled:opacity-50 tabular-nums">{busy ? "Returning…" : `Return and refund ${cash(refund)}`}</button> : undefined}>
+      footer={sale ? <button onClick={submit} disabled={busy || !picked || (refund > 0 && !acct && !split)} className="hit44 w-full h-11 rounded-xl bg-primary text-white text-sm font-semibold hover:bg-primary-container disabled:opacity-50 tabular-nums">{busy ? "Returning…" : `Return and refund ${cash(refund)}`}</button> : undefined}>
         {sale && (<>
           <div className="space-y-1.5 max-h-64 overflow-y-auto">
             {sale.lines.map((l) => (
@@ -911,7 +911,7 @@ export function ReturnSheet({ saleId, accounts, onClose, onDone }: { saleId: str
                   <div role="group" aria-label={`Which units of ${l.description} come back`} className="flex flex-col items-stretch gap-1 min-w-[150px]">
                     <span className="text-xs text-ink-tertiary">Tick each IMEI coming back</span>
                     {l.serials_out.map((sn) => (
-                      <label key={sn} className="flex items-center gap-2 min-h-[32px] px-2 rounded-lg border border-slate-200 text-xs font-mono text-ink-primary cursor-pointer hover:bg-slate-50">
+                      <label key={sn} className="hit44 flex items-center gap-2 min-h-[32px] px-2 rounded-lg border border-slate-200 text-xs font-mono text-ink-primary cursor-pointer hover:bg-slate-50">
                         <input type="checkbox" checked={(units[l.id] || []).includes(sn)} onChange={() => toggleUnit(l.id, sn)} className="accent-primary" />{sn}
                       </label>
                     ))}

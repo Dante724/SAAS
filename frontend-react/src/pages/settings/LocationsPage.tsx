@@ -70,7 +70,7 @@ function TimezonePicker({ value, onChange, zones, suggested, warn }: { value: st
   return (
     <div className="relative flex-shrink-0">
       <button type="button" onClick={() => setOpen((o) => !o)} aria-haspopup="listbox" aria-expanded={open} aria-label="Time zone"
-        className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs max-w-[190px] ${warn ? "bg-amber-50 text-amber-700" : "bg-slate-100 text-ink-secondary hover:text-ink-primary"}`}>
+        className={`hit44 inline-flex items-center gap-1 rounded-xl px-2 min-h-8 py-1 text-xs max-w-[190px] ${warn ? "bg-amber-50 text-amber-700" : "bg-slate-100 text-ink-secondary hover:text-ink-primary"}`}>
         <M n="public" c="text-[12px]" /><span className="truncate">{value.replace(/_/g, " ")}</span><M n="expand_more" c="text-xs" />
       </button>
       {open && (<>
@@ -81,7 +81,7 @@ function TimezonePicker({ value, onChange, zones, suggested, warn }: { value: st
             <M n="search" c="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm text-ink-tertiary pointer-events-none" />
             <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search a city or offset (e.g. Kolkata, +5:30)" aria-label="Search time zones"
               onKeyDown={(e) => { if (e.key === "Enter") { const first = [...top.filter(match), ...list][0]; if (first) pick(first); } }}
-              className="glass-input w-full h-9 pl-8 pr-3 rounded-xl text-sm" />
+              className="glass-input h-9 w-full pl-8 pr-3 rounded-xl text-sm" />
           </div>
           <div role="listbox" aria-label="Time zones" className="max-h-72 overflow-y-auto mt-1">
             {top.filter(match).length > 0 && (<>
@@ -111,7 +111,7 @@ const to12 = (hm?: string) => {
   return `${((h + 11) % 12) + 1}${m ? `:${String(m).padStart(2, "0")}` : ""}${h < 12 ? "am" : "pm"}`;
 };
 
-const inp = "glass-input w-full rounded-xl px-3 py-2 text-sm text-ink-primary";
+const inp = "glass-input h-9 w-full rounded-xl px-3 text-sm text-ink-primary";
 const toMin = (hm?: string) => { const [h, m] = (hm || "0:0").split(":").map(Number); return (h || 0) * 60 + (m || 0); };
 // Timeline scale: 6am–10pm, widened if a shop opens earlier or closes later.
 function scaleFor(wh: Hours): [number, number] {
@@ -300,7 +300,7 @@ function LocationDetail({ loc, companyTz, resources, onSaved, onResChanged, onCa
               <span key={`${k}-l`} className={`self-start pt-2 text-xs ${isToday ? "font-semibold text-ink-primary" : "text-ink-secondary"}`}>{l}</span>,
               <div key={`${k}-b`}>
                 <button type="button" onClick={() => setDay(editing ? null : k)} aria-expanded={editing} aria-label={`${l}: ${open ? `${to12(d.open)} to ${to12(d.close)}` : "closed"}`}
-                  className={`relative w-full h-8 rounded-lg transition-colors ${editing ? "bg-primary/5 ring-2 ring-primary/30" : "bg-slate-50 hover:bg-slate-100"} ${isToday && !editing ? "ring-1 ring-slate-300" : ""}`}>
+                  className={`hit44 relative w-full h-8 rounded-lg transition-colors ${editing ? "bg-primary/5 ring-2 ring-primary/30" : "bg-slate-50 hover:bg-slate-100"} ${isToday && !editing ? "ring-1 ring-slate-300" : ""}`}>
                   {open && !wrong ? (
                     <span className="absolute top-1 bottom-1 rounded-md bg-primary/15 border border-primary/30 flex items-center justify-center text-xs font-semibold text-primary overflow-hidden whitespace-nowrap"
                       style={{ left: pct(toMin(d.open)), width: `calc(${pct(toMin(d.close))} - ${pct(toMin(d.open))})` }}>{to12(d.open)}–{to12(d.close)}</span>
@@ -352,7 +352,7 @@ function LocationDetail({ loc, companyTz, resources, onSaved, onResChanged, onCa
               </div>
               <div className="flex items-center gap-2">
                 <input value={nr.name} onChange={(e) => setNr({ ...nr, name: e.target.value })} onKeyDown={(e) => e.key === "Enter" && addRes()} placeholder="Lift 1, Bench 2, Room A" aria-label="Bay or room name" className={inp} />
-                <TeklySelect value={nr.kind} onChange={(e) => setNr({ ...nr, kind: e.target.value })} aria-label="Kind" className="glass-input rounded-xl px-3 py-2 text-sm">
+                <TeklySelect value={nr.kind} onChange={(e) => setNr({ ...nr, kind: e.target.value })} aria-label="Kind" className="glass-input h-9 rounded-xl px-3 text-sm">
                   {[["bay", "Bay / lift"], ["room", "Room"], ["equipment", "Equipment"], ["other", "Other"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
                 </TeklySelect>
                 <button onClick={addRes} disabled={!nr.name.trim()} className={buttonClass("primary", "md")}>Add</button>

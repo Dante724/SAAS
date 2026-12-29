@@ -89,7 +89,7 @@ export default function InvoiceDrawer({ id, onClose, onChanged }: { id: string; 
             {DISPLAY_MODES.map((m) => (
               <button key={m.key} role="radio" aria-checked={(inv.display_mode || "detailed") === m.key} title={m.hint}
                 disabled={voided || modeBusy} onClick={() => setMode(m.key)}
-                className={`px-2.5 py-1 rounded-md text-xs font-semibold disabled:cursor-not-allowed ${(inv.display_mode || "detailed") === m.key ? "bg-white text-ink-primary shadow-sm" : "text-ink-tertiary hover:text-ink-primary"}`}>{m.label}</button>
+                className={`hit44 px-2.5 py-1 rounded-md text-xs font-semibold disabled:cursor-not-allowed ${(inv.display_mode || "detailed") === m.key ? "bg-white text-ink-primary shadow-sm" : "text-ink-tertiary hover:text-ink-primary"}`}>{m.label}</button>
             ))}
           </div>}
         </div>

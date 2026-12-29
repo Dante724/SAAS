@@ -17,7 +17,7 @@ export type CaptureSettings = {
 };
 type Draft = { show_medium: boolean; own_buttons: boolean; buttons: string[]; numbers: CaptureSettings["tracking_numbers"] };
 
-const field = "glass-input rounded-xl px-3 py-2 text-sm text-ink-primary disabled:opacity-60";
+const field = "glass-input h-9 rounded-xl px-3 text-sm text-ink-primary disabled:opacity-60";
 const draftOf = (s: CaptureSettings): Draft => ({
   show_medium: s.show_medium, own_buttons: s.kiosk_sources !== null,
   buttons: [...s.kiosk_buttons, "", "", "", ""].slice(0, 4), numbers: s.tracking_numbers.map((n) => ({ ...n })),

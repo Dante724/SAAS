@@ -87,23 +87,23 @@ export default function TotalProfit({ locs }: { locs: { id: string; name: string
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm p-3.5 flex items-center gap-2 flex-wrap text-xs">
         <h3 className="text-sm font-semibold text-ink-primary mr-auto">Total profit</h3>
         {locs.length > 1 && (
-          <TeklySelect aria-label="Location" value={locId} onChange={(e) => setLocId(e.target.value)} className="glass-input px-2.5 py-1.5 rounded-lg">
+          <TeklySelect aria-label="Location" value={locId} onChange={(e) => setLocId(e.target.value)} className="glass-input h-9 px-2.5 rounded-xl">
             <option value="">All locations</option>
             {locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
           </TeklySelect>
         )}
-        <TeklySelect aria-label="Technician" value={techId} onChange={(e) => setTechId(e.target.value)} className="glass-input px-2.5 py-1.5 rounded-lg">
+        <TeklySelect aria-label="Technician" value={techId} onChange={(e) => setTechId(e.target.value)} className="glass-input h-9 px-2.5 rounded-xl">
           <option value="">Everyone</option>
           {techs.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
         </TeklySelect>
         <DateField mode="date" value={from} onChange={setFrom} className="w-36" />
         <span className="text-ink-tertiary">→</span>
         <DateField mode="date" value={to} onChange={setTo} className="w-36" />
-        <button onClick={() => load()} className="px-3 py-1.5 rounded-lg bg-primary text-white text-xs font-semibold shadow-clay-sm hover:brightness-110">Show</button>
+        <button onClick={() => load()} className={buttonClass("primary", "md")}>Show</button>
         {/* the CSV route also checks this permission */}
         {can("can_export_sales") && (
           <button type="button" onClick={exportCsv}
-            className={buttonClass("secondary", "sm")}><M n="download" c="text-sm" />Export</button>
+            className={buttonClass("secondary", "md")}><M n="download" c="text-sm" />Export</button>
         )}
       </div>
 

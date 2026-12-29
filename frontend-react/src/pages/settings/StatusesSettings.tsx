@@ -110,7 +110,7 @@ export function StatusList({ statuses, recordType, onRecordType, onOpen, onAdd, 
         <div className="inline-flex items-center bg-slate-100 rounded-xl p-1">
           {RECORD_TYPES.slice(0, 2).map(([rt, label]) => (
             <button key={rt} onClick={() => onRecordType(rt)}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${recordType === rt ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>{label}</button>
+              className={`hit44 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${recordType === rt ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>{label}</button>
           ))}
           <TeklySelect value={inMore ? recordType : ""} onChange={(e) => e.target.value && onRecordType(e.target.value)} aria-label="More status lists"
             className={`bg-transparent pl-3 pr-1 py-1.5 rounded-lg text-xs font-semibold cursor-pointer outline-none ${inMore ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary"}`}>
@@ -369,7 +369,7 @@ export function StatusEditor({ status, recordType = "work_order", statuses, onCl
   );
   const Pill = ({ k, label }: { k: string; label: string }) => (
     <button type="button" onClick={() => set(k, !f[k])} aria-pressed={!!f[k]}
-      className={`text-xs px-3 py-1.5 rounded-full font-semibold border transition-colors ${f[k] ? "bg-primary/10 text-primary border-primary/30" : "border-slate-200 text-ink-secondary hover:border-slate-300"}`}>{f[k] && <M n="check" c="text-[12px] mr-0.5" />}{label}</button>
+      className={`hit44 text-xs px-3 py-1.5 rounded-full font-semibold border transition-colors ${f[k] ? "bg-primary/10 text-primary border-primary/30" : "border-slate-200 text-ink-secondary hover:border-slate-300"}`}>{f[k] && <M n="check" c="text-[12px] mr-0.5" />}{label}</button>
   );
 
   return (
@@ -408,7 +408,7 @@ export function StatusEditor({ status, recordType = "work_order", statuses, onCl
 
           <div>
             <label className={lbl}>Stage</label>
-            <TeklySelect value={f.status_group} onChange={(e) => set("status_group", e.target.value)} className="glass-input w-full rounded-xl px-3 py-2 text-sm text-ink-primary">
+            <TeklySelect value={f.status_group} onChange={(e) => set("status_group", e.target.value)} className="glass-input h-9 w-full rounded-xl px-3 text-sm text-ink-primary">
               {GROUP_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
             </TeklySelect>
           </div>
@@ -465,12 +465,12 @@ export function StatusEditor({ status, recordType = "work_order", statuses, onCl
               {customLimit ? (
                 <span className="ml-auto flex items-center gap-1.5">
                   <input type="number" min={1} value={f.time_limit_min ?? ""} onChange={(e) => set("time_limit_min", e.target.value)} aria-label="Minutes"
-                    className="glass-input w-20 py-1.5 px-2 text-xs text-right rounded-lg" /><span className="text-xs text-ink-secondary">min</span>
+                    className="glass-input h-9 w-20 px-2 text-xs text-right rounded-xl" /><span className="text-xs text-ink-secondary">min</span>
                 </span>
               ) : (
                 <TeklySelect value={f.time_limit_min ?? ""} aria-label="Alert after"
                   onChange={(e) => { if (e.target.value === "custom") { setCustomLimit(true); return; } set("time_limit_min", e.target.value ? Number(e.target.value) : null); }}
-                  className="ml-auto glass-input py-1.5 px-2 text-xs rounded-lg">
+                  className="ml-auto glass-input h-9 px-2 text-xs rounded-xl">
                   {LIMITS.map(([v, l]) => <option key={l} value={v ?? ""}>{l}</option>)}
                   <option value="custom">Custom…</option>
                 </TeklySelect>
@@ -480,7 +480,7 @@ export function StatusEditor({ status, recordType = "work_order", statuses, onCl
               <span className="w-8 h-8 rounded-lg bg-slate-100 text-ink-secondary grid place-items-center flex-shrink-0"><M n="speed" c="text-base" /></span>
               <span className="text-sm text-ink-primary">WIP limit on board</span>
               <input type="number" min={0} value={f.wip_limit ?? ""} onChange={(e) => set("wip_limit", e.target.value ? Number(e.target.value) : null)} placeholder="No limit" aria-label="WIP limit"
-                className="ml-auto glass-input w-20 py-1.5 px-2 text-xs text-right rounded-lg" />
+                className="ml-auto glass-input h-9 w-20 px-2 text-xs text-right rounded-xl" />
             </div>
             {rt === "estimate" && <>
               {switchRow("shows_accept", "Let the customer accept or decline", "Shows Accept / Decline on their estimate page")}
@@ -494,7 +494,7 @@ export function StatusEditor({ status, recordType = "work_order", statuses, onCl
               <div className="inline-flex rounded-xl bg-slate-100 p-1">
                 {([[null, "Automatic"], [true, "Allow"], [false, "Block"]] as [boolean | null, string][]).map(([v, l]) => (
                   <button key={l} type="button" onClick={() => set("allow_messages", v)} aria-pressed={(f.allow_messages ?? null) === v}
-                    className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${(f.allow_messages ?? null) === v ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>{l}</button>
+                    className={`hit44 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${(f.allow_messages ?? null) === v ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>{l}</button>
                 ))}
               </div>
               <p className="text-xs text-ink-tertiary mt-1.5">
@@ -519,7 +519,7 @@ export function StatusEditor({ status, recordType = "work_order", statuses, onCl
                   {switchRow("locks_edits", "Lock the job", "No edits once a job is here")}
                   <div className="flex items-center gap-3 py-2.5 border-t border-slate-100">
                     <span className="text-sm text-ink-primary">Move the item to</span>
-                    <TeklySelect value={f.moves_asset_to || ""} onChange={(e) => set("moves_asset_to", e.target.value)} className="ml-auto glass-input py-1.5 px-2 text-xs rounded-lg w-40">
+                    <TeklySelect value={f.moves_asset_to || ""} onChange={(e) => set("moves_asset_to", e.target.value)} className="ml-auto glass-input h-9 px-2 text-xs rounded-xl w-40">
                       <option value="">Don't move</option>
                       {warehouses.filter((w) => w.kind !== "product").map((w) => <option key={w.id} value={w.name}>{w.name}</option>)}
                       {f.moves_asset_to && !warehouses.some((w) => w.name === f.moves_asset_to) && <option value={f.moves_asset_to}>{f.moves_asset_to}</option>}

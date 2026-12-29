@@ -60,7 +60,7 @@ export default function PrintSetupCard() {
         <Steps browser={browser} />
         <p className="text-xs text-ink-tertiary">It's set once per computer. The browser prints to one printer this way; to send labels and receipts to different printers, use a separate computer or browser profile for each.</p>
         <button type="button" onClick={() => printHtmlInFrame(TEST_PAGE)}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-ink-primary hover:bg-slate-50">
+          className="hit44 inline-flex items-center gap-1.5 px-3 min-h-8 py-1 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-ink-primary hover:bg-slate-50">
           <M n="print" c="text-sm" />Print a test page</button>
       </div>
     </details>

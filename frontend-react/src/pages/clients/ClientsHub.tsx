@@ -286,7 +286,7 @@ export default function ClientsHub() {
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
               {tab === "clients" && canDelete && <button onClick={() => setShowDeleted(true)} className={`${btnGhost} bg-white`} title="Contacts deleted in the last 30 days"><M n="history" c="text-sm" />Recently deleted</button>}
               {tab === "clients" && <TagFilterChip value={tagId} onChange={(id) => { setTagId(id); clearSel(); }} />}
-              <div className="relative w-full sm:w-72"><M n="search" c="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-tertiary text-sm pointer-events-none" /><input value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search contacts" className="glass-input w-full h-9 rounded-xl pl-8 pr-3 py-2 text-sm text-ink-primary" placeholder="Search name, phone or email…" /></div>
+              <div className="relative w-full sm:w-72"><M n="search" c="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-tertiary text-sm pointer-events-none" /><input value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search contacts" className="glass-input h-9 w-full rounded-xl pl-8 pr-3 text-sm text-ink-primary" placeholder="Search name, phone or email…" /></div>
             </div>
           </div>
 
@@ -297,7 +297,7 @@ export default function ClientsHub() {
               <M n="check_circle" c="text-sm text-emerald-600" />
               <span className="text-emerald-800">Merged {merged.count} contact{merged.count === 1 ? "" : "s"} into {merged.targetName}.</span>
               <div className="flex-1" />
-              <button onClick={undoMerge} disabled={bulkBusy} className="px-3 py-1.5 rounded-lg bg-white border border-emerald-300 text-emerald-700 hover:bg-emerald-50 disabled:opacity-50 flex items-center gap-1"><M n="history" c="text-sm" />Undo</button>
+              <button onClick={undoMerge} disabled={bulkBusy} className="hit44 px-3 py-1.5 rounded-lg bg-white border border-emerald-300 text-emerald-700 hover:bg-emerald-50 disabled:opacity-50 flex items-center gap-1"><M n="history" c="text-sm" />Undo</button>
               <button aria-label="Close" onClick={() => setMerged(null)} className="px-2 py-1.5 rounded-lg hover:bg-emerald-100 text-emerald-700"><M n="close" c="text-sm" /></button>
             </div>
           )}
@@ -307,7 +307,7 @@ export default function ClientsHub() {
               <M n="check_circle" c="text-sm text-emerald-600" />
               <span className="text-emerald-800">{deletedText(deleted.names)} You can restore {deleted.ids.length === 1 ? "it" : "them"} for 30 days.</span>
               <div className="flex-1" />
-              <button onClick={undoDelete} disabled={bulkBusy} className="px-3 py-1.5 rounded-lg bg-white border border-emerald-300 text-emerald-700 hover:bg-emerald-50 disabled:opacity-50 flex items-center gap-1"><M n="history" c="text-sm" />Undo</button>
+              <button onClick={undoDelete} disabled={bulkBusy} className="hit44 px-3 py-1.5 rounded-lg bg-white border border-emerald-300 text-emerald-700 hover:bg-emerald-50 disabled:opacity-50 flex items-center gap-1"><M n="history" c="text-sm" />Undo</button>
               <button aria-label="Close" onClick={() => setDeleted(null)} className="px-2 py-1.5 rounded-lg hover:bg-emerald-100 text-emerald-700"><M n="close" c="text-sm" /></button>
             </div>
           )}
@@ -483,7 +483,7 @@ function NewSupplierDrawer({ onClose, onCreated }: { onClose: () => void; onCrea
           {[["name", "Supplier name *"], ["contact_name", "Contact person"], ["phone", "Phone"], ["email", "Email"], ["lead_days", "Lead time (days)"]].map(([k, l]) => (
             <div key={k}>
               <label className="block text-xs font-semibold text-ink-tertiary mb-1">{l}</label>
-              <input value={f[k]} onChange={set(k)} type={k === "lead_days" ? "number" : "text"} className="w-full bg-white border border-slate-200 rounded-lg text-sm px-3 py-2 focus:outline-none focus:ring-1 focus:ring-primary" />
+              <input value={f[k]} onChange={set(k)} type={k === "lead_days" ? "number" : "text"} className="w-full bg-white border border-slate-200 rounded-xl text-sm px-3 h-9 focus:outline-none focus:ring-1 focus:ring-primary" />
             </div>
           ))}
     </Drawer>

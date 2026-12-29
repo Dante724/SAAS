@@ -136,7 +136,7 @@ export default function TimesheetsHub() {
           <PrintExportMenu from={from} to={to} onError={flash} />
           <div data-filters className="ml-auto flex flex-wrap items-end gap-3">
           <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Employee</label>
-            <TeklySelect value={empId} onChange={(e) => pickEmp(e.target.value)} aria-label="Employee" className="glass-input h-9 rounded-lg px-3 py-0 text-sm font-semibold text-ink-primary">{empChoices.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</TeklySelect></div>
+            <TeklySelect value={empId} onChange={(e) => pickEmp(e.target.value)} aria-label="Employee" className="glass-input h-9 rounded-xl px-3 text-sm font-semibold text-ink-primary">{empChoices.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</TeklySelect></div>
           <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">From</label><DateField mode="date" value={from} onChange={setFrom} className="w-40" /></div>
           <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">To</label><DateField mode="date" value={to} onChange={setTo} className="w-40" /></div>
           </div>
@@ -249,7 +249,7 @@ function ManualEntryDrawer({ employees, defaultEmp, onClose, onDone }: { employe
     try { await api.post("/timeclock/entries", { employee_id: f.employee_id, category: f.category, started_at: new Date(f.started_at).toISOString(), duration_min: Number(f.duration_min) || 0, billable: f.billable, note: f.note || null, reason: f.reason.trim() || null }); onDone(); }
     catch (e: any) { setErr(e.message || "Could not add"); setBusy(false); }
   }
-  const fld = "glass-input rounded-lg px-3 py-2 text-sm w-full";
+  const fld = "glass-input h-9 rounded-xl px-3 text-sm w-full";
   const lbl = "block text-xs font-semibold text-ink-tertiary  mb-1";
   return (
     <Drawer size="sm" title="Add time entry" label="Add time entry" onClose={onClose}
@@ -262,7 +262,7 @@ function ManualEntryDrawer({ employees, defaultEmp, onClose, onDone }: { employe
           </div>
           <div><label className={lbl}>Started at</label><DateField mode="datetime" value={f.started_at} onChange={(v) => set("started_at", v)} /></div>
           <label className="flex items-center gap-2 text-xs font-medium text-ink-secondary"><input type="checkbox" checked={f.billable} onChange={(e) => set("billable", e.target.checked)} className="accent-primary" />Billable</label>
-          <div><label className={lbl}>Note</label><textarea value={f.note} onChange={(e) => set("note", e.target.value)} rows={2} className={fld} /></div>
+          <div><label className={lbl}>Note</label><textarea value={f.note} onChange={(e) => set("note", e.target.value)} rows={2} className={`${fld} !h-auto py-2`} /></div>
           <div><label htmlFor="me-reason" className={lbl}>Why are you adding this?</label><input id="me-reason" value={f.reason} onChange={(e) => set("reason", e.target.value)} maxLength={500} placeholder="e.g. forgot to start the timer" className={fld} />
             <p className="mt-1 text-xs text-ink-tertiary">Time you add for yourself waits for a manager to confirm it.</p></div>
     </Drawer>
@@ -284,7 +284,7 @@ function ScheduleDrawer({ employees, defaultEmp, onClose, onDone }: { employees:
       onDone();
     } catch (e: any) { setErr(e.message || "Could not save (managers only)"); setBusy(false); }
   }
-  const fld = "glass-input rounded-lg px-3 py-2 text-sm w-full";
+  const fld = "glass-input h-9 rounded-xl px-3 text-sm w-full";
   const lbl = "block text-xs font-semibold text-ink-tertiary  mb-1";
   return (
     <Drawer size="sm" title="Add planned shift" label="Add planned shift" onClose={onClose}

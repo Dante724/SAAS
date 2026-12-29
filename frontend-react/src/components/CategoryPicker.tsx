@@ -45,7 +45,7 @@ export default function CategoryPicker({ entity, value, onChange, placeholder = 
 
   return (
     <div ref={ref} className="relative">
-      <button type="button" onClick={() => setOpen((o) => !o)} className="glass-input w-full px-3 py-2 rounded-lg text-sm text-left flex items-center justify-between gap-2">
+      <button type="button" onClick={() => setOpen((o) => !o)} className="glass-input h-9 w-full px-3 rounded-xl text-sm text-left flex items-center justify-between gap-2">
         <span className={selected ? "text-ink-primary font-semibold truncate" : "text-ink-tertiary"}>{selected ? selected.name : placeholder}</span>
         <M n="expand_more" c="text-sm text-ink-tertiary flex-shrink-0" />
       </button>
@@ -54,7 +54,7 @@ export default function CategoryPicker({ entity, value, onChange, placeholder = 
           <div className="p-2 sticky top-0 bg-white border-b border-slate-100">
             <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search or add…"
               onKeyDown={(e) => { if (e.key === "Enter" && term && !exact) { e.preventDefault(); create(); } }}
-              className="glass-input w-full px-2.5 py-1.5 rounded-lg text-xs" />
+              className="glass-input h-9 w-full px-2.5 rounded-xl text-xs" />
           </div>
           <div className="py-1">
             <button type="button" onClick={() => { onChange(null); setOpen(false); }} className={`w-full text-left px-3 py-1.5 text-xs hover:bg-slate-50 ${!value ? "text-primary font-semibold" : "text-ink-tertiary"}`}>Uncategorized</button>

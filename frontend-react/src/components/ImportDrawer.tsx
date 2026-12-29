@@ -153,7 +153,7 @@ export default function ImportDrawer({ kind, onClose, onDone }: { kind: ImportKi
               <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs flex flex-wrap items-center gap-3">
                 <M n="history" c="text-base text-amber-700" />
                 <span className="text-amber-800 flex-1 min-w-[200px]">Last import{last.file_name ? ` (${last.file_name})` : ""}: {last.created} new, {last.updated} updated. You can undo it for 24 hours.</span>
-                <button onClick={() => undo(last.id)} disabled={busy} className="px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-800 font-semibold hover:bg-amber-100">Undo last import</button>
+                <button onClick={() => undo(last.id)} disabled={busy} className="hit44 px-3 min-h-8 py-1 rounded-xl bg-white border border-amber-300 text-amber-800 font-semibold hover:bg-amber-100">Undo last import</button>
               </div>
             )}
             <div className="grid sm:grid-cols-2 gap-3">
@@ -172,7 +172,7 @@ export default function ImportDrawer({ kind, onClose, onDone }: { kind: ImportKi
                 <div className="flex items-center gap-2 font-semibold text-sm text-ink-primary"><M n="upload" c="text-base text-primary" />2. Upload your file</div>
                 <p className="text-xs text-ink-secondary">Our template or your own sheet (.xlsx or .csv, up to 10,000 rows). Nothing is saved until you confirm.</p>
                 <input ref={fileRef} type="file" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) upload(f); }} />
-                <button onClick={() => fileRef.current?.click()} disabled={busy} className={btnGhost}><M n="attach_file" c="text-sm" />{busy ? "Reading…" : "Choose file"}</button>
+                <div className="pt-1"><button onClick={() => fileRef.current?.click()} disabled={busy} className={btnGhost}><M n="attach_file" c="text-sm" />{busy ? "Reading…" : "Choose file"}</button></div>
                 <p className="text-xs text-ink-tertiary">or drop it here</p>
               </div>
             </div>
@@ -233,7 +233,7 @@ export default function ImportDrawer({ kind, onClose, onDone }: { kind: ImportKi
                 .filter(([k]) => k === "all" || counts[k as RowVerdict["action"]] > 0)
                 .map(([k, label]) => (
                   <button key={k} onClick={() => setFilter(k)} aria-pressed={filter === k}
-                    className={`px-2.5 py-1 rounded-lg border text-xs font-semibold ${k === "all" ? (filter === k ? "bg-primary text-white border-primary" : "bg-white text-ink-secondary border-slate-200") : `${TONE[k as RowVerdict["action"]]} ${filter === k ? "ring-2 ring-offset-1 ring-primary/40" : ""}`}`}>{label}</button>
+                    className={`hit44 px-2.5 min-h-8 py-1 rounded-xl border text-xs font-semibold ${k === "all" ? (filter === k ? "bg-primary text-white border-primary" : "bg-white text-ink-secondary border-slate-200") : `${TONE[k as RowVerdict["action"]]} ${filter === k ? "ring-2 ring-offset-1 ring-primary/40" : ""}`}`}>{label}</button>
                 ))}
               {counts.error > 0 && <div className="flex items-center gap-2 sm:ml-auto">
                 <button onClick={() => downloadErrors("xlsx")} className="text-xs font-semibold text-primary flex items-center gap-1 hover:underline"><M n="download" c="text-sm" />Rows to fix (.xlsx)</button>

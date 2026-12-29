@@ -120,7 +120,7 @@ export default function MyWorkHub() {
                         <div className="text-xs text-ink-tertiary truncate">{[o.client, o.device].filter(Boolean).join(" · ") || "—"}</div>
                       </div>
                       {o.next_status
-                        ? <button onClick={() => advance(o)} className="flex-none flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-white bg-primary hover:opacity-90 shadow-clay-sm"><M n="arrow_forward" c="text-sm" />{o.next_label}</button>
+                        ? <button onClick={() => advance(o)} className="hit44 flex-none flex items-center gap-1 px-2.5 min-h-8 py-1 rounded-xl text-xs font-semibold text-white bg-primary hover:opacity-90 shadow-clay-sm"><M n="arrow_forward" c="text-sm" />{o.next_label}</button>
                         : <span className="flex-none text-xs font-semibold text-ink-tertiary ">Final</span>}
                     </div>
 

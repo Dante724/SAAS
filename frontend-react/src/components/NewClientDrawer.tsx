@@ -12,7 +12,7 @@ import { useFormLayout, LayoutFields, reqStar, missingRequired, has } from "../l
 export type NewClient = { id: string; name?: string; phone?: string; email?: string };
 
 const lbl = "block font-semibold text-ink-secondary mb-1";
-const field = "glass-input w-full px-3 py-2 rounded-lg text-ink-primary text-xs";
+const field = "glass-input h-9 w-full px-3 rounded-xl text-ink-primary text-xs";
 
 /* noun: "customer" when adding the person a job or sale is for; "contact" from the Contacts list. */
 export default function NewClientDrawer({ prefillName, onClose, onCreated, noun = "customer" }: { prefillName?: string; onClose: () => void; onCreated: (c: NewClient) => void; noun?: "customer" | "contact" }) {
@@ -50,7 +50,7 @@ export default function NewClientDrawer({ prefillName, onClose, onCreated, noun 
       <div className="space-y-4 text-xs">
           <div className="flex items-center gap-1.5 bg-slate-100/90 p-0.5 rounded-lg border border-slate-200/60 w-fit">
             {["person", "company"].map((t) => (
-              <button key={t} onClick={() => set("client_type", t)} className={`px-3 py-1.5 rounded-md font-semibold capitalize ${f.client_type === t ? "bg-white text-ink-primary shadow-xs" : "text-ink-tertiary"}`}>{t}</button>
+              <button key={t} onClick={() => set("client_type", t)} className={`hit44 px-3 py-1.5 rounded-md font-semibold capitalize ${f.client_type === t ? "bg-white text-ink-primary shadow-xs" : "text-ink-tertiary"}`}>{t}</button>
             ))}
           </div>
           <div><label className={lbl}>Name <span className="text-rose-500">*</span></label><input autoFocus value={f.name} onChange={(e) => set("name", e.target.value)} className={field} placeholder={f.client_type === "company" ? "Company name" : "Full name"} /></div>
@@ -63,7 +63,7 @@ export default function NewClientDrawer({ prefillName, onClose, onCreated, noun 
             loyalty_tier: { half: true, el: <div><label className={lbl}>Loyalty tier</label>
               <TeklySelect value={f.loyalty_tier} onChange={(e) => set("loyalty_tier", e.target.value)} className={`${field} appearance-none`}><option value="standard">Standard</option><option value="silver">Silver</option><option value="gold">Gold</option><option value="vip">VIP</option></TeklySelect></div> },
             discount_card: { half: true, el: <div><label className={lbl}>Discount card / Member ID{star("discount_card")}</label><input value={f.discount_card || ""} onChange={(e) => set("discount_card", e.target.value)} className={`${field} tabular-nums`} /></div> },
-            notes: { el: <div><label className={lbl}>Notes{star("notes")}</label><textarea value={f.notes || ""} onChange={(e) => set("notes", e.target.value)} className={`${field} h-16 resize-none`} placeholder="Optional internal notes…" /></div> },
+            notes: { el: <div><label className={lbl}>Notes{star("notes")}</label><textarea value={f.notes || ""} onChange={(e) => set("notes", e.target.value)} className={`${field} !h-16 resize-none py-2`} placeholder="Optional internal notes…" /></div> },
           }} custom={(ids) => <CustomFields entity="client" only={ids} bare={!!ids} value={f.custom_data || {}} onChange={(cd) => set("custom_data", cd)} creating />} />
           {multiCurrency && (
             <div className="w-1/2 pr-1.5"><label className={lbl}>Billing currency</label>

@@ -17,7 +17,7 @@ import MissedCallSettings from "./MissedCallSettings";
 import { saveFailed } from "../../lib/notice";
 
 const lbl = labelCls;
-const field = "glass-input w-full rounded-xl px-3 py-2 text-sm text-ink-primary disabled:opacity-60";
+const field = "glass-input h-9 w-full rounded-xl px-3 text-sm text-ink-primary disabled:opacity-60";
 const primary = btnPrimary;
 const ghost = `${btnGhost} bg-white`;
 const hint = "text-xs text-ink-tertiary leading-relaxed";
@@ -279,7 +279,7 @@ export default function TelephonySettings() {
                       return (
                         <button key={t.id} type="button" aria-pressed={on} disabled={!auto.enabled}
                           onClick={() => setAuto({ ...auto, config: { ...auto.config, tag_ids: on ? auto.config.tag_ids.filter((x) => x !== t.id) : [...auto.config.tag_ids, t.id] } })}
-                          className={`px-2.5 py-1 rounded-full text-xs font-semibold border disabled:opacity-50 ${on ? "bg-primary text-white border-primary" : "bg-white text-ink-secondary border-slate-200 hover:bg-slate-50"}`}>
+                          className={`hit44 px-2.5 py-1 rounded-full text-xs font-semibold border disabled:opacity-50 ${on ? "bg-primary text-white border-primary" : "bg-white text-ink-secondary border-slate-200 hover:bg-slate-50"}`}>
                           <span className="inline-block w-1.5 h-1.5 rounded-full mr-1 align-middle" style={{ background: t.color }} />{t.name}
                         </button>
                       );

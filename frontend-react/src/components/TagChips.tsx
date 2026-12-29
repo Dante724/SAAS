@@ -58,7 +58,7 @@ export default function TagChips({ entityType, entityId, className = "" }:
         </span>
       ))}
       <button onClick={() => setOpen((v) => !v)}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold text-ink-tertiary border border-dashed border-slate-300 hover:border-primary hover:text-primary">
+              className="hit44 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold text-ink-tertiary border border-dashed border-slate-300 hover:border-primary hover:text-primary">
         + Tag
       </button>
       {open && (
@@ -66,7 +66,7 @@ export default function TagChips({ entityType, entityId, className = "" }:
           <input autoFocus value={q} onChange={(e) => setQ(e.target.value)}
                  onKeyDown={(e) => { if (e.key === "Enter" && !candidates.length) createAndAttach(); }}
                  placeholder="Find or create a tag…"
-                 className="glass-input w-full py-1.5 px-2 text-xs rounded-lg mb-1.5" />
+                 className="glass-input h-9 w-full px-2 text-xs rounded-xl mb-1.5" />
           <div className="max-h-44 overflow-auto flex flex-col gap-0.5">
             {candidates.map((t) => (
               <button key={t.id} onClick={() => attach(t.id)}

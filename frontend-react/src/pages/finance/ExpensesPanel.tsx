@@ -43,7 +43,7 @@ export default function ExpensesPanel() {
     <div className="space-y-3">
       <div className="flex items-center gap-3 flex-wrap">
         {/* W5: an expense can be recorded here, not only from Cash. Left out for a role without the right (like Orderry). */}
-        {mayAdd && <Button variant="primary" icon={<Plus size={14} aria-hidden />} onClick={() => setAdding(true)}>New expense</Button>}
+        {mayAdd && <Button variant="primary" aria-label="New expense" icon={<Plus size={14} aria-hidden />} onClick={() => setAdding(true)}>Expense</Button>}
         <Tabs label="Which expenses" look="chips" value={view} onChange={setView}
           tabs={[{ id: "all", label: "All expenses" }, { id: "missing", label: "Missing receipts", count: missing?.length || null }]} />
       </div>

@@ -40,7 +40,7 @@ import { changedFields, loadedClientFields } from "../../lib/changedFields";
 const BASE_TABS = ["Info", "Devices", "Work orders", "Purchases", "Loyalty", "Communications"];
 const COMMS_TAB = 5;
 const LABEL = "text-xs font-medium text-ink-secondary";
-const INPUT = "glass-input rounded-xl px-3 py-2 text-sm";
+const INPUT = "glass-input h-9 rounded-xl px-3 text-sm";
 const GHOST = "h-9 px-3.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-ink-secondary hover:bg-slate-50 disabled:opacity-50 inline-flex items-center gap-1.5";
 const CHANNELS: [string, string][] = [["email", "Email"], ["sms", "SMS"], ["whatsapp", "WhatsApp"], ["facebook", "Facebook"], ["instagram", "Instagram"], ["call", "Call"]];
 const channelLabel = (k?: string) => CHANNELS.find(([c]) => c === k)?.[1] || (k ? humanize(k) : "Other");
@@ -221,7 +221,7 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
                 <div className="flex items-center gap-2">
                   <span className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center gap-1.5"><M n="check_circle" c="text-sm" />Customer</span>
                   <button type="button" onClick={() => setIsSupplier((v) => !v)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold border flex items-center gap-1.5 transition-colors ${isSupplier ? "bg-blue-50 text-blue-700 border-blue-200" : "bg-white text-ink-tertiary border-slate-200 hover:bg-slate-50"}`}>
+                    className={`hit44 px-3 min-h-8 py-1 rounded-xl text-xs font-semibold border flex items-center gap-1.5 transition-colors ${isSupplier ? "bg-blue-50 text-blue-700 border-blue-200" : "bg-white text-ink-tertiary border-slate-200 hover:bg-slate-50"}`}>
                     <M n={isSupplier ? "check_circle" : "add_circle"} c="text-sm" />Supplier</button>
                   <span className="text-xs text-ink-tertiary">{isSupplier ? "Also a supplier, so they show in Purchasing too." : "Turn on to buy from this customer with purchase orders and a price list."}</span>
                 </div>
@@ -265,7 +265,7 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
                 address: infoHidden ? null : { el: <AddressFields value={addr} onChange={setAddr} legacy={c.address} idPrefix="cd-addr" /> },
                 notes: infoHidden ? null : { el: !canEdit ? <F l="Notes" v={info.notes} />
                   : <label className="block"><span className={`${LABEL} block mb-1`}>Notes{reqStar(layout, "notes")}</span>
-                    <textarea value={info.notes} onChange={(e) => setInfo({ ...info, notes: e.target.value })} rows={3} className={`${INPUT} w-full resize-y`} /></label> },
+                    <textarea value={info.notes} onChange={(e) => setInfo({ ...info, notes: e.target.value })} rows={3} className={`${INPUT} w-full resize-y !h-auto py-2`} /></label> },
               }} custom={(ids) => infoHidden ? null : <CustomFields entity="client" only={ids} bare={!!ids} value={cd} onChange={setCd} creating={false} inputSize="sm" />} />
               <div className={`${sectionCard} p-4`}><TeamNotes clientId={clientId} /></div>
               <div className="grid grid-cols-2 gap-3">
@@ -488,7 +488,7 @@ function CommsTab({ clientId }: { clientId: string }) {
   return (
     <div className="space-y-3">
       <div className={`${sectionCard} p-3 space-y-2`}>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <TeklySelect aria-label="Channel" value={channel} onChange={(e) => setChannel(e.target.value)} className={sel}>{CHANNELS.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</TeklySelect>
           <TeklySelect aria-label="Insert template" value="" onChange={(e) => { const t = templates.find((x) => x.id === e.target.value); if (t) setBody(t.body); }} className={`${sel} flex-1`}><option value="">Insert template…</option>{templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</TeklySelect>
           <button onClick={suggest} disabled={busy} className={GHOST}><M n="edit_note" c="text-sm" />Suggest</button>
@@ -553,7 +553,7 @@ function GdprCard({ clientId, onErased }: { clientId: string; onErased: () => vo
       <div className="flex flex-wrap items-center gap-2 pt-1">
         <button onClick={() => openAuthedDoc(`/compliance/gdpr/client/${clientId}/export`).catch(() => alertDialog("Couldn't export the data. Try again."))} className={GHOST}><M n="download" c="text-sm" />Export data</button>
         {!confirmErase
-          ? <button onClick={() => setConfirmErase(true)} className="h-9 px-3.5 rounded-xl bg-white border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-semibold inline-flex items-center gap-1.5"><M n="delete_forever" c="text-sm" />Delete personal data…</button>
+          ? <button onClick={() => setConfirmErase(true)} className="hit44 h-9 px-3.5 rounded-xl bg-white border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-semibold inline-flex items-center gap-1.5"><M n="delete_forever" c="text-sm" />Delete personal data…</button>
           : <div className="w-full rounded-xl border border-rose-200 bg-rose-50/60 p-3 space-y-2">
               <p className="text-xs text-rose-700">This removes this customer's name, contact details and address for good. It can't be undone.</p>
               <div className="flex items-center gap-2">

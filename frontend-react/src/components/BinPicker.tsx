@@ -72,7 +72,7 @@ export default function BinPicker({ held, picks, qty, onChange, label, folded = 
               <QtyBox id={key} n={n} whole={h.whole} max={h.available} disabled={disabled}
                 aria-label={`${label} from ${h.bin_id ? placeName(h) : "outside a bin"}`} aria-invalid={n > h.available}
                 onChange={(v) => set(h, v)}
-                className={`glass-input w-20 h-9 max-sm:h-11 rounded-xl px-3 text-xs text-right tabular-nums ${n > h.available ? "!border-rose-400" : ""}`} />
+                className={`glass-input h-9 w-20 max-sm:h-11 rounded-xl px-3 text-xs text-right tabular-nums ${n > h.available ? "!border-rose-400" : ""}`} />
               <span className="w-12 text-ink-tertiary tabular-nums">of {h.available}</span>
             </div>
           );
@@ -135,7 +135,7 @@ export function BinSelect({ bins, value, onChange, auto, className = "", ...rest
 }) {
   const def = bins.find((b) => b.is_default);
   return (
-    <TeklySelect {...rest} value={!auto && value === def?.id ? "" : value} onChange={(e) => onChange(e.target.value)} className={className || "w-full glass-input rounded-xl px-3 py-2 text-xs"}>
+    <TeklySelect {...rest} value={!auto && value === def?.id ? "" : value} onChange={(e) => onChange(e.target.value)} className={className || "w-full glass-input h-9 rounded-xl px-3 text-xs"}>
       <option value="">{auto || (def ? `${def.name} (default)` : "No bin")}</option>
       {bins.filter((b) => auto || !b.is_default).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
     </TeklySelect>

@@ -181,7 +181,7 @@ export default function TransferDrawer({ id, onClose, onChanged }: { id: string;
                           : <input inputMode="decimal" value={arrived[l.id] ?? ""} aria-label={`Arrived: ${l.part_name || "product"}`}
                               aria-invalid={!Number.isFinite(arrivedQty(l)) || arrivedQty(l) < 0 || arrivedQty(l) > l.qty}
                               onChange={(e) => setArrived((a) => ({ ...a, [l.id]: e.target.value.replace(/[^\d.]/g, "") }))}
-                              className="glass-input w-16 rounded-lg px-2 py-1 text-right tabular-nums" />}
+                              className="glass-input h-9 w-16 rounded-xl px-2 text-right tabular-nums" />}
                       </td>
                     )}
                     {t.status === "completed" && <td className="py-2.5 px-3 text-right tabular-nums">{l.qty_received ?? l.qty}</td>}

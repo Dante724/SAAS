@@ -50,15 +50,15 @@ export default function JobTasks({ orderId, emps, onFlash, readOnly = false }: {
     <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-clay-sm space-y-3">
       <div className="flex items-center gap-2">
         {!readOnly && <button type="button" onClick={() => setAdding((v) => !v)}
-          className="px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-primary hover:opacity-90 flex items-center gap-1.5"><M n="add" c="text-xs" />Add task</button>}
+          className="hit44 px-3 min-h-8 py-1 rounded-xl text-xs font-semibold text-white bg-primary hover:opacity-90 flex items-center gap-1.5"><M n="add" c="text-xs" />Add task</button>}
         <h4 className={`text-sm font-semibold text-ink-primary ${readOnly ? "" : "ml-1"}`}>Tasks</h4>
         {items && items.length > 0 && <span className="text-xs text-ink-tertiary">{open ? `${open} open` : "All done"}</span>}
       </div>
       {adding && (
         <div className="flex flex-wrap items-center gap-2">
           <input autoFocus value={title} onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") add(); }}
-            aria-label="Task" placeholder="What needs doing? e.g. Order the screen" className="glass-input flex-1 min-w-[200px] py-2 px-3 text-xs rounded-xl" />
-          <TeklySelect value={who} onChange={(e) => setWho(e.target.value)} aria-label="Assign to" className="glass-input py-2 px-2 text-xs rounded-xl">
+            aria-label="Task" placeholder="What needs doing? e.g. Order the screen" className="glass-input h-9 flex-1 min-w-[200px] px-3 text-xs rounded-xl" />
+          <TeklySelect value={who} onChange={(e) => setWho(e.target.value)} aria-label="Assign to" className="glass-input h-9 px-2 text-xs rounded-xl">
             <option value="">Nobody yet</option>
             {emps.filter((e) => e.in_assignees !== false).map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
           </TeklySelect>

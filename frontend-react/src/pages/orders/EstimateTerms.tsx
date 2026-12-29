@@ -81,7 +81,7 @@ export default function EstimateTerms({ orderId, d, onChanged, onFlash }: {
             <input value={dep} onChange={(e) => setDep(e.target.value.replace(/[^\d.,\s]/g, ""))} onBlur={saveDeposit}
               onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
               inputMode="decimal" placeholder="None" aria-label="Deposit at approval"
-              className="glass-input w-24 py-1.5 px-2 text-xs rounded-lg tabular-nums" />
+              className="glass-input h-9 w-24 px-2 text-xs rounded-xl tabular-nums" />
           </label>
         )}
         <button type="button" onClick={() => setShowHist((v) => !v)} disabled={!items.length}

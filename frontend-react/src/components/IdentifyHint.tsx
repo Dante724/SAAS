@@ -66,7 +66,7 @@ export default function IdentifyHint({ value, kind, clientId, usingId, onUse, on
               {m.watch_out && <div className="font-semibold text-rose-700">⚠ {m.watch_out}</div>}
             </div>
             <button type="button" onClick={() => onUse(m)}
-              className="self-center px-3 py-1.5 rounded-lg bg-primary text-white text-xs font-semibold hover:bg-primary-container whitespace-nowrap">Use this device</button>
+              className="hit44 self-center px-3 min-h-8 py-1 rounded-xl bg-primary text-white text-xs font-semibold hover:bg-primary-container whitespace-nowrap">Use this device</button>
           </div>
         </div>
       )}

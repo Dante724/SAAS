@@ -52,7 +52,7 @@ export default function SupplierDrawer({ supplier, onClose, onSaved }: { supplie
     } catch (e: any) { flash(e.message || "Couldn't save"); } finally { setBusy(false); }
   }
 
-  const fld = "glass-input rounded-xl px-3 py-2 text-sm w-full";
+  const fld = "glass-input h-9 rounded-xl px-3 text-sm w-full";
   const lbl = "block text-xs font-semibold  text-ink-tertiary mb-1";
 
   return (
@@ -173,7 +173,7 @@ function PriceListTab({ supplierId, onDone }: { supplierId: string; onDone: (m: 
         <label className={lbl}>Price list (CSV)</label>
         <textarea value={raw} onChange={(e) => setRaw(e.target.value)} rows={5} placeholder="sku,name,cost&#10;OF-77,Oil filter,4.20" className="glass-input rounded-lg px-3 py-2 text-xs w-full font-mono" />
       </div>
-      <button onClick={analyze} disabled={!raw.trim()} className="px-3 py-2 rounded-lg bg-slate-100 text-ink-primary text-xs font-semibold hover:bg-slate-200 disabled:opacity-50">Read columns</button>
+      <button onClick={analyze} disabled={!raw.trim()} className="hit44 px-3 min-h-9 py-1 rounded-xl bg-slate-100 text-ink-primary text-xs font-semibold hover:bg-slate-200 disabled:opacity-50">Read columns</button>
 
       {rows && (
         <>
@@ -183,7 +183,7 @@ function PriceListTab({ supplierId, onDone }: { supplierId: string; onDone: (m: 
               <div key={i} className="flex items-center gap-2 text-xs">
                 <span className="tabular-nums text-ink-secondary flex-1 truncate">{h || `col ${i + 1}`}</span>
                 <span className="text-ink-tertiary">→</span>
-                <TeklySelect value={map[i] || ""} onChange={(e) => setMap({ ...map, [i]: e.target.value as Field })} className="glass-input rounded-lg px-2 py-1 text-xs">
+                <TeklySelect value={map[i] || ""} onChange={(e) => setMap({ ...map, [i]: e.target.value as Field })} className="glass-input h-9 rounded-xl px-2 text-xs">
                   {opts.map((o) => <option key={o} value={o}>{o === "" ? "— ignore —" : o}</option>)}
                 </TeklySelect>
               </div>
@@ -197,8 +197,8 @@ function PriceListTab({ supplierId, onDone }: { supplierId: string; onDone: (m: 
             <label className="flex items-center gap-1 cursor-pointer ml-auto"><input type="checkbox" checked={createMissing} onChange={(e) => setCreateMissing(e.target.checked)} />Create missing products</label>
           </div>
           <div className="flex gap-2">
-            <button onClick={() => run(true)} disabled={busy} className="px-3 py-2 rounded-lg bg-slate-100 text-ink-primary text-xs font-semibold hover:bg-slate-200 disabled:opacity-50">{busy ? "…" : "Preview"}</button>
-            <button onClick={() => run(false)} disabled={busy || !res} className="px-3 py-2 rounded-lg bg-primary text-white text-xs font-semibold hover:bg-primary-container disabled:opacity-50">Apply import</button>
+            <button onClick={() => run(true)} disabled={busy} className="hit44 px-3 min-h-9 py-1 rounded-xl bg-slate-100 text-ink-primary text-xs font-semibold hover:bg-slate-200 disabled:opacity-50">{busy ? "…" : "Preview"}</button>
+            <button onClick={() => run(false)} disabled={busy || !res} className="hit44 px-3 min-h-9 py-1 rounded-xl bg-primary text-white text-xs font-semibold hover:bg-primary-container disabled:opacity-50">Apply import</button>
           </div>
           {res && (
             <div className="rounded-xl bg-slate-50/70 border border-slate-200/80 p-3 text-xs space-y-1">

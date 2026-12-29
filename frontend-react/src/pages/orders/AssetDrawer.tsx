@@ -94,7 +94,7 @@ export default function AssetDrawer({ woNum, assetId, onClose, onSaved }: { woNu
   const E = ({ l, k, mono, scan, req }: { l: string; k: keyof Asset; mono?: boolean; scan?: boolean; req?: string }) => (
     <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">{l}{req && reqStar(layout, req)}</label>
       <div className="flex items-center gap-1.5">
-        <input value={(a[k] as string) || ""} onChange={(e) => set(k, e.target.value)} className={`glass-input rounded-xl px-3 py-2.5 text-sm font-semibold text-ink-primary w-full ${mono ? "tabular-nums" : ""}`} />
+        <input value={(a[k] as string) || ""} onChange={(e) => set(k, e.target.value)} className={`glass-input h-9 rounded-xl px-3 text-sm font-semibold text-ink-primary w-full ${mono ? "tabular-nums" : ""}`} />
         {scan && <ScanButton title={`Scan ${l}`} onScan={(code) => set(k, code)} />}
       </div></div>
   );
@@ -130,8 +130,8 @@ export default function AssetDrawer({ woNum, assetId, onClose, onSaved }: { woNu
               <div className="text-xs font-medium text-ink-secondary">Ownership</div>
               <div className="flex items-center gap-2">
                 <div className="flex bg-slate-100 rounded-lg p-0.5 border border-slate-200/60">
-                  <button onClick={() => set("owner_type", "company")} className={`px-3 py-1.5 rounded-md text-xs ${!isClient ? "font-semibold bg-white text-primary shadow-xs" : "font-semibold text-ink-secondary"}`}>Company</button>
-                  <button onClick={() => set("owner_type", "client")} className={`px-3 py-1.5 rounded-md text-xs ${isClient ? "font-semibold bg-white text-primary shadow-xs" : "font-semibold text-ink-secondary"}`}>Customer</button>
+                  <button onClick={() => set("owner_type", "company")} className={`hit44 px-3 py-1.5 rounded-md text-xs ${!isClient ? "font-semibold bg-white text-primary shadow-xs" : "font-semibold text-ink-secondary"}`}>Company</button>
+                  <button onClick={() => set("owner_type", "client")} className={`hit44 px-3 py-1.5 rounded-md text-xs ${isClient ? "font-semibold bg-white text-primary shadow-xs" : "font-semibold text-ink-secondary"}`}>Customer</button>
                 </div>
                 <span className="text-xs text-ink-tertiary">{isClient ? "Belongs to a customer" : "Owned by the workshop"}</span>
               </div>
@@ -145,7 +145,7 @@ export default function AssetDrawer({ woNum, assetId, onClose, onSaved }: { woNu
                     </div>
                   ) : (
                     <div className="relative">
-                      <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); setPicking(false); } }} autoComplete="off" aria-label="Search customers" placeholder="Search customer by name or phone…" className="glass-input rounded-xl px-3 py-2.5 text-sm font-semibold text-ink-primary w-full" />
+                      <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); setPicking(false); } }} autoComplete="off" aria-label="Search customers" placeholder="Search customer by name or phone…" className="glass-input h-9 rounded-xl px-3 text-sm font-semibold text-ink-primary w-full" />
                       {(results.length > 0 || q.trim()) && (
                         <div className="absolute z-10 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-clay-drawer p-1.5 max-h-72 overflow-y-auto">
                           {!q.trim() && <div className="px-2.5 pt-1 pb-0.5 text-xs text-ink-tertiary">Recent customers</div>}
@@ -176,9 +176,9 @@ export default function AssetDrawer({ woNum, assetId, onClose, onSaved }: { woNu
                 asset_type: { half: true, el: E({ l: "Type", k: "asset_type" }) },
                 condition: { half: true, el: E({ l: "Condition", k: "condition", req: "condition" }) },
                 brand: { half: true, el: <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Brand{reqStar(layout, "brand")}</label>
-                  <NameSuggestInput field="brand" group={(a.asset_type as string) || undefined} template={(a.template_key as string) || undefined} value={(a.brand as string) || ""} onChange={(v) => set("brand", v)} className="glass-input rounded-xl px-3 py-2.5 text-sm font-semibold text-ink-primary w-full" /></div> },
+                  <NameSuggestInput field="brand" group={(a.asset_type as string) || undefined} template={(a.template_key as string) || undefined} value={(a.brand as string) || ""} onChange={(v) => set("brand", v)} className="glass-input h-9 rounded-xl px-3 text-sm font-semibold text-ink-primary w-full" /></div> },
                 model: { half: true, el: <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Model{reqStar(layout, "model")}</label>
-                  <NameSuggestInput field="model" brand={(a.brand as string) || ""} group={(a.asset_type as string) || undefined} template={(a.template_key as string) || undefined} value={(a.model as string) || ""} onChange={(v) => set("model", v)} className="glass-input rounded-xl px-3 py-2.5 text-sm font-semibold text-ink-primary w-full" /></div> },
+                  <NameSuggestInput field="model" brand={(a.brand as string) || ""} group={(a.asset_type as string) || undefined} template={(a.template_key as string) || undefined} value={(a.model as string) || ""} onChange={(v) => set("model", v)} className="glass-input h-9 rounded-xl px-3 text-sm font-semibold text-ink-primary w-full" /></div> },
                 identifiers: { el: <div className="grid grid-cols-2 gap-3">{identifierFields(term.identifier?.allowed, term.identifier?.primary).map((f) =>
                   <div key={f.kind}>{E({ l: f.label, k: f.kind as keyof Asset, mono: true, scan: true, req: "identifiers" })}</div>)}</div> },
                 color: { half: true, el: E({ l: "Color", k: "color", req: "color" }) },

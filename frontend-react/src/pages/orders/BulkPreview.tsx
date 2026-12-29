@@ -123,13 +123,13 @@ export default function BulkPreview({ ids, req, onClose, onDone, labelOf = (id) 
 
             {isArchive && (
               <label className="block space-y-1"><span className="text-xs font-semibold text-ink-secondary">Reason (optional)</span>
-                <input value={reason} onChange={(e) => setReason(e.target.value)} className="glass-input w-full rounded-xl px-3 py-2 text-sm" placeholder="Why are they being archived?" />
+                <input value={reason} onChange={(e) => setReason(e.target.value)} className="glass-input h-9 w-full rounded-xl px-3 text-sm" placeholder="Why are they being archived?" />
               </label>
             )}
 
             {p.needs_confirm_count && (
               <label className="block space-y-1"><span className="text-xs font-semibold text-ink-secondary">Type {ids.length} to confirm</span>
-                <input value={typed} onChange={(e) => setTyped(e.target.value)} inputMode="numeric" autoFocus className="glass-input w-full rounded-xl px-3 py-2 text-sm tabular-nums" aria-label={`Type ${ids.length} to confirm`} />
+                <input value={typed} onChange={(e) => setTyped(e.target.value)} inputMode="numeric" autoFocus className="glass-input h-9 w-full rounded-xl px-3 text-sm tabular-nums" aria-label={`Type ${ids.length} to confirm`} />
               </label>
             )}
 
