@@ -214,6 +214,10 @@ PATCH /api/tasks/{task_id}/checklist/{item_id} [staff]  # inline tasks_core.chec
 DELETE /api/tasks/{task_id}/checklist/{item_id} [staff]  # inline tasks_core.check_may_change, as above
 PATCH /api/tasks/{task_id}/feed/{item_id} [staff]  # inline check_may_change; body edit is author-only, customer-visible flip needs can_make_task_comment_customer_visible
 DELETE /api/tasks/{task_id}/feed/{item_id} [staff]  # inline check_may_change; own comment, or someone else's with can_delete_others_comments
+POST /api/tasks/{task_id}/apply-template [staff]  # inline check_may_change; the template must be the caller's own (owner_employee_id)
+POST /api/task-templates [staff]  # self-service: the caller's own personal templates
+PATCH /api/task-templates/{template_id} [staff]  # self-service: scoped to owner_employee_id == caller (404 otherwise)
+DELETE /api/task-templates/{template_id} [staff]  # self-service: scoped to owner_employee_id == caller (404 otherwise)
 # tech
 POST /api/tech/notifications/dismiss-all [staff]  # self-service: the caller's own notifications
 POST /api/tech/notifications/read-all [staff]  # self-service: the caller's own notifications

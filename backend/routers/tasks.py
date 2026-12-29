@@ -546,6 +546,29 @@ async def add_comment(
     return _ser_feed(i)
 
 
+class ApplyTemplateIn(BaseModel):
+    template_id: str
+
+
+@router.post("/{task_id}/apply-template")
+async def apply_template(
+    task_id: str, data: ApplyTemplateIn,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    """Replace this task's title and description with a personal template's (the caller's own)."""
+    from backend.models import TaskTemplate
+    t = await _load(db, current, task_id)
+    await core.check_may_change(db, current, t)
+    tpl = (await db.execute(select(TaskTemplate).where(
+        TaskTemplate.id == data.template_id, TaskTemplate.org_id == current.org_id,
+        TaskTemplate.owner_employee_id == current.id))).scalar_one_or_none()
+    if tpl is None:
+        raise HTTPException(404, "Template not found")
+    t = await core.apply_template(db, current, t, tpl)
+    return await core.shown(db, current, t)
+
+
 class FeedItemPatch(BaseModel):
     body: Optional[str] = None
     visibility: Optional[str] = None

@@ -664,6 +664,23 @@ async def restore(db: AsyncSession, current: Employee, t: Task) -> Task:
     return t
 
 
+async def apply_template(db: AsyncSession, current: Employee, t: Task, tpl) -> Task:
+    """Apply a personal template to a task: the title and description are REPLACED by the
+    template's (the rich doc wins; the plain shadow is regenerated). The caller has already
+    confirmed the template is the caller's own and that they may change this task."""
+    t.title = tpl.title
+    doc = tpl.description_doc
+    t.description_doc = doc
+    t.description = doc_to_text(doc) if doc is not None else None
+    await feed(db, current, t, "Template applied")
+    from backend.services import audit
+    await audit.record(db, org_id=t.org_id, actor_id=current.id, action="task.template.applied",
+                       entity_type="task", entity_id=t.id, diff={"template": tpl.id})
+    await db.commit()
+    await db.refresh(t)
+    return t
+
+
 async def comment(db: AsyncSession, current: Employee, t: Task, body: str,
                   visibility: str = "private") -> None:
     if visibility not in ("private", "client"):
