@@ -24,6 +24,7 @@ let failNext = 0;
 beforeEach(() => {
   creates = []; failNext = 0;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === "/api/assets/generate-serial") return { ok: true, status: 200, headers: new Headers(), json: async () => ({ serial: "DEV-000001" }), text: async () => "" } as Response;
     if (init?.method === "POST" && url === "/api/orders") {
       creates.push(keyOf(init));
       if (failNext > 0) { failNext--; throw new TypeError("Failed to fetch"); }
@@ -41,6 +42,7 @@ describe("CreateOrderDrawer job create", () => {
     render(<MemoryRouter><CreateOrderDrawer prefillClient={{ id: "c1", name: "Ana" }} onClose={() => {}} onCreated={onCreated} /></MemoryRouter>);
     failNext = 1;
     await u.click(screen.getByRole("button", { name: "Generate" }));   // an item always has a number
+    await screen.findByDisplayValue("DEV-000001");
     await u.click(await screen.findByRole("button", { name: /Next: services and products/ }));
     await u.click(await screen.findByRole("button", { name: "Save and create another" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(NO_CONNECTION);
@@ -55,6 +57,7 @@ describe("CreateOrderDrawer job create", () => {
 
     // "Create another" starts a new job: a new key.
     await u.click(await screen.findByRole("button", { name: "Generate" }));
+    await screen.findByDisplayValue("DEV-000001");
     await u.click(await screen.findByRole("button", { name: /Next: services and products/ }));
     await u.click(await screen.findByRole("button", { name: "Save and create another" }));
     await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(2));
