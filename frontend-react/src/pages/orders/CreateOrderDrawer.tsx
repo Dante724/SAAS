@@ -80,7 +80,8 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   // An item the shop already has, picked in the number box: the job goes on it, with its history.
   const [item, setItem] = useState<ItemMatch | null>(null);
   const deviceId = item?.id || null;
-  const [generate, setGenerate] = useState(false);   // no number of its own: the server gives it one
+  const [taken, setTaken] = useState("");   // the number Tekly gave an item without one (Generate)
+  const given = serial.trim() ? "" : taken;    // a serial typed under More details is the item's own
   const [newOwner, setNewOwner] = useState(false);
   const [itemsClient, setItemsClient] = useState(false);   // the customer was filled in by the item
   // Field order / visibility / required for this work-order type (Settings → Forms → Customize).
@@ -94,7 +95,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   }
   function clearItem() {
     if (itemsClient) { setClient(null); setItemsClient(false); }
-    setItem(null); setNewOwner(false); setGenerate(false); setBrand(""); setModel("");
+    setItem(null); setNewOwner(false); setTaken(""); setBrand(""); setModel("");
     setSerial(""); setImei(""); setVin(""); setHin(""); setColor(""); setCondition(""); setAssetCustom({});
   }
   const [assetCustom, setAssetCustom] = useState<Record<string, any>>({});
@@ -203,8 +204,8 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
         duration_min: duration || 60,
         device_id: deviceId,
         ...(item && newOwner && client ? { asset_new_owner: true } : {}),
-        ...(!item && generate ? { asset_generate: true } : {}),
-        asset_brand: brand || null, asset_model: model || null, asset_serial: serial || null,
+        ...(!item && given ? { asset_generate: true } : {}),
+        asset_brand: brand || null, asset_model: model || null, asset_serial: serial || given || null,
         asset_imei: imei || null, asset_vin: vin || null, asset_hin: hin || null,
         asset_color: color || null, asset_condition: condition || null,
         asset_custom_data: assetCustom,
@@ -260,12 +261,12 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
     const filled: Record<string, boolean> = {
       client: !!client, complaint: !!complaint.trim(), manager: !!managerId, assignee: !!assigneeId,
       scheduled_for: !!scheduled, priority: true,
-      asset: !!(deviceId || generate || brand || model || serial || imei || vin || hin),
+      asset: !!(deviceId || given || brand || model || serial || imei || vin || hin),
     };
     // An item on the form always has a number: its own, or one Tekly gives. Shops that don't
     // track items hide this part of the form (Customize form).
     const showsItem = !layout || layout.some((i) => i.kind === "system" && i.key === "asset" && i.visible);
-    if (showsItem && !(deviceId || generate || [serial, imei, vin, hin].some((v) => v.trim()))) {
+    if (showsItem && !(deviceId || given || [serial, imei, vin, hin].some((v) => v.trim()))) {
       return `Enter the ${primaryId.label === "VIN" || primaryId.label === "HIN" || primaryId.label === "IMEI" ? primaryId.label : primaryId.label.toLowerCase()}, or tap Generate if it has none`;
     }
     const empty = (v: any) => v === undefined || v === null || (Array.isArray(v) ? !v.length : String(v).trim() === "");
@@ -371,7 +372,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
                   <div className="sm:col-span-8 space-y-3">
                     <ItemNumberBox label={primaryId.label} kind={primaryId.kind} placeholder={primaryId.placeholder}
                       value={idState[primaryId.kind][0]} onChange={idState[primaryId.kind][1]} client={client}
-                      picked={item} onPick={pickExisting} onClear={clearItem} generate={generate} onGenerate={setGenerate}
+                      picked={item} onPick={pickExisting} onClear={clearItem} given={given} onGiven={setTaken} type={group}
                       newOwner={newOwner} onNewOwner={setNewOwner} />
                     {!item && (<>
                     <div className="grid grid-cols-2 gap-3">

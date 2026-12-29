@@ -21,16 +21,18 @@ const item = (id: string, brand: string, vin: string, owner: { id: string; name:
   id, brand, model: "GTX", vin, client: owner, owner_type: "client", same_client: owner.id === me, exact, jobs: 1,
   recent_jobs: [{ id: "o9", order_number: "WO-9", status: "done", created_at: "2026-01-02T00:00:00" }] });
 const ANA = { id: "c1", name: "Ana" }, BOB = { id: "c2", name: "Bob" };
-let bodies: any[] = [];
+let bodies: any[] = [], given = 0, lookups: string[] = [], down = false;
 
 beforeEach(() => {
-  bodies = []; perms.manage = true; sticker.auto.mockClear();
+  bodies = []; given = 0; lookups = []; down = false; perms.manage = true; sticker.auto.mockClear();
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === "POST" && url === "/api/orders") {
       const b = JSON.parse(String(init.body)); bodies.push(b);
       return reply({ id: "o1", order_number: "WO-1", device: { id: "d9", is_generated_serial: !!b.asset_generate } });
     }
+    if (url === "/api/assets/generate-serial") return down ? ({ ok: false, status: 500, headers: new Headers(), json: async () => ({}), text: async () => "" }) as Response : reply({ serial: `DEV-00000${++given}` });
     if (url.startsWith("/api/assets/lookup")) {
+      lookups.push(url);
       const p = new URL(url, "http://x").searchParams, me = p.get("client_id"), q = p.get("q");
       if (q === "VIN2") return reply({ items: [item("d2", "Honda", "VIN2", BOB, me, true)], more: false });
       return reply({ items: q ? [] : me === "c1" ? [item("d1", "Yamaha", "VIN1", ANA, me)] : [], more: false });
@@ -95,9 +97,40 @@ describe("CreateOrderDrawer item number box", () => {
     await u.click(screen.getByRole("button", { name: /Next: services and products/ }));
     expect(screen.getByRole("alert")).toHaveTextContent(/tap Generate/);
     await u.click(screen.getByRole("button", { name: "Generate" }));
+    await waitFor(() => expect(box()).toHaveValue("DEV-000001"));
     await save(u);
-    expect(bodies[0]).toMatchObject({ asset_generate: true, device_id: null });
+    expect(bodies[0]).toMatchObject({ asset_generate: true, asset_serial: "DEV-000001", device_id: null });
     expect(sticker.auto).toHaveBeenCalledWith("d9");
+  });
+
+  it("Generate shows the number at once, and another tap gives a different one", async () => {
+    const u = userEvent.setup(); open(null);
+    await u.click(screen.getByRole("button", { name: "Generate" }));
+    await waitFor(() => expect(box()).toHaveValue("DEV-000001"));
+    await u.click(screen.getByRole("button", { name: "Generate" }));
+    await waitFor(() => expect(box()).toHaveValue("DEV-000002"));
+    expect(lookups.filter((l) => l.includes("DEV"))).toEqual([]);     // it's new: nothing to look for
+    await save(u);
+    expect(bodies[0]).toMatchObject({ asset_generate: true, asset_serial: "DEV-000002" });
+  });
+
+  it("typing over a generated number makes it the item's own", async () => {
+    const u = userEvent.setup(); open(null);
+    await u.click(screen.getByRole("button", { name: "Generate" }));
+    await waitFor(() => expect(box()).toHaveValue("DEV-000001"));
+    await u.clear(box()); await u.type(box(), "SN77"); await u.tab();
+    expect(await screen.findByText(/New item\. Number:/)).toBeInTheDocument();
+    await save(u);
+    expect(bodies[0]).toMatchObject({ asset_serial: "SN77" });
+    expect(bodies[0].asset_generate).toBeUndefined();
+  });
+
+  it("says so when no number could be fetched, and keeps what was typed", async () => {
+    down = true;
+    const u = userEvent.setup(); open(null);
+    await u.type(box(), "SN77"); await u.click(screen.getByRole("button", { name: "Generate" }));
+    expect(await screen.findByText(/Couldn't get a number/)).toBeInTheDocument();
+    expect(box()).toHaveValue("SN77");
   });
 
   it("leaving the box before the answer arrives still uses the item on file, and only for that exact text", async () => {

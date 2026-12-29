@@ -3,7 +3,8 @@
 
 - identifiers are tidied, and words like "N/A" are not kept as numbers;
 - an item with no number of its own gets one from the shop's pattern (Settings › Inventory).
-  It is never given to another item, even after the real number is entered;
+  It is never given to another item, even after the real number is entered. Staff can take one
+  before they save (Generate): each click uses one up, so nobody else is shown the same number;
 - a number is either in the register, on one item, or free. Taking one is always a new row, so
   the unique index settles two saves at the same moment, and a taken one is refused with a 409
   that names the item, so staff open that one instead of adding it twice;
@@ -56,7 +57,7 @@ def _changes(d) -> list:
     return out
 
 
-def _generate(session, d, pending: dict) -> str:
+def _generate(session, org_id: str, asset_type: str | None, pending: dict) -> str:
     from backend.models import AssetNumber, Device, NumberSequence, Organisation
     from backend.services import numbering
     if session.get_bind().dialect.name == "postgresql":
@@ -64,13 +65,13 @@ def _generate(session, d, pending: dict) -> str:
     else:
         from sqlalchemy.dialects.sqlite import insert
     tpl = session.execute(select(Organisation.inv_asset_serial_template).where(
-        Organisation.id == d.org_id)).scalar_one_or_none()
+        Organisation.id == org_id)).scalar_one_or_none()
     tpl = (tpl or "").strip() or numbering.CODE_DEFAULTS["asset_serial"]
-    tokens = {"T": numbering.code_word(d.asset_type, "AST")}
-    mine = (NumberSequence.org_id == d.org_id, NumberSequence.doc_type == "asset_serial",
+    tokens = {"T": numbering.code_word(asset_type, "AST")}
+    mine = (NumberSequence.org_id == org_id, NumberSequence.doc_type == "asset_serial",
             NumberSequence.scope_key == "org")
     session.execute(insert(NumberSequence).values(
-        org_id=d.org_id, doc_type="asset_serial", scope_key="org",
+        org_id=org_id, doc_type="asset_serial", scope_key="org",
         template=numbering.CODE_DEFAULTS["asset_serial"], next_value=1).on_conflict_do_nothing())
     for _ in range(500):
         session.execute(update(NumberSequence).where(*mine).values(next_value=NumberSequence.next_value + 1)
@@ -79,8 +80,8 @@ def _generate(session, d, pending: dict) -> str:
         value = ids.normalize("serial", numbering.render(tpl, n, tokens=tokens))
         key = ids.number_key(value)
         if key and key not in pending and not session.execute(select(AssetNumber.id).where(
-                AssetNumber.org_id == d.org_id, AssetNumber.key == key)).first() and not session.execute(
-                select(Device.id).where(Device.org_id == d.org_id, Device.serial == value).limit(1)).first():
+                AssetNumber.org_id == org_id, AssetNumber.key == key)).first() and not session.execute(
+                select(Device.id).where(Device.org_id == org_id, Device.serial == value).limit(1)).first():
             return value            # an archived item's sticker is never printed for another item
     raise HTTPException(409, "Couldn't find a free number. Check the pattern in Settings › Inventory.")
 
@@ -92,6 +93,11 @@ def taken_error(kind: str, value: str, holder) -> HTTPException:
         "message": f"{LABELS[kind]} {value} is already on file{f' ({name})' if name else ''}. "
                    "Use that item instead of adding it again.",
         "asset_id": holder.id if holder is not None else None, "number": value})
+
+
+def given_taken_error(value: str) -> HTTPException:
+    return HTTPException(409, {"code": "given_number_taken", "number": value,
+                               "message": f"{value} is on another item now. Tap Generate for a new number."})
 
 
 def _shows(key: str):
@@ -145,10 +151,11 @@ def _settle(session, d, pending: dict) -> None:
         return
     touched = None if is_new else {ids.number_key(now) for _, _, now in _changes(d)}
     wanted = _numbers(d)
+    given = ids.number_key(getattr(d, "given_number", None))
     if not wanted:
         # No number of its own: its earlier shop number if it had one, else a new one.
         row = next((r for r in known.values() if r.generated), None)
-        d.serial = row.value if row else _generate(session, d, pending)
+        d.serial = row.value if row else _generate(session, d.org_id, d.asset_type, pending)
         wanted = _numbers(d)
         if row is None:
             key = ids.number_key(d.serial)
@@ -172,9 +179,12 @@ def _settle(session, d, pending: dict) -> None:
         if row is not None:
             if touched is not None and key not in touched:
                 continue        # a duplicate from before this rule: other edits to it still save
+            if key == given:
+                raise given_taken_error(value)
             raise taken_error(kind, value, row.device or session.get(Device, row.device_id))
-        pending[key] = AssetNumber(org_id=d.org_id, device=d, kind=kind, key=key, value=value,
-                                   current=True, generated=False)
+        known[key] = pending[key] = AssetNumber(org_id=d.org_id, device=d, kind=kind, key=key, value=value,
+                                   current=True,
+                                   generated=kind == "serial" and key == given)
         session.add(pending[key])
     row = known.get(ids.number_key(d.serial))
     d.is_generated_serial = bool(row is not None and row.generated)
@@ -205,6 +215,12 @@ def _one_number_one_item(session, flush_context, instances) -> None:
                 from_zone=(old or "")[:60] or None, to_zone=(now or "")[:60] or None,
                 note=f"{LABELS[kind]} {'changed' if old and now else 'added' if now else 'removed'}",
                 created_by_id=session.info.get("actor_id")))
+
+
+async def give_number(db, org_id: str, asset_type: str | None) -> str:
+    """Take the shop's next number before the item is saved. It is used up: no one else gets it.
+    Put it on the item as ``serial`` and ``given_number`` so the register knows the shop gave it."""
+    return await db.run_sync(lambda session: _generate(session, org_id, asset_type, {}))
 
 
 async def ensure_number(db, d) -> None:

@@ -96,7 +96,7 @@ class AssetIn(BaseModel):
     asset_group_id: Optional[str] = None
     image_data: Optional[str] = None     # 144da: asset photo (data URL) at create time
     custom_data: Optional[dict] = None   # 144da: system extras (number_plate, year, engine…) + custom fields
-    generate_number: bool = False        # no number of its own: the shop gives it one
+    generate_number: bool = False        # no number of its own: the shop gives it one (`serial`, when already taken with Generate)
 
 
 async def _hide_cost(db, current, *rows) -> None:
@@ -180,6 +180,25 @@ async def generate_serial(
 ):
     """The serial a new asset would get (from the shop's pattern). Nothing is used up."""
     return {"serial": await _next_serial(db, current.org_id, asset_type)}
+
+
+class GenerateIn(BaseModel):
+    asset_type: Optional[str] = Field(None, max_length=100)
+
+
+@router.post("/generate-serial")
+async def take_serial(
+    data: GenerateIn,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    """The Generate button: a number to show straight away. Each call uses one up, so two people never
+    see the same number; one that isn't saved on an item is skipped."""
+    if not await has_perm(db, current, "can_manage_inventory"):
+        await _may_look_up(db, current)
+    serial = await _numbers.give_number(db, current.org_id, data.asset_type or "Device")
+    await db.commit()
+    return {"serial": serial}
 
 
 @router.get("")
@@ -284,6 +303,8 @@ async def create_asset(
         asset_status=data.asset_status or ("in_use" if data.owner_type == "client" else "in_stock"),
         purchase_price=data.purchase_price or 0.0, sale_price=data.sale_price or 0.0,
     )
+    if data.generate_number:
+        d.given_number = data.serial
     absorb_custom_passcode(d)
     _ids.tidy_device(d)
     d.brand, d.model = await _cat.canonical(db, current.org_id, template_key, d.brand, d.model)

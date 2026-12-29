@@ -389,6 +389,7 @@ async def test_looking_items_up_needs_a_reason_to(client, tenant, db):
     jane = await _person(client, tenant, "Jane")
     a = await _item(client, tenant, jane, serial="SN77")
     tim = await _limited(client, tenant, db, permissions={"can_view_asset_info": False, "can_create_tickets": False})
+    assert (await client.post("/api/assets/generate-serial", json={}, headers=tim)).status_code == 403
     assert (await client.get("/api/assets/lookup", headers=tim)).status_code == 403
     assert (await client.get(f"/api/assets/{a['id']}/sticker", headers=tim)).status_code == 403
 
@@ -522,3 +523,64 @@ async def test_an_item_that_became_a_product_cannot_go_on_a_job(client, tenant, 
     await db.commit()
     r = await _job(client, tenant, cid, device_id=a["id"])
     assert r.status_code == 409 and "product" in r.json()["detail"], r.text
+
+
+# ── Generate shows the number before the item is saved ─────────────────────────────────────────
+async def _take(client, h, asset_type="Camera"):
+    r = await client.post("/api/assets/generate-serial", json={"asset_type": asset_type}, headers=h)
+    assert r.status_code == 200, r.text
+    return r.json()["serial"]
+
+
+@pytest.mark.asyncio
+async def test_generate_gives_a_different_number_every_time(client, tenant, second_tenant):
+    first = await _take(client, tenant)
+    assert first.startswith("CAM-")
+    rs = await asyncio.gather(*[client.post("/api/assets/generate-serial", json={"asset_type": "Camera"}, headers=tenant)
+                                for _ in range(6)])
+    assert all(r.status_code == 200 for r in rs), [r.text for r in rs]
+    assert len({first, *(r.json()["serial"] for r in rs)}) == 7
+    # an item saved without tapping Generate doesn't get one that is on somebody's screen
+    cid = await _person(client, tenant, "Later")
+    saved = (await _job(client, tenant, cid, asset_generate=True)).json()["device"]["serial"]
+    assert saved.split("-")[-1] == "000008"
+    assert await _take(client, second_tenant) == first        # each shop counts on its own
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("way", ["job", "asset"])
+async def test_the_number_shown_is_the_number_saved(client, tenant, way):
+    cid = await _person(client, tenant, "Shown")
+    await _take(client, tenant)
+    n = await _take(client, tenant)                          # tapped twice: the second one is on screen
+    if way == "job":
+        got = (await _job(client, tenant, cid, asset_generate=True, asset_serial=n)).json()["device"]
+    else:
+        got = await _item(client, tenant, cid, generate_number=True, serial=n)
+    assert got["serial"] == n and got["is_generated_serial"] is True
+    # it stays with the item for good, like any number the shop gave
+    await client.put(f"/api/assets/{got['id']}", json={"serial": "REAL-7"}, headers=tenant)
+    hit = (await client.get("/api/assets/lookup", params={"q": n}, headers=tenant)).json()["items"]
+    assert [i["id"] for i in hit] == [got["id"]]
+
+
+@pytest.mark.asyncio
+async def test_a_generated_number_someone_used_first_is_refused_not_shared(client, tenant, db):
+    ann, bob = await _person(client, tenant, "Ann"), await _person(client, tenant, "Bob")
+    n = await _take(client, tenant)
+    first = await _item(client, tenant, ann, serial=n)       # typed by hand, by somebody else
+    for who in (ann, bob):
+        r = await _job(client, tenant, who, asset_generate=True, asset_serial=n.lower())
+        assert r.status_code == 409 and "Generate" in r.json()["detail"]["message"], r.text
+    r = await client.post("/api/assets", json={"client_id": bob, "brand": "X", "generate_number": True, "serial": n}, headers=tenant)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "given_number_taken", r.text
+    assert (await db.execute(select(func.count(Order.id)))).scalar() == 0
+    assert (await _get(client, tenant, first["id"]))["is_generated_serial"] is False
+
+
+@pytest.mark.asyncio
+async def test_a_typed_serial_is_never_marked_as_given(client, tenant):
+    cid = await _person(client, tenant, "Typed")
+    a = await _item(client, tenant, cid, serial="SN-55")
+    b = await _item(client, tenant, cid, vin=VIN, generate_number=True)
+    assert a["is_generated_serial"] is False and b["is_generated_serial"] is False

@@ -23,6 +23,7 @@ import { loadFailed } from "../../lib/notice";
 import { MembershipsCard } from "../memberships/shared";
 import { MembershipDrawer } from "../memberships/MembershipsView";
 import { Badge } from "../../components/Card";
+import { takeItemNumber } from "../../components/ItemNumberBox";
 import { autoPrintSticker, printItemSticker, type StickerNumber } from "../../lib/itemSticker";
 
 const TABS = ["General", "Work orders", "History"];
@@ -71,17 +72,28 @@ export default function AssetDrawer({ woNum, assetId, onClose, onSaved }: { woNu
   // The shop's own kinds of number, plus any other this item has, so none is hidden.
   const usual = identifierFields(term.identifier?.allowed, term.identifier?.primary);
   const shownIds = [...usual, ...identifierFields(["vin", "hin", "imei", "serial"]).filter((f) => (saved.includes(f.kind as StickerNumber) || has(a[f.kind as StickerNumber])) && !usual.some((u) => u.kind === f.kind))];
-  const [generate, setGenerate] = useState(false);     // a new item without a number of its own
+  // Generate: the number Tekly gave this new item. Typing over it makes it the item's own serial.
+  const [given, setGiven] = useState(""); const [taking, setTaking] = useState(false);
+  const isGiven = !!given && a.serial === given;
+  async function generate() {
+    if (taking) return;
+    setTaking(true);
+    try {
+      const n = await takeItemNumber(a.asset_type);
+      setA((s) => (!has(s.serial) || s.serial === given ? { ...s, serial: n } : s)); setGiven(n);
+    } catch { setToast("Couldn't get a number. Tap Generate to try again."); }
+    setTaking(false);
+  }
   useEffect(() => { if (a.id) setSaved((cur) => (cur.length ? cur : numbers)); }, [a.id]);   // eslint-disable-line react-hooks/exhaustive-deps
   async function sticker(k: StickerNumber) {
     try { await printItemSticker(assetId!, k); } catch (e: any) { setToast(e.message || "Couldn't print. Try again."); }
   }
   async function save() {
     const m = missingRequired(layout, { condition: has(a.condition), brand: has(a.brand), model: has(a.model), color: has(a.color),
-      identifiers: generate || [a.serial, a.imei, a.vin, a.hin].some(has) }, a.custom_data);
+      identifiers: [a.serial, a.imei, a.vin, a.hin].some(has) }, a.custom_data);
     if (m) { setToast(m); return; }
     const asksNumber = !layout || layout.some((i) => i.key === "identifiers" && i.visible);
-    if (creating && asksNumber && !generate && !numbers.length) { setToast("Enter a number, or tick “It has no number”."); return; }
+    if (creating && asksNumber && !numbers.length) { setToast("Enter a number, or tap Generate if it has none."); return; }
     setBusy(true);
     try {
       const body = { owner_type: a.owner_type || "client", client_id: (a.owner_type || "client") === "client" ? a.client_id : null,
@@ -89,7 +101,7 @@ export default function AssetDrawer({ woNum, assetId, onClose, onSaved }: { woNu
         model: a.model, serial: a.serial, imei: a.imei, vin: a.vin, hin: a.hin, color: a.color, condition: a.condition, custom_data: a.custom_data || {} };
       if (creating) {
         if ((body.owner_type === "client") && !body.client_id) { setToast("Choose a customer first, or set the owner to Company."); setBusy(false); return; }
-        const made = await api.post<Asset>(`/assets`, { ...body, generate_number: generate });
+        const made = await api.post<Asset>(`/assets`, { ...body, generate_number: isGiven });
         if (made?.is_generated_serial) void autoPrintSticker(made.id);
       } else {
         await api.put(`/assets/${assetId}`, body);
@@ -196,8 +208,9 @@ export default function AssetDrawer({ woNum, assetId, onClose, onSaved }: { woNu
                   <NameSuggestInput field="model" brand={(a.brand as string) || ""} group={(a.asset_type as string) || undefined} template={(a.template_key as string) || undefined} value={(a.model as string) || ""} onChange={(v) => set("model", v)} className="glass-input h-9 rounded-xl px-3 text-sm font-semibold text-ink-primary w-full" /></div> },
                 identifiers: { el: <div className="grid grid-cols-2 gap-3">{shownIds.map((f) =>
                   <div key={f.kind}>{E({ l: f.label, k: f.kind as keyof Asset, mono: true, scan: true, req: "identifiers" })}</div>)}
-                  {creating && !numbers.length && <label className="col-span-2 flex cursor-pointer items-center gap-2 text-xs font-medium text-ink-secondary">
-                    <input type="checkbox" checked={generate} onChange={(e) => setGenerate(e.target.checked)} className="accent-primary" />It has no number. Give it one when I save.</label>}
+                  {creating && (isGiven || !numbers.length) && <div className="col-span-2 flex flex-wrap items-center gap-2">
+                    <button type="button" onClick={generate} aria-busy={taking} className="h-9 shrink-0 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-ink-primary hover:bg-slate-50">Generate</button>
+                    <span role="status" className="text-xs text-ink-tertiary">{isGiven ? <><span className="sr-only">{given}. </span>Tekly's number for this item. Tap again for a different one.</> : "No number on it? Tekly gives it one."}</span></div>}
                   {!creating && saved.length > 0 && <div className="col-span-2 flex flex-wrap items-center gap-2">
                     {saved.map((k) => <button type="button" key={k} onClick={() => sticker(k)} className="flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-ink-primary hover:bg-slate-50">
                       <M n="qr_code_2" c="text-sm text-ink-tertiary" />Print {k === "serial" ? (a.is_generated_serial ? "number" : "serial") : k.toUpperCase()} sticker</button>)}
