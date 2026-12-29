@@ -78,6 +78,7 @@ export default function MyDay({ meId, emps, isManager, person, onPerson, onOpen,
   const [view, setView] = useState<View>("today");
   const [q, setQ] = useState("");
   const [qDeb, setQDeb] = useState("");
+  const [repeatingView, setRepeatingView] = useState(false);   // the "Repeating" filter: active series only
   const searchBox = useRef<HTMLInputElement>(null);
   const [showPool, setShowPool] = useState(false);
   const [ticking, setTicking] = useState<string[]>([]);
@@ -308,6 +309,10 @@ export default function MyDay({ meId, emps, isManager, person, onPerson, onOpen,
               </optgroup>
             )}
           </TeklySelect>
+          <button onClick={() => setRepeatingView((v) => !v)} aria-pressed={repeatingView}
+            className={`h-9 px-3 rounded-xl text-xs font-semibold flex items-center gap-1.5 border ${repeatingView ? "bg-primary text-white border-primary shadow-clay-sm" : "glass-input text-ink-secondary hover:bg-slate-100"}`}>
+            <M n="repeat" c="text-sm" />Repeating
+          </button>
           <div className="relative flex-1 sm:w-64 sm:flex-none">
             <M n="search" c="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-tertiary text-sm pointer-events-none" />
             <input ref={searchBox} type="search" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape" && q) { e.preventDefault(); clearSearch(); } }}
@@ -317,9 +322,9 @@ export default function MyDay({ meId, emps, isManager, person, onPerson, onOpen,
         </div>
       </div>
 
-      {(searching || missing) ? (
-        <TaskResults q={qDeb} whose={pooled ? "all" : person} meId={meId} tz={tz} onOpen={onOpen} onClear={clearSearch} flash={flash}
-          onChanged={() => { load(true); onChanged?.(); }} onPaged={onListPaged} reloadKey={reloadKey} note={missing ? (pooled ? MISSING_POOL_NOTE : MISSING_NOTE) : undefined} />
+      {(searching || missing || repeatingView) ? (
+        <TaskResults q={qDeb} whose={pooled ? "all" : person} repeating={repeatingView} meId={meId} tz={tz} onOpen={onOpen} onClear={repeatingView && !searching ? () => setRepeatingView(false) : clearSearch} flash={flash}
+          onChanged={() => { load(true); onChanged?.(); }} onPaged={onListPaged} reloadKey={reloadKey} note={repeatingView ? "Repeating tasks — the live occurrence of each series." : missing ? (pooled ? MISSING_POOL_NOTE : MISSING_NOTE) : undefined} />
       ) : (<>
       {tzFailed && !tz && (
         <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card">

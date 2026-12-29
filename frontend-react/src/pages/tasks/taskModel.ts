@@ -5,17 +5,63 @@
 
 import { shopLocale } from "../../lib/shopTime";
 
+/** A repeat rule: how often a completed task spawns its next occurrence. */
+export type Recurrence = { freq: "daily" | "weekly" | "monthly"; interval: number };
+
+/** The "N of M done" counter the server sends for a task with a checklist (absent when none). */
+export type ChecklistCount = { done: number; total: number };
+
 export type Task = {
   id: string; title?: string; description?: string | null; status?: string | null;
+  /** Canonical rich description (ProseMirror JSON). When present it is the source of truth; the
+   *  plain `description` is a search/notification shadow regenerated from it. */
+  description_doc?: ProseMirrorDoc | null;
   priority?: number | string | null;
   assigned_to_id?: string | null; assignee_name?: string | null; assignee_ids?: string[]; assignee_names?: string[];
   created_by_id?: string | null; created_by?: string | null; source?: string | null;
   due_at?: string | null; completed_at?: string | null; overdue?: boolean;
   order_id?: string | null; order_number?: string | null; client_id?: string | null; client_name?: string | null;
+  location_id?: string | null;
   parent_task_id?: string | null; subtasks?: Task[];
+  recurrence?: Recurrence | null; recurrence_series_id?: string | null;
+  require_checklist_done?: boolean | null;
+  checklist?: ChecklistCount | null;
   /** due_at on the shop's wall clock (screen only, see withShopTimes); never sent back. */
   due_wall?: string | null;
 };
+
+/** A ProseMirror document node (TipTap JSON). Kept loose — the server validates against the
+ *  allowlist, and the editor/renderer only touch nodes they know. */
+export type ProseMirrorDoc = { type: string; content?: ProseMirrorDoc[]; text?: string;
+  marks?: { type: string; attrs?: Record<string, unknown> }[]; attrs?: Record<string, unknown> };
+
+/** One checklist item on a task. */
+export type ChecklistItem = {
+  id: string; task_id?: string; text: string; done: boolean;
+  done_by_id?: string | null; done_at?: string | null; sort_order?: number; created_at?: string | null;
+};
+
+/** A personal task template (title + optional rich description). */
+export type TaskTemplate = { id: string; title: string; description_doc?: ProseMirrorDoc | null; created_at?: string | null };
+
+/** A feed row in the task drawer (comment or system line), with the upgrade's edit/delete/visibility state. */
+export type FeedItem = {
+  id: string; kind?: string; body?: string | null;
+  author_id?: string | null; author_name?: string | null; created_at?: string | null;
+  visibility?: "private" | "client"; customer_visible?: boolean;
+  edited?: boolean; edited_at?: string | null; deleted?: boolean; deleted_at?: string | null;
+};
+
+export const RECUR_FREQ_LABEL: Record<Recurrence["freq"], string> = {
+  daily: "day", weekly: "week", monthly: "month",
+};
+
+/** A plain-words summary of a repeat rule, e.g. "Repeats every 2 weeks". */
+export function recurrenceLabel(r?: Recurrence | null): string {
+  if (!r) return "Doesn't repeat";
+  const unit = RECUR_FREQ_LABEL[r.freq] || "week";
+  return r.interval === 1 ? `Repeats every ${unit}` : `Repeats every ${r.interval} ${unit}s`;
+}
 
 export type Status = "todo" | "in_progress" | "done" | "cancelled";
 export const STATUS_LABEL: Record<Status, string> = { todo: "To do", in_progress: "In progress", done: "Done", cancelled: "Cancelled" };

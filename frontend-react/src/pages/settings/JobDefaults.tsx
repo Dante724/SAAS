@@ -1,5 +1,6 @@
 import { laborText } from "../../lib/labor";
 import { Section, useCompanySections, type CompanyProps } from "./companySections";
+import TaskTemplatesCard from "./TaskTemplatesCard";
 
 /* Settings › Job defaults: how every job behaves unless someone changes it on the job. */
 export default function JobDefaults(props: CompanyProps) {
@@ -20,6 +21,11 @@ export default function JobDefaults(props: CompanyProps) {
         <Section title="Waiting for parts" save={saveOf("parts")}>
           {sw("part_arrived_alerts", "Part arrived alerts", "Tells the job's technician. Customers aren't messaged.")}
         </Section>
+        <Section title="Tasks" save={saveOf("tasks")}>
+          {sw("require_checklist_done_default", "Finish the checklist before a task can be done",
+            "New tasks start this way; each task can still turn it on or off.")}
+        </Section>
+        <TaskTemplatesCard />
       </div>
     </div>
   );
