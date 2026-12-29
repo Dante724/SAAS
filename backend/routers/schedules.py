@@ -140,9 +140,8 @@ async def timesheet_compare(
         TimeEntry.started_at >= datetime.combine(df, datetime.min.time()),
         TimeEntry.started_at <= datetime.combine(dt, datetime.max.time())))).scalars().all()
     actual_hours = 0.0
-    for e in entries:
-        if e.ended_at and e.started_at:
-            actual_hours += (e.ended_at - e.started_at).total_seconds() / 3600
+    for e in entries:           # duration_sec, not end - start: jobs run side by side share the time
+        actual_hours += (e.duration_sec or 0) / 3600
     return {
         "employee_id": employee_id, "date_from": df.isoformat(), "date_to": dt.isoformat(),
         "planned_hours": q2(planned_hours), "actual_hours": q2(actual_hours),

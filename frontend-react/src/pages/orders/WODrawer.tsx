@@ -1,3 +1,4 @@
+import { clockChanged, startJob } from "../../lib/jobClock";
 import { askCancelReason, droppedStatus } from "../../lib/cancelReason";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
@@ -372,20 +373,22 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
     try { await patchOrderHeader(order.id, `/orders/${order.id}/schedule`, { scheduled_for: iso || null }); setD((p) => ({ ...p, scheduled_for: iso })); flash("Rescheduled"); onChanged?.(); }
     catch (e: any) { if (!staleReload(e)) flash(e.message || "That didn't save. Try again."); }
   }
-  // Start the job/labour timer on THIS work order (switch stops any running one first),
+  // Start the job/labour timer on THIS work order (any running one follows the shop's setting),
   // so the top-bar clock shows which job you're on and time is attributed here.
   async function startTimer(lineId?: string) {
     try {
-      await api.post(`/timeclock/start?switch=true`, { order_id: order.id, order_line_id: lineId || null, category: "job" });
-      flash(lineId ? "Timer started on this line" : `Timer started on ${woNum}`);
+      const m = await startJob({ order_id: order.id, order_line_id: lineId || null }, woNum);
+      if (!m) return;
+      flash(m);
       loadLabor();
     } catch (e: any) { flash(e.message || "Could not start timer"); }
   }
   const secHM = (s: number) => { const h = Math.floor((s || 0) / 3600), m = Math.floor(((s || 0) % 3600) / 60); return h ? `${h}h ${m}m` : `${m}m`; };
   async function stopEntry(empId: string) {
-    const ent = (labor?.entries || []).find((e: any) => e.employee_id === empId && e.running);
-    if (!ent) return;
-    try { await api.post(`/timeclock/entries/${ent.id}/stop`, {}); flash("Timer stopped"); loadLabor(); }
+    // one person can have two lines of this job running
+    const mine = (labor?.entries || []).filter((e: any) => e.employee_id === empId && e.running);
+    if (!mine.length) return;
+    try { for (const e of mine) await api.post(`/timeclock/entries/${e.id}/stop`, {}); flash("Timer stopped"); clockChanged(); loadLabor(); }
     catch (e: any) { flash(e.message || "Couldn't stop timer"); }
   }
   // 144au — job timer rollup for the header pill + Services-tab per-line clock-in.
@@ -1901,6 +1904,11 @@ function answerText(kind: string, v: any): string {
 }
 // readOnly (a role without Edit work orders): the checklists and their answers as plain text.
 function ChecklistsTab({ orderId, typeId, readOnly = false }: { orderId: string; typeId?: string; readOnly?: boolean }) {
+  const { can } = useMe();
+  // H-44 (owner rule, 22 Dec): hide what the role can't do. Applying and removing a checklist each
+  // match the right the server enforces (can_create_checklist / can_delete_checklist).
+  const mayApply = !readOnly && can("can_create_checklist");
+  const mayRemove = !readOnly && can("can_delete_checklist");
   const [cls, setCls] = useState<any[] | null>(null);
   const [templates, setTemplates] = useState<any[]>([]);
   const [pick, setPick] = useState("");
@@ -1957,7 +1965,7 @@ function ChecklistsTab({ orderId, typeId, readOnly = false }: { orderId: string;
   return (
     <div className="space-y-5">
       {/* Apply a template */}
-      {!readOnly && <Section title="Apply a checklist" icon="fact_check">
+      {mayApply && <Section title="Apply a checklist" icon="fact_check">
         {templates.length ? (
           <div className="flex flex-wrap items-center gap-2">
             <TeklySelect value={pick} onChange={(e) => setPick(e.target.value)} aria-label="Checklist template" className={`${houseInput} flex-1 min-w-[200px]`}>
@@ -1981,7 +1989,7 @@ function ChecklistsTab({ orderId, typeId, readOnly = false }: { orderId: string;
           <div key={c.id} className={`${sectionCard} p-4 space-y-3.5`}>
             <div className="flex items-center justify-between border-b border-slate-100 pb-2">
               <div className="flex items-center gap-2.5 min-w-0"><ProgressRing pct={pct} size={28} label={false} /><div className="min-w-0"><h4 className="text-sm font-semibold text-ink-primary truncate">{c.title || c.name || "Checklist"}</h4><p className="text-xs text-ink-tertiary tabular-nums">{done} of {items.length} done</p></div></div>
-              <div className="flex items-center gap-2"><span className={`text-xs font-semibold tabular-nums ${pct === 100 ? "text-emerald-700" : "text-ink-tertiary"}`}>{pct}%</span>{!readOnly && <button aria-label="Remove" onClick={() => removeCl(c.id)} title="Remove" className="w-7 h-7 rounded-lg grid place-items-center text-ink-tertiary hover:text-rose-600 hover:bg-rose-50"><M n="delete" c="text-sm" /></button>}</div>
+              <div className="flex items-center gap-2"><span className={`text-xs font-semibold tabular-nums ${pct === 100 ? "text-emerald-700" : "text-ink-tertiary"}`}>{pct}%</span>{mayRemove && <button aria-label="Remove" onClick={() => removeCl(c.id)} title="Remove" className="w-7 h-7 rounded-lg grid place-items-center text-ink-tertiary hover:text-rose-600 hover:bg-rose-50"><M n="delete" c="text-sm" /></button>}</div>
             </div>
             <div className="space-y-2 text-xs font-medium text-ink-primary">
               {items.map((i: any) => {

@@ -18,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
 from typing import Optional
-from sqlalchemy import select, func
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from backend.services.html_clean import clean_template_html
@@ -1067,6 +1067,22 @@ async def _resolve(db, org_id, order: Order, current=None, *, itemised: bool = F
     client = order.client
     dev = order.device
     tech = order.assigned_to
+
+    # H-29: printed dates follow the shop's clock, as the sales receipt and the stock-document PDFs
+    # already do. Instants (created/closed/now, stored naive-UTC) are moved to the shop's zone; a
+    # date-only value stored at midnight (a manual due / valid-until) is a calendar day and is left
+    # as entered so it never slips a day across zones. These local formatters shadow the UTC
+    # module-level ones for everything this document renders.
+    from backend.services.dates import shop_tzname as _shop_tz, utc_to_wall as _to_wall
+    _doc_tz = await _shop_tz(db, org_id, getattr(order, "location_id", None))
+
+    def _wall(dt):
+        if not dt:
+            return dt
+        return dt if dt.time() == dt.min.time() else _to_wall(dt, _doc_tz)
+
+    def _fmt_date(dt):   # noqa: F811 — tz-aware shadow of the module-level formatter
+        return _wall(dt).strftime("%d %B %Y") if dt else "—"
     lines = list(order.lines or [])
     # Several items per job: print item by item (job's item order), whole-job lines last.
     from backend.services import multi_asset as _ma
@@ -1176,9 +1192,12 @@ async def _resolve(db, org_id, order: Order, current=None, *, itemised: bool = F
 
     # warranty / paid / balance
     warranty = _fmt_date(order.warranty_until) if order.warranty_until else "No warranty"
-    paid = (await db.execute(select(func.coalesce(func.sum(Invoice.amount_paid), 0))
-        .where(Invoice.order_id == order.id))).scalar() or 0
-    balance = max((order.total or 0) - paid, 0)
+    # H-61: the printed Paid / Balance match what the app shows for the job — deposits and other
+    # payments taken on the job, refunds and issued credit notes, and multi-job invoices — not just
+    # a sum of this order's own invoice payments (which ignored a job deposit → "Paid 0").
+    from backend.services.order_money import balance_due as _order_balance, net_paid as _order_net_paid
+    paid = await _order_net_paid(db, order.id)
+    balance = await _order_balance(db, order)
 
     # real, scannable vector codes from the order's barcode value
     code = order.barcode or order.order_number
@@ -1256,8 +1275,8 @@ async def _resolve(db, org_id, order: Order, current=None, *, itemised: bool = F
             WorkOrderType.id == order.type_id))).scalar_one_or_none()
         _otype = (_wt.name if _wt else "") or ""
 
-    def _fmt_dt(d):
-        return d.strftime("%Y-%m-%d %H:%M") if d else "—"
+    def _fmt_dt(d):   # H-29: datetimes on the shop's clock too
+        return _wall(d).strftime("%Y-%m-%d %H:%M") if d else "—"
 
     sign_here = _Html('<div style="margin-top:24px;">'
                  '<div style="border-bottom:1px solid #333;width:260px;height:28px;"></div>'
@@ -2111,6 +2130,16 @@ async def _resolve_invoice(db, org_id, inv: Invoice, *, itemised: bool = False, 
     simplified / one_line) via the shared invoicing service."""
     from backend.services.invoicing import display_lines as _inv_display
     org = (await db.execute(select(Organisation).where(Organisation.id == org_id))).scalar_one_or_none()
+    # H-29: invoice dates on the shop's clock, same rule as the work-order document and the PDF —
+    # an instant is moved to the shop's zone, a midnight-stored calendar day is left as entered.
+    from backend.services.dates import shop_tzname as _shop_tz, utc_to_wall as _to_wall
+    _doc_tz = await _shop_tz(db, org_id)
+
+    def _fmt_date(dt):   # noqa: F811 — tz-aware shadow of the module-level formatter
+        if not dt:
+            return "—"
+        return (dt if dt.time() == dt.min.time() else _to_wall(dt, _doc_tz)).strftime("%d %B %Y")
+
     client = (await db.execute(select(Client).where(Client.id == inv.client_id))).scalar_one_or_none() if inv.client_id else None
     legal = None
     if inv.legal_entity_id:
@@ -2183,7 +2212,7 @@ async def _resolve_invoice(db, org_id, inv: Invoice, *, itemised: bool = False, 
         "{Invoice Paid}": m(paid), "{Invoice Balance Due}": m(bal), "{Invoice Credited}": m(inv.credited),
         "{Invoice Table}": _table_block(hdr, table_rows), "{Invoice Payment URL}": pay_url,
         "{Today Date}": _fmt_date(now_utc()), "{Current Date}": _fmt_date(now_utc()),
-        "{Today Datetime}": (now_utc()).strftime("%Y-%m-%d %H:%M"),
+        "{Today Datetime}": _to_wall(now_utc(), _doc_tz).strftime("%Y-%m-%d %H:%M"),
         "{Currency}": (org.currency_code if org else "") or "",
     }
     # 144ho — Orderry-exact aliases + company/client parity on the shared catalog

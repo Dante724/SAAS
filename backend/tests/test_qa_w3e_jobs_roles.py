@@ -110,6 +110,10 @@ LATER |= {"can_manage_currencies"}   # F10 (p1c01): manage currencies and rates,
 LATER |= {"can_merge_products"}      # P2-05 (rv03_merge_products): merge products, off for technicians
 LATER |= {"can_view_invoices_tab"}   # QA 18 Dec 2026: the job's Invoices tab, off for new technician roles
 LATER |= {"can_manage_campaigns"}    # owner 24 Dec 2026: run marketing campaigns, off for technicians
+# H-06 (Orderry parity): the catalog edit rights are off for technicians (stock handling,
+# can_manage_inventory, stays on). A role saved before ce144w3 ran never carried these keys, so
+# the frozen migration view is unchanged by them.
+LATER |= {"can_create_products", "can_edit_products", "can_create_purchase_orders"}
 
 
 def _then(perms: dict) -> dict:

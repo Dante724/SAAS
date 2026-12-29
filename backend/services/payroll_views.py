@@ -62,6 +62,27 @@ def in_scope(ids: Optional[set[str]], employee_id: Optional[str]) -> bool:
     return ids is None or employee_id in ids
 
 
+async def assert_not_self_commission(db: AsyncSession, current: Employee, employee_id: Optional[str]) -> None:
+    """B-07 (separation of duties, same rule as the payroll-rules page): nobody but the owner sets
+    or removes a commission rule that pays them. A rule for `employee_id is None` covers everyone,
+    so it pays them too. The owner answers to no one in their own shop. The refusal is logged."""
+    from backend.services import audit
+    from backend.services.auth import is_shop_owner
+    if await is_shop_owner(db, current):
+        return
+    detail = rule = None
+    if employee_id is None:
+        detail, rule = "Only the owner can change rules that cover everyone, including you.", "shop-wide"
+    elif employee_id == current.id:
+        detail, rule = ("You can't change a commission rule that pays you. Ask the owner or another manager.",
+                        "own")
+    if detail:
+        await audit.record(db, org_id=current.org_id, actor_id=current.id, action="payroll.refused",
+                           entity_type="employee", entity_id=current.id, diff={"why": detail, "rule": rule})
+        await db.commit()
+        raise HTTPException(403, detail)
+
+
 # ── Period helpers ────────────────────────────────────────────────────────────
 def expected_base(emp: Employee, ps: date, pe: date) -> Decimal:
     """Fixed salary for the period: a full month earns the monthly wage, a part month its share
@@ -86,6 +107,38 @@ def _date_window(q, ps: date, pe: date, tzname: str | None):
     from backend.services.dates import day_end_utc, day_start_utc
     L = EmployeeBalanceLedger
     return q.where(L.created_at >= day_start_utc(ps, tzname), L.created_at < day_end_utc(pe, tzname))
+
+
+def month_bounds(month: str) -> tuple[date, date]:
+    """(first day, last day) of a YYYY-MM month. Raises ValueError on a bad string."""
+    y, m = (int(x) for x in month.split("-"))
+    start = date(y, m, 1)
+    end = date(y + (m == 12), (m % 12) + 1, 1) - timedelta(days=1)
+    return start, end
+
+
+async def payslip_rows(db: AsyncSession, org_id: str, employee_id: str, *, ps: date, pe: date,
+                       tzname: str | None) -> dict:
+    """H-35 — a payslip's lines and running balance for ONE period (the shop days ps..pe), so a
+    printed slip matches the month on screen instead of listing every entry ever. The running total
+    starts at 0 within the period: it is the period's balance, not the all-time one."""
+    L = EmployeeBalanceLedger
+    entries = (await db.execute(_date_window(
+        select(L).where(L.org_id == org_id, L.employee_id == employee_id),
+        ps, pe, tzname).order_by(L.created_at))).scalars().all()
+    running = earned = deducted = Decimal("0")
+    rows = []
+    for e in entries:
+        amt = _money(e.amount)
+        running += amt
+        if amt >= 0:
+            earned += amt
+        else:
+            deducted += amt
+        rows.append({"date": e.created_at.strftime("%Y-%m-%d") if e.created_at else "",
+                     "type": (e.entry_type or "").replace("_", " "), "event": e.event or "",
+                     "note": e.note or "", "amount": float(amt), "running": float(running)})
+    return {"rows": rows, "earned": float(earned), "deducted": float(deducted), "running": float(running)}
 
 
 _REVERSAL = "manual-reversal:"

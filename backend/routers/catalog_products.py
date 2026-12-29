@@ -512,7 +512,7 @@ async def _thumbnails(db, ids: list) -> dict:
 
 @router.post("/products", status_code=201)
 async def create_product(data: ProductIn, request: Request, db: AsyncSession = Depends(get_db),
-                         current: Employee = Depends(require_perm("can_manage_inventory"))):
+                         current: Employee = Depends(require_perm("can_create_products"))):
     """QA 12-13 bug 5: the drawer sends one Idempotency-Key per opened form, so a double-click
     (or a retried request) gets the first product back instead of a second one."""
     from backend.services.idempotency import run_once
@@ -562,8 +562,12 @@ async def bulk_products(data: BulkProductsIn, db: AsyncSession = Depends(get_db)
     adjust price, or soft-delete (write-off keeps history)."""
     if not data.ids:
         raise HTTPException(422, "No products selected")
+    # H-06: bulk reprice and re-categorise edit the catalog, so they need the edit right (not just
+    # "manage inventory"); a bulk delete/archive needs the delete right.
     if data.action == "delete":
         await assert_perm(db, current, "can_delete_products")
+    elif data.action in ("price", "category"):
+        await assert_perm(db, current, "can_edit_products")
     if data.action == "category" and data.category_id:
         await get_owned_or_404(db, Category, data.category_id, current.org_id, "category")
     parts = (await db.execute(select(Part).where(
@@ -896,7 +900,7 @@ async def get_product(pid: str, db: AsyncSession = Depends(get_db), current: Emp
 
 @router.put("/products/{pid}")
 async def update_product(pid: str, data: ProductIn, db: AsyncSession = Depends(get_db),
-                         current: Employee = Depends(require_perm("can_manage_inventory"))):
+                         current: Employee = Depends(require_perm("can_edit_products"))):
     p = (await db.execute(select(Part).where(Part.id == pid, Part.org_id == current.org_id))).scalar_one_or_none()
     if not p:
         raise HTTPException(404, "Product not found")

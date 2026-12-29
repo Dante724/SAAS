@@ -297,16 +297,20 @@ class ReturnIn(BaseModel):
     lines: list[DocLine]
 
 
-def _ser_return(r: PurchaseReturn, lines: list[PurchaseReturnLine]) -> dict:
-    return {"id": r.id, "number": r.number, "warehouse_id": r.warehouse_id,
-            "supplier_id": r.supplier_id, "settlement": r.settlement,
-            "account_id": r.account_id, "total": float(r.total or 0),
-            "status": r.status, "paid": r.paid, "note": r.note,
-            "created_at": r.created_at.isoformat() if r.created_at else None,
-            "lines": [{"id": ln.id, "part_id": ln.part_id, "qty": ln.qty,
-                       "unit_cost": float(ln.unit_cost or 0),
-                       "total": float(ln.total or 0),
-                       "serialized_item_id": ln.serialized_item_id} for ln in lines]}
+def _ser_return(r: PurchaseReturn, lines: list[PurchaseReturnLine], costs: bool = True) -> dict:
+    # A return is valued at supplier cost, so its totals are cost — hidden from a role without the
+    # purchase-price right (the middleware already drops unit_cost; "total" it can't judge in general).
+    d = {"id": r.id, "number": r.number, "warehouse_id": r.warehouse_id,
+         "supplier_id": r.supplier_id, "settlement": r.settlement,
+         "account_id": r.account_id,
+         "status": r.status, "paid": r.paid, "note": r.note,
+         "created_at": r.created_at.isoformat() if r.created_at else None,
+         "lines": [{"id": ln.id, "part_id": ln.part_id, "qty": ln.qty,
+                    **({"unit_cost": float(ln.unit_cost or 0), "total": float(ln.total or 0)} if costs else {}),
+                    "serialized_item_id": ln.serialized_item_id} for ln in lines]}
+    if costs:
+        d["total"] = float(r.total or 0)
+    return d
 
 
 @router.get("/returns")
@@ -325,7 +329,9 @@ async def list_returns(
     rows = (await db.execute(q.order_by(PurchaseReturn.created_at.desc()).limit(200))).scalars().all()
     rows = await _reachable_docs(db, current, rows)      # SEC-04
     lines = await rows_by(db, PurchaseReturnLine, PurchaseReturnLine.return_id, [r.id for r in rows])
-    return {"items": [_ser_return(r, lines.get(r.id, [])) for r in rows]}
+    from backend.services.redact import can_see_costs
+    costs = await can_see_costs(db, current)
+    return {"items": [_ser_return(r, lines.get(r.id, []), costs) for r in rows]}
 
 
 @router.post("/returns", status_code=201)
@@ -445,7 +451,8 @@ async def _create_return(data: ReturnIn, db: AsyncSession, current: Employee):
     await db.refresh(doc)
     lines = (await db.execute(select(PurchaseReturnLine).where(
         PurchaseReturnLine.return_id == doc.id))).scalars().all()
-    return _ser_return(doc, lines)
+    from backend.services.redact import can_see_costs
+    return _ser_return(doc, lines, await can_see_costs(db, current))
 
 
 @router.delete("/returns/{return_id}")

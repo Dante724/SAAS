@@ -7,7 +7,7 @@ from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator, model_validator
-from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy import and_, case, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -1583,6 +1583,15 @@ async def _create_order(data: OrderIn, db: AsyncSession, current: Employee):
     # Item 2: role location-scope enforcement (no-op for unscoped roles/owners).
     from backend.services.auth import check_location_access
     await check_location_access(db, current, data.location_id)
+
+    # H-64: "Only own contacts" limits which customer a job may be raised for (Orderry rule), not
+    # only which contacts a role can open directly — otherwise raising a job for a customer they
+    # can't see leaks that customer's name and phone on the new job. An unmanaged walk-in is still
+    # allowed (the creator becomes its manager); only another person's customer is refused. No-op
+    # for owners/full scope.
+    if data.client_id:
+        from backend.services.scoping import require_pickable_client
+        await require_pickable_client(db, current, data.client_id)
 
     # Fields the work-order form requires at intake (Settings → Forms → Customize).
     from backend.routers.forms import missing_at_intake
@@ -3569,10 +3578,8 @@ async def order_labor(
     line_desc = {l.id: l.description for l in (await db.execute(select(OrderLine).where(
         OrderLine.order_id == order_id))).scalars().all()}
 
-    def _sec(e):  # live seconds for a still-running entry
-        if e.ended_at:
-            return int(e.duration_sec or 0)
-        return max(0, int((now_utc() - e.started_at).total_seconds())) if e.started_at else 0
+    from backend.services.labour import entry_seconds as _sec, load_live
+    await load_live(db, entries)      # live seconds for the still-running ones
 
     total = sum(_sec(e) for e in entries)
     running = any(e.ended_at is None for e in entries)
@@ -3599,7 +3606,7 @@ async def order_labor(
             "entries": [{"id": e.id, "employee_id": e.employee_id, "employee_name": emp_names.get(e.employee_id, "—"),
                          "category": e.category, "order_line_id": getattr(e, "order_line_id", None),
                          "line_description": line_desc.get(getattr(e, "order_line_id", None)),
-                         "duration_sec": _sec(e), "running": e.ended_at is None,
+                         "duration_sec": _sec(e), "running": e.ended_at is None, "shared": bool(e.shared),
                          "started_at": e.started_at.isoformat() if e.started_at else None,
                          "ended_at": e.ended_at.isoformat() if e.ended_at else None} for e in entries]}
 
@@ -5553,6 +5560,10 @@ async def _stop_job_timers(db, order, bill: bool = True) -> None:
     # their next logged entry begins if one was entered inside the time it ran (not "now": both
     # were paid), flagged for review. One person at a time, in id order, so two closes can't
     # deadlock. It doesn't emit or bill: that stays here.
+    # Nobody can resume a job that is closed.
+    await db.execute(update(TimeEntry).where(
+        TimeEntry.org_id == order.org_id, TimeEntry.order_id == order.id,
+        TimeEntry.paused == True).values(paused=False))  # noqa: E712
     for e in sorted(running, key=lambda x: (x.employee_id, x.id)):
         await stop_clipped(db, e)
         e.note = ((e.note + " · ") if e.note else "") + "Stopped when the job closed"

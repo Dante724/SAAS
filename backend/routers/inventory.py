@@ -1660,7 +1660,7 @@ async def list_pos(
 async def create_po(
     data: POIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_manage_inventory")),
+    current: Employee = Depends(require_perm("can_create_purchase_orders")),  # H-06: not just "manage inventory"
 ):
     # Build 144aa (QA hardening): only accept line items for this org's own parts,
     # so a crafted request can't attach another tenant's part_id to a PO.
@@ -2128,12 +2128,27 @@ async def send_po(
     if thr and float(po.total or 0) > thr:
         from backend.services.auth import has_perm   # a roleless invitee is not a manager (launch B10)
         if not await has_perm(db, current, "can_manage_settings"):
-            raise HTTPException(403, f"PO total {group_amount(po.total)} is over the approval limit "
-                                     f"of {group_amount(thr)} — a manager must send it.")
+            # The PO total is a cost figure — don't put it in the refusal for a role that can't see
+            # purchase prices; just say it's over the limit.
+            from backend.services.redact import can_see_costs
+            if await can_see_costs(db, current):
+                raise HTTPException(403, f"PO total {group_amount(po.total)} is over the approval limit "
+                                         f"of {group_amount(thr)} — a manager must send it.")
+            raise HTTPException(403, f"This purchase order is over the approval limit of "
+                                     f"{group_amount(thr)} — a manager must send it.")
     sup = (await db.execute(select(Supplier).where(Supplier.id == po.supplier_id))).scalar_one_or_none()
+    # H-16 — don't claim a PO was sent when there is nowhere to send it. Each channel needs the
+    # supplier's own address for it; without one the send is refused (nothing is logged, and the
+    # drawer never shows a false "Sent").
+    contact = (sup.email if data.channel == "email" else sup.phone) if sup else None
+    if not (contact or "").strip():
+        where = "email" if data.channel == "email" else "phone number"
+        raise HTTPException(422, f"The supplier has no {where} on file — add one before you send "
+                                 f"this purchase order by {data.channel}.")
     nlines = (await db.execute(select(func.count()).select_from(POLine).where(POLine.po_id == po.id))).scalar() or 0
-    from backend.services.currency import org_formatter
-    body = f"Purchase order {po.po_number}: {nlines} item(s), total {org_formatter(org)(po.total)}."
+    # The message to the supplier states the item count only — the PO total is a cost figure and is
+    # kept out of the thread, which staff without the purchase-price right can read.
+    body = f"Purchase order {po.po_number}: {nlines} item(s)."
     logged = False
     if sup and sup.client_id:
         from backend.models import InboxMessage, InboxThread
@@ -2154,7 +2169,10 @@ async def send_po(
     from backend.services.po_links import notify_po_change
     await notify_po_change(db, current.org_id, po, "sent to the supplier", actor_id=current.id)
     await db.commit()
-    return {"ok": True, "channel": data.channel, "po_number": po.po_number, "logged": logged}
+    # `delivered` is the honest result: it went to the supplier's thread (stubbed provider, as every
+    # channel). It is never True without a recorded message, so the caller can't show a false "Sent".
+    return {"ok": True, "channel": data.channel, "po_number": po.po_number,
+            "logged": logged, "delivered": logged, "to": contact}
 
 
 @router.post("/po/{po_id}/cancel")
@@ -2994,9 +3012,11 @@ async def purchasing_cockpit(
             below_min.append({"id": p.id, "name": p.name, "sku": p.sku, "available": avail,
                               "min_stock": p.min_stock, "suggested_qty": max((p.min_stock or 0) * 2 - avail, 1)})
 
+    from backend.services.redact import can_see_supplier_money
     balances = [{"id": s.id, "name": s.name, "client_id": s.client_id, "balance": float(s.balance or 0)}
                 for s in (await db.execute(select(Supplier).where(
-                    Supplier.org_id == current.org_id, Supplier.balance != 0))).scalars().all()]
+                    Supplier.org_id == current.org_id, Supplier.balance != 0))).scalars().all()] \
+        if await can_see_supplier_money(db, current) else []
     balances.sort(key=lambda b: b["balance"], reverse=True)
 
     buckets = {
@@ -3200,8 +3220,10 @@ async def list_suppliers(
     current: Employee = Depends(get_current_employee),
 ):
     rows = (await db.execute(select(Supplier).where(Supplier.org_id == current.org_id))).scalars().all()
+    from backend.services.redact import can_see_supplier_money
+    show_bal = await can_see_supplier_money(db, current)
     return {"items": [{"id": s.id, "name": s.name, "phone": s.phone, "email": s.email,
-                       "balance": s.balance, "currency": s.currency} for s in rows]}
+                       **({"balance": s.balance} if show_bal else {}), "currency": s.currency} for s in rows]}
 
 
 @router.get("/movements")
