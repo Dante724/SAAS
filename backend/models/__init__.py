@@ -647,6 +647,7 @@ class Device(OrgScoped, Base):
     template_key: Mapped[Optional[str]] = mapped_column(String(30), index=True)  # industry template this asset was created under (null = legacy)
     asset_group_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("asset_groups.id"))  # per-template group
     is_generated_serial: Mapped[bool] = mapped_column(Boolean, default=False)
+    given_number = None      # not saved: the serial this new item brings is one the shop gave (Generate)
     custom_data: Mapped[Optional[dict]] = mapped_column(SecretFieldsJSON, default=dict)  # values for org custom asset fields
     color: Mapped[Optional[str]] = mapped_column(String(50))
     condition: Mapped[Optional[str]] = mapped_column(String(50))

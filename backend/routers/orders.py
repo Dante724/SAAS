@@ -203,7 +203,7 @@ class OrderIn(BaseModel):
     asset_imei: Optional[str] = None
     asset_vin: Optional[str] = None
     asset_hin: Optional[str] = None
-    asset_generate: bool = False         # the item has no number of its own: give it a shop number
+    asset_generate: bool = False         # the item has no number of its own: give it a shop number (asset_serial, when already taken)
     asset_new_owner: bool = False        # the item on file changed hands: this job's client owns it now
     asset_brand: Optional[str] = None
     asset_image: Optional[str] = None   # 144dc: photo for the inline-created asset (data URL)
@@ -1577,6 +1577,10 @@ async def _item_on_file(data: OrderIn, db: AsyncSession, current: Employee) -> N
     from backend.models import Device
     from backend.services import identifiers as ids
     typed = {k: v for k in ("serial", "imei", "vin", "hin") if (v := getattr(data, f"asset_{k}"))}
+    if data.asset_generate and not data.device_id and (given := typed.pop("serial", None)):
+        # A number from Generate is for a new item: it never means one that is on file.
+        if await asset_numbers.holder(db, current.org_id, given) is not None:
+            raise asset_numbers.given_taken_error(given)
     item = None
     if data.device_id:
         item = (await db.execute(select(Device).where(
@@ -1770,6 +1774,8 @@ async def _create_order(data: OrderIn, db: AsyncSession, current: Employee):
         from backend.routers.assets import absorb_custom_passcode
         from backend.services import asset_catalog as _cat
         from backend.services import identifiers as _ids
+        if data.asset_generate:
+            new_asset.given_number = data.asset_serial
         absorb_custom_passcode(new_asset)
         _ids.tidy_device(new_asset)
         new_asset.brand, new_asset.model = await _cat.canonical(

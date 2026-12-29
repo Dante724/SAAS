@@ -111,6 +111,7 @@ POST /api/appointments/{bid}/to-order [staff]  # inline assert_perm can_create_t
 POST /api/approvals [staff]  # asking for approval is open to all staff by design; auto-approval capped by the role's refund_ceiling, deciding is gated
 # assets
 POST /api/assets [staff]  # inline: client-owned intake by any staff; a company asset needs has_perm can_manage_inventory; check_location_access on location_id; cost needs can_see_asset_cost
+POST /api/assets/generate-serial [staff]  # the next item number for the intake form; needs has_perm can_manage_inventory, can_view_asset_info or can_create_tickets
 POST /api/assets/scan-resolve [staff]  # read-only scan lookup in the caller's shop, writes nothing
 # auth
 POST /api/auth/email/resend [staff]  # self-service: resends the caller's own verification email

@@ -21,6 +21,7 @@ let priceLevel = false;   // the customer's price level is above list: the serve
 beforeEach(() => {
   previews = []; priceLevel = false;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === "/api/assets/generate-serial") return { ok: true, status: 200, headers: new Headers(), json: async () => ({ serial: "DEV-000001" }), text: async () => "" } as Response;
     if (init?.method === "POST" && url === "/api/orders/price-preview") {
       const body = JSON.parse(String(init.body));
       previews.push(body);
@@ -37,6 +38,7 @@ async function twoLines(client: { id: string; name: string } | null) {
   const u = userEvent.setup();
   render(<MemoryRouter><CreateOrderDrawer prefillClient={client} onClose={() => {}} onCreated={() => {}} /></MemoryRouter>);
   await u.click(screen.getByRole("button", { name: "Generate" }));   // an item always has a number
+  await screen.findByDisplayValue("DEV-000001");
   await u.click(await screen.findByRole("button", { name: /Next: services and products/ }));
   await u.click(screen.getByRole("button", { name: "Add a line of your own" }));
   await u.click(screen.getByRole("button", { name: "Add a line of your own" }));
@@ -82,6 +84,7 @@ describe("CreateOrderDrawer total with the customer's discount", () => {
     const u = userEvent.setup();
     render(<MemoryRouter><CreateOrderDrawer prefillClient={null} onClose={() => {}} onCreated={() => {}} /></MemoryRouter>);
     await u.click(screen.getByRole("button", { name: "Generate" }));   // an item always has a number
+    await screen.findByDisplayValue("DEV-000001");
     await u.click(await screen.findByRole("button", { name: /Next: services and products/ }));
     await u.click(screen.getByRole("button", { name: "Add a line of your own" }));
     const price = screen.getByRole("spinbutton") as HTMLInputElement;
