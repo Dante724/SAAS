@@ -116,7 +116,7 @@ export default function ServiceForm({ p, set }: { p: any; set: (k: string, v: an
           <div className="flex flex-wrap gap-1.5 items-center">
             {kindList.map((k) => <Chip key={k} on={needs.includes(k)} label={kindLabel(k)} onClick={() => toggle("required_resource_types", needs, k)} />)}
             <input value={newKind} onChange={(e) => setNewKind(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addKind(); } }}
-              onBlur={addKind} placeholder="Add another…" aria-label="Add a resource type" maxLength={40} className="px-2.5 py-1 rounded-full text-xs w-32 bg-white border border-dashed border-slate-300 text-ink-primary outline-none focus:border-primary focus:border-solid focus:ring-2 focus:ring-primary/10" />
+              onBlur={addKind} placeholder="Add another…" aria-label="Add a resource type" maxLength={40} className="px-2.5 py-1 max-sm:h-9 rounded-full text-xs w-32 bg-white border border-dashed border-slate-300 text-ink-primary outline-none focus:border-primary focus:border-solid focus:ring-2 focus:ring-primary/10" />
           </div>
         </div>
       </div>

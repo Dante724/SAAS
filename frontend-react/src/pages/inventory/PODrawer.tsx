@@ -318,7 +318,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
                   return (
                     <div className="relative">
                       <button onClick={() => { if (editable2) setStatusMenu((v) => !v); }} disabled={busy}
-                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold border ${editable2 ? "hover:brightness-95" : "cursor-default"}`}
+                        className={`hit44 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold border ${editable2 ? "hover:brightness-95" : "cursor-default"}`}
                         style={wf ? { backgroundColor: wf.color + "22", color: wf.color, borderColor: wf.color + "55" } : undefined}>
                         {wf?.name || po.workflow_status || "Draft"}
                         {editable2 && <M n="expand_more" c="text-xs" />}
@@ -558,7 +558,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
                             : <input type="number" min={0} max={remain} value={recv[l.id] ?? 0}
                                 onChange={(e) => { setErr(null); setRecv({ ...recv, [l.id]: Math.max(0, Math.min(remain, Number(e.target.value) || 0)) }); }}
                                 disabled={remain === 0} aria-label={`Receive now: ${l.part || "line"}`}
-                                className="glass-input h-9 rounded-xl px-3 w-20 text-right tabular-nums disabled:opacity-40" />}
+                                className="glass-input h-9 rounded-xl px-3 w-20 max-sm:w-full text-right tabular-nums disabled:opacity-40" />}
                         </td>}
                       </tr>
                       {scanRow && (

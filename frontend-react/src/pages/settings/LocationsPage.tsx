@@ -263,8 +263,8 @@ function LocationDetail({ loc, companyTz, resources, onSaved, onResChanged, onCa
             <input value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="Location name, like Downtown" autoFocus={isNew} aria-label="Location name"
               className={`${ghost} text-lg font-semibold text-ink-primary placeholder:font-normal placeholder:text-ink-tertiary`} />
             <div className="grid sm:grid-cols-[minmax(0,1fr)_170px] gap-1">
-              <input value={f.address} onChange={(e) => set("address", e.target.value)} placeholder="Street address, city, state" aria-label="Address" className={`${ghost} text-xs text-ink-secondary`} />
-              <input value={f.phone} onChange={(e) => set("phone", e.target.value)} placeholder="Phone" aria-label="Phone" className={`${ghost} text-xs text-ink-secondary`} />
+              <input value={f.address} onChange={(e) => set("address", e.target.value)} placeholder="Street address, city, state" aria-label="Address" className={`${ghost} text-xs text-ink-secondary max-sm:h-9`} />
+              <input value={f.phone} onChange={(e) => set("phone", e.target.value)} placeholder="Phone" aria-label="Phone" className={`${ghost} text-xs text-ink-secondary max-sm:h-9`} />
             </div>
           </div>
           <TimezonePicker value={f.timezone} onChange={(z) => set("timezone", z)} zones={zones}
