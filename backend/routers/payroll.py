@@ -1259,16 +1259,22 @@ async def list_runs(
             EmployeeBalanceLedger.employee_id, EmployeeBalanceLedger.entry_type,
             EmployeeBalanceLedger.amount, EmployeeBalanceLedger.created_at).where(
             EmployeeBalanceLedger.org_id == current.org_id,
-            EmployeeBalanceLedger.employee_id.in_({r.employee_id for _, r in drafts} or {""}),
+            EmployeeBalanceLedger.employee_id.in_({r.employee_id for _, r in drafts}),
             EmployeeBalanceLedger.ref_type == "manual",
             EmployeeBalanceLedger.entry_type.in_(("bonus", "penalty")),
             EmployeeBalanceLedger.created_at >= min(w[0] for w in windows),
             EmployeeBalanceLedger.created_at < max(w[1] for w in windows)))).all()
+        by_emp: dict[str, list] = {}
+        for e in entries:
+            by_emp.setdefault(e.employee_id, []).append(e)
         for (i, r), (w0, w1) in zip(drafts, windows):
-            bonus = sum((e.amount for e in entries if e.employee_id == r.employee_id
-                         and e.entry_type == "bonus" and w0 <= e.created_at < w1), Decimal(0))
-            penalty = sum((e.amount for e in entries if e.employee_id == r.employee_id
-                           and e.entry_type == "penalty" and w0 <= e.created_at < w1), Decimal(0))
+            bonus = penalty = Decimal(0)
+            for e in by_emp.get(r.employee_id, ()):
+                if w0 <= e.created_at < w1:
+                    if e.entry_type == "bonus":
+                        bonus += e.amount
+                    else:
+                        penalty += e.amount
             i["pending_bonuses"], i["pending_fines"] = float(_money(bonus)), float(_money(abs(penalty)))
     live = [i for i in items if i["status"] != "void"]
     totals = {k: float(_money(sum(i[k] for i in live))) for k in
