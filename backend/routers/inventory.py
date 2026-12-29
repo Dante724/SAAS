@@ -2105,6 +2105,20 @@ class SendPOIn(BaseModel):
     channel: str = "email"          # email|sms|whatsapp
 
 
+async def _assert_po_within_approval(db, current, po: PurchaseOrder) -> None:
+    """H-37 — placing a PO over the org's spend threshold needs a manager (a role NOT denied
+    can_manage_settings); the limit is the owner's, deny-wins as the rest of RBAC. `send_po` has
+    the same check inline (Build 144ah); this helper is used by the other placing path,
+    'Mark as ordered', which used to skip it entirely."""
+    org = (await db.execute(select(Organisation).where(Organisation.id == current.org_id))).scalar_one_or_none()
+    thr = (org.po_approval_threshold if org else None) or 0
+    if thr and float(po.total or 0) > thr:
+        from backend.services.auth import has_perm   # a roleless invitee is not a manager (launch B10)
+        if not await has_perm(db, current, "can_manage_settings"):
+            raise HTTPException(403, f"PO total {group_amount(po.total)} is over the approval limit "
+                                     f"of {group_amount(thr)} — a manager must approve it.")
+
+
 @router.post("/po/{po_id}/send")
 async def send_po(
     po_id: str,
@@ -2228,6 +2242,8 @@ async def set_po_status(
     else:  # ordered
         if cur != "draft":
             raise HTTPException(409, f"Can't move a {cur.replace('_', ' ')} purchase order to ordered")
+        # H-37 — marking a PO ordered places it, so it honours the spend-approval limit like Send did.
+        await _assert_po_within_approval(db, current, po)
         po.status = "ordered"
         po.ordered_at = po.ordered_at or now_utc()
         if (po.workflow_status or "po_draft") == "po_draft":

@@ -1169,6 +1169,13 @@ async def update_inventory_settings(
     if not org:
         raise HTTPException(404, "Company not found")
     p = data.model_dump(exclude_unset=True)
+    # H-37 — the PO spend-approval limit is the owner's control, not a stockroom setting. A role with
+    # can_manage_inventory may edit the rest, but only a manager (can_manage_settings) may change the
+    # limit. Checked on a real change, so saving the page with the limit untouched still works.
+    if "po_approval_threshold" in p and float(p["po_approval_threshold"] or 0) != float(org.po_approval_threshold or 0):
+        from backend.services.auth import has_perm
+        if not await has_perm(db, current, "can_manage_settings"):
+            raise HTTPException(403, "Only a manager can change the purchase-order approval limit.")
     if "unique_identifier" in p and p["unique_identifier"] not in ("name", "sku", "barcode", "code"):
         raise HTTPException(422, "unique_identifier must be name|sku|barcode|code")
     if "po_to_job" in p and p["po_to_job"] not in ("auto", "manual"):
