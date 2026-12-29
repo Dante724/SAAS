@@ -302,12 +302,13 @@ _NOT_FOR_STAFF = {
     "can_delete_clients": False, "can_delete_orders": False, "can_delete_sales": False,
     "can_delete_refunds": False, "can_delete_products": False, "can_delete_invoices": False,
     "can_delete_tickets": False, "can_issue_credit_notes": False,
-    # H-06 (Orderry parity): a technician/partner has no stock or price editing. Managing the
-    # catalog (create/edit/archive/reprice products) and managing stock (receiving, write-offs,
-    # suppliers, POs, asset write-offs — all gated by can_manage_inventory) are the desk's job.
-    # Adding parts to a job is a separate right (can_add_products), so bench work is unaffected.
+    # H-06 (Orderry parity): a technician/partner has no catalog or price editing. Orderry gates
+    # these as distinct rights — "Can create new product", "Can edit products" (name/price/stock
+    # control), "Can create purchase orders" — so the desk owns the catalog while the bench keeps
+    # can_manage_inventory (receiving/transfers/stock counts) and can_add_products (parts on a job).
+    # Asset write-offs and supplier creation still ride can_manage_inventory (see PR flag).
     "can_create_products": False, "can_edit_products": False,
-    "can_manage_inventory": False, "can_create_purchase_orders": False,
+    "can_create_purchase_orders": False,
     "can_refund_card_payments": False, "can_manage_terminals": False,
     "can_view_purchase_price": False, "can_see_profit": False, "can_set_cost_price": False,
     "can_see_asset_cost": False,

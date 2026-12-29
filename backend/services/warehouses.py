@@ -206,11 +206,18 @@ async def reach(db: AsyncSession, employee: Optional[Employee] = None) -> Option
         return cache[actor_id]
     from backend.services import scoping
     emp = employee or (await db.execute(select(Employee).where(Employee.id == actor_id))).scalar_one_or_none()
-    role = await scoping.role_for(db, emp) if emp is not None else None
-    allowed = scoping.allowed_warehouses(role)
     if emp is None:
         cache[actor_id] = None
         return None
+    # The shop owner bypasses every warehouse limit (role-based visibility limits do not apply to
+    # owners — Orderry): nothing to compute, and no per-employee access row applies to them. This
+    # also keeps the common path a single query, before role scope or access rows are read.
+    from backend.services.auth import is_shop_owner
+    if await is_shop_owner(db, emp):
+        cache[actor_id] = None
+        return None
+    role = await scoping.role_for(db, emp)
+    allowed = scoping.allowed_warehouses(role)
     from sqlalchemy import or_
 
     from backend.models import Location

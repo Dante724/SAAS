@@ -73,15 +73,17 @@ async def test_no_actions_row_blocks_stock_even_on_broad_role_scope(client, tena
 
 
 # ── H-06 ─────────────────────────────────────────────────────────────────────
-def test_staff_template_has_no_stock_or_price_editing():
-    """Orderry's default technician has no stock or price editing. The Specialist/Partner
-    templates must not grant catalog or inventory management."""
+def test_staff_template_has_no_catalog_or_price_editing():
+    """Orderry gates the catalog as its own rights (Can create new product / Can edit products /
+    Can create purchase orders), so the Specialist/Partner templates must not grant them. Stock
+    handling (can_manage_inventory: receiving, transfers, counts) stays — only editing the catalog
+    and raising POs is the desk's job, matching Orderry's separate product permissions."""
     for t in ("Specialist", "Partner"):
         perms = new_role_permissions(t)
         assert perms["can_create_products"] is False, t
         assert perms["can_edit_products"] is False, t
         assert perms["can_delete_products"] is False, t
-        assert perms["can_manage_inventory"] is False, t
+        assert perms["can_create_purchase_orders"] is False, t
 
 
 @pytest.mark.asyncio
@@ -112,6 +114,11 @@ async def test_inventory_right_does_not_grant_catalog_editing(client, tenant, db
     archived = await client.put(f"/api/inventory/parts/{p['id']}", json={
         "active": False}, headers=H)
     assert archived.status_code == 403, archived.text
+
+    # the catalog surface's own single-product edit (the finding's "editable form with Save")
+    edited = await client.put(f"/api/catalog/products/{p['id']}", json={
+        "name": "Keyboard", "sell_price": 1}, headers=H)
+    assert edited.status_code == 403, edited.text
 
 
 # ── M-96 ─────────────────────────────────────────────────────────────────────

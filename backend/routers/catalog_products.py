@@ -900,7 +900,7 @@ async def get_product(pid: str, db: AsyncSession = Depends(get_db), current: Emp
 
 @router.put("/products/{pid}")
 async def update_product(pid: str, data: ProductIn, db: AsyncSession = Depends(get_db),
-                         current: Employee = Depends(require_perm("can_manage_inventory"))):
+                         current: Employee = Depends(require_perm("can_edit_products"))):
     p = (await db.execute(select(Part).where(Part.id == pid, Part.org_id == current.org_id))).scalar_one_or_none()
     if not p:
         raise HTTPException(404, "Product not found")

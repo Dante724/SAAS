@@ -1586,10 +1586,12 @@ async def _create_order(data: OrderIn, db: AsyncSession, current: Employee):
 
     # H-64: "Only own contacts" limits which customer a job may be raised for (Orderry rule), not
     # only which contacts a role can open directly — otherwise raising a job for a customer they
-    # can't see leaks that customer's name and phone on the new job. No-op for owners/full scope.
+    # can't see leaks that customer's name and phone on the new job. An unmanaged walk-in is still
+    # allowed (the creator becomes its manager); only another person's customer is refused. No-op
+    # for owners/full scope.
     if data.client_id:
-        from backend.services.scoping import require_client
-        await require_client(db, current, data.client_id)
+        from backend.services.scoping import require_pickable_client
+        await require_pickable_client(db, current, data.client_id)
 
     # Fields the work-order form requires at intake (Settings → Forms → Customize).
     from backend.routers.forms import missing_at_intake
