@@ -37,7 +37,10 @@ OWNER_COLS = (("order_id", "orders", "fk_media_blobs_order_id"),
 
 # ── frozen copy of services/permissions.grant_view_codes (a test checks they agree) ──
 OPT_IN = {"can_override_reservation", "can_change_kit_price", "can_use_sense_suggestions",
-          "can_approve_agent_sends", "can_export_gift_card_codes"}
+          "can_approve_agent_sends", "can_export_gift_card_codes",
+          # Tasks upgrade (Dec 2026): kept in sync with services.permissions.OPT_IN (a test
+          # checks they agree). Inert here — this migration touches none of these codes.
+          "can_edit_task_recurrence", "can_delete_others_comments", "can_make_task_comment_customer_visible"}
 VIEW_FOLLOWS = {
     "can_view_chats": ("can_reply_customer", "can_manage_chats"),
     "can_view_leads": ("can_create_tickets",),

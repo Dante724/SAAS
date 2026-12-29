@@ -99,7 +99,10 @@ PG_DROP = [
 
 # ── frozen copy of services/permissions.grant_al1_codes (a test checks they agree) ──
 OPT_IN = {"can_override_reservation", "can_change_kit_price", "can_use_sense_suggestions",
-          "can_approve_agent_sends", "can_export_gift_card_codes"}
+          "can_approve_agent_sends", "can_export_gift_card_codes",
+          # Tasks upgrade (Dec 2026): kept in sync with services.permissions.OPT_IN (a test
+          # checks they agree). Inert here — this migration touches none of these codes.
+          "can_edit_task_recurrence", "can_delete_others_comments", "can_make_task_comment_customer_visible"}
 FOLLOWS = {
     "can_discount_no_approval": ("can_set_discount",),
     "can_edit_sale_price_no_approval": ("can_edit_sale_price",),

@@ -31,7 +31,10 @@ CODE = "can_export_products"
 
 # ── frozen copy of services/permissions.grant_later_codes for this code (a test checks they agree) ──
 OPT_IN = {"can_override_reservation", "can_change_kit_price", "can_use_sense_suggestions",
-          "can_approve_agent_sends", "can_export_gift_card_codes"}
+          "can_approve_agent_sends", "can_export_gift_card_codes",
+          # Tasks upgrade (Dec 2026): kept in sync with services.permissions.OPT_IN (a test
+          # checks they agree). Inert here — this migration touches none of these codes.
+          "can_edit_task_recurrence", "can_delete_others_comments", "can_make_task_comment_customer_visible"}
 FOLLOWS = {CODE: ("can_manage_inventory",)}
 
 
