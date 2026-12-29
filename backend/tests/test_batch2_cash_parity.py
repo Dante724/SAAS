@@ -1,7 +1,6 @@
 """Batch 2 — cash / till / cashbox Orderry-parity HIGH findings (deep-test 2026-12-27).
 
 - H-17  A drawer pay-in / pay-out moves the cashbox balance and posts to the books.
-- H-21  A transfer can't take a cashbox below zero (atomic overdraw guard).
 - H-56  A till sale can't be booked into another branch's cashbox.
 - H-58  A cashbox's Access tab (income/expense/transfer) gates EVERY movement — sales,
         refunds and job payments included — not only the Cash page's manual entries.
@@ -155,57 +154,6 @@ async def test_h17_payout_not_double_counted_at_close(client, tenant):
     r = await client.post(f"/api/finance/shifts/{sid}/close?closing_float=170", headers=tenant)
     assert r.status_code == 200, r.text
     assert r.json()["expected_cash"] == 170.0, r.json()
-
-
-# ─────────────────────────── H-21 ───────────────────────────
-
-@pytest.mark.asyncio
-async def test_h21_overdraw_guard_is_atomic(client, tenant, db):
-    """Two withdrawals that both read the same balance can't both go through (the guard rides on a
-    conditional UPDATE, so the loser's row count is 0). Exercised on SQLite and Postgres in CI."""
-    from fastapi import HTTPException
-    from sqlalchemy import select
-    from sqlalchemy.ext.asyncio import async_sessionmaker
-
-    from backend.models import Account, Organisation
-    from backend.routers.cash import post_transaction
-
-    a = await _box(client, tenant, "Race box")
-    assert (await _manual(client, tenant, a["id"], "income", 100)).status_code == 201
-    org_id = (await db.execute(select(Organisation))).scalars().first().id
-    TestSession = async_sessionmaker(db.bind, expire_on_commit=False)
-    wins = 0
-    for _ in range(2):   # each tries to take the whole 100 out; only one can
-        async with TestSession() as s:
-            try:
-                await post_transaction(s, org_id, a["id"], "expense", -100,
-                                       ref_type="manual", allow_overdraw=False)
-                await s.commit()
-                wins += 1
-            except HTTPException as e:
-                assert e.status_code == 422
-                await s.rollback()
-    assert wins == 1, f"{wins} withdrawals of 100 succeeded against a 100 balance"
-    assert (await _balance(client, tenant, a["id"])) in (0, 0.0)
-
-
-@pytest.mark.asyncio
-async def test_h21_transfer_cannot_overdraw(client, tenant):
-    a = await _box(client, tenant, "Safe A")
-    b = await _box(client, tenant, "Safe B")
-    assert (await _manual(client, tenant, a["id"], "income", 100)).status_code == 201
-    r = await client.post("/api/cash/transfer", json={
-        "from_account_id": a["id"], "to_account_id": b["id"], "amount": 500}, headers=tenant)
-    assert r.status_code in (400, 422), r.text
-    # neither side moved
-    assert (await _balance(client, tenant, a["id"])) == 100.0
-    assert (await _balance(client, tenant, b["id"])) in (0, 0.0)
-    # transferring what it holds is fine
-    ok = await client.post("/api/cash/transfer", json={
-        "from_account_id": a["id"], "to_account_id": b["id"], "amount": 100}, headers=tenant)
-    assert ok.status_code == 201, ok.text
-    assert (await _balance(client, tenant, a["id"])) in (0, 0.0)
-    assert (await _balance(client, tenant, b["id"])) == 100.0
 
 
 # ─────────────────────────── H-56 ───────────────────────────

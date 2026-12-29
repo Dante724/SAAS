@@ -111,8 +111,6 @@ async def test_manual_cash_entry_posts_once_per_key(client, tenant, db, monkeypa
 async def test_transfer_moves_money_once_per_key(client, tenant, db, monkeypatch):
     a1 = await _till(client, tenant)
     a2 = await _till(client, tenant, "Bank", "card")
-    await client.post("/api/cash/transactions",
-                      json={"account_id": a1, "txn_type": "income", "amount": 1000}, headers=tenant)  # H-21: fund source
     body = {"from_account_id": a1, "to_account_id": a2, "amount": 40, "comment": "idem-transfer"}
 
     async def posted():

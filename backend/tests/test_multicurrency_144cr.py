@@ -34,12 +34,6 @@ async def test_fx_transfer_math(client, tenant):
     a_base = (await client.post("/api/cash/accounts", headers=h, json={"name": "Base cash"})).json()
     a_sec = (await client.post("/api/cash/accounts", headers=h, json={"name": "FX", "currency_code": sec})).json()
     assert a_sec["currency_code"] == sec
-    # H-21: a transfer can't overdraw, so fund the base box it moves out of (then the FX box for the
-    # reverse leg below).
-    await client.post("/api/cash/transactions",
-                      json={"account_id": a_base["id"], "txn_type": "income", "amount": 1000}, headers=h)
-    await client.post("/api/cash/transactions",
-                      json={"account_id": a_sec["id"], "txn_type": "income", "amount": 1000}, headers=h)
     # base -> secondary : divide (100 / 1.25 = 80)
     r = await client.post("/api/cash/transfer", headers=h, json={
         "from_account_id": a_base["id"], "to_account_id": a_sec["id"], "amount": 100, "rate": 1.25})
