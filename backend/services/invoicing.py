@@ -338,16 +338,23 @@ async def build_invoice_pdf(db: AsyncSession, inv: "Invoice", *, org_name: str, 
             # QA 21 Dec 2026 (L2): who did the work (each job's assigned technician, once each)
             ("Technician", ", ".join(dict.fromkeys(techs[o.assigned_to_id] for o in orders
                                                    if o.assigned_to_id in techs)) or None),
-            ("Display", mode_label),
+            # H-32: "Display" is an internal rendering mode, not for the customer — show it only on
+            # the itemised copy (where it reads "Itemised copy"), never a bare "Detailed".
+            ("Display", mode_label if itemised else None),
             ("Issued", _day(inv.issued_at)),
             ("Due", _day(inv.due_at)),
             ("Status", (inv.status or "draft").title())]
     totals = [["", "", lbl, money(amt)] for lbl, amt in invoice_total_rows(inv, taxes)]
+    # H-32: carry the shop's logo and brand colour onto the PDF so it matches the shop's other
+    # documents instead of a fixed plain layout. Brand colour is opt-in (doc_brand_color_on).
+    _logo = getattr(org, "logo_data", None) if org else None
+    _brand = (getattr(org, "brand_primary_color", None)
+              if org and getattr(org, "doc_brand_color_on", False) else None)
     return printing.render_document(
         title="Invoice", org_name=org_name, lang=lang, number=inv.invoice_number,
         meta=[m for m in meta if m[1]], header_lines=seller_lines,
         headers=["Description", "Qty", "Unit", "Total"], rows=rows,
-        totals=totals, tz=tz)
+        totals=totals, tz=tz, logo=_logo, brand_color=_brand)
 
 
 async def auto_draft_on_close(db: AsyncSession, order: Order) -> Invoice | None:
