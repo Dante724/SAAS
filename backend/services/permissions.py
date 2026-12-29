@@ -36,7 +36,6 @@ CATALOG = {
         ("can_create_clients", "Create and edit contacts (incl. from outbound calls)"),
         ("can_view_client_info", "View the contact info"),
         ("can_view_asset_info", "View the asset info"),
-        ("can_write_off_assets", "Write off assets"),             # Orderry parity (article 9145981)
         ("can_view_item_prices", "View prices of labors, services, products"),
         ("can_view_invoices_tab", "View the Invoices and payments tab"),
         ("can_edit_closed_ticket", "Edit closed work orders"),
@@ -63,6 +62,12 @@ CATALOG = {
         ("can_reserve_stock", "Reserve stock for a job"),
         ("can_override_reservation", "Use stock reserved for another job (admin override)"),
         ("can_receive_inventory_alerts", "Receive low-stock & job-unblocked alerts"),
+    ],
+    # Orderry parity (article 9145981): asset actions are their own group. Tekly only models asset
+    # write-off as its own right today (owner call, Dec 2026 — alongside Orderry's Assets group);
+    # other asset rights (view, convert) stay where they are until they're split out too.
+    "Assets": [
+        ("can_write_off_assets", "Write off assets"),
     ],
     # Orderry parity (article 9145981): stock write-offs are their own permission group, split out
     # of "Manage inventory" so a role can handle stock without being able to destroy it.
