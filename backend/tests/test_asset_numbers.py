@@ -388,7 +388,8 @@ async def test_a_narrow_role_learns_nothing_about_other_peoples_customers(client
 async def test_looking_items_up_needs_a_reason_to(client, tenant, db):
     jane = await _person(client, tenant, "Jane")
     a = await _item(client, tenant, jane, serial="SN77")
-    tim = await _limited(client, tenant, db, permissions={"can_view_asset_info": False, "can_create_tickets": False})
+    tim = await _limited(client, tenant, db, permissions={"can_view_asset_info": False, "can_create_tickets": False,
+                                                             "can_manage_inventory": False})
     assert (await client.post("/api/assets/generate-serial", json={}, headers=tim)).status_code == 403
     assert (await client.get("/api/assets/lookup", headers=tim)).status_code == 403
     assert (await client.get(f"/api/assets/{a['id']}/sticker", headers=tim)).status_code == 403
