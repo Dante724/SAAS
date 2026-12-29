@@ -1514,6 +1514,26 @@ async def move_balance(
                           lambda: _move_balance(client_id, data, db, current, keyed=_keyed(request)))
 
 
+async def _corrected_so_far(db: AsyncSession, client_id: str) -> dict:
+    """{supplier id: {1: bills corrections closed, -1: overpayments corrections closed}}, as far as
+    they weren't undone since. Read in time order: a net figure let an old overpayment's correction
+    eat into a later bill's, and undoing that one left the difference as credit to spend."""
+    from backend.models import ClientLedgerEntry as E
+    from backend.services.reconcile import SUPPLIER_LEDGER_REFS
+    closed: dict = {}
+    owed = 0.0
+    for kind, ref, sid, amt in (await db.execute(select(E.entry_type, E.ref_type, E.ref_id, E.amount).where(
+            E.client_id == client_id, E.ref_type.in_(SUPPLIER_LEDGER_REFS)).order_by(E.created_at, E.id))).all():
+        amt = float(amt or 0)
+        if kind == "adjustment" and ref == "supplier" and amt:
+            way, c = (1 if amt > 0 else -1), closed.setdefault(sid, {1: 0.0, -1: 0.0})
+            closes = min(abs(amt), max(0.0, way * owed))
+            c[-way] = 0.0 if closes else max(0.0, c[-way] - abs(amt))
+            c[way] = q2(c[way] + closes)
+        owed = q2(owed - amt)
+    return closed
+
+
 async def _correct_supplier_contact(db: AsyncSession, current: Employee, c: Client, amount: float,
                                     note: Optional[str], *, keyed: bool) -> Optional[dict]:
     """A manual correction on a contact that is also a supplier. They have one balance (as Orderry), so
@@ -1549,13 +1569,12 @@ async def _correct_supplier_contact(db: AsyncSession, current: Employee, c: Clie
             await db.rollback()
             raise HTTPException(409, f"This balance adjustment of {group_amount(abs(amount))} was just recorded. "
                                      "If it's needed twice, record it again in a moment.")
-    settled = dict((await db.execute(select(E.ref_id, func.sum(E.amount)).where(
-        E.client_id == c.id, E.entry_type == "adjustment", E.ref_type == "supplier").group_by(E.ref_id))).all())
+    closed = await _corrected_so_far(db, c.id)
     left, moves = amount, []
     for s in sups:
-        # what is open on the supplier this correction closes, then what an earlier one closed the other way
+        # what is open on the supplier; with nothing open that way, what an earlier correction closed
         way = 1 if amount > 0 else -1
-        room = max(0.0, way * float(s.balance or 0)) + max(0.0, -way * float(settled.get(s.id) or 0))
+        room = max(0.0, way * float(s.balance or 0)) or closed.get(s.id, {}).get(-way, 0.0)
         part = q2(min(abs(left), room))
         if part > 0:
             part = part if amount > 0 else -part

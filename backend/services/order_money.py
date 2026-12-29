@@ -112,11 +112,12 @@ async def deletion_marks(db: AsyncSession, org_id: str, rows) -> dict[str, dict]
         Order.org_id == org_id, Order.id.in_(ids), Order.archived == True))).scalars())  # noqa: E712
     out = {}
     for p in rows:
-        at, ref = deleted.get(p.order_id), p.reference or ""
+        at, ref = deleted.get(p.order_id), p.reference or ""       # as orders._archive_order writes it
         back = p.kind == "refund"
         out[p.id] = {
             "cancelled": not back and (p.order_id in now or bool(at and p.paid_at and p.paid_at <= at)),
-            "job_deleted": back and (ref.startswith("Archive refund:") or ref.endswith("job deleted"))}
+            "job_deleted": back and (ref.startswith("Archive refund:")
+                                     or ref == "Back to the customer's balance: job deleted")}
     return out
 
 

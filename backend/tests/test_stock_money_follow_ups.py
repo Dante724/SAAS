@@ -675,3 +675,25 @@ async def test_a_correction_clears_an_overpaid_supplier(client, tenant, db):
         assert await _owed(db, sid) == owed
     org = (await client.get("/api/auth/me", headers=tenant)).json()["org_id"]
     assert await reconcile.find_mismatches(db, org_id=org) == []
+
+
+@pytest.mark.parametrize("fix", [500, 520, 300])
+async def test_undoing_a_correction_is_exact_after_an_earlier_overpayment(client, tenant, db, fix):
+    from backend.services.ledger import adjust_supplier_ap, available_credit
+    cid, sid = await _supplier(client, tenant, db)
+    till = await _till(client, tenant, 100)
+    org = (await client.get("/api/auth/me", headers=tenant)).json()["org_id"]
+
+    async def adjust(amount):
+        r = await client.post(f"/api/clients/{cid}/balance", headers=tenant, json={"kind": "adjustment", "amount": amount})
+        assert r.status_code == 201, r.text
+    assert (await client.post(f"/api/suppliers/{sid}/pay", headers=tenant, json={"account_id": till, "amount": 50})).status_code == 200
+    await adjust(-50)
+    s = (await db.execute(select(Supplier).where(Supplier.id == sid).execution_options(populate_existing=True))).scalar_one()
+    await adjust_supplier_ap(db, org, s, 500, ref_type="posting", ref_id="x")
+    await db.commit()
+    for amount, owed, bal in ((fix, max(0, 500 - fix), fix - 500), (-fix, 500, -500)):
+        await adjust(amount)
+        assert await _owed(db, sid) == owed and await _balance(client, tenant, cid) == bal
+        assert await available_credit(db, org, cid) == 0                        # was 50 after the undo
+    assert await reconcile.find_mismatches(db, org_id=org) == []
