@@ -3,6 +3,7 @@ import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
 import Dialog from "../../components/Dialog";
 import Drawer from "../../components/Drawer";
+import { Field, fieldClass } from "../../components/Field";
 import { useEffect, useState, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import Shell, { M } from "../../components/Shell";
@@ -1563,50 +1564,142 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
 }
 
 /* ── Bulk quantity adjust across selected parts (ShopMonkey-style) ─────────── */
-function BulkAdjustModal({ items, onClose, onDone }: { items: Product[]; onClose: () => void; onDone: () => void }) {
+export function BulkAdjustModal({ items, onClose, onDone }: { items: Product[]; onClose: () => void; onDone: () => void }) {
   const [locations, setLocations] = useState<{ id: string; name: string }[]>([]);
   const [locId, setLocId] = useState("");
   const [mode, setMode] = useState<"set" | "delta">("set");
-  const [vals, setVals] = useState<Record<string, number>>({});
+  // An empty box means "leave this product alone", so it is "" — NOT 0. Number("") is 0, which would
+  // make a cleared "Set to" box write off the whole stock; only a typed 0 is a real zero.
+  const [vals, setVals] = useState<Record<string, number | "">>({});
   const [note, setNote] = useState("");
+  // On-hand AT the chosen location (not p.qty_available, which totals every location). Without this a
+  // "Set to" sent an unchanged product's grand total to one location and invented stock there.
+  const [onHand, setOnHand] = useState<Record<string, number>>({});
+  const [loadingStock, setLoadingStock] = useState(false);   // the on-hand read is in flight…
+  const [stockErr, setStockErr] = useState<string | null>(null);   // …or it failed
+  const [reload, setReload] = useState(0);                   // "Try again" bumps this to refetch
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
-  useEffect(() => { api.get<any>("/staff/locations").then((r) => { const it = r.items || r || []; setLocations(it); if (it[0]) setLocId(it[0].id); }).catch(loadFailed("locations")); }, []);
-  const fld = "glass-input rounded-xl px-3 py-2 text-xs";
-  const lbl2 = "block text-xs font-semibold text-ink-tertiary  mb-1";
+  // One Idempotency-Key per attempt: kept while the same unchanged batch is retried (a lost reply),
+  // and remade whenever the person changes the location, mode or a quantity. NOT on a note edit —
+  // the note is not a stock change, so renewing the key there would let a lost-reply retry double-count.
+  const idem = useRef(idempotencyKey());
+  // After a failure with no clear answer (lost connection, timeout, 5xx) the attempt is "unsure": the
+  // server may or may not have saved it. While unsure we hold the SAME key, so re-applying the SAME
+  // rows replays that one attempt (adds once) and a DIFFERENT number trips the "different request"
+  // guard. A working On-hand reload clears it, since the shown number is then the truth.
+  const unsure = useRef(false);
+  // Guards against a late async result: a stock-at reload (or a save's success) that arrives after the
+  // person switched location or closed the drawer must be ignored, so it can't drop another location's
+  // figures onto the screen or clear the wrong attempt. locRef always holds the current location.
+  const locRef = useRef(locId); locRef.current = locId;
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  // Only the locations this person can actually use — a location they can't reach would just read 0
+  // here and refuse the save, so it is left out of the list entirely.
+  useEffect(() => { api.get<any>("/staff/locations?reachable=1").then((r) => { const it = r.items || r || []; setLocations(it); if (it[0]) setLocId(it[0].id); }).catch(loadFailed("locations")); }, []);
+  // Load — and refresh on every location change — the on-hand at that location for these products.
+  // Clear the old location's numbers and typed quantities at once, so a slow or failed read can never
+  // leave the previous location's figures (or real-looking zeros) on screen while a new one loads.
+  useEffect(() => {
+    if (!locId) { setOnHand({}); setLoadingStock(false); setStockErr(null); return; }
+    let live = true;
+    setOnHand({}); setVals({}); setLoadingStock(true); setStockErr(null);
+    api.get<any>(`/inventory/stock-at?location_id=${encodeURIComponent(locId)}&part_ids=${items.map((p) => p.id).join(",")}`)
+      .then((r) => { if (!live) return; setOnHand(r.levels || {}); setLoadingStock(false); idem.current = idempotencyKey(); unsure.current = false; })
+      .catch(() => { if (!live) return; setStockErr("Couldn't load the on-hand for this location."); setLoadingStock(false); });
+    return () => { live = false; };
+  }, [locId, reload]);
+  const modeClass = (on: boolean) => `hit44 flex-1 h-9 rounded-xl border px-3 text-xs font-semibold whitespace-nowrap transition-colors ${on ? "border-primary bg-primary/5 text-primary" : "border-slate-200 text-ink-secondary hover:bg-slate-50"}`;
+  const ready = !!locId && !loadingStock && !stockErr;  // on-hand is loaded — safe to show and edit
+  const here = (id: string) => onHand[id] ?? 0;         // on-hand at the chosen location
+  // A change starts a new attempt — UNLESS the last attempt is unsure, when the key must hold so that
+  // re-applying the same rows replays it (adds once) rather than counting as a fresh adjustment.
+  const touch = () => { if (!unsure.current) idem.current = idempotencyKey(); };
   async function save() {
-    const rows = items.map((p) => ({ part_id: p.id, ...(mode === "set" ? { set_qty: vals[p.id] ?? (p.qty_available ?? 0) } : { delta: vals[p.id] || 0 }), note: note || null }))
-      .filter((r) => mode === "set" ? true : (r as any).delta !== 0);
-    if (!rows.length) { setErr("Nothing to adjust."); return; }
+    // Send ONLY the rows the person actually changed. An empty box is left out (leave the product
+    // alone); in "Set to", a value equal to the current on-hand is a no-op; a zero delta is a no-op.
+    // Sending unchanged rows is what let "Set to" rewrite other locations' stock.
+    const rows: { part_id: string; set_qty?: number; delta?: number; note: string | null }[] = [];
+    for (const p of items) {
+      const v = vals[p.id];
+      if (v === undefined || v === "") continue;        // empty = leave this product alone
+      // "Set to" a negative number is not a write-off of more than on-hand — it's simply invalid.
+      if (mode === "set" && (v as number) < 0) { setErr("The quantity can't be below 0."); return; }
+      if (mode === "set") { if (v !== here(p.id)) rows.push({ part_id: p.id, set_qty: v, note: note || null }); }
+      else if (v !== 0) { rows.push({ part_id: p.id, delta: v, note: note || null }); }
+    }
+    if (!rows.length) { setErr("Nothing to adjust. No quantities changed."); return; }
     setBusy(true); setErr(null);
-    try { await api.post("/inventory/parts/bulk-adjust", { location_id: locId, rows }); onDone(); }
-    catch (e: any) { setErr(e.message || "Could not adjust"); setBusy(false); }
+    const at = locId;   // the location this attempt is for; a later switch must ignore its late results
+    // A reload that lands after the person switched location (or closed the drawer) must be dropped —
+    // otherwise the old location's figures overwrite the new one's. Returns false when ignored, so the
+    // unsure flag is never cleared by a stale answer.
+    const reloadOnHand = () => api.get<any>(`/inventory/stock-at?location_id=${encodeURIComponent(at)}&part_ids=${items.map((p) => p.id).join(",")}`)
+      .then((r) => { if (!alive.current || locRef.current !== at) return false; setOnHand(r.levels || {}); return true; })
+      .catch(() => false);
+    try {
+      await api.postOnce("/inventory/parts/bulk-adjust", { location_id: at, rows }, idem.current);
+      // Ignore a save that only comes back after a location switch or close — don't yank the drawer shut
+      // on a different location; the adjustment at `at` still went through.
+      if (alive.current && locRef.current === at) onDone(); else setBusy(false);
+    }
+    catch (e: any) {
+      const m = e?.message || "";
+      const st = typeof e?.status === "number" ? e.status : -1;
+      if (/idempotency|different request/i.test(m)) {
+        // Same key, a DIFFERENT request body (a changed number re-applied while unsure): the earlier
+        // attempt may already have saved. A clear 4xx — tell them to check, and refresh. Once the reload
+        // has shown the truth, stop being unsure and take a fresh key, so the next change isn't refused
+        // with this same message forever; if the reload fails, stay unsure and keep the key.
+        setErr("This may already have gone through. Check the stock at this location, then start again if it still needs changing.");
+        setBusy(false);
+        reloadOnHand().then((ok) => { if (ok) { unsure.current = false; idem.current = idempotencyKey(); } });
+      } else if (st === 0 || st >= 500) {
+        // No clear answer (lost connection, timeout, 5xx): the server may or may not have saved. Stay
+        // UNSURE and keep the key, so re-applying the SAME rows replays the one attempt rather than
+        // adding again. Reload On hand (keeping what they typed and this message); a working reload
+        // shows the truth and clears unsure, so the next edit is a fresh change against the real number.
+        unsure.current = true;
+        setErr("The connection dropped, so this may already have been saved. Check On hand before you try again.");
+        setBusy(false);
+        reloadOnHand().then((ok) => { if (ok) unsure.current = false; });
+      } else {
+        // A clear refusal (4xx): its own message, key unchanged.
+        setErr(m || "Could not adjust");
+        setBusy(false);
+      }
+    }
   }
   return (
     <Drawer title={<>Adjust quantity of {items.length} product{items.length === 1 ? "" : "s"}</>} label="Adjust quantity" onClose={onClose}
       footer={<>
-        <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Adjusting…" : "Apply adjustments"}</button><button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
+        <button onClick={save} disabled={busy || !ready} className={buttonClass("primary", "md")}>{busy ? "Adjusting…" : "Apply adjustments"}</button><button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
       </>}>
           {err && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
-          <div className="grid grid-cols-2 gap-3">
-            <div><label className={lbl2}>Location</label><TeklySelect value={locId} onChange={(e) => setLocId(e.target.value)} className={`${fld} w-full`}>{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>
-            <div><label className={lbl2}>Mode</label>
-              <div className="flex gap-1.5">
-                <button onClick={() => setMode("set")} className={`flex-1 rounded-lg border px-2 py-2 text-xs font-semibold ${mode === "set" ? "border-primary bg-primary/5 text-primary" : "border-slate-200 text-ink-secondary"}`}>Set to</button>
-                <button onClick={() => setMode("delta")} className={`flex-1 rounded-lg border px-2 py-2 text-xs font-semibold ${mode === "delta" ? "border-primary bg-primary/5 text-primary" : "border-slate-200 text-ink-secondary"}`}>Add / subtract</button>
+          {stockErr && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2 flex items-center justify-between gap-3"><span>{stockErr}</span><button onClick={() => setReload((n) => n + 1)} className={buttonClass("secondary", "sm")}>Try again</button></div>}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Field label="Location" htmlFor="bulk-adjust-location"><TeklySelect id="bulk-adjust-location" value={locId} onChange={(e) => setLocId(e.target.value)} className={fieldClass()}>{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></Field>
+            <Field label="Mode">
+              <div className="flex gap-2" role="group" aria-label="Mode">
+                <button type="button" aria-pressed={mode === "set"} onClick={() => { setMode("set"); setVals({}); touch(); }} className={modeClass(mode === "set")}>Set to</button>
+                <button type="button" aria-pressed={mode === "delta"} onClick={() => { setMode("delta"); setVals({}); touch(); }} className={modeClass(mode === "delta")}>Add / subtract</button>
               </div>
-            </div>
+            </Field>
           </div>
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-2 text-xs font-semibold text-ink-tertiary px-1"><span className="flex-1">Product</span><span className="w-16 text-right">On hand</span><span className="w-20 text-right">{mode === "set" ? "New qty" : "± Delta"}</span></div>
+          <div className="space-y-2">
+            <div className="flex items-center gap-3 text-xs font-semibold text-ink-secondary"><span className="flex-1">Product</span><span className="w-14 text-right">On hand</span><span className="w-20 sm:w-24 pr-3 text-right">{mode === "set" ? "New qty" : "± Delta"}</span></div>
             {items.map((p) => (
-              <div key={p.id} className="flex items-center gap-2">
-                <span className="flex-1 text-xs font-semibold text-ink-primary truncate">{p.name}{p.sku ? <span className="text-ink-tertiary font-normal"> · {p.sku}</span> : null}</span>
-                <span className="w-16 text-right text-xs tabular-nums text-ink-tertiary">{p.qty_available ?? 0}</span>
-                <input type="number" value={vals[p.id] ?? (mode === "set" ? (p.qty_available ?? 0) : 0)} onChange={(e) => setVals({ ...vals, [p.id]: Number(e.target.value) })} className={`${fld} w-20 text-right`} />
+              <div key={p.id} className="flex items-center gap-3">
+                <span className="flex-1 min-w-0"><span className="block text-sm font-semibold text-ink-primary break-words">{p.name}</span>{p.sku ? <span className="block text-xs text-ink-tertiary break-words">{p.sku}</span> : null}</span>
+                <span className="w-14 text-right text-sm tabular-nums text-ink-secondary">{ready ? here(p.id) : "—"}</span>
+                <input type="number" disabled={!ready} aria-label={`${mode === "set" ? "New quantity" : "Change"} for ${p.name}`}
+                  value={!ready ? "" : (vals[p.id] ?? (mode === "set" ? here(p.id) : 0))}
+                  onChange={(e) => { const raw = e.target.value; setVals({ ...vals, [p.id]: raw === "" ? "" : Number(raw) }); touch(); }}
+                  className={fieldClass("w-20 sm:w-24 text-right tabular-nums disabled:bg-slate-50")} />
               </div>
             ))}
           </div>
-          <div><label className={lbl2}>Reason / note</label><input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Recount, correction…" className={`${fld} w-full`} /></div>
+          <Field label="Reason / note" htmlFor="bulk-adjust-note"><input id="bulk-adjust-note" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Recount, correction…" className={fieldClass()} /></Field>
     </Drawer>
   );
 }

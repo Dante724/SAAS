@@ -3,7 +3,7 @@ import re
 from datetime import date
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -798,12 +798,20 @@ def _ser_location(ln) -> dict:
 
 @router.get("/locations")
 async def list_locations(
+    reachable: bool = Query(False, description="Only locations this person can reach in inventory"),
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
     from backend.models import Location
     rows = (await db.execute(select(Location).where(Location.org_id == current.org_id)
             .order_by(Location.created_at, Location.id))).scalars().all()
+    if reachable:
+        # The bulk-adjust drawer asks for this: leave out locations a limited person can't use, so the
+        # list never offers one that would only read 0 and refuse the save. An unrestricted role keeps all.
+        from backend.services import warehouses as _wh
+        r = await _wh.reach(db, current)
+        if r is not None:
+            rows = [ln for ln in rows if r.touches(ln.id)]
     return {"items": [_ser_location(ln) for ln in rows]}
 
 
