@@ -1534,15 +1534,20 @@ async def finance_summary(
     # expenses − processing fees) for a stated period, this month so far on the shop's calendar,
     # not all-time sales minus all-time expenses with no cost of parts.
     profit, period = await _month_profit(db, oid, locs, dropped, every_job)
-    return {
+    out = {
         "total_revenue": q2(total_revenue),
         "total_outstanding": q2(total_outstanding),
         "total_expenses": q2(total_expenses),
-        "profit_before_tax": profit,
-        "profit_period": period,
-        "gross_profit": profit,     # the old key, kept for older screens: the same P&L figure
         "invoice_count": invoice_count,
     }
+    # Profit = revenue − cost − expenses, so it gives the cost of parts away: a finance role without
+    # the "see profit" right gets the revenue/owed/expense lines but not the profit figure.
+    from backend.services.auth import has_perm
+    if await has_perm(db, current, "can_see_profit"):
+        out["profit_before_tax"] = profit
+        out["profit_period"] = period
+        out["gross_profit"] = profit     # the old key, kept for older screens: the same P&L figure
+    return out
 
 
 async def _month_profit(db, oid: str, locs: Optional[list], dropped: set, every_job: dict) -> tuple:

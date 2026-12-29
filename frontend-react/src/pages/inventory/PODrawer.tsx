@@ -12,6 +12,7 @@ import { fmtDay, fmtServerTime } from "../../lib/serverTime";
 import { loadFailed } from "../../lib/notice";
 import SerialEntry from "../../components/SerialEntry";
 import PasteImport, { ImportedLine } from "./PasteImport";
+import { knownCost } from "./pasteMap";
 import { useMe } from "../../context/Me";
 import BinScanField, { ScannedBin } from "../../components/BinScanField";
 import { BinSelect } from "../../components/BinPicker";
@@ -56,6 +57,10 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
   const [inv, setInv] = useState("");
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  // A refusal (blank cost, a serial still needed, a server error) shows as a red message that stays
+  // put inside the drawer, above the buttons, until the next try or a change — a toast at the foot
+  // of the drawer is hidden behind the taller footer on a phone, so the action looks like it did nothing.
+  const [err, setErr] = useState<string | null>(null);
   // edit mode + send
   const [editing, setEditing] = useState(false);
   const [ed, setEd] = useState<any>(null);           // editable working copy
@@ -80,6 +85,8 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
   useEffect(() => { api.get<any>("/catalog/products").then((r) => setPool(r.items || [])).catch(loadFailed("products")); }, []);
   useEffect(() => { api.get<any>("/statuses?record_type=purchase_order").then((r) => setPipeline(r.items || [])).catch(loadFailed("statuses")); }, []);
   const flash = (m: string) => { setToast(m); setTimeout(() => setToast(null), 2200); };
+  // A refusal the user must read and act on: red, persistent, announced to screen readers.
+  const fail = (m: string) => { setErr(m); setToast(null); };
 
   function startEdit() {
     if (!po) return;
@@ -92,16 +99,19 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
     });
     setEditing(true);
   }
-  const edSet = (patch: any) => setEd((e: any) => ({ ...e, ...patch }));
-  const edLine = (i: number, patch: any) => setEd((e: any) => ({ ...e, lines: e.lines.map((l: any, j: number) => j === i ? { ...l, ...patch } : l) }));
+  const edSet = (patch: any) => { setErr(null); setEd((e: any) => ({ ...e, ...patch })); };
+  const edLine = (i: number, patch: any) => { setErr(null); setEd((e: any) => ({ ...e, lines: e.lines.map((l: any, j: number) => j === i ? { ...l, ...patch } : l) })); };
   const { can } = useMe();
+  // B6: a role that can't see prices never sends a cost, so editing just a quantity can't wipe the
+  // stored price (the server keeps it when the field is omitted).
+  const canCost = can("can_view_purchase_price");
   const [pasting, setPasting] = useState(false);   // 13b: paste the supplier's sheet into this PO
   function edImport(lines: ImportedLine[]) {
     setPool((xs) => [...xs, ...lines.filter((l) => l.created && !xs.some((x) => x.id === l.part_id)).map((l) => ({ id: l.part_id, name: l.name, cost_price: l.cost } as any))]);
     setEd((e: any) => ({ ...e, lines: [...e.lines.filter((l: any) => l.part_id), ...lines.map((l) => ({ part_id: l.part_id, qty_ordered: l.qty, unit_cost: l.cost }))] }));
     setPasting(false);
   }
-  const edAddLine = () => setEd((e: any) => ({ ...e, lines: [...e.lines, { part_id: "", qty_ordered: 1, unit_cost: 0 }] }));
+  const edAddLine = () => setEd((e: any) => ({ ...e, lines: [...e.lines, { part_id: "", qty_ordered: 1, unit_cost: "" }] }));
   const edDelLine = (i: number) => setEd((e: any) => ({ ...e, lines: e.lines.filter((_: any, j: number) => j !== i) }));
   const edCharge = (i: number, patch: any) => setEd((e: any) => ({ ...e, charges: e.charges.map((c: any, j: number) => j === i ? { ...c, ...patch } : c) }));
   const edAddCharge = () => setEd((e: any) => ({ ...e, charges: [...(e.charges || []), { label: "Shipping", amount: 0 }] }));
@@ -110,8 +120,19 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
   async function saveEdit() {
     if (!po || !ed) return;
     const lines = ed.lines.filter((l: any) => l.part_id && l.qty_ordered > 0)
-      .map((l: any) => ({ id: l.id, part_id: l.part_id, qty_ordered: Number(l.qty_ordered), unit_cost: Number(l.unit_cost) || 0 }));
-    if (lines.length === 0) { flash("Add at least one line"); return; }
+      // B6: a blank line cost stays blank (null) so the server falls back to the product's average
+      // cost on receipt — never coerced to 0, which would book the goods as free. A typed 0 is a free line.
+      .map((l: any) => {
+        // B6 #5: a NEW line (manually added, or brought in by paste) always carries its own cost, blank
+        // included — matching New PO, where a role that can't see prices can still type or paste a cost.
+        // Only an EXISTING line edited by such a role leaves the cost field out, so its stored cost
+        // (which that role can't see and so can't have changed) is kept rather than cleared.
+        const sendCost = canCost || !l.id;
+        return { id: l.id, part_id: l.part_id, qty_ordered: Number(l.qty_ordered),
+          ...(sendCost ? { unit_cost: (l.unit_cost === "" || l.unit_cost == null) ? null : Math.max(0, Number(l.unit_cost) || 0) } : {}) };
+      });
+    if (lines.length === 0) { fail("Add at least one line"); return; }
+    setErr(null);
     setBusy(true);
     try {
       await api.patch(`/inventory/po/${po.id}`, {
@@ -123,7 +144,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
         lines,
       });
       flash("Saved"); setEditing(false); setEd(null); onChanged(); load();
-    } catch (e: any) { flash(e.message || "Couldn't save"); } finally { setBusy(false); }
+    } catch (e: any) { fail(e.message || "Couldn't save"); } finally { setBusy(false); }
   }
 
   async function sendPo(channel: string) {
@@ -132,7 +153,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
     try {
       const r = await api.post<any>(`/inventory/po/${po.id}/send`, { channel });
       flash(r.logged ? `Sent to supplier by ${channel}` : `Sent by ${channel}. The supplier has no contact details on file.`);
-    } catch (e: any) { flash(e.message || "Couldn't send"); } finally { setBusy(false); }
+    } catch (e: any) { fail(e.message || "Couldn't send"); } finally { setBusy(false); }
   }
 
   const prodName = (id: string) => pool.find((p) => p.id === id)?.name || id;
@@ -175,19 +196,20 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
   const bins = useLocationBins((po as any)?.location_id, binsOn && canReceive);
   async function receive(all = false) {
     if (!po) return;
+    setErr(null);
     const remainOf = (l: Line) => Math.max((l.qty_ordered || 0) - (l.qty_received || 0), 0);
     if (all) {
       const short = po.lines.find((l) => l.serialized && remainOf(l) > 0 && (serials[l.id] || []).length < remainOf(l));
-      if (short) { flash(`Scan a serial for each unit of ${short.part || prodName(short.part_id)} first (${(serials[short.id] || []).length} of ${remainOf(short)})`); return; }
+      if (short) { fail(`Scan a serial for each unit of ${short.part || prodName(short.part_id)} first (${(serials[short.id] || []).length} of ${remainOf(short)})`); return; }
     }
-    if (po.lines.some((l) => l.serialized && (serState[l.id]?.blocked || serState[l.id]?.checking))) { flash("Fix the serials marked in red first"); return; }
+    if (po.lines.some((l) => l.serialized && (serState[l.id]?.blocked || serState[l.id]?.checking))) { fail("Fix the serials marked in red first"); return; }
     const source = po.lines
       .map((l) => l.serialized
         ? { po_line_id: l.id, qty: (serials[l.id] || []).length, serials: serials[l.id] || [] }
         : { po_line_id: l.id, qty: all ? remainOf(l) : (recv[l.id] || 0) })
       .filter((l) => l.qty > 0)
       .map((l) => (lineBin[l.po_line_id] ? { ...l, bin_id: lineBin[l.po_line_id] } : l));
-    if (source.length === 0) { flash("Nothing to receive. Set a quantity first."); return; }
+    if (source.length === 0) { fail("Nothing to receive. Set a quantity first."); return; }
     setBusy(true);
     try {
       const body: any = { lines: source, ...(recvBin ? { bin_id: recvBin.id } : {}) };
@@ -196,7 +218,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
       const r = await api.post<any>(`/inventory/po/${po.id}/receive`, body);
       flash(r.status === "received" ? "Fully received. Stock posted." : "Partially received. Stock posted.");
       setShipFreight(""); onChanged(); load();
-    } catch (e: any) { flash(e.message || "Couldn't receive this delivery. Try again."); } finally { setBusy(false); }
+    } catch (e: any) { fail(e.message || "Couldn't receive this delivery. Try again."); } finally { setBusy(false); }
   }
 
   async function setStatus(status: string) {
@@ -205,7 +227,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
     try {
       const r = await api.post<any>(`/inventory/po/${po.id}/status`, { status });
       flash(`Status: ${humanize(r.status)}`); onChanged(); load();
-    } catch (e: any) { flash(e.message || "Couldn't change status"); } finally { setBusy(false); }
+    } catch (e: any) { fail(e.message || "Couldn't change status"); } finally { setBusy(false); }
   }
 
   // 144an — manual, configurable workflow stage (Orderry parity). Independent of receipt state.
@@ -215,14 +237,15 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
     try {
       await api.post(`/inventory/po/${po.id}/workflow`, { workflow_status: key });
       onChanged(); load();
-    } catch (e: any) { flash(e.message || "Couldn't change status"); } finally { setBusy(false); }
+    } catch (e: any) { fail(e.message || "Couldn't change status"); } finally { setBusy(false); }
   }
 
   const [freight, setFreight] = useState("");
   async function addFreightRecost() {
     if (!po) return;
     const amt = Number(freight);
-    if (!amt) { flash("Enter a freight amount"); return; }
+    if (!amt) { fail("Enter a freight amount"); return; }
+    setErr(null);
     setBusy(true);
     try {
       const existing = (po.charges || []).filter((c) => (c.label || "").toLowerCase() !== "freight");
@@ -231,7 +254,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
       });
       flash(r.applied ? `Stock recosted. ${money(r.applied)} freight added to inventory.` : "Saved. No stock on hand to recost.");
       setFreight(""); onChanged(); load();
-    } catch (e: any) { flash(e.message || "Couldn't recost"); } finally { setBusy(false); }
+    } catch (e: any) { fail(e.message || "Couldn't recost"); } finally { setBusy(false); }
   }
 
   async function saveInvoice() {
@@ -240,7 +263,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
     try {
       await api.post(`/inventory/po/${po.id}/invoice`, { supplier_invoice_total: inv === "" ? null : Number(inv) });
       flash("Supplier invoice saved"); load();
-    } catch (e: any) { flash(e.message || "Couldn't save invoice"); } finally { setBusy(false); }
+    } catch (e: any) { fail(e.message || "Couldn't save invoice"); } finally { setBusy(false); }
   }
 
   async function attachInvoice(file: File) {
@@ -250,7 +273,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
       const dataUrl = await fileForUpload(file);   // the shared 10 MB limit (PERF-22)
       await api.post(`/inventory/po/${po.id}/invoice`, { invoice_file: dataUrl, invoice_name: file.name });
       flash("Invoice attached"); load();
-    } catch (e: any) { flash(e.message || "Couldn't attach"); } finally { setBusy(false); }
+    } catch (e: any) { fail(e.message || "Couldn't attach"); } finally { setBusy(false); }
   }
 
   async function cancelPo() {
@@ -259,7 +282,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
     try {
       await api.post(`/inventory/po/${po.id}/cancel`, {});
       flash("Purchase order cancelled"); onChanged(); load();
-    } catch (e: any) { flash(e.message || "Couldn't cancel"); } finally { setBusy(false); }
+    } catch (e: any) { fail(e.message || "Couldn't cancel"); } finally { setBusy(false); }
   }
 
   const MATCH: Record<string, { label: string; tone: BadgeTone; icon: string }> = {
@@ -349,7 +372,12 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
           </div>
         </div>
       </>}
-      footer={po && (editing || canReceive || received || st === "cancelled" || st === "canceled") ? <>
+      footer={po && (editing || canReceive || received || st === "cancelled" || st === "canceled" || err) ? <>
+        {/* A refusal sits here, above the buttons, in full width so it wraps to as many lines as it
+            needs and is never hidden behind the footer the way the old foot-of-drawer toast was. */}
+        {err && <div role="alert" className="w-full flex items-start gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
+          <M n="error" c="text-sm mt-px shrink-0" /><span className="min-w-0">{err}</span>
+        </div>}
         {/* edit action bar */}
         {editing && (<>
             <button onClick={saveEdit} disabled={busy} className={buttonClass("primary", "md")}><M n="check" c="text-sm" />{busy ? "Saving…" : "Save changes"}</button>
@@ -406,13 +434,18 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
                           {(l.qty_received || 0) > 0 ? (
                             <span className="font-semibold text-ink-primary">{prodName(l.part_id)} <span className="text-xs text-ink-tertiary">· {l.qty_received} received, locked</span></span>
                           ) : (
-                            <TeklySelect value={l.part_id} onChange={(e) => { const p: any = pool.find((x) => x.id === e.target.value); edLine(i, { part_id: e.target.value, unit_cost: l.unit_cost || (p && (p.cost_price ?? p.avg_cost)) || 0 }); }} className="glass-input rounded-xl px-3 py-2 w-full">
+                            <TeklySelect value={l.part_id} onChange={(e) => { const p: any = pool.find((x) => x.id === e.target.value); edLine(i, { part_id: e.target.value, unit_cost: knownCost(p) }); }} className="glass-input rounded-xl px-3 py-2 w-full">
                               <option value="">Select product…</option>{pool.map((p) => <option key={p.id} value={p.id}>{p.name}{p.sku ? ` · ${p.sku}` : ""}</option>)}
                             </TeklySelect>
                           )}
                         </td>
                         <td className="py-2 px-2"><input type="number" min={0} value={l.qty_ordered} onChange={(e) => edLine(i, { qty_ordered: Math.max(0, Number(e.target.value) || 0) })} className="glass-input rounded-xl px-3 py-2 w-full text-right font-mono" /></td>
-                        <td className="py-2 px-2"><input type="number" min={0} value={l.unit_cost} onChange={(e) => edLine(i, { unit_cost: Math.max(0, Number(e.target.value) || 0) })} className="glass-input rounded-xl px-3 py-2 w-full text-right font-mono" /></td>
+                        <td className="py-2 px-2">{(canCost || !l.id)
+                          /* A role that can't see prices still gets a cost box on a NEW line (added by
+                             hand or brought in by paste) — matching New PO — so it can see and set the
+                             cost it just pasted. An EXISTING line's cost stays hidden ("—"). */
+                          ? <input type="number" min={0} value={l.unit_cost ?? ""} placeholder="avg" title="Leave blank to use the product's average cost on receipt; type 0 for a free line" onChange={(e) => { const v = e.target.value; edLine(i, { unit_cost: v === "" ? "" : Math.max(0, Number(v) || 0) }); }} className="glass-input rounded-xl px-3 py-2 w-full text-right font-mono" />
+                          : <span className="block text-right text-ink-tertiary" title="You don't have permission to see or set prices">—</span>}</td>
                         <td className="py-2 px-1 text-center">{(l.qty_received || 0) === 0 && <button aria-label="Remove line" onClick={() => edDelLine(i)} className="text-ink-tertiary hover:text-rose-600"><M n="close" c="text-sm" /></button>}</td>
                       </tr>
                     ))}
@@ -513,12 +546,17 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
                           )}</td>
                         <td className="py-2.5 px-3 text-right tabular-nums">{l.qty_ordered}</td>
                         <td className="py-2.5 px-3 text-right tabular-nums">{l.qty_received || 0}{remain > 0 && (l.qty_received || 0) > 0 ? <span className="text-xs text-amber-600"> · {remain} left</span> : null}</td>
-                        <td className="py-2.5 px-3 text-right tabular-nums">{money(l.unit_cost)}</td>
+                        <td className="py-2.5 px-3 text-right tabular-nums">{!canCost
+                          /* No price permission: the cost is redacted server-side (arrives null), which
+                             must read as "—", not "avg". "avg" means a truly blank line to a role that
+                             CAN see prices. */
+                          ? <span className="text-ink-tertiary" title="You don't have permission to see prices">—</span>
+                          : l.unit_cost == null ? <span className="text-ink-tertiary" title="No cost set — the average cost is used on receipt">avg</span> : money(l.unit_cost)}</td>
                         {canReceive && <td className="py-2.5 px-3 text-right">
                           {l.serialized
                             ? <span className="tabular-nums font-semibold text-ink-primary" title="One per scanned serial">{(serials[l.id] || []).length}</span>
                             : <input type="number" min={0} max={remain} value={recv[l.id] ?? 0}
-                                onChange={(e) => setRecv({ ...recv, [l.id]: Math.max(0, Math.min(remain, Number(e.target.value) || 0)) })}
+                                onChange={(e) => { setErr(null); setRecv({ ...recv, [l.id]: Math.max(0, Math.min(remain, Number(e.target.value) || 0)) }); }}
                                 disabled={remain === 0} aria-label={`Receive now: ${l.part || "line"}`}
                                 className="glass-input rounded-xl px-3 py-2 w-20 text-right tabular-nums disabled:opacity-40" />}
                         </td>}
@@ -527,7 +565,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
                         <tr><td colSpan={5} className="px-3 pb-3 pt-0">
                           <SerialEntry value={serials[l.id] || []} target={remain} partId={l.part_id}
                             others={Object.entries(serials).flatMap(([id, v]) => id !== l.id ? v : [])}
-                            onChange={(v) => setSerials((m) => ({ ...m, [l.id]: v }))}
+                            onChange={(v) => { setErr(null); setSerials((m) => ({ ...m, [l.id]: v })); }}
                             onState={(st2) => setSerState((m) => ({ ...m, [l.id]: { blocked: st2.blocked, checking: st2.checking } }))} />
                         </td></tr>
                       )}
@@ -539,12 +577,13 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
 
             {/* charges + totals */}
             <div className="ml-auto w-full max-w-[280px] text-xs space-y-1">
-              <div className="flex justify-between text-ink-secondary"><span>Subtotal</span><span className="tabular-nums">{money(po.subtotal)}</span></div>
-              {(po.charges || []).map((c, i) => (
+              {/* A role that can't see prices sees "—" for every money figure, not a redacted ₹0. */}
+              <div className="flex justify-between text-ink-secondary"><span>Subtotal</span><span className="tabular-nums">{canCost ? money(po.subtotal) : "—"}</span></div>
+              {canCost && (po.charges || []).map((c, i) => (
                 <div key={i} className="flex justify-between text-ink-tertiary"><span>{c.label}</span><span className="tabular-nums">{money(c.amount)}</span></div>
               ))}
-              {po.charges_to_cost && (po.charges_total || 0) > 0 && <div className="text-xs text-ink-tertiary italic">Charges added to the cost of each product</div>}
-              <div className="flex justify-between font-semibold text-ink-primary border-t border-slate-200 pt-1"><span>Total</span><span className="tabular-nums">{money(po.total)}</span></div>
+              {canCost && po.charges_to_cost && (po.charges_total || 0) > 0 && <div className="text-xs text-ink-tertiary italic">Charges added to the cost of each product</div>}
+              <div className="flex justify-between font-semibold text-ink-primary border-t border-slate-200 pt-1"><span>Total</span><span className="tabular-nums">{canCost ? money(po.total) : "—"}</span></div>
             </div>
 
             {/* 144ap — In transit ("on the water") + late-freight recost */}
@@ -559,7 +598,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
                     <div className="flex items-center gap-2 text-xs">
                       <span className="text-ink-secondary font-semibold">On the water:</span>
                       <span className="text-ink-primary font-semibold">{inTransitQty} unit{inTransitQty === 1 ? "" : "s"}</span>
-                      <span className="tabular-nums text-ink-tertiary">· {money(inTransitVal)}</span>
+                      {canCost && <span className="tabular-nums text-ink-tertiary">· {money(inTransitVal)}</span>}
                       {po.expected_at && <span className="text-ink-tertiary ml-auto">ETA {d(po.expected_at)}</span>}
                     </div>
                   )}
@@ -578,8 +617,8 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
               );
             })()}
 
-            {/* three-way match: ordered vs received vs supplier-invoiced */}
-            {po.match && po.match.status !== "pending" && (
+            {/* three-way match: ordered vs received vs supplier-invoiced (all money → price permission) */}
+            {canCost && po.match && po.match.status !== "pending" && (
               <div className="rounded-2xl border border-slate-200/80 p-4 space-y-2.5">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-ink-tertiary ">
                   <M n="rule" c="text-sm text-primary" />Three-way match
@@ -626,7 +665,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
                       <span className="tabular-nums text-ink-tertiary w-[92px] shrink-0">{d(r.at)}</span>
                       <span className="text-ink-secondary flex-1 truncate">{r.part}{r.by ? ` · ${r.by}` : ""}</span>
                       <span className="tabular-nums text-ink-primary">+{r.qty}</span>
-                      <span className="tabular-nums text-ink-tertiary w-16 text-right">{money(r.unit_cost)}</span>
+                      <span className="tabular-nums text-ink-tertiary w-16 text-right">{canCost ? money(r.unit_cost) : "—"}</span>
                     </div>
                   ))}
                 </div>
@@ -635,7 +674,9 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
 
             {po.notes && <div className="text-xs text-ink-secondary"><span className="font-semibold text-ink-tertiary text-xs block mb-0.5">Notes</span>{po.notes}</div>}
           </>}
-        {toast && <div className="absolute bottom-16 left-1/2 -translate-x-1/2 bg-ink-primary text-white text-xs font-semibold h-9 px-3.5 rounded-xl shadow-clay-card">{toast}</div>}
+        {/* Success/info toast: sticks to the bottom of the scrolling body, which ends where the footer
+            begins, so it floats just above the footer at any footer height — no fixed height, wraps if long. */}
+        {toast && <div className="sticky bottom-3 mx-auto w-fit max-w-[90%] bg-ink-primary text-white text-xs font-semibold px-3.5 py-2 rounded-xl shadow-clay-card text-center z-10">{toast}</div>}
     </Drawer>
   );
 }

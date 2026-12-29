@@ -2264,6 +2264,12 @@ async def total_profit_csv(
     fields = [("Sales", "revenue"), ("Tax", "tax"), ("Parts cost", "cogs"),
               ("Labour cost", "labour_cost"), ("Commission", "commission"), ("Profit", "profit"),
               ("Written off", "written_off")]
+    # The JSON route leans on the cost-redaction middleware to drop cogs/profit; CSV isn't JSON, so the
+    # middleware never runs. Drop the cost and profit columns here for a role without the price right.
+    from backend.services.redact import can_see_costs
+    if not await can_see_costs(db, current):
+        cost_cols = {"cogs", "labour_cost", "commission", "profit", "written_off"}
+        fields = [(label, key) for label, key in fields if key not in cost_cols]
     fields = [(label, key) for label, key in fields if any(key in r for r in out["rows"]) or not out["rows"]]
     buf = io.StringIO()
     w = csv.writer(buf)

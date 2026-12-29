@@ -18,6 +18,7 @@ from backend.services.serial_intake import SerialStr
 from backend.services.auth import get_current_employee, require_perm
 from backend.services.batching import names_by_id
 from backend.services.numbering import next_number
+from backend.services.valuation import cost_or_blank
 from backend.services.redact import can_see_costs, drop_cost_fields
 from backend.services.dates import now_utc
 from backend.services.owned import get_owned_or_404, problem, require_location
@@ -476,6 +477,11 @@ async def _do_posting(db, org_id, created_by_id, location_id, supplier_id, lines
     posted = 0
     total_cost = 0.0
     seen_serials: set = set()
+    # B3: snapshot each product's fall-back cost once, before any line posts. Two lines for the same
+    # product — one with a typed cost, one blank — used to diverge: the first line moved the average,
+    # then the blank line read the NEW average, so it booked a cost the review never showed. Reading
+    # the fall-back once (the value the review displayed) keeps the booked cost and the screen in step.
+    fallback_cost: dict[str, float] = {}
     lines = list(lines)
     # Every product first, in id order (receive_po does the same): line by line, two postings
     # holding the same products in opposite order deadlocked on each other's first line.
@@ -504,13 +510,18 @@ async def _do_posting(db, org_id, created_by_id, location_id, supplier_id, lines
         # 0 entered on purpose (free stock) still posts at 0. `cost_known` tells the inflow path the
         # cost is deliberate, so it weights the moving average even when that cost is 0.
         raw = _g(ln, "purchase_price")
+        # Read the fall-back once per product, before any line of it has moved the average (B3).
+        if part.id not in fallback_cost:
+            fallback_cost[part.id] = float(part.avg_cost or part.cost_price or 0)
         if raw is None:
-            last = part.avg_cost or part.cost_price or 0
+            last = fallback_cost[part.id]
             if not last:
                 raise HTTPException(422, f"Enter a cost for “{part.name}”: it has no earlier cost to "
                                          "fall back on. For free stock, enter 0 on purpose.")
             cost = float(last)
-            # B5: amount in a redactable field, not in the message (see the note on the adjust path).
+            # B5: the cost goes in a redactable `avg_cost` field, never in the free-text message —
+            # the message passes straight through to the client, so a role that can't see prices
+            # would read the amount there. The field is stripped for that role by the cost middleware.
             db.info.setdefault(serial_intake.WARNINGS_KEY, []).append(
                 {"reason": "cost_defaulted", "product": part.name, "avg_cost": cost,
                  "message": f"No cost entered for “{part.name}”, so its average cost was used."})
@@ -721,7 +732,13 @@ async def preview_posting(
                     close.append(n)
             cands = [{"id": names[n].id, "name": names[n].name, "sku": names[n].sku,
                       "serialized": bool(names[n].serialized),
-                      "expiry_tracking": bool(names[n].expiry_tracking)} for n in close[:5]]
+                      "expiry_tracking": bool(names[n].expiry_tracking),
+                      # B-01 follow-up: each candidate's own last cost, so a blank row shows the cost of
+                      # the product actually chosen. has_last_cost is a yes/no (not an amount), so it
+                      # survives cost redaction for a role that can't see prices; last_cost is redacted.
+                      "last_cost": (float(names[n].avg_cost or names[n].cost_price) or None),
+                      "has_last_cost": bool(names[n].avg_cost or names[n].cost_price)}
+                     for n in close[:5]]
             status = "unsure" if cands else "new"
         # 16a: an existing product keeps its own type; the sheet's type only shapes new products.
         ptype = serial_intake.parse_product_type(row.product_type)
@@ -749,6 +766,13 @@ async def preview_posting(
             "candidates": cands,
             "code": code or None, "mpn": mpn or None, "name": nm or None,
             "qty": row.qty, "purchase_price": row.purchase_price, "markup_pct": row.markup_pct,
+            # B-01 follow-up: the cost a blank line would fall back to (the matched product's last
+            # known cost), so the review can show what will really be booked and warn, never a
+            # silent 0. has_last_cost is a yes/no (not an amount), so the review can tell a role that
+            # can't see prices that the last cost will be used, without the number; last_cost itself
+            # is redacted for that role. Both are None/False when there's nothing to fall back on.
+            "last_cost": (float(part.avg_cost or part.cost_price) or None) if part else None,
+            "has_last_cost": bool(part.avg_cost or part.cost_price) if part else False,
         })
     return {"rows": out}
 
@@ -1494,6 +1518,14 @@ async def _post_charges_owed(db, current, po: PurchaseOrder, lines, before: floa
                                  ref_id=po.id, created_by_id=current.id)
 
 
+def _cost_changed(a: Optional[float], b: Optional[float]) -> bool:
+    """B6: compare two PO-line costs treating blank (NULL) as its own value — blank vs a set cost is
+    a change; blank vs blank, and equal amounts, are not. Keeps a blank apart from 0."""
+    if a is None or b is None:
+        return (a is None) != (b is None)
+    return abs(float(a) - float(b)) > 1e-9
+
+
 def _po_retotal(po: PurchaseOrder, lines) -> None:
     """A PO's total is its line subtotal plus its charges; every path that changes either calls
     this (the nightly reconcile's ``po`` check re-derives the same sum)."""
@@ -1777,7 +1809,10 @@ class POEditLineIn(BaseModel):
     id: Optional[str] = None          # existing line to update; omit to add a new one
     part_id: str
     qty_ordered: Qty
-    unit_cost: float = 0.0
+    # B6: nullable with no default — a blank cost stays NULL (received at the average, never a silent
+    # 0). Omitting the field entirely (a role that can't see prices editing only a quantity) is kept
+    # apart from sending null: the handler leaves the stored cost untouched when it is not sent.
+    unit_cost: Optional[float] = Field(None, ge=0)
 
 
 class POEditIn(BaseModel):
@@ -1848,8 +1883,16 @@ async def edit_po(
         keep_ids = set()
         for ln in data.lines:
             row = existing.get(ln.id) if ln.id else None
+            # B6: a line that omits unit_cost (a role that can't see prices editing only a quantity)
+            # keeps whatever cost is stored; sending null clears it to blank on purpose.
+            cost_given = "unit_cost" in ln.model_fields_set
             if row:
                 got = float(row.qty_received or 0)
+                # B6 #3: the stored cost only follows the SAME product. If a no-prices role swaps the
+                # product on a line and sends no cost, the line goes blank (received at the new
+                # product's own average) — the old product's price must never ride onto the new one.
+                kept = row.unit_cost if ln.part_id == row.part_id else None
+                new_cost = ln.unit_cost if cost_given else kept
                 if got > 0:
                     # council M4: a received line IS the receiving record (movements, cost layers,
                     # qty_received). Its product and price stay; its quantity can't drop below
@@ -1859,15 +1902,15 @@ async def edit_po(
                     if float(ln.qty_ordered or 0) < got - 1e-9:
                         raise HTTPException(409, f"{got:g} of this line has already been received — "
                                                  "the quantity can't go below that")
-                    if abs(float(ln.unit_cost or 0) - float(row.unit_cost or 0)) > 1e-9:
+                    if _cost_changed(new_cost, row.unit_cost):
                         raise HTTPException(409, "Can't change the price on a line that has already been received")
                 row.part_id = ln.part_id
                 row.qty_ordered = ln.qty_ordered
-                row.unit_cost = ln.unit_cost
+                row.unit_cost = new_cost
                 keep_ids.add(row.id)
             else:
                 new = POLine(po_id=po.id, part_id=ln.part_id,
-                             qty_ordered=ln.qty_ordered, unit_cost=ln.unit_cost)
+                             qty_ordered=ln.qty_ordered, unit_cost=ln.unit_cost if cost_given else None)
                 db.add(new)
         # delete removed lines, but never one that already has received stock
         for lid, row in existing.items():
@@ -1946,20 +1989,24 @@ async def group_pos(
         raise HTTPException(422, "All purchase orders must be from the same supplier")
     if any(p.status in ("received", "partial", "cancelled", "grouped") for p in pos):
         raise HTTPException(409, "Only fully-open purchase orders can be grouped")
+    # B6: key by product AND cost so a blank cost (NULL) stays apart from a typed 0 — lines are summed
+    # only when both match. A blank line keeps its NULL (received at the average later, never a silent
+    # 0); in the order total a blank counts as 0, the same as the create and reconcile paths.
     merged: dict = {}
     for p in pos:
         for ln in (await db.execute(select(POLine).where(POLine.po_id == p.id))).scalars().all():
-            if ln.part_id in merged:
-                merged[ln.part_id][0] += ln.qty_ordered
+            k = (ln.part_id, None if ln.unit_cost is None else round(float(ln.unit_cost), 4))
+            if k in merged:
+                merged[k][0] += ln.qty_ordered
             else:
-                merged[ln.part_id] = [ln.qty_ordered, ln.unit_cost]
-    total = sum(q * c for q, c in merged.values())
+                merged[k] = [ln.qty_ordered, ln.unit_cost]
+    total = sum(q * (c or 0) for q, c in merged.values())
     newpo = PurchaseOrder(supplier_id=pos[0].supplier_id, location_id=pos[0].location_id,
                           org_id=current.org_id, po_number=await next_number(db, current.org_id, "po"),
                           status="ordered", workflow_status="po_ordered", total=total, ordered_at=now_utc())
     db.add(newpo)
     await db.flush()
-    for pid, (q, c) in merged.items():
+    for (pid, _ck), (q, c) in merged.items():
         db.add(POLine(po_id=newpo.id, part_id=pid, qty_ordered=q, unit_cost=c))
     for p in pos:
         p.status = "grouped"
@@ -2017,7 +2064,9 @@ async def merge_draft_pos(
     for ln in tlines:
         if target.source_order_id and not ln.reserved_order_id:
             ln.reserved_order_id = target.source_order_id
-    key = lambda ln: (ln.part_id, round(float(ln.unit_cost or 0), 4), ln.reserved_order_id)  # noqa: E731
+    # B6: a blank cost (NULL) keys apart from a typed 0 so "2 @ 0" and "3 @ blank" never collapse
+    # into "5 @ 0" (free). Equal costs still merge; blank + blank merge into one blank line.
+    key = lambda ln: (ln.part_id, None if ln.unit_cost is None else round(float(ln.unit_cost), 4), ln.reserved_order_id)  # noqa: E731
     by_key = {key(ln): ln for ln in tlines}
     moved = 0
     for src in sources:
@@ -2079,12 +2128,19 @@ async def send_po(
     if thr and float(po.total or 0) > thr:
         from backend.services.auth import has_perm   # a roleless invitee is not a manager (launch B10)
         if not await has_perm(db, current, "can_manage_settings"):
-            raise HTTPException(403, f"PO total {group_amount(po.total)} is over the approval limit "
-                                     f"of {group_amount(thr)} — a manager must send it.")
+            # The PO total is a cost figure — don't put it in the refusal for a role that can't see
+            # purchase prices; just say it's over the limit.
+            from backend.services.redact import can_see_costs
+            if await can_see_costs(db, current):
+                raise HTTPException(403, f"PO total {group_amount(po.total)} is over the approval limit "
+                                         f"of {group_amount(thr)} — a manager must send it.")
+            raise HTTPException(403, f"This purchase order is over the approval limit of "
+                                     f"{group_amount(thr)} — a manager must send it.")
     sup = (await db.execute(select(Supplier).where(Supplier.id == po.supplier_id))).scalar_one_or_none()
     nlines = (await db.execute(select(func.count()).select_from(POLine).where(POLine.po_id == po.id))).scalar() or 0
-    from backend.services.currency import org_formatter
-    body = f"Purchase order {po.po_number}: {nlines} item(s), total {org_formatter(org)(po.total)}."
+    # The message to the supplier states the item count only — the PO total is a cost figure and is
+    # kept out of the thread, which staff without the purchase-price right can read.
+    body = f"Purchase order {po.po_number}: {nlines} item(s)."
     logged = False
     if sup and sup.client_id:
         from backend.models import InboxMessage, InboxThread
@@ -2465,8 +2521,17 @@ async def receive_po(
                                  qty_of=lambda pl: next(r for p, r, _, _ in plan if p.id == pl.id))
                if ship_capitalise else {})
 
+    # B6 #4: snapshot each product's known cost BEFORE any line is posted. A blank line falls back to
+    # this, so its cost can't depend on the order lines are received in — posting an earlier line for
+    # the same product shifts its moving average, which a later blank line would otherwise read.
+    cost_snapshot = {}
+    for pl, recv, part, rline in plan:
+        if part.id not in cost_snapshot:
+            cost_snapshot[part.id] = cost_or_blank(part)
+
     received_any = False
     received_cost_now = 0.0
+    can_cost = await can_see_costs(db, current)   # a no-price role can't set a cost, so word it for them
     freight_added_now = 0.0   # 144ap — PO-level freight capitalised into units received in this call
     ship_freight_now = 0.0    # 144ar — per-shipment freight capitalised in this call
     for pl, recv, part, rline in plan:
@@ -2478,8 +2543,13 @@ async def receive_po(
         if pl.unit_cost is not None:
             unit_cost = pl.unit_cost
         else:
-            last = part.avg_cost or part.cost_price or 0
+            last = cost_snapshot.get(part.id)
             if not last:
+                if not can_cost:
+                    # They have no cost box (and see "—"), so "enter 0 on purpose" is impossible for
+                    # them — point them at someone who can price it, as Scan to stock does.
+                    raise HTTPException(422, f"No price set for “{part.name}” yet, so it can't be received. "
+                                             "Ask someone who can set prices to add one first.")
                 raise HTTPException(422, f"Enter a cost for “{part.name}” on this purchase order: it "
                                          "has no earlier cost to fall back on. For a free line, enter 0 "
                                          "on purpose.")
@@ -2835,7 +2905,9 @@ async def _make_reorder_drafts(data: ReorderDraftIn, db, current) -> dict:
         await db.flush()
         total, nlines = 0.0, 0
         for p, qty in items:
-            cost = float(p.avg_cost or p.cost_price or 0)
+            # B6: a product we price ourselves books at its known cost or, if never priced, BLANK —
+            # never 0 — so a reorder-list draft can't be received free (the average is used on receipt).
+            cost = cost_or_blank(p)
             left = qty
             for j in (waiting.get(p.id, {}).get("jobs") or {}).values():
                 if left <= 0:
@@ -2850,7 +2922,7 @@ async def _make_reorder_drafts(data: ReorderDraftIn, db, current) -> dict:
             if left > 0:
                 db.add(POLine(po_id=po.id, part_id=p.id, qty_ordered=left, unit_cost=cost))
                 nlines += 1
-            total += qty * cost
+            total += qty * (cost or 0)   # a blank (never-priced) line counts as 0 in the order total
         po.total = q2(total)
         created.append({"po_id": po.id, "po_number": po.po_number, "supplier_id": sup_id,
                         "supplier_name": sups[sup_id].name, "lines": len(items), "total": q2(total)})
@@ -2929,9 +3001,11 @@ async def purchasing_cockpit(
             below_min.append({"id": p.id, "name": p.name, "sku": p.sku, "available": avail,
                               "min_stock": p.min_stock, "suggested_qty": max((p.min_stock or 0) * 2 - avail, 1)})
 
+    from backend.services.redact import can_see_supplier_money
     balances = [{"id": s.id, "name": s.name, "client_id": s.client_id, "balance": float(s.balance or 0)}
                 for s in (await db.execute(select(Supplier).where(
-                    Supplier.org_id == current.org_id, Supplier.balance != 0))).scalars().all()]
+                    Supplier.org_id == current.org_id, Supplier.balance != 0))).scalars().all()] \
+        if await can_see_supplier_money(db, current) else []
     balances.sort(key=lambda b: b["balance"], reverse=True)
 
     buckets = {
@@ -3073,14 +3147,16 @@ async def create_pos_from_forecast(
         by_sup.setdefault(s["supplier_id"], []).append((pid, qty, s["unit_cost"]))
     created = []
     for sup_id, lines in by_sup.items():
-        total = sum(q * c for _, q, c in lines)
+        total = sum(q * (c or 0) for _, q, c in lines)
         po = PurchaseOrder(supplier_id=sup_id, location_id=loc_id,
                            org_id=current.org_id, po_number=await next_number(db, current.org_id, "po"),
                            status="draft", workflow_status="po_draft", total=total, on_credit=True)
         db.add(po)
         await db.flush()
         for pid, q, c in lines:
-            db.add(POLine(po_id=po.id, part_id=pid, qty_ordered=q, unit_cost=c))
+            # B6: a product with no known cost (suggested 0) becomes a BLANK line, never a 0 one, so
+            # an auto-reorder draft is not received as free — the average is used on receipt instead.
+            db.add(POLine(po_id=po.id, part_id=pid, qty_ordered=q, unit_cost=cost_or_blank(c)))
         created.append({"po_id": po.id, "po_number": po.po_number,
                         "supplier_id": sup_id, "lines": len(lines), "total": q2(total)})
     await db.commit()
@@ -3133,8 +3209,10 @@ async def list_suppliers(
     current: Employee = Depends(get_current_employee),
 ):
     rows = (await db.execute(select(Supplier).where(Supplier.org_id == current.org_id))).scalars().all()
+    from backend.services.redact import can_see_supplier_money
+    show_bal = await can_see_supplier_money(db, current)
     return {"items": [{"id": s.id, "name": s.name, "phone": s.phone, "email": s.email,
-                       "balance": s.balance, "currency": s.currency} for s in rows]}
+                       **({"balance": s.balance} if show_bal else {}), "currency": s.currency} for s in rows]}
 
 
 @router.get("/movements")

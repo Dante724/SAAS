@@ -2610,16 +2610,26 @@ async def settlement_act(
             "is_unknown": ln.is_unknown, "serial_mismatch": ln.serial_mismatch,
         })
 
-    return {
+    # The whole act is a cost valuation, so a role without the purchase-price right keeps the counts
+    # and variances but not the money: per-line unit cost and value, and the surplus/shortage/net totals.
+    from backend.services.redact import can_see_costs
+    show_cost = await can_see_costs(db, current)
+    if not show_cost:
+        for ln in lines:
+            ln.pop("unit_cost", None)
+            ln.pop("value", None)
+    out = {
         "stocktake_id": st.id, "status": st.status, "kind": st.kind,
         "warehouse_id": st.warehouse_id,
         "created_at": st.created_at.isoformat() if st.created_at else None,
         "posted_at": st.posted_at.isoformat() if st.posted_at else None,
         "lines": lines,
-        "surplus_value": q2(surplus_val),
-        "shortage_value": q2(shortage_val),
-        "net_value": q2(surplus_val + shortage_val),
     }
+    if show_cost:
+        out["surplus_value"] = q2(surplus_val)
+        out["shortage_value"] = q2(shortage_val)
+        out["net_value"] = q2(surplus_val + shortage_val)
+    return out
 
 
 async def _load_open_stocktake(db: AsyncSession, current: Employee, st_id: str) -> Stocktake:

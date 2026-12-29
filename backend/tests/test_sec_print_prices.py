@@ -7,12 +7,13 @@ purchase-order / write-off / return / stocktake PDFs (cost and total columns) an
 spend, balance and price trend. Each now requires that right for the money part; the rest of the
 document (quantities, counts, delivery stats) still prints for anyone who can open the screen.
 """
+import json
 import uuid
 
 import pytest
 from sqlalchemy import select
 
-from backend.models import PurchaseOrder, PurchaseReturn, Stocktake, WriteOff
+from backend.models import PurchaseOrder, PurchaseReturn, Stocktake, StockTransfer, WriteOff
 
 pytestmark = pytest.mark.asyncio
 
@@ -89,6 +90,36 @@ async def test_purchase_order_pdf_drops_cost_columns_for_a_no_price_role(client,
     assert np.get("totals") is None
 
 
+async def test_purchase_order_pdf_combines_blank_line_rule_with_no_price_redaction(client, tenant, db):
+    """Combined 392 + 383 (B6 #6) on one PO: a role that can see costs gets a blank (no agreed price)
+    line printed as "" — never 0.00 — while a typed cost prints as itself; a role without the
+    purchase-price right gets no unit-cost / total columns and no grand total at all."""
+    from backend.models import POLine
+    org, loc = await _org(client, tenant), await _loc(client, tenant)
+    sid = (await client.post("/api/suppliers", json={"name": "Acme"}, headers=tenant)).json()["id"]
+    pid = (await client.post("/api/catalog/products", json={"name": "Screen", "sku": "SCR-1", "sell_price": 99},
+                             headers=tenant)).json()["id"]
+    po = PurchaseOrder(org_id=org, supplier_id=sid, location_id=loc, po_number="PO-MIX")
+    db.add(po)
+    await db.flush()
+    db.add(POLine(org_id=org, po_id=po.id, part_id=pid, qty_ordered=2, unit_cost=None))   # blank: no agreed price
+    db.add(POLine(org_id=org, po_id=po.id, part_id=pid, qty_ordered=3, unit_cost=5))       # a typed cost
+    await db.commit()
+    path = f"/api/print/purchase-order/{po.id}"
+
+    owner = await _print(client, tenant, path)
+    assert "Unit cost" in owner["headers"] and "Total" in owner["headers"]
+    blank = next(r for r in owner["rows"] if r[2] == "2")
+    typed = next(r for r in owner["rows"] if r[2] == "3")
+    assert blank[3] == "" and blank[4] == ""                 # 383: a blank line is empty, not 0.00
+    assert typed[3] == "5.00" and typed[4] == "15.00"        # a typed cost still prints
+
+    np = await _print(client, await _no_price_headers(client, db, org), path)
+    assert "Unit cost" not in np["headers"] and "Total" not in np["headers"]   # 392: columns gone
+    assert np.get("totals") is None
+    assert all(len(r) == 3 for r in np["rows"])              # each row is just name / sku / qty
+
+
 async def test_write_off_pdf_drops_the_cost_column_but_keeps_the_comment(client, tenant, db):
     org = await _org(client, tenant)
     doc = WriteOff(org_id=org, number="WO-SEC")
@@ -126,3 +157,36 @@ async def test_stocktake_pdf_drops_the_value_column_but_keeps_the_count(client, 
     np = await _print(client, await _no_price_headers(client, db, org), path)
     assert "Value" not in np["headers"]
     assert "Variance" in np["headers"] and "Counted" in np["headers"]   # the count still prints
+
+
+async def _new_loc(client, h, name):
+    return (await client.post("/api/staff/locations", json={"name": name}, headers=h)).json()["id"]
+
+
+async def test_print_routes_404_for_a_place_the_viewer_cant_reach(client, tenant, db):
+    # IDOR: the write-off / return / transfer PDFs loaded by id only, so someone limited to one place
+    # could open another's document by guessing the id (its list already hides it). Now 404, like the list.
+    from backend.models import Warehouse
+    from backend.tests.test_scoping_crm_chat import _scoped_login
+    org = await _org(client, tenant)
+    loc1 = await _loc(client, tenant)
+    loc2 = await _new_loc(client, tenant, "Far")
+    loc3 = await _new_loc(client, tenant, "Iso")
+    wh = {}
+    for loc, nm in ((loc1, "Main WH"), (loc2, "Far WH")):
+        w = Warehouse(org_id=org, name=nm, kind="product", scope="location", location_id=loc, is_default=True)
+        db.add(w)
+        await db.flush()
+        wh[loc] = w.id
+    wo = WriteOff(org_id=org, number="WO-ACC", warehouse_id=wh[loc1])
+    ret = PurchaseReturn(org_id=org, number="RET-ACC", warehouse_id=wh[loc1])
+    tr = StockTransfer(org_id=org, transfer_number="TR-ACC", from_location_id=loc1, to_location_id=loc3, status="draft")
+    db.add_all([wo, ret, tr])
+    await db.commit()
+    # a person who can reach only loc2 (the Far warehouse) — not loc1 or loc3
+    P = (await _scoped_login(client, db, org, email=f"sc-{uuid.uuid4().hex[:6]}@x.dev",
+                             warehouse_scope="selected", warehouse_ids=[wh[loc2]],
+                             location_scope="selected", location_ids=json.dumps([loc2])))[0]
+    for path in (f"/api/print/write-offs/{wo.id}", f"/api/print/returns/{ret.id}", f"/api/print/transfers/{tr.id}"):
+        assert (await client.get(path, headers=tenant)).status_code == 200, path    # owner reaches everything
+        assert (await client.get(path, headers=P)).status_code == 404, path         # the far-only role cannot
